@@ -613,6 +613,39 @@ it("offers sign-in again when the session expires instead of a dead reload", asy
   ).toBeInTheDocument();
 });
 
+it.each(["initial lookup", "background refresh"] as const)(
+  "offers sign-in when the brand %s loses authentication",
+  async (stage) => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [{ id: 1, name: "Agencia Uno" }] });
+    if (stage === "background refresh")
+      get.mockResolvedValueOnce({ data: branding, canManage: true });
+    get.mockRejectedValueOnce(
+      new ApiClientError(401, "AUTHENTICATION_REQUIRED", "Sign in"),
+    );
+    const login = vi.fn();
+    render(
+      <TenantBrandingPage
+        services={service(get, vi.fn(), vi.fn(), { login })}
+      />,
+    );
+    if (stage === "background refresh") {
+      await screen.findByLabelText("Nombre visible");
+      act(() => realtime.refresh?.());
+    }
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Tu sesión expiró. Inicia sesión de nuevo para continuar.",
+    );
+    expect(screen.queryByLabelText("Nombre visible")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Iniciar sesión de nuevo" }),
+    );
+    expect(login).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("keeps branding fields and selected tab mounted during pending and failed background reads", async () => {
   let rejectRefresh!: (cause: Error) => void;
   const get = vi

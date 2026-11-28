@@ -188,6 +188,11 @@ export const pagesMessages = {
     "Could not load this page. Check your connection and try again.",
     "Não foi possível carregar esta página. Verifique sua conexão e tente novamente.",
   ],
+  "Public page requests are limited. Try again after %{time}.": [
+    "Se limitaron las solicitudes de páginas públicas. Vuelve a intentarlo después de las %{time}.",
+    "Public page requests are limited. Try again after %{time}.",
+    "As solicitações de páginas públicas estão limitadas. Tente novamente depois de %{time}.",
+  ],
   "Loading public page": [
     "Cargando página…",
     "Loading page…",

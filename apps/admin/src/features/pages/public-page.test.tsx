@@ -1,9 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, act } from "@testing-library/react";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { afterEach, expect, it, vi } from "vitest";
 import { PublicPage, safePublicHref } from "./public-page";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   if (originalCreateObjectURL) URL.createObjectURL = originalCreateObjectURL;
   else delete (URL as Partial<typeof URL>).createObjectURL;
@@ -157,6 +159,117 @@ it("removes public page content when navigation switches to a revoked share toke
     await screen.findByRole("heading", { name: "Public page unavailable" }),
   ).toBeInTheDocument();
   expect(screen.queryByText("Old share content")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Retry" }),
+  ).not.toBeInTheDocument();
+});
+
+it.each(["network failure", "server error"])(
+  "retries a public page read after a temporary %s",
+  async (failure) => {
+    let reads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        reads += 1;
+        if (reads === 1) {
+          if (failure === "network failure") throw new TypeError("offline");
+          return new Response(null, { status: 503 });
+        }
+        return Response.json({
+          data: {
+            root: { id: "root", title: "Shared handbook" },
+            page: {
+              id: "root",
+              title: "Recovered page",
+              kind: "page",
+              content: [{ type: "p", children: [{ text: "Loaded again" }] }],
+            },
+            children: [],
+            breadcrumbs: [],
+          },
+        });
+      }),
+    );
+
+    render(<PublicPage token="abcdefghijklmnopqrstuv" />);
+    expect(
+      await screen.findByRole("heading", { name: "Public page unavailable" }),
+    ).toBeInTheDocument();
+    screen.getByRole("button", { name: "Retry" }).click();
+
+    expect(
+      await screen.findByRole("heading", { name: "Recovered page" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Loaded again")).toBeInTheDocument();
+    expect(reads).toBe(2);
+  },
+);
+
+it("times out a stalled public page response body and lets the reader retry", async () => {
+  vi.useFakeTimers();
+  const stalled = new Response(new ReadableStream());
+  let reads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      reads += 1;
+      if (reads === 1) return stalled;
+      return Response.json({
+        data: {
+          root: { id: "root", title: "Shared handbook" },
+          page: {
+            id: "root",
+            title: "Recovered after timeout",
+            kind: "page",
+            content: [],
+          },
+          children: [],
+          breadcrumbs: [],
+        },
+      });
+    }),
+  );
+
+  render(<PublicPage token="abcdefghijklmnopqrstuv" />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+  });
+  expect(
+    screen.getByRole("heading", { name: "Public page unavailable" }),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  vi.useRealTimers();
+  screen.getByRole("button", { name: "Retry" }).click();
+  expect(
+    await screen.findByRole("heading", { name: "Recovered after timeout" }),
+  ).toBeInTheDocument();
+  expect(reads).toBe(2);
+});
+
+it("honors the server retry deadline for the current public page", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "Retry-After": "3" } }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 410 }));
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => render(<PublicPage token="abcdefghijklmnopqrstuv" />));
+
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(retry).toBeDisabled();
+  await act(async () => vi.advanceTimersByTimeAsync(2999));
+  expect(retry).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(retry).toBeEnabled();
+  await act(async () => retry.click());
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("loads attachment bytes without credentials and uses a local blob URL", async () => {
