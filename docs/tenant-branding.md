@@ -36,6 +36,8 @@ show only icons with accessible names and 44 px touch targets. Their labels
 remain visible on larger screens.
 The branding editor follows the same pattern for saving, discarding, reloading,
 removing images, restoring the default animation, and session recovery.
+If the workspace list or the selected workspace's branding read reports an
+expired session, select **Sign in again** to restore access.
 
 New tenant URLs are generated from the tenant name: accents are removed, letters
 are lowercased, and runs of characters outside `a-z` and `0-9` become hyphens.

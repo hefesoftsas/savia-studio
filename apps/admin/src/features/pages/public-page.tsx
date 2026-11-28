@@ -1,5 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useMessages, useAppLocale } from "@/i18n/core";
+import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "@/api/request-timeout";
+import { formatRetryTime, retryDeadline } from "@/api/retry-after";
+import { Button } from "@/components/ui/button";
+import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
+import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { pagesMessages } from "./messages";
 import "./public-page.css";
 
@@ -19,6 +23,13 @@ type PublicPageData = {
   children: Array<{ id: string; title: string; kind: "page" | "folder" }>;
   breadcrumbs: Array<{ id: string; title: string }>;
 };
+type PublicPageLoadError =
+  | { kind: "invalid" }
+  | {
+      kind: "load";
+      retryable: boolean;
+      retryAt?: number;
+    };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -417,45 +428,61 @@ export function PublicPage({
 }) {
   const t = useMessages(pagesMessages);
   const locale = useAppLocale();
-  const [data, setData] = useState<PublicPageData>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<"invalid" | "load" | "">("");
   const apiBase = (
     import.meta.env.VITE_SAVIA_API_URL ?? window.location.origin
   ).replace(/\/$/, "");
   const endpoint = `${apiBase}/api/public/pages/${encodeURIComponent(token)}${pageId ? `/pages/${encodeURIComponent(pageId)}` : ""}`;
+  const [data, setData] = useState<PublicPageData>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<PublicPageLoadError>();
+  const [attempt, setAttempt] = useState(0);
   const [loadedEndpoint, setLoadedEndpoint] = useState<string>();
+  const scopeCurrent = loadedEndpoint === endpoint;
+  const retryAt =
+    scopeCurrent && error?.kind === "load" ? error.retryAt : undefined;
+  const readBlocked = useRetryBlocked(retryAt);
   useEffect(() => {
     const controller = new AbortController();
     setData(undefined);
     setLoadedEndpoint(undefined);
-    setError("");
+    setError(undefined);
     setLoading(true);
-    void fetch(endpoint, {
-      credentials: "omit",
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (controller.signal.aborted) return;
-        if (!response.ok) {
-          setError(
-            response.status === 404 || response.status === 410
-              ? "invalid"
-              : "load",
-          );
-          return;
-        }
+    void withRequestTimeout<
+      { data: PublicPageData } | { error: PublicPageLoadError }
+    >(
+      async (signal) => {
+        const response = await fetch(endpoint, {
+          credentials: "omit",
+          cache: "no-store",
+          signal,
+        });
+        const status = response.status;
+        if (status === 404 || status === 410)
+          return { error: { kind: "invalid" } };
+        if (!response.ok)
+          return {
+            error: {
+              kind: "load",
+              retryable: status === 408 || status === 429 || status >= 500,
+              retryAt: retryDeadline(response),
+            },
+          };
         const parsed = parsePublicPage(await response.json());
+        return parsed
+          ? { data: parsed }
+          : { error: { kind: "load", retryable: false } };
+      },
+      REQUEST_TIMEOUT_MS,
+      controller.signal,
+    )
+      .then((result) => {
         if (controller.signal.aborted) return;
-        if (!parsed) {
-          setError("load");
-          return;
-        }
-        setData(parsed);
+        if ("data" in result) setData(result.data);
+        else setError(result.error);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError("load");
+        if (!controller.signal.aborted)
+          setError({ kind: "load", retryable: true });
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -464,8 +491,11 @@ export function PublicPage({
         }
       });
     return () => controller.abort();
-  }, [endpoint]);
-  const scopeCurrent = loadedEndpoint === endpoint;
+  }, [endpoint, attempt]);
+  const retryTime = formatRetryTime(
+    { status: 429, retryAt },
+    intlLocale(locale),
+  );
   return (
     <main className="public-page" lang={locale}>
       <header className="public-page-header">
@@ -480,11 +510,36 @@ export function PublicPage({
           <h1>{t("Public page unavailable")}</h1>
           <p>
             {t(
-              error === "invalid"
+              error.kind === "invalid"
                 ? "Invalid public link"
                 : "Public page load failed",
             )}
           </p>
+          {error.kind === "load" && error.retryable && (
+            <>
+              {readBlocked && retryTime && (
+                <p>
+                  {t(
+                    "Public page requests are limited. Try again after %{time}.",
+                    { time: retryTime },
+                  )}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-3"
+                disabled={readBlocked}
+                onClick={() => {
+                  if (retryIsBlocked(retryAt)) return;
+                  setLoading(true);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                {t("Retry")}
+              </Button>
+            </>
+          )}
         </section>
       ) : data ? (
         <article className="public-page-document">

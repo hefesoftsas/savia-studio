@@ -1,4 +1,7 @@
-import { isReadAccessDenied } from "@/queries/read-state";
+import {
+  isReadAccessDenied,
+  isReadAuthenticationRequired,
+} from "@/queries/read-state";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { useMessages } from "@/i18n/core";
@@ -83,6 +86,49 @@ function BrandingActionButton({
   );
 }
 
+function BrandingLoadError({
+  error,
+  onRetry,
+  onSignIn,
+}: {
+  error: string;
+  onRetry: () => void;
+  onSignIn?: () => void;
+}) {
+  const t = useMessages(settingsMessages);
+  return (
+    <div role="alert">
+      <p>
+        {onSignIn
+          ? t("Tu sesión expiró. Inicia sesión de nuevo para continuar.")
+          : error in settingsMessages
+            ? t(error as keyof typeof settingsMessages)
+            : error}
+      </p>
+      <div className="tenant-branding-actions">
+        {onSignIn && (
+          <BrandingActionButton
+            icon={LogIn}
+            type="button"
+            variant="secondary"
+            onClick={onSignIn}
+          >
+            {t("Iniciar sesión de nuevo")}
+          </BrandingActionButton>
+        )}
+        <BrandingActionButton
+          icon={RefreshCw}
+          type="button"
+          variant="outline"
+          onClick={onRetry}
+        >
+          {t("Volver a cargar")}
+        </BrandingActionButton>
+      </div>
+    </div>
+  );
+}
+
 function isLoginAnimationData(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const animation = value as Record<string, unknown>;
@@ -111,7 +157,7 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [errorStatus, setErrorStatus] = useState(0);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [canCreateOrganization, setCanCreateOrganization] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const dedicated = !!parseTenantSlugFromHostname(window.location.hostname);
@@ -119,7 +165,7 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    setErrorStatus(0);
+    setNeedsSignIn(false);
     setSelected("");
     setTenants([]);
     setCanCreateOrganization(false);
@@ -185,7 +231,7 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
       } catch (cause) {
         if (!controller.signal.aborted) {
           setError(message(cause));
-          setErrorStatus(cause instanceof ApiClientError ? cause.status : 0);
+          setNeedsSignIn(isReadAuthenticationRequired(cause));
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -206,35 +252,13 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
       {loading ? (
         <p role="status">{t("Cargando organizaciones…")}</p>
       ) : error ? (
-        <div role="alert">
-          <p>
-            {errorStatus === 401
-              ? t("Tu sesión expiró. Inicia sesión de nuevo para continuar.")
-              : error in settingsMessages
-                ? t(error as keyof typeof settingsMessages)
-                : error}
-          </p>
-          <div className="tenant-branding-actions">
-            {errorStatus === 401 ? (
-              <BrandingActionButton
-                icon={LogIn}
-                type="button"
-                variant="secondary"
-                onClick={() => void services.authSession.login()}
-              >
-                {t("Iniciar sesión de nuevo")}
-              </BrandingActionButton>
-            ) : null}
-            <BrandingActionButton
-              icon={RefreshCw}
-              type="button"
-              variant="secondary"
-              onClick={() => setAttempt((value) => value + 1)}
-            >
-              {t("Volver a cargar")}
-            </BrandingActionButton>
-          </div>
-        </div>
+        <BrandingLoadError
+          error={error}
+          onRetry={() => setAttempt((value) => value + 1)}
+          onSignIn={
+            needsSignIn ? () => void services.authSession.login() : undefined
+          }
+        />
       ) : tenants.length ? (
         <>
           {dedicated || tenants.length === 1 ? (
@@ -329,6 +353,7 @@ function BrandingEditor({
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<"save" | Asset>();
   const [error, setError] = useState("");
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [notice, setNotice] = useState("");
   const [conflict, setConflict] = useState(false);
   const [reload, setReload] = useState(0);
@@ -378,6 +403,7 @@ function BrandingEditor({
       loadedScope.current?.apiClient === services.apiClient &&
       loadedScope.current?.path === path;
     setLoading(true);
+    setNeedsSignIn(false);
     setRefreshError("");
     if (!sameScope) {
       loadedScope.current = undefined;
@@ -410,6 +436,7 @@ function BrandingEditor({
       .catch((cause) => {
         if (!controller.signal.aborted) {
           if (isReadAccessDenied(cause)) {
+            setNeedsSignIn(isReadAuthenticationRequired(cause));
             loadedScope.current = undefined;
             setDraft(undefined);
             setSaved(undefined);
@@ -595,20 +622,13 @@ function BrandingEditor({
     return (
       <>
         <TenantAccessUrl slug={slug} />
-        <div role="alert">
-          <p>
-            {error in settingsMessages
-              ? t(error as keyof typeof settingsMessages)
-              : error}
-          </p>
-          <BrandingActionButton
-            icon={RefreshCw}
-            variant="outline"
-            onClick={() => setReload((value) => value + 1)}
-          >
-            {t("Volver a cargar")}
-          </BrandingActionButton>
-        </div>
+        <BrandingLoadError
+          error={error}
+          onRetry={() => setReload((value) => value + 1)}
+          onSignIn={
+            needsSignIn ? () => void services.authSession.login() : undefined
+          }
+        />
       </>
     );
   const disabled = !canManage || !!pending;
