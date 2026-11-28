@@ -34,7 +34,7 @@ const group = {
   total: 1,
   canEdit: true,
 };
-function setup() {
+function setup(studioObject: StudioObject = object) {
   const navigate = vi.fn();
   render(
     <QueryClientProvider
@@ -42,7 +42,11 @@ function setup() {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <RecordLinks object={object} record={record} onNavigate={navigate} />
+      <RecordLinks
+        object={studioObject}
+        record={record}
+        onNavigate={navigate}
+      />
     </QueryClientProvider>,
   );
   return navigate;
@@ -174,6 +178,50 @@ it("shows the HubSpot empty state without suggesting local relationship configur
   expect(
     screen.queryByRole("button", { name: "Vincular registro" }),
   ).not.toBeInTheDocument();
+});
+it("reports unavailable HubSpot associations without hiding verified relationships", async () => {
+  vi.mocked(api).mockResolvedValue({
+    data: [group],
+    hasUnavailableRelations: true,
+  } as never);
+  const hubspotObject = {
+    ...object,
+    config: {
+      ...object.config,
+      studio: {
+        collection: {
+          sourceId: "hubspot",
+          resource: "deals",
+          kind: "crm" as const,
+          capabilities: {
+            list: true,
+            read: true,
+            create: false,
+            update: false,
+            delete: false,
+            schema: false,
+            customFields: false,
+          },
+        },
+      },
+    },
+  };
+  const navigate = setup(hubspotObject);
+
+  expect(
+    (
+      await screen.findByText(
+        "No se pudieron verificar todas las relaciones en HubSpot.",
+      )
+    ).closest('[role="alert"]'),
+  ).toBeVisible();
+  expect(
+    screen.queryByText("No hay registros relacionados en HubSpot."),
+  ).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Agencia Norte" }));
+  expect(navigate).toHaveBeenCalledWith("agencies", "a/1");
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
 });
 it("names the provider in an empty remote relation state", async () => {
   vi.mocked(api).mockResolvedValue({ data: [] });

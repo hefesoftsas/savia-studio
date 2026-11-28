@@ -328,7 +328,18 @@ export async function dynamicOpenApi(
             "record_links_list",
             "Relaciones",
             "Consultar registros relacionados",
-            envelope({ type: "array", items: { type: "object" } }),
+            {
+              type: "object",
+              required: ["data"],
+              properties: {
+                data: { type: "array", items: { type: "object" } },
+                hasUnavailableRelations: {
+                  type: "boolean",
+                  description:
+                    "HubSpot could not verify one or more relations in this read.",
+                },
+              },
+            },
             {
               parameters: [
                 parameter("object", "path", { type: "string" }, true),

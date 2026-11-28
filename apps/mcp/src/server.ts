@@ -571,7 +571,7 @@ export function createSaviaMcpServer(
       name: "savia_get_studio_record_links",
       legacyName: "savia_get_crm_record_links",
       description:
-        "Read configured relations and linked records for an installed Studio collection record.",
+        "Read configured relations and linked records for an installed Studio collection record. If hasUnavailableRelations is true, some HubSpot relations could not be verified and the result is incomplete.",
       annotations: { readOnlyHint: true },
       input: z.object({ object: studioObject, id: nonEmptyString }),
     },

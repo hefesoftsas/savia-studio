@@ -1609,6 +1609,95 @@ describe("HubSpot association pages", () => {
   });
 
   it.each([
+    { stage: "labels", providerStatus: 403, unavailable: true },
+    { stage: "labels", providerStatus: 400, unavailable: false },
+    { stage: "labels", providerStatus: 404, unavailable: false },
+    { stage: "records", providerStatus: 403, unavailable: true },
+    { stage: "records", providerStatus: 404, unavailable: true },
+    { stage: "records", providerStatus: 400, unavailable: true },
+  ])(
+    "preserves verified relations when $stage discovery returns $providerStatus for another target",
+    async ({ stage, providerStatus, unavailable }) => {
+      const proxy = vi.fn(async ({ path }: { path: string }) => {
+        if (path.endsWith("/labels")) {
+          if (stage === "labels" && path.endsWith("/companies/labels"))
+            return new Response(null, { status: providerStatus });
+          return Response.json({
+            results: [{ label: null, category: "HUBSPOT_DEFINED", typeId: 1 }],
+          });
+        }
+        if (path.includes("/associations/companies"))
+          return new Response(null, { status: providerStatus });
+        if (path.includes("/associations/contacts"))
+          return Response.json({ results: [{ id: "8" }] });
+        return Response.json({ id: "7" });
+      });
+      const response = await createHubspotWorkspaceApp({
+        ...relationContext,
+        crm: { nango: { proxy } },
+      }).request("/api/record-links/hubspot_contacts/7?includeRecords=false");
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: [
+          expect.objectContaining({
+            targetObject: "hubspot_contacts",
+            total: 1,
+          }),
+        ],
+        ...(unavailable ? { hasUnavailableRelations: true } : {}),
+      });
+    },
+  );
+
+  it.each([400, 403, 404])(
+    "marks a selected relation with HTTP %i as unavailable instead of empty",
+    async (status) => {
+      const proxy = vi.fn(async ({ path }: { path: string }) =>
+        path.endsWith("/labels")
+          ? new Response(null, { status })
+          : Response.json({ id: "7" }),
+      );
+      const response = await createHubspotWorkspaceApp({
+        ...relationContext,
+        crm: { nango: { proxy } },
+      }).request(
+        "/api/record-links/hubspot_contacts/7?relationId=hubspot:hubspot_contacts:hubspot_companies",
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: [],
+        hasUnavailableRelations: true,
+      });
+    },
+  );
+
+  it.each([
+    { labelResponse: () => Response.json({}), status: 502 },
+    {
+      labelResponse: () =>
+        new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+      status: 429,
+    },
+  ])(
+    "keeps an invalid or rate-limited association label read an HTTP $status error",
+    async ({ labelResponse, status }) => {
+      const proxy = vi.fn(async ({ path }: { path: string }) =>
+        path.endsWith("/labels") ? labelResponse() : Response.json({ id: "7" }),
+      );
+      const response = await createHubspotWorkspaceApp({
+        ...relationContext,
+        crm: { nango: { proxy } },
+      }).request("/api/record-links/hubspot_contacts/7");
+
+      expect(response.status).toBe(status);
+      if (status === 429)
+        expect(response.headers.get("Retry-After")).toBe("30");
+    },
+  );
+
+  it.each([
     { name: "zero cursor", repeated: false, batchIds: ["4", "3"], status: 200 },
     {
       name: "repeated target",
