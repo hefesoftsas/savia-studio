@@ -281,6 +281,16 @@ export const pagesMessages = {
     "Retry save",
     "Tentar salvar novamente",
   ],
+  "Retry page list": [
+    "Reintentar lista de páginas",
+    "Retry page list",
+    "Tentar carregar a lista de páginas novamente",
+  ],
+  "Page list unavailable": [
+    "No se pudo actualizar la lista de páginas.",
+    "Could not refresh the page list.",
+    "Não foi possível atualizar a lista de páginas.",
+  ],
   "Download draft": ["Descargar borrador", "Download draft", "Baixar rascunho"],
   "Export as Markdown": [
     "Exportar como Markdown",

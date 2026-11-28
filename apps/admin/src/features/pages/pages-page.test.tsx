@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { PagesPage } from "./pages-page";
 import type { PageDocument } from "./client";
+import { publishPageChange } from "./page-events";
 vi.mock("./editor", () => ({
   PageEditor: ({ initialValue, onChange, readOnly, onPendingUpload }: any) => (
     <>
@@ -28,6 +29,9 @@ vi.mock("./editor", () => ({
   ),
 }));
 afterEach(cleanup);
+const boundRecordRoute =
+  "/pages?domain=%2Fv1%2Fstudio%2F1&collection=tasks&record=task-1";
+
 it("looks up the bound page again after a previous page has been deleted", async () => {
   let current: PageDocument | undefined;
   let creations = 0;
@@ -59,8 +63,6 @@ it("looks up the bound page again after a previous page has been deleted", async
         : Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
     },
   });
-  const bound =
-    "/pages?domain=%2Fv1%2Fstudio%2F1&collection=tasks&record=task-1";
   const router = createMemoryRouter(
     [
       {
@@ -68,7 +70,7 @@ it("looks up the bound page again after a previous page has been deleted", async
         element: <PagesPage services={{ apiClient: api }} />,
       },
     ],
-    { initialEntries: [bound] },
+    { initialEntries: [boundRecordRoute] },
   );
   render(<RouterProvider router={router} />);
   await screen.findByRole("textbox", { name: "Document body" });
@@ -78,17 +80,80 @@ it("looks up the bound page again after a previous page has been deleted", async
     await router.navigate("/pages");
   });
   await act(async () => {
-    await router.navigate(bound);
+    await router.navigate(boundRecordRoute);
   });
   await waitFor(() =>
     expect(router.state.location.pathname).toBe("/pages/bound-2"),
   );
   expect(creations).toBe(2);
 });
+
+it("reopens the same record note after its initial response is lost", async () => {
+  const attempts: unknown[] = [];
+  const note: PageDocument = {
+    id: "bound-note",
+    rootId: "bound-note",
+    parentId: null,
+    ownerId: "user",
+    kind: "page",
+    title: "Task note",
+    version: 1,
+    role: "owner",
+    isShared: false,
+    updatedAt: "2026-10-01T10:00:00Z",
+    binding: {
+      domain: "/v1/studio/1",
+      collection: "tasks",
+      recordId: "task-1",
+    },
+    content: [{ type: "p", children: [{ text: "Existing notes" }] }],
+  };
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => null },
+    fetcher: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v1/pages" && init?.method === "POST") {
+        attempts.push(JSON.parse(String(init.body)));
+        if (attempts.length === 1)
+          return Response.json({ error: "Unavailable" }, { status: 503 });
+        return Response.json({ data: note });
+      }
+      return Response.json({
+        data: path === "/v1/pages/bound-note" ? note : [],
+      });
+    },
+  });
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/pages/:pageId?",
+        element: <PagesPage services={{ apiClient: api }} />,
+      },
+    ],
+    { initialEntries: [boundRecordRoute] },
+  );
+  render(<RouterProvider router={router} />);
+
+  const reopen = await screen.findByRole("button", { name: "Reopen" });
+  expect(attempts).toHaveLength(1);
+  fireEvent.click(reopen);
+
+  expect(
+    await screen.findByRole("textbox", { name: "Document body" }),
+  ).toHaveValue("Existing notes");
+  expect(router.state.location.pathname).toBe("/pages/bound-note");
+  expect(attempts).toEqual([
+    { title: "tasks · task-1", binding: note.binding },
+    { title: "tasks · task-1", binding: note.binding },
+  ]);
+});
+
 function setup(
   role = "owner",
   conflict = false,
   beforeWrite?: () => Promise<Response | void>,
+  readFailure?: (path: string) => Response | undefined,
 ) {
   let page = {
     id: "one",
@@ -103,6 +168,7 @@ function setup(
     content: [{ type: "p", children: [{ text: "Original" }] }],
   };
   const writes: any[] = [];
+  const reads: string[] = [];
   const api = new ApiClient({
     baseUrl: "https://savia.test",
     tokenSource: { getAccessToken: async () => null },
@@ -121,6 +187,11 @@ function setup(
         page = { ...page, ...body, version: page.version + 1 };
         return Response.json({ data: page });
       }
+      if (init?.method === "GET") {
+        reads.push(url.pathname);
+        const failure = readFailure?.(url.pathname);
+        if (failure) return failure;
+      }
       return Response.json({
         data: url.pathname === "/v1/pages" ? [page] : page,
       });
@@ -137,8 +208,48 @@ function setup(
     { initialEntries: ["/elsewhere", "/pages/one"] },
   );
   render(<RouterProvider router={router} />);
-  return { writes, router };
+  return { api, reads, writes, router };
 }
+
+it("retries the page list without interrupting a save or reopening the editor", async () => {
+  let failList = false;
+  let finishSave!: () => void;
+  const pendingSave = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  const { api, reads, writes } = setup(
+    "owner",
+    false,
+    () => pendingSave,
+    (path) =>
+      failList && path === "/v1/pages"
+        ? Response.json({ error: "List unavailable" }, { status: 503 })
+        : undefined,
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  try {
+    fireEvent.change(body, { target: { value: "Draft still saving" } });
+    await waitFor(() => expect(writes).toHaveLength(1), { timeout: 2000 });
+    failList = true;
+    act(() => publishPageChange({ api }));
+    const retry = await screen.findByRole("button", {
+      name: "Retry page list",
+    });
+    failList = false;
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(reads.filter((path) => path === "/v1/pages")).toHaveLength(3);
+    expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Document body" })).toBe(body);
+    expect(body).toHaveValue("Draft still saving");
+    expect(writes).toHaveLength(1);
+  } finally {
+    await act(async () => finishSave());
+  }
+  await screen.findByText("Saved");
+});
+
 it("autosaves a document using its current version and updates the saved status", async () => {
   const { writes } = setup();
   fireEvent.change(
