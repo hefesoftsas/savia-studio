@@ -131,7 +131,13 @@ uploaded blobs are cleaned up on a handled failure. See the deployment's
 on Cloudflare. Process termination or storage-cleanup failures may leave
 unreferenced blobs for operational cleanup.
 
-Autosave waits briefly after an edit and sends sequential versioned updates. A stale version produces a conflict instead of overwriting another user's update. The editor preserves the current draft and offers **Download draft** and **Reopen**. A downloaded draft is an explicit user export; Savia introduces no localStorage or IndexedDB document cache. A failed draft must be exported before closing the browser or reopening the page.
+Autosave waits briefly after an edit and sends sequential versioned updates.
+After a temporary connection or server failure, **Retry save** sends the latest
+open draft with the last confirmed version. If the server reports a version
+conflict, the editor preserves the draft and offers **Download draft** and
+**Reopen**. Download a failed draft before closing the browser or reopening the
+page to keep a copy of the edits. The open editor holds the draft in memory,
+and **Download draft** exports it to a file.
 
 **Share → Members** assigns reader or editor access to active teammates. Changing member sharing on a subpage changes its root's sharing. Removed memberships stop granting access. An empty member list means there are no other active teammates available; a failed request offers a retry instead of presenting an unusable save action.
 
@@ -172,9 +178,10 @@ including after navigating away and returning during the same session. This is
 session-only reuse, not a persistent offline replica: refreshing the browser
 clears these snapshots, and saving, uncached documents, attachments, history and
 uncached search still require a connection. Logout or identity changes clear the
-cache. Authorization failures evict cached reads. Page reads time out after 15
-seconds (including authentication lookup), allowing the existing Reload action
-to recover instead of displaying loading indefinitely.
+cache. A temporary refresh failure leaves the previously loaded links visible
+in the sidebar. An authorization failure on the index clears the cached reads
+and removes its links from the open views. Page reads time out after 15 seconds
+(including authentication lookup), so **Reopen** can retry a stalled read.
 
 ### Semantic search availability
 

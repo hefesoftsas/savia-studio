@@ -47,7 +47,7 @@ import {
   type PageSummary,
   type PagesArchive,
 } from "./client";
-import { PageSaveQueue } from "./save-queue";
+import { isRetryablePageSaveError, PageSaveQueue } from "./save-queue";
 import { PageEditor } from "./editor";
 import { SharePanel } from "./share-panel";
 import { HistoryWorkspace } from "./history-workspace";
@@ -651,6 +651,7 @@ function DocumentPane({
     ),
     [panel, setPanel] = useState<"share" | "history" | "delete" | null>(null),
     [leaveWarning, setLeaveWarning] = useState(false);
+  const [canRetrySave, setCanRetrySave] = useState(false);
   const [uploading, setUploading] = useState(false);
   const pendingUpload = useRef(false);
   const current = useRef(draft);
@@ -685,39 +686,44 @@ function DocumentPane({
       client.save(document.id, { ...next, version: expected }),
     ),
   );
-  const submit = useCallback(() => {
-    const next = current.current,
-      snapshot = getSnapshot(next);
-    if (!editable || !next.title.trim()) return;
-    if (snapshot === latestSent.current) {
-      if (snapshot === acknowledged.current)
-        setStatus((currentStatus) =>
-          currentStatus === "failed" ? currentStatus : "saved",
-        );
-      return;
-    }
-    latestSent.current = snapshot;
-    if (alive.current) setStatus("saving");
-    void queue.current
-      .save(next)
-      .then((saved) => {
-        acknowledged.current = snapshot;
-        if (alive.current) {
-          setVersion(saved.version);
-          const currentSnapshot = getSnapshot(current.current);
-          setStatus(
-            currentSnapshot === snapshot && latestSent.current === snapshot
-              ? "saved"
-              : "dirty",
+  const submit = useCallback(
+    (retry = false) => {
+      const next = current.current,
+        snapshot = getSnapshot(next);
+      if (!editable || !next.title.trim()) return;
+      if (snapshot === latestSent.current && !retry) {
+        if (snapshot === acknowledged.current)
+          setStatus((currentStatus) =>
+            currentStatus === "failed" ? currentStatus : "saved",
           );
-          savedCallback.current(saved);
-          if (currentSnapshot !== latestSent.current) submit();
-        }
-      })
-      .catch(() => {
-        if (alive.current) setStatus("failed");
-      });
-  }, [editable, getSnapshot]);
+        return;
+      }
+      latestSent.current = snapshot;
+      if (alive.current) setStatus("saving");
+      const save = retry ? queue.current.retry(next) : queue.current.save(next);
+      void save
+        .then((saved) => {
+          acknowledged.current = snapshot;
+          if (alive.current) {
+            setVersion(saved.version);
+            const currentSnapshot = getSnapshot(current.current);
+            const synchronized =
+              currentSnapshot === snapshot && latestSent.current === snapshot;
+            setStatus(synchronized ? "saved" : "dirty");
+            if (synchronized && !pendingUpload.current) setLeaveWarning(false);
+            savedCallback.current(saved);
+            if (currentSnapshot !== latestSent.current) submit();
+          }
+        })
+        .catch((error: unknown) => {
+          if (alive.current) {
+            setCanRetrySave(isRetryablePageSaveError(error));
+            setStatus("failed");
+          }
+        });
+    },
+    [editable, getSnapshot],
+  );
   const blocker = useBlocker(
     () => pendingUpload.current || hasUnsavedChanges(),
   );
@@ -937,11 +943,23 @@ function DocumentPane({
                 uploading
                   ? "Upload pending"
                   : status === "failed"
-                    ? "Save failed"
+                    ? canRetrySave
+                      ? "Temporary save failure"
+                      : "Save failed"
                     : "Unsaved leave",
               )}
             </p>
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
+              {status === "failed" && canRetrySave && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={uploading || !draft.title.trim()}
+                  onClick={() => submit(true)}
+                >
+                  {t("Retry save")}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"

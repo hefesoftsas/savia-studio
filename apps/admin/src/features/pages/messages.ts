@@ -271,6 +271,16 @@ export const pagesMessages = {
     "Changes could not be saved. Download your draft before reopening the page.",
     "Não foi possível salvar. Baixe seu rascunho antes de reabrir a página.",
   ],
+  "Temporary save failure": [
+    "No se pudo guardar la página. Puedes reintentar con el borrador abierto.",
+    "Could not save the page. You can retry with your draft still open.",
+    "Não foi possível salvar a página. Você pode tentar novamente com o rascunho aberto.",
+  ],
+  "Retry save": [
+    "Reintentar guardado",
+    "Retry save",
+    "Tentar salvar novamente",
+  ],
   "Download draft": ["Descargar borrador", "Download draft", "Baixar rascunho"],
   "Export as Markdown": [
     "Exportar como Markdown",

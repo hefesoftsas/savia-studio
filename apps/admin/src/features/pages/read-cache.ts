@@ -1,4 +1,5 @@
-import { ApiClientError, type ApiClient } from "@/api/api-client";
+import type { ApiClient } from "@/api/api-client";
+import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
 import type { PageDocument, PageSummary } from "./client";
 
 const FRESH_MS = 60_000;
@@ -7,6 +8,15 @@ const MAX_ENTRIES = 64;
 type Entry = { value: unknown; savedAt: number };
 let caches = new WeakMap<ApiClient, PagesReadCache>();
 let session = 0;
+const indexDenialListeners = new Set<(api: ApiClient) => void>();
+
+export function subscribePageIndexDenials(listener: (api: ApiClient) => void) {
+  indexDenialListeners.add(listener);
+  return () => {
+    indexDenialListeners.delete(listener);
+  };
+}
+
 if (typeof window !== "undefined") {
   const clear = () => {
     session++;
@@ -22,6 +32,7 @@ class PagesReadCache {
   private pending = new Map<string, Promise<unknown>>();
   private revision = 0;
   private readonly session = session;
+  constructor(private readonly api: ApiClient) {}
 
   peek<T>(key: string): T | undefined {
     const entry = this.entries.get(key);
@@ -74,13 +85,16 @@ class PagesReadCache {
         return value;
       })
       .catch((error: unknown) => {
+        const denied = isReadAccessDenied(error);
         if (
-          error instanceof ApiClientError &&
-          [401, 403, 404].includes(error.status)
+          this.session === session &&
+          this.pending.get(key) === request &&
+          (denied || isReadNotFound(error))
         ) {
-          this.entries.clear();
-          this.revision++;
-          this.pending.clear();
+          this.invalidate();
+          if (denied && key.startsWith("list:")) {
+            for (const listener of indexDenialListeners) listener(this.api);
+          }
         }
         throw error;
       })
@@ -125,7 +139,7 @@ class PagesReadCache {
 export function pagesReadCache(api: ApiClient) {
   let cache = caches.get(api);
   if (!cache) {
-    cache = new PagesReadCache();
+    cache = new PagesReadCache(api);
     caches.set(api, cache);
   }
   return cache;

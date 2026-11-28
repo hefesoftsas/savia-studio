@@ -261,7 +261,7 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
               </button>
             </div>
           )}
-          {!loading && !error && (
+          {!loading && (!error || pages.length > 0) && (
             <ul className="pages-tree-children" aria-label={t("Pages")}>
               {children(null).map((page) => row(page))}
               {!pages.length && (
