@@ -609,6 +609,10 @@ function App({
     runtime.apiBasePath,
     resolvedObjectName,
   ]);
+  const hubspotSummaryKey = useMemo(
+    () => ["summary", resolvedObjectName, "hubspot-total"],
+    [resolvedObjectName],
+  );
   const [listTotal, setListTotal] = useState<{
     scope: string;
     total: number | undefined;
@@ -617,6 +621,12 @@ function App({
   }>();
   const reportListTotal = useCallback(
     (result: RecordListTotal) => {
+      if (result.status === "revoked") {
+        activeQueryClient.removeQueries({
+          queryKey: hubspotSummaryKey,
+          exact: true,
+        });
+      }
       setListTotal((previous) => {
         const current = previous?.scope === totalScope ? previous : undefined;
         const minimumTotal =
@@ -640,7 +650,7 @@ function App({
           : { scope: totalScope, total, minimumTotal, status: result.status };
       });
     },
-    [totalScope],
+    [activeQueryClient, hubspotSummaryKey, totalScope],
   );
   const observedList =
     rendersRecordsTable && listTotal?.scope === totalScope
@@ -653,7 +663,7 @@ function App({
       observedList.status !== "rate-limited" &&
       observedList.status !== "revoked");
   const hubspotSummary = useQuery({
-    queryKey: ["summary", resolvedObjectName, "hubspot-total"],
+    queryKey: hubspotSummaryKey,
     queryFn: ({ signal }) =>
       api<{ total: number }>(
         `/records/${encodeURIComponent(resolvedObjectName)}/summary`,

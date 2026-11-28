@@ -1201,12 +1201,18 @@ it.each([0, 2])(
   },
 );
 
-it.each([404, 410])(
-  "drops HubSpot rows and the published total after a list returns %s",
-  async (status) => {
+it.each([
+  { status: 404, countFromSummary: false },
+  { status: 410, countFromSummary: true },
+])(
+  "drops HubSpot rows and the published total after a list returns $status",
+  async ({ status, countFromSummary }) => {
     const postMessage = vi.spyOn(window, "postMessage");
     const queryClient = createStudioQueryClient();
-    const summary = vi.fn(() => Response.json({ data: [], total: 6 }));
+    const freshSummary = Promise.withResolvers<Response>();
+    const summary = vi
+      .fn(() => freshSummary.promise)
+      .mockResolvedValueOnce(Response.json({ data: [], total: 6 }));
     let listReads = 0;
     try {
       setStudioRuntime({
@@ -1235,7 +1241,7 @@ it.each([404, 410])(
                   listReads === 1 ? "Contacto anterior" : "Contacto recuperado",
               },
             ],
-            total: listReads === 1 ? 6 : 2,
+            ...(countFromSummary ? {} : { total: listReads === 1 ? 6 : 2 }),
           });
         },
       });
@@ -1264,15 +1270,28 @@ it.each([404, 410])(
         type: "savia-studio-navigation",
         hubspotCount: undefined,
       });
-      expect(summary).not.toHaveBeenCalled();
+      expect(summary).toHaveBeenCalledTimes(countFromSummary ? 1 : 0);
+      postMessage.mockClear();
 
       fireEvent.click(
         within(warning).getByRole("button", { name: "Reintentar" }),
       );
       expect(await screen.findByText("Contacto recuperado")).toBeVisible();
+      if (countFromSummary) {
+        await waitFor(() => expect(summary).toHaveBeenCalledTimes(2));
+        expect(within(heading).queryByText("6")).not.toBeInTheDocument();
+        expect(postMessage).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            hubspotCount: { name: "hubspot_contacts", total: 6 },
+          }),
+          window.location.origin,
+        );
+        freshSummary.resolve(Response.json({ data: [], total: 2 }));
+      }
       expect(await within(heading).findByText("2")).toBeVisible();
       expect(listReads).toBe(3);
     } finally {
+      freshSummary.resolve(Response.json({ data: [], total: 2 }));
       postMessage.mockRestore();
     }
   },
