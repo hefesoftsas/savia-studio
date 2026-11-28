@@ -133,8 +133,10 @@ an export action.
 
 Studio shows the live record total in the heading and sidebar for the open
 HubSpot collection. The records screen uses the verified unfiltered list total
-and requests a summary only when the list cannot supply one. After a list rate
-limit, Studio waits for an eligible list response before requesting a summary.
+and requests a summary only when the list cannot supply one. Studio waits for
+a total consistent with the rows already read and any remaining page before
+showing the count. After a list rate limit, Studio waits for an eligible list
+response before requesting a summary.
 Search and saved view filters leave their totals in the table. Unopened
 HubSpot collections omit the count.
 The Mi día summary widget reports a HubSpot rate limit and keeps the last

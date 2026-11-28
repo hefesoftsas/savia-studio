@@ -612,21 +612,32 @@ function App({
   const [listTotal, setListTotal] = useState<{
     scope: string;
     total: number | undefined;
+    minimumTotal: number;
     status: RecordListTotal["status"];
   }>();
   const reportListTotal = useCallback(
     (result: RecordListTotal) => {
       setListTotal((previous) => {
         const current = previous?.scope === totalScope ? previous : undefined;
-        const total =
+        const minimumTotal =
+          result.status === "revoked"
+            ? 0
+            : (result.minimumTotal ?? current?.minimumTotal ?? 0);
+        const candidate =
           result.status === "verified"
             ? result.total
             : result.status === "revoked"
               ? undefined
               : current?.total;
-        return current?.status === result.status && current.total === total
+        const total =
+          candidate !== undefined && candidate >= minimumTotal
+            ? candidate
+            : undefined;
+        return current?.status === result.status &&
+          current.total === total &&
+          current.minimumTotal === minimumTotal
           ? current
-          : { scope: totalScope, total, status: result.status };
+          : { scope: totalScope, total, minimumTotal, status: result.status };
       });
     },
     [totalScope],
@@ -654,10 +665,11 @@ function App({
   });
   const remoteTotal = hubspotSummary.data?.total;
   const summaryTotal =
+    (!rendersRecordsTable || observedList !== undefined) &&
     !hubspotSummary.isError &&
     typeof remoteTotal === "number" &&
     Number.isSafeInteger(remoteTotal) &&
-    remoteTotal >= 0
+    remoteTotal >= (observedList?.minimumTotal ?? 0)
       ? remoteTotal
       : undefined;
   const hubspotTotal =

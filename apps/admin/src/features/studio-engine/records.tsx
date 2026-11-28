@@ -583,7 +583,7 @@ export default function Records({
     (result: RecordListTotal) => {
       onCollectionTotal?.(
         result.status === "verified" && !unfiltered
-          ? { status: "unavailable" }
+          ? { status: "unavailable", minimumTotal: result.minimumTotal }
           : result,
       );
     },

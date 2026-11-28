@@ -4,7 +4,10 @@ import { render } from "./locale-test-render";
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ListContextProvider, useListContext } from "ra-core";
-import { RetainedListResults } from "../retained-list-results";
+import {
+  RetainedListResults,
+  type RecordListTotal,
+} from "../retained-list-results";
 afterEach(cleanup);
 function Rows() {
   const { data, isPending } = useListContext();
@@ -20,11 +23,15 @@ let client = new QueryClient();
 function View({
   scope = "people",
   refetch = async () => {},
+  onListTotal,
   ...value
 }: {
   scope?: string;
   refetch?: () => Promise<unknown>;
+  onListTotal?: (result: RecordListTotal) => void;
   data?: { id: string; name: string }[];
+  total?: number;
+  meta?: { recordOffset: number; pageLimitReached?: boolean };
   error?: Error;
   isPending?: boolean;
   isFetching?: boolean;
@@ -35,20 +42,41 @@ function View({
       <ListContextProvider
         value={
           {
+            total: 1,
             ...value,
             resource: scope,
             refetch,
-            total: 1,
           } as never
         }
       >
-        <RetainedListResults scope={scope}>
+        <RetainedListResults scope={scope} onListTotal={onListTotal}>
           <Rows />
         </RetainedListResults>
       </ListContextProvider>
     </QueryClientProvider>
   );
 }
+it("uses the scanned offset and the provider continuation at the page limit", () => {
+  const onListTotal = vi.fn();
+  const data = [
+    { id: "51", name: "First row" },
+    { id: "52", name: "Second row" },
+  ];
+  render(
+    <View
+      data={data}
+      total={52}
+      meta={{ recordOffset: 50, pageLimitReached: true }}
+      onListTotal={onListTotal}
+    />,
+  );
+
+  expect(onListTotal).toHaveBeenLastCalledWith({
+    status: "verified",
+    total: undefined,
+    minimumTotal: 53,
+  });
+});
 it("keeps successful rows visible after an interrupted page change and exposes retry", () => {
   const { rerender } = render(<View data={[{ id: "1", name: "Ana" }]} />);
   rerender(<View isPending isFetching />);

@@ -8,8 +8,11 @@ import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 
 export type RecordListTotal =
-  | { status: "verified"; total: number | undefined }
-  | { status: "unavailable" | "rate-limited" | "revoked" };
+  | { status: "verified"; total: number | undefined; minimumTotal: number }
+  | {
+      status: "unavailable" | "rate-limited" | "revoked";
+      minimumTotal?: number;
+    };
 
 /** Retain one successful page within its authorization/collection scope. */
 export function RetainedListResults({
@@ -25,6 +28,9 @@ export function RetainedListResults({
   const locale = useAppLocale();
 
   const context = useListContext();
+  const recordOffset = context.meta?.recordOffset;
+  const moreRecords =
+    context.hasNextPage === true || context.meta?.pageLimitReached === true;
   const saved = useRef<
     { scope: string; data: RaRecord[]; total: number | undefined } | undefined
   >(undefined);
@@ -112,13 +118,21 @@ export function RetainedListResults({
       context.data !== undefined
     ) {
       saved.current = { scope, data: context.data, total: context.total };
+      const offset =
+        typeof recordOffset === "number" &&
+        Number.isSafeInteger(recordOffset) &&
+        recordOffset >= 0
+          ? recordOffset
+          : 0;
+      const minimumTotal = offset + context.data.length + Number(moreRecords);
       const validTotal =
         typeof context.total === "number" &&
         Number.isSafeInteger(context.total) &&
-        context.total >= 0;
+        context.total >= minimumTotal;
       onListTotal?.({
         status: "verified",
         total: validTotal ? context.total : undefined,
+        minimumTotal,
       });
     }
   }, [
@@ -132,6 +146,8 @@ export function RetainedListResults({
     context.error,
     context.isPending,
     context.isPlaceholderData,
+    moreRecords,
+    recordOffset,
   ]);
   if (denied) return <p role="alert">{context.error?.message}</p>;
   const previous = saved.current?.scope === scope ? saved.current : undefined;
