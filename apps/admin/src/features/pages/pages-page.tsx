@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useNavigate,
+  useLocation,
   useParams,
   useSearchParams,
   useBlocker,
@@ -114,6 +115,7 @@ export function PagesPage({
     navigate = useNavigate(),
     { pageId } = useParams();
   const [searchParams] = useSearchParams();
+  const { key: routeKey } = useLocation();
   const issueProviders = useIssueProviders(services.apiClient);
   const {
     client,
@@ -127,8 +129,12 @@ export function PagesPage({
     pageId ? (client.cachedDocument(pageId) ?? null) : null,
   );
   const [error, setError] = useState(false),
-    [busy, setBusy] = useState(false),
+    [creating, setCreating] = useState(false),
     [generation, setGeneration] = useState(0);
+  const [bindingRouteKey, setBindingRouteKey] = useState<string>();
+  const [creationRouteKey, setCreationRouteKey] = useState<string>();
+  const busy =
+    creating || bindingRouteKey === routeKey || creationRouteKey === routeKey;
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false),
     [archiveFile, setArchiveFile] = useState<File | null>(null),
     [archiveBusy, setArchiveBusy] = useState(false),
@@ -184,7 +190,7 @@ export function PagesPage({
     const key = JSON.stringify({ domain, collection, recordId });
     let active = true;
     setError(false);
-    setBusy(true);
+    setBindingRouteKey(routeKey);
     let request = bindingRequests.get(key);
     if (!request) {
       request = client.resolveBinding({
@@ -209,15 +215,23 @@ export function PagesPage({
       })
       .finally(() => {
         if (bindingRequests.get(key) === request) bindingRequests.delete(key);
-        if (active) setBusy(false);
+        if (active) setBindingRouteKey(undefined);
       });
     return () => {
       active = false;
     };
-  }, [searchParams, client, navigate, pageId, bindingRequests, generation]);
+  }, [
+    searchParams,
+    client,
+    navigate,
+    pageId,
+    bindingRequests,
+    generation,
+    routeKey,
+  ]);
   async function create(parentId?: string, kind: "page" | "folder" = "page") {
     if (!canLeave.current()) return;
-    setBusy(true);
+    setCreating(true);
     try {
       const page = await client.create({
         title: t(kind === "folder" ? "Untitled folder" : "Untitled"),
@@ -228,7 +242,7 @@ export function PagesPage({
     } catch {
       setError(true);
     } finally {
-      setBusy(false);
+      setCreating(false);
     }
   }
   const createRequests = useRef(new Map<string, Promise<PageDocument>>());
@@ -247,7 +261,7 @@ export function PagesPage({
       });
       createRequests.current.set(key, request);
     }
-    setBusy(true);
+    setCreationRouteKey(routeKey);
     void request
       .then((page) => {
         if (active) {
@@ -258,14 +272,23 @@ export function PagesPage({
         if (active) setError(true);
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active) setCreationRouteKey(undefined);
         if (createRequests.current.get(key) === request)
           createRequests.current.delete(key);
       });
     return () => {
       active = false;
     };
-  }, [pageId, requestKind, requestParent, client, navigate, t, refresh]);
+  }, [
+    pageId,
+    requestKind,
+    requestParent,
+    client,
+    navigate,
+    t,
+    refresh,
+    routeKey,
+  ]);
   const byId = new Map(pages.map((page) => [page.id, page]));
   async function exportAllPages() {
     setArchiveBusy(true);

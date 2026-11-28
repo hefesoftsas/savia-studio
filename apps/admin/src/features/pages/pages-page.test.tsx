@@ -430,7 +430,7 @@ it("blocks navigation while an attachment is uploading", async () => {
   expect(screen.getByRole("textbox", { name: "Document body" })).toBeVisible();
 });
 
-function renderPagesHome(fetcher: typeof fetch) {
+function renderPagesHome(fetcher: typeof fetch, initialEntries = ["/pages"]) {
   const api = new ApiClient({
     baseUrl: "https://savia.test",
     tokenSource: { getAccessToken: async () => null },
@@ -443,11 +443,85 @@ function renderPagesHome(fetcher: typeof fetch) {
         element: <PagesPage services={{ apiClient: api }} />,
       },
     ],
-    { initialEntries: ["/pages"] },
+    { initialEntries },
   );
   render(<RouterProvider router={router} />);
   return { api, router };
 }
+
+it.each([
+  ["a Studio record note", boundRecordRoute],
+  ["a new folder", "/pages?create=folder"],
+  ["a new page", "/pages?create=page"],
+])(
+  "keeps the Pages home usable after leaving a pending route for %s",
+  async (_label, route) => {
+    let complete!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    const created: PageDocument = {
+      id: "created-page",
+      rootId: "created-page",
+      parentId: null,
+      ownerId: "user",
+      title: "Created in the background",
+      kind: "page",
+      role: "owner",
+      version: 1,
+      isShared: false,
+      updatedAt: "2026-10-01T10:00:00Z",
+      binding: null,
+      content: [],
+    };
+    const start = vi.fn();
+    const { router } = renderPagesHome(
+      async (_input, init) => {
+        if (init?.method !== "POST") return Response.json({ data: [] });
+        start();
+        return pending;
+      },
+      ["/pages", route],
+    );
+
+    try {
+      await waitFor(() => expect(start).toHaveBeenCalledOnce());
+      const newPage = screen.getByRole("button", { name: "New page" });
+      expect(newPage).toBeDisabled();
+
+      await act(async () => {
+        await router.navigate(-1);
+      });
+
+      expect(router.state.location.pathname).toBe("/pages");
+      expect(router.state.location.search).toBe("");
+      expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "New folder" })).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Pages options" }),
+      ).toBeEnabled();
+      expect(
+        await screen.findByText("A place for your ideas and projects"),
+      ).toBeVisible();
+
+      await act(async () => {
+        await router.navigate(1);
+      });
+      expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+      expect(start).toHaveBeenCalledOnce();
+      await act(async () => {
+        await router.navigate(-1);
+      });
+      expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+    } finally {
+      await act(async () => complete(Response.json({ data: created })));
+    }
+    await screen.findByRole("link", { name: /^Created in the background/ });
+    expect(router.state.location.pathname).toBe("/pages");
+    expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+    expect(start).toHaveBeenCalledOnce();
+  },
+);
 
 async function openPagesOptions(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
