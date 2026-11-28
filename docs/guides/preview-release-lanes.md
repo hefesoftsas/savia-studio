@@ -288,6 +288,8 @@ The existing browser modules `data.ts`, `types.ts`, `widget-messages.ts`, and
 directly under `apps/admin/src/features/my-day-widgets/` are also eligible.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
+The frontend lane also covers edits to the shared browser query helpers
+`apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and
