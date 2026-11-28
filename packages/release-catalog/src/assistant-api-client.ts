@@ -79,11 +79,21 @@ export type SaviaExtensionStatus = {
 
 type ErrorResponse = { error?: string | { code?: string; message?: string } };
 
+class SaviaApiResponseError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function apiResponseError(
   status: number,
   retryAt: number | undefined,
   payload?: ErrorResponse | null,
-): Error {
+): SaviaApiResponseError {
   const error = payload?.error;
   const code =
     typeof error === "object" && typeof error?.code === "string"
@@ -98,7 +108,11 @@ function apiResponseError(
     retryAt === undefined
       ? ""
       : ` Retry after ${new Date(retryAt).toISOString()}.`;
-  return new Error(`${status} ${code}: ${message}${retry}`);
+  return new SaviaApiResponseError(
+    status,
+    code,
+    `${status} ${code}: ${message}${retry}`,
+  );
 }
 
 function encode(value: string): string {
@@ -601,10 +615,7 @@ export class SaviaApiClient {
           "HubSpot collection aggregates do not support structured filters.",
         );
       if (!options.groupBy && options.amountField === undefined) {
-        const response = await this.request<{ total?: number }>(
-          `${path}/summary`,
-        );
-        return { total: collectionTotal(response.total) };
+        return { total: await this.readSummaryTotal(path) };
       }
     }
     if (!options.groupBy && options.amountField !== undefined && !hubspot)
@@ -635,7 +646,31 @@ export class SaviaApiClient {
           : JSON.stringify(options.filters),
       );
     }
-    return this.request(`${path}/summary?${params}`);
+    try {
+      return await this.request(`${path}/summary?${params}`);
+    } catch (error) {
+      if (
+        !hubspot ||
+        !(error instanceof SaviaApiResponseError) ||
+        error.status !== 422 ||
+        error.code !== "HUBSPOT_SUMMARY_LIMIT"
+      )
+        throw error;
+      const total = await this.readSummaryTotal(path);
+      if (total === null) throw error;
+      return {
+        total,
+        breakdownAvailable: false,
+        breakdownError: error.message,
+      };
+    }
+  }
+
+  private async readSummaryTotal(path: string): Promise<number | null> {
+    const response = await this.request<{ total?: unknown } | null>(
+      `${path}/summary`,
+    );
+    return collectionTotal(response?.total);
   }
 
   async getStudioRecord(

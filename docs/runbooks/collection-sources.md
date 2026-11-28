@@ -174,6 +174,10 @@ page size. Its reported total stays unknown if the listed rows and the
 continuation indicate more records than the supplied total.
 The assistant's tools preserve provider error messages and include the retry
 time when the API supplies a valid `Retry-After` header for a rate limit.
+If a HubSpot breakdown exceeds Savia's summary scan limit, the aggregate tool
+checks the total separately. A verified count is returned with
+`breakdownAvailable: false` and the reason the requested groups or amount are
+unavailable.
 Each Savia API read has a 15-second deadline that includes consuming the
 response body. A timed-out read returns an error to the assistant.
 
