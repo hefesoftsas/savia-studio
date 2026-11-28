@@ -91,8 +91,11 @@ export function RetainedListResults({
     ? formatRetryTime(context.error, intlLocale(locale))
     : undefined;
   const denied = status === 401 || status === 403;
-  const disconnected = failure?.code === "HUBSPOT_CONNECTION_UNAVAILABLE";
-  const invalidated = denied || disconnected;
+  const collectionUnavailable =
+    status === 404 ||
+    status === 410 ||
+    failure?.code === "HUBSPOT_CONNECTION_UNAVAILABLE";
+  const invalidated = denied || collectionUnavailable;
   // Only invalidate on a new failure or data change. The query cache can
   // report a successful retry before the list context clears its error.
   useEffect(() => {
@@ -150,8 +153,9 @@ export function RetainedListResults({
     recordOffset,
   ]);
   if (denied) return <p role="alert">{context.error?.message}</p>;
-  const previous = saved.current?.scope === scope ? saved.current : undefined;
-  const current = currentRevoked ? undefined : context.data;
+  const previous =
+    !invalidated && saved.current?.scope === scope ? saved.current : undefined;
+  const current = invalidated || currentRevoked ? undefined : context.data;
   const retained = current === undefined && previous !== undefined;
   const data = current ?? previous?.data;
   const updating = context.isFetching || context.isPlaceholderData;
@@ -167,7 +171,7 @@ export function RetainedListResults({
       >
         {updating
           ? t("Actualizando resultados…")
-          : readOnly && !disconnected
+          : readOnly && !collectionUnavailable
             ? t("Mostrando los últimos resultados disponibles.")
             : ""}
       </div>
@@ -225,7 +229,7 @@ export function RetainedListResults({
         }
       >
         <div aria-busy={Boolean(updating)} inert={readOnly || undefined}>
-          {!disconnected && children}
+          {!collectionUnavailable && children}
         </div>
       </ListContextProvider>
     </>

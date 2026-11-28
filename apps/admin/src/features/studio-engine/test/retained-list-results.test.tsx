@@ -177,18 +177,21 @@ it("clears retained and placeholder rows when the resource cache is reset or rem
   }
 });
 
-it("does not restore the same placeholder array after a denied refetch", () => {
-  const data = [{ id: "secret", name: "Private person" }];
-  const { rerender } = render(<View data={data} />);
-  rerender(
-    <View
-      data={data}
-      error={Object.assign(new Error("Forbidden"), { status: 403 })}
-    />,
-  );
-  rerender(<View data={data} isPlaceholderData isFetching />);
-  expect(screen.queryByText("Private person")).not.toBeInTheDocument();
-});
+it.each([403, 404, 410])(
+  "keeps invalidated placeholder rows hidden after a %i refetch",
+  (status) => {
+    const data = [{ id: "secret", name: "Private person" }];
+    const { rerender } = render(<View data={data} />);
+    rerender(
+      <View
+        data={data}
+        error={Object.assign(new Error("Collection unavailable"), { status })}
+      />,
+    );
+    rerender(<View data={data} isPlaceholderData isFetching />);
+    expect(screen.queryByText("Private person")).not.toBeInTheDocument();
+  },
+);
 
 it("accepts an authoritative refetch after denied access even when structural sharing reuses an array", async () => {
   client = new QueryClient();

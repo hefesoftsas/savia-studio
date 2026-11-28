@@ -104,6 +104,10 @@ The baseline table above records the original findings. This implementation audi
 
 Shell, query and transport regressions cover profile-preserved DOM, genuine principal remount/revocation, current-tenant deduplication, 200 ms bursts, shared identical consumers, in-flight follow-up, cancellation and blocked editors. PWA/lazy-module deployment recovery remains an intentional document reload boundary with existing bounded recovery tests.
 
+Studio clears the displayed rows and collection total when its list endpoint
+reports that the collection was not found or is gone. **Retry** reads the current
+list and displays rows and a total once they are available again.
+
 ## Controlled browser evidence
 
 Chrome exercised the development-only read-stability fixture using the real admin QueryClient, read keys and invalidation scheduler. This synthetic fixture uses no provider credentials, payload logs or persisted client state. Two mounted consumers made one initial read. Ten hints produced one additional read. Ten further hints while a held read was pending produced exactly one follow-up after release. Both consumer instances and the typed draft remained unchanged during pending reads and transient errors. A 403 removed both consumers' protected data. Explicit retry restored it. The same checks retained the draft at a 390 × 844 viewport.
