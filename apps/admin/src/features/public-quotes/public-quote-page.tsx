@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "@/api/request-timeout";
 import { publicQuoteReportSchema } from "@savia/studio-shared/public-quote";
 import type { PublicQuoteReport } from "@savia/studio-shared/public-quote";
 import { z } from "zod";
@@ -154,12 +155,13 @@ export function PublicQuotePage({ token }: { token: string }) {
       setLoading(false);
       return () => controller.abort();
     }
-    void fetch(endpoint, {
-      credentials: "omit",
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
+    void withRequestTimeout(
+      async (signal) => {
+        const response = await fetch(endpoint, {
+          credentials: "omit",
+          cache: "no-store",
+          signal,
+        });
         if (!response.ok) throw new Error(text.unavailable);
         const parsed = publicQuoteResponseSchema.safeParse(
           await response.json(),
@@ -167,7 +169,13 @@ export function PublicQuotePage({ token }: { token: string }) {
         if (!parsed.success) throw new Error(text.unavailable);
         if (new Date(parsed.data.expiresAt).getTime() <= Date.now())
           throw new Error(text.unavailable);
-        if (!controller.signal.aborted) setResult(parsed.data);
+        return parsed.data;
+      },
+      REQUEST_TIMEOUT_MS,
+      controller.signal,
+    )
+      .then((report) => {
+        if (!controller.signal.aborted) setResult(report);
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;

@@ -1,10 +1,12 @@
 import {
+  act,
   cleanup,
   render,
   screen,
   fireEvent,
   waitFor,
 } from "@testing-library/react";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { afterEach, expect, it, vi } from "vitest";
 import { PublicQuotePage } from "./public-quote-page";
 
@@ -132,6 +134,37 @@ it("offers retry when the public link cannot be loaded", async () => {
   );
   expect(await screen.findByText("COT-2026-1042")).toBeInTheDocument();
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+});
+
+it("lets a visitor retry after the quote response body stalls", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(new ReadableStream()))
+      .mockResolvedValueOnce(
+        Response.json({ report, expiresAt: futureExpiration() }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PublicQuotePage token={"a".repeat(64)} />);
+    const signal = fetchMock.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar el resultado.",
+    );
+    expect(signal?.aborted).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Intentarlo de nuevo" }),
+      );
+    });
+    expect(screen.getByText(report.reference)).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("renders verified proposals when analysis is absent", async () => {

@@ -877,6 +877,7 @@ export function PublicQuoteForm({
   }
 
   function goPrev() {
+    if (pending) return;
     setParseError("");
     setStep((s) => Math.max(s - 1, 0));
   }
@@ -1349,7 +1350,12 @@ export function PublicQuoteForm({
 
           <div className="public-quote-actions">
             {step > 0 && (
-              <Button type="button" variant="outline" onClick={goPrev}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={goPrev}
+                disabled={pending}
+              >
                 {t("Anterior")}
               </Button>
             )}

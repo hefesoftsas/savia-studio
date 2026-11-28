@@ -12,6 +12,7 @@ import {
   parseTenantBranding,
   type TenantBranding,
 } from "@savia/tenant-host/branding";
+import { isOfflineError } from "@/offline/offline-error";
 
 type BrandingContext = {
   branding: TenantBranding | null;
@@ -46,13 +47,19 @@ export function TenantBrandingProvider({
             signal: controller.signal,
           },
         );
+        if (
+          isOfflineError(response) ||
+          response.status === 408 ||
+          response.status === 429
+        )
+          return;
         if (!response.ok) throw new Error("Branding unavailable");
         const body = (await response.json()) as { data?: unknown };
         const value = parseTenantBranding(body?.data);
         if (!controller.signal.aborted)
           setSnapshot({ hostname, branding: value });
-      } catch {
-        if (!controller.signal.aborted)
+      } catch (error) {
+        if (!controller.signal.aborted && !isOfflineError(error))
           setSnapshot({ hostname, branding: null });
       }
     },

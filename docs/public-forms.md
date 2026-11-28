@@ -31,6 +31,8 @@ link type because their payload is an immutable allowlisted quote report, not a
 form definition or permission to submit another quote. WhatsApp-created reports
 expire after seven days and can be revoked by an active tenant administrator
 from the quote link manager; opening one never starts provider or model work.
+The report read has a 15-second deadline, including its response body. If it
+times out, the visitor can retry the same link.
 
 Savia keeps an internal random short code as a fallback. When Shlink is configured,
 it also creates a short URL on the self-hosted `go.cloud.hefesoft.com` domain and
@@ -121,7 +123,9 @@ cookie notice and action buttons. An invalid quote row is counted as
 unavailable and leaves the other results visible. While providers respond, the wizard shows
 elapsed time and any progress it receives from the anonymous per-submission
 status endpoint, checking about every five seconds while the tab is visible
-and the submission is pending. Links configured for acknowledgement only keep prices out
+and the submission is pending. The wizard keeps the visitor on the final
+step during submission so progress and status recovery stay available.
+Links configured for acknowledgement only keep prices out
 of both the receipt and progress responses. Raw provider responses, credentials
 and customer identifiers are never returned. A single submission can call
 each enabled provider once, so its cost
