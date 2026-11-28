@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "@/api/api-client";
+import { isReadAccessDenied } from "@/queries/read-state";
 import { PagesClient, type PageSummary } from "./client";
 import { subscribePageChanges } from "./page-events";
+import { subscribePageIndexDenials } from "./read-cache";
 
 export function usePagesIndex(api: ApiClient, enabled = true, query = "") {
   const client = useMemo(() => new PagesClient(api), [api]);
@@ -25,8 +27,14 @@ export function usePagesIndex(api: ApiClient, enabled = true, query = "") {
           setPages(result);
           setError(false);
         }
-      } catch {
-        if (current === request.current) setError(true);
+      } catch (error: unknown) {
+        if (current === request.current) {
+          if (isReadAccessDenied(error)) {
+            loaded.current = false;
+            setPages([]);
+          }
+          setError(true);
+        }
       } finally {
         if (current === request.current) setLoading(false);
       }
@@ -48,6 +56,17 @@ export function usePagesIndex(api: ApiClient, enabled = true, query = "") {
       request.current++;
     };
   }, [enabled, refresh, client, query]);
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribePageIndexDenials((deniedClient) => {
+      if (deniedClient !== api) return;
+      request.current++;
+      loaded.current = false;
+      setPages([]);
+      setError(true);
+      setLoading(false);
+    });
+  }, [api, enabled]);
   useEffect(
     () =>
       subscribePageChanges((change) => {

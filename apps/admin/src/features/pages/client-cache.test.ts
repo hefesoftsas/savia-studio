@@ -167,6 +167,64 @@ it("evicts denied documents instead of falling back to a cached copy", async () 
   await expect(client.get("notes", true)).rejects.toThrow();
   expect(client.cachedDocument("notes")).toBeUndefined();
 });
+
+it.each([401, 403])(
+  "clears both mounted indexes after one index refresh receives HTTP %s",
+  async (status) => {
+    const { api, fetcher } = setup();
+    const workspace = renderHook(() => usePagesIndex(api));
+    const sidebar = renderHook(() => usePagesIndex(api));
+    await waitFor(() => {
+      expect(workspace.result.current.pages).toHaveLength(1);
+      expect(sidebar.result.current.pages).toHaveLength(1);
+    });
+    fetcher.mockResolvedValueOnce(
+      Response.json({ error: { code: "DENIED" } }, { status }),
+    );
+
+    await act(async () => workspace.result.current.refresh());
+
+    expect(workspace.result.current.pages).toEqual([]);
+    expect(sidebar.result.current.pages).toEqual([]);
+    expect(workspace.result.current.error).toBe(true);
+    expect(sidebar.result.current.error).toBe(true);
+
+    await act(async () => sidebar.result.current.refresh());
+    expect(sidebar.result.current.pages).toEqual([page]);
+    expect(sidebar.result.current.error).toBe(false);
+  },
+);
+
+it("keeps the new index when a superseded read reports a late denial", async () => {
+  const { api, client, fetcher } = setup();
+  const { result } = renderHook(() => usePagesIndex(api));
+  await waitFor(() => expect(result.current.pages).toHaveLength(1));
+
+  let rejectRead!: (response: Response) => void;
+  fetcher.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        rejectRead = resolve;
+      }),
+  );
+  const obsolete = client.list("", true);
+  const expectedFailure = expect(obsolete).rejects.toThrow();
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    await client.save("notes", {
+      title: "Confirmed changes",
+      content: [],
+      version: 1,
+    });
+    rejectRead(Response.json({ error: "Denied" }, { status: 403 }));
+    await expectedFailure;
+  });
+
+  expect(client.cachedList()?.[0].title).toBe("Confirmed changes");
+  expect(result.current.pages[0]?.title).toBe("Confirmed changes");
+  expect(result.current.error).toBe(false);
+});
+
 it("removes a deleted document from retained reads and the index", async () => {
   const { client } = setup();
   await client.list();

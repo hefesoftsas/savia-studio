@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -15,12 +16,13 @@ import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import { PagesSidebar } from "./pages-sidebar";
 import { PagesPage } from "./pages-page";
 import { PagesClient, type PageDocument } from "./client";
+import { publishPageChange } from "./page-events";
 
 vi.mock("./editor", () => ({
   PageEditor: () => <textarea aria-label="Document body" />,
 }));
 afterEach(cleanup);
-function setup(route = "/pages/project") {
+function setup(route = "/pages/project", indexFailure?: () => Response | void) {
   const common = {
     ownerId: "owner",
     version: 1,
@@ -56,6 +58,10 @@ function setup(route = "/pages/project") {
     fetcher: async (input, init) => {
       const url = new URL(String(input));
       if (init?.method === "GET") reads.push(url.pathname);
+      if (init?.method === "GET" && url.pathname === "/v1/pages") {
+        const failure = indexFailure?.();
+        if (failure) return failure;
+      }
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         creates.push(body);
@@ -210,4 +216,19 @@ it("loads one shared index and keeps it local after an autosave", async () => {
   });
   await screen.findByRole("link", { name: "Updated notes" });
   expect(reads.filter((path) => path === "/v1/pages")).toHaveLength(1);
+});
+
+it("keeps the sidebar links available when an index refresh fails temporarily", async () => {
+  let offline = false;
+  const { api } = setup("/pages/notes", () => {
+    if (offline) return Response.json({ error: "Offline" }, { status: 503 });
+  });
+  const link = await screen.findByRole("link", { name: "Launch notes" });
+  link.focus();
+  offline = true;
+  act(() => publishPageChange({ api }));
+
+  await screen.findAllByRole("alert");
+  expect(screen.getByRole("link", { name: "Launch notes" })).toBe(link);
+  expect(link).toHaveFocus();
 });
