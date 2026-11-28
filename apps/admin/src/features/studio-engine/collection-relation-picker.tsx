@@ -41,12 +41,13 @@ export function CollectionRelationPicker(props: IFieldProps) {
         : []
   ).map(String);
   useEffect(() => {
+    if (query === search) return;
     const timer = setTimeout(() => {
       setSearch(query);
       setPage(1);
     }, 250);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, search]);
   const options = useQuery({
     queryKey: [
       "relation-options",
