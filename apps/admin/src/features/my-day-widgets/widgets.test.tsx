@@ -170,49 +170,67 @@ it.each([[null], [{ value: "Lead" }], [{ value: "Lead", count: -1 }]])(
   },
 );
 
-it("shows the verified HubSpot count when a group amount is unavailable", async () => {
-  const widget = {
-    id: "deals-without-amount",
-    kind: "summary" as const,
-    apiBasePath: "/v1/studio/14",
-    collection: "hubspot_deals",
-    config: { statusField: "dealstage", amountField: "amount" },
-  };
-  const get = vi.fn(async (path: string) => {
-    if (path.endsWith("/objects"))
-      return {
-        data: [
-          {
-            name: widget.collection,
-            config: {
-              fields: {
-                dealstage: { type: "Dropdown" },
-                amount: { type: "Number" },
+it.each([
+  { kind: "summary" as const, Body: SummaryWidgetBody },
+  { kind: "chart" as const, Body: ChartWidgetBody },
+])(
+  "shows each verified HubSpot group in the $kind when one amount is unavailable",
+  async ({ kind, Body }) => {
+    const widget = {
+      id: "deals-without-amount",
+      kind,
+      apiBasePath: "/v1/studio/14",
+      collection: "hubspot_deals",
+      config: {
+        statusField: "dealstage",
+        groupField: "dealstage",
+        amountField: "amount",
+      },
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith("/objects"))
+        return {
+          data: [
+            {
+              name: widget.collection,
+              config: {
+                fields: {
+                  dealstage: { type: "Dropdown" },
+                  amount: { type: "Number" },
+                },
+                studio: { collection: { kind: "crm", sourceId: "hubspot" } },
               },
-              studio: { collection: { kind: "crm", sourceId: "hubspot" } },
             },
-          },
-        ],
-      };
-    if (path.endsWith("/summary?group=dealstage&amountField=amount"))
-      return {
-        total: 3,
-        data: [
-          { value: "Qualified", count: 2 },
-          { value: "Won", count: 1, amount: 20.5 },
-        ],
-      };
-    throw new Error(`Unexpected endpoint: ${path}`);
-  });
-  render(<SummaryWidgetBody apiClient={{ get } as never} widget={widget} />);
+          ],
+        };
+      if (path.endsWith("/summary?group=dealstage&amountField=amount"))
+        return {
+          total: 4,
+          data: [
+            { value: "Qualified", count: 2 },
+            { value: "Won", count: 1, amount: 20.5 },
+            { value: "Holding", count: 1, amount: 0 },
+          ],
+        };
+      throw new Error(`Unexpected endpoint: ${path}`);
+    });
+    render(<Body apiClient={{ get } as never} widget={widget} />);
 
-  expect(await screen.findByText("3")).toBeVisible();
-  expect(
-    screen.getByText("El desglose por estado no está disponible."),
-  ).toBeVisible();
-  expect(screen.queryByText("Qualified")).not.toBeInTheDocument();
-  expect(get).toHaveBeenCalledTimes(2);
-});
+    expect(await screen.findByText("Qualified")).toBeVisible();
+    expect(screen.getByText("Won")).toBeVisible();
+    expect(screen.getByText(/Importe no disponible/)).toBeVisible();
+    expect(screen.getByText(/20,5/)).toBeVisible();
+    if (kind === "summary") {
+      expect(screen.getByText("4")).toBeVisible();
+      expect(screen.getByText("2")).toBeVisible();
+      expect(screen.getByText("0")).toBeVisible();
+    } else {
+      expect(screen.getByRole("img", { name: "Qualified: 2" })).toBeVisible();
+      expect(screen.getByText("0 · 1")).toBeVisible();
+    }
+    expect(get).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("hides the previous summary after session clearance without reading during logout", async () => {
   const widget = {

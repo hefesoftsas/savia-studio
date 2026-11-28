@@ -246,6 +246,11 @@ export const widgetMessages = {
     "The status breakdown is unavailable.",
     "O detalhamento por status não está disponível.",
   ],
+  "Amount unavailable": [
+    "Importe no disponible",
+    "Amount unavailable",
+    "Valor indisponível",
+  ],
   records: ["registros", "records", "registros"],
   "No status field: showing the collection total.": [
     "Sin campo de estado: muestra el total de la colección.",

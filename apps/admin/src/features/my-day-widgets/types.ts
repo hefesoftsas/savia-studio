@@ -53,5 +53,5 @@ export type WidgetRecordsPage = {
 export type WidgetSummaryGroup = {
   value: string;
   count: number;
-  amount: number;
+  amount?: number;
 };

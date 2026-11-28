@@ -66,7 +66,12 @@ function formatCount(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
 }
 
-function formatAmount(value: number, locale: string): string {
+function formatAmount(
+  value: number | undefined,
+  locale: string,
+  unavailable: string,
+): string {
+  if (value === undefined) return unavailable;
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
     value,
   );
@@ -578,7 +583,11 @@ export function SummaryWidgetBody({
               </span>
               {amountField ? (
                 <span className="tabular-nums text-muted-foreground">
-                  {formatAmount(group.amount, uiLocale)}
+                  {formatAmount(
+                    group.amount,
+                    uiLocale,
+                    t("Amount unavailable"),
+                  )}
                 </span>
               ) : null}
               <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums">
@@ -833,7 +842,7 @@ export function ChartWidgetBody({
               </span>
               <span className="tabular-nums text-muted-foreground">
                 {amountField
-                  ? `${formatAmount(group.amount, uiLocale)} · `
+                  ? `${formatAmount(group.amount, uiLocale, t("Amount unavailable"))} · `
                   : ""}
                 {formatCount(group.count, uiLocale)}
               </span>
