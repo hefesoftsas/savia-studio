@@ -266,7 +266,11 @@ export const Layout = (props: CoreLayoutProps) => {
   const viewingBookings = matchPath("/bookings", pathname) !== null;
   const organizationPickerHref =
     tenant.scopeStatus === "error" && viewingBookings
-      ? bookingOrganizationPickerHref(window.location.hostname, search)
+      ? bookingOrganizationPickerHref(
+          window.location.hostname,
+          search,
+          !tenant.isDedicated,
+        )
       : undefined;
   const [errorInfo, setErrorInfo] = useState<ErrorInfo | undefined>(undefined);
   const [cookieConsentDecided, setCookieConsentDecided] =

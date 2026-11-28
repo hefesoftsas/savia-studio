@@ -179,6 +179,9 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/components/Button.tsx",
     "apps/admin/src/app.css",
     "apps/admin/src/i18n/locales/savia.ts",
+    "apps/admin/src/features/bookings/booking-organization-link.ts",
+    "apps/admin/src/features/pages/read-cache.ts",
+    "apps/admin/src/features/tenants/use-current-tenant.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",
@@ -206,6 +209,9 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "packages/db/migrations/0099-example.sql",
     "apps/admin/src/edge-gateway.ts",
     "apps/admin/src/office-gateway.ts",
+    "apps/admin/src/features/bookings/server/runtime.ts",
+    "apps/admin/src/features/pages/worker.config.ts",
+    "apps/admin/src/features/other/browser.ts",
     "apps/admin/package.json",
     "apps/admin/wrangler.preview.jsonc",
     "apps/admin/build/manual-chunks.ts",

@@ -172,6 +172,7 @@ function mount(
   tenantId = 42,
   initialEntry = "/bookings",
   children?: ReactNode,
+  hostname = "clinic.savia-preview.hefesoft.com",
 ) {
   return render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
@@ -181,7 +182,7 @@ function mount(
           <BookingPage
             services={{ apiClient } as never}
             tenantId={tenantId}
-            hostname="clinic.savia-preview.hefesoft.com"
+            hostname={hostname}
           />
         </MemoryRouter>
       </AppLocaleProvider>
@@ -227,6 +228,26 @@ it.each([403, 404])(
     ).not.toBeInTheDocument();
   },
 );
+
+it("does not loop to a same-host picker on an unknown dedicated hostname", async () => {
+  const get = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiClientError(403, "UNAVAILABLE", "Workspace unavailable"),
+    );
+  mount(
+    { get },
+    42,
+    "/bookings?tenantId=42&tab=reservations",
+    undefined,
+    "clinic.customer-domain.test",
+  );
+
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: "Choose another organization" }),
+  ).not.toBeInTheDocument();
+});
 
 it("offers workspace recovery when access is lost after Bookings settings load", async () => {
   const get = vi
