@@ -415,7 +415,7 @@ export function createSaviaMcpServer(
       name: "savia_aggregate_studio_records",
       legacyName: "savia_aggregate_crm_records",
       description:
-        "Compute live totals or grouped metrics for a Studio collection, with an optional numeric sum. A null total means the total is unknown. Supported filters depend on the collection provider.",
+        "Compute live totals or grouped metrics for a Studio collection, with an optional numeric sum. A null total means the total is unknown. For HubSpot, breakdownAvailable: false means the tool verified the collection count and the requested groups or sum are unavailable. Supported filters depend on the collection provider.",
       annotations: { readOnlyHint: true },
       input: z.object({
         object: studioObject,

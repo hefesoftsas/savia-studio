@@ -968,10 +968,14 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
           if (searchTotal !== undefined && searchTotal > total)
             return c.json({ data: [], total: searchTotal });
         }
-        fail(
-          `El resumen supera el máximo de ${maxRecords} registros admitido.`,
-          422,
-        );
+        const message = `El resumen supera el máximo de ${maxRecords} registros admitido.`;
+        throw new HTTPException(422, {
+          message,
+          res: Response.json(
+            { error: { code: "HUBSPOT_SUMMARY_LIMIT", message } },
+            { status: 422 },
+          ),
+        });
       }
       for (const record of records) {
         const rawValue = group ? record.properties?.[group] : null;

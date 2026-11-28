@@ -214,6 +214,62 @@ describe("Savia FastMCP server", () => {
     }
   });
 
+  it("exposes the partial HubSpot count through each aggregate alias", async () => {
+    const summaryPath = "/v1/studio/14/api/records/hubspot_contacts/summary";
+    const api = new SaviaApiClient(
+      "https://api.test",
+      "caller",
+      async (input) => {
+        const { pathname, search } = new URL(String(input));
+        if (pathname === "/v1/studio/14/api/objects")
+          return Response.json({
+            data: [
+              {
+                name: "hubspot_contacts",
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        expect(pathname).toBe(summaryPath);
+        if (search === "?group=lifecyclestage")
+          return Response.json(
+            {
+              error: {
+                code: "HUBSPOT_SUMMARY_LIMIT",
+                message: "Breakdown exceeds the scan limit.",
+              },
+            },
+            { status: 422 },
+          );
+        expect(search).toBe("");
+        return Response.json({ total: 1200, data: [] });
+      },
+      14,
+    );
+    const client = await Client.connect(createSaviaMcpServer(api));
+    try {
+      for (const tool of [
+        "savia_aggregate_studio_records",
+        "savia_aggregate_crm_records",
+      ]) {
+        const result = await client.callTool(tool, {
+          object: "hubspot_contacts",
+          groupBy: "lifecyclestage",
+        });
+        expect(result.structuredContent).toEqual({
+          total: 1200,
+          breakdownAvailable: false,
+          breakdownError:
+            "422 HUBSPOT_SUMMARY_LIMIT: Breakdown exceeds the scan limit.",
+        });
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it("exposes the domain API as tools, a resource, and an operating prompt", async () => {
     const apiUrl = await startApi(async (request) => {
       if (request.url === "/v1/domains") {

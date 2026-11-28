@@ -1330,6 +1330,13 @@ describe("HubSpot record pagination", () => {
       }).request("/api/records/hubspot_contacts/summary?group=firstname&q=Ana");
 
       expect(response.status).toBe(status);
+      if (status === 422)
+        expect(await response.json()).toEqual({
+          error: {
+            code: "HUBSPOT_SUMMARY_LIMIT",
+            message: "El resumen supera el máximo de 1000 registros admitido.",
+          },
+        });
       expect(proxy).toHaveBeenCalledOnce();
     },
   );

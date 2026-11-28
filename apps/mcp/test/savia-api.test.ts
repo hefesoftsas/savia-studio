@@ -826,6 +826,121 @@ it("does not report local counts as totals for connected and request-backed scre
   ]);
 });
 
+it.each([
+  [{ groupBy: "dealstage" }, "group=dealstage"],
+  [{ amountField: "amount" }, "amountField=amount"],
+] as const)(
+  "reports a verified HubSpot total when the requested breakdown is unavailable (%j)",
+  async (options, requestedQuery) => {
+    let total: number | undefined = 2200;
+    const summaries: string[] = [];
+    const client = new SaviaApiClient(
+      "https://api.test",
+      "caller",
+      async (url) => {
+        const { pathname, search } = new URL(String(url));
+        if (pathname.endsWith("/active-tenant"))
+          return Response.json({ activeTenantId: 14 });
+        if (pathname.endsWith("/objects"))
+          return Response.json({
+            data: [
+              {
+                name: "hubspot_deals",
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        expect(pathname).toBe(
+          "/v1/studio/14/api/records/hubspot_deals/summary",
+        );
+        summaries.push(search);
+        if (search)
+          return Response.json(
+            {
+              error: {
+                code: "HUBSPOT_SUMMARY_LIMIT",
+                message:
+                  "El resumen supera el máximo de 1000 registros admitido.",
+              },
+            },
+            { status: 422 },
+          );
+        return Response.json({ data: [], total });
+      },
+    );
+
+    await expect(
+      client.aggregateStudioRecords("hubspot_deals", options),
+    ).resolves.toEqual({
+      total: 2200,
+      breakdownAvailable: false,
+      breakdownError:
+        "422 HUBSPOT_SUMMARY_LIMIT: El resumen supera el máximo de 1000 registros admitido.",
+    });
+    expect(summaries).toEqual([`?${requestedQuery}`, ""]);
+
+    total = undefined;
+    await expect(
+      client.aggregateStudioRecords("hubspot_deals", options),
+    ).rejects.toThrow("422 HUBSPOT_SUMMARY_LIMIT");
+    expect(summaries).toEqual([
+      `?${requestedQuery}`,
+      "",
+      `?${requestedQuery}`,
+      "",
+    ]);
+  },
+);
+
+it.each([401, 403, 422, 429, 502])(
+  "preserves a HubSpot breakdown failure with HTTP %i without another read",
+  async (status) => {
+    const retryAfter = new Date(Date.now() + 60_000).toUTCString();
+    const summarize = vi.fn(() =>
+      Response.json(
+        { error: "HubSpot read failed" },
+        { status, headers: { "Retry-After": retryAfter } },
+      ),
+    );
+    const client = new SaviaApiClient(
+      "https://api.test",
+      "caller",
+      async (url) => {
+        const { pathname, search } = new URL(String(url));
+        if (pathname.endsWith("/active-tenant"))
+          return Response.json({ activeTenantId: 14 });
+        if (pathname.endsWith("/objects"))
+          return Response.json({
+            data: [
+              {
+                name: "hubspot_deals",
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        expect(pathname).toBe(
+          "/v1/studio/14/api/records/hubspot_deals/summary",
+        );
+        expect(search).toBe("?group=dealstage");
+        return summarize();
+      },
+    );
+    const expectedMessage =
+      `${status} API_ERROR: HubSpot read failed` +
+      (status === 429
+        ? ` Retry after ${new Date(retryAfter).toISOString()}.`
+        : "");
+    await expect(
+      client.aggregateStudioRecords("hubspot_deals", { groupBy: "dealstage" }),
+    ).rejects.toThrow(expectedMessage);
+    expect(summarize).toHaveBeenCalledOnce();
+  },
+);
+
 it("requests an ungrouped HubSpot sum and rejects an unsupported ungrouped local sum", async () => {
   const calls: string[] = [];
   const sum = { data: [{ value: null, count: 2, amount: 150 }], total: 2 };
