@@ -314,4 +314,47 @@ describe("useCurrentTenant", () => {
       expect(result.current.requiresSignIn).toBeFalsy();
     },
   );
+
+  it("does not reopen a missing workspace after a later temporary failure", async () => {
+    const { get, services } = createServices(
+      vi.fn().mockResolvedValueOnce({
+        data: { name: "Previous workspace", kind: "commercial", id: 42 },
+      }),
+    );
+    const client = services.queryClient!;
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+    const { result } = renderHook(
+      () => useCurrentTenant({ hostname: "example.savia.hefesoft.com" }),
+      { wrapper: servicesWrapper(services) },
+    );
+    await waitFor(() => expect(result.current.id).toBe(42));
+
+    get
+      .mockRejectedValueOnce(new ApiClientError(404, "MISSING", "Not found"))
+      .mockRejectedValue(new ApiClientError(503, "OFFLINE", "Offline"));
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(result.current.scopeStatus).toBe("error"));
+    expect(result.current.id).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(client.getQueriesData({})).toEqual([[expect.any(Array), undefined]]);
+
+    await act(async () => {
+      await result.current.retry?.();
+    });
+    await waitFor(() => expect(result.current.scopeStatus).toBe("error"));
+    expect(result.current.id).toBeNull();
+    expect(result.current.name).toBe("Example");
+
+    get.mockResolvedValueOnce({
+      data: { name: "Current workspace", kind: "commercial", id: 43 },
+    });
+    await act(async () => {
+      await result.current.retry?.();
+    });
+    await waitFor(() => expect(result.current.id).toBe(43));
+  });
 });
