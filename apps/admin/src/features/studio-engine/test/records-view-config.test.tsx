@@ -1122,6 +1122,85 @@ it("uses an unfiltered HubSpot list total when the summary is unavailable", asyn
   }
 });
 
+it.each([0, 2])(
+  "does not show a HubSpot summary total of %i when the list proves more records exist",
+  async (staleTotal) => {
+    const queryClient = createStudioQueryClient();
+    const postMessage = vi.spyOn(window, "postMessage");
+    const pendingSummary = Promise.withResolvers<Response>();
+    const summary = vi
+      .fn()
+      .mockReturnValueOnce(pendingSummary.promise)
+      .mockImplementation(() => Response.json({ data: [], total: 6 }));
+    const summaryKey = ["summary", "hubspot_contacts", "hubspot-total"];
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path) => {
+        const { pathname } = new URL(path, "https://savia.test");
+        if (pathname === "/api/objects")
+          return Response.json({ data: [hubspotContacts] });
+        if (pathname === "/api/records/hubspot_contacts/summary")
+          return summary();
+        if (pathname === "/api/records/hubspot_contacts")
+          return Response.json({
+            data: [
+              { id: "1", firstname: "Contacto A" },
+              { id: "2", firstname: "Contacto B" },
+            ],
+            pageInfo: { hasNextPage: true, hasPreviousPage: false },
+          });
+        return Response.json({ data: [] });
+      },
+    });
+
+    try {
+      render(
+        <Root
+          embedded
+          search="object=hubspot_contacts&view=records"
+          queryClient={queryClient}
+        />,
+      );
+      expect(await screen.findByText("Contacto A")).toBeVisible();
+      await waitFor(() => expect(summary).toHaveBeenCalledOnce());
+      await act(async () => {
+        pendingSummary.resolve(Response.json({ data: [], total: staleTotal }));
+        await queryClient.getQueryCache().find({ queryKey: summaryKey })
+          ?.promise;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(queryClient.getQueryData(summaryKey)).toMatchObject({
+        total: staleTotal,
+      });
+      const heading = screen.getByRole("heading", { name: /Contactos/ });
+      expect(
+        within(heading).queryByText(String(staleTotal)),
+      ).not.toBeInTheDocument();
+      expect(postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          hubspotCount: { name: "hubspot_contacts", total: staleTotal },
+        }),
+        window.location.origin,
+      );
+
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: summaryKey });
+      });
+      expect(await within(heading).findByText("6")).toBeVisible();
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hubspotCount: { name: "hubspot_contacts", total: 6 },
+        }),
+        window.location.origin,
+      );
+    } finally {
+      pendingSummary.resolve(Response.json({ data: [], total: 6 }));
+      postMessage.mockRestore();
+    }
+  },
+);
+
 it("does not start a HubSpot summary when the list is rate-limited", async () => {
   const summary = vi.fn(() => Response.json({ data: [], total: 6 }));
   setStudioRuntime({
