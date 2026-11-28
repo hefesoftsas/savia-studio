@@ -323,6 +323,9 @@ loading the collection fails, the widget lets the user retry. If the collection
 is no longer available, the widget displays that state. Extension widgets
 receive the same limited runtime and effective permissions as extension screens;
 errors are contained within their cards.
+After a rate-limit response, manual retries and live record updates wait until
+the server's retry deadline. If the response has no usable deadline, widgets
+wait 15 seconds and show when **Retry** becomes available.
 
 HubSpot summary widgets use the live collection total and status breakdown.
 Summaries support up to 1,000 records and show a recovery state if the query

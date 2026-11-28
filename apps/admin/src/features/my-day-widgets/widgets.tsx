@@ -12,7 +12,7 @@ import {
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { RequestTimeoutError } from "@/api/request-timeout";
-import { formatRetryTime } from "@/api/retry-after";
+import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import { isOfflineError } from "@/offline/offline-error";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
@@ -304,6 +304,7 @@ type WidgetReadFailure = {
   retryAt?: number;
   partial: boolean;
 };
+const RATE_LIMIT_RETRY_MS = 15_000;
 
 function useWidgetResult<T extends object>(
   scope: WidgetReadScope,
@@ -319,6 +320,13 @@ function useWidgetResult<T extends object>(
   }>();
   const setResult = useCallback(
     (result?: { data: T } | { error: unknown; data?: T }) => {
+      const requestError =
+        result && "error" in result ? result.error : undefined;
+      const retryAt =
+        requestError instanceof ApiClientError && requestError.status === 429
+          ? (retryDeadlineFromError(requestError) ??
+            Date.now() + RATE_LIMIT_RETRY_MS)
+          : undefined;
       setRequest((previous) => {
         const current =
           previous?.scope === scope &&
@@ -339,7 +347,7 @@ function useWidgetResult<T extends object>(
           selectionKey,
           failure: {
             ...(error instanceof ApiClientError
-              ? { status: error.status, retryAt: error.retryAt }
+              ? { status: error.status, retryAt }
               : {}),
             partial: data !== undefined,
           },
@@ -402,9 +410,7 @@ function useWidgetRefresh(
           : "You can retry from %{p0}.",
         { p0: retryTime },
       )
-    : hubspot && failure?.status === 429
-      ? t("HubSpot reached its request limit. Try again later.")
-      : undefined;
+    : undefined;
   return { nonce, retryAt, retryDisabled, retry, rateLimitMessage };
 }
 
@@ -547,7 +553,9 @@ export function SummaryWidgetBody({
   if (!result) return <WidgetSkeleton />;
   const { total, groups, breakdownUnavailable } = result;
   const breakdownError = t("The status breakdown is unavailable.");
-  const refreshError = failure?.partial ? breakdownError : error;
+  const refreshError = failure?.partial
+    ? [breakdownError, rateLimitMessage].filter(Boolean).join(" ")
+    : error;
 
   return (
     <div className="space-y-3">
