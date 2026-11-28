@@ -47,3 +47,8 @@ export function isReadAccessDenied(error: unknown): boolean {
 export function isReadNotFound(error: unknown): boolean {
   return readErrorStatus(error) === 404;
 }
+
+export function isReadMissing(error: unknown): boolean {
+  const status = readErrorStatus(error);
+  return status === 404 || status === 410;
+}

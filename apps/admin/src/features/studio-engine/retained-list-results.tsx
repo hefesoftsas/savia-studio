@@ -6,6 +6,7 @@ import { ListContextProvider, useListContext, type RaRecord } from "ra-core";
 import { Button } from "@/components/ui/button";
 import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
+import { isReadMissing } from "@/queries/read-state";
 
 export type RecordListTotal =
   | { status: "verified"; total: number | undefined; minimumTotal: number }
@@ -92,8 +93,7 @@ export function RetainedListResults({
     : undefined;
   const denied = status === 401 || status === 403;
   const collectionUnavailable =
-    status === 404 ||
-    status === 410 ||
+    isReadMissing(context.error) ||
     failure?.code === "HUBSPOT_CONNECTION_UNAVAILABLE";
   const invalidated = denied || collectionUnavailable;
   // Only invalidate on a new failure or data change. The query cache can

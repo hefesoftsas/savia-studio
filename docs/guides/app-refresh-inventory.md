@@ -111,6 +111,9 @@ serves no total, Studio requests a fresh summary before displaying the count.
 Lists, counts and grouped summaries share the retry deadline for the current
 tenant and collection. Studio waits 15 seconds when the server provides no
 usable deadline and keeps the available page cursors through the wait.
+Pipeline columns also clear unavailable cards and counts after an access denial
+or a missing collection response. Use **Retry** on the column to load its
+current page again. Temporary failures keep the last loaded cards visible.
 
 ## Controlled browser evidence
 

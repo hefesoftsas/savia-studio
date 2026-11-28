@@ -84,8 +84,12 @@ import {
   readCollectionSummary,
 } from "./api";
 import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
-import { useRetryDeadline } from "@/hooks/use-retry-blocked";
-import { isReadAccessDenied } from "@/queries/read-state";
+import {
+  retryIsBlocked,
+  useRetryBlocked,
+  useRetryDeadline,
+} from "@/hooks/use-retry-blocked";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { recordDeletionPath, recordPath } from "./record-path";
 import { getListObjectsQueryKey } from "./generated/studio";
 import { getStudioRuntime } from "./runtime";
@@ -2394,8 +2398,27 @@ function PipelineColumnPage({
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["pipeline", object.name, requestParams, page],
-    queryFn: () => api(`/records/${object.name}?${requestParams}&page=${page}`),
+    queryFn: ({ signal }) =>
+      api<{ data: StudioRecord[]; total?: number }>(
+        `/records/${object.name}?${requestParams}&page=${page}`,
+        "GET",
+        undefined,
+        { signal },
+      ),
+    meta: { discardOnNotFound: true },
   });
+  const retryAt = retryDeadlineFromError(query.error);
+  const retryBlocked = useRetryBlocked(retryAt);
+  const retryTime = retryBlocked
+    ? formatRetryTime(query.error, uiLocale)
+    : undefined;
+  useEffect(() => {
+    if (isReadAccessDenied(query.error) || isReadMissing(query.error))
+      client.removeQueries({
+        queryKey: ["pipeline", object.name],
+        type: "inactive",
+      });
+  }, [client, object.name, query.error]);
   const total = query.data?.total;
   const lastPage =
     typeof total === "number"
@@ -2444,9 +2467,36 @@ function PipelineColumnPage({
     >
       <header>
         <strong>{label}</strong>
-        <span>{total ?? 0}</span>
+        {typeof total === "number" && <span>{total}</span>}
       </header>
-      {query.error ? <p role="alert">{query.error.message}</p> : null}
+      {query.error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+        >
+          <span>
+            {query.error.message}
+            {retryTime && (
+              <>
+                {" "}
+                {t("Puedes reintentar a partir de %{p0}.", { p0: retryTime })}
+              </>
+            )}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching || retryBlocked}
+            onClick={() => {
+              if (!query.isFetching && !retryIsBlocked(retryAt))
+                void query.refetch();
+            }}
+          >
+            {t("Reintentar")}
+          </Button>
+        </div>
+      )}
       {query.isPending ? (
         <div
           className="space-y-2 py-2"
@@ -2466,7 +2516,7 @@ function PipelineColumnPage({
           </div>
         </div>
       ) : (
-        query.data?.data.map((r: StudioRecord) => (
+        query.data?.data.map((r) => (
           <article
             className="opportunity-card"
             key={r.id}

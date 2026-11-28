@@ -92,7 +92,7 @@ it("still retries an ordinary temporary failure once", async () => {
   client.clear();
 });
 
-it.each([404, 503])(
+it.each([404, 410, 503])(
   "retains loaded data on HTTP %s without an eviction policy",
   async (status) => {
     const client = createAdminQueryClient();
