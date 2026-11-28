@@ -177,6 +177,51 @@ it("passes reload cache mode when refetch is called with reload option", async (
   expect(fetcher.mock.calls[1][1].cache).toBe("reload");
 });
 
+it.each([
+  [
+    "a server outage",
+    () => Promise.resolve(new Response(null, { status: 503 })),
+  ],
+  ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ["a rate limit", () => Promise.resolve(new Response(null, { status: 429 }))],
+] as const)(
+  "preserves verified host branding during %s and clears it when removed",
+  async (_scenario, unavailable) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ data: branding }))
+        .mockImplementationOnce(unavailable)
+        .mockResolvedValueOnce(Response.json({ data: null })),
+    );
+    function Refresh() {
+      const { refetch } = useTenantBranding();
+      return (
+        <button onClick={() => void refetch({ reload: true })}>Refresh</button>
+      );
+    }
+    render(
+      <TenantBrandingProvider>
+        <Name />
+        <Refresh />
+      </TenantBrandingProvider>,
+    );
+    await screen.findByText("Agencia Uno");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    const primaryColor = () =>
+      getComputedStyle(document.documentElement).getPropertyValue("--primary");
+
+    await act(async () => refresh.click());
+    expect(screen.getByText("Agencia Uno")).toBeVisible();
+    expect(primaryColor()).toBe("#125633");
+
+    await act(async () => refresh.click());
+    expect(screen.getByText("Sin marca")).toBeVisible();
+    expect(primaryColor()).toBe("");
+  },
+);
+
 it.each([false, true])(
   "keeps personal colors across branding refreshes (palette present on load: %s)",
   async (savedPalette) => {

@@ -102,7 +102,9 @@ animation of Savia's robot greeting the visitor. Leaving before the delay cancel
 greeting. Touch and reduced-motion visitors do not trigger the hover animations.
 
 Inside the application, a shared provider reads the public identity for the current
-host and applies its display name and logo. The account menu always offers personal
+host and applies its display name and logo. If a refresh temporarily fails, the
+application keeps the last verified identity for that host in memory. A confirmed
+removal clears the displayed brand. The account menu always offers personal
 palettes, including on branded workspaces. The active personal palette takes priority
 over corporate primary, accent and focus colors; light/dark mode remains personal too.
 Both preferences use the existing account preference synchronization. Choosing a palette

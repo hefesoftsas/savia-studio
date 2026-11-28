@@ -271,6 +271,57 @@ it("advances on implicit form submission without sending the quote", async () =>
   expect(await screen.findByLabelText(/Placa/)).toBeInTheDocument();
 });
 
+it("keeps users on the final step while a quote submission is pending", async () => {
+  const definition = {
+    ...quoteDefinition,
+    fields: [
+      {
+        name: "vehicle_plate",
+        label: "Placa",
+        type: "text" as const,
+        required: true,
+      },
+      {
+        name: "applicant_firstName",
+        label: "Nombres",
+        type: "text" as const,
+        required: true,
+      },
+      {
+        name: "applicant_email",
+        label: "Correo electrónico",
+        type: "email" as const,
+        required: true,
+      },
+    ],
+  };
+  render(
+    <PublicQuoteForm
+      definition={definition}
+      endpoint="https://api.test/api/public/forms/quote-token"
+    />,
+  );
+  fireEvent.change(await screen.findByLabelText(/Placa/), {
+    target: { value: "TESTCAR" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Siguiente paso/ }));
+
+  fireEvent.change(await screen.findByLabelText(/Nombres/), {
+    target: { value: "Ada" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Siguiente paso/ }));
+
+  fireEvent.change(screen.getByLabelText(/Correo electrónico/), {
+    target: { value: "ada@example.test" },
+  });
+  await solve();
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  fireEvent.click(screen.getByRole("button", { name: /Enviar solicitud/ }));
+
+  expect(await screen.findByText(/Cotizando con proveedores/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Anterior" })).toBeDisabled();
+});
+
 it.each([
   "submit response",
   "status recovery",
