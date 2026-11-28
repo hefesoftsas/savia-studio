@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { backgroundRefreshMessages } from "@/i18n/locales/background-refresh";
+import type { CurrentTenantInfo } from "./use-current-tenant";
 
 export function TenantScopeBoundary({
   status,
@@ -9,12 +10,13 @@ export function TenantScopeBoundary({
   organizationPickerHref,
   children,
 }: {
-  status?: "platform" | "loading" | "resolved" | "error" | "unavailable";
+  status?: CurrentTenantInfo["scopeStatus"];
   retry?: () => void;
   organizationPickerHref?: string;
   children: ReactNode;
 }) {
   const t = useMessages(backgroundRefreshMessages);
+  if (status === "paused") return null;
   if (!status || status === "platform" || status === "resolved")
     return children;
   if (status === "loading")
