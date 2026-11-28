@@ -10,6 +10,7 @@ import {
 import { render } from "../studio-engine/test/locale-test-render";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient, ApiClientError } from "@/api/api-client";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { beginLogout } from "@/auth/logout-progress";
 import { rotateSessionScope } from "@/auth/session-scope";
 import {
@@ -169,49 +170,67 @@ it.each([[null], [{ value: "Lead" }], [{ value: "Lead", count: -1 }]])(
   },
 );
 
-it("shows the verified HubSpot count when a group amount is unavailable", async () => {
-  const widget = {
-    id: "deals-without-amount",
-    kind: "summary" as const,
-    apiBasePath: "/v1/studio/14",
-    collection: "hubspot_deals",
-    config: { statusField: "dealstage", amountField: "amount" },
-  };
-  const get = vi.fn(async (path: string) => {
-    if (path.endsWith("/objects"))
-      return {
-        data: [
-          {
-            name: widget.collection,
-            config: {
-              fields: {
-                dealstage: { type: "Dropdown" },
-                amount: { type: "Number" },
+it.each([
+  { kind: "summary" as const, Body: SummaryWidgetBody },
+  { kind: "chart" as const, Body: ChartWidgetBody },
+])(
+  "shows each verified HubSpot group in the $kind when one amount is unavailable",
+  async ({ kind, Body }) => {
+    const widget = {
+      id: "deals-without-amount",
+      kind,
+      apiBasePath: "/v1/studio/14",
+      collection: "hubspot_deals",
+      config: {
+        statusField: "dealstage",
+        groupField: "dealstage",
+        amountField: "amount",
+      },
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith("/objects"))
+        return {
+          data: [
+            {
+              name: widget.collection,
+              config: {
+                fields: {
+                  dealstage: { type: "Dropdown" },
+                  amount: { type: "Number" },
+                },
+                studio: { collection: { kind: "crm", sourceId: "hubspot" } },
               },
-              studio: { collection: { kind: "crm", sourceId: "hubspot" } },
             },
-          },
-        ],
-      };
-    if (path.endsWith("/summary?group=dealstage&amountField=amount"))
-      return {
-        total: 3,
-        data: [
-          { value: "Qualified", count: 2 },
-          { value: "Won", count: 1, amount: 20.5 },
-        ],
-      };
-    throw new Error(`Unexpected endpoint: ${path}`);
-  });
-  render(<SummaryWidgetBody apiClient={{ get } as never} widget={widget} />);
+          ],
+        };
+      if (path.endsWith("/summary?group=dealstage&amountField=amount"))
+        return {
+          total: 4,
+          data: [
+            { value: "Qualified", count: 2 },
+            { value: "Won", count: 1, amount: 20.5 },
+            { value: "Holding", count: 1, amount: 0 },
+          ],
+        };
+      throw new Error(`Unexpected endpoint: ${path}`);
+    });
+    render(<Body apiClient={{ get } as never} widget={widget} />);
 
-  expect(await screen.findByText("3")).toBeVisible();
-  expect(
-    screen.getByText("El desglose por estado no está disponible."),
-  ).toBeVisible();
-  expect(screen.queryByText("Qualified")).not.toBeInTheDocument();
-  expect(get).toHaveBeenCalledTimes(2);
-});
+    expect(await screen.findByText("Qualified")).toBeVisible();
+    expect(screen.getByText("Won")).toBeVisible();
+    expect(screen.getByText(/Importe no disponible/)).toBeVisible();
+    expect(screen.getByText(/20,5/)).toBeVisible();
+    if (kind === "summary") {
+      expect(screen.getByText("4")).toBeVisible();
+      expect(screen.getByText("2")).toBeVisible();
+      expect(screen.getByText("0")).toBeVisible();
+    } else {
+      expect(screen.getByRole("img", { name: "Qualified: 2" })).toBeVisible();
+      expect(screen.getByText("0 · 1")).toBeVisible();
+    }
+    expect(get).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("hides the previous summary after session clearance without reading during logout", async () => {
   const widget = {
@@ -535,6 +554,91 @@ it.each([
     else expect(screen.queryByText("37")).not.toBeInTheDocument();
     await act(async () => finishSummary({ data: [], total: 12 }));
     expect(await screen.findByText("12")).toBeVisible();
+  },
+);
+
+it.each(["schema", "summary"])(
+  "keeps the last HubSpot total when the %s refresh reaches the API client timeout",
+  async (stage) => {
+    const widget = {
+      id: "contacts-timeout",
+      kind: "summary" as const,
+      apiBasePath: "/v1/studio/14",
+      collection: "hubspot_contacts",
+    };
+    const stalled = new Promise<Response>(() => {});
+    let stalledSignal: AbortSignal | null | undefined;
+    let schemaReads = 0;
+    let summaryReads = 0;
+    const apiClient = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (url, init) => {
+        if (String(url).endsWith("/objects")) {
+          if (++schemaReads === 2 && stage === "schema") {
+            stalledSignal = init?.signal;
+            return stalled;
+          }
+          return Response.json({
+            data: [
+              {
+                name: widget.collection,
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        }
+        if (++summaryReads === 2 && stage === "summary") {
+          stalledSignal = init?.signal;
+          return stalled;
+        }
+        return Response.json({ data: [], total: summaryReads === 1 ? 37 : 12 });
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const view = render(
+        <SummaryWidgetBody apiClient={apiClient} widget={widget} />,
+      );
+      await act(async () => {});
+      expect(screen.getByText("37")).toBeVisible();
+
+      if (stage === "schema") {
+        const subscription = subscribe.mock.calls
+          .filter(([options]) => options.topics.includes("studio"))
+          .at(-1)?.[0];
+        expect(subscription).toBeDefined();
+        await act(async () => {
+          subscription?.onEvent({ topic: "studio", type: "updated" });
+          await vi.advanceTimersByTimeAsync(200);
+        });
+      } else {
+        await act(async () => {
+          view.rerender(
+            <SummaryWidgetBody apiClient={apiClient} widget={{ ...widget }} />,
+          );
+        });
+      }
+
+      expect(stalledSignal?.aborted).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(screen.getByText("37")).toBeVisible();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        stage === "schema"
+          ? "No pudimos leer esta colección."
+          : "No pudimos cargar este resumen.",
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+      });
+      expect(screen.getByText("12")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 

@@ -184,6 +184,9 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/bookings/booking-organization-link.ts",
     "apps/admin/src/features/pages/read-cache.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
+    "apps/admin/src/features/my-day-widgets/data.ts",
+    "apps/admin/src/features/my-day-widgets/types.ts",
+    "apps/admin/src/features/my-day-widgets/widget-messages.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",
@@ -214,6 +217,8 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/bookings/server/runtime.ts",
     "apps/admin/src/features/pages/worker.config.ts",
     "apps/admin/src/features/other/browser.ts",
+    "apps/admin/src/features/my-day-widgets/other.ts",
+    "apps/admin/src/features/my-day-widgets/worker.ts",
     "apps/admin/package.json",
     "apps/admin/wrangler.preview.jsonc",
     "apps/admin/build/manual-chunks.ts",
@@ -221,6 +226,24 @@ test("frontend source freezes both frontend targets and includes compatible API 
   ]) {
     assert.equal(
       classifyPreviewCodeChanges([file("apps/admin/src/app.tsx"), file(path)]),
+      null,
+    );
+  }
+  for (const path of [
+    "apps/admin/src/features/my-day-widgets/data.ts",
+    "apps/admin/src/features/my-day-widgets/types.ts",
+    "apps/admin/src/features/my-day-widgets/widget-messages.ts",
+  ]) {
+    assert.equal(classifyPreviewCodeChanges([file(path, null)]), null);
+    assert.equal(
+      classifyPreviewCodeChanges([file(path, "before", null)]),
+      null,
+    );
+    assert.equal(
+      classifyPreviewCodeChanges([
+        file(path),
+        file("apps/admin/src/features/my-day-widgets/worker.ts"),
+      ]),
       null,
     );
   }

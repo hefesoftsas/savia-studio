@@ -327,6 +327,11 @@ errors are contained within their cards.
 HubSpot summary widgets use the live collection total and status breakdown.
 Summaries support up to 1,000 records and show a recovery state if the query
 exceeds that limit.
+If refreshing the collection schema or its summary times out, the widget
+keeps the last successful total visible and offers **Retry**.
+When a group amount cannot be verified, summaries and charts keep its record
+count and show **Amount unavailable** for that group. Valid amounts, including
+zero, are displayed for the other groups.
 
 A local collection summary keeps a freshly verified total visible when its
 status breakdown is unavailable. It offers a retry for temporary failures and

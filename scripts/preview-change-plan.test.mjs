@@ -771,6 +771,9 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/features/pages/read-cache.ts",
     "apps/admin/src/features/tenant-registration/registration-messages.ts",
     "apps/admin/src/features/tenant-registration/tenant-registration-messages.ts",
+    "apps/admin/src/features/my-day-widgets/data.ts",
+    "apps/admin/src/features/my-day-widgets/types.ts",
+    "apps/admin/src/features/my-day-widgets/widget-messages.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
     "apps/admin/src/views/page.test.tsx",
@@ -791,6 +794,9 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/features/pages/read-cache.ts",
     "apps/admin/src/features/tenant-registration/registration-messages.ts",
     "apps/admin/src/features/tenant-registration/tenant-registration-messages.ts",
+    "apps/admin/src/features/my-day-widgets/data.ts",
+    "apps/admin/src/features/my-day-widgets/types.ts",
+    "apps/admin/src/features/my-day-widgets/widget-messages.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
     "apps/admin/src/views/page.test.tsx",
@@ -846,12 +852,26 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/features/bookings/server/runtime.ts",
     "apps/admin/src/features/pages/worker.config.ts",
     "apps/admin/src/features/tenant-registration/worker.ts",
+    "apps/admin/src/features/my-day-widgets/worker.ts",
+    "apps/admin/src/features/my-day-widgets/other.ts",
+    "apps/admin/src/features/my-day-widgets/data.d.ts",
     "apps/admin/src/features/tenants/types.d.ts",
     "apps/admin/src/features/other/browser.ts",
     "apps/admin/src/services/api.ts",
     "apps/admin/vite.config.ts",
   ]) {
     assert.equal(isFrontendSourcePath(path), false, `${path} is not UI source`);
+  }
+  for (const path of [
+    "apps/admin/src/features/my-day-widgets/data.ts",
+    "apps/admin/src/features/my-day-widgets/types.ts",
+    "apps/admin/src/features/my-day-widgets/widget-messages.ts",
+  ]) {
+    assert.equal(
+      isFrontendSourcePath(path),
+      true,
+      `${path} should be eligible`,
+    );
   }
 });
 

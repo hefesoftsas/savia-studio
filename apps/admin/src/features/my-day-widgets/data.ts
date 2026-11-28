@@ -216,24 +216,19 @@ export async function loadWidgetSummary(
   const total = response?.total;
   if (!Array.isArray(response?.data)) return { total };
   const groups: WidgetSummaryGroup[] = [];
-  const requiresAmount = Boolean(groupField && widget.config?.amountField);
   for (const row of response.data) {
     if (
       !row ||
       typeof row.count !== "number" ||
       !Number.isSafeInteger(row.count) ||
-      row.count < 0 ||
-      (requiresAmount &&
-        (typeof row.amount !== "number" || !Number.isFinite(row.amount)))
+      row.count < 0
     )
       return { total };
     groups.push({
       value: row.value == null ? "—" : String(row.value),
       count: row.count,
-      amount:
-        typeof row.amount === "number" && Number.isFinite(row.amount)
-          ? row.amount
-          : 0,
+      ...(typeof row.amount === "number" &&
+        Number.isFinite(row.amount) && { amount: row.amount }),
     });
   }
   return { total, groups };
