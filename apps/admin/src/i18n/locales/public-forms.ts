@@ -21,6 +21,11 @@ export const publicFormsMessages = {
     "The submission limit has been reached. Try again after %{time}.",
     "O limite de envios foi atingido. Tente novamente após %{time}.",
   ],
+  "Se alcanzó el límite de solicitudes. Inténtalo después de %{time}.": [
+    "Se alcanzó el límite de solicitudes. Inténtalo después de %{time}.",
+    "The request limit has been reached. Try again after %{time}.",
+    "O limite de solicitações foi atingido. Tente novamente após %{time}.",
+  ],
   "No se pudo validar el envío. Revisa los campos y completa de nuevo la verificación.":
     [
       "No se pudo validar el envío. Revisa los campos y completa de nuevo la verificación.",

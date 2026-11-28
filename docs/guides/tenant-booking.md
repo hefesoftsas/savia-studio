@@ -125,6 +125,8 @@ reports that the booking page is unavailable.
 If submission fails because a link or booking option disappeared, the page
 checks the link again. It shows the available options and keeps the customer's
 contact details if the link still works, or asks the customer for a new link.
+If a booking option disappears while the calendar is open, **Retry** reloads
+the link and keeps the customer's contact details if the link still works.
 If a temporary connection or server error prevents a public booking link or private management link from opening, choose **Retry** to load the same link.
 Public booking requests time out after 15 seconds, including while reading a response. If a booking submission times out, use the retry action to check its outcome with the original request key.
 Refreshing availability also preserves the request key when the same start

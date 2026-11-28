@@ -98,6 +98,68 @@ it("retries a temporarily unavailable booking link in place", async () => {
   expect(catalogReads).toBe(2);
 });
 
+it.each([404, 410])(
+  "rechecks booking options when availability reports %s",
+  async (status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    let catalogReads = 0;
+    const requestedServices: Array<string | null> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "https://savia.test");
+        if (url.pathname.endsWith("/availability")) {
+          const service = url.searchParams.get("serviceId");
+          requestedServices.push(service);
+          return requestedServices.length === 1 || service === "replacement"
+            ? availabilityResponse()
+            : new Response(null, { status });
+        }
+        if (++catalogReads > 1 && status === 410)
+          return new Response(null, { status });
+        return Response.json({
+          data: {
+            ...catalog,
+            services:
+              catalogReads === 1
+                ? catalog.services
+                : [
+                    {
+                      ...catalog.services[0],
+                      id: "replacement",
+                      name: "Updated consultation",
+                    },
+                  ],
+            captcha: { captchaProvider: "disabled" },
+          },
+        });
+      }),
+    );
+
+    mountPage();
+    await chooseAvailability();
+    fireEvent.change(screen.getByLabelText("Your name"), {
+      target: { value: "Casey" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    if (status === 410) {
+      expect(
+        await screen.findByText(/This booking link is no longer available/),
+      ).toBeVisible();
+      expect(requestedServices).toEqual(["consult", "consult"]);
+    } else {
+      expect(await screen.findByText(/Updated consultation/)).toBeVisible();
+      await chooseAvailability();
+      expect(screen.getByLabelText("Your name")).toHaveValue("Casey");
+      expect(requestedServices).toEqual(["consult", "consult", "replacement"]);
+    }
+    expect(catalogReads).toBe(2);
+  },
+);
+
 it.each([false, true])("honors Retry-After (stalled: %s)", async (stalled) => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));

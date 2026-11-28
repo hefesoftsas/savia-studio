@@ -282,6 +282,11 @@ function PublicBookingLink({ token }: { token: string }) {
     if (!waiting) setLoadAttempt((attempt) => attempt + 1);
   }
 
+  function recoverBookingOptions() {
+    setError(t("Booking options changed. Review the available options."));
+    reloadCatalog();
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     if (
@@ -408,8 +413,7 @@ function PublicBookingLink({ token }: { token: string }) {
         return;
       }
       if (status === 404 || status === 410) {
-        setError(t("Booking options changed. Review the available options."));
-        reloadCatalog();
+        recoverBookingOptions();
         return;
       }
       if (outcomeUncertain)
@@ -800,6 +804,7 @@ function PublicBookingLink({ token }: { token: string }) {
                   onReadyChange={setAvailabilityReady}
                   readRetryAt={readRetryAt}
                   onRateLimited={rememberReadDeadline}
+                  onReloadBookingOptions={recoverBookingOptions}
                   hideHeading
                   refreshKey={slotsAttempt}
                 />

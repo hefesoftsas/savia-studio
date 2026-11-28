@@ -36,6 +36,7 @@ type Props = {
   onChange(selection: BookingSelection | undefined): void;
   onReadyChange?(ready: boolean): void;
   onAvailabilityUnavailable?(): void;
+  onReloadBookingOptions?(): void;
   readRetryAt?: number;
   onRateLimited?(retryAt: number): void;
   refreshKey?: number;
@@ -125,6 +126,7 @@ export function PublicBookingAvailability({
   onChange,
   onReadyChange,
   onAvailabilityUnavailable,
+  onReloadBookingOptions,
   readRetryAt,
   onRateLimited,
   refreshKey = 0,
@@ -166,6 +168,10 @@ export function PublicBookingAvailability({
   const retryAt =
     Math.max(requestError?.retryAt ?? 0, readRetryAt ?? 0) || undefined;
   const retryBlocked = useRetryBlocked(retryAt);
+  const reloadBookingOptions =
+    requestError?.status === 404 || requestError?.status === 410
+      ? onReloadBookingOptions
+      : undefined;
   const retryTime = formatRetryTime(
     { status: 429, retryAt: retryBlocked ? retryAt : requestError?.retryAt },
     intlLocale(locale),
@@ -462,9 +468,13 @@ export function PublicBookingAvailability({
                         time: retryTime,
                       })
                     : t("Too many booking requests. Try again shortly.")
-                  : t(
-                      "Available times could not be loaded. Check your connection and retry.",
-                    )}
+                  : reloadBookingOptions
+                    ? t(
+                        "Booking options changed. Review the available options.",
+                      )
+                    : t(
+                        "Available times could not be loaded. Check your connection and retry.",
+                      )}
               </p>
               <Button
                 type="button"
@@ -472,8 +482,9 @@ export function PublicBookingAvailability({
                 className="h-11 w-fit"
                 disabled={retryBlocked}
                 onClick={() => {
-                  if (!retryIsBlocked(retryAt))
-                    setAttempt((current) => current + 1);
+                  if (retryIsBlocked(retryAt)) return;
+                  if (reloadBookingOptions) reloadBookingOptions();
+                  else setAttempt((current) => current + 1);
                 }}
               >
                 {t("Retry")}
