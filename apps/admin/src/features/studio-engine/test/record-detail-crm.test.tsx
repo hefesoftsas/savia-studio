@@ -23,6 +23,62 @@ afterEach(() => {
   vi.clearAllMocks();
   setStudioRuntime({});
 });
+const hubspotDealRecord = { id: "deal-1", dealname: "Renovación anual" };
+const hubspotContactRelation = {
+  definition: { id: "contacts", storage: "native" },
+  direction: "outgoing",
+  targetObject: "contacts",
+  targetLabel: "Contactos",
+  label: "Contactos",
+  records: [],
+  total: 0,
+  canEdit: false,
+};
+function hubspotDealConfig() {
+  const config = makeConfig({
+    dealname: { type: "Textbox", label: "Nombre" },
+  });
+  config.studio = {
+    collection: {
+      kind: "crm",
+      sourceId: "hubspot",
+      resource: "deals",
+      capabilities: {
+        list: true,
+        read: true,
+        create: false,
+        update: false,
+        delete: false,
+        schema: false,
+        customFields: false,
+      },
+    },
+  };
+  return config;
+}
+function renderHubSpotDealDetail() {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <RecordDetail
+        object={{
+          name: "deals",
+          label: "Negocios",
+          description: "",
+          config: hubspotDealConfig(),
+        }}
+        record={hubspotDealRecord}
+        onEdit={vi.fn()}
+        onClose={vi.fn()}
+        onRefresh={vi.fn()}
+        onNavigate={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+}
 it("keeps CRM associations in their own tab and shows option labels in information", async () => {
   setStudioRuntime({ apiBasePath: "/v1/studio/5" });
   const record = { id: "1", dealname: "Renovación anual", pipeline: "default" };
@@ -91,6 +147,79 @@ it("keeps CRM associations in their own tab and shows option labels in informati
   ).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /Contactos/ }));
   expect(await screen.findByText("CRM relationships content")).toBeVisible();
+});
+
+it("shows unreadable HubSpot relation metadata when no verified relation tabs exist", async () => {
+  setStudioRuntime({ apiBasePath: "/v1/studio/5" });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.startsWith("/record-links/")
+      ? ({ data: [], hasUnavailableRelations: true } as never)
+      : { data: { record: hubspotDealRecord, relations: [] } },
+  );
+  renderHubSpotDealDetail();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Relaciones" }));
+  expect(
+    (
+      await screen.findByText(
+        "No se pudieron verificar todas las relaciones en HubSpot.",
+      )
+    ).closest('[role="alert"]'),
+  ).toBeVisible();
+});
+
+it("keeps verified HubSpot relation tabs when some relation metadata is unavailable", async () => {
+  setStudioRuntime({ apiBasePath: "/v1/studio/5" });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.startsWith("/record-links/")
+      ? ({
+          data: [hubspotContactRelation],
+          hasUnavailableRelations: true,
+        } as never)
+      : { data: { record: hubspotDealRecord, relations: [] } },
+  );
+  renderHubSpotDealDetail();
+
+  fireEvent.click(await screen.findByRole("button", { name: /Contactos/ }));
+  expect(await screen.findByText("CRM relationships content")).toBeVisible();
+  expect(
+    (
+      await screen.findByText(
+        "No se pudieron verificar todas las relaciones en HubSpot.",
+      )
+    ).closest('[role="alert"]'),
+  ).toBeVisible();
+});
+
+it("selects the first verified relation tab after retry clears a partial metadata result", async () => {
+  setStudioRuntime({ apiBasePath: "/v1/studio/5" });
+  let metadataReads = 0;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path.startsWith("/record-links/")) {
+      if (path.includes("includeRecords=false")) {
+        metadataReads += 1;
+        return metadataReads === 1
+          ? ({ data: [], hasUnavailableRelations: true } as never)
+          : ({ data: [hubspotContactRelation] } as never);
+      }
+      return { data: [hubspotContactRelation] } as never;
+    }
+    return { data: { record: hubspotDealRecord, relations: [] } };
+  });
+  renderHubSpotDealDetail();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Relaciones" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+
+  expect(
+    await screen.findByRole("button", { name: /Contactos/ }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByText("CRM relationships content")).toBeVisible();
+  expect(
+    screen.queryByText(
+      "No se pudieron verificar todas las relaciones en HubSpot.",
+    ),
+  ).not.toBeInTheDocument();
 });
 
 it("shows declarative quote details and opens the selected detail", async () => {

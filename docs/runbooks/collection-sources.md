@@ -207,8 +207,11 @@ installation keeps the owner ID field available and omits the owner dropdown.
 Installation creates the selected Savia screen definitions and connection bindings.
 It does not copy all remote records or create, update, or delete records in HubSpot.
 Associations to resources with no installed screen do not appear in Savia's related
-screen views. Unselecting an installed screen is not an uninstall operation; use
-its existing unlink action to remove the screen binding.
+screen views. When a HubSpot association read is denied or an identified
+association is unavailable, Savia displays a warning and keeps the relations
+it could verify. The related-records API and tool flag that outcome with
+`hasUnavailableRelations: true`. Unselecting an installed screen keeps its
+binding. Use its existing unlink action to remove the screen binding.
 
 The backend validates the explicit resource list and availability before writing
 metadata. Unknown, empty, or unavailable selections fail without partially

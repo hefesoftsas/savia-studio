@@ -23,6 +23,23 @@ type PagedRelationGroup = Omit<RecordRelationGroup, "total"> & {
   total?: number;
   hasNextPage?: boolean;
 };
+export function UnavailableHubSpotRelationsNotice({
+  onRetry,
+}: {
+  onRetry: () => void;
+}) {
+  const t = useMessages(recordsMessages);
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="alert">
+      <span>
+        {t("No se pudieron verificar todas las relaciones en HubSpot.")}
+      </span>
+      <Button variant="outline" onClick={onRetry}>
+        {t("Reintentar")}
+      </Button>
+    </div>
+  );
+}
 const relationKey = (
   group: Pick<RecordRelationGroup, "definition" | "direction">,
 ) => `${group.definition.id}:${group.direction}`;
@@ -531,6 +548,7 @@ export type RecordLinksProps = {
   activeGroupKey?: string;
   showGroupTabs?: boolean;
   showHeading?: boolean;
+  unavailableNoticeHandled?: boolean;
 };
 export default function RecordLinks({
   object,
@@ -539,6 +557,7 @@ export default function RecordLinks({
   activeGroupKey,
   showGroupTabs = true,
   showHeading = true,
+  unavailableNoticeHandled = false,
 }: RecordLinksProps) {
   return (
     <RecordLinksContent
@@ -549,6 +568,7 @@ export default function RecordLinks({
       activeGroupKey={activeGroupKey}
       showGroupTabs={showGroupTabs}
       showHeading={showHeading}
+      unavailableNoticeHandled={unavailableNoticeHandled}
     />
   );
 }
@@ -559,6 +579,7 @@ function RecordLinksContent({
   activeGroupKey,
   showGroupTabs,
   showHeading,
+  unavailableNoticeHandled,
 }: RecordLinksProps & { showGroupTabs: boolean; showHeading: boolean }) {
   const t = useMessages(recordsMessages);
   const locale = useAppLocale();
@@ -587,7 +608,10 @@ function RecordLinksContent({
       showGroupTabs ? "all" : activeGroupKey,
     ],
     queryFn: () =>
-      api<{ data: PagedRelationGroup[] }>(
+      api<{
+        data: PagedRelationGroup[];
+        hasUnavailableRelations?: boolean;
+      }>(
         `${base}?page=${page}&perPage=20&includeRecords=true${
           !showGroupTabs && selectedRelation
             ? `&relationId=${enc(selectedRelation)}&direction=${enc(selectedDirection ?? "")}`
@@ -603,6 +627,9 @@ function RecordLinksContent({
             a.label.localeCompare(b.label, locale),
         )
       : query.data?.data;
+  const hasUnavailableRelations =
+    query.data?.hasUnavailableRelations === true &&
+    object.config.studio?.collection?.sourceId === "hubspot";
   useEffect(() => {
     setPage(1);
     setInternalActiveGroupKey("");
@@ -658,19 +685,24 @@ function RecordLinksContent({
           </Button>
         </div>
       )}
-      {query.data?.data.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          {object.config.studio?.collection?.kind === "crm"
-            ? t("No hay registros relacionados en %{value0}.", {
-                value0: crmProviderLabel(
-                  object.config.studio.collection.sourceId,
-                ),
-              })
-            : t(
-                "Esta colección aún no tiene relaciones. Puedes definirlas en Administración → Datos → Relaciones.",
-              )}
-        </p>
+      {hasUnavailableRelations && !query.error && !unavailableNoticeHandled && (
+        <UnavailableHubSpotRelationsNotice onRetry={() => query.refetch()} />
       )}
+      {!query.error &&
+        !hasUnavailableRelations &&
+        query.data?.data.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            {object.config.studio?.collection?.kind === "crm"
+              ? t("No hay registros relacionados en %{value0}.", {
+                  value0: crmProviderLabel(
+                    object.config.studio.collection.sourceId,
+                  ),
+                })
+              : t(
+                  "Esta colección aún no tiene relaciones. Puedes definirlas en Administración → Datos → Relaciones.",
+                )}
+          </p>
+        )}
       {showGroupTabs && groups?.length ? (
         <div className="record-links-tablist-shell">
           <div

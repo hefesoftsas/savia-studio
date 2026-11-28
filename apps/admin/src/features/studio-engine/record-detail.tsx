@@ -13,6 +13,7 @@ import { recordOptionLabel } from "./record-option-label";
 import { RecordOriginLinks } from "./record-origin-links";
 import RecordLinks, {
   HorizontalScrollControls,
+  UnavailableHubSpotRelationsNotice,
   useHorizontalScroll,
 } from "./record-links";
 import {
@@ -204,6 +205,7 @@ export default function RecordDetail({
   const managedCustomer = !supportsLocalRecordTools(object);
   const capabilities = collectionCapabilities(object);
   const client = useQueryClient(),
+    relationRuntime = getStudioRuntime(),
     base = `${encodeURIComponent(object.name)}/${encodeURIComponent(record.id)}`;
   const detail = useQuery({
     queryKey: ["record-detail", object.name, record.id, relationPage],
@@ -217,16 +219,17 @@ export default function RecordDetail({
     queryKey: [
       "record-links",
       "meta",
-      getStudioRuntime().apiBasePath,
-      getStudioRuntime().tenantId,
+      relationRuntime.apiBasePath,
+      relationRuntime.tenantId,
       object.name,
       record.id,
       1,
     ],
     queryFn: () =>
-      api<{ data: RecordRelationGroup[] }>(
-        `/record-links/${base}?page=1&perPage=20&includeRecords=false`,
-      ),
+      api<{
+        data: RecordRelationGroup[];
+        hasUnavailableRelations?: boolean;
+      }>(`/record-links/${base}?page=1&perPage=20&includeRecords=false`),
   });
   const relationGroups =
     object.config.studio?.collection?.kind === "crm"
@@ -238,6 +241,42 @@ export default function RecordDetail({
       : relatedLinks.data?.data;
   const usesCollectionRelationGroups =
     collectionLinks && (relationGroups?.length ?? 0) > 0;
+  const isHubSpotCollection =
+    object.config.studio?.collection?.kind === "crm" &&
+    object.config.studio.collection.sourceId === "hubspot";
+  const hasUnavailableRelationMetadata =
+    isHubSpotCollection && relatedLinks.data?.hasUnavailableRelations === true;
+  const relationMetadataError = isHubSpotCollection ? relatedLinks.error : null;
+  const hasRelationMetadataIssue =
+    Boolean(relationMetadataError) || hasUnavailableRelationMetadata;
+  const retryRelationMetadata = () => {
+    void client.invalidateQueries({
+      predicate: ({ queryKey }) => {
+        if (queryKey[0] !== "record-links") return false;
+        if (queryKey[1] === "meta")
+          return (
+            queryKey[2] === relationRuntime.apiBasePath &&
+            queryKey[3] === relationRuntime.tenantId &&
+            queryKey[4] === object.name &&
+            queryKey[5] === record.id
+          );
+        return (
+          queryKey[1] === relationRuntime.apiBasePath &&
+          queryKey[2] === relationRuntime.tenantId &&
+          queryKey[3] === object.name &&
+          queryKey[4] === record.id
+        );
+      },
+    });
+  };
+  const relationMetadataNotice = relationMetadataError ? (
+    <OperationError
+      error={relationMetadataError}
+      retry={retryRelationMetadata}
+    />
+  ) : hasUnavailableRelationMetadata ? (
+    <UnavailableHubSpotRelationsNotice onRetry={retryRelationMetadata} />
+  ) : null;
   const activity = useQuery({
     enabled: !managedCustomer,
     queryKey: ["record-activity", object.name, record.id, activityPage],
@@ -325,16 +364,18 @@ export default function RecordDetail({
           label: group.label,
           count: group.total,
         }))
-      : legacyRelations.length
-        ? legacyRelations.map((relation, index) => ({
-            id: `legacy-relation:${index}`,
-            label:
-              relation.direction === "incoming"
-                ? relation.label
-                : relation.fieldLabel,
-            count: relation.total,
-          }))
-        : [{ id: "relations", label: t("Relaciones") }]),
+      : hasRelationMetadataIssue
+        ? [{ id: "relations", label: t("Relaciones") }]
+        : legacyRelations.length
+          ? legacyRelations.map((relation, index) => ({
+              id: `legacy-relation:${index}`,
+              label:
+                relation.direction === "incoming"
+                  ? relation.label
+                  : relation.fieldLabel,
+              count: relation.total,
+            }))
+          : [{ id: "relations", label: t("Relaciones") }]),
     ...(supportsRecordHistory(object) && capabilities.read
       ? [{ id: "history", label: t("Historial") }]
       : []),
@@ -353,6 +394,14 @@ export default function RecordDetail({
       item.id.startsWith("relation:") ||
       item.id.startsWith("legacy-relation:"),
   );
+  const activeTab =
+    isHubSpotCollection &&
+    (tab === "relations" || tab.startsWith("relation:")) &&
+    !detailTabs.some((item) => item.id === tab)
+      ? (detailTabs.find(
+          (item) => item.id === "relations" || item.id.startsWith("relation:"),
+        )?.id ?? tab)
+      : tab;
   const detailTabScroll = useHorizontalScroll(
     detailTabs.map((item) => item.id).join("|"),
   );
@@ -573,7 +622,7 @@ export default function RecordDetail({
                 <button
                   key={item.id}
                   type="button"
-                  aria-current={tab === item.id ? "page" : undefined}
+                  aria-current={activeTab === item.id ? "page" : undefined}
                   onClick={() => setTab(item.id)}
                 >
                   <span>{item.label}</span>
@@ -648,17 +697,22 @@ export default function RecordDetail({
               </div>
             </>
           )}
-          {usesCollectionRelationGroups && tab.startsWith("relation:") && (
-            <RecordLinks
-              object={object}
-              record={current}
-              onNavigate={onNavigate!}
-              activeGroupKey={tab.slice("relation:".length)}
-              showGroupTabs={false}
-              showHeading={false}
-            />
-          )}
-          {(tab === "relations" || tab.startsWith("legacy-relation:")) &&
+          {usesCollectionRelationGroups &&
+            activeTab.startsWith("relation:") && (
+              <>
+                {relationMetadataNotice}
+                <RecordLinks
+                  object={object}
+                  record={current}
+                  onNavigate={onNavigate!}
+                  activeGroupKey={activeTab.slice("relation:".length)}
+                  showGroupTabs={false}
+                  showHeading={false}
+                  unavailableNoticeHandled={hasRelationMetadataIssue}
+                />
+              </>
+            )}
+          {(activeTab === "relations" || tab.startsWith("legacy-relation:")) &&
             !usesCollectionRelationGroups && (
               <section>
                 <div className="op-section-title">
@@ -676,7 +730,9 @@ export default function RecordDetail({
                     </p>
                   </div>
                 </div>
-                {detail.isPending ? (
+                {relationMetadataNotice ? (
+                  relationMetadataNotice
+                ) : detail.isPending ? (
                   <p>{t("Cargando relaciones…")}</p>
                 ) : !legacyRelations.length ? (
                   <div className="op-empty">

@@ -1107,6 +1107,7 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
       )
         fail("Paginación inválida.");
       const groups: any[] = [];
+      let hasUnavailableRelations = false;
       await Promise.all(
         rows.results.map(async (row) => {
           const target = JSON.parse(row.config) as Binding;
@@ -1123,12 +1124,16 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
           const associationPath = `/crm/v3/objects/${resource}/${id}/associations/${target.resource}`;
           let associations: HubspotRecordPage;
           let defaultAssociation = false;
+          let hasAssociationLabels = false;
           try {
             const labels = await remote(
               conn,
               `/crm/v4/associations/${resource}/${target.resource}/labels`,
             );
-            if (!labels.results?.length) return;
+            if (!Array.isArray(labels?.results))
+              fail("HubSpot devolvió etiquetas de relación inválidas.", 502);
+            if (!labels.results.length) return;
+            hasAssociationLabels = true;
             defaultAssociation = labels.results.some(
               (label: any) =>
                 label.label === null && label.category === "HUBSPOT_DEFINED",
@@ -1138,8 +1143,13 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
             if (
               e instanceof HTTPException &&
               [403, 404, 422].includes(e.status)
-            )
+            ) {
+              // Discovery probes pairs that may not support associations. A
+              // denied read or failure for a known pair leaves the result incomplete.
+              if (e.status === 403 || hasAssociationLabels || relationId)
+                hasUnavailableRelations = true;
               return;
+            }
             throw e;
           }
           const targetCatalog = hubspotObject(target.resource)!;
@@ -1246,7 +1256,10 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
           });
         }),
       );
-      return c.json({ data: groups });
+      return c.json({
+        data: groups,
+        ...(hasUnavailableRelations ? { hasUnavailableRelations: true } : {}),
+      });
     }
     if (surface === "record-activity" && c.req.method === "GET")
       return c.json({ data: [], total: 0, page: 1 });

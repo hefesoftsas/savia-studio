@@ -1329,6 +1329,11 @@ export const recordsMessages = {
     "No related records in %{value0}.",
     "Nenhum registro relacionado no %{value0}.",
   ],
+  "No se pudieron verificar todas las relaciones en HubSpot.": [
+    "No se pudieron verificar todas las relaciones en HubSpot.",
+    "Not all HubSpot relationships could be checked.",
+    "Não foi possível verificar todas as relações no HubSpot.",
+  ],
   "Esta colección aún no tiene relaciones. Puedes definirlas en Administración → Datos → Relaciones.":
     [
       "Esta colección aún no tiene relaciones. Puedes definirlas en Administración → Datos → Relaciones.",
