@@ -2,7 +2,13 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import CollectionRecordForm from "../collection-record-form";
@@ -132,20 +138,27 @@ it("follows the source pagination when selecting a related record", async () => 
     .fn()
     .mockResolvedValue({ id: "new-1", name: "Prueba", _version: 1 });
   const done = vi.fn();
-  mount(save, done);
-  fireEvent.click(
-    await screen.findByRole("combobox", { name: "cliente_id", exact: true }),
-  );
-  await screen.findByRole("option", { name: "Ana Pérez", exact: true });
-  const next = screen.getByRole("button", { name: "Siguiente", exact: true });
-  expect(next).toBeEnabled();
-  fireEvent.click(next);
-  const secondPageRecord = await screen.findByRole("option", {
-    name: "Contacto 2",
-    exact: true,
-  });
-  expect(next).toBeDisabled();
-  fireEvent.click(secondPageRecord);
+  vi.useFakeTimers();
+  try {
+    mount(save, done);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "cliente_id", exact: true }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole("option", { name: "Ana Pérez" })).toBeVisible();
+    const next = screen.getByRole("button", { name: "Siguiente", exact: true });
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole("option", { name: "Contacto 2" })).toBeVisible();
+    expect(next).toBeDisabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    fireEvent.click(screen.getByRole("option", { name: "Contacto 2" }));
+  } finally {
+    vi.useRealTimers();
+  }
   fireEvent.change(screen.getByLabelText(/Nombre/), {
     target: { value: "Prueba" },
   });

@@ -9,7 +9,7 @@ import {
 } from "@/auth/session-scope";
 import { useAppLocale } from "@/i18n/core";
 import { localizedExtensionObjectLabel } from "@/features/studio-engine/extension-screens";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { isReadAccessDenied } from "@/queries/read-state";
@@ -31,9 +31,11 @@ import {
 export function useStudioSidebarNavigation(enabled: boolean): {
   tenantId?: number;
   children: StudioSidebarChild[];
-  metadataReadFailed: boolean;
-  metadataRetrying: boolean;
-  retryMetadata: () => void;
+  loadFailure?: {
+    resource: "workspaces" | "screens";
+    retrying: boolean;
+    retry: () => void;
+  };
 } {
   const services = useAppServices();
   const readsPaused = useSessionReadsPaused();
@@ -51,6 +53,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     scope: NonNullable<typeof catalogScope>;
     tenants: StudioTenant[];
     revision: number;
+    failure?: "failed" | "retrying";
   }>();
   const currentCatalog = catalog?.scope === catalogScope ? catalog : undefined;
   const tenants = currentCatalog?.tenants ?? [];
@@ -85,17 +88,29 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     scope: TenantScope;
     controller: AbortController;
   }>(undefined);
-  useEffect(() => {
-    const refresh = () => setCatalogVersion((value) => value + 1);
-    window.addEventListener(STUDIO_TENANTS_CHANGED, refresh);
-    return () => window.removeEventListener(STUDIO_TENANTS_CHANGED, refresh);
+  const retryCatalog = useCallback(() => {
+    setCatalogVersion((value) => value + 1);
   }, []);
+  useEffect(() => {
+    window.addEventListener(STUDIO_TENANTS_CHANGED, retryCatalog);
+    return () =>
+      window.removeEventListener(STUDIO_TENANTS_CHANGED, retryCatalog);
+  }, [retryCatalog]);
   useEffect(() => {
     if (!catalogScope) return;
     let active = true;
+    const isCurrent = () =>
+      active &&
+      !getSessionReadsPaused() &&
+      catalogScope.sessionGeneration === getSessionGeneration();
+    setCatalog((previous) =>
+      previous?.scope === catalogScope && previous.failure === "failed"
+        ? { ...previous, failure: "retrying" }
+        : previous,
+    );
     void listStudioTenants(catalogScope.services).then(
       (result) => {
-        if (active)
+        if (isCurrent())
           setCatalog((previous) => ({
             scope: catalogScope,
             tenants: result,
@@ -104,8 +119,17 @@ export function useStudioSidebarNavigation(enabled: boolean): {
           }));
       },
       (error: unknown) => {
-        if (active && isReadAccessDenied(error))
+        if (!isCurrent()) return;
+        if (isReadAccessDenied(error)) {
           setCatalog({ scope: catalogScope, tenants: [], revision: 0 });
+          return;
+        }
+        setCatalog((previous) => ({
+          ...(previous?.scope === catalogScope
+            ? previous
+            : { scope: catalogScope, tenants: [], revision: 0 }),
+          failure: "failed",
+        }));
       },
     );
     return () => {
@@ -265,8 +289,16 @@ export function useStudioSidebarNavigation(enabled: boolean): {
   return {
     tenantId,
     children,
-    metadataReadFailed: Boolean(currentFailure),
-    metadataRetrying: currentFailure?.retrying ?? false,
-    retryMetadata,
+    loadFailure: currentCatalog?.failure
+      ? {
+          resource: "workspaces",
+          retrying: currentCatalog.failure === "retrying",
+          retry: retryCatalog,
+        }
+      : currentFailure && {
+          resource: "screens",
+          retrying: currentFailure.retrying,
+          retry: retryMetadata,
+        },
   };
 }

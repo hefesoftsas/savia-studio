@@ -288,6 +288,41 @@ describe("AppSidebar navigation preferences", () => {
     ).toBeVisible();
   });
 
+  it("recovers Studio links by retrying the initial workspace list", async () => {
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const read = get.getMockImplementation()!;
+    const workspacePath = "/v1/tenant-workspaces";
+    let workspaceReads = 0;
+    get.mockImplementation(async (...args) => {
+      if (args[0] === workspacePath && ++workspaceReads === 1) {
+        throw new ApiClientError(503, "UNAVAILABLE", "Temporarily offline");
+      }
+      return read(...args);
+    });
+    render(<App services={services} />);
+
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    expect(
+      screen.getByText(/No pudimos cargar los espacios de trabajo/),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Mi día" })).toBeVisible();
+    expect(get).not.toHaveBeenCalledWith(
+      "/v1/studio/0/api/objects",
+      expect.anything(),
+    );
+    fireEvent.click(retry);
+
+    const contacts = await screen.findByRole("link", { name: /^Contactos/ });
+    expect(contacts).toBeVisible();
+    expect(contacts).toHaveAttribute(
+      "href",
+      "#/studio?tenantId=0&object=contact",
+    );
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    expect(workspaceReads).toBe(2);
+  });
+
   it("retries an initial Studio collections read and restores workspace links", async () => {
     const services = createServices();
     let reads = 0;

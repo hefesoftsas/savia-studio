@@ -9,6 +9,7 @@ import { readKey } from "@/queries/query-keys";
 import {
   isReadAccessDenied,
   isReadAuthenticationRequired,
+  isReadNotFound,
 } from "@/queries/read-state";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
@@ -109,8 +110,7 @@ export function useCurrentTenant(options?: {
     queryClient,
   );
   const scopeRejected =
-    isReadAccessDenied(tenantQuery.error) ||
-    (tenantQuery.error as { status?: number } | null)?.status === 404;
+    isReadAccessDenied(tenantQuery.error) || isReadNotFound(tenantQuery.error);
   const tenantData = scopeRejected ? undefined : tenantQuery.data?.data;
   const tenantId = tenantData?.id;
   const hasValidTenantId =

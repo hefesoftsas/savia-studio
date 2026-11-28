@@ -92,20 +92,23 @@ it("still retries an ordinary temporary failure once", async () => {
   client.clear();
 });
 
-it("retains loaded data on a temporary read failure", async () => {
-  const client = createAdminQueryClient();
-  const queryKey = ["records", "temporary"];
-  client.setQueryData(queryKey, ["last successful row"]);
-  await expect(
-    client.fetchQuery({
-      queryKey,
-      staleTime: 0,
-      retry: false,
-      queryFn: async () => {
-        throw Object.assign(new Error("Offline"), { status: 503 });
-      },
-    }),
-  ).rejects.toThrow("Offline");
-  expect(client.getQueryData(queryKey)).toEqual(["last successful row"]);
-  client.clear();
-});
+it.each([404, 503])(
+  "retains loaded data on HTTP %s without an eviction policy",
+  async (status) => {
+    const client = createAdminQueryClient();
+    const queryKey = ["records", "temporary"];
+    client.setQueryData(queryKey, ["last successful row"]);
+    await expect(
+      client.fetchQuery({
+        queryKey,
+        staleTime: 0,
+        retry: false,
+        queryFn: async () => {
+          throw Object.assign(new Error("Read failed"), { status });
+        },
+      }),
+    ).rejects.toThrow("Read failed");
+    expect(client.getQueryData(queryKey)).toEqual(["last successful row"]);
+    client.clear();
+  },
+);

@@ -302,6 +302,9 @@ it.each([503, 403])(
     expect(studioTenants).toHaveBeenCalledTimes(2);
     expect(result.current.tenantId).toBe(status === 503 ? 42 : undefined);
     expect(hasObjects()).toBe(status === 503);
+    expect(result.current.loadFailure?.resource).toBe(
+      status === 503 ? "workspaces" : undefined,
+    );
   },
 );
 

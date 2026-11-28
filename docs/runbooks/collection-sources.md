@@ -46,6 +46,8 @@ continuation metadata to keep valid pages accessible. HubSpot row ranges use
 the number of records read on previous pages, including after short pages.
 When selecting a related record in a form, **Next** follows the collection's
 pagination metadata, including when a page is short or the total is unknown.
+A new search starts on page one. Browsing keeps the current page while the
+search stays the same.
 
 Linked collections open in the table view. Older saved pipeline views still
 apply their supported table settings, with stage filters omitted.

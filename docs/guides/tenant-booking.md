@@ -56,7 +56,9 @@ access, or while cancelling a reservation or requesting a video link. After
 signing in, review the current state before submitting the change again.
 On a dedicated hostname, Bookings waits for a valid workspace. If the server
 reports that the workspace is missing or inaccessible, **Retry** resolves it
-again from the current tab and date.
+again from the current tab and date. A missing workspace stays unavailable
+until the server confirms a valid workspace, even if a later lookup fails
+temporarily.
 On a Savia workspace hostname, **Choose another organization** opens the
 Bookings picker for the same environment and keeps the requested tab and date.
 This option is also available if the server rejects access while loading
