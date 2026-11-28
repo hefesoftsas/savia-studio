@@ -1,10 +1,11 @@
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import {
+  act,
   render,
   screen,
   fireEvent,
-  waitFor,
   cleanup,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -24,6 +25,7 @@ vi.mock("./registration-captcha", () => ({
 }));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 const config = {
@@ -32,6 +34,15 @@ const config = {
   captchaProvider: "altcha",
   loginUrl: "/api/auth/login",
 };
+function renderRegistration() {
+  return render(
+    <StoreContextProvider value={memoryStore({ locale: "es" })}>
+      <AppLocaleProvider>
+        <RegistrationPage />
+      </AppLocaleProvider>
+    </StoreContextProvider>,
+  );
+}
 function setup(response = 200) {
   vi.stubGlobal(
     "fetch",
@@ -43,13 +54,7 @@ function setup(response = 200) {
           })
         : Response.json(config),
   );
-  render(
-    <StoreContextProvider value={memoryStore({ locale: "es" })}>
-      <AppLocaleProvider>
-        <RegistrationPage />
-      </AppLocaleProvider>
-    </StoreContextProvider>,
-  );
+  renderRegistration();
 }
 async function fill(password = "a-secure-password", confirmation = password) {
   await screen.findByRole("heading", { name: "Crea tu cuenta" });
@@ -89,17 +94,114 @@ it("checks password confirmation without sending the signup", async () => {
 });
 it("fails closed when registration is disabled", async () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
-  render(
-    <StoreContextProvider value={memoryStore({ locale: "es" })}>
-      <AppLocaleProvider>
-        <RegistrationPage />
-      </AppLocaleProvider>
-    </StoreContextProvider>,
-  );
+  renderRegistration();
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "registro no está disponible",
   );
   expect(screen.queryByLabelText("Contraseña")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+});
+it.each(["headers", "body"])(
+  "lets the visitor reload registration when configuration stalls at %s",
+  async (stage) => {
+    vi.useFakeTimers();
+    const stalled = new Promise<never>(() => {});
+    const response = new Response("{}");
+    vi.spyOn(response, "json").mockReturnValueOnce(stalled);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() =>
+        stage === "headers" ? stalled : Promise.resolve(response),
+      )
+      .mockResolvedValueOnce(Response.json(config));
+    vi.stubGlobal("fetch", fetchMock);
+    renderRegistration();
+
+    await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar el registro",
+    );
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Reintentar" })),
+    );
+    expect(screen.getByLabelText("Nombre")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  },
+);
+it("retries a timed-out submission with its original details and proof", async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(config))
+    .mockImplementationOnce(() => new Promise<never>(() => {}))
+    .mockResolvedValueOnce(Response.json({ accepted: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  renderRegistration();
+  await fill();
+  vi.useFakeTimers();
+
+  fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
+  await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No pudimos confirmar tu solicitud",
+  );
+  expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Nombre")).toBeDisabled();
+  expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" })),
+  );
+  expect(
+    screen.getByRole("heading", { name: "Revisa tu correo" }),
+  ).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[2][1]?.body).toBe(
+    fetchMock.mock.calls[1][1]?.body,
+  );
+});
+it("keeps an uncertain submission intact when its retry is rate limited", async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(config))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ accepted: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  renderRegistration();
+  await fill();
+  vi.useFakeTimers();
+
+  const submit = screen.getByRole("button", { name: "Crear cuenta" });
+  await act(async () => fireEvent.click(submit));
+  await act(async () => fireEvent.click(submit));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Espera antes de intentarlo otra vez",
+  );
+  expect(screen.getByLabelText("Nombre")).toBeDisabled();
+  expect(screen.queryByText("Complete verification")).not.toBeInTheDocument();
+  expect(submit).toBeDisabled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(29_999));
+  fireEvent.submit(submit.closest("form")!);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(submit).toBeEnabled();
+  await act(async () => fireEvent.click(submit));
+
+  expect(
+    screen.getByRole("heading", { name: "Revisa tu correo" }),
+  ).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock.mock.calls[3][1]?.body).toBe(
+    fetchMock.mock.calls[1][1]?.body,
+  );
 });
 it("explains rate limits and keeps keyboard labels", async () => {
   setup(429);

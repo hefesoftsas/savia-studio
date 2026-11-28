@@ -4,6 +4,8 @@ Email/password registration is off by default and independent of **Create new us
 
 Open **Settings → Service credentials → User registration** for the selected tenant, or use `/#/service-credentials?tenantId=4&tab=registration`. Configure account email delivery in the tenant's **Email** tab first. Registration is unavailable for inactive tenants, SSO-only tenants, or deployments with missing email, CAPTCHA, or abuse-limiter configuration.
 
+Changing the interface language while editing keeps unsaved registration settings for the selected tenant.
+
 ## Cloudflare Turnstile
 
 Cloudflare deployments inherit the existing Turnstile deployment keys. Administrators can instead select tenant credentials and save a real site key and secret key. Save credentials while registration is off, then enable registration when readiness is confirmed. Register the tenant hostname with the Cloudflare widget. Local bypass flags and Cloudflare test keys cannot enable registration.
@@ -21,6 +23,13 @@ Challenges expire after five minutes and are bound to the trusted tenant hostnam
 ## Account lifecycle
 
 Visitors open `/register` on their tenant hostname, enter their name, email and a password of 12–128 characters, confirm it and complete CAPTCHA. The canonical Savia hostname does not allow registration. Caller-supplied tenant, role, verification and redirect values are rejected.
+
+The registration page waits up to 15 seconds to load registration settings or
+receive a submission response. After a temporary load failure, visitors can
+choose **Retry**. If a submission times out, the visitor can retry with the
+same details, verification proof and request ID. If that retry is rate limited,
+the page keeps the original request and enables retry after the server deadline
+or after 15 seconds if the server does not specify a deadline.
 
 A successful submission displays the same email confirmation for new and existing addresses. New accounts start unverified with the authentication role `user`, no session and no tenant membership. Existing accounts are neither modified nor given a new membership. The native email verification link lasts 15 minutes; verification alone does not create a session.
 

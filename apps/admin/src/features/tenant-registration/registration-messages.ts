@@ -50,6 +50,12 @@ export const registrationMessages = {
     "Registration is unavailable. Ask your administrator for access.",
     "O cadastro não está disponível. Peça acesso ao administrador.",
   ],
+  "Registration could not load. Check your connection and retry.": [
+    "No se pudo cargar el registro. Revisa tu conexión y reintenta.",
+    "Registration could not load. Check your connection and retry.",
+    "Não foi possível carregar o cadastro. Confira a conexão e tente novamente.",
+  ],
+  Retry: ["Reintentar", "Retry", "Tentar novamente"],
   "Passwords do not match.": [
     "Las contraseñas no coinciden.",
     "Passwords do not match.",

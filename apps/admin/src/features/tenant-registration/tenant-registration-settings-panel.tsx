@@ -47,6 +47,8 @@ export function TenantRegistrationSettingsPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] =
+    useState<keyof typeof tenantRegistrationMessages>();
   const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
 
@@ -54,6 +56,7 @@ export function TenantRegistrationSettingsPanel({
     let active = true;
     setLoading(true);
     setError("");
+    setLoadError(undefined);
     setNotice("");
     setSettings(undefined);
     setAllowEmailRegistration(false);
@@ -74,22 +77,14 @@ export function TenantRegistrationSettingsPanel({
         if (!active) return;
         const status =
           caught instanceof ApiClientError ? caught.status : undefined;
-        setError(
+        setLoadError(
           status === 401
-            ? t(
-                "Your session has expired. Sign in again to configure registration.",
-              )
+            ? "Your session has expired. Sign in again to configure registration."
             : status === 403
-              ? t(
-                  "You need tenant administrator access to configure registration.",
-                )
+              ? "You need tenant administrator access to configure registration."
               : status === 503
-                ? t(
-                    "The registration service is unavailable. Retry or contact your administrator.",
-                  )
-                : t(
-                    "Registration settings could not be loaded. Retry the request.",
-                  ),
+                ? "The registration service is unavailable. Retry or contact your administrator."
+                : "Registration settings could not be loaded. Retry the request.",
         );
       })
       .finally(() => {
@@ -98,7 +93,7 @@ export function TenantRegistrationSettingsPanel({
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -193,10 +188,10 @@ export function TenantRegistrationSettingsPanel({
             <div className="h-4 w-48 animate-pulse rounded bg-muted" />
             <div className="h-9 w-full max-w-md animate-pulse rounded bg-muted" />
           </div>
-        ) : error && !settings ? (
+        ) : loadError && !settings ? (
           <div className="grid gap-2">
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {t(loadError)}
             </p>
             <Button
               type="button"
