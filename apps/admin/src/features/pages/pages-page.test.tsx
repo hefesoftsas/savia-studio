@@ -753,7 +753,11 @@ it.each([
   },
 );
 
-it("downloads the archive returned by the all-pages export endpoint", async () => {
+it.each([
+  { state: "an active session", sessionEvent: undefined },
+  { state: "logout", sessionEvent: "savia:session-cleared" },
+  { state: "an account change", sessionEvent: "savia:principal-changed" },
+])("handles delayed exports after $state", async ({ sessionEvent }) => {
   const archive = {
     format: "savia-pages",
     version: 1,
@@ -762,9 +766,14 @@ it("downloads the archive returned by the all-pages export endpoint", async () =
     files: [],
   };
   let exported = false;
+  let finishExport!: () => void;
+  const pendingExport = new Promise<void>((resolve) => {
+    finishExport = resolve;
+  });
   renderPagesHome(async (input, init) => {
     if (new URL(String(input)).pathname === "/v1/pages/export") {
       exported = init?.method === undefined || init.method === "GET";
+      await pendingExport;
       return Response.json({ data: archive });
     }
     return Response.json({ data: [] });
@@ -802,9 +811,19 @@ it("downloads the archive returned by the all-pages export endpoint", async () =
       screen.getByRole("menuitem", { name: "Export all my pages" }),
     );
     await waitFor(() => expect(exported).toBe(true));
-    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
-    expect(click).toHaveBeenCalledOnce();
-    expect(await screen.findByText("Pages exported.")).toBeVisible();
+    await act(async () => {
+      if (sessionEvent) window.dispatchEvent(new Event(sessionEvent));
+      finishExport();
+    });
+    if (sessionEvent) {
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(click).not.toHaveBeenCalled();
+      expect(screen.queryByText("Pages exported.")).not.toBeInTheDocument();
+    } else {
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(click).toHaveBeenCalledOnce();
+      expect(await screen.findByText("Pages exported.")).toBeVisible();
+    }
   } finally {
     if (createDescriptor)
       Object.defineProperty(URL, "createObjectURL", createDescriptor);

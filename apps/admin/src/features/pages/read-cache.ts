@@ -34,6 +34,10 @@ class PagesReadCache {
   private readonly session = session;
   constructor(private readonly api: ApiClient) {}
 
+  assertCurrentSession() {
+    if (this.session !== session) throw new Error("Page session changed");
+  }
+
   peek<T>(key: string): T | undefined {
     const entry = this.entries.get(key);
     if (!entry || this.session !== session) return;
@@ -78,7 +82,7 @@ class PagesReadCache {
     });
     const request = Promise.race([load(controller.signal), timeout])
       .then(async (value) => {
-        if (this.session !== session) throw new Error("Page session changed");
+        this.assertCurrentSession();
         // A save/delete must win over a read started before that mutation.
         if (revision !== this.revision) return this.read<T>(key, load);
         this.put(key, value);
@@ -107,7 +111,7 @@ class PagesReadCache {
   }
 
   changed(page?: PageDocument, removedId?: string) {
-    if (this.session !== session) throw new Error("Page session changed");
+    this.assertCurrentSession();
     this.revision++;
     this.pending.clear();
     const index = this.entries.get("list:");
@@ -130,7 +134,7 @@ class PagesReadCache {
   }
 
   invalidate() {
-    if (this.session !== session) throw new Error("Page session changed");
+    this.assertCurrentSession();
     this.revision++;
     this.entries.clear();
     this.pending.clear();

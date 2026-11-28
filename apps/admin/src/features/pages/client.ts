@@ -63,8 +63,12 @@ export class PagesClient {
     );
   }
   async exportAll() {
-    return (await this.api.get<{ data: PagesArchive }>(`${this.path()}/export`))
-      .data;
+    const cache = pagesReadCache(this.api);
+    const { data } = await this.api.get<{ data: PagesArchive }>(
+      `${this.path()}/export`,
+    );
+    cache.assertCurrentSession();
+    return data;
   }
   async importArchive(archive: PagesArchive) {
     const cache = pagesReadCache(this.api);
@@ -104,6 +108,7 @@ export class PagesClient {
     return this.create(input);
   }
   async capture(input: CaptureLinkInput) {
+    const cache = pagesReadCache(this.api);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -114,7 +119,6 @@ export class PagesClient {
           { signal: controller.signal },
         )
       ).data;
-      const cache = pagesReadCache(this.api);
       // The capture may also have created the private destination folder.
       cache.invalidate();
       cache.changed(page);
