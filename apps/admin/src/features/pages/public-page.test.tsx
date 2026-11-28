@@ -272,6 +272,29 @@ it("honors the server retry deadline for the current public page", async () => {
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
+function attachmentPageResponse() {
+  return Response.json({
+    data: {
+      root: { id: "root", title: "Shared handbook" },
+      page: {
+        id: "root",
+        title: "Welcome",
+        kind: "page",
+        content: [
+          {
+            type: "attachment",
+            fileId: "file-1",
+            name: "Guide.pdf",
+            mimeType: "application/pdf",
+          },
+        ],
+      },
+      children: [],
+      breadcrumbs: [],
+    },
+  });
+}
+
 it("loads attachment bytes without credentials and uses a local blob URL", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   Object.defineProperty(URL, "createObjectURL", {
@@ -287,26 +310,7 @@ it("loads attachment bytes without credentials and uses a local blob URL", async
         return new Response("sample", {
           headers: { "content-type": "application/pdf" },
         });
-      return Response.json({
-        data: {
-          root: { id: "root", title: "Shared handbook" },
-          page: {
-            id: "root",
-            title: "Welcome",
-            kind: "page",
-            content: [
-              {
-                type: "attachment",
-                fileId: "file-1",
-                name: "Guide.pdf",
-                mimeType: "application/pdf",
-              },
-            ],
-          },
-          children: [],
-          breadcrumbs: [],
-        },
-      });
+      return attachmentPageResponse();
     },
   );
   render(<PublicPage token="abcdefghijklmnopqrstuv" />);
@@ -338,26 +342,7 @@ it("shows attachment failure and retries the anonymous file request", async () =
         : new Response("sample", {
             headers: { "content-type": "application/pdf" },
           });
-    return Response.json({
-      data: {
-        root: { id: "root", title: "Shared handbook" },
-        page: {
-          id: "root",
-          title: "Welcome",
-          kind: "page",
-          content: [
-            {
-              type: "attachment",
-              fileId: "file-1",
-              name: "Guide.pdf",
-              mimeType: "application/pdf",
-            },
-          ],
-        },
-        children: [],
-        breadcrumbs: [],
-      },
-    });
+    return attachmentPageResponse();
   });
   render(<PublicPage token="abcdefghijklmnopqrstuv" />);
   expect(
@@ -368,4 +353,57 @@ it("shows attachment failure and retries the anonymous file request", async () =
     await screen.findByRole("link", { name: "Guide.pdf" }),
   ).toHaveAttribute("href", "blob:savia-public-file");
   expect(requests.filter((url) => url.includes("/files/")).length).toBe(2);
+});
+
+it("lets readers retry a public attachment only after the byte stream stalls", async () => {
+  vi.useFakeTimers();
+  const createObjectURL = vi.fn(() => "blob:savia-public-file");
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  let bodyController!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = vi.fn();
+  const incompleteFile = new Response(
+    new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        bodyController = controller;
+      },
+      cancel,
+    }),
+    { headers: { "Content-Type": "application/pdf" } },
+  );
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(attachmentPageResponse())
+    .mockResolvedValueOnce(incompleteFile)
+    .mockResolvedValueOnce(
+      new Response("complete", {
+        headers: { "Content-Type": "application/pdf" },
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => {
+    render(<PublicPage token="abcdefghijklmnopqrstuv" />);
+  });
+  expect(screen.getByText("Loading attachment…")).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    bodyController.enqueue(new Uint8Array([1, 2, 3]));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1));
+  expect(screen.getByText("Loading attachment…")).toBeVisible();
+  expect(createObjectURL).not.toHaveBeenCalled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByText("Could not load this attachment.")).toBeVisible();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await act(async () => screen.getByRole("button", { name: "Retry" }).click());
+  expect(screen.getByRole("link", { name: "Guide.pdf" })).toHaveAttribute(
+    "href",
+    "blob:savia-public-file",
+  );
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
 });

@@ -255,6 +255,36 @@ it("does not populate the next session with a late save response", async () => {
   expect(client.cachedDocument("notes")).toBeUndefined();
 });
 
+it("does not restore a cached document from a save completed after index access was denied", async () => {
+  const { client, fetcher } = setup();
+  await client.get("notes");
+  let finishSave!: (response: Response) => void;
+  fetcher.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishSave = resolve;
+      }),
+  );
+  const saving = client.save("notes", {
+    title: "Old draft",
+    content: [],
+    version: 1,
+  });
+  const staleSave = expect(saving).rejects.toThrow("Page session changed");
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  fetcher.mockResolvedValueOnce(
+    Response.json({ error: "Access denied" }, { status: 403 }),
+  );
+  await expect(client.list("", true)).rejects.toMatchObject({ status: 403 });
+  expect(client.cachedDocument("notes")).toBeUndefined();
+  finishSave(Response.json({ data: { ...page, title: "Old draft" } }));
+
+  await staleSave;
+  expect(client.cachedDocument("notes")).toBeUndefined();
+  expect(await client.get("notes")).toEqual(page);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
 it.each(["savia:session-cleared", "savia:principal-changed"])(
   "discards a pending link capture after %s",
   async (event) => {

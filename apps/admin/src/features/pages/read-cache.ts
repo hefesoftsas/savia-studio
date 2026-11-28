@@ -32,15 +32,20 @@ class PagesReadCache {
   private pending = new Map<string, Promise<unknown>>();
   private revision = 0;
   private readonly session = session;
+  private retired = false;
   constructor(private readonly api: ApiClient) {}
 
+  private isCurrent() {
+    return !this.retired && this.session === session;
+  }
+
   assertCurrentSession() {
-    if (this.session !== session) throw new Error("Page session changed");
+    if (!this.isCurrent()) throw new Error("Page session changed");
   }
 
   peek<T>(key: string): T | undefined {
     const entry = this.entries.get(key);
-    if (!entry || this.session !== session) return;
+    if (!entry || !this.isCurrent()) return;
     if (navigator.onLine !== false && Date.now() - entry.savedAt >= FRESH_MS)
       return;
     this.entries.delete(key);
@@ -50,7 +55,7 @@ class PagesReadCache {
   }
 
   private put(key: string, value: unknown, savedAt = Date.now()) {
-    if (this.session !== session) return;
+    if (!this.isCurrent()) return;
     this.entries.delete(key);
     this.entries.set(key, {
       value: structuredClone(value),
@@ -91,12 +96,15 @@ class PagesReadCache {
       .catch((error: unknown) => {
         const denied = isReadAccessDenied(error);
         if (
-          this.session === session &&
+          this.isCurrent() &&
           this.pending.get(key) === request &&
           (denied || isReadNotFound(error))
         ) {
           this.invalidate();
           if (denied && key.startsWith("list:")) {
+            // Late write responses must not repopulate the denied scope.
+            this.retired = true;
+            caches.delete(this.api);
             for (const listener of indexDenialListeners) listener(this.api);
           }
         }

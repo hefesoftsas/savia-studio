@@ -62,6 +62,7 @@ import { HistoryWorkspace } from "./history-workspace";
 import { RecordProperties } from "./record-properties";
 import type { Value } from "platejs";
 import { publishPageChange } from "./page-events";
+import { subscribePageIndexDenials } from "./read-cache";
 import { usePagesIndex } from "./use-pages-index";
 import { exportPageMarkdown } from "./markdown-export";
 import { useIssueProviders, type IssueProvider } from "./use-issue-providers";
@@ -161,6 +162,7 @@ export function PagesPage({
   );
   const [error, setError] = useState(false),
     [generation, setGeneration] = useState(0);
+  const documentAccessEpoch = useRef(0);
   const activeRoute = useRef<
     { key: string; pageId?: string; client: PagesClient } | undefined
   >(undefined);
@@ -192,12 +194,25 @@ export function PagesPage({
       activeRoute.current = undefined;
     };
   }, [client, pageId, routeKey]);
+  useEffect(
+    () =>
+      subscribePageIndexDenials((deniedClient) => {
+        if (deniedClient !== services.apiClient) return;
+        documentAccessEpoch.current++;
+        if (pageId) {
+          setDocument(null);
+          setError(true);
+        }
+      }),
+    [pageId, services.apiClient],
+  );
   useEffect(() => {
     void retireLocalPageSearchCaches();
   }, []);
   const documentReload = useRef(generation);
   useEffect(() => {
     let active = true;
+    const accessEpoch = documentAccessEpoch.current;
     const force = documentReload.current !== generation;
     documentReload.current = generation;
     setError(false);
@@ -208,10 +223,11 @@ export function PagesPage({
       void client
         .get(pageId, force)
         .then((value) => {
-          if (active) setDocument(value);
+          if (active && accessEpoch === documentAccessEpoch.current)
+            setDocument(value);
         })
         .catch(() => {
-          if (active) {
+          if (active && accessEpoch === documentAccessEpoch.current) {
             setDocument(null);
             setError(true);
           }
@@ -508,6 +524,7 @@ export function PagesPage({
               document={document}
               issueProviders={issueProviders}
               client={client}
+              documentAccessEpoch={documentAccessEpoch}
               onSaved={(saved) =>
                 setPages((current) =>
                   current.map((page) => (page.id === saved.id ? saved : page)),
@@ -731,6 +748,7 @@ function DocumentPane({
   document,
   issueProviders,
   client,
+  documentAccessEpoch,
   onSaved,
   onCreateChild,
   onCreateFolder,
@@ -744,6 +762,7 @@ function DocumentPane({
   document: PageDocument;
   issueProviders: IssueProvider[];
   client: PagesClient;
+  documentAccessEpoch: React.MutableRefObject<number>;
   onSaved(page: PageDocument): void;
   onCreateChild(): void;
   onCreateFolder(): void;
@@ -767,6 +786,11 @@ function DocumentPane({
     [panel, setPanel] = useState<"share" | "history" | "delete" | null>(null),
     [leaveWarning, setLeaveWarning] = useState(false);
   const [canRetrySave, setCanRetrySave] = useState(false);
+  const accessEpochAtMount = useRef(documentAccessEpoch.current);
+  const accessStillCurrent = useCallback(
+    () => documentAccessEpoch.current === accessEpochAtMount.current,
+    [documentAccessEpoch],
+  );
   const [uploading, setUploading] = useState(false);
   const pendingUpload = useRef(false);
   const current = useRef(draft);
@@ -797,15 +821,17 @@ function DocumentPane({
   const savedCallback = useRef(onSaved);
   savedCallback.current = onSaved;
   const queue = useRef(
-    new PageSaveQueue(document.version, (next: typeof draft, expected) =>
-      client.save(document.id, { ...next, version: expected }),
-    ),
+    new PageSaveQueue(document.version, (next: typeof draft, expected) => {
+      if (!accessStillCurrent())
+        return Promise.reject(new Error("Page access scope changed"));
+      return client.save(document.id, { ...next, version: expected });
+    }),
   );
   const submit = useCallback(
     (retry = false) => {
       const next = current.current,
         snapshot = getSnapshot(next);
-      if (!editable || !next.title.trim()) return;
+      if (!editable || !next.title.trim() || !accessStillCurrent()) return;
       if (snapshot === latestSent.current && !retry) {
         if (snapshot === acknowledged.current)
           setStatus((currentStatus) =>
@@ -819,7 +845,7 @@ function DocumentPane({
       void save
         .then((saved) => {
           acknowledged.current = snapshot;
-          if (alive.current) {
+          if (alive.current && accessStillCurrent()) {
             setVersion(saved.version);
             const currentSnapshot = getSnapshot(current.current);
             const synchronized =
@@ -831,13 +857,13 @@ function DocumentPane({
           }
         })
         .catch((error: unknown) => {
-          if (alive.current) {
+          if (alive.current && accessStillCurrent()) {
             setCanRetrySave(isRetryablePageSaveError(error));
             setStatus("failed");
           }
         });
     },
-    [editable, getSnapshot],
+    [editable, getSnapshot, accessStillCurrent],
   );
   const blocker = useBlocker(
     () => pendingUpload.current || hasUnsavedChanges(),
@@ -884,13 +910,13 @@ function DocumentPane({
     };
     window.document.addEventListener("click", capture, true);
     return () => {
-      submit();
+      if (accessStillCurrent()) submit();
       alive.current = false;
       canLeave.current = () => true;
       window.removeEventListener("beforeunload", before);
       window.document.removeEventListener("click", capture, true);
     };
-  }, [submit, canLeave, hasUnsavedChanges]);
+  }, [submit, canLeave, hasUnsavedChanges, accessStillCurrent]);
   const onPendingUpload = useCallback((pending: boolean) => {
     pendingUpload.current = pending;
     setUploading(pending);

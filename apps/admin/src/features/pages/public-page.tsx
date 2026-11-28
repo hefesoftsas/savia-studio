@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "@/api/request-timeout";
 import { formatRetryTime, retryDeadline } from "@/api/retry-after";
+import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeout";
 import { Button } from "@/components/ui/button";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
@@ -132,33 +133,38 @@ function PublicAttachment({
     setAsset(undefined);
     setFailed(false);
     const endpoint = `${context.apiBase}/api/public/pages/${encodeURIComponent(context.token)}/pages/${encodeURIComponent(context.pageId)}/files/${encodeURIComponent(fileId)}`;
-    void fetch(endpoint, {
-      credentials: "omit",
-      cache: "no-store",
-      signal: controller.signal,
-    })
+    void withRequestTimeout(
+      (signal) =>
+        fetch(endpoint, {
+          credentials: "omit",
+          cache: "no-store",
+          signal,
+        }),
+      REQUEST_TIMEOUT_MS,
+      controller.signal,
+    )
       .then(async (response) => {
-        if (!response.ok) {
-          if (!controller.signal.aborted) setFailed(true);
-          return;
-        }
         const actualMime = (response.headers.get("content-type") ?? mime)
           .split(";")[0]
           .toLowerCase();
-        if (["text/html", "application/xhtml+xml"].includes(actualMime)) {
-          if (!controller.signal.aborted) setFailed(true);
-          return;
+        if (
+          !response.ok ||
+          ["text/html", "application/xhtml+xml"].includes(actualMime)
+        ) {
+          void response.body?.cancel().catch(() => undefined);
+          throw new Error("Public attachment unavailable");
         }
-        objectUrl = URL.createObjectURL(await response.blob());
-        if (!controller.signal.aborted)
-          setAsset({ url: objectUrl, mime: actualMime });
+        const blob = await readResponseBodyWithInactivityTimeout(
+          response,
+          (input) => input.blob(),
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setAsset({ url: objectUrl, mime: actualMime });
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
-      })
-      .finally(() => {
-        if (controller.signal.aborted && objectUrl)
-          URL.revokeObjectURL(objectUrl);
       });
     return () => {
       controller.abort();
