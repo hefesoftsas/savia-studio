@@ -22,7 +22,11 @@ vi.mock("./editor", () => ({
   PageEditor: () => <textarea aria-label="Document body" />,
 }));
 afterEach(cleanup);
-function setup(route = "/pages/project", indexFailure?: () => Response | void) {
+function setup(
+  route: string | string[] = "/pages/project",
+  indexFailure?: () => Response | void,
+  deleteResponse?: () => Promise<Response>,
+) {
   const common = {
     ownerId: "owner",
     version: 1,
@@ -78,6 +82,10 @@ function setup(route = "/pages/project", indexFailure?: () => Response | void) {
       const id = url.pathname.split("/").at(-1);
       if (init?.method === "DELETE") {
         deletes.push(`${id}?${url.searchParams.toString()}`);
+        if (deleteResponse) {
+          const response = await deleteResponse();
+          if (!response.ok) return response;
+        }
         const index = documents.findIndex((page) => page.id === id);
         if (index !== -1) documents.splice(index, 1);
         return Response.json({ data: { deleted: true } });
@@ -110,7 +118,7 @@ function setup(route = "/pages/project", indexFailure?: () => Response | void) {
         ],
       },
     ],
-    { initialEntries: [route] },
+    { initialEntries: Array.isArray(route) ? route : [route] },
   );
   render(
     <StrictMode>
@@ -119,8 +127,58 @@ function setup(route = "/pages/project", indexFailure?: () => Response | void) {
   );
   return { router, creates, deletes, api, reads };
 }
+it.each(["sidebar", "document pane"] as const)(
+  "does not redirect after deleting from the %s if browser history moved elsewhere",
+  async (entryPoint) => {
+    let resolveDelete!: (response: Response) => void;
+    const pendingDelete = new Promise<Response>((resolve) => {
+      resolveDelete = resolve;
+    });
+    const { router, deletes } = setup(
+      ["/pages/project", "/pages/notes"],
+      undefined,
+      () => pendingDelete,
+    );
+
+    if (entryPoint === "sidebar") {
+      await screen.findByRole("link", { name: "Launch notes" });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Delete Launch notes" }),
+      );
+    } else {
+      await screen.findByRole("textbox", { name: "Document body" });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Page options" }),
+      );
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Delete page" }),
+      );
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Delete page" }));
+    await waitFor(() => expect(deletes).toEqual(["notes?version=1"]));
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/pages/project"),
+    );
+
+    await act(async () => {
+      resolveDelete(Response.json({ data: { deleted: true } }));
+      await pendingDelete;
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("link", { name: "Launch notes" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(router.state.location.pathname).toBe("/pages/project");
+  },
+);
 it("uses the latest saved version when deleting from an open sidebar dialog", async () => {
-  const { api, deletes } = setup("/pages/notes");
+  const { api, deletes, router } = setup("/pages/notes");
   await screen.findByRole("link", { name: "Launch notes" });
   await userEvent.click(
     screen.getByRole("button", { name: "Delete Launch notes" }),
@@ -132,6 +190,7 @@ it("uses the latest saved version when deleting from an open sidebar dialog", as
   });
   await userEvent.click(screen.getByRole("button", { name: "Delete page" }));
   await waitFor(() => expect(deletes).toEqual(["notes?version=2"]));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/pages"));
 });
 it("confirms sidebar deletion and removes the page only after confirmation", async () => {
   const { deletes } = setup("/pages/project");

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ChevronRight,
@@ -78,6 +78,13 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
   const currentId = pathname.startsWith("/pages/")
     ? pathname.slice(7)
     : undefined;
+  const activePageId = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    activePageId.current = currentId;
+    return () => {
+      activePageId.current = undefined;
+    };
+  }, [currentId]);
   const [open, setOpen] = useState(active);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<PageSummary | null>(null);
@@ -135,7 +142,7 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
         currentPage.id,
         currentPage.version,
       );
-      if (currentId === deleteTarget.id) navigate("/pages");
+      if (activePageId.current === deleteTarget.id) navigate("/pages");
       setDeleteTarget(null);
     } catch {
       setDeleteError(true);

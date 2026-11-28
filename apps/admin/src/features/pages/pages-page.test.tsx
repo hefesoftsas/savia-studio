@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
   act,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
@@ -442,6 +443,7 @@ function renderPagesHome(fetcher: typeof fetch, initialEntries = ["/pages"]) {
         path: "/pages/:pageId?",
         element: <PagesPage services={{ apiClient: api }} />,
       },
+      { path: "/elsewhere", element: <p>Another workspace area</p> },
     ],
     { initialEntries },
   );
@@ -522,6 +524,127 @@ it.each([
     expect(start).toHaveBeenCalledOnce();
   },
 );
+
+it.each([
+  ["/pages", "page"],
+  ["/elsewhere", "folder"],
+])(
+  "opens the result of a finished $1 creation when going forward from %s",
+  async (previousRoute, kind) => {
+    const route = `/pages?create=${kind}`;
+    const created = {
+      id: "created-once",
+      rootId: "created-once",
+      parentId: null,
+      ownerId: "user",
+      title: "Created while away",
+      kind,
+      role: "owner",
+      version: 1,
+      isShared: false,
+      updatedAt: "2026-10-01T10:00:00Z",
+      binding: null,
+      content: [],
+    };
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const create = vi.fn();
+    const { api, router } = renderPagesHome(
+      async (input, init) => {
+        if (init?.method === "POST") {
+          create();
+          await pending;
+          const id =
+            create.mock.calls.length === 1 ? created.id : "created-again";
+          return Response.json(
+            { data: { ...created, id, rootId: id } },
+            { status: 201 },
+          );
+        }
+        return Response.json({
+          data:
+            new URL(String(input)).pathname === "/v1/pages/created-once"
+              ? created
+              : [],
+        });
+      },
+      [previousRoute, route],
+    );
+
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await act(async () => router.navigate(-1));
+    if (previousRoute === "/elsewhere") {
+      await act(async () => router.navigate(1));
+      expect(create).toHaveBeenCalledOnce();
+      await act(async () => router.navigate(-1));
+    }
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(new PagesClient(api).cachedDocument(created.id)?.title).toBe(
+        created.title,
+      ),
+    );
+    expect(router.state.location.pathname).toBe(previousRoute);
+
+    await act(async () => router.navigate(1));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/pages/created-once"),
+    );
+    expect(create).toHaveBeenCalledOnce();
+
+    await act(async () => router.navigate(route));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/pages/created-again"),
+    );
+    expect(create).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("retries a failed creation link using Reopen", async () => {
+  const created: PageDocument = {
+    id: "retried-folder",
+    rootId: "retried-folder",
+    parentId: null,
+    ownerId: "user",
+    title: "Retried folder",
+    kind: "folder",
+    role: "owner",
+    version: 1,
+    isShared: false,
+    updatedAt: "2026-10-01T10:00:00Z",
+    binding: null,
+    content: [],
+  };
+  const create = vi.fn();
+  const { router } = renderPagesHome(
+    async (input, init) => {
+      if (init?.method === "POST") {
+        create();
+        if (create.mock.calls.length === 1) {
+          return Response.json({ error: "Unavailable" }, { status: 503 });
+        }
+        return Response.json({ data: created }, { status: 201 });
+      }
+      return Response.json({
+        data:
+          new URL(String(input)).pathname === "/v1/pages/retried-folder"
+            ? created
+            : [],
+      });
+    },
+    ["/pages?create=folder"],
+  );
+
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "Reopen" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/pages/retried-folder"),
+  );
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
 
 async function openPagesOptions(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
