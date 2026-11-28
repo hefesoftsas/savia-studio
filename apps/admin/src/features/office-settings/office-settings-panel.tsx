@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
-import type { ApiClient } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -17,6 +17,16 @@ type OfficeSettings = {
 };
 type OfficeSettingsResponse = { data: OfficeSettings };
 type ChangedSetting = "platformAllowed" | "tenantEnabled";
+type RequestScope = {
+  tenantId: number;
+  apiClient: ApiClient;
+  active: boolean;
+  notifyOnReload: boolean;
+};
+const loadFailure =
+  "Office suite settings could not be loaded. Retry the request.";
+const saveFailure =
+  "Office suite settings could not be saved. Retry the request.";
 
 function withTimeout<T>(request: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -43,6 +53,23 @@ function isSettingsResponse(
   );
 }
 
+async function readOfficeSettings(apiClient: ApiClient, tenantId: number) {
+  const response = await withTimeout(
+    Promise.resolve().then(() =>
+      apiClient.get<OfficeSettingsResponse>(
+        `/v1/tenants/${tenantId}/office-settings`,
+      ),
+    ),
+  );
+  if (!isSettingsResponse(response, tenantId))
+    throw new Error("The office settings response is invalid.");
+  return response.data;
+}
+
+function notifyOfficeSettingsChanged() {
+  window.dispatchEvent(new Event("savia:office-settings-changed"));
+}
+
 export function OfficeSettingsPanel({
   services,
   tenantId,
@@ -51,8 +78,7 @@ export function OfficeSettingsPanel({
   tenantId: number;
 }) {
   const t = useMessages(officeSettingsMessages);
-  const tenantRef = useRef(tenantId);
-  tenantRef.current = tenantId;
+  const scopeRef = useRef<RequestScope | undefined>(undefined);
   const [settings, setSettings] = useState<OfficeSettings>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -60,65 +86,96 @@ export function OfficeSettingsPanel({
   const [attempt, setAttempt] = useState(0);
   const current = settings?.tenantId === tenantId ? settings : undefined;
   const path = `/v1/tenants/${tenantId}/office-settings`;
+  const { apiClient } = services;
 
   useEffect(() => {
-    let active = true;
+    const previousScope = scopeRef.current;
+    const scope = {
+      tenantId,
+      apiClient,
+      active: true,
+      notifyOnReload:
+        previousScope?.tenantId === tenantId &&
+        previousScope.apiClient === apiClient &&
+        previousScope.notifyOnReload,
+    };
+    scopeRef.current = scope;
     setLoading(true);
     setError(undefined);
     setSettings((value) => (value?.tenantId === tenantId ? value : undefined));
     setSaving(false);
-    void withTimeout(
-      Promise.resolve().then(() =>
-        services.apiClient.get<OfficeSettingsResponse>(
-          `/v1/tenants/${tenantId}/office-settings`,
-        ),
-      ),
-    )
-      .then((response) => {
-        if (!active) return;
-        if (!isSettingsResponse(response, tenantId))
-          throw new Error("The office settings response is invalid.");
-        setSettings(response.data);
+    void readOfficeSettings(scope.apiClient, tenantId)
+      .then((data) => {
+        if (!scope.active) return;
+        setSettings(data);
+        if (scope.notifyOnReload) {
+          scope.notifyOnReload = false;
+          notifyOfficeSettingsChanged();
+        }
       })
       .catch(() => {
-        if (active) {
+        if (scope.active) {
           setSettings(undefined);
-          setError(
-            "Office suite settings could not be loaded. Retry the request.",
-          );
+          setError(loadFailure);
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (scope.active) setLoading(false);
       });
     return () => {
-      active = false;
+      scope.active = false;
     };
-  }, [tenantId, services.apiClient, attempt]);
+  }, [tenantId, apiClient, attempt]);
 
   async function change(key: ChangedSetting, value: boolean) {
-    if (!current || saving || tenantRef.current !== tenantId) return;
-    const scope = tenantId;
+    const scope = scopeRef.current;
+    if (
+      !current ||
+      saving ||
+      !scope?.active ||
+      scope.tenantId !== tenantId ||
+      scope.apiClient !== apiClient
+    )
+      return;
     setSaving(true);
     setError(undefined);
     try {
       const response = await withTimeout(
-        services.apiClient.patch<OfficeSettingsResponse>(path, {
+        scope.apiClient.patch<OfficeSettingsResponse>(path, {
           [key]: value,
         }),
       );
-      if (tenantRef.current !== scope) return;
-      if (!isSettingsResponse(response, scope))
+      if (!scope.active) return;
+      if (!isSettingsResponse(response, scope.tenantId))
         throw new Error("The office settings response is invalid.");
       setSettings(response.data);
-      window.dispatchEvent(new Event("savia:office-settings-changed"));
-    } catch {
-      if (tenantRef.current === scope)
-        setError(
-          "Office suite settings could not be saved. Retry the request.",
-        );
+      notifyOfficeSettingsChanged();
+    } catch (cause) {
+      if (!scope.active) return;
+      if (
+        cause instanceof ApiClientError &&
+        cause.status >= 400 &&
+        cause.status < 500 &&
+        cause.status !== 408
+      ) {
+        setError(saveFailure);
+        return;
+      }
+      try {
+        const data = await readOfficeSettings(scope.apiClient, scope.tenantId);
+        if (!scope.active) return;
+        setSettings(data);
+        if (data[key] !== value) setError(saveFailure);
+        notifyOfficeSettingsChanged();
+      } catch {
+        if (!scope.active) return;
+        scope.notifyOnReload = true;
+        setSettings(undefined);
+        setError(loadFailure);
+        notifyOfficeSettingsChanged();
+      }
     } finally {
-      if (tenantRef.current === scope) setSaving(false);
+      if (scope.active) setSaving(false);
     }
   }
 

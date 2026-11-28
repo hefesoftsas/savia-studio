@@ -1,4 +1,5 @@
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
+import { ApiClientError } from "@/api/api-client";
 import {
   cleanup,
   fireEvent,
@@ -213,21 +214,106 @@ it("handles a synchronous GET failure and can retry", async () => {
   ).toBeEnabled();
 });
 
-it("keeps the server value after a failed save and releases the busy state", async () => {
+it.each([
+  { failure: new Error("offline"), readCount: 2 },
+  {
+    failure: new ApiClientError(403, "FORBIDDEN", "Office change rejected"),
+    readCount: 1,
+  },
+])(
+  "keeps the server value after a failed save ($failure.message)",
+  async ({ failure, readCount }) => {
+    const apiClient = {
+      get: vi.fn().mockResolvedValue(settings(42)),
+      patch: vi.fn().mockRejectedValue(failure),
+    };
+    renderPanel(apiClient);
+    const toggle = await screen.findByRole("switch", {
+      name: "Enable office suite for this tenant",
+    });
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+    expect(apiClient.get).toHaveBeenCalledTimes(readCount);
+    expect(apiClient.patch).toHaveBeenCalledTimes(1);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledTimes(2));
+  },
+);
+
+it("confirms a saved office change after losing the mutation response", async () => {
+  let resolveRead!: (value: ReturnType<typeof settings>) => void;
+  const dispatch = vi.spyOn(window, "dispatchEvent");
   const apiClient = {
-    get: vi.fn().mockResolvedValue(settings(42)),
-    patch: vi.fn().mockRejectedValue(new Error("offline")),
+    get: vi
+      .fn()
+      .mockResolvedValueOnce(settings(42))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ReturnType<typeof settings>>((resolve) => {
+            resolveRead = resolve;
+          }),
+      ),
+    patch: vi.fn().mockRejectedValue(new Error("connection lost")),
   };
   renderPanel(apiClient);
   const toggle = await screen.findByRole("switch", {
     name: "Enable office suite for this tenant",
   });
   fireEvent.click(toggle);
-  expect(await screen.findByRole("alert")).toBeTruthy();
+
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+  expect(toggle).toBeDisabled();
   expect(toggle).not.toBeChecked();
+  resolveRead(settings(42, { tenantEnabled: true, enabled: true }));
+
+  await waitFor(() => expect(toggle).toBeChecked());
   expect(toggle).toBeEnabled();
-  fireEvent.click(toggle);
-  await waitFor(() => expect(apiClient.patch).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(apiClient.patch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "savia:office-settings-changed" }),
+  );
+});
+
+it("retries the settings read when the outcome of a change cannot be verified", async () => {
+  const dispatch = vi.spyOn(window, "dispatchEvent");
+  const notifications = () =>
+    dispatch.mock.calls.filter(
+      ([event]) => event.type === "savia:office-settings-changed",
+    );
+  const apiClient = {
+    get: vi
+      .fn()
+      .mockResolvedValueOnce(settings(42))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(
+        settings(42, { tenantEnabled: true, enabled: true }),
+      ),
+    patch: vi.fn().mockRejectedValue(new Error("connection lost")),
+  };
+  renderPanel(apiClient);
+  fireEvent.click(
+    await screen.findByRole("switch", {
+      name: "Enable office suite for this tenant",
+    }),
+  );
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  expect(apiClient.get).toHaveBeenCalledTimes(2);
+  expect(notifications()).toHaveLength(1);
+  fireEvent.click(retry);
+
+  expect(
+    await screen.findByRole("switch", {
+      name: "Enable office suite for this tenant",
+    }),
+  ).toBeChecked();
+  expect(apiClient.get).toHaveBeenCalledTimes(3);
+  expect(apiClient.patch).toHaveBeenCalledTimes(1);
+  expect(notifications()).toHaveLength(2);
 });
 
 it("ignores a late response from a previous tenant scope", async () => {
