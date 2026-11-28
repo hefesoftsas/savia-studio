@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ApiClientError } from "@/api/api-client";
 import { PageSaveQueue } from "./save-queue";
 
 describe("page autosave", () => {
@@ -27,10 +28,37 @@ describe("page autosave", () => {
     let calls = 0;
     const queue = new PageSaveQueue(3, async () => {
       calls++;
-      throw new Error("conflict");
+      throw new ApiClientError(409, "VERSION_CONFLICT", "conflict");
     });
     await expect(queue.save("draft")).rejects.toThrow("conflict");
     await expect(queue.save("newer draft")).rejects.toThrow("conflict");
+    await expect(queue.retry("newer draft")).rejects.toThrow("conflict");
     expect(calls).toBe(1);
+  });
+
+  it("restarts a failed chain only with the latest draft and acknowledged version", async () => {
+    const calls: Array<[string, number]> = [];
+    const queue = new PageSaveQueue(3, async (draft: string, version) => {
+      calls.push([draft, version]);
+      if (draft === "offline") throw new TypeError("Network unavailable");
+      return { version: version + 1 };
+    });
+    await expect(queue.save("confirmed")).resolves.toEqual({ version: 4 });
+    const offline = queue.save("offline");
+    const queued = queue.save("superseded");
+    const failures = await Promise.allSettled([offline, queued]);
+    expect(failures.map(({ status }) => status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+
+    const retry = queue.retry("latest draft");
+    expect(queue.retry("latest draft")).toBe(retry);
+    await expect(retry).resolves.toEqual({ version: 5 });
+    expect(calls).toEqual([
+      ["confirmed", 3],
+      ["offline", 4],
+      ["latest draft", 4],
+    ]);
   });
 });

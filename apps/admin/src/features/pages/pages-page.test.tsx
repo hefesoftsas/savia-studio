@@ -88,7 +88,7 @@ it("looks up the bound page again after a previous page has been deleted", async
 function setup(
   role = "owner",
   conflict = false,
-  beforeWrite?: () => Promise<void>,
+  beforeWrite?: () => Promise<Response | void>,
 ) {
   let page = {
     id: "one",
@@ -111,7 +111,8 @@ function setup(
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         writes.push(body);
-        await beforeWrite?.();
+        const failure = await beforeWrite?.();
+        if (failure) return failure;
         if (conflict)
           return Response.json(
             { error: { code: "VERSION_CONFLICT", message: "Conflict" } },
@@ -162,6 +163,43 @@ it("preserves the draft after a conflict and offers recovery instead of silently
     "Keep this draft",
   );
   expect(screen.getByRole("button", { name: "Download draft" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+});
+
+it("retries the latest page draft with the acknowledged version after an outage", async () => {
+  const { writes } = setup(
+    "owner",
+    false,
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: "Offline" }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ error: "Still offline" }, { status: 503 }),
+      ),
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  fireEvent.change(body, { target: { value: "Draft before outage" } });
+
+  const retry = await screen.findByRole("button", { name: "Retry save" });
+  expect(body).toHaveValue("Draft before outage");
+  expect(writes).toHaveLength(1);
+  fireEvent.click(retry);
+  const retryAgain = await screen.findByRole("button", { name: "Retry save" });
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+
+  fireEvent.change(body, { target: { value: "Draft kept editing" } });
+  fireEvent.click(retryAgain);
+  await screen.findByText("Saved");
+
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toMatchObject({
+    version: 1,
+    content: [{ type: "p", children: [{ text: "Draft kept editing" }] }],
+  });
+  expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
 });
 it("keeps shared reader documents read-only", async () => {
   setup("reader");
