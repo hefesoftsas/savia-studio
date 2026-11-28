@@ -1158,8 +1158,15 @@ it("stops refreshing when the API confirms the session is unauthorized", async (
     fetcher,
   });
 
-  await expect(session.getAccessToken()).rejects.toThrow("No session");
+  await expect(session.getAccessToken()).rejects.toMatchObject({
+    message: "No session",
+    status: 401,
+  });
   await expect(session.getAccessToken()).resolves.toBeNull();
+  await expect(session.getIdentity()).rejects.toMatchObject({
+    message: "Authentication is required",
+    status: 401,
+  });
   expect(fetcher).toHaveBeenCalledOnce();
 });
 

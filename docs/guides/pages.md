@@ -13,10 +13,11 @@ and explicitly save it to Pages. The share intake needs an internet connection
 and keeps its draft in this browser tab for up to one hour. It stores the link,
 an optional title, and shared text as a note; Savia does not fetch or scrape the
 linked article. A pending save and its selected folder resume after signing in
-or refreshing; while a save is pending, keep its details unchanged until Savia
-confirms the result. If the browser blocks session storage, keep the tab open
-while reviewing and saving the draft because a reload or sign-in cannot restore
-it.
+or refreshing once Savia verifies the account that submitted it. Signing in
+with a different account discards that pending draft. If the session expires
+during verification, select **Sign in to continue**. If the browser blocks
+session storage, keep the tab open while reviewing and saving the draft because
+a reload or sign-in cannot restore it.
 
 The default destination is your private **Saved links** folder (**Guardados** in
 Spanish). If that folder has been shared with members or through an active public

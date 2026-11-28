@@ -10,6 +10,7 @@ import {
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { ApiClient } from "@/api/api-client";
+import type { AuthSession } from "@/auth/auth-session";
 import { SaveLinkPage } from "./save-link-page";
 import {
   clearSharedLink,
@@ -28,6 +29,8 @@ function setup(
     failOnce?: boolean;
     foldersFail?: boolean;
     rejectOnce?: boolean;
+    getIdentity?: AuthSession["getIdentity"];
+    workspaceUnauthorized?: boolean;
   } = {},
 ) {
   const captures: any[] = [];
@@ -36,8 +39,11 @@ function setup(
     tokenSource: { getAccessToken: async () => null },
     fetcher: async (input, init) => {
       const url = new URL(String(input));
-      if (url.pathname === "/v1/tenants/current")
+      if (url.pathname === "/v1/tenants/current") {
+        if (options.workspaceUnauthorized)
+          return Response.json({ error: "Session expired" }, { status: 401 });
         return Response.json({ data: { id: 1, name: "My workspace" } });
+      }
       if (url.pathname === "/v1/pages/capture") {
         captures.push(JSON.parse(String(init?.body)));
         if (options.failOnce && captures.length === 1)
@@ -88,11 +94,13 @@ function setup(
     },
   });
   const authSession = {
-    getIdentity: async () => ({
-      id: "me",
-      fullName: "Alex",
-      email: "alex@example.com",
-    }),
+    getIdentity:
+      options.getIdentity ??
+      (async () => ({
+        id: "me",
+        fullName: "Alex",
+        email: "alex@example.com",
+      })),
     login: vi.fn().mockResolvedValue(undefined),
   };
   const router = createMemoryRouter(
@@ -110,7 +118,7 @@ function setup(
       <RouterProvider router={router} />
     </StoreContextProvider>,
   );
-  return { captures, router };
+  return { captures, router, login: authSession.login };
 }
 function shared() {
   updateSharedLink({
@@ -258,3 +266,82 @@ it("restores the destination and locks an uncertain request across a reload", as
   await screen.findByText("Saved page");
   expect(second.captures[0]).toEqual(first.captures[0]);
 });
+
+it("hides a restored capture until its owner is verified", async () => {
+  shared();
+  const first = setup({ failOnce: true });
+  await screen.findByText(/alex@example.com/);
+  fireEvent.click(screen.getByRole("button", { name: "Guardar enlace" }));
+  await screen.findByRole("alert");
+  cleanup();
+
+  type Identity = Awaited<ReturnType<AuthSession["getIdentity"]>>;
+  let verify!: (identity: Identity) => void;
+  const identity = new Promise<Identity>((resolve) => {
+    verify = resolve;
+  });
+  const second = setup({ getIdentity: () => identity });
+  const link = screen.getByLabelText("Enlace");
+  expect(link).toHaveValue("");
+  expect(link).toBeDisabled();
+  expect(screen.getByLabelText("Título")).toHaveValue("");
+  expect(screen.getByLabelText("Nota (opcional)")).toHaveValue("");
+
+  await act(async () => verify({ id: "me", email: "alex@example.com" }));
+  expect(link).toHaveValue("https://example.com/article");
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar guardado" }));
+  await screen.findByText("Saved page");
+  expect(second.captures).toEqual(first.captures);
+});
+
+it("discards a restored capture when a different account is verified", async () => {
+  shared();
+  setup({ failOnce: true });
+  await screen.findByText(/alex@example.com/);
+  fireEvent.click(screen.getByRole("button", { name: "Guardar enlace" }));
+  await screen.findByRole("alert");
+  cleanup();
+
+  const { captures } = setup({
+    getIdentity: async () => ({
+      id: "another-account",
+      email: "other@example.com",
+    }),
+  });
+  expect(await screen.findByText(/La cuenta cambió/)).toBeVisible();
+  expect(screen.getByLabelText("Enlace")).toHaveValue("");
+  expect(screen.getByLabelText("Título")).toHaveValue("");
+  expect(screen.getByLabelText("Nota (opcional)")).toHaveValue("");
+  expect(screen.queryByText("Comprobando tu cuenta…")).not.toBeInTheDocument();
+  expect(readSharedLink()).toBeNull();
+  expect(captures).toEqual([]);
+});
+
+it.each(["account", "workspace"])(
+  "offers sign-in when the %s review detects an expired session",
+  async (source) => {
+    shared();
+    const { captures, login } = setup(
+      source === "workspace"
+        ? { workspaceUnauthorized: true }
+        : {
+            getIdentity: async () => {
+              throw Object.assign(new Error("Session expired"), {
+                status: 401,
+              });
+            },
+          },
+    );
+
+    const signIn = await screen.findByRole("button", {
+      name: "Iniciar sesión para continuar",
+    });
+    expect(
+      screen.getByRole("button", { name: "Guardar enlace" }),
+    ).toBeDisabled();
+    fireEvent.click(signIn);
+    expect(login).toHaveBeenCalledOnce();
+    expect(readSharedLink()?.url).toBe("https://example.com/article");
+    expect(captures).toEqual([]);
+  },
+);
