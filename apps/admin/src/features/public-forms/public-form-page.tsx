@@ -1,10 +1,12 @@
-import { useMessages, useAppLocale } from "@/i18n/core";
+import { intlLocale, useMessages, useAppLocale } from "@/i18n/core";
 import { publicFormsMessages } from "@/i18n/locales/public-forms";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { withRequestTimeout } from "@/api/request-timeout";
+import { formatRetryTime, retryDeadline } from "@/api/retry-after";
+import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import "./public-forms.css";
 import { usePublicFormSubmission } from "./public-form-submission";
 import { PublicQuoteForm } from "./public-quote-wizard";
@@ -107,7 +109,12 @@ const connectionError = {
 } as const;
 type DefinitionResult =
   | { definition: Definition }
-  | { message: keyof typeof publicFormsMessages; retryable: boolean };
+  | {
+      message: keyof typeof publicFormsMessages;
+      retryable: boolean;
+      retryAt?: number;
+    };
+const LOAD_RATE_LIMIT_RETRY_MS = 15_000;
 
 /** Standalone entry: intentionally imports no admin services, session or local data modules. */
 export function PublicFormPage({ token }: { token: string }) {
@@ -115,6 +122,12 @@ export function PublicFormPage({ token }: { token: string }) {
   const locale = useAppLocale();
   const [result, setResult] = useState<DefinitionResult>();
   const [attempt, setAttempt] = useState(0);
+  const retryAt = result && "message" in result ? result.retryAt : undefined;
+  const retryBlocked = useRetryBlocked(retryAt);
+  const retryTime = formatRetryTime(
+    { status: 429, retryAt },
+    intlLocale(locale),
+  );
   const endpoint = `${(import.meta.env.VITE_SAVIA_API_URL ?? window.location.origin).replace(/\/$/, "")}/api/public/forms/${encodeURIComponent(token)}`;
   useEffect(() => {
     const controller = new AbortController();
@@ -137,6 +150,14 @@ export function PublicFormPage({ token }: { token: string }) {
             message:
               "Este formulario no está disponible temporalmente. Inténtalo más tarde o contacta a quien compartió el enlace.",
             retryable: true,
+          };
+        if (response.status === 429)
+          return {
+            message:
+              "Se alcanzó el límite de solicitudes. Inténtalo después de %{time}.",
+            retryable: true,
+            retryAt:
+              retryDeadline(response) ?? Date.now() + LOAD_RATE_LIMIT_RETRY_MS,
           };
         if (!response.ok) return connectionError;
         const parsed = publicDefinition.safeParse(await response.json());
@@ -172,12 +193,16 @@ export function PublicFormPage({ token }: { token: string }) {
         ) : "message" in result ? (
           <div role="alert" className="public-form-notice">
             <h1>{t("Formulario no disponible")}</h1>
-            <p>{t(result.message)}</p>
+            <p>{t(result.message, { time: retryTime ?? "" })}</p>
             {result.retryable && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setAttempt((value) => value + 1)}
+                disabled={retryBlocked}
+                onClick={() => {
+                  if (!retryIsBlocked(retryAt))
+                    setAttempt((value) => value + 1);
+                }}
               >
                 {t("Reintentar carga")}
               </Button>

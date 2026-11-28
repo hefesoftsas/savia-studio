@@ -263,6 +263,40 @@ it("explains unavailable captcha configuration without starting admin requests",
   expect(await screen.findByRole("alert")).toHaveTextContent("temporalmente");
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+it.each([
+  { retryAfter: "30", delay: 30_000 },
+  { retryAfter: undefined, delay: 15_000 },
+])(
+  "waits before retrying a rate-limited form load ($retryAfter)",
+  async ({ retryAfter, delay }) => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 429,
+        headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+      }),
+    );
+
+    await act(async () => render(<PublicFormPage token="public-token" />));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Se alcanzó el límite de solicitudes",
+    );
+    const retry = screen.getByRole("button", { name: "Reintentar carga" });
+    await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(retry).toBeEnabled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => fireEvent.click(retry));
+    expect(screen.getByLabelText(/Nombre/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  },
+);
 it.each(["headers", "body"])(
   "ends a stalled definition request while waiting for %s and lets visitors retry",
   async (stage) => {

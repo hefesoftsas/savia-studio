@@ -192,6 +192,8 @@ so it can never pass as a real provider response. Never set
 The public page waits up to 15 seconds for the form definition, including the
 response body. Visitors can retry loading the same link after a connection or
 service failure. An expired or revoked link prompts them to request a new one.
+If requests are temporarily rate limited, **Retry loading** becomes available
+at the time specified by the server or after 15 seconds if no time is provided.
 
 The public page loads independently of the administrative app: no session bootstrap,
 workspace replica, IndexedDB initialization, or administrative synchronization.
