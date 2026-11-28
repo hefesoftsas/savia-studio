@@ -182,23 +182,109 @@ export function createStudioRequest(runtime = getStudioRuntime()) {
     }
   });
 }
-type PageCursor = { cursor: string; expires: number };
-type ListRateLimit = Error & { status: 429; retryAt: number };
-type ListTransportState = {
+type PageCursor = { cursor: string; expires: number; collectionScope: string };
+type CollectionRateLimit = Error & { status: 429; retryAt: number };
+type CollectionReadState = {
   cursors: Map<string, PageCursor>;
-  rateLimits: Map<string, ListRateLimit>;
+  rateLimits: Map<string, CollectionRateLimit>;
 };
 const PAGE_CURSOR_TTL_MS = 60_000;
-const LIST_RETRY_DELAY_MS = 15_000;
-const MAX_LIST_HINTS = 128;
-// Ephemeral navigation hints only. Records and exact totals remain backend-owned.
-let listStateByTransport = new WeakMap<StudioTransport, ListTransportState>();
+const COLLECTION_RETRY_DELAY_MS = 15_000;
+const MAX_COLLECTION_HINTS = 128;
+// Ephemeral navigation hints and retry deadlines. Collection data stays backend-owned.
+let collectionStateByTransport = new WeakMap<
+  StudioTransport,
+  CollectionReadState
+>();
 if (typeof window !== "undefined") {
   for (const event of ["savia:principal-changed", "savia:session-cleared"])
     window.addEventListener(event, () => {
-      listStateByTransport = new WeakMap();
+      collectionStateByTransport = new WeakMap();
     });
 }
+
+function collectionReadScope(runtime: StudioRuntime, resource: string) {
+  const transport = runtime.transport ?? studioFetch;
+  let state = collectionStateByTransport.get(transport);
+  if (!state) {
+    state = { cursors: new Map(), rateLimits: new Map() };
+    collectionStateByTransport.set(transport, state);
+  }
+  return {
+    ...state,
+    collectionScope: JSON.stringify([
+      runtime.tenantId,
+      runtime.apiBasePath,
+      resource,
+    ]),
+  };
+}
+
+async function readCollection<T>(
+  {
+    collectionScope,
+    cursors,
+    rateLimits,
+  }: ReturnType<typeof collectionReadScope>,
+  read: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  signal?.throwIfAborted();
+  const startedAt = Date.now();
+  const limit = rateLimits.get(collectionScope);
+  if (limit && startedAt < limit.retryAt) throw limit;
+  rateLimits.delete(collectionScope);
+  try {
+    return await read();
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (
+      !(error instanceof Error) ||
+      !("status" in error) ||
+      error.status !== 429
+    )
+      throw error;
+    const retryAt =
+      retryDeadlineFromError(error) ?? Date.now() + COLLECTION_RETRY_DELAY_MS;
+    const activeLimit = rateLimits.get(collectionScope);
+    const failure =
+      activeLimit && activeLimit.retryAt > retryAt
+        ? activeLimit
+        : Object.assign(error, { status: 429 as const, retryAt });
+    rateLimits.set(collectionScope, failure);
+    if (rateLimits.size > MAX_COLLECTION_HINTS)
+      rateLimits.delete(rateLimits.keys().next().value!);
+    for (const cursor of cursors.values()) {
+      if (
+        cursor.collectionScope === collectionScope &&
+        cursor.expires > startedAt
+      )
+        cursor.expires = Math.max(
+          cursor.expires,
+          failure.retryAt + PAGE_CURSOR_TTL_MS,
+        );
+    }
+    throw failure;
+  }
+}
+
+export function readCollectionSummary(
+  resource: string,
+  signal: AbortSignal,
+  query?: URLSearchParams,
+) {
+  const path = `/records/${encodeURIComponent(resource)}/summary`;
+  return readCollection(
+    collectionReadScope(getStudioRuntime(), resource),
+    () =>
+      api<{
+        data: { value: unknown; count: number; amount?: number }[];
+        total: number;
+      }>(query ? `${path}?${query}` : path, "GET", undefined, { signal }),
+    signal,
+  );
+}
+
 const list = async (
   resource: string,
   params: GetListParams,
@@ -232,66 +318,22 @@ const list = async (
       : {}),
     ...(params.filter?.trash ? { trash: params.filter.trash } : {}),
   });
-  const transport = runtime.transport ?? studioFetch;
-  let transportState = listStateByTransport.get(transport);
-  if (!transportState) {
-    transportState = { cursors: new Map(), rateLimits: new Map() };
-    listStateByTransport.set(transport, transportState);
-  }
-  const { cursors, rateLimits } = transportState;
-  const sourceScope = JSON.stringify([
-    runtime.tenantId,
-    runtime.apiBasePath,
-    resource,
-  ]);
-  const rateLimit = rateLimits.get(sourceScope);
-  if (rateLimit && Date.now() < rateLimit.retryAt) throw rateLimit;
-  rateLimits.delete(sourceScope);
+  const readScope = collectionReadScope(runtime, resource);
+  const { collectionScope, cursors, rateLimits } = readScope;
   const page = Number(query.get("page"));
   const scopeQuery = new URLSearchParams(query);
   scopeQuery.delete("page");
-  const scope = JSON.stringify([sourceScope, scopeQuery.toString()]);
+  const scope = JSON.stringify([collectionScope, scopeQuery.toString()]);
   const key = (number: number) => scope + ":" + number;
   const hint = page > 1 ? cursors.get(key(page)) : undefined;
   if (hint && hint.expires > Date.now()) query.set("cursor", hint.cursor);
-  const fetchPage = async () => {
-    try {
-      return await request(
-        "/records/" + resource + "?" + query.toString(),
-        "GET",
-        undefined,
-        { signal },
-      );
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (
-        !(error instanceof Error) ||
-        !("status" in error) ||
-        error.status !== 429
-      )
-        throw error;
-      const retryAt =
-        retryDeadlineFromError(error) ?? Date.now() + LIST_RETRY_DELAY_MS;
-      const activeLimit = rateLimits.get(sourceScope);
-      const failure =
-        activeLimit && activeLimit.retryAt > retryAt
-          ? activeLimit
-          : Object.assign(error, { status: 429 as const, retryAt });
-      rateLimits.set(sourceScope, failure);
-      if (rateLimits.size > MAX_LIST_HINTS)
-        rateLimits.delete(rateLimits.keys().next().value!);
-      if (
-        hint &&
-        query.get("cursor") === hint.cursor &&
-        cursors.get(key(page)) === hint
-      )
-        hint.expires = Math.max(
-          hint.expires,
-          failure.retryAt + PAGE_CURSOR_TTL_MS,
-        );
-      throw failure;
-    }
-  };
+  const fetchPage = () =>
+    readCollection(
+      readScope,
+      () =>
+        request(`/records/${resource}?${query}`, "GET", undefined, { signal }),
+      signal,
+    );
   let result;
   try {
     result = await fetchPage();
@@ -309,11 +351,13 @@ const list = async (
     for (const cachedKey of cursors.keys())
       if (cachedKey.startsWith(scope + ":")) cursors.delete(cachedKey);
   if (typeof result.nextCursor === "string") {
+    const retryAt = rateLimits.get(collectionScope)?.retryAt ?? 0;
     cursors.set(key(page + 1), {
       cursor: result.nextCursor,
-      expires: Date.now() + PAGE_CURSOR_TTL_MS,
+      expires: Math.max(Date.now(), retryAt) + PAGE_CURSOR_TTL_MS,
+      collectionScope,
     });
-    while (cursors.size > MAX_LIST_HINTS)
+    while (cursors.size > MAX_COLLECTION_HINTS)
       cursors.delete(cursors.keys().next().value!);
   } else cursors.delete(key(page + 1));
   return result;

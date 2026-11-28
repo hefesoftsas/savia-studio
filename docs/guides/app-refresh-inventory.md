@@ -106,10 +106,11 @@ Shell, query and transport regressions cover profile-preserved DOM, genuine prin
 
 Studio clears the displayed rows and collection total when its list endpoint
 reports that the collection was not found or is gone. **Retry** reads the current
-list and displays rows and a total once they are available again.
-Rate-limited list reads share the retry deadline for the current tenant and
-collection. Studio waits 15 seconds when the server provides no usable deadline
-and keeps the current page cursor available through the wait.
+list and displays rows and a total once they are available again. If the list
+serves no total, Studio requests a fresh summary before displaying the count.
+Lists, counts and grouped summaries share the retry deadline for the current
+tenant and collection. Studio waits 15 seconds when the server provides no
+usable deadline and keeps the available page cursors through the wait.
 
 ## Controlled browser evidence
 

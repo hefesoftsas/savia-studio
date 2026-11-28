@@ -76,7 +76,13 @@ import {
   GripVertical,
   X,
 } from "lucide-react";
-import { api, createStudioRequest, downloadCrm, listRecordIds } from "./api";
+import {
+  api,
+  createStudioRequest,
+  downloadCrm,
+  listRecordIds,
+  readCollectionSummary,
+} from "./api";
 import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { useRetryDeadline } from "@/hooks/use-retry-blocked";
 import { isReadAccessDenied } from "@/queries/read-state";
@@ -600,13 +606,14 @@ export default function Records({
       s.group,
       trash,
     ],
-    queryFn: () =>
-      api(
-        `/records/${object.name}/summary?` +
-          new URLSearchParams({
-            ...params(querySettings, trash),
-            group: s.group || pipeline?.field || "",
-          }),
+    queryFn: ({ signal }) =>
+      readCollectionSummary(
+        object.name,
+        signal,
+        new URLSearchParams({
+          ...params(querySettings, trash),
+          group: s.group || pipeline?.field || "",
+        }),
       ),
     enabled: !!(s.group || pipeline),
   });
@@ -916,7 +923,7 @@ export default function Records({
           {summary.error && <p role="alert">{summary.error.message}</p>}
           {summary.data && (
             <div className="summary-strip">
-              {summary.data.data.map((g: any) => (
+              {summary.data.data.map((g) => (
                 <div key={String(g.value)}>
                   <span>{display(g.value, uiLocale)}</span>
                   <strong>
