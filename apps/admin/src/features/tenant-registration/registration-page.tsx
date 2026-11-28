@@ -6,6 +6,9 @@ import {
   type FormEvent,
 } from "react";
 import { z } from "zod";
+import { withRequestTimeout } from "@/api/request-timeout";
+import { retryDeadline } from "@/api/retry-after";
+import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import { useMessages } from "@/i18n/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +24,8 @@ const configuration = z.object({
   siteKey: z.string().optional(),
 });
 type Configuration = z.infer<typeof configuration>;
+type ConfigurationResult =
+  { config: Configuration } | { unavailable: "disabled" | "temporary" };
 type Submission = {
   name: string;
   email: string;
@@ -29,48 +34,75 @@ type Submission = {
   captchaToken: string;
   requestId: string;
 };
+const RATE_LIMIT_RETRY_MS = 15_000;
 /** Anonymous registration never imports the authenticated shell or stores account proofs. */
 export function RegistrationPage() {
   const t = useMessages(registrationMessages);
-  const [config, setConfig] = useState<Configuration | null>(null),
-    [loading, setLoading] = useState(true),
-    [unavailable, setUnavailable] = useState(false),
-    [captcha, setCaptcha] = useState(""),
+  const [configurationResult, setConfigurationResult] =
+    useState<ConfigurationResult>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [retryAt, setRetryAt] = useState<number>();
+  const retryBlocked = useRetryBlocked(retryAt);
+  const loading = !configurationResult;
+  const config =
+    configurationResult && "config" in configurationResult
+      ? configurationResult.config
+      : undefined;
+  const unavailable =
+    configurationResult && "unavailable" in configurationResult
+      ? configurationResult.unavailable
+      : undefined;
+  const [captcha, setCaptcha] = useState(""),
+    [verificationFailed, setVerificationFailed] = useState(false),
     [error, setError] = useState<string>(""),
     [pending, setPending] = useState(false),
     [accepted, setAccepted] = useState(false),
     [widgetVersion, setWidgetVersion] = useState(0),
     [uncertain, setUncertain] = useState(false);
   const submitted = useRef<Submission | null>(null);
+  const activeSubmission = useRef<AbortController | null>(null);
   useEffect(() => {
     const abort = new AbortController();
-    void fetch("/v1/public/registration", {
-      credentials: "omit",
-      signal: abort.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error();
-        const result = configuration.parse(await res.json());
-        if (!abort.signal.aborted) setConfig(result);
+    void withRequestTimeout<ConfigurationResult>(
+      async (signal) => {
+        const response = await fetch("/v1/public/registration", {
+          credentials: "omit",
+          signal,
+        });
+        if (response.status === 404) return { unavailable: "disabled" };
+        if (!response.ok) return { unavailable: "temporary" };
+        return { config: configuration.parse(await response.json()) };
+      },
+      undefined,
+      abort.signal,
+    )
+      .then((result) => {
+        if (!abort.signal.aborted) setConfigurationResult(result);
       })
       .catch(() => {
-        if (!abort.signal.aborted) setUnavailable(true);
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setLoading(false);
+        if (!abort.signal.aborted)
+          setConfigurationResult({ unavailable: "temporary" });
       });
     return () => abort.abort();
+  }, [loadAttempt]);
+  useEffect(() => () => activeSubmission.current?.abort(), []);
+  const handleVerificationToken = useCallback((token: string) => {
+    setCaptcha(token);
+    if (token) setVerificationFailed(false);
   }, []);
-  const captchaError = useCallback(
-    () =>
-      setError(
-        t("Verification could not load. Check your connection and reload."),
-      ),
-    [t],
-  );
+  const handleVerificationError = useCallback(() => {
+    setVerificationFailed(true);
+  }, []);
+
+  function resetVerification() {
+    setCaptcha("");
+    setVerificationFailed(false);
+    setWidgetVersion((version) => version + 1);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (activeSubmission.current || retryIsBlocked(retryAt)) return;
     setError("");
     if (!submitted.current) {
       const data = new FormData(event.currentTarget),
@@ -97,14 +129,24 @@ export function RegistrationPage() {
         requestId: crypto.randomUUID(),
       };
     }
+    const abort = new AbortController();
+    const body = JSON.stringify(submitted.current);
+    activeSubmission.current = abort;
     setPending(true);
     try {
-      const res = await fetch("/v1/public/registration", {
-        method: "POST",
-        credentials: "omit",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(submitted.current),
-      });
+      const res = await withRequestTimeout(
+        (signal) =>
+          fetch("/v1/public/registration", {
+            method: "POST",
+            credentials: "omit",
+            headers: { "content-type": "application/json" },
+            body,
+            signal,
+          }),
+        undefined,
+        abort.signal,
+      );
+      if (abort.signal.aborted) return;
       if (res.ok) {
         submitted.current = null;
         setCaptcha("");
@@ -112,31 +154,33 @@ export function RegistrationPage() {
         setUncertain(false);
         return;
       }
-      if (res.status === 503 || res.status >= 500) {
+      if (res.status >= 500) {
         setUncertain(true);
         setError(
           t("We could not confirm your request. Retry with the same details."),
         );
         return;
       }
+      const rateLimited = res.status === 429;
+      if (rateLimited) {
+        setRetryAt(retryDeadline(res) ?? Date.now() + RATE_LIMIT_RETRY_MS);
+        setError(t("Wait before trying again."));
+        if (uncertain) return;
+      } else {
+        setError(t("Check the fields and complete verification again."));
+      }
       submitted.current = null;
       setUncertain(false);
-      setCaptcha("");
-      setWidgetVersion((v) => v + 1);
-      setError(
-        t(
-          res.status === 429
-            ? "Wait before trying again."
-            : "Check the fields and complete verification again.",
-        ),
-      );
+      resetVerification();
     } catch {
+      if (abort.signal.aborted) return;
       setUncertain(true);
       setError(
         t("We could not confirm your request. Retry with the same details."),
       );
     } finally {
-      setPending(false);
+      activeSubmission.current = null;
+      if (!abort.signal.aborted) setPending(false);
     }
   }
   const loginUrl =
@@ -155,9 +199,24 @@ export function RegistrationPage() {
             </h1>
             <p role="alert" className="mt-4 text-sm">
               {t(
-                "Registration is unavailable. Ask your administrator for access.",
+                unavailable === "temporary"
+                  ? "Registration could not load. Check your connection and retry."
+                  : "Registration is unavailable. Ask your administrator for access.",
               )}
             </p>
+            {unavailable === "temporary" && (
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-4 min-h-11"
+                onClick={() => {
+                  setConfigurationResult(undefined);
+                  setLoadAttempt((attempt) => attempt + 1);
+                }}
+              >
+                {t("Retry")}
+              </Button>
+            )}
           </>
         ) : (
           config && (
@@ -254,9 +313,27 @@ export function RegistrationPage() {
                       provider={config.captchaProvider}
                       tenantId={config.tenantId}
                       siteKey={config.siteKey}
-                      onToken={setCaptcha}
-                      onError={captchaError}
+                      onToken={handleVerificationToken}
+                      onError={handleVerificationError}
                     />
+                  )}
+                  {!uncertain && verificationFailed && (
+                    <div className="space-y-2">
+                      <p role="alert" className="text-sm text-destructive">
+                        {t(
+                          "Verification could not finish. Check your connection and retry.",
+                        )}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={pending}
+                        onClick={resetVerification}
+                      >
+                        {t("Retry verification")}
+                      </Button>
+                    </div>
                   )}
                   {error && (
                     <p role="alert" className="text-sm text-destructive">
@@ -266,7 +343,9 @@ export function RegistrationPage() {
                   <Button
                     type="submit"
                     className="w-full max-sm:min-h-11"
-                    disabled={pending || (!captcha && !uncertain)}
+                    disabled={
+                      pending || retryBlocked || (!captcha && !uncertain)
+                    }
                   >
                     {t(pending ? "Creating account…" : "Create account")}
                   </Button>

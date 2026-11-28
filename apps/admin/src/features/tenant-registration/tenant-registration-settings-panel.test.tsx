@@ -1,7 +1,7 @@
 import { ApiClientError } from "@/api/api-client";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { TenantRegistrationSettingsPanel } from "./tenant-registration-settings-panel";
@@ -30,6 +30,7 @@ function renderPanel(
     <StoreContextProvider value={memoryStore({ locale })}>
       <AppLocaleProvider>
         <MemoryRouter>
+          <LocaleChanger />
           <TenantRegistrationSettingsPanel
             services={{ apiClient } as never}
             tenantId={tenantId}
@@ -37,6 +38,15 @@ function renderPanel(
         </MemoryRouter>
       </AppLocaleProvider>
     </StoreContextProvider>,
+  );
+}
+
+function LocaleChanger() {
+  const [, setLocale] = useLocaleState();
+  return (
+    <button type="button" onClick={() => setLocale("es")}>
+      Change language
+    </button>
   );
 }
 
@@ -218,6 +228,38 @@ it("preserves a hidden secret on blank save and sends null when explicitly remov
       secretKey: null,
     },
   );
+});
+
+it("keeps unsaved CAPTCHA settings when the interface language changes", async () => {
+  const apiClient = {
+    get: vi.fn().mockResolvedValue(defaults),
+    put: vi.fn(),
+  };
+  renderPanel(apiClient);
+  await screen.findByText("No email delivery is configured.");
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "CAPTCHA credentials" }),
+    { target: { value: "tenant" } },
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Turnstile site key" }),
+    {
+      target: { value: "unsaved-site-key" },
+    },
+  );
+  fireEvent.change(screen.getByLabelText("Replace Turnstile secret"), {
+    target: { value: "unsaved-secret" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+
+  expect(
+    await screen.findByRole("textbox", { name: "Clave de sitio de Turnstile" }),
+  ).toHaveValue("unsaved-site-key");
+  expect(screen.getByLabelText("Reemplazar secreto de Turnstile")).toHaveValue(
+    "unsaved-secret",
+  );
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
 
 it("uses server-managed ALTCHA without exposing a secret field", async () => {
