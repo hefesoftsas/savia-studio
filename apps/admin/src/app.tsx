@@ -160,6 +160,7 @@ function BookingRoute({ services }: { services: AppServices }) {
         key={sessionGeneration}
         services={services}
         tenantId={tenantId}
+        allowSameOriginSelection={allowSameOriginSelection}
       />
     </Suspense>
   );

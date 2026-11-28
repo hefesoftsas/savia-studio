@@ -192,6 +192,7 @@ type BookingPageProps = {
   services: Pick<AppServices, "apiClient">;
   tenantId: number;
   hostname?: string;
+  allowSameOriginSelection?: boolean;
 };
 type BookingAccessProblem = "sign-in" | "organization";
 
@@ -201,6 +202,7 @@ export function BookingPage(props: BookingPageProps) {
 
 function BookingWorkspaceAccess({
   hostname = window.location.hostname,
+  allowSameOriginSelection = false,
   ...props
 }: BookingPageProps) {
   const { search } = useLocation();
@@ -212,7 +214,11 @@ function BookingWorkspaceAccess({
       <TenantScopeBoundary
         status="error"
         retry={() => setAccessProblem(undefined)}
-        organizationPickerHref={bookingOrganizationPickerHref(hostname, search)}
+        organizationPickerHref={bookingOrganizationPickerHref(
+          hostname,
+          search,
+          allowSameOriginSelection,
+        )}
       >
         {null}
       </TenantScopeBoundary>

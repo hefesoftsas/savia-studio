@@ -16,6 +16,7 @@ export function isBookingPlatformHost(hostname: string): boolean {
 export function bookingOrganizationPickerHref(
   hostname: string,
   search: string,
+  allowSameOriginSelection = false,
 ) {
   const host = normalizeCanonicalHost(hostname);
   const slug = parseTenantSlugFromHostname(host);
@@ -28,6 +29,7 @@ export function bookingOrganizationPickerHref(
   const path = `/#/bookings${query ? `?${query}` : ""}`;
   if (platformHost) return `https://${platformHost}${path}`;
   if (
+    allowSameOriginSelection &&
     !isBookingPlatformHost(host) &&
     readBookingRouteQuery(new URLSearchParams(search)).tenantId !== null
   )

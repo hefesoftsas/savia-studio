@@ -250,9 +250,10 @@ For coherent backup and failed-release recovery details, see
 
 Existing application source changes can publish only the affected API, Auth,
 MCP, Request or Connector Gateway Worker. The shared assistant API client
-selects both MCP and API, and publication updates MCP before API. Existing Admin TSX/CSS and TypeScript
-localization sources can use the frontend-only lane described below. Other Admin
-source and configuration changes retain the full lane. Scope is resolved before build
+selects both MCP and API, and publication updates MCP before API. Existing Admin
+TSX, CSS, TypeScript localization files, and top-level browser TypeScript
+modules in the Bookings, Pages, and Tenants feature directories can use the
+frontend-only lane described below. Scope is resolved before build
 preparation: a verified source-only release bundles only the selected Workers
 and skips unrelated Admin and plugin-editor builds. The frozen artifact digest
 also covers the exact base, head and selected targets in `release-source.json`.
@@ -274,8 +275,12 @@ origin. No backups, migrations, secret publication or Auth initialization run.
 
 Frontend CI runs all six weighted Admin shards, Admin type checking, contracts
 and source-safety checks. The required gate requires all six shards and type
-checking to succeed. Dependency changes, arbitrary TypeScript utilities, edge
-gateway source and build configuration retain full CI and full publication.
+checking to succeed. Full CI and publication still apply to dependency changes,
+edge gateway source, build configuration and TypeScript outside the frontend
+sources listed above. The feature modules covered by this lane live directly in
+`apps/admin/src/features/bookings/`, `apps/admin/src/features/pages/`, and
+`apps/admin/src/features/tenants/`. Type declarations and nested TypeScript
+modules in these directories keep full CI and publication.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and
