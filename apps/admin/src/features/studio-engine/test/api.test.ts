@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { REQUEST_TIMEOUT_MS, RequestTimeoutError } from "@/api/request-timeout";
 import { beginLogout } from "@/auth/logout-progress";
 import { rotateSessionScope } from "@/auth/session-scope";
-import { apiFetch, dataProvider, downloadCrm } from "../api";
+import {
+  apiFetch,
+  dataProvider,
+  downloadCrm,
+  readCollectionSummary,
+} from "../api";
 import { setStudioRuntime } from "../runtime";
 
 afterEach(() => {
@@ -280,6 +285,13 @@ it("shares a list cooldown across queries and clears it for a different tenant o
   await expect(
     dataProvider.getList("contacts", { ...query, filter: { q: "Ana" } }),
   ).rejects.toMatchObject(limit);
+  await expect(
+    readCollectionSummary(
+      "contacts",
+      new AbortController().signal,
+      new URLSearchParams({ group: "first_name" }),
+    ),
+  ).rejects.toMatchObject(limit);
   expect(transport).toHaveBeenCalledTimes(1);
 
   await expect(dataProvider.getList("companies", query)).resolves.toMatchObject(
@@ -297,6 +309,51 @@ it("shares a list cooldown across queries and clears it for a different tenant o
     data: [],
   });
   expect(transport).toHaveBeenCalledTimes(4);
+});
+
+it("keeps a cursor from a list response that arrives during a summary's cooldown", async () => {
+  const now = Date.parse("2031-01-01T12:00:00Z");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const firstPage = Promise.withResolvers<Response>();
+  const transport = vi.fn((path: string) => {
+    const url = new URL(path, "https://savia.test");
+    if (url.pathname.endsWith("/summary"))
+      return Promise.resolve(
+        Response.json(
+          { error: "Rate limit" },
+          { status: 429, headers: { "Retry-After": "90" } },
+        ),
+      );
+    return url.searchParams.get("page") === "1"
+      ? firstPage.promise
+      : Promise.resolve(Response.json({ data: [{ id: "26" }] }));
+  });
+  setStudioRuntime({ embedded: true, tenantId: 1, transport });
+  const query = {
+    pagination: { page: 1, perPage: 25 },
+    sort: { field: "id", order: "ASC" as const },
+    filter: {},
+  };
+  const list = dataProvider.getList("contacts", query);
+  try {
+    await expect(
+      readCollectionSummary("contacts", new AbortController().signal),
+    ).rejects.toMatchObject({ retryAt: now + 90_000 });
+  } finally {
+    firstPage.resolve(
+      Response.json({ data: [{ id: "1" }], nextCursor: "page-two" }),
+    );
+    await list;
+  }
+
+  clock.mockReturnValue(now + 90_000);
+  await expect(
+    dataProvider.getList("contacts", {
+      ...query,
+      pagination: { page: 2, perPage: 25 },
+    }),
+  ).resolves.toMatchObject({ data: [{ id: "26" }] });
+  expect(transport.mock.lastCall?.[0]).toContain("cursor=page-two");
 });
 
 describe("downloadCrm", () => {

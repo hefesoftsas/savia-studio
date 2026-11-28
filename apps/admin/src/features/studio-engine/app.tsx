@@ -117,7 +117,13 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { CollectionImportWizard } from "./collection-import-wizard";
-import { api, createStudioRequest, pluginApi, dataProvider } from "./api";
+import {
+  api,
+  createStudioRequest,
+  dataProvider,
+  pluginApi,
+  readCollectionSummary,
+} from "./api";
 import { recordDeletionPath, recordPath } from "./record-path";
 import {
   attachTemporaryR2Attachments,
@@ -664,13 +670,7 @@ function App({
       observedList.status !== "revoked");
   const hubspotSummary = useQuery({
     queryKey: hubspotSummaryKey,
-    queryFn: ({ signal }) =>
-      api<{ total: number }>(
-        `/records/${encodeURIComponent(resolvedObjectName)}/summary`,
-        "GET",
-        undefined,
-        { signal },
-      ),
+    queryFn: ({ signal }) => readCollectionSummary(resolvedObjectName, signal),
     enabled: canReadHubspotTotal && view === "records" && needsHubspotSummary,
   });
   const remoteTotal = hubspotSummary.data?.total;
