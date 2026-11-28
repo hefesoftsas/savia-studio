@@ -155,6 +155,7 @@ function setup(
   conflict = false,
   beforeWrite?: () => Promise<Response | void>,
   readFailure?: (path: string) => Response | undefined,
+  beforeRead?: (path: string) => Promise<void>,
 ) {
   let page = {
     id: "one",
@@ -190,6 +191,7 @@ function setup(
       }
       if (init?.method === "GET") {
         reads.push(url.pathname);
+        await beforeRead?.(url.pathname);
         const failure = readFailure?.(url.pathname);
         if (failure) return failure;
       }
@@ -249,6 +251,119 @@ it("retries the page list without interrupting a save or reopening the editor", 
     await act(async () => finishSave());
   }
   await screen.findByText("Saved");
+});
+
+it.each([401, 403])(
+  "hides an open document and suppresses pending autosave after a %s index denial",
+  async (status) => {
+    let denyIndex = false;
+    const { api, reads, writes } = setup("owner", false, undefined, (path) =>
+      denyIndex && path === "/v1/pages"
+        ? Response.json({ error: "Access denied" }, { status })
+        : undefined,
+    );
+    const body = await screen.findByRole("textbox", { name: "Document body" });
+    fireEvent.change(body, { target: { value: "Draft from the old scope" } });
+
+    denyIndex = true;
+    act(() => publishPageChange({ api }));
+
+    await screen.findByRole("button", { name: "Retry page list" });
+    expect(screen.queryByRole("textbox", { name: "Document body" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
+
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(writes).toEqual([]);
+
+    denyIndex = false;
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    expect(
+      await screen.findByRole("textbox", { name: "Document body" }),
+    ).toBeVisible();
+    expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(2);
+  },
+);
+
+it("does not dispatch a save queued before an index denial", async () => {
+  let denyIndex = false;
+  let finishFirstSave!: () => void;
+  const firstSave = new Promise<void>((resolve) => {
+    finishFirstSave = resolve;
+  });
+  const { api, writes } = setup(
+    "owner",
+    false,
+    () => firstSave,
+    (path) =>
+      denyIndex && path === "/v1/pages"
+        ? Response.json({ error: "Access denied" }, { status: 403 })
+        : undefined,
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  fireEvent.change(body, { target: { value: "First draft" } });
+  await waitFor(() => expect(writes).toHaveLength(1), { timeout: 2000 });
+  fireEvent.change(body, { target: { value: "Queued draft" } });
+  await new Promise((resolve) => setTimeout(resolve, 700));
+
+  denyIndex = true;
+  act(() => publishPageChange({ api }));
+  await screen.findByRole("button", { name: "Retry page list" });
+  expect(screen.queryByRole("textbox", { name: "Document body" })).toBeNull();
+
+  await act(async () => {
+    finishFirstSave();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(writes).toHaveLength(1);
+});
+
+it("ignores an in-flight document read after an index denial", async () => {
+  let denyIndex = false;
+  let releaseDocumentRead!: () => void;
+  let documentReads = 0;
+  const blockedDocumentRead = new Promise<void>((resolve) => {
+    releaseDocumentRead = resolve;
+  });
+  const { api, reads } = setup(
+    "owner",
+    false,
+    undefined,
+    (path) =>
+      denyIndex && path === "/v1/pages"
+        ? Response.json({ error: "Access denied" }, { status: 403 })
+        : undefined,
+    async (path) => {
+      if (path === "/v1/pages/one" && documentReads++ === 0)
+        await blockedDocumentRead;
+    },
+  );
+  await waitFor(() =>
+    expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(1),
+  );
+
+  denyIndex = true;
+  act(() => publishPageChange({ api }));
+  await screen.findByRole("button", { name: "Retry page list" });
+  releaseDocumentRead();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(1);
+  expect(screen.queryByRole("textbox", { name: "Document body" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
+});
+
+it("ignores Pages index denials from another ApiClient", async () => {
+  const { api } = setup();
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+
+  const otherApi = new ApiClient({
+    baseUrl: "https://other.savia.test",
+    tokenSource: { getAccessToken: async () => null },
+    fetcher: async () =>
+      Response.json({ error: "Access denied" }, { status: 403 }),
+  });
+  await expect(new PagesClient(otherApi).list("", true)).rejects.toThrow();
+
+  expect(screen.getByRole("textbox", { name: "Document body" })).toBe(body);
 });
 
 it("autosaves a document using its current version and updates the saved status", async () => {

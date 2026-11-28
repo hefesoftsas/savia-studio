@@ -161,6 +161,8 @@ Anyone holding an active public URL can read its scope without signing in. The p
 If the public document cannot load after a connection failure or temporary
 server error, select **Retry** to load the same link. The read has a 15-second
 deadline that includes the response body.
+If a public attachment receives no data for 15 seconds, choose **Retry** in
+that attachment. The download keeps running while bytes continue to arrive.
 
 **History** opens a side panel with saved dates and versions. Selecting a version loads
 its read-only document in the main area, with loading/error states and protection
@@ -199,8 +201,9 @@ cache, discard pending archive responses before download, and keep late link
 capture results from updating the new session. A temporary refresh failure
 leaves the previously loaded links visible in the sidebar. **Retry page list**
 refreshes the index with the editor and its draft still open. An authorization
-failure on the index clears the cached reads and removes its links from the
-open views. Page reads time out after 15 seconds
+failure on the index clears the cached reads, closes an open document, and
+stops any edits that have yet to be sent. **Reopen** checks access again
+before showing the document. Page reads time out after 15 seconds
 (including authentication lookup), so **Reopen** can retry a stalled read.
 
 ### Semantic search availability
