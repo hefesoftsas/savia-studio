@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { PagesPage } from "./pages-page";
 import type { PageDocument } from "./client";
+import { publishPageChange } from "./page-events";
 vi.mock("./editor", () => ({
   PageEditor: ({ initialValue, onChange, readOnly, onPendingUpload }: any) => (
     <>
@@ -89,6 +90,7 @@ function setup(
   role = "owner",
   conflict = false,
   beforeWrite?: () => Promise<Response | void>,
+  readFailure?: (path: string) => Response | undefined,
 ) {
   let page = {
     id: "one",
@@ -103,6 +105,7 @@ function setup(
     content: [{ type: "p", children: [{ text: "Original" }] }],
   };
   const writes: any[] = [];
+  const reads: string[] = [];
   const api = new ApiClient({
     baseUrl: "https://savia.test",
     tokenSource: { getAccessToken: async () => null },
@@ -121,6 +124,11 @@ function setup(
         page = { ...page, ...body, version: page.version + 1 };
         return Response.json({ data: page });
       }
+      if (init?.method === "GET") {
+        reads.push(url.pathname);
+        const failure = readFailure?.(url.pathname);
+        if (failure) return failure;
+      }
       return Response.json({
         data: url.pathname === "/v1/pages" ? [page] : page,
       });
@@ -137,8 +145,48 @@ function setup(
     { initialEntries: ["/elsewhere", "/pages/one"] },
   );
   render(<RouterProvider router={router} />);
-  return { writes, router };
+  return { api, reads, writes, router };
 }
+
+it("retries the page list without interrupting a save or reopening the editor", async () => {
+  let failList = false;
+  let finishSave!: () => void;
+  const pendingSave = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  const { api, reads, writes } = setup(
+    "owner",
+    false,
+    () => pendingSave,
+    (path) =>
+      failList && path === "/v1/pages"
+        ? Response.json({ error: "List unavailable" }, { status: 503 })
+        : undefined,
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  try {
+    fireEvent.change(body, { target: { value: "Draft still saving" } });
+    await waitFor(() => expect(writes).toHaveLength(1), { timeout: 2000 });
+    failList = true;
+    act(() => publishPageChange({ api }));
+    const retry = await screen.findByRole("button", {
+      name: "Retry page list",
+    });
+    failList = false;
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(reads.filter((path) => path === "/v1/pages")).toHaveLength(3);
+    expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Document body" })).toBe(body);
+    expect(body).toHaveValue("Draft still saving");
+    expect(writes).toHaveLength(1);
+  } finally {
+    await act(async () => finishSave());
+  }
+  await screen.findByText("Saved");
+});
+
 it("autosaves a document using its current version and updates the saved status", async () => {
   const { writes } = setup();
   fireEvent.change(

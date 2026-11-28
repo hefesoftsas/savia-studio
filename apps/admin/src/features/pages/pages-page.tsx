@@ -371,7 +371,23 @@ export function PagesPage({
   return (
     <main className="pages-workspace">
       <section className="pages-canvas">
-        {(error || indexError) && (
+        {indexError && (
+          <div
+            role="alert"
+            className="m-6 flex flex-wrap items-center gap-3 text-destructive"
+          >
+            {t("Page list unavailable")}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void refresh()}
+            >
+              {t("Retry page list")}
+            </Button>
+          </div>
+        )}
+        {error && (
           <div
             role="alert"
             className="m-6 flex flex-wrap items-center gap-3 text-destructive"
