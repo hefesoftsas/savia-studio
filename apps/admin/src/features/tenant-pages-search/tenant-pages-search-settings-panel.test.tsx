@@ -1,15 +1,21 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useSetLocale } from "ra-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { TenantPagesSearchSettingsPanel } from "./tenant-pages-search-settings-panel";
 
 afterEach(cleanup);
 
+function SwitchToSpanish() {
+  const setLocale = useSetLocale();
+  return <button onClick={() => setLocale("es")}>Spanish</button>;
+}
+
 function renderPanel(apiClient: Record<string, ReturnType<typeof vi.fn>>) {
   render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
       <AppLocaleProvider>
+        <SwitchToSpanish />
         <TenantPagesSearchSettingsPanel
           services={{ apiClient } as never}
           tenantId={42}
@@ -102,4 +108,36 @@ it("keeps enable disabled until platform grants the tenant capability", async ()
     await screen.findByRole("switch", { name: "Enable semantic page search" }),
   ).toBeDisabled();
   expect(apiClient.put).not.toHaveBeenCalled();
+});
+
+it("keeps the saved page search setting when the interface language changes", async () => {
+  const initial = {
+    tenantId: 42,
+    allowed: true,
+    enabled: false,
+    effectiveEnabled: false,
+    canGrant: false,
+  };
+  const apiClient = {
+    get: vi.fn().mockResolvedValue({ data: initial }),
+    put: vi.fn().mockResolvedValue({
+      data: { ...initial, enabled: true, effectiveEnabled: true },
+    }),
+  };
+  renderPanel(apiClient);
+  fireEvent.click(
+    await screen.findByRole("switch", { name: "Enable semantic page search" }),
+  );
+  expect(await screen.findByText("Settings saved.")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Spanish" }));
+
+  expect(
+    await screen.findByRole("switch", {
+      name: "Activar búsqueda semántica de páginas",
+    }),
+  ).toBeChecked();
+  expect(screen.getByText("Configuración guardada.")).toBeVisible();
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+  expect(apiClient.put).toHaveBeenCalledTimes(1);
 });

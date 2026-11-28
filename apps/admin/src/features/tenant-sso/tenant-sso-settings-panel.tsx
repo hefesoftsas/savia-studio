@@ -21,6 +21,8 @@ type Settings = {
   metadataUrl?: string;
 };
 
+type PanelError = { key: keyof typeof tenantSSOMessages } | { raw: string };
+
 export function TenantSSOSettingsPanel({
   services,
   tenantId,
@@ -37,15 +39,16 @@ export function TenantSSOSettingsPanel({
   const [ssoOnly, setSsoOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<PanelError>();
+  const [notice, setNotice] = useState<keyof typeof tenantSSOMessages>();
   const [attempt, setAttempt] = useState(0);
+  const errorText = error && ("key" in error ? t(error.key) : error.raw);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     setSettings(undefined);
     setDisplayName("");
     setDomain("");
@@ -65,7 +68,9 @@ export function TenantSSOSettingsPanel({
       })
       .catch(() => {
         if (active)
-          setError(t("SSO settings could not be loaded. Retry the request."));
+          setError({
+            key: "SSO settings could not be loaded. Retry the request.",
+          });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -73,13 +78,13 @@ export function TenantSSOSettingsPanel({
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       const saved = await services.apiClient.put<Settings>(
         `/v1/tenants/${tenantId}/sso-settings`,
@@ -87,14 +92,14 @@ export function TenantSSOSettingsPanel({
       );
       setSettings(saved);
       setIdpMetadata(saved.idpMetadata ?? idpMetadata);
-      setNotice(t("SSO settings saved."));
+      setNotice("SSO settings saved.");
     } catch (error) {
       setError(
         error instanceof ApiClientError && [400, 422].includes(error.status)
-          ? error.message
-          : t(
-              "SSO settings could not be saved. Check the provider metadata and retry.",
-            ),
+          ? { raw: error.message }
+          : {
+              key: "SSO settings could not be saved. Check the provider metadata and retry.",
+            },
       );
     } finally {
       setBusy(false);
@@ -103,8 +108,8 @@ export function TenantSSOSettingsPanel({
 
   async function remove() {
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       await services.apiClient.delete(`/v1/tenants/${tenantId}/sso-settings`);
       setSettings({ configured: false });
@@ -113,9 +118,11 @@ export function TenantSSOSettingsPanel({
       setIdpMetadata("");
       setEnabled(false);
       setSsoOnly(false);
-      setNotice(t("SSO settings removed."));
+      setNotice("SSO settings removed.");
     } catch {
-      setError(t("SSO settings could not be removed. Retry the request."));
+      setError({
+        key: "SSO settings could not be removed. Retry the request.",
+      });
     } finally {
       setBusy(false);
     }
@@ -144,10 +151,10 @@ export function TenantSSOSettingsPanel({
             <div className="h-4 w-48 animate-pulse rounded bg-muted" />
             <div className="h-9 w-full max-w-md animate-pulse rounded bg-muted" />
           </div>
-        ) : error && !settings ? (
+        ) : errorText && !settings ? (
           <div className="grid gap-2">
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {errorText}
             </p>
             <Button
               type="button"
@@ -248,14 +255,14 @@ export function TenantSSOSettingsPanel({
                   </p>
                 </div>
               </div>
-              {error ? (
+              {errorText ? (
                 <p role="alert" className="text-sm text-destructive">
-                  {error}
+                  {errorText}
                 </p>
               ) : null}
               {notice ? (
                 <p role="status" className="text-sm">
-                  {notice}
+                  {t(notice)}
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-2">

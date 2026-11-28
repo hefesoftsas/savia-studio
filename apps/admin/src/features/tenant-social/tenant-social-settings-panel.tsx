@@ -26,6 +26,8 @@ type Settings = {
   emailReady?: boolean;
 };
 
+type PanelError = { key: keyof typeof tenantSocialMessages } | { raw: string };
+
 const emptySettings: Settings = {
   configured: false,
   googleEnabled: false,
@@ -60,15 +62,16 @@ export function TenantSocialSettingsPanel({
   const [microsoftTenantId, setMicrosoftTenantId] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<PanelError>();
+  const [notice, setNotice] = useState<keyof typeof tenantSocialMessages>();
   const [attempt, setAttempt] = useState(0);
+  const errorText = error && ("key" in error ? t(error.key) : error.raw);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     setSettings(undefined);
     setGoogleEnabled(false);
     setMicrosoftEnabled(false);
@@ -92,11 +95,9 @@ export function TenantSocialSettingsPanel({
       })
       .catch(() => {
         if (active)
-          setError(
-            t(
-              "Social sign-in settings could not be loaded. Retry the request.",
-            ),
-          );
+          setError({
+            key: "Social sign-in settings could not be loaded. Retry the request.",
+          });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -104,13 +105,13 @@ export function TenantSocialSettingsPanel({
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       const saved = await services.apiClient.put<Settings>(
         `/v1/tenants/${tenantId}/social-settings`,
@@ -134,14 +135,14 @@ export function TenantSocialSettingsPanel({
         saved.allowMicrosoftPersonalAccounts ?? false,
       );
       setMicrosoftTenantId(saved.microsoftTenantId);
-      setNotice(t("Social sign-in settings saved."));
+      setNotice("Social sign-in settings saved.");
     } catch (caught) {
       setError(
         caught instanceof ApiClientError && [400, 422].includes(caught.status)
-          ? caught.message
-          : t(
-              "Social sign-in settings could not be saved. Check the Microsoft tenant ID and retry.",
-            ),
+          ? { raw: caught.message }
+          : {
+              key: "Social sign-in settings could not be saved. Check the Microsoft tenant ID and retry.",
+            },
       );
     } finally {
       setBusy(false);
@@ -150,8 +151,8 @@ export function TenantSocialSettingsPanel({
 
   async function remove() {
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       await services.apiClient.delete(
         `/v1/tenants/${tenantId}/social-settings`,
@@ -174,11 +175,11 @@ export function TenantSocialSettingsPanel({
       setAllowRegistration(false);
       setAllowMicrosoftPersonalAccounts(false);
       setMicrosoftTenantId("");
-      setNotice(t("Social sign-in settings removed."));
+      setNotice("Social sign-in settings removed.");
     } catch {
-      setError(
-        t("Social sign-in settings could not be removed. Retry the request."),
-      );
+      setError({
+        key: "Social sign-in settings could not be removed. Retry the request.",
+      });
     } finally {
       setBusy(false);
     }
@@ -213,10 +214,10 @@ export function TenantSocialSettingsPanel({
             <div className="h-4 w-48 animate-pulse rounded bg-muted" />
             <div className="h-9 w-full max-w-md animate-pulse rounded bg-muted" />
           </div>
-        ) : error && !settings ? (
+        ) : errorText && !settings ? (
           <div className="grid gap-2">
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {errorText}
             </p>
             <Button
               type="button"
@@ -456,14 +457,14 @@ export function TenantSocialSettingsPanel({
                   {` — ${t("the minimum role; federated sign-in cannot grant administrator access.")}`}
                 </p>
               </div>
-              {error ? (
+              {errorText ? (
                 <p role="alert" className="text-sm text-destructive">
-                  {error}
+                  {errorText}
                 </p>
               ) : null}
               {notice ? (
                 <p role="status" className="text-sm">
-                  {notice}
+                  {t(notice)}
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-2">

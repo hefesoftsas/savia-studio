@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { TenantSSOSettingsPanel } from "./tenant-sso-settings-panel";
 
@@ -16,12 +16,22 @@ function renderPanel(apiClient: Record<string, ReturnType<typeof vi.fn>>) {
   render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
       <AppLocaleProvider>
+        <LocaleChanger />
         <TenantSSOSettingsPanel
           services={{ apiClient } as never}
           tenantId={42}
         />
       </AppLocaleProvider>
     </StoreContextProvider>,
+  );
+}
+
+function LocaleChanger() {
+  const [, setLocale] = useLocaleState();
+  return (
+    <button type="button" onClick={() => setLocale("es")}>
+      Change language
+    </button>
   );
 }
 
@@ -123,4 +133,37 @@ it("shows a retry action for read failures and a recoverable save error", async 
     "SSO settings could not be saved. Check the provider metadata and retry.",
   );
   await waitFor(() => expect(apiClient.put).toHaveBeenCalledTimes(1));
+});
+
+it("keeps unsaved SSO settings when the interface language changes", async () => {
+  const apiClient = {
+    get: vi.fn().mockResolvedValue({ configured: false }),
+    put: vi.fn(),
+    delete: vi.fn(),
+  };
+  renderPanel(apiClient);
+  await screen.findByText("No SAML provider is configured for this tenant.");
+  fireEvent.change(screen.getByLabelText("Provider name"), {
+    target: { value: "Unsaved provider" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: /Email domain/ }), {
+    target: { value: "unsaved.example" },
+  });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: /Identity provider metadata XML/ }),
+    { target: { value: "<EntityDescriptor>unsaved</EntityDescriptor>" } },
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+
+  expect(await screen.findByLabelText("Nombre del proveedor")).toHaveValue(
+    "Unsaved provider",
+  );
+  expect(
+    screen.getByRole("textbox", { name: /Dominio de correo/ }),
+  ).toHaveValue("unsaved.example");
+  expect(
+    screen.getByRole("textbox", { name: /XML de metadatos del proveedor/ }),
+  ).toHaveValue("<EntityDescriptor>unsaved</EntityDescriptor>");
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
