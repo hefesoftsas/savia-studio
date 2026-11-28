@@ -183,6 +183,7 @@ export function PagesPage({
       return;
     const key = JSON.stringify({ domain, collection, recordId });
     let active = true;
+    setError(false);
     setBusy(true);
     let request = bindingRequests.get(key);
     if (!request) {
@@ -204,7 +205,6 @@ export function PagesPage({
         }
       })
       .catch(() => {
-        bindingRequests.delete(key);
         if (active) setError(true);
       })
       .finally(() => {
@@ -214,7 +214,7 @@ export function PagesPage({
     return () => {
       active = false;
     };
-  }, [searchParams, client, navigate, pageId, bindingRequests]);
+  }, [searchParams, client, navigate, pageId, bindingRequests, generation]);
   async function create(parentId?: string, kind: "page" | "folder" = "page") {
     if (!canLeave.current()) return;
     setBusy(true);
