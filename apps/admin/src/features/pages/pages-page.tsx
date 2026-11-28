@@ -15,7 +15,7 @@ import {
   Link,
 } from "react-router-dom";
 import type { AppServices } from "@/app-services";
-import { ApiClientError } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -113,6 +113,30 @@ function isPagesArchive(value: unknown): value is PagesArchive {
   );
 }
 
+type RouteCreationRequests = {
+  pendingByTarget: Map<string, Promise<string>>;
+  byEntry: Map<string, Promise<string>>;
+};
+
+let routeCreations = new WeakMap<ApiClient, RouteCreationRequests>();
+
+if (typeof window !== "undefined") {
+  const clear = () => {
+    routeCreations = new WeakMap();
+  };
+  window.addEventListener("savia:session-cleared", clear);
+  window.addEventListener("savia:principal-changed", clear);
+}
+
+function routeCreationRequests(api: ApiClient): RouteCreationRequests {
+  let requests = routeCreations.get(api);
+  if (!requests) {
+    requests = { pendingByTarget: new Map(), byEntry: new Map() };
+    routeCreations.set(api, requests);
+  }
+  return requests;
+}
+
 export function PagesPage({
   services,
 }: {
@@ -137,7 +161,9 @@ export function PagesPage({
   );
   const [error, setError] = useState(false),
     [generation, setGeneration] = useState(0);
-  const activeRoute = useRef<{ key: string } | undefined>(undefined);
+  const activeRoute = useRef<
+    { key: string; pageId?: string; client: PagesClient } | undefined
+  >(undefined);
   const manualRequests = useRef(new Set<string>());
   const [manualCreationRoutes, setManualCreationRoutes] = useState<
     ReadonlySet<string>
@@ -145,6 +171,7 @@ export function PagesPage({
   const creating = manualCreationRoutes.has(routeKey);
   const [bindingRouteKey, setBindingRouteKey] = useState<string>();
   const [creationRouteKey, setCreationRouteKey] = useState<string>();
+  const [creationErrorRouteKey, setCreationErrorRouteKey] = useState<string>();
   const busy =
     creating || bindingRouteKey === routeKey || creationRouteKey === routeKey;
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false),
@@ -160,11 +187,11 @@ export function PagesPage({
     [client],
   );
   useLayoutEffect(() => {
-    activeRoute.current = { key: routeKey };
+    activeRoute.current = { key: routeKey, pageId, client };
     return () => {
       activeRoute.current = undefined;
     };
-  }, [client, routeKey]);
+  }, [client, pageId, routeKey]);
   useEffect(() => {
     void retireLocalPageSearchCaches();
   }, []);
@@ -272,36 +299,53 @@ export function PagesPage({
         setManualCreationRoutes(new Set(manualRequests.current));
     }
   }
-  const createRequests = useRef(new Map<string, Promise<PageDocument>>());
   const requestKind = searchParams.get("create"),
     requestParent = searchParams.get("parent");
   useEffect(() => {
     if (pageId || (requestKind !== "page" && requestKind !== "folder")) return;
     let active = true;
-    const key = JSON.stringify([requestKind, requestParent]);
-    let request = createRequests.current.get(key);
+    const origin = activeRoute.current;
+    const requests = routeCreationRequests(client.api);
+    const target = JSON.stringify([requestKind, requestParent]);
+    const entry = JSON.stringify([routeKey, target]);
+    let request = requests.byEntry.get(entry);
     if (!request) {
-      request = client.create({
-        title: t(requestKind === "folder" ? "Untitled folder" : "Untitled"),
-        kind: requestKind,
-        ...(requestParent ? { parentId: requestParent } : {}),
+      let pending = requests.pendingByTarget.get(target);
+      if (!pending) {
+        pending = client
+          .create({
+            title: t(requestKind === "folder" ? "Untitled folder" : "Untitled"),
+            kind: requestKind,
+            ...(requestParent ? { parentId: requestParent } : {}),
+          })
+          .then((page) => page.id)
+          .finally(() => requests.pendingByTarget.delete(target));
+        requests.pendingByTarget.set(target, pending);
+      }
+      // A successful creation remains associated with this history entry
+      // until it is replaced by the new page, even if Pages unmounts.
+      request = pending.catch((failure: unknown) => {
+        requests.byEntry.delete(entry);
+        throw failure;
       });
-      createRequests.current.set(key, request);
+      requests.byEntry.set(entry, request);
     }
+    const isActiveRoute = () => active && origin === activeRoute.current;
+    const isCurrent = () =>
+      isActiveRoute() && routeCreations.get(client.api) === requests;
+    setCreationErrorRouteKey(undefined);
     setCreationRouteKey(routeKey);
     void request
-      .then((page) => {
-        if (active) {
-          navigate(`/pages/${page.id}`, { replace: true });
-        }
+      .then((pageId) => {
+        if (!isCurrent()) return;
+        requests.byEntry.delete(entry);
+        navigate(`/pages/${pageId}`, { replace: true });
       })
       .catch(() => {
-        if (active) setError(true);
+        if (isCurrent()) setCreationErrorRouteKey(routeKey);
       })
       .finally(() => {
-        if (active) setCreationRouteKey(undefined);
-        if (createRequests.current.get(key) === request)
-          createRequests.current.delete(key);
+        if (isActiveRoute()) setCreationRouteKey(undefined);
       });
     return () => {
       active = false;
@@ -313,8 +357,8 @@ export function PagesPage({
     client,
     navigate,
     t,
-    refresh,
     routeKey,
+    generation,
   ]);
   const byId = new Map(pages.map((page) => [page.id, page]));
   async function exportAllPages() {
@@ -437,7 +481,7 @@ export function PagesPage({
             </Button>
           </div>
         )}
-        {error && (
+        {(error || creationErrorRouteKey === routeKey) && (
           <div
             role="alert"
             className="m-6 flex flex-wrap items-center gap-3 text-destructive"
@@ -481,7 +525,9 @@ export function PagesPage({
                 void refresh();
               }}
               onDeleted={() => {
-                navigate("/pages");
+                const route = activeRoute.current;
+                if (route?.pageId === document.id && route.client === client)
+                  navigate("/pages");
               }}
               canLeave={canLeave}
             />
