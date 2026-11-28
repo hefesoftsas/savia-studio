@@ -254,6 +254,51 @@ it.each([
   });
 });
 
+it("shares a list cooldown across queries and clears it for a different tenant or session", async () => {
+  const now = Date.parse("2031-01-01T12:00:00Z");
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const transport = vi
+    .fn(async () => Response.json({ data: [] }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: "Rate limit" },
+        { status: 429, headers: { "Retry-After": "30" } },
+      ),
+    );
+  const runtime = { embedded: true, tenantId: 1, transport };
+  setStudioRuntime(runtime);
+  const query = {
+    pagination: { page: 1, perPage: 25 },
+    sort: { field: "id", order: "ASC" as const },
+    filter: {},
+  };
+
+  const limit = { status: 429, retryAt: now + 30_000 };
+  await expect(dataProvider.getList("contacts", query)).rejects.toMatchObject(
+    limit,
+  );
+  await expect(
+    dataProvider.getList("contacts", { ...query, filter: { q: "Ana" } }),
+  ).rejects.toMatchObject(limit);
+  expect(transport).toHaveBeenCalledTimes(1);
+
+  await expect(dataProvider.getList("companies", query)).resolves.toMatchObject(
+    {
+      data: [],
+    },
+  );
+  setStudioRuntime({ ...runtime, tenantId: 2 });
+  await expect(dataProvider.getList("contacts", query)).resolves.toMatchObject({
+    data: [],
+  });
+  setStudioRuntime(runtime);
+  rotateSessionScope("principal-change");
+  await expect(dataProvider.getList("contacts", query)).resolves.toMatchObject({
+    data: [],
+  });
+  expect(transport).toHaveBeenCalledTimes(4);
+});
+
 describe("downloadCrm", () => {
   it("discards late download headers when the account changes", async () => {
     let finishDownload!: (response: Response) => void;

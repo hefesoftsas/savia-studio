@@ -1201,6 +1201,83 @@ it.each([0, 2])(
   },
 );
 
+it.each([404, 410])(
+  "drops HubSpot rows and the published total after a list returns %s",
+  async (status) => {
+    const postMessage = vi.spyOn(window, "postMessage");
+    const queryClient = createStudioQueryClient();
+    const summary = vi.fn(() => Response.json({ data: [], total: 6 }));
+    let listReads = 0;
+    try {
+      setStudioRuntime({
+        embedded: true,
+        tenantId: 24,
+        sessionGeneration: 19,
+        transport: async (path) => {
+          const url = new URL(path, "https://savia.test");
+          if (url.pathname === "/api/objects")
+            return Response.json({ data: [hubspotContacts] });
+          if (url.pathname === "/api/records/hubspot_contacts/summary")
+            return summary();
+          if (url.pathname !== "/api/records/hubspot_contacts")
+            return Response.json({ data: [] });
+          listReads++;
+          if (listReads === 2)
+            return Response.json(
+              { error: "Colección no disponible" },
+              { status },
+            );
+          return Response.json({
+            data: [
+              {
+                id: listReads === 1 ? "1" : "2",
+                firstname:
+                  listReads === 1 ? "Contacto anterior" : "Contacto recuperado",
+              },
+            ],
+            total: listReads === 1 ? 6 : 2,
+          });
+        },
+      });
+      render(
+        <Root
+          embedded
+          queryClient={queryClient}
+          search="object=hubspot_contacts&view=records"
+        />,
+      );
+      expect(await screen.findByText("Contacto anterior")).toBeVisible();
+      const heading = screen.getByRole("heading", { name: /Contactos/ });
+      expect(await within(heading).findByText("6")).toBeVisible();
+
+      await act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey: ["hubspot_contacts", "getList"],
+        });
+      });
+
+      const warning = await screen.findByRole("alert");
+      expect(warning).toHaveTextContent("Colección no disponible");
+      expect(screen.queryByText("Contacto anterior")).not.toBeInTheDocument();
+      expect(within(heading).queryByText("6")).not.toBeInTheDocument();
+      expect(postMessage.mock.lastCall?.[0]).toMatchObject({
+        type: "savia-studio-navigation",
+        hubspotCount: undefined,
+      });
+      expect(summary).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        within(warning).getByRole("button", { name: "Reintentar" }),
+      );
+      expect(await screen.findByText("Contacto recuperado")).toBeVisible();
+      expect(await within(heading).findByText("2")).toBeVisible();
+      expect(listReads).toBe(3);
+    } finally {
+      postMessage.mockRestore();
+    }
+  },
+);
+
 it("does not start a HubSpot summary when the list is rate-limited", async () => {
   const summary = vi.fn(() => Response.json({ data: [], total: 6 }));
   setStudioRuntime({
@@ -1223,73 +1300,102 @@ it("does not start a HubSpot summary when the list is rate-limited", async () =>
   expect(summary).not.toHaveBeenCalled();
 });
 
-it("retries the rate-limited HubSpot page in place with its original cursor", async () => {
-  const requests: Array<{ page: number; cursor: string | null }> = [];
-  let rateLimited = true;
-  setStudioRuntime({
-    embedded: true,
-    tenantId: 24,
-    transport: async (path) => {
-      const url = new URL(path, "https://savia.test");
-      if (url.pathname === "/api/objects")
-        return Response.json({ data: [hubspotContacts] });
-      if (url.pathname !== "/api/records/hubspot_contacts")
-        return Response.json({ data: [] });
-      const page = Number(url.searchParams.get("page"));
-      requests.push({ page, cursor: url.searchParams.get("cursor") });
-      if (page === 2 && rateLimited) {
-        rateLimited = false;
-        return Response.json(
-          { error: "Límite de HubSpot" },
-          { status: 429, headers: { "Retry-After": "30" } },
-        );
+it.each([
+  { retryAfter: "90", waitMs: 90_000, refreshDuringWait: false },
+  { retryAfter: "30", waitMs: 30_000, refreshDuringWait: true },
+  { retryAfter: undefined, waitMs: 15_000, refreshDuringWait: true },
+])(
+  "retries the same HubSpot page after a $waitMs ms limit",
+  async ({ retryAfter, waitMs, refreshDuringWait }) => {
+    const requests: Array<{ page: number; cursor: string | null }> = [];
+    let rateLimited = true;
+    const queryClient = createStudioQueryClient();
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path) => {
+        const url = new URL(path, "https://savia.test");
+        if (url.pathname === "/api/objects")
+          return Response.json({ data: [hubspotContacts] });
+        if (url.pathname !== "/api/records/hubspot_contacts")
+          return Response.json({ data: [] });
+        const page = Number(url.searchParams.get("page"));
+        requests.push({ page, cursor: url.searchParams.get("cursor") });
+        if (page === 2 && rateLimited) {
+          rateLimited = false;
+          return Response.json(
+            { error: "Límite de HubSpot" },
+            {
+              status: 429,
+              headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+            },
+          );
+        }
+        return Response.json({
+          data: [
+            page === 1
+              ? { id: "1", firstname: "Contacto 1" }
+              : { id: "26", firstname: "Contacto 26" },
+          ],
+          total: 26,
+          pageInfo: { hasNextPage: page === 1, hasPreviousPage: page > 1 },
+          ...(page === 1 ? { nextCursor: "page-two" } : {}),
+        });
+      },
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const startedAt = Date.parse("2026-10-03T12:00:00Z");
+    vi.setSystemTime(startedAt);
+    try {
+      const studio = (
+        <Root
+          embedded
+          queryClient={queryClient}
+          search="object=hubspot_contacts&view=records"
+        />
+      );
+      const page = render(studio);
+      expect(await screen.findByText("Contacto 1")).toBeVisible();
+      fireEvent.click(screen.getByRole("link", { name: /siguiente|next/i }));
+      const warning = await screen.findByRole("alert");
+      expect(warning).toHaveTextContent("Límite de HubSpot");
+      expect(warning).toHaveTextContent("Puedes reintentar a partir de");
+      expect(screen.getByText("Contacto 1")).toBeVisible();
+      const retry = within(warning).getByRole("button", { name: "Reintentar" });
+      expect(retry).toBeDisabled();
+      fireEvent.click(retry);
+      expect(requests).toHaveLength(2);
+      if (refreshDuringWait) {
+        await act(async () => {
+          await queryClient.invalidateQueries({
+            queryKey: ["hubspot_contacts", "getList"],
+          });
+        });
+        expect(requests).toHaveLength(2);
+        expect(retry).toBeDisabled();
       }
-      return Response.json({
-        data: [
-          page === 1
-            ? { id: "1", firstname: "Contacto 1" }
-            : { id: "26", firstname: "Contacto 26" },
-        ],
-        total: 26,
-        pageInfo: { hasNextPage: page === 1, hasPreviousPage: page > 1 },
-        ...(page === 1 ? { nextCursor: "page-two" } : {}),
-      });
-    },
-  });
-  const page = render(
-    <Root embedded search="object=hubspot_contacts&view=records" />,
-  );
-  expect(await screen.findByText("Contacto 1")).toBeVisible();
-  vi.useFakeTimers({ toFake: ["Date"] });
-  const startedAt = Date.parse("2026-10-03T12:00:00Z");
-  vi.setSystemTime(startedAt);
-  try {
-    fireEvent.click(screen.getByRole("link", { name: /siguiente|next/i }));
-    const warning = await screen.findByRole("alert");
-    expect(warning).toHaveTextContent("Límite de HubSpot");
-    expect(warning).toHaveTextContent("Puedes reintentar a partir de");
-    expect(screen.getByText("Contacto 1")).toBeVisible();
-    const retry = within(warning).getByRole("button", { name: "Reintentar" });
-    expect(retry).toBeDisabled();
-    fireEvent.click(retry);
-    expect(requests).toHaveLength(2);
-    vi.setSystemTime(startedAt + 30_000);
-    page.rerender(
-      <Root embedded search="object=hubspot_contacts&view=records" />,
-    );
-    expect(retry).toBeEnabled();
-    expect(requests).toHaveLength(2);
-    fireEvent.click(retry);
-    expect(await screen.findByText("Contacto 26")).toBeVisible();
-  } finally {
-    vi.useRealTimers();
-  }
-  expect(requests).toEqual([
-    { page: 1, cursor: null },
-    { page: 2, cursor: "page-two" },
-    { page: 2, cursor: "page-two" },
-  ]);
-});
+      vi.setSystemTime(startedAt + waitMs);
+      page.rerender(
+        <Root
+          embedded
+          queryClient={queryClient}
+          search="object=hubspot_contacts&view=records"
+        />,
+      );
+      expect(retry).toBeEnabled();
+      expect(requests).toHaveLength(2);
+      fireEvent.click(retry);
+      expect(await screen.findByText("Contacto 26")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(requests).toEqual([
+      { page: 1, cursor: null },
+      { page: 2, cursor: "page-two" },
+      { page: 2, cursor: "page-two" },
+    ]);
+  },
+);
 
 it("describes an empty HubSpot page without treating the collection as empty", async () => {
   const requests: Array<{ page: number; cursor: string | null }> = [];
