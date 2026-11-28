@@ -156,7 +156,10 @@ type WidgetSchemaRequest = {
 
 function isTemporaryWidgetError(error: unknown): boolean {
   return error instanceof ApiClientError
-    ? error.status >= 500 || error.status === 408 || error.status === 429
+    ? (error.status === 0 && error.code === "REQUEST_TIMEOUT") ||
+        error.status >= 500 ||
+        error.status === 408 ||
+        error.status === 429
     : error instanceof RequestTimeoutError || isOfflineError(error);
 }
 

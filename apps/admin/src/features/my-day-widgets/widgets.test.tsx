@@ -10,6 +10,7 @@ import {
 import { render } from "../studio-engine/test/locale-test-render";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient, ApiClientError } from "@/api/api-client";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { beginLogout } from "@/auth/logout-progress";
 import { rotateSessionScope } from "@/auth/session-scope";
 import {
@@ -535,6 +536,91 @@ it.each([
     else expect(screen.queryByText("37")).not.toBeInTheDocument();
     await act(async () => finishSummary({ data: [], total: 12 }));
     expect(await screen.findByText("12")).toBeVisible();
+  },
+);
+
+it.each(["schema", "summary"])(
+  "keeps the last HubSpot total when the %s refresh reaches the API client timeout",
+  async (stage) => {
+    const widget = {
+      id: "contacts-timeout",
+      kind: "summary" as const,
+      apiBasePath: "/v1/studio/14",
+      collection: "hubspot_contacts",
+    };
+    const stalled = new Promise<Response>(() => {});
+    let stalledSignal: AbortSignal | null | undefined;
+    let schemaReads = 0;
+    let summaryReads = 0;
+    const apiClient = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (url, init) => {
+        if (String(url).endsWith("/objects")) {
+          if (++schemaReads === 2 && stage === "schema") {
+            stalledSignal = init?.signal;
+            return stalled;
+          }
+          return Response.json({
+            data: [
+              {
+                name: widget.collection,
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        }
+        if (++summaryReads === 2 && stage === "summary") {
+          stalledSignal = init?.signal;
+          return stalled;
+        }
+        return Response.json({ data: [], total: summaryReads === 1 ? 37 : 12 });
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const view = render(
+        <SummaryWidgetBody apiClient={apiClient} widget={widget} />,
+      );
+      await act(async () => {});
+      expect(screen.getByText("37")).toBeVisible();
+
+      if (stage === "schema") {
+        const subscription = subscribe.mock.calls
+          .filter(([options]) => options.topics.includes("studio"))
+          .at(-1)?.[0];
+        expect(subscription).toBeDefined();
+        await act(async () => {
+          subscription?.onEvent({ topic: "studio", type: "updated" });
+          await vi.advanceTimersByTimeAsync(200);
+        });
+      } else {
+        await act(async () => {
+          view.rerender(
+            <SummaryWidgetBody apiClient={apiClient} widget={{ ...widget }} />,
+          );
+        });
+      }
+
+      expect(stalledSignal?.aborted).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(screen.getByText("37")).toBeVisible();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        stage === "schema"
+          ? "No pudimos leer esta colección."
+          : "No pudimos cargar este resumen.",
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+      });
+      expect(screen.getByText("12")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 
