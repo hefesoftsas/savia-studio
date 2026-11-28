@@ -66,10 +66,15 @@ export const registrationMessages = {
     "Complete verification to continue.",
     "Complete a verificação para continuar.",
   ],
-  "Verification could not load. Check your connection and reload.": [
-    "No se pudo cargar la verificación. Revisa tu conexión y recarga.",
-    "Verification could not load. Check your connection and reload.",
-    "Não foi possível carregar a verificação. Confira a conexão e recarregue.",
+  "Verification could not finish. Check your connection and retry.": [
+    "No se pudo completar la verificación. Revisa tu conexión y reintenta.",
+    "Verification could not finish. Check your connection and retry.",
+    "Não foi possível concluir a verificação. Confira a conexão e tente novamente.",
+  ],
+  "Retry verification": [
+    "Reintentar verificación",
+    "Retry verification",
+    "Tentar verificação novamente",
   ],
   "Wait before trying again.": [
     "Espera antes de intentarlo otra vez.",

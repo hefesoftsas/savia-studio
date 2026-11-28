@@ -12,10 +12,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import { RegistrationPage } from "./registration-page";
 const widget = vi.hoisted(() => ({
   onToken: null as null | ((s: string) => void),
+  onError: null as null | (() => void),
 }));
 vi.mock("./registration-captcha", () => ({
-  RegistrationCaptcha: ({ onToken }: { onToken: (s: string) => void }) => {
+  RegistrationCaptcha: ({
+    onToken,
+    onError,
+  }: {
+    onToken: (s: string) => void;
+    onError: () => void;
+  }) => {
     widget.onToken = onToken;
+    widget.onError = onError;
     return (
       <button type="button" onClick={() => onToken("verified-proof")}>
         Complete verification
@@ -91,6 +99,38 @@ it("checks password confirmation without sending the signup", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Las contraseñas no coinciden",
   );
+});
+it("retries a failed verification without clearing the registration form", async () => {
+  setup();
+  await fill();
+  const originalWidget = screen.getByRole("button", {
+    name: "Complete verification",
+  });
+  act(() => {
+    widget.onToken?.("");
+    widget.onError?.();
+  });
+  const retry = screen.getByRole("button", { name: "Reintentar verificación" });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No se pudo completar la verificación",
+  );
+  const submit = screen.getByRole("button", { name: "Crear cuenta" });
+  expect(submit).toBeDisabled();
+
+  fireEvent.click(retry);
+  expect(originalWidget).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+  expect(screen.getByLabelText("Correo electrónico")).toHaveValue(
+    "member@example.test",
+  );
+  expect(screen.getByLabelText("Contraseña")).toHaveValue("a-secure-password");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(submit).toBeDisabled();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Complete verification" }),
+  );
+  expect(submit).toBeEnabled();
 });
 it("fails closed when registration is disabled", async () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));

@@ -53,6 +53,7 @@ export function RegistrationPage() {
       ? configurationResult.unavailable
       : undefined;
   const [captcha, setCaptcha] = useState(""),
+    [verificationFailed, setVerificationFailed] = useState(false),
     [error, setError] = useState<string>(""),
     [pending, setPending] = useState(false),
     [accepted, setAccepted] = useState(false),
@@ -85,13 +86,20 @@ export function RegistrationPage() {
     return () => abort.abort();
   }, [loadAttempt]);
   useEffect(() => () => activeSubmission.current?.abort(), []);
-  const captchaError = useCallback(
-    () =>
-      setError(
-        t("Verification could not load. Check your connection and reload."),
-      ),
-    [t],
-  );
+  const handleVerificationToken = useCallback((token: string) => {
+    setCaptcha(token);
+    if (token) setVerificationFailed(false);
+  }, []);
+  const handleVerificationError = useCallback(() => {
+    setVerificationFailed(true);
+  }, []);
+
+  function resetVerification() {
+    setCaptcha("");
+    setVerificationFailed(false);
+    setWidgetVersion((version) => version + 1);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeSubmission.current || retryIsBlocked(retryAt)) return;
@@ -163,8 +171,7 @@ export function RegistrationPage() {
       }
       submitted.current = null;
       setUncertain(false);
-      setCaptcha("");
-      setWidgetVersion((v) => v + 1);
+      resetVerification();
     } catch {
       if (abort.signal.aborted) return;
       setUncertain(true);
@@ -306,9 +313,27 @@ export function RegistrationPage() {
                       provider={config.captchaProvider}
                       tenantId={config.tenantId}
                       siteKey={config.siteKey}
-                      onToken={setCaptcha}
-                      onError={captchaError}
+                      onToken={handleVerificationToken}
+                      onError={handleVerificationError}
                     />
+                  )}
+                  {!uncertain && verificationFailed && (
+                    <div className="space-y-2">
+                      <p role="alert" className="text-sm text-destructive">
+                        {t(
+                          "Verification could not finish. Check your connection and retry.",
+                        )}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={pending}
+                        onClick={resetVerification}
+                      >
+                        {t("Retry verification")}
+                      </Button>
+                    </div>
                   )}
                   {error && (
                     <p role="alert" className="text-sm text-destructive">
