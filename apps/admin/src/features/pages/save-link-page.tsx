@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bookmark, LockKeyhole, LoaderCircle } from "lucide-react";
 import type { AppServices } from "@/app-services";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useMessages } from "@/i18n/core";
+import { isReadAuthenticationRequired } from "@/queries/read-state";
 import {
   clearSharedLink,
   readSharedLink,
@@ -33,6 +34,16 @@ function validLink(value: string) {
   }
 }
 
+function emptyDraft(): SharedLinkDraft {
+  return {
+    captureId: crypto.randomUUID(),
+    title: "",
+    url: "",
+    note: "",
+    receivedAt: Date.now(),
+  };
+}
+
 export function SaveLinkPage({
   services,
 }: {
@@ -43,14 +54,7 @@ export function SaveLinkPage({
   const t = useMessages(saveLinkMessages);
   const navigate = useNavigate();
   const [draft, setDraft] = useState<SharedLinkDraft>(
-    () =>
-      readSharedLink() ?? {
-        captureId: crypto.randomUUID(),
-        title: "",
-        url: "",
-        note: "",
-        receivedAt: Date.now(),
-      },
+    () => readSharedLink() ?? emptyDraft(),
   );
   const [parentId, setParentId] = useState(draft.parentId ?? "");
   const [account, setAccount] = useState<{
@@ -81,6 +85,20 @@ export function SaveLinkPage({
     (page) => page.kind === "folder" && page.role !== "reader",
   );
 
+  const discardDraft = useCallback(() => {
+    active.current = false;
+    attempt.current = null;
+    attemptedAccount.current = undefined;
+    clearSharedLink();
+    setDraft(emptyDraft());
+    setParentId("");
+    setAccount(null);
+    setBusy(false);
+    setFailed(false);
+    setRejected(false);
+    setSessionChanged(true);
+  }, []);
+
   useEffect(() => {
     let current = true;
     setAccount(null);
@@ -90,44 +108,33 @@ export function SaveLinkPage({
       services.apiClient.get<{ data: { name: string } }>("/v1/tenants/current"),
     ])
       .then(([identity, tenant]) => {
+        if (!current || !active.current) return;
         if (
-          current &&
           attemptedAccount.current &&
           attemptedAccount.current !== String(identity.id)
         ) {
-          setSessionChanged(true);
+          discardDraft();
           return;
         }
-        if (current)
-          setAccount({
-            id: String(identity.id),
-            label: String(identity.email || identity.fullName || identity.id),
-            workspace: tenant.data.name,
-          });
+        setAccount({
+          id: String(identity.id),
+          label: String(identity.email || identity.fullName || identity.id),
+          workspace: tenant.data.name,
+        });
       })
-      .catch(() => {
-        if (current) setAccountError(true);
+      .catch((error: unknown) => {
+        if (!current || !active.current) return;
+        if (isReadAuthenticationRequired(error)) setNeedsLogin(true);
+        else setAccountError(true);
       });
     return () => {
       current = false;
     };
-  }, [services.authSession, services.apiClient, accountAttempt]);
+  }, [services.authSession, services.apiClient, accountAttempt, discardDraft]);
 
   useEffect(() => {
     active.current = true;
     const connectivity = () => setOnline(navigator.onLine !== false);
-    const reset = () => {
-      active.current = false;
-      clearSharedLink();
-      setDraft({
-        captureId: crypto.randomUUID(),
-        title: "",
-        url: "",
-        note: "",
-        receivedAt: Date.now(),
-      });
-      setSessionChanged(true);
-    };
     const sessionEnded = () => {
       active.current = false;
       setNeedsLogin(true);
@@ -136,15 +143,15 @@ export function SaveLinkPage({
     window.addEventListener("online", connectivity);
     window.addEventListener("offline", connectivity);
     window.addEventListener("savia:session-cleared", sessionEnded);
-    window.addEventListener("savia:principal-changed", reset);
+    window.addEventListener("savia:principal-changed", discardDraft);
     return () => {
       active.current = false;
       window.removeEventListener("online", connectivity);
       window.removeEventListener("offline", connectivity);
       window.removeEventListener("savia:session-cleared", sessionEnded);
-      window.removeEventListener("savia:principal-changed", reset);
+      window.removeEventListener("savia:principal-changed", discardDraft);
     };
-  }, []);
+  }, [discardDraft]);
 
   function change(field: "title" | "url" | "note" | "parentId", value: string) {
     const next = { ...draft, [field]: value };
@@ -170,8 +177,7 @@ export function SaveLinkPage({
       const identity = await services.authSession.getIdentity();
       if (!active.current) return;
       if (String(identity.id) !== account.id) {
-        clearSharedLink();
-        setSessionChanged(true);
+        discardDraft();
         return;
       }
       attempt.current ??= {
@@ -192,27 +198,33 @@ export function SaveLinkPage({
       clearSharedLink();
       navigate(`/pages/${encodeURIComponent(page.id)}`, { replace: true });
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
+      if (!active.current) return;
+      if (isReadAuthenticationRequired(error)) {
         setNeedsLogin(true);
-      } else if (active.current) {
-        if (
-          error instanceof ApiClientError &&
-          [400, 403, 404, 409, 422].includes(error.status)
-        ) {
-          attempt.current = null;
-          const editable = { ...draft, attempt: undefined };
-          setDraft(editable);
-          updateSharedLink(editable);
-          setRejected(true);
-        } else setFailed(true);
-      }
+      } else if (
+        error instanceof ApiClientError &&
+        [400, 403, 404, 409, 422].includes(error.status)
+      ) {
+        attempt.current = null;
+        const editable = { ...draft, attempt: undefined };
+        setDraft(editable);
+        updateSharedLink(editable);
+        setRejected(true);
+      } else setFailed(true);
     } finally {
       saving.current = false;
       if (active.current) setBusy(false);
     }
   }
 
-  const locked = busy || !!attempt.current || sessionChanged || needsLogin;
+  const visibleDraft =
+    !sessionChanged &&
+    (!draft.attempt || (!needsLogin && account?.id === draft.attempt.accountId))
+      ? draft
+      : null;
+  const visibleUrl = visibleDraft?.url ?? "";
+  const visibleParentId = visibleDraft ? parentId : "";
+  const locked = busy || !visibleDraft || !!attempt.current || needsLogin;
   return (
     <main className="mx-auto w-full max-w-xl px-4 py-6 sm:px-6 sm:py-10">
       <div className="mb-6 space-y-2">
@@ -229,7 +241,7 @@ export function SaveLinkPage({
             })}
           </p>
         )}
-        {!account && !accountError && (
+        {!account && !accountError && !sessionChanged && !needsLogin && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("loading")}
           </p>
@@ -255,18 +267,18 @@ export function SaveLinkPage({
             autoComplete="off"
             maxLength={8192}
             required
-            value={draft.url}
+            value={visibleUrl}
             disabled={locked}
             onChange={(event) => change("url", event.target.value)}
             aria-describedby="capture-url-hint"
-            aria-invalid={!!draft.url && !validLink(draft.url.trim())}
+            aria-invalid={!!visibleUrl && !validLink(visibleUrl.trim())}
           />
           <p id="capture-url-hint" className="text-sm text-muted-foreground">
-            {draft.url
-              ? !validLink(draft.url.trim())
+            {visibleUrl
+              ? !validLink(visibleUrl.trim())
                 ? t("invalid")
-                : new URL(draft.url).hostname
-              : t("empty")}
+                : new URL(visibleUrl).hostname
+              : visibleDraft && t("empty")}
           </p>
         </div>
         <div className="space-y-2">
@@ -277,7 +289,7 @@ export function SaveLinkPage({
             id="capture-title"
             className="min-h-11"
             maxLength={200}
-            value={draft.title}
+            value={visibleDraft?.title ?? ""}
             disabled={locked}
             onChange={(event) => change("title", event.target.value)}
           />
@@ -290,7 +302,7 @@ export function SaveLinkPage({
             id="capture-note"
             className="min-h-24"
             maxLength={10000}
-            value={draft.note}
+            value={visibleDraft?.note ?? ""}
             disabled={locked}
             onChange={(event) => change("note", event.target.value)}
           />
@@ -302,7 +314,7 @@ export function SaveLinkPage({
           <select
             id="capture-folder"
             className="border-input bg-background focus-visible:ring-ring flex min-h-11 w-full rounded-md border px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 disabled:opacity-50 sm:text-sm"
-            value={parentId}
+            value={visibleParentId}
             disabled={locked || loading}
             onChange={(event) => {
               setParentId(event.target.value);
@@ -325,7 +337,7 @@ export function SaveLinkPage({
               className="mt-0.5 size-4 shrink-0"
               aria-hidden="true"
             />
-            {t(parentId ? "inherited" : "privacy")}
+            {t(visibleParentId ? "inherited" : "privacy")}
           </p>
           {foldersError && (
             <div className="text-sm">
@@ -367,7 +379,7 @@ export function SaveLinkPage({
             {t("sessionChanged")}
           </p>
         )}
-        {failed && (
+        {failed && visibleDraft && (
           <p role="alert" className="text-sm text-destructive">
             {t("failed")}
           </p>
@@ -377,7 +389,7 @@ export function SaveLinkPage({
             {t("rejected")}
           </p>
         )}
-        {needsLogin && (
+        {needsLogin && !sessionChanged && (
           <div role="alert" className="space-y-2 text-sm">
             <p>{t("expired")}</p>
             <Button
@@ -403,7 +415,7 @@ export function SaveLinkPage({
               !online ||
               sessionChanged ||
               needsLogin ||
-              !validLink(draft.url.trim())
+              !validLink(visibleUrl.trim())
             }
           >
             {busy && (

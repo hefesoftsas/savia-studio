@@ -486,15 +486,15 @@ export class BetterAuthOAuthSession implements AuthSession {
         }
         if (signal.aborted) return;
         if (!response.ok) {
-          if (response.status !== 401)
-            throw Object.assign(new Error(await responseMessage(response)), {
-              status: response.status,
-            });
-          this.accessToken = null;
-          this.accessTokenExpiresAt = 0;
-          this.scopes.clear();
-          this.refreshAllowed = false;
-          throw new Error(await responseMessage(response));
+          if (response.status === 401) {
+            this.accessToken = null;
+            this.accessTokenExpiresAt = 0;
+            this.scopes.clear();
+            this.refreshAllowed = false;
+          }
+          throw Object.assign(new Error(await responseMessage(response)), {
+            status: response.status,
+          });
         }
         const payload = (await response.json()) as OAuthTokenResponse;
         if (!signal.aborted) this.applyToken(readToken(payload));
@@ -525,7 +525,10 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private async requireAccessToken(): Promise<string> {
     const token = await this.getAccessToken();
-    if (!token) throw new Error("Authentication is required");
+    if (!token)
+      throw Object.assign(new Error("Authentication is required"), {
+        status: 401,
+      });
     return token;
   }
 
