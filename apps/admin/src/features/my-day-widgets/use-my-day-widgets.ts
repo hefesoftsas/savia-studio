@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import {
   translateMessage,
   useAppLocale,
@@ -69,6 +70,22 @@ function startingView(scope: LayoutScope): LayoutView {
   };
 }
 
+function retainUnchangedWidgets(
+  previous: MyDayWidgetsLayout | undefined,
+  next: MyDayWidgetsLayout,
+): MyDayWidgetsLayout {
+  if (!previous) return next;
+  const widgetsById = new Map(
+    previous.widgets.map((widget) => [widget.id, widget]),
+  );
+  return {
+    ...next,
+    widgets: next.widgets.map((widget) =>
+      replaceEqualDeep(widgetsById.get(widget.id), widget),
+    ),
+  };
+}
+
 export function useMyDayWidgets(
   userPreferences: UserPreferencesClient | undefined,
 ) {
@@ -80,6 +97,7 @@ export function useMyDayWidgets(
     [userPreferences, currentSessionGeneration],
   );
   const [view, setView] = useState(() => startingView(scope));
+  const [readRevision, setReadRevision] = useState(0);
   const [writingScope, setWritingScope] = useState<LayoutScope>();
   const [feedbackState, setFeedback] = useState<WidgetFeedback>(null);
   const activeScope = useRef<LayoutScope | undefined>(undefined);
@@ -102,7 +120,10 @@ export function useMyDayWidgets(
   }, []);
 
   const reload = useCallback(
-    async (signal?: AbortSignal) => {
+    async ({
+      signal,
+      layoutOnly = false,
+    }: { signal?: AbortSignal; layoutOnly?: boolean } = {}) => {
       const { client, generation } = scope;
       const isCurrent = () =>
         !signal?.aborted &&
@@ -120,8 +141,12 @@ export function useMyDayWidgets(
         const next = parseMyDayWidgets(await client.getMyDayWidgets());
         if (!isCurrent() || layoutRevisions.get(client) !== requestRevision)
           return;
-        layoutCache.set(client, next);
-        setView({ scope, layout: next, reading: false, failed: false });
+        const loaded = layoutOnly
+          ? retainUnchangedWidgets(layoutCache.get(client), next)
+          : next;
+        layoutCache.set(client, loaded);
+        setView({ scope, layout: loaded, reading: false, failed: false });
+        if (!layoutOnly) setReadRevision((revision) => revision + 1);
       } catch (error) {
         if (!isCurrent() || layoutRevisions.get(client) !== requestRevision)
           return;
@@ -140,7 +165,7 @@ export function useMyDayWidgets(
   useEffect(() => {
     activeScope.current = scope;
     const controller = new AbortController();
-    void reload(controller.signal);
+    void reload({ signal: controller.signal });
     return () => {
       controller.abort();
       activeScope.current = undefined;
@@ -169,9 +194,10 @@ export function useMyDayWidgets(
         try {
           const parsed = parseMyDayWidgets(await client.saveMyDayWidgets(next));
           if (generation !== sessionGeneration) return false;
-          layoutCache.set(client, parsed);
+          const saved = retainUnchangedWidgets(layoutCache.get(client), parsed);
+          layoutCache.set(client, saved);
           if (isCurrent()) {
-            setView({ scope, layout: parsed, reading: false, failed: false });
+            setView({ scope, layout: saved, reading: false, failed: false });
             if (successMessage) setFeedback(message(successMessage));
           }
           return true;
@@ -269,6 +295,7 @@ export function useMyDayWidgets(
 
   return {
     layout,
+    readRevision,
     widgets: layout?.widgets ?? [],
     loading: current.reading && !layout,
     refreshing: current.reading && Boolean(layout),

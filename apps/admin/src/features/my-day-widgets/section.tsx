@@ -65,32 +65,33 @@ const MAX_WIDGETS = 12;
 function useCollectionLabels(
   apiClient: ApiClient | undefined,
   widgets: MyDayWidget[],
+  readRevision: number,
 ) {
   const [labels, setLabels] = useState<Record<string, string>>({});
+  const workspaceKey = JSON.stringify(
+    [
+      ...new Set(
+        widgets.flatMap((widget) =>
+          "apiBasePath" in widget ? [widget.apiBasePath] : [],
+        ),
+      ),
+    ].sort(),
+  );
   useEffect(() => {
-    if (!apiClient || widgets.length === 0) return;
-    const collectionWidgets = widgets.filter(
-      (widget): widget is Extract<MyDayWidget, { apiBasePath: string }> =>
-        "apiBasePath" in widget && "collection" in widget,
-    );
-    if (collectionWidgets.length === 0) return;
+    if (!apiClient) return;
+    const apiBasePaths = JSON.parse(workspaceKey) as string[];
+    if (apiBasePaths.length === 0) return;
     let active = true;
-    const apiBasePaths = [
-      ...new Set(collectionWidgets.map((widget) => widget.apiBasePath)),
-    ];
     void Promise.allSettled(
       apiBasePaths.map((apiBasePath) =>
-        listWidgetCollections(apiClient, apiBasePath).then((collections) => ({
-          apiBasePath,
-          collections,
-        })),
+        listWidgetCollections(apiClient, apiBasePath),
       ),
     ).then((results) => {
       if (!active) return;
       const next: Record<string, string> = {};
       for (const result of results) {
         if (result.status !== "fulfilled") continue;
-        for (const collection of result.value.collections) {
+        for (const collection of result.value) {
           next[`${collection.apiBasePath}:${collection.name}`] =
             collection.label;
         }
@@ -100,7 +101,7 @@ function useCollectionLabels(
     return () => {
       active = false;
     };
-  }, [apiClient, widgets]);
+  }, [apiClient, workspaceKey, readRevision]);
   return labels;
 }
 
@@ -163,6 +164,7 @@ export function MyDayWidgetsSection({
   const [dialogOpen, setDialogOpen] = useState(false);
   const {
     layout,
+    readRevision,
     widgets,
     loading,
     refreshing,
@@ -196,7 +198,7 @@ export function MyDayWidgetsSection({
       ),
     [widgets, mail.connections.length],
   );
-  const labels = useCollectionLabels(apiClient, widgets);
+  const labels = useCollectionLabels(apiClient, widgets, readRevision);
   // La página ya posee una instancia (header): reutilizarla evita duplicar
   // /connections y /events x2 en el mismo ms.
   const fallbackAgenda = useMyDayAgenda(
@@ -211,7 +213,7 @@ export function MyDayWidgetsSection({
     refresh: async () => {
       setDialogOpen(false);
       setActiveId(null);
-      await reload();
+      await reload({ layoutOnly: true });
     },
     accepts: (event) => !event.collection || event.collection === "preferences",
   });

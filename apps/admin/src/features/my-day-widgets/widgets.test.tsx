@@ -642,7 +642,7 @@ it.each(["schema", "summary"])(
   },
 );
 
-it.each([503, 403, 409, 429])(
+it.each([503, 403, 409])(
   "handles a %s during refresh of a previously loaded HubSpot summary",
   async (status) => {
     const widget = {
@@ -686,12 +686,10 @@ it.each([503, 403, 409, 429])(
       <SummaryWidgetBody apiClient={apiClient} widget={{ ...widget }} />,
     );
     const retry = await screen.findByRole("button", { name: "Reintentar" });
-    if (status === 503 || status === 429) {
+    if (status === 503) {
       expect(screen.getByText("37")).toBeVisible();
       expect(screen.getByRole("status")).toHaveTextContent(
-        status === 429
-          ? "HubSpot alcanzó el límite de solicitudes. Reintenta más tarde."
-          : "No pudimos cargar este resumen.",
+        "No pudimos cargar este resumen.",
       );
     } else {
       expect(screen.queryByText("37")).not.toBeInTheDocument();
@@ -749,7 +747,7 @@ it.each([422, 403, 429])(
       expect(
         await screen.findByText(
           status === 429
-            ? "HubSpot alcanzó el límite de solicitudes. Reintenta más tarde."
+            ? /HubSpot alcanzó el límite de solicitudes. Puedes reintentar/
             : "No pudimos cargar este resumen.",
         ),
       ).toBeVisible();
@@ -826,9 +824,14 @@ it("skips live HubSpot summary refreshes during Retry-After", async () => {
   }
 });
 
-it.each([false, true])(
-  "enforces HubSpot Retry-After for a manual retry (cached summary: %s)",
-  async (cached) => {
+it.each(
+  [false, true].flatMap((cached) => [
+    { cached, retryAfter: "30", waitMs: 30_000 },
+    { cached, retryAfter: undefined, waitMs: 15_000 },
+  ]),
+)(
+  "blocks HubSpot summary retries during the $waitMs ms wait (cached summary: $cached)",
+  async ({ cached, retryAfter, waitMs }) => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date("2031-01-01T12:00:00Z"));
     const widget = {
@@ -860,7 +863,10 @@ it.each([false, true])(
         if (++reads === rateLimitedRead)
           return Response.json(
             { error: "Rate limit" },
-            { status: 429, headers: { "Retry-After": "30" } },
+            {
+              status: 429,
+              headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+            },
           );
         return Response.json({
           data: [],
@@ -886,12 +892,21 @@ it.each([false, true])(
       expect(retry()).toBeDisabled();
       expect(screen.getByText(/Puedes reintentar a partir de/)).toBeVisible();
       if (cached) expect(screen.getByText("37")).toBeVisible();
+      const recordsSubscription = subscribe.mock.calls
+        .filter(([options]) => options.topics.includes("records"))
+        .at(-1)?.[0];
+      expect(recordsSubscription).toBeDefined();
       await act(async () => {
         fireEvent.click(retry());
         view.rerender(
           <SummaryWidgetBody apiClient={apiClient} widget={{ ...widget }} />,
         );
-        await vi.advanceTimersByTimeAsync(29_799);
+        recordsSubscription?.onEvent({
+          topic: "records",
+          type: "updated",
+          collection: widget.collection,
+        });
+        await vi.advanceTimersByTimeAsync(waitMs - 201);
       });
       expect(reads).toBe(rateLimitedRead);
       expect(retry()).toBeDisabled();
@@ -1126,6 +1141,9 @@ it.each([503, 422, 403, 429])(
     const retry = screen.getByRole("button", { name: "Reintentar" });
     if (status === 429) {
       expect(retry).toBeDisabled();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Puedes reintentar a partir de",
+      );
       fireEvent.click(retry);
       expect(summaryReads).toBe(1);
       return;

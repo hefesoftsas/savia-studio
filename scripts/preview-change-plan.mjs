@@ -52,7 +52,7 @@ const FRONTEND_FEATURE_TYPESCRIPT =
 const REGISTRATION_MESSAGE_TYPESCRIPT =
   /^apps\/admin\/src\/features\/tenant-registration\/(?:tenant-)?registration-messages\.ts$/;
 const MY_DAY_WIDGET_TYPESCRIPT =
-  /^apps\/admin\/src\/features\/my-day-widgets\/(?:data|types|widget-messages)\.ts$/;
+  /^apps\/admin\/src\/features\/my-day-widgets\/(?:data|types|widget-messages|use-my-day-widgets)\.ts$/;
 
 /** True only for admin UI source that can use the focused frontend CI lane. */
 export function isFrontendSourcePath(path) {

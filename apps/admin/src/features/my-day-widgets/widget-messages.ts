@@ -221,11 +221,6 @@ export const widgetMessages = {
     "Could not load this summary.",
     "Não foi possível carregar este resumo.",
   ],
-  "HubSpot reached its request limit. Try again later.": [
-    "HubSpot alcanzó el límite de solicitudes. Reintenta más tarde.",
-    "HubSpot reached its request limit. Try again later.",
-    "O HubSpot atingiu o limite de solicitações. Tente novamente mais tarde.",
-  ],
   "HubSpot reached its request limit. You can retry from %{p0}.": [
     "HubSpot alcanzó el límite de solicitudes. Puedes reintentar a partir de %{p0}.",
     "HubSpot reached its request limit. You can retry from %{p0}.",
