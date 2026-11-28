@@ -19,7 +19,11 @@ import {
   clearRelatedRecordDrafts,
 } from "../related-record-drafts";
 import { makeConfig } from "@savia/studio-shared/metadata";
-const state = vi.hoisted(() => ({ scope: "", props: undefined as any }));
+const state = vi.hoisted(() => ({
+  scope: "",
+  props: undefined as any,
+  observedInitialValues: vi.fn(),
+}));
 vi.mock("../runtime", () => ({
   getStudioRuntime: () => ({
     apiBasePath: "/v1/studio/1",
@@ -59,7 +63,10 @@ vi.mock("../api", () => ({
 vi.mock("../dynamic-form", () => ({
   default: (props: any) => {
     state.props = props;
-    React.useEffect(() => props.onValuesChange?.(props.values), [props.values]);
+    React.useEffect(() => {
+      props.onValuesChange?.(props.values);
+      state.observedInitialValues(props.values);
+    }, [props.values]);
     return (
       <>
         <input
@@ -243,12 +250,19 @@ it("does not restore persisted drafts without an authenticated workspace", async
 it("flushes edited parent and staged child rows on close before restoring", async () => {
   state.scope = scope();
   const view = mount();
-  await screen.findByDisplayValue("Server");
-  state.props.onValuesChange({
-    id: "parent",
-    name: "Unsaved",
-    _version: 9,
-    children: [{ clientId: "local-child", data: { name: "New child" } }],
+  // The input can appear before the mock form reports its starting values.
+  await waitFor(() =>
+    expect(state.observedInitialValues).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Server" }),
+    ),
+  );
+  act(() => {
+    state.props.onValuesChange({
+      id: "parent",
+      name: "Unsaved",
+      _version: 9,
+      children: [{ clientId: "local-child", data: { name: "New child" } }],
+    });
   });
   view.unmount();
   mount();
