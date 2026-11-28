@@ -114,6 +114,9 @@ usable deadline and keeps the available page cursors through the wait.
 Pipeline columns also clear unavailable cards and counts after an access denial
 or a missing collection response. Use **Retry** on the column to load its
 current page again. Temporary failures keep the last loaded cards visible.
+Grouped summaries discard obsolete counts after the same definitive failures
+and can be retried independently of the list. Changing the grouping field
+loads a summary for the new field.
 
 ## Controlled browser evidence
 

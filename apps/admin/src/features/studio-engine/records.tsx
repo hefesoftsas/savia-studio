@@ -27,6 +27,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useCallback,
+  useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -599,28 +600,26 @@ export default function Records({
     },
     [onCollectionTotal, unfiltered],
   );
-  const summary = useQuery({
-    queryKey: [
-      "summary",
-      object.name,
-      querySettings.q,
-      querySettings.searchField,
-      querySettings.stage,
-      querySettings.filters,
-      s.group,
-      trash,
-    ],
-    queryFn: ({ signal }) =>
-      readCollectionSummary(
-        object.name,
-        signal,
-        new URLSearchParams({
-          ...params(querySettings, trash),
-          group: s.group || pipeline?.field || "",
-        }),
-      ),
-    enabled: !!(s.group || pipeline),
+  const summaryGroup = s.group || pipeline?.field;
+  const summaryParams = new URLSearchParams({
+    ...params(querySettings, trash),
+    group: summaryGroup ?? "",
   });
+  const summaryScope = useMemo(
+    () => ["summary", object.name, "grouped"] as const,
+    [object.name],
+  );
+  const summary = useQuery({
+    queryKey: [...summaryScope, summaryParams.toString()],
+    queryFn: ({ signal }) =>
+      readCollectionSummary(object.name, signal, summaryParams),
+    enabled: !!summaryGroup,
+    meta: { discardOnNotFound: true },
+  });
+  useEffect(() => {
+    if (isReadAccessDenied(summary.error) || isReadMissing(summary.error))
+      client.removeQueries({ queryKey: summaryScope, type: "inactive" });
+  }, [client, summary.error, summaryScope]);
   const orderedColumnKeys = orderColumns(s.columnOrder, availableColumnKeys);
   const visibleColumnKeys = orderedColumnKeys.filter((key) =>
     s.columns.includes(key),
@@ -924,7 +923,14 @@ export default function Records({
           />
         </div>
         <div className="records-panel-body">
-          {summary.error && <p role="alert">{summary.error.message}</p>}
+          {summary.error && (
+            <CollectionReadError
+              error={summary.error}
+              fetching={summary.isFetching}
+              onRetry={() => void summary.refetch()}
+              retryLabel={t("Reintentar resumen")}
+            />
+          )}
           {summary.data && (
             <div className="summary-strip">
               {summary.data.data.map((g) => (
@@ -2354,6 +2360,50 @@ function RecordsFooter({
 }
 const pipelinePageSize = 20;
 
+function CollectionReadError({
+  error,
+  fetching,
+  onRetry,
+  retryLabel,
+}: {
+  error: Error;
+  fetching: boolean;
+  onRetry: () => void;
+  retryLabel?: string;
+}) {
+  const t = useMessages(recordsMessages);
+  const locale = useAppLocale();
+  const retryAt = retryDeadlineFromError(error);
+  const retryBlocked = useRetryBlocked(retryAt);
+  const retryTime = retryBlocked
+    ? formatRetryTime(error, intlLocale(locale))
+    : undefined;
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+    >
+      <span>
+        {error.message}
+        {retryTime && (
+          <> {t("Puedes reintentar a partir de %{p0}.", { p0: retryTime })}</>
+        )}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={fetching || retryBlocked}
+        onClick={() => {
+          if (!fetching && !retryIsBlocked(retryAt)) onRetry();
+        }}
+      >
+        {retryLabel ?? t("Reintentar")}
+      </Button>
+    </div>
+  );
+}
+
 type PipelineColumnProps = {
   object: StudioObject;
   settings: Settings;
@@ -2407,11 +2457,6 @@ function PipelineColumnPage({
       ),
     meta: { discardOnNotFound: true },
   });
-  const retryAt = retryDeadlineFromError(query.error);
-  const retryBlocked = useRetryBlocked(retryAt);
-  const retryTime = retryBlocked
-    ? formatRetryTime(query.error, uiLocale)
-    : undefined;
   useEffect(() => {
     if (isReadAccessDenied(query.error) || isReadMissing(query.error))
       client.removeQueries({
@@ -2470,32 +2515,11 @@ function PipelineColumnPage({
         {typeof total === "number" && <span>{total}</span>}
       </header>
       {query.error && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 text-sm text-destructive"
-        >
-          <span>
-            {query.error.message}
-            {retryTime && (
-              <>
-                {" "}
-                {t("Puedes reintentar a partir de %{p0}.", { p0: retryTime })}
-              </>
-            )}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={query.isFetching || retryBlocked}
-            onClick={() => {
-              if (!query.isFetching && !retryIsBlocked(retryAt))
-                void query.refetch();
-            }}
-          >
-            {t("Reintentar")}
-          </Button>
-        </div>
+        <CollectionReadError
+          error={query.error}
+          fetching={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
       )}
       {query.isPending ? (
         <div
