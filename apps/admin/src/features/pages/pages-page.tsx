@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   useNavigate,
+  useLocation,
   useParams,
   useSearchParams,
   useBlocker,
@@ -114,6 +122,7 @@ export function PagesPage({
     navigate = useNavigate(),
     { pageId } = useParams();
   const [searchParams] = useSearchParams();
+  const { key: routeKey } = useLocation();
   const issueProviders = useIssueProviders(services.apiClient);
   const {
     client,
@@ -127,8 +136,17 @@ export function PagesPage({
     pageId ? (client.cachedDocument(pageId) ?? null) : null,
   );
   const [error, setError] = useState(false),
-    [busy, setBusy] = useState(false),
     [generation, setGeneration] = useState(0);
+  const activeRoute = useRef<{ key: string } | undefined>(undefined);
+  const manualRequests = useRef(new Set<string>());
+  const [manualCreationRoutes, setManualCreationRoutes] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const creating = manualCreationRoutes.has(routeKey);
+  const [bindingRouteKey, setBindingRouteKey] = useState<string>();
+  const [creationRouteKey, setCreationRouteKey] = useState<string>();
+  const busy =
+    creating || bindingRouteKey === routeKey || creationRouteKey === routeKey;
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false),
     [archiveFile, setArchiveFile] = useState<File | null>(null),
     [archiveBusy, setArchiveBusy] = useState(false),
@@ -141,6 +159,12 @@ export function PagesPage({
     () => new Map<string, Promise<PageSummary>>(),
     [client],
   );
+  useLayoutEffect(() => {
+    activeRoute.current = { key: routeKey };
+    return () => {
+      activeRoute.current = undefined;
+    };
+  }, [client, routeKey]);
   useEffect(() => {
     void retireLocalPageSearchCaches();
   }, []);
@@ -184,7 +208,7 @@ export function PagesPage({
     const key = JSON.stringify({ domain, collection, recordId });
     let active = true;
     setError(false);
-    setBusy(true);
+    setBindingRouteKey(routeKey);
     let request = bindingRequests.get(key);
     if (!request) {
       request = client.resolveBinding({
@@ -209,26 +233,43 @@ export function PagesPage({
       })
       .finally(() => {
         if (bindingRequests.get(key) === request) bindingRequests.delete(key);
-        if (active) setBusy(false);
+        if (active) setBindingRouteKey(undefined);
       });
     return () => {
       active = false;
     };
-  }, [searchParams, client, navigate, pageId, bindingRequests, generation]);
+  }, [
+    searchParams,
+    client,
+    navigate,
+    pageId,
+    bindingRequests,
+    generation,
+    routeKey,
+  ]);
   async function create(parentId?: string, kind: "page" | "folder" = "page") {
-    if (!canLeave.current()) return;
-    setBusy(true);
+    const origin = activeRoute.current;
+    if (
+      !origin ||
+      manualRequests.current.has(origin.key) ||
+      !canLeave.current()
+    )
+      return;
+    manualRequests.current.add(origin.key);
+    setManualCreationRoutes(new Set(manualRequests.current));
     try {
       const page = await client.create({
         title: t(kind === "folder" ? "Untitled folder" : "Untitled"),
         kind,
         ...(parentId ? { parentId } : {}),
       });
-      navigate(`/pages/${page.id}`);
+      if (activeRoute.current === origin) navigate(`/pages/${page.id}`);
     } catch {
-      setError(true);
+      if (activeRoute.current === origin) setError(true);
     } finally {
-      setBusy(false);
+      manualRequests.current.delete(origin.key);
+      if (activeRoute.current)
+        setManualCreationRoutes(new Set(manualRequests.current));
     }
   }
   const createRequests = useRef(new Map<string, Promise<PageDocument>>());
@@ -247,7 +288,7 @@ export function PagesPage({
       });
       createRequests.current.set(key, request);
     }
-    setBusy(true);
+    setCreationRouteKey(routeKey);
     void request
       .then((page) => {
         if (active) {
@@ -258,14 +299,23 @@ export function PagesPage({
         if (active) setError(true);
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active) setCreationRouteKey(undefined);
         if (createRequests.current.get(key) === request)
           createRequests.current.delete(key);
       });
     return () => {
       active = false;
     };
-  }, [pageId, requestKind, requestParent, client, navigate, t, refresh]);
+  }, [
+    pageId,
+    requestKind,
+    requestParent,
+    client,
+    navigate,
+    t,
+    refresh,
+    routeKey,
+  ]);
   const byId = new Map(pages.map((page) => [page.id, page]));
   async function exportAllPages() {
     setArchiveBusy(true);
@@ -421,6 +471,7 @@ export function PagesPage({
               }
               onCreateChild={() => void create(document.id)}
               onCreateFolder={() => void create(document.id, "folder")}
+              creating={creating}
               ancestors={ancestors}
               childrenPages={pages.filter(
                 (page) => page.parentId === document.id,
@@ -637,6 +688,7 @@ function DocumentPane({
   onSaved,
   onCreateChild,
   onCreateFolder,
+  creating,
   ancestors,
   childrenPages,
   onReload,
@@ -649,6 +701,7 @@ function DocumentPane({
   onSaved(page: PageDocument): void;
   onCreateChild(): void;
   onCreateFolder(): void;
+  creating: boolean;
   ancestors: PageSummary[];
   childrenPages: PageSummary[];
   onReload(): void;
@@ -903,11 +956,17 @@ function DocumentPane({
             <DropdownMenuContent align="end">
               {editable && (
                 <>
-                  <DropdownMenuItem onSelect={onCreateChild}>
+                  <DropdownMenuItem
+                    disabled={creating}
+                    onSelect={onCreateChild}
+                  >
                     <FilePlus2 size={15} />
                     {t("Subpage")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={onCreateFolder}>
+                  <DropdownMenuItem
+                    disabled={creating}
+                    onSelect={onCreateFolder}
+                  >
                     <FolderPlus size={15} />
                     {t("New folder")}
                   </DropdownMenuItem>
@@ -1038,7 +1097,7 @@ function DocumentPane({
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={uploading || status !== "saved"}
+                    disabled={creating || uploading || status !== "saved"}
                     onClick={onCreateFolder}
                   >
                     <FolderPlus size={15} />
@@ -1047,7 +1106,7 @@ function DocumentPane({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={uploading || status !== "saved"}
+                    disabled={creating || uploading || status !== "saved"}
                     onClick={onCreateChild}
                   >
                     <Plus size={15} />
