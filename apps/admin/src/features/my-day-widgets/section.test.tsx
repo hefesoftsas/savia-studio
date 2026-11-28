@@ -1,12 +1,36 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { render } from "../studio-engine/test/locale-test-render";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MyDayWidgetsSection } from "./section";
 import { CALENDAR_CONNECT_NOTICE_KEY } from "./agenda-widget";
 
+const subscribe = vi.hoisted(() =>
+  vi.fn(
+    (_options: {
+      topics: string[];
+      onEvent: (event: {
+        topic: string;
+        type: string;
+        collection?: string;
+      }) => void;
+    }) => ({ status: "live" }),
+  ),
+);
+vi.mock("@/realtime/use-realtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/realtime/use-realtime")>()),
+  useRealtimeTopics: subscribe,
+}));
+
 afterEach(() => {
   cleanup();
+  subscribe.mockClear();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -301,7 +325,7 @@ describe("MyDayWidgetsSection", () => {
     expect(preferences.saveMyDayWidgets).not.toHaveBeenCalled();
   });
 
-  it("moves a widget right and persists the new order", async () => {
+  it("keeps record reads stable when saving and syncing a new widget order", async () => {
     const user = userEvent.setup();
     const widgetA = {
       id: "w_a",
@@ -318,14 +342,43 @@ describe("MyDayWidgetsSection", () => {
       kind: "summary",
     };
     const preferences = createPreferences([widgetA, widgetB]);
+    preferences.saveMyDayWidgets.mockImplementation(async (layout) => {
+      preferences.getMyDayWidgets.mockResolvedValue(layout);
+      return layout;
+    });
+    const apiClient = createApiClient();
+    const recordReadCount = () =>
+      apiClient.get.mock.calls.filter(([path]) =>
+        path.includes("/api/records/"),
+      ).length;
+    const read = apiClient.get.getMockImplementation()!;
+    let summarySignal: RequestInit["signal"];
+    let finishSummary!: () => void;
+    const pendingSummary = new Promise<void>((resolve) => {
+      finishSummary = resolve;
+    });
+    apiClient.get.mockImplementation(async (path, init?: RequestInit) => {
+      if (path.includes("/summary") && !summarySignal) {
+        summarySignal = init?.signal;
+        await pendingSummary;
+      }
+      return read(path);
+    });
     render(
       <MyDayWidgetsSection
-        apiClient={createApiClient() as never}
+        apiClient={apiClient as never}
         userPreferences={preferences as never}
       />,
     );
 
-    await screen.findByTestId("my-day-widget-w_a");
+    const first = await screen.findByTestId("my-day-widget-w_a");
+    const second = await screen.findByTestId("my-day-widget-w_b");
+    await waitFor(() => {
+      expect(first).toHaveTextContent("POL-001");
+      expect(summarySignal?.aborted).toBe(false);
+    });
+    const readsBeforeMove = apiClient.get.mock.calls.length;
+    expect(recordReadCount()).toBe(3);
     await user.click(
       screen.getByRole("button", { name: "Opciones del widget Widget A" }),
     );
@@ -340,6 +393,40 @@ describe("MyDayWidgetsSection", () => {
         ],
       }),
     );
+    await waitFor(() =>
+      expect(second.compareDocumentPosition(first)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    );
+    expect(recordReadCount()).toBe(3);
+    expect(apiClient.get).toHaveBeenCalledTimes(readsBeforeMove);
+    expect(summarySignal?.aborted).toBe(false);
+
+    const accountSubscription = subscribe.mock.calls
+      .filter(([options]) => options.topics.includes("account"))
+      .at(-1)?.[0];
+    expect(accountSubscription).toBeDefined();
+    act(() =>
+      accountSubscription?.onEvent({
+        topic: "account",
+        type: "updated",
+        collection: "preferences",
+      }),
+    );
+    const refresh = screen.getByRole("button", { name: "Actualizar" });
+    await waitFor(() => {
+      expect(preferences.getMyDayWidgets).toHaveBeenCalledTimes(2);
+      expect(refresh).toBeEnabled();
+    });
+    expect(apiClient.get).toHaveBeenCalledTimes(readsBeforeMove);
+    expect(summarySignal?.aborted).toBe(false);
+    await act(async () => finishSummary());
+    expect(second).toHaveTextContent("Vigente");
+
+    await user.click(refresh);
+    await waitFor(() => expect(recordReadCount()).toBe(6));
+    expect(apiClient.get).toHaveBeenCalledTimes(readsBeforeMove + 4);
+    expect(preferences.getMyDayWidgets).toHaveBeenCalledTimes(3);
   });
 
   it("removes a widget and persists the empty layout", async () => {

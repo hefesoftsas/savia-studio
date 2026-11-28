@@ -187,6 +187,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/my-day-widgets/data.ts",
     "apps/admin/src/features/my-day-widgets/types.ts",
     "apps/admin/src/features/my-day-widgets/widget-messages.ts",
+    "apps/admin/src/features/my-day-widgets/use-my-day-widgets.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",
@@ -233,6 +234,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/my-day-widgets/data.ts",
     "apps/admin/src/features/my-day-widgets/types.ts",
     "apps/admin/src/features/my-day-widgets/widget-messages.ts",
+    "apps/admin/src/features/my-day-widgets/use-my-day-widgets.ts",
   ]) {
     assert.equal(classifyPreviewCodeChanges([file(path, null)]), null);
     assert.equal(

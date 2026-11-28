@@ -55,6 +55,8 @@ Collection widgets show at most ten items. System cards omit the redundant
 collection/kind subtitle. Drag handles support keyboard
 ordering; the card menu also offers Move before, Move after, and Remove. Hidden
 mail entries retain their saved positions when visible cards are reordered.
+Saving or syncing the arrangement keeps existing data reads for unchanged cards.
+Use **Refresh** to reload collection data and labels from the dashboard.
 
 ## Calendar views and shared sources
 
