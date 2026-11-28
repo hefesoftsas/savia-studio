@@ -6,7 +6,7 @@ import { problemMessage, responseMediaType } from "@/api/response-media-type";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { getSessionGeneration } from "@/auth/session-scope";
 import { recordDeletionPath, recordPath } from "./record-path";
-import { retryDeadline } from "@/api/retry-after";
+import { retryDeadline, retryDeadlineFromError } from "@/api/retry-after";
 import {
   getStudioRuntime,
   type StudioRuntime,
@@ -182,15 +182,21 @@ export function createStudioRequest(runtime = getStudioRuntime()) {
     }
   });
 }
+type PageCursor = { cursor: string; expires: number };
+type ListRateLimit = Error & { status: 429; retryAt: number };
+type ListTransportState = {
+  cursors: Map<string, PageCursor>;
+  rateLimits: Map<string, ListRateLimit>;
+};
+const PAGE_CURSOR_TTL_MS = 60_000;
+const LIST_RETRY_DELAY_MS = 15_000;
+const MAX_LIST_HINTS = 128;
 // Ephemeral navigation hints only. Records and exact totals remain backend-owned.
-let pageCursors = new WeakMap<
-  Function,
-  Map<string, { cursor: string; expires: number }>
->();
+let listStateByTransport = new WeakMap<StudioTransport, ListTransportState>();
 if (typeof window !== "undefined") {
   for (const event of ["savia:principal-changed", "savia:session-cleared"])
     window.addEventListener(event, () => {
-      pageCursors = new WeakMap();
+      listStateByTransport = new WeakMap();
     });
 }
 const list = async (
@@ -227,27 +233,65 @@ const list = async (
     ...(params.filter?.trash ? { trash: params.filter.trash } : {}),
   });
   const transport = runtime.transport ?? studioFetch;
-  let cursors = pageCursors.get(transport);
-  if (!cursors) {
-    cursors = new Map();
-    pageCursors.set(transport, cursors);
+  let transportState = listStateByTransport.get(transport);
+  if (!transportState) {
+    transportState = { cursors: new Map(), rateLimits: new Map() };
+    listStateByTransport.set(transport, transportState);
   }
-  const page = Number(query.get("page"));
-  const scopeQuery = new URLSearchParams(query);
-  scopeQuery.delete("page");
-  const scope = JSON.stringify([
+  const { cursors, rateLimits } = transportState;
+  const sourceScope = JSON.stringify([
     runtime.tenantId,
     runtime.apiBasePath,
     resource,
-    scopeQuery.toString(),
   ]);
+  const rateLimit = rateLimits.get(sourceScope);
+  if (rateLimit && Date.now() < rateLimit.retryAt) throw rateLimit;
+  rateLimits.delete(sourceScope);
+  const page = Number(query.get("page"));
+  const scopeQuery = new URLSearchParams(query);
+  scopeQuery.delete("page");
+  const scope = JSON.stringify([sourceScope, scopeQuery.toString()]);
   const key = (number: number) => scope + ":" + number;
   const hint = page > 1 ? cursors.get(key(page)) : undefined;
   if (hint && hint.expires > Date.now()) query.set("cursor", hint.cursor);
-  const fetchPage = () =>
-    request("/records/" + resource + "?" + query.toString(), "GET", undefined, {
-      signal,
-    });
+  const fetchPage = async () => {
+    try {
+      return await request(
+        "/records/" + resource + "?" + query.toString(),
+        "GET",
+        undefined,
+        { signal },
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (
+        !(error instanceof Error) ||
+        !("status" in error) ||
+        error.status !== 429
+      )
+        throw error;
+      const retryAt =
+        retryDeadlineFromError(error) ?? Date.now() + LIST_RETRY_DELAY_MS;
+      const activeLimit = rateLimits.get(sourceScope);
+      const failure =
+        activeLimit && activeLimit.retryAt > retryAt
+          ? activeLimit
+          : Object.assign(error, { status: 429 as const, retryAt });
+      rateLimits.set(sourceScope, failure);
+      if (rateLimits.size > MAX_LIST_HINTS)
+        rateLimits.delete(rateLimits.keys().next().value!);
+      if (
+        hint &&
+        query.get("cursor") === hint.cursor &&
+        cursors.get(key(page)) === hint
+      )
+        hint.expires = Math.max(
+          hint.expires,
+          failure.retryAt + PAGE_CURSOR_TTL_MS,
+        );
+      throw failure;
+    }
+  };
   let result;
   try {
     result = await fetchPage();
@@ -267,9 +311,10 @@ const list = async (
   if (typeof result.nextCursor === "string") {
     cursors.set(key(page + 1), {
       cursor: result.nextCursor,
-      expires: Date.now() + 60000,
+      expires: Date.now() + PAGE_CURSOR_TTL_MS,
     });
-    while (cursors.size > 128) cursors.delete(cursors.keys().next().value!);
+    while (cursors.size > MAX_LIST_HINTS)
+      cursors.delete(cursors.keys().next().value!);
   } else cursors.delete(key(page + 1));
   return result;
 };
