@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   useNavigate,
   useLocation,
@@ -129,8 +136,13 @@ export function PagesPage({
     pageId ? (client.cachedDocument(pageId) ?? null) : null,
   );
   const [error, setError] = useState(false),
-    [creating, setCreating] = useState(false),
     [generation, setGeneration] = useState(0);
+  const activeRoute = useRef<{ key: string } | undefined>(undefined);
+  const manualRequests = useRef(new Set<string>());
+  const [manualCreationRoutes, setManualCreationRoutes] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const creating = manualCreationRoutes.has(routeKey);
   const [bindingRouteKey, setBindingRouteKey] = useState<string>();
   const [creationRouteKey, setCreationRouteKey] = useState<string>();
   const busy =
@@ -147,6 +159,12 @@ export function PagesPage({
     () => new Map<string, Promise<PageSummary>>(),
     [client],
   );
+  useLayoutEffect(() => {
+    activeRoute.current = { key: routeKey };
+    return () => {
+      activeRoute.current = undefined;
+    };
+  }, [client, routeKey]);
   useEffect(() => {
     void retireLocalPageSearchCaches();
   }, []);
@@ -230,19 +248,28 @@ export function PagesPage({
     routeKey,
   ]);
   async function create(parentId?: string, kind: "page" | "folder" = "page") {
-    if (!canLeave.current()) return;
-    setCreating(true);
+    const origin = activeRoute.current;
+    if (
+      !origin ||
+      manualRequests.current.has(origin.key) ||
+      !canLeave.current()
+    )
+      return;
+    manualRequests.current.add(origin.key);
+    setManualCreationRoutes(new Set(manualRequests.current));
     try {
       const page = await client.create({
         title: t(kind === "folder" ? "Untitled folder" : "Untitled"),
         kind,
         ...(parentId ? { parentId } : {}),
       });
-      navigate(`/pages/${page.id}`);
+      if (activeRoute.current === origin) navigate(`/pages/${page.id}`);
     } catch {
-      setError(true);
+      if (activeRoute.current === origin) setError(true);
     } finally {
-      setCreating(false);
+      manualRequests.current.delete(origin.key);
+      if (activeRoute.current)
+        setManualCreationRoutes(new Set(manualRequests.current));
     }
   }
   const createRequests = useRef(new Map<string, Promise<PageDocument>>());
@@ -444,6 +471,7 @@ export function PagesPage({
               }
               onCreateChild={() => void create(document.id)}
               onCreateFolder={() => void create(document.id, "folder")}
+              creating={creating}
               ancestors={ancestors}
               childrenPages={pages.filter(
                 (page) => page.parentId === document.id,
@@ -660,6 +688,7 @@ function DocumentPane({
   onSaved,
   onCreateChild,
   onCreateFolder,
+  creating,
   ancestors,
   childrenPages,
   onReload,
@@ -672,6 +701,7 @@ function DocumentPane({
   onSaved(page: PageDocument): void;
   onCreateChild(): void;
   onCreateFolder(): void;
+  creating: boolean;
   ancestors: PageSummary[];
   childrenPages: PageSummary[];
   onReload(): void;
@@ -926,11 +956,17 @@ function DocumentPane({
             <DropdownMenuContent align="end">
               {editable && (
                 <>
-                  <DropdownMenuItem onSelect={onCreateChild}>
+                  <DropdownMenuItem
+                    disabled={creating}
+                    onSelect={onCreateChild}
+                  >
                     <FilePlus2 size={15} />
                     {t("Subpage")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={onCreateFolder}>
+                  <DropdownMenuItem
+                    disabled={creating}
+                    onSelect={onCreateFolder}
+                  >
                     <FolderPlus size={15} />
                     {t("New folder")}
                   </DropdownMenuItem>
@@ -1061,7 +1097,7 @@ function DocumentPane({
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={uploading || status !== "saved"}
+                    disabled={creating || uploading || status !== "saved"}
                     onClick={onCreateFolder}
                   >
                     <FolderPlus size={15} />
@@ -1070,7 +1106,7 @@ function DocumentPane({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={uploading || status !== "saved"}
+                    disabled={creating || uploading || status !== "saved"}
                     onClick={onCreateChild}
                   >
                     <Plus size={15} />

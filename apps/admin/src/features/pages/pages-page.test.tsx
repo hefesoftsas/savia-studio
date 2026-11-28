@@ -11,7 +11,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { PagesPage } from "./pages-page";
-import type { PageDocument } from "./client";
+import { PagesClient, type PageDocument } from "./client";
 import { publishPageChange } from "./page-events";
 vi.mock("./editor", () => ({
   PageEditor: ({ initialValue, onChange, readOnly, onPendingUpload }: any) => (
@@ -528,6 +528,107 @@ async function openPagesOptions(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole("button", { name: "Pages options" }),
   );
 }
+
+it.each([
+  { button: "New page", kind: "page", leave: true, status: 201 },
+  { button: "New folder", kind: "folder", leave: true, status: 503 },
+  { button: "New folder", kind: "folder", leave: false, status: 201 },
+] as const)(
+  "handles $button (leave: $leave, HTTP $status) in its original location",
+  async ({ button, kind, leave, status }) => {
+    const parent: PageDocument = {
+      id: "project",
+      rootId: "project",
+      parentId: null,
+      ownerId: "user",
+      title: "Projects",
+      kind: "folder",
+      role: "owner",
+      version: 1,
+      isShared: false,
+      updatedAt: "2026-10-01T10:00:00Z",
+      binding: null,
+      content: [],
+    };
+    const created: PageDocument = {
+      ...parent,
+      id: "created-child",
+      parentId: parent.id,
+      title: "Created child",
+      kind,
+    };
+    let complete!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    const create = vi.fn();
+    const { api, router } = renderPagesHome(
+      async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/v1/pages" && init?.method === "POST") {
+          create(JSON.parse(String(init.body)));
+          return pending;
+        }
+        return Response.json({
+          data:
+            path === "/v1/pages/project"
+              ? parent
+              : path === "/v1/pages/created-child"
+                ? created
+                : [parent],
+        });
+      },
+      ["/pages", "/pages/project"],
+    );
+
+    try {
+      const action = await screen.findByRole("button", { name: button });
+      await waitFor(() => expect(action).toBeEnabled(), { timeout: 2000 });
+      fireEvent.click(action);
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({ kind, parentId: "project" }),
+        ),
+      );
+
+      if (leave) {
+        await act(async () => {
+          await router.navigate(-1);
+        });
+        const homeAction = await screen.findByRole("button", { name: button });
+        expect(router.state.location.pathname).toBe("/pages");
+        expect(homeAction).toBeEnabled();
+        expect(
+          await screen.findByRole("link", { name: /^Projects/ }),
+        ).toBeVisible();
+      } else {
+        expect(action).toBeDisabled();
+      }
+    } finally {
+      await act(async () =>
+        complete(
+          Response.json(
+            status === 201 ? { data: created } : { error: "Unavailable" },
+            { status },
+          ),
+        ),
+      );
+    }
+
+    if (status === 201) {
+      await waitFor(() =>
+        expect(new PagesClient(api).cachedDocument(created.id)?.title).toBe(
+          created.title,
+        ),
+      );
+    }
+    expect(router.state.location.pathname).toBe(
+      leave ? "/pages" : "/pages/created-child",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(create).toHaveBeenCalledOnce();
+  },
+);
 
 it("downloads the archive returned by the all-pages export endpoint", async () => {
   const archive = {

@@ -77,9 +77,10 @@ Page permissions, autosave, conflict protection and revision history apply to th
 **Collection view** embeds an existing authorized collection as a table or board, optionally using a saved view's filters and columns. Records remain in their collection. The embed displays 20 records per page; board groups describe only the current page. Open the collection for its full editing capabilities. **Record page** opens or creates a private page bound to the selected record; its properties load from the viewer's collection API, independently of page sharing. The server resolves the binding independently of the page-list limit and enforces one bound page per tenant, domain, collection and record, including concurrent requests. Existing page permissions still apply. The uniqueness migration preserves duplicate notes and their content, retaining the oldest binding and detaching the others.
 
 If opening a record page fails, **Reopen** retries the link for the same record.
-If you go back while opening a record note or creating a page or folder from a
-link, the Pages list and its actions are available as soon as the list loads.
-Any page the server finishes creating appears in the list.
+If you go back while opening a record note or creating a page or folder, the
+Pages list and its actions are available as soon as the list loads. A page that
+finishes creating remains available in the list or its parent folder while
+you stay on your current screen.
 
 Embedded CRM collections use the search, filter, and sorting options supported by the connection. Pagination follows the provider's next-page indication when it supplies one, including when the total is unknown. Changing the workspace, collection, or saved view starts the block on page one. If the reported record count shrinks and leaves the current page out of range, the block returns to the last available page.
 
