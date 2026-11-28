@@ -1,3 +1,5 @@
+/// <reference types="vitest/jsdom" />
+
 import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -760,12 +762,30 @@ describe("App", () => {
     expect(window.location.hash).toBe("#/my-day");
   });
 
-  it("resumes the tab and date in Bookings after the OAuth callback", async () => {
+  it("resumes the local organization, tab and date in Bookings after the OAuth callback", async () => {
     const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) =>
+      path === "/v1/tenants/42/booking"
+        ? (Promise.resolve({
+            data: {
+              settings: {
+                title: "Clinic appointments",
+                timeZone: "UTC",
+                horizonDays: 30,
+                professionals: [],
+                services: [],
+              },
+              canManage: false,
+            },
+          }) as ReturnType<typeof get>)
+        : fallback(path, options),
+    );
     services.authSession.handleCallback = vi.fn().mockResolvedValue({
       returnOrigin: window.location.origin,
       returnRoute: "bookings",
-      returnBookingQuery: "tab=reservations&date=2026-11-25",
+      returnBookingQuery: "tab=reservations&date=2026-11-25&tenantId=42",
     });
     window.history.replaceState({}, "", "/auth/callback?code=code&state=state");
 
@@ -773,10 +793,13 @@ describe("App", () => {
 
     await waitFor(() =>
       expect(window.location.hash).toBe(
-        "#/bookings?tab=reservations&date=2026-11-25",
+        "#/bookings?tab=reservations&date=2026-11-25&tenantId=42",
       ),
     );
     expect(window.location.pathname).toBe("/");
+    expect(
+      await screen.findByRole("heading", { name: "Clinic appointments" }),
+    ).toBeVisible();
   });
 
   it("resumes a Studio collection view after the OAuth callback", async () => {
@@ -834,6 +857,56 @@ describe("App", () => {
       "href",
       "/#/bookings?tab=availability&date=2026-11-25",
     );
+  });
+
+  it("pauses the dedicated Bookings workspace lookup during logout", async () => {
+    const originalUrl = window.location.href;
+    jsdom.reconfigure({
+      url: "https://clinic.savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
+    });
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    const lookups: AbortSignal[] = [];
+    get.mockImplementation((path, options) => {
+      if (path !== "/v1/tenants/current") return fallback(path, options);
+      const signal = options?.signal;
+      if (!signal) throw new Error("Expected a cancellable workspace lookup");
+      lookups.push(signal);
+      return new Promise<never>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    });
+    let finishLogout: ReturnType<typeof beginLogout> | undefined;
+    try {
+      render(<App services={services} />);
+      await waitFor(() => expect(lookups).toHaveLength(1));
+
+      act(() => {
+        finishLogout = beginLogout();
+      });
+      expect(lookups[0]?.aborted).toBe(true);
+      expect(
+        screen.queryByText(
+          /workspace could not be identified|No se pudo identificar la organización/,
+        ),
+      ).not.toBeInTheDocument();
+      await act(async () => rotateSessionScope("logout"));
+      expect(lookups).toHaveLength(1);
+
+      await act(async () => finishLogout?.(true));
+      expect(lookups).toHaveLength(1);
+
+      act(() => resumeSessionReads());
+      await waitFor(() => expect(lookups).toHaveLength(2));
+      expect(lookups[1]?.aborted).toBe(false);
+    } finally {
+      act(() => finishLogout?.());
+      cleanup();
+      jsdom.reconfigure({ url: originalUrl });
+    }
   });
 
   it("hides the Bookings organization picker and stops its reads during logout", async () => {

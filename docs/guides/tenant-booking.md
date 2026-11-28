@@ -47,7 +47,8 @@ Changing workspaces resets the booking form and its saving state. Leaving Bookin
 or choosing another workspace cancels any pending settings read. A response
 from the previous workspace applies only to the request that sent it.
 When sign-out starts, Bookings hides the organization picker and agenda,
-cancels pending reads, and pauses new reads until the session is available.
+cancels pending reads including the lookup on a dedicated workspace hostname,
+and pauses new reads until the session is available.
 If the organization list, workspace lookup, booking settings or reservations
 require a new session, **Sign in again** returns to the same Bookings view with
 its workspace, tab and date preserved. This also applies if the session expires

@@ -12,6 +12,7 @@ import {
   isReadNotFound,
 } from "@/queries/read-state";
 import { useSessionGeneration } from "@/auth/session-scope";
+import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
 import { currentTenantQueryOptions } from "./current-tenant-query";
 
@@ -36,7 +37,8 @@ export type CurrentTenantInfo = {
   monogram: string;
   isPlatformAdmin: boolean;
   isLoading: boolean;
-  scopeStatus?: "platform" | "loading" | "resolved" | "error" | "unavailable";
+  scopeStatus?:
+    "platform" | "loading" | "resolved" | "error" | "unavailable" | "paused";
   scopeError?: string;
   requiresSignIn?: boolean;
   retry?: () => void | Promise<unknown>;
@@ -63,6 +65,7 @@ export function useCurrentTenant(options?: {
   const appServices = useOptionalAppServices();
   const apiClient = appServices?.apiClient;
   const sessionGeneration = useSessionGeneration();
+  const readsPaused = useSessionReadsPaused();
   const standaloneQueryClient = useRef<QueryClient | null>(null);
   const queryClient =
     appServices?.queryClient ??
@@ -83,7 +86,7 @@ export function useCurrentTenant(options?: {
     // Outside react-admin context (e.g. unit tests)
   }
 
-  const enabled = Boolean(isDedicated && hostname && apiClient);
+  const enabled = Boolean(isDedicated && hostname && apiClient && !readsPaused);
   const tenantQuery = useQuery(
     apiClient && hostname
       ? {
@@ -93,6 +96,8 @@ export function useCurrentTenant(options?: {
             hostname,
           }),
           enabled,
+          // Detach while paused so the shared in-flight lookup can abort.
+          subscribed: !readsPaused,
         }
       : {
           queryKey: readKey(
@@ -111,7 +116,8 @@ export function useCurrentTenant(options?: {
   );
   const scopeRejected =
     isReadAccessDenied(tenantQuery.error) || isReadNotFound(tenantQuery.error);
-  const tenantData = scopeRejected ? undefined : tenantQuery.data?.data;
+  const tenantData =
+    enabled && !scopeRejected ? tenantQuery.data?.data : undefined;
   const tenantId = tenantData?.id;
   const hasValidTenantId =
     typeof tenantId === "number" &&
@@ -119,13 +125,15 @@ export function useCurrentTenant(options?: {
     tenantId > 0;
   const scopeStatus = !isDedicated
     ? "platform"
-    : !enabled
-      ? "unavailable"
-      : tenantQuery.isPending
-        ? "loading"
-        : hasValidTenantId
-          ? "resolved"
-          : "error";
+    : readsPaused
+      ? "paused"
+      : !enabled
+        ? "unavailable"
+        : tenantQuery.isPending
+          ? "loading"
+          : hasValidTenantId
+            ? "resolved"
+            : "error";
   const kind = tenantData?.kind ?? (isDedicated ? "commercial" : "platform");
   const name = branding?.displayName || tenantData?.name || fallbackName;
   const monogram = name.charAt(0).toUpperCase() || "S";
