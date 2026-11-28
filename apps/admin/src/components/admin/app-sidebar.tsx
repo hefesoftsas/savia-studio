@@ -349,9 +349,7 @@ export function AppSidebar() {
   const {
     children: studioChildren,
     tenantId,
-    metadataReadFailed,
-    metadataRetrying,
-    retryMetadata,
+    loadFailure: studioLoadFailure,
   } = useStudioSidebarNavigation(Boolean(staticItems["studio"]));
   const pageAdmin = studioChildren.find((child) => child.id === "studio:admin");
   const itemsById = useMemo(() => {
@@ -1041,11 +1039,15 @@ export function AppSidebar() {
               onRetry={() => void reloadPreferences()}
             />
           ) : null}
-          {metadataReadFailed ? (
+          {studioLoadFailure ? (
             <ReadRefreshStatus
-              refreshing={metadataRetrying}
-              error={translate("savia.sidebar.loadScreensError")}
-              onRetry={retryMetadata}
+              refreshing={studioLoadFailure.retrying}
+              error={translate(
+                studioLoadFailure.resource === "workspaces"
+                  ? "savia.sidebar.loadWorkspacesError"
+                  : "savia.sidebar.loadScreensError",
+              )}
+              onRetry={studioLoadFailure.retry}
             />
           ) : null}
           {saveError ? (

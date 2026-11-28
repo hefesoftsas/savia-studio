@@ -25,6 +25,8 @@ Menu search includes authorized, personally hidden destinations. These results a
 
 When the workspace screens fail to load, the sidebar keeps the links it already
 has for that workspace. Select **Retry** to reload the screen links.
+If the workspace list cannot load, **Retry** rechecks the list and loads the
+screens for the selected workspace when it is available again.
 
 ## Existing preferences
 
