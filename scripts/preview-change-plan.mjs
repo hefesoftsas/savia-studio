@@ -49,6 +49,8 @@ const FRONTEND_TEST_PATH = /^apps\/admin\/src\/.+\.(?:test|spec)\.tsx?$/;
 const FRONTEND_TEST_DIRECTORY = /(?:^|\/)(?:test|tests|__tests__|spec|specs)\//;
 const FRONTEND_FEATURE_TYPESCRIPT =
   /^apps\/admin\/src\/features\/(?:bookings|pages|tenants)\/[^/.]+\.ts$/;
+const REGISTRATION_MESSAGE_TYPESCRIPT =
+  /^apps\/admin\/src\/features\/tenant-registration\/(?:tenant-)?registration-messages\.ts$/;
 
 /** True only for admin UI source that can use the focused frontend CI lane. */
 export function isFrontendSourcePath(path) {
@@ -63,7 +65,8 @@ export function isFrontendSourcePath(path) {
   if (/^apps\/admin\/src\/i18n\/.+\.ts$/.test(path)) return true;
   return (
     /^apps\/admin\/src\/.+\.(?:tsx|css)$/.test(path) ||
-    FRONTEND_FEATURE_TYPESCRIPT.test(path)
+    FRONTEND_FEATURE_TYPESCRIPT.test(path) ||
+    REGISTRATION_MESSAGE_TYPESCRIPT.test(path)
   );
 }
 

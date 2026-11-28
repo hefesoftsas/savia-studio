@@ -179,6 +179,8 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/components/Button.tsx",
     "apps/admin/src/app.css",
     "apps/admin/src/i18n/locales/savia.ts",
+    "apps/admin/src/features/tenant-registration/registration-messages.ts",
+    "apps/admin/src/features/tenant-registration/tenant-registration-messages.ts",
     "apps/admin/src/features/bookings/booking-organization-link.ts",
     "apps/admin/src/features/pages/read-cache.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",

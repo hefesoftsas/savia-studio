@@ -281,6 +281,8 @@ sources listed above. The feature modules covered by this lane live directly in
 `apps/admin/src/features/bookings/`, `apps/admin/src/features/pages/`, and
 `apps/admin/src/features/tenants/`. Type declarations and nested TypeScript
 modules in these directories keep full CI and publication.
+The public and admin message catalogs in
+`apps/admin/src/features/tenant-registration/` are also eligible for the frontend lane.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and
