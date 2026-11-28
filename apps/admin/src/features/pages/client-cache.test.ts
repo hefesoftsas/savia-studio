@@ -255,6 +255,37 @@ it("does not populate the next session with a late save response", async () => {
   expect(client.cachedDocument("notes")).toBeUndefined();
 });
 
+it.each(["savia:session-cleared", "savia:principal-changed"])(
+  "discards a pending link capture after %s",
+  async (event) => {
+    const { client, fetcher } = setup();
+    let finishCapture!: (response: Response) => void;
+    fetcher.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCapture = resolve;
+        }),
+    );
+    const completion = client
+      .capture({
+        captureId: "capture-1",
+        title: "Captured page",
+        url: "https://example.test/article",
+      })
+      .catch((error: unknown) => error);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+
+    window.dispatchEvent(new Event(event));
+    await client.list();
+    const captured = { ...page, id: "captured", title: "Captured page" };
+    finishCapture(Response.json({ data: captured }));
+
+    expect(await completion).toEqual(new Error("Page session changed"));
+    expect(client.cachedDocument(captured.id)).toBeUndefined();
+    expect(client.cachedList()).toEqual([page]);
+  },
+);
+
 it.each([30_000, 61_000])(
   "preserves the original index expiry when saving after %i ms",
   async (delay) => {

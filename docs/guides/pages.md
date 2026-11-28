@@ -190,10 +190,12 @@ including after navigating away and returning during the same session. This is
 session-only reuse, not a persistent offline replica: refreshing the browser
 clears these snapshots, and saving, uncached documents, attachments, history and
 uncached search still require a connection. Logout or identity changes clear the
-cache. A temporary refresh failure leaves the previously loaded links visible
-in the sidebar. **Retry page list** refreshes the index with the editor and its
-draft still open. An authorization failure on the index clears the cached reads
-and removes its links from the open views. Page reads time out after 15 seconds
+cache, discard pending archive responses before download, and keep late link
+capture results from updating the new session. A temporary refresh failure
+leaves the previously loaded links visible in the sidebar. **Retry page list**
+refreshes the index with the editor and its draft still open. An authorization
+failure on the index clears the cached reads and removes its links from the
+open views. Page reads time out after 15 seconds
 (including authentication lookup), so **Reopen** can retry a stalled read.
 
 ### Semantic search availability
