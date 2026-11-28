@@ -26,23 +26,23 @@ export function TenantPagesSearchSettingsPanel({
   const [settings, setSettings] = useState<Settings>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<keyof typeof tenantPagesSearchMessages>();
+  const [saved, setSaved] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setSettings(undefined);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setSaved(false);
     void services.apiClient
       .get<{ data: Settings }>(`/v1/tenants/${tenantId}/pages-search-settings`)
       .then(({ data }) => {
         if (active) setSettings(data);
       })
       .catch(() => {
-        if (active) setError(t("Page search settings load failed"));
+        if (active) setError("Page search settings load failed");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -50,21 +50,21 @@ export function TenantPagesSearchSettingsPanel({
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function save(patch: { allowed?: boolean; enabled?: boolean }) {
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setSaved(false);
     try {
       const { data } = await services.apiClient.put<{ data: Settings }>(
         `/v1/tenants/${tenantId}/pages-search-settings`,
         patch,
       );
       setSettings(data);
-      setNotice(t("Page search settings saved"));
+      setSaved(true);
     } catch {
-      setError(t("Page search settings save failed"));
+      setError("Page search settings save failed");
     } finally {
       setBusy(false);
     }
@@ -99,7 +99,7 @@ export function TenantPagesSearchSettingsPanel({
       ) : error && !settings ? (
         <div className="grid justify-items-start gap-2">
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {t(error)}
           </p>
           <Button
             type="button"
@@ -145,12 +145,12 @@ export function TenantPagesSearchSettingsPanel({
           </div>
           {error ? (
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {t(error)}
             </p>
           ) : null}
-          {notice ? (
+          {saved ? (
             <p role="status" className="text-sm">
-              {notice}
+              {t("Page search settings saved")}
             </p>
           ) : null}
         </div>

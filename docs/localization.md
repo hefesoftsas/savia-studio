@@ -5,7 +5,9 @@ Owner: Core UI team. Reviewed: 2026-10-03.
 Savia supports Spanish (`es`, default), English (`en`) and Portuguese (`pt`) in
 its built-in administration, low-code UI and shipped extensions. The selected locale controls system
 copy, accessibility labels, validation and presentation of record values.
-Changing languages preserves mounted forms and unsaved edits. The selection
+Changing languages preserves mounted forms and unsaved edits, including email,
+registration, SSO and social sign-in settings. Office and page search retain
+their current settings while the interface changes language. The selection
 is stored in `localStorage` under `savia.locale` and restored on the next
 visit, so the UI language persists between sessions on the same device.
 Public forms persist independently with the same key.
@@ -58,8 +60,11 @@ not introduce a new browser persistence layer.
 Add product copy to the owning catalog and call its translator in the component.
 Use locale-aware formatters for values and stable identifiers for state and API
 payloads. Never translate enum values, currency codes, JSON keys, provider IDs,
-user-entered text or record values. Components consuming translations must
-include their translator or locale in affected memo/effect dependencies.
+user-entered text or record values. Include the translator or locale in memo
+and effect dependencies when their work depends on translated text. A settings
+request depends on its tenant, client and retry state. Store its message key
+and translate it during rendering so a language change preserves loaded values,
+drafts and pending saves.
 
 The existing admin test lane runs `i18n/coverage.test.ts`. It checks that every
 core and feature module message has three nonempty translations with matching interpolation

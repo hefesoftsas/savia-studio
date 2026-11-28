@@ -1,6 +1,6 @@
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { TenantSocialSettingsPanel } from "./tenant-social-settings-panel";
@@ -16,6 +16,7 @@ function renderPanel(
     <StoreContextProvider value={memoryStore({ locale })}>
       <AppLocaleProvider>
         <MemoryRouter>
+          <LocaleChanger />
           <TenantSocialSettingsPanel
             services={{ apiClient } as never}
             tenantId={tenantId}
@@ -23,6 +24,15 @@ function renderPanel(
         </MemoryRouter>
       </AppLocaleProvider>
     </StoreContextProvider>,
+  );
+}
+
+function LocaleChanger() {
+  const [, setLocale] = useLocaleState();
+  return (
+    <button type="button" onClick={() => setLocale("es")}>
+      Change language
+    </button>
   );
 }
 
@@ -177,6 +187,37 @@ it("requires a directory UUID when Microsoft sign-in is enabled", async () => {
     allowRegistration: false,
     allowMicrosoftPersonalAccounts: false,
   });
+});
+
+it("keeps unsaved social settings when the interface language changes", async () => {
+  const apiClient = {
+    get: vi.fn().mockResolvedValue({
+      ...defaults,
+      microsoftAvailable: true,
+    }),
+    put: vi.fn(),
+    delete: vi.fn(),
+  };
+  renderPanel(apiClient);
+  await screen.findByText(
+    "No social sign-in providers are enabled for this tenant.",
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Enable Microsoft sign-in" }),
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Microsoft Entra tenant ID" }),
+    { target: { value: "unsaved-tenant-id" } },
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+
+  expect(
+    await screen.findByRole("textbox", {
+      name: "ID del tenant de Microsoft Entra",
+    }),
+  ).toHaveValue("unsaved-tenant-id");
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
 
 it("saves federated registration as enabled for verified users", async () => {

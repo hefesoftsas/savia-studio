@@ -1,10 +1,19 @@
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { TenantEmailSettingsPanel } from "./tenant-email-settings-panel";
 
 afterEach(cleanup);
+
+function LocaleChanger() {
+  const [, setLocale] = useLocaleState();
+  return (
+    <button type="button" onClick={() => setLocale("es")}>
+      Change language
+    </button>
+  );
+}
 
 it("loads redacted settings, retains blank passwords on save, tests delivery and removes settings", async () => {
   const apiClient = {
@@ -70,6 +79,7 @@ it("retains SMTP draft fields and focus when saving fails", async () => {
   render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
       <AppLocaleProvider>
+        <LocaleChanger />
         <TenantEmailSettingsPanel
           services={{ apiClient } as never}
           tenantId={42}
@@ -86,4 +96,46 @@ it("retains SMTP draft fields and focus when saving fails", async () => {
   expect(host).toHaveValue("smtp.draft.test");
   expect(host).toHaveFocus();
   expect(apiClient.put).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+  expect(await screen.findByLabelText("Servidor SMTP")).toBe(host);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No se pudo guardar la configuración",
+  );
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the SMTP draft when the interface language changes", async () => {
+  const apiClient = {
+    get: vi.fn().mockResolvedValue({
+      configured: true,
+      host: "smtp.example.test",
+      username: "relay",
+      from: "mail@example.test",
+    }),
+  };
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <AppLocaleProvider>
+        <LocaleChanger />
+        <TenantEmailSettingsPanel
+          services={{ apiClient } as never}
+          tenantId={42}
+        />
+      </AppLocaleProvider>
+    </StoreContextProvider>,
+  );
+
+  const host = await screen.findByLabelText("SMTP host");
+  fireEvent.change(host, { target: { value: "smtp.draft.test" } });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "unsaved-password" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+
+  const localizedHost = await screen.findByLabelText("Servidor SMTP");
+  expect(localizedHost).toHaveValue("smtp.draft.test");
+  expect(screen.getByLabelText("Contraseña")).toHaveValue("unsaved-password");
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
 });

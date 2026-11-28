@@ -33,15 +33,15 @@ export function TenantEmailSettingsPanel({
   const [from, setFrom] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<keyof typeof tenantEmailMessages>();
+  const [notice, setNotice] = useState<keyof typeof tenantEmailMessages>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     setSettings(undefined);
     setHost("");
     setPort("587");
@@ -63,27 +63,25 @@ export function TenantEmailSettingsPanel({
         })
         .catch(() => {
           if (active)
-            setError(
-              t("Email settings could not be loaded. Retry the request."),
-            );
+            setError("Email settings could not be loaded. Retry the request.");
         })
         .finally(() => {
           if (active) setLoading(false);
         });
     } catch {
-      setError(t("Email settings could not be loaded. Retry the request."));
+      setError("Email settings could not be loaded. Retry the request.");
       setLoading(false);
     }
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       const saved = await services.apiClient.put<Settings>(
         `/v1/tenants/${tenantId}/email-settings`,
@@ -98,12 +96,10 @@ export function TenantEmailSettingsPanel({
       );
       setSettings(saved);
       setPassword("");
-      setNotice(t("Email settings saved."));
+      setNotice("Email settings saved.");
     } catch {
       setError(
-        t(
-          "Email settings could not be saved. Check the server details and retry.",
-        ),
+        "Email settings could not be saved. Check the server details and retry.",
       );
     } finally {
       setBusy(false);
@@ -112,14 +108,14 @@ export function TenantEmailSettingsPanel({
 
   async function runAction(action: "test" | "delete") {
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     try {
       if (action === "test") {
         await services.apiClient.post(
           `/v1/tenants/${tenantId}/email-settings/test`,
         );
-        setNotice(t("Test email sent to your account email."));
+        setNotice("Test email sent to your account email.");
       } else {
         await services.apiClient.delete(
           `/v1/tenants/${tenantId}/email-settings`,
@@ -131,15 +127,13 @@ export function TenantEmailSettingsPanel({
         setUsername("");
         setPassword("");
         setFrom("");
-        setNotice(t("Email settings removed."));
+        setNotice("Email settings removed.");
       }
     } catch {
       setError(
         action === "test"
-          ? t(
-              "Test email could not be sent. Check the saved server details and retry.",
-            )
-          : t("Email settings could not be removed. Retry the request."),
+          ? "Test email could not be sent. Check the saved server details and retry."
+          : "Email settings could not be removed. Retry the request.",
       );
     } finally {
       setBusy(false);
@@ -173,7 +167,7 @@ export function TenantEmailSettingsPanel({
         ) : error && !settings ? (
           <div className="grid gap-2">
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {t(error)}
             </p>
             <Button
               type="button"
@@ -265,12 +259,12 @@ export function TenantEmailSettingsPanel({
               </label>
               {error ? (
                 <p role="alert" className="text-sm text-destructive">
-                  {error}
+                  {t(error)}
                 </p>
               ) : null}
               {notice ? (
                 <p role="status" className="text-sm sm:col-span-2">
-                  {notice}
+                  {t(notice)}
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-2 sm:col-span-2">

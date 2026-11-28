@@ -56,7 +56,7 @@ export function OfficeSettingsPanel({
   const [settings, setSettings] = useState<OfficeSettings>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<keyof typeof officeSettingsMessages>();
   const [attempt, setAttempt] = useState(0);
   const current = settings?.tenantId === tenantId ? settings : undefined;
   const path = `/v1/tenants/${tenantId}/office-settings`;
@@ -64,7 +64,7 @@ export function OfficeSettingsPanel({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
+    setError(undefined);
     setSettings((value) => (value?.tenantId === tenantId ? value : undefined));
     setSaving(false);
     void withTimeout(
@@ -84,7 +84,7 @@ export function OfficeSettingsPanel({
         if (active) {
           setSettings(undefined);
           setError(
-            t("Office suite settings could not be loaded. Retry the request."),
+            "Office suite settings could not be loaded. Retry the request.",
           );
         }
       })
@@ -94,13 +94,13 @@ export function OfficeSettingsPanel({
     return () => {
       active = false;
     };
-  }, [tenantId, services.apiClient, attempt, t]);
+  }, [tenantId, services.apiClient, attempt]);
 
   async function change(key: ChangedSetting, value: boolean) {
     if (!current || saving || tenantRef.current !== tenantId) return;
     const scope = tenantId;
     setSaving(true);
-    setError("");
+    setError(undefined);
     try {
       const response = await withTimeout(
         services.apiClient.patch<OfficeSettingsResponse>(path, {
@@ -115,7 +115,7 @@ export function OfficeSettingsPanel({
     } catch {
       if (tenantRef.current === scope)
         setError(
-          t("Office suite settings could not be saved. Retry the request."),
+          "Office suite settings could not be saved. Retry the request.",
         );
     } finally {
       if (tenantRef.current === scope) setSaving(false);
@@ -138,7 +138,7 @@ export function OfficeSettingsPanel({
           error ? (
             <div className="grid gap-2">
               <p role="alert" className="text-sm text-destructive">
-                {error}
+                {t(error)}
               </p>
               <Button
                 type="button"
@@ -197,7 +197,7 @@ export function OfficeSettingsPanel({
             </p>
             {error ? (
               <p role="alert" className="text-sm text-destructive">
-                {error}
+                {t(error)}
               </p>
             ) : null}
           </div>

@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { StoreContextProvider, memoryStore } from "ra-core";
+import { StoreContextProvider, memoryStore, useSetLocale } from "ra-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { OfficeSettingsPanel } from "./office-settings-panel";
 
@@ -27,6 +27,11 @@ const settings = (tenantId: number, overrides = {}) => ({
   },
 });
 
+function SwitchToSpanish() {
+  const setLocale = useSetLocale();
+  return <button onClick={() => setLocale("es")}>Spanish</button>;
+}
+
 function renderPanel(
   apiClient: Record<string, ReturnType<typeof vi.fn>>,
   tenantId = 42,
@@ -34,6 +39,7 @@ function renderPanel(
   return render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
       <AppLocaleProvider>
+        <SwitchToSpanish />
         <OfficeSettingsPanel
           services={{ apiClient } as never}
           tenantId={tenantId}
@@ -120,6 +126,38 @@ it("keeps a switch pessimistic while a setting patch is pending", async () => {
   resolvePatch(settings(42, { tenantEnabled: true, enabled: true }));
   await waitFor(() => expect(toggle).toBeChecked());
   expect(toggle).toBeEnabled();
+});
+
+it("keeps a pending office change locked when the interface language changes", async () => {
+  let resolvePatch!: (value: ReturnType<typeof settings>) => void;
+  const apiClient = {
+    get: vi.fn().mockResolvedValue(settings(42)),
+    patch: vi.fn(
+      () =>
+        new Promise<ReturnType<typeof settings>>((resolve) => {
+          resolvePatch = resolve;
+        }),
+    ),
+  };
+  renderPanel(apiClient);
+  fireEvent.click(
+    await screen.findByRole("switch", {
+      name: "Enable office suite for this tenant",
+    }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Spanish" }));
+  const toggle = await screen.findByRole("switch", {
+    name: "Habilitar la suite de ofimática para este tenant",
+  });
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+  expect(toggle).toBeDisabled();
+  expect(toggle).not.toBeChecked();
+  resolvePatch(settings(42, { tenantEnabled: true, enabled: true }));
+
+  await waitFor(() => expect(toggle).toBeChecked());
+  expect(toggle).toBeEnabled();
+  expect(apiClient.patch).toHaveBeenCalledTimes(1);
 });
 
 it("shows platform blocking and limits switches to granted permissions", async () => {
