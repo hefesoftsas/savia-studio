@@ -1,10 +1,33 @@
-import { useState } from "react";
 import { useTranslate } from "ra-core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { useSessionGeneration } from "@/auth/session-scope";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
+import {
+  getSessionReadsPaused,
+  useSessionReadsPaused,
+} from "@/auth/logout-progress";
 import { notificationClient, type NotificationClient } from "./client";
 import { notificationReadKey } from "./queries";
+
+type FollowChange = {
+  sessionGeneration: number;
+  collection: string;
+  following: boolean;
+};
+
+function canChangeFollow(sessionGeneration: number) {
+  return (
+    !getSessionReadsPaused() && sessionGeneration === getSessionGeneration()
+  );
+}
 
 export function CollectionFollow({
   collection,
@@ -17,70 +40,120 @@ export function CollectionFollow({
   const t = (key: string) => translate(`savia.notificationInbox.${key}`);
   const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const readsPaused = useSessionReadsPaused();
+  const queryKey = notificationReadKey(sessionGeneration, "follows");
+  const mutationKey = notificationReadKey(
+    sessionGeneration,
+    "follow",
+    collection,
+  );
+  const mutationFilter = { mutationKey, exact: true };
+  const busy = useIsMutating(mutationFilter) > 0;
   const follows = useQuery({
-    queryKey: notificationReadKey(sessionGeneration, "follows"),
-    queryFn: () => client.follows(),
+    queryKey,
+    enabled: !readsPaused,
+    subscribed: !readsPaused,
+    queryFn: ({ signal }) => client.follows(signal),
   });
   const following = follows.data?.includes(collection) ?? false;
-
-  const toggle = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      if (following) await client.unfollow(collection);
-      else await client.follow(collection);
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: (target: FollowChange) => {
+      if (!canChangeFollow(target.sessionGeneration))
+        throw new Error("Follow action requires an active session");
+      return target.following
+        ? client.follow(target.collection)
+        : client.unfollow(target.collection);
+    },
+    onSettled: async (_result, error, target) => {
+      const isCurrent = () =>
+        target.sessionGeneration === getSessionGeneration();
+      if (!isCurrent()) return;
+      const filter = {
+        queryKey: notificationReadKey(target.sessionGeneration, "follows"),
+        exact: true,
+      };
+      if (!error) {
+        // A refresh started before the write must not replace its result.
+        await queryClient.cancelQueries(filter);
+        if (!isCurrent()) return;
+        queryClient.setQueryData<string[]>(filter.queryKey, (current) => {
+          if (
+            !current ||
+            current.includes(target.collection) === target.following
+          )
+            return current;
+          return target.following
+            ? [...current, target.collection]
+            : current.filter((entry) => entry !== target.collection);
+        });
+      }
       await queryClient.invalidateQueries({
-        queryKey: notificationReadKey(sessionGeneration, "follows"),
+        ...filter,
+        refetchType: getSessionReadsPaused() ? "none" : "active",
       });
-    } catch {
-      setError(t("actionError"));
-    } finally {
-      setBusy(false);
-    }
+    },
+  });
+  const actionFailed =
+    !readsPaused &&
+    mutation.isError &&
+    mutation.variables?.collection === collection &&
+    mutation.variables?.sessionGeneration === sessionGeneration;
+
+  const toggle = () => {
+    if (!canChangeFollow(sessionGeneration)) return;
+    const current = queryClient.getQueryData<string[]>(queryKey);
+    if (!current || queryClient.isMutating(mutationFilter)) return;
+    mutation.mutate({
+      sessionGeneration,
+      collection,
+      following: !current.includes(collection),
+    });
   };
 
-  if (follows.data === undefined) {
-    if (!follows.isError)
-      return (
-        <span role="status" className="text-sm text-muted-foreground">
-          {t("followLoading")}
-        </span>
-      );
+  if (follows.data === undefined && !follows.isError)
     return (
-      <span className="inline-flex flex-wrap items-center gap-1">
-        <span role="status" className="text-sm text-muted-foreground">
-          {t("followLoadError")}
-        </span>
+      <span role="status" className="text-sm text-muted-foreground">
+        {t("followLoading")}
+      </span>
+    );
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {follows.data !== undefined && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="max-sm:h-11"
-          disabled={follows.isFetching}
-          onClick={() => void follows.refetch()}
+          disabled={busy || readsPaused}
+          aria-pressed={following}
+          onClick={toggle}
         >
-          {t("retry")}
+          {t(following ? "unfollow" : "follow")}
         </Button>
-      </span>
-    );
-  }
-
-  return (
-    <span className="inline-flex items-center gap-1">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="max-sm:h-11"
-        disabled={busy}
-        aria-pressed={following}
-        onClick={() => void toggle()}
-      >
-        {t(following ? "unfollow" : "follow")}
-      </Button>
-      {error && <span role="alert">{error}</span>}
+      )}
+      {follows.isError && (
+        <>
+          <span role="status" className="text-sm text-muted-foreground">
+            {t("followLoadError")}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="max-sm:h-11"
+            disabled={follows.isFetching || readsPaused}
+            onClick={() => {
+              if (canChangeFollow(sessionGeneration))
+                void follows.refetch({ cancelRefetch: false });
+            }}
+          >
+            {t("retry")}
+          </Button>
+        </>
+      )}
+      {actionFailed && <span role="alert">{t("actionError")}</span>}
     </span>
   );
 }

@@ -41,7 +41,7 @@ it("toggles collection follows and surfaces failures", async () => {
   const followButton = await screen.findByRole("button", { name: "savia.notificationInbox.follow" });
   await vi.waitFor(() => expect(followButton).not.toBeDisabled());
   fireEvent.click(followButton);
-  expect(follow).toHaveBeenCalledWith("requests");
+  await vi.waitFor(() => expect(follow).toHaveBeenCalledWith("requests"));
 
   cleanup();
   const failing = vi.fn().mockRejectedValue(new Error("offline"));

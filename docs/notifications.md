@@ -92,8 +92,7 @@ worker is no longer part of the scheduler.
   **Pending** after being read or archived, until the recipient confirms
   receipt or the notice reaches its retention limit.
 - UI: notification bell in the header, `/notifications` route with
-  all/unread/pending filters, follow controls on collection pages, and an
-  administrator message screen with delivery status.
+  all/unread/pending filters, and follow controls on collection pages.
   The unread count refreshes on realtime events and when a stale count is
   shown as the menu opens. The menu offers a retry when the count fails to
   refresh and keeps the most recent successful count visible. The retry stays
@@ -103,13 +102,13 @@ worker is no longer part of the scheduler.
   read. Temporary refresh failures keep previously loaded notices visible.
   Each notification request times out after 15 seconds, including while
   reading the response. The inbox offers **Retry** if loading fails.
-  Collection follow controls offer a retry if their initial state cannot be
-  loaded.
+  Collection follow controls offer a retry if the status cannot be checked.
+  Once Savia confirms a follow or unfollow, the button keeps that change
+  visible during a temporary refresh failure. Follow actions pause during
+  sign-out.
   Follow requests require an existing collection in the current workspace.
   Deleting a collection removes its follows. Recreating a collection with the
   same name does not restore follows removed by the deletion.
-- If the delivery status fails to load, use **Retry** in the status panel
-  to fetch it again.
 - Failed deliveries: inspect `GET /api/notifications/admin/:eventId/status`,
   retry with `POST .../retry`. Both actions require administrator permission
   in the workspace that sent the notice. A manual retry reopens completed
