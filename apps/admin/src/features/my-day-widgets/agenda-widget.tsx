@@ -90,14 +90,20 @@ type PendingCalendarTask = {
   destination?: CalendarProvider;
 };
 
+type CalendarConnection = {
+  id?: string;
+  updatedAt?: string;
+  status: string;
+  provider: string;
+};
+
 export type PersonalIntegrationsLike = {
-  listConnections: (
-    refresh?: boolean,
-  ) => Promise<Array<{ id?: string; status: string; provider: string }>>;
+  listConnections: (refresh?: boolean) => Promise<CalendarConnection[]>;
   listEvents: (args: {
     provider: CalendarProvider;
     from: string;
     to: string;
+    connectionVersion: string;
   }) => Promise<PersonalCalendarEvent[]>;
   createCalendarEvent: (args: {
     provider: CalendarProvider;
@@ -194,14 +200,20 @@ type AgendaSnapshot = {
 type AgendaCacheRecord = {
   snapshot: AgendaSnapshot;
   revision: number;
-  providerAccessRevision: Record<CalendarProvider, number>;
   inFlight: boolean;
-  listeners: Set<(snapshot: AgendaSnapshot) => void>;
+  listeners: Map<(snapshot: AgendaSnapshot) => void, () => void>;
 };
-const agendaCache = new Map<
-  PersonalIntegrationsLike,
-  Map<string, AgendaCacheRecord>
->();
+type AgendaCache = {
+  ranges: Map<string, AgendaCacheRecord>;
+  providerAccessRevision: Record<CalendarProvider, number>;
+  inventory: {
+    request: number;
+    calendars: Map<CalendarProvider, CalendarConnection>;
+    zoomConnected: boolean;
+  };
+  nextInventoryRequest: number;
+};
+const agendaCache = new Map<PersonalIntegrationsLike, AgendaCache>();
 let agendaSessionGeneration = 0;
 
 function emptyAgendaSnapshot(): AgendaSnapshot {
@@ -216,42 +228,100 @@ function emptyAgendaSnapshot(): AgendaSnapshot {
   };
 }
 
-function agendaRecord(
-  client: PersonalIntegrationsLike,
-  dayKey: string,
-): AgendaCacheRecord {
-  let byDay = agendaCache.get(client);
-  if (!byDay) {
-    byDay = new Map();
-    agendaCache.set(client, byDay);
+function agendaCacheFor(client: PersonalIntegrationsLike): AgendaCache {
+  let cache = agendaCache.get(client);
+  if (!cache) {
+    cache = {
+      ranges: new Map(),
+      providerAccessRevision: { google_calendar: 0, outlook: 0 },
+      inventory: { request: 0, calendars: new Map(), zoomConnected: false },
+      nextInventoryRequest: 0,
+    };
+    agendaCache.set(client, cache);
   }
-  let record = byDay.get(dayKey);
+  return cache;
+}
+
+function agendaRecord(cache: AgendaCache, dayKey: string): AgendaCacheRecord {
+  let record = cache.ranges.get(dayKey);
   if (!record) {
     record = {
       snapshot: emptyAgendaSnapshot(),
       revision: 0,
-      providerAccessRevision: { google_calendar: 0, outlook: 0 },
       inFlight: false,
-      listeners: new Set(),
+      listeners: new Map(),
     };
-    byDay.set(dayKey, record);
+    cache.ranges.set(dayKey, record);
   }
   return record;
 }
 
 function publishAgenda(record: AgendaCacheRecord, snapshot: AgendaSnapshot) {
   record.snapshot = snapshot;
-  for (const listener of record.listeners) listener(snapshot);
+  for (const listener of record.listeners.keys()) listener(snapshot);
+}
+
+function reconcileCalendarConnections(
+  cache: AgendaCache,
+  currentRange: AgendaCacheRecord,
+  request: number,
+  connections: CalendarConnection[],
+): CalendarProvider[] {
+  // A delayed read must never replace a newer inventory for another range.
+  if (request < cache.inventory.request) return [];
+  const calendars = new Map<CalendarProvider, CalendarConnection>();
+  for (const connection of connections) {
+    if (
+      connection.status === "connected" &&
+      isCalendarProvider(connection.provider)
+    )
+      calendars.set(connection.provider, connection);
+  }
+  const changed = [...cache.inventory.calendars].flatMap(
+    ([provider, previous]) => {
+      const next = calendars.get(provider);
+      return !next ||
+        previous.id !== next.id ||
+        previous.updatedAt !== next.updatedAt
+        ? [provider]
+        : [];
+    },
+  );
+  cache.inventory = {
+    request,
+    calendars,
+    zoomConnected: connections.some(
+      (connection) =>
+        connection.provider === "zoom" && connection.status === "connected",
+    ),
+  };
+  if (!changed.length) return changed;
+  for (const provider of changed) cache.providerAccessRevision[provider] += 1;
+  for (const record of cache.ranges.values()) {
+    const snapshot = record.snapshot;
+    publishAgenda(record, {
+      ...snapshot,
+      events: snapshot.events.filter(
+        (event) => !changed.includes(event.provider),
+      ),
+      calendarProviders: snapshot.calendarProviders.filter((provider) =>
+        calendars.has(provider),
+      ),
+    });
+    // One subscriber revalidates each live range, superseding its previous read.
+    if (record !== currentRange) record.listeners.values().next().value?.();
+  }
+  return changed;
 }
 
 function clearDeniedCalendarEvents(
-  client: PersonalIntegrationsLike,
+  cache: AgendaCache,
   error: AgendaMessage,
   provider?: CalendarProvider,
 ) {
-  const ranges = agendaCache.get(client);
-  if (!ranges) return;
-  for (const record of ranges.values()) {
+  for (const deniedProvider of provider ? [provider] : calendarProviderOrder)
+    cache.providerAccessRevision[deniedProvider] += 1;
+  for (const record of cache.ranges.values()) {
     if (!provider) {
       record.revision += 1;
       record.inFlight = false;
@@ -263,7 +333,6 @@ function clearDeniedCalendarEvents(
       });
       continue;
     }
-    record.providerAccessRevision[provider] += 1;
     const snapshot = record.snapshot;
     const events = snapshot.events.filter(
       (event) => event.provider !== provider,
@@ -284,8 +353,8 @@ function clearDeniedCalendarEvents(
 
 function clearAgendaCache() {
   agendaSessionGeneration += 1;
-  for (const byDay of agendaCache.values()) {
-    for (const record of byDay.values()) {
+  for (const cache of agendaCache.values()) {
+    for (const record of cache.ranges.values()) {
       record.revision += 1;
       record.inFlight = false;
       publishAgenda(record, emptyAgendaSnapshot());
@@ -527,7 +596,7 @@ export function useMyDayAgenda(
     { from, to, timeZone },
   );
   const record = personalIntegrations
-    ? agendaRecord(personalIntegrations, dayKey)
+    ? agendaRecord(agendaCacheFor(personalIntegrations), dayKey)
     : undefined;
   const [snapshotState, setSnapshot] = useState<AgendaSnapshot>(
     () => record?.snapshot ?? emptyAgendaSnapshot(),
@@ -571,14 +640,16 @@ export function useMyDayAgenda(
       if (!personalIntegrations) {
         return;
       }
-      const target = agendaRecord(personalIntegrations, dayKey);
+      const cache = agendaCacheFor(personalIntegrations);
+      const target = agendaRecord(cache, dayKey);
       if (background && target.inFlight) return;
       const generation = agendaSessionGeneration;
       generationRef.current = generation;
       const requestRevision = ++target.revision;
-      const providerAccess = { ...target.providerAccessRevision };
+      const providerAccess = { ...cache.providerAccessRevision };
       const accessChanged = (provider: CalendarProvider) =>
-        providerAccess[provider] !== target.providerAccessRevision[provider];
+        providerAccess[provider] !== cache.providerAccessRevision[provider];
+      const inventoryRequest = ++cache.nextInventoryRequest;
       const startedWithEventIds = new Set(
         target.snapshot.events.map((event) => `${event.provider}:${event.id}`),
       );
@@ -598,28 +669,25 @@ export function useMyDayAgenda(
       try {
         const connections = await personalIntegrations.listConnections(true);
         if (!isCurrent()) return;
-        const connectedCalendars = connections.flatMap((connection) =>
-          connection.status === "connected" &&
-          isCalendarProvider(connection.provider)
-            ? [connection.provider]
-            : [],
-        );
-        const connectedSet = new Set(connectedCalendars);
+        for (const provider of reconcileCalendarConnections(
+          cache,
+          target,
+          inventoryRequest,
+          connections,
+        ))
+          providerAccess[provider] = cache.providerAccessRevision[provider];
+        const { calendars, zoomConnected } = cache.inventory;
         publishAgenda(target, {
           ...target.snapshot,
-          calendarProviders: connectedCalendars,
-          zoomConnected: connections.some(
-            (connection) =>
-              connection.provider === "zoom" &&
-              connection.status === "connected",
-          ),
+          calendarProviders: [...calendars.keys()],
+          zoomConnected,
           events: target.snapshot.events.filter((event) =>
-            connectedSet.has(event.provider),
+            calendars.has(event.provider),
           ),
           feedback: null,
           syncError: null,
         });
-        if (connectedCalendars.length === 0) {
+        if (calendars.size === 0) {
           publishAgenda(target, {
             events: [],
             calendarProviders: [],
@@ -635,19 +703,24 @@ export function useMyDayAgenda(
         }
         const failedProviders = new Set<CalendarProvider>();
         const syncFailure = () => {
-          const failed = [...connectedSet].filter(
+          const failed = target.snapshot.calendarProviders.filter(
             (provider) =>
               failedProviders.has(provider) || accessChanged(provider),
           );
           return failed.length > 0 ? calendarSyncFeedback(failed) : null;
         };
         await Promise.all(
-          connectedCalendars.map(async (provider) => {
+          [...calendars].map(async ([provider, connection]) => {
             if (accessChanged(provider)) return;
             try {
               const providerEvents = await personalIntegrations.listEvents({
                 provider,
                 ...range,
+                connectionVersion: JSON.stringify([
+                  connection.id,
+                  connection.updatedAt,
+                  providerAccess[provider],
+                ]),
               });
               if (!isCurrent() || accessChanged(provider)) return;
               const withoutProvider = target.snapshot.events.filter(
@@ -662,9 +735,7 @@ export function useMyDayAgenda(
                 ...providerEvents.map((event) => ({
                   ...event,
                   provider,
-                  connectionId: connections.find(
-                    (connection) => connection.provider === provider,
-                  )?.id,
+                  connectionId: connection.id,
                 })),
                 ...addedWhilePending,
               ];
@@ -690,7 +761,7 @@ export function useMyDayAgenda(
               failedProviders.add(provider);
               if (isReadAccessDenied(error))
                 clearDeniedCalendarEvents(
-                  personalIntegrations,
+                  cache,
                   calendarSyncFeedback([provider]),
                   provider,
                 );
@@ -715,9 +786,18 @@ export function useMyDayAgenda(
         });
       } catch (error) {
         if (isCurrent()) {
+          if (inventoryRequest < cache.inventory.request) {
+            publishAgenda(target, {
+              ...target.snapshot,
+              loading: false,
+              checkingProviders: false,
+            });
+            return;
+          }
           const feedback = feedbackFrom(error);
           if (isReadAccessDenied(error)) {
-            clearDeniedCalendarEvents(personalIntegrations, feedback);
+            cache.inventory.request = inventoryRequest;
+            clearDeniedCalendarEvents(cache, feedback);
             return;
           }
           publishAgenda(target, {
@@ -741,7 +821,7 @@ export function useMyDayAgenda(
       setSnapshot(next);
       setSnapshotKey(dayKey);
     };
-    record.listeners.add(listener);
+    record.listeners.set(listener, () => void refresh());
     setSnapshot(record.snapshot);
     setSnapshotOwner(personalIntegrations);
     setSnapshotKey(dayKey);
