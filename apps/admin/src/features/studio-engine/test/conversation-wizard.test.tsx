@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
+import * as formEngine from "@form-eng/core";
 import {
   act,
   screen,
@@ -13,6 +14,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DynamicForm from "../dynamic-form";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
+vi.mock("@form-eng/core", async (importOriginal) => {
+  const original = await importOriginal<typeof formEngine>();
+  return { ...original, FormEngine: vi.fn(original.FormEngine) };
+});
 beforeEach(() =>
   vi.stubGlobal(
     "ResizeObserver",
@@ -25,6 +30,7 @@ beforeEach(() =>
 );
 afterEach(() => {
   cleanup();
+  vi.mocked(formEngine.FormEngine).mockReset();
   vi.unstubAllGlobals();
 });
 const object: StudioObject = {
@@ -219,6 +225,74 @@ it("keeps the review and answers after a network error, and disables duplicate s
   fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
 });
+it.each([
+  { conversation: true, completed: "saved" },
+  { conversation: true, completed: "closed" },
+  { conversation: false, completed: "closed" },
+])(
+  "ignores a delayed validation when the form was already $completed (conversation: $conversation)",
+  async ({ conversation, completed }) => {
+    let delay = false;
+    let finishSubmit: (() => void | Promise<void>) | undefined;
+    const engine = vi.mocked(formEngine.FormEngine);
+    const FormEngine = engine.getMockImplementation()!;
+    engine.mockImplementation((props) => {
+      const submit = props.onSubmit;
+      return (
+        <FormEngine
+          {...props}
+          onSubmit={
+            submit &&
+            ((values) => {
+              if (!delay || finishSubmit) return submit(values);
+              finishSubmit = () => submit(values);
+            })
+          }
+        />
+      );
+    });
+    const wizard = {
+      ...object,
+      config: {
+        ...makeConfig({ name: object.config.fields.name }),
+        studio: conversation ? object.config.studio : undefined,
+      },
+    };
+    const save = vi.fn().mockResolvedValue({ id: "saved-record" });
+    const onSaved = vi.fn();
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DynamicForm
+          object={wizard}
+          values={{ name: "Ana" }}
+          onSave={save}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>,
+    );
+    if (conversation)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revisar respuestas" }),
+      );
+    const submit = () =>
+      screen.getByRole("button", { name: "Guardar registro" });
+    await screen.findByRole("button", { name: "Guardar registro" });
+    delay = true;
+    fireEvent.click(submit());
+    await waitFor(() => expect(finishSubmit).toBeTypeOf("function"));
+    if (completed === "saved") {
+      fireEvent.click(submit());
+      await screen.findByText("Listo, tus respuestas se guardaron.");
+    } else view.unmount();
+
+    await act(async () => {
+      await finishSubmit?.();
+    });
+
+    expect(save).toHaveBeenCalledTimes(completed === "saved" ? 1 : 0);
+    expect(onSaved).toHaveBeenCalledTimes(completed === "saved" ? 1 : 0);
+  },
+);
 it("keeps remote relations and computed values on edits even if they are not the focused question", async () => {
   const client = createStudioQueryClient();
   let denied = false;

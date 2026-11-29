@@ -35,6 +35,7 @@ import {
 import ConversationWizard from "./conversation-wizard";
 import {
   AttachmentQueueProvider,
+  attachmentSaveMayHaveCommitted,
   releaseUnavailableAttachmentUploads,
   temporaryAttachmentsToDiscardOnClose,
   updateUploadingFiles,
@@ -372,6 +373,7 @@ function StepForm({
   const [savedRecordId, setSavedRecordId] = useState(() =>
     String(values.id ?? ""),
   );
+  const unconfirmedAttachmentCreate = useRef(false);
   const confirmedWrite = useRef<
     | {
         record: StudioRecord;
@@ -435,6 +437,7 @@ function StepForm({
     setTemporaryAttachments([]);
     setAttachmentVersion(0);
     setSavedRecordId(String(values.id ?? ""));
+    unconfirmedAttachmentCreate.current = false;
     confirmedWrite.current = undefined;
   }, [editorKey, values.id]);
   const replaceTemporaryAttachments = (
@@ -514,7 +517,7 @@ function StepForm({
         void onUploadTemporaryAttachment(
           field,
           file,
-          savedRecordId || undefined,
+          confirmedWrite.current?.record.id || savedRecordId || undefined,
         )
           .then((attachment) => {
             if (
@@ -832,7 +835,8 @@ function StepForm({
                   ) : null
                 }
                 onSubmit={async (data) => {
-                  if (submittedAttachments.current) return;
+                  if (cancelledRef.current || submittedAttachments.current)
+                    return;
                   setError("");
                   setFieldErrors({});
                   try {
@@ -978,6 +982,7 @@ function StepForm({
                     }
                     if (
                       !confirmedWrite.current &&
+                      !unconfirmedAttachmentCreate.current &&
                       !(hasPendingBundleReceipt?.() ?? relationEditingLocked) &&
                       restartTemporaryUploads(expiredAttachmentIds(temporary))
                     )
@@ -1053,6 +1058,7 @@ function StepForm({
                           : await onSave(recordData);
                       if (saved) {
                         saved = committedRecord ?? saved;
+                        unconfirmedAttachmentCreate.current = false;
                         write = {
                           record: saved,
                           payload: committedPayload,
@@ -1096,6 +1102,13 @@ function StepForm({
                       saved && committed?.id === saved.id ? committed : saved,
                     );
                   } catch (e) {
+                    if (
+                      !values.id &&
+                      !confirmedWrite.current &&
+                      submittedAttachments.current?.length &&
+                      attachmentSaveMayHaveCommitted(e)
+                    )
+                      unconfirmedAttachmentCreate.current = true;
                     if (!(
                       !cancelledRef.current &&
                       e instanceof TemporaryAttachmentUnavailableError &&

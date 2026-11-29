@@ -158,6 +158,8 @@ Selected links and the final review of a guided form resolve the label of each
 record independently. A deleted or inaccessible record shows as unavailable
 until its read succeeds again. Temporary failures keep its last verified label
 or unavailable state. The draft keeps the selected IDs until the user edits them.
+Record forms discard validation that finishes after the editor closes. The
+guided form also discards it after the save completes.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.
@@ -189,7 +191,9 @@ closes. On reopening the record, the uploader can associate or discard the
 pending files before they expire. A new editor can also show pending files from
 confirmed creates in that collection and open their saved records. If a create
 with attachments loses its confirmation, the open editor refreshes this list
-to offer the original record when the server committed the save.
+to offer the original record when the server committed the save. If an upload
+expires in the meantime, retrying the original create recovers the record
+before Studio uploads the selected file again.
 When the last attachment slot is filled, the editor still lets users remove
 files waiting to be attached. The saved file list keeps its entries through a
 temporary error, then clears them if the record becomes unavailable or access
