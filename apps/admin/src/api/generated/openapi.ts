@@ -22679,7 +22679,10 @@ export interface paths {
     post: {
       parameters: {
         query?: never;
-        header?: never;
+        header?: {
+          /** @description Optional UUID used to replay an existing-member tenant transfer. */
+          "idempotency-key"?: string;
+        };
         path?: never;
         cookie?: never;
       };

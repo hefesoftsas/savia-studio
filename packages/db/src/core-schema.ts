@@ -104,6 +104,19 @@ export const tenants = sqliteTable("tenants", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const tenantTransferCreationReceipts = sqliteTable(
+  "tenant_transfer_creation_receipts",
+  {
+    actorPrincipalId: text("actor_principal_id").notNull(),
+    requestKey: text("request_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    createdTenantId: bigint("created_tenant_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.actorPrincipalId, table.requestKey] }),
+  ],
+);
+
 export const tenantSlugAliases = sqliteTable(
   "tenant_slug_aliases",
   {

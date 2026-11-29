@@ -92,6 +92,7 @@ export function createTenantDataProvider(
         existingUserId,
         existingRole,
         initialUser,
+        __tenantTransferIdempotencyKey,
       } = params.data as {
         name: string;
         idSlug?: string;
@@ -99,6 +100,7 @@ export function createTenantDataProvider(
         memberMode?: "new" | "existing";
         existingUserId?: string;
         existingRole?: ExistingMember["role"];
+        __tenantTransferIdempotencyKey?: string;
         initialUser?: Omit<InitialUser, "role">;
       };
       const transferring = memberMode === "existing";
@@ -111,29 +113,41 @@ export function createTenantDataProvider(
         );
       }
       const { temporaryPassword, ...administrator } = initialUser ?? {};
-      const response = await client.post<{ data: TenantRecord }>(
-        "/v1/tenants",
-        transferring
-          ? {
-              name,
-              ...(idSlug ? { idSlug } : {}),
-              isActive,
-              existingMember: {
-                principalId,
-                role: existingRole ?? "tenant_admin",
-              },
-            }
-          : {
-              name,
-              ...(idSlug ? { idSlug } : {}),
-              isActive,
-              initialUser: {
-                ...administrator,
-                ...(temporaryPassword ? { temporaryPassword } : {}),
-                role: "tenant_admin",
-              },
+      const requestBody = transferring
+        ? {
+            name,
+            ...(idSlug ? { idSlug } : {}),
+            isActive,
+            existingMember: {
+              principalId,
+              role: existingRole ?? "tenant_admin",
             },
-      );
+          }
+        : {
+            name,
+            ...(idSlug ? { idSlug } : {}),
+            isActive,
+            initialUser: {
+              ...administrator,
+              ...(temporaryPassword ? { temporaryPassword } : {}),
+              role: "tenant_admin" as const,
+            },
+          };
+      const response =
+        transferring && __tenantTransferIdempotencyKey
+          ? await client.post<{ data: TenantRecord }>(
+              "/v1/tenants",
+              requestBody,
+              {
+                headers: {
+                  "Idempotency-Key": __tenantTransferIdempotencyKey,
+                },
+              },
+            )
+          : await client.post<{ data: TenantRecord }>(
+              "/v1/tenants",
+              requestBody,
+            );
       const record = response?.data;
       if (
         !record ||

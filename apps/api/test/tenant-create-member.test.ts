@@ -13,6 +13,7 @@ import {
   setPrincipalActive,
   upsertPrincipal,
 } from "../src/auth/identity-repository";
+import { acquireTenantDeletionLease } from "../src/routes/tenant-purge";
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
     eager: true,
@@ -404,6 +405,319 @@ it("updates the email tenant when transferring an existing account", async () =>
     { tenantId: Number(body.data.id) },
     expect.any(Request),
   );
+});
+
+it("replays a completed tenant transfer when the creation response was lost", async () => {
+  const source = await tenant();
+  await member("replay-stays@example.test", source.id, "tenant_admin");
+  const moving = await member("replay-moves@example.test", source.id);
+  const updateUser = vi.fn().mockResolvedValue({});
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const body = {
+    name: "Transfer retry fixture",
+    existingMember: { principalId: moving.id, role: "tenant_admin" },
+  };
+  const request = post(body);
+  const key = crypto.randomUUID();
+  const send = () =>
+    route.request("/v1/tenants", {
+      ...request,
+      headers: { ...request.headers, "Idempotency-Key": key },
+    });
+  const first = await send();
+  expect(first.status).toBe(201);
+  const saved = (await first.json()) as { data: { id: number } };
+
+  // A completed transfer can still hold the same lease while returning its result.
+  const lease = await acquireTenantDeletionLease(env.DB, saved.data.id);
+  expect(lease).not.toBeNull();
+  try {
+    const retry = await send();
+    expect({ status: retry.status, body: await retry.json() }).toEqual({
+      status: 201,
+      body: saved,
+    });
+  } finally {
+    await lease?.release();
+  }
+  expect(updateUser).toHaveBeenCalledOnce();
+});
+
+it("rejects reuse of a tenant transfer key with different data", async () => {
+  const source = await tenant();
+  await member("key-conflict-stays@example.test", source.id, "tenant_admin");
+  const moving = await member("key-conflict-moves@example.test", source.id);
+  const updateUser = vi.fn().mockResolvedValue({});
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const key = crypto.randomUUID();
+  const send = (name: string) =>
+    route.request("/v1/tenants", {
+      ...post({
+        name,
+        existingMember: { principalId: moving.id, role: "tenant_admin" },
+      }),
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": key,
+      },
+    });
+
+  expect((await send("Transfer key conflict fixture")).status).toBe(201);
+  const conflictResponse = await send("Changed transfer payload");
+  expect(conflictResponse.status).toBe(409);
+  expect(await conflictResponse.json()).toMatchObject({
+    error: { code: "TENANT_TRANSFER_REQUEST_CONFLICT" },
+  });
+  expect(await tenantByName("Changed transfer payload")).toBeNull();
+  expect(updateUser).toHaveBeenCalledOnce();
+});
+
+it("rolls back the losing transfer when two payloads use the same key concurrently", async () => {
+  const source = await tenant();
+  await member("racing-key-stays@example.test", source.id, "tenant_admin");
+  const winner = await member("racing-key-winner@example.test", source.id);
+  const loser = await member("racing-key-loser@example.test", source.id);
+  const provisioning = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const updateUser = vi.fn(
+    async (subject: string, input: { tenantId: number }) => {
+      if (subject === loser.subject && input.tenantId !== source.id) {
+        provisioning.resolve();
+        await resume.promise;
+      }
+      return {};
+    },
+  );
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const key = crypto.randomUUID();
+  const send = (name: string, principalId: string) =>
+    route.request("/v1/tenants", {
+      ...post({
+        name,
+        existingMember: { principalId, role: "tenant_admin" },
+      }),
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": key,
+      },
+    });
+  const losingRequest = send("Losing key fixture", loser.id);
+  let created: { data: { id: number } };
+  try {
+    await Promise.race([
+      provisioning.promise,
+      losingRequest.then(() => {
+        throw new Error("The losing request finished before reaching Auth");
+      }),
+    ]);
+    const completed = await send("Winning key fixture", winner.id);
+    expect(completed.status).toBe(201);
+    created = (await completed.json()) as typeof created;
+  } finally {
+    resume.resolve();
+  }
+  const conflictResponse = await losingRequest;
+  expect(conflictResponse.status).toBe(409);
+  expect(await conflictResponse.json()).toMatchObject({
+    error: { code: "TENANT_TRANSFER_REQUEST_CONFLICT" },
+  });
+  expect(await membershipOf(winner.id)).toMatchObject({
+    tenant_id: created.data.id,
+  });
+  expect(await membershipOf(loser.id)).toMatchObject({ tenant_id: source.id });
+  expect(await tenantByName("Losing key fixture")).toBeNull();
+  expect(updateUser).toHaveBeenLastCalledWith(
+    loser.subject,
+    { tenantId: source.id },
+    expect.any(Request),
+  );
+});
+
+it("does not recreate a tenant after its transfer receipt's tenant was deleted", async () => {
+  const source = await tenant();
+  await member("deleted-receipt-stays@example.test", source.id, "tenant_admin");
+  const moving = await member("deleted-receipt-moves@example.test", source.id);
+  const updateUser = vi.fn().mockResolvedValue({});
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const key = crypto.randomUUID();
+  const request = post({
+    name: "Deleted transfer receipt fixture",
+    existingMember: { principalId: moving.id, role: "tenant_admin" },
+  });
+  const send = () =>
+    route.request("/v1/tenants", {
+      ...request,
+      headers: { ...request.headers, "Idempotency-Key": key },
+    });
+  const first = await send();
+  expect(first.status).toBe(201);
+  const { data } = (await first.json()) as { data: { id: number } };
+  await env.DB.prepare(
+    "UPDATE tenants SET is_active=0,purge_token=? WHERE id=?",
+  )
+    .bind("purging-transfer-fixture", data.id)
+    .run();
+  const duringPurge = await send();
+  expect(duringPurge.status).toBe(409);
+  expect(await duringPurge.json()).toMatchObject({
+    error: { code: "TENANT_TRANSFER_RESULT_UNAVAILABLE" },
+  });
+
+  await env.DB.prepare("DELETE FROM tenants WHERE id=?").bind(data.id).run();
+
+  const retry = await send();
+  expect(retry.status).toBe(409);
+  expect(await retry.json()).toMatchObject({
+    error: { code: "TENANT_TRANSFER_RESULT_UNAVAILABLE" },
+  });
+  expect(await tenantByName("Deleted transfer receipt fixture")).toBeNull();
+  expect(updateUser).toHaveBeenCalledOnce();
+});
+
+it("preserves a committed transfer when the membership batch reports an ambiguous failure", async () => {
+  const source = await tenant();
+  await member(
+    "ambiguous-receipt-stays@example.test",
+    source.id,
+    "tenant_admin",
+  );
+  const moving = await member(
+    "ambiguous-receipt-moves@example.test",
+    source.id,
+  );
+  const updateUser = vi.fn().mockResolvedValue({});
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const key = crypto.randomUUID();
+  const request = post({
+    name: "Ambiguous transfer receipt fixture",
+    existingMember: { principalId: moving.id, role: "tenant_admin" },
+  });
+  const send = () =>
+    route.request("/v1/tenants", {
+      ...request,
+      headers: { ...request.headers, "Idempotency-Key": key },
+    });
+  const batch = env.DB.batch.bind(env.DB);
+  let count = 0;
+  const batchSpy = vi
+    .spyOn(env.DB, "batch")
+    .mockImplementation(async (statements) => {
+      const result = await batch(statements);
+      count += 1;
+      if (count === 2) throw new Error("Simulated ambiguous database response");
+      return result;
+    });
+  let response: Response;
+  try {
+    response = await send();
+  } finally {
+    batchSpy.mockRestore();
+  }
+
+  expect(response!.status).toBe(201);
+  const { data } = (await response!.json()) as { data: { id: number } };
+  expect(await tenantByName("Ambiguous transfer receipt fixture")).toEqual({
+    id: data.id,
+  });
+  expect(await membershipOf(moving.id)).toMatchObject({ tenant_id: data.id });
+  expect(updateUser).toHaveBeenCalledOnce();
+  const retry = await send();
+  expect(retry.status).toBe(201);
+  expect(await retry.json()).toMatchObject({ data: { id: data.id } });
+  expect(updateUser).toHaveBeenCalledOnce();
+});
+
+it("does not write a transfer receipt when the guarded membership write rejects", async () => {
+  const source = await tenant();
+  const staying = await member(
+    "guarded-receipt-stays@example.test",
+    source.id,
+    "tenant_admin",
+  );
+  const moving = await member("guarded-receipt-moves@example.test", source.id);
+  const updateUser = vi.fn().mockResolvedValue({});
+  const route = createTestApp({
+    auth: platformAdministratorAuthenticator(),
+    userAdministrator: {
+      issuer: "savia:better-auth",
+      updateUser,
+    } as unknown as IdentityUserAdministrator,
+  });
+  const key = crypto.randomUUID();
+  const request = post({
+    name: "Guarded transfer receipt fixture",
+    existingMember: { principalId: moving.id, role: "tenant_admin" },
+  });
+  const send = () =>
+    route.request("/v1/tenants", {
+      ...request,
+      headers: { ...request.headers, "Idempotency-Key": key },
+    });
+  const batch = env.DB.batch.bind(env.DB);
+  let count = 0;
+  const batchSpy = vi
+    .spyOn(env.DB, "batch")
+    .mockImplementation(async (statements) => {
+      count += 1;
+      if (count === 2)
+        await env.DB.prepare(
+          "UPDATE identity_tenant_membership SET is_active=0 WHERE principal_id=?",
+        )
+          .bind(staying.id)
+          .run();
+      return batch(statements);
+    });
+  let rejected: Response;
+  try {
+    rejected = await send();
+  } finally {
+    batchSpy.mockRestore();
+  }
+  expect(rejected!.status).toBe(409);
+  expect(await rejected!.json()).toMatchObject({
+    error: { code: "TENANT_CONFLICT", reason: "LAST_ACTIVE_MEMBER" },
+  });
+  expect(await tenantByName("Guarded transfer receipt fixture")).toBeNull();
+
+  await env.DB.prepare(
+    "UPDATE identity_tenant_membership SET is_active=1 WHERE principal_id=?",
+  )
+    .bind(staying.id)
+    .run();
+  const retry = await send();
+  expect(retry.status).toBe(201);
+  expect(await tenantByName("Guarded transfer receipt fixture")).not.toBeNull();
+  expect(updateUser).toHaveBeenCalledTimes(3);
 });
 
 it.each(["tenant creation", "membership assignment", "user update"])(

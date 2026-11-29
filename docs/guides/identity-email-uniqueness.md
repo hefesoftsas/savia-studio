@@ -18,6 +18,11 @@ administrator, or is the last active member of their current organization.
 The latter two cases return `TENANT_CONFLICT` with a specific reason.
 The API checks for a last active member before reserving the new tenant's URL
 or updating Auth and rechecks membership when applying the transfer.
+A completed transfer records its creation request in the membership
+transaction. Retrying with the same request key and values returns the tenant
+already created. The key belongs to the platform administrator who submitted
+the request. Reusing it with different transfer values returns a conflict. A
+retry for a deleted tenant reports that the original result is unavailable.
 A tenant created as inactive can have a first administrator assigned during
 creation. The tenant remains inaccessible to its members until activation.
 If the transfer fails, the API removes the provisional tenant and releases its
@@ -38,7 +43,9 @@ starting cleanup. Access changes verify that the source tenant is available
 after they acquire the per-user lease. A conflicting request returns
 `TENANT_PURGE_IN_PROGRESS` before changing Auth or deleting data.
 
-SQLite migration `0078_identity_principal_email_uniqueness.sql` and PostgreSQL migration `0020_identity_principal_email_uniqueness.sql` add database guards for inserts, changes to an active email and reactivation. Database enforcement covers concurrent requests as well as application checks. Deploy the migration with the API change.
+The SQLite and PostgreSQL baselines include database guards for inserts, changes
+to an active email and reactivation. Database enforcement covers concurrent
+requests alongside the application checks.
 
 The migrations deliberately leave historical duplicate principals intact. Their existing same-subject logins and profile updates continue to work; no privileges, memberships or audit references are merged or deleted. Resolve those duplicates only after checking the authoritative authentication account and each principal's assignments. A display name or email is not enough evidence to delete an identity.
 

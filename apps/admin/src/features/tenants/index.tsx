@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useMessages } from "@/i18n/core";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -70,6 +70,7 @@ import type { TenantRecord } from "@/api/tenant-data-provider";
 import { ApiClientError } from "@/api/api-client";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { isOfflineError } from "@/offline/offline-error";
+import { normalizeTenantSlug } from "@savia/tenant-host";
 
 const tenantDeletionResultUnknown =
   "Deletion did not return a result. Refresh the tenant list to check its status before retrying.";
@@ -132,6 +133,10 @@ function tenantMutationErrorCode(error: unknown): string | undefined {
 const temporaryPasswordSource = "initialUser.temporaryPassword";
 const tenantCreationUnconfirmed =
   "Savia could not confirm the tenant creation. Check the tenant list before trying again.";
+const tenantTransferResultUnavailable =
+  "This transfer already completed, but its tenant is no longer available. Refresh the tenant list before starting another transfer.";
+const tenantTransferRequestConflict =
+  "This transfer retry no longer matches its original request. Refresh the tenant list before starting another transfer.";
 
 type TenantCreateSubmissionError = {
   message: keyof typeof tenantSettingsMessages;
@@ -153,6 +158,10 @@ function tenantCreateErrorMessage(
       return "This user is unavailable. Choose another active user.";
     case "TENANT_EXISTING_USER_REQUIRED":
       return "Select the existing user to transfer.";
+    case "TENANT_TRANSFER_RESULT_UNAVAILABLE":
+      return tenantTransferResultUnavailable;
+    case "TENANT_TRANSFER_REQUEST_CONFLICT":
+      return tenantTransferRequestConflict;
     case "TENANT_TEMPORARY_PASSWORD_INVALID":
       return "The temporary password must contain 12 to 128 characters.";
     case "IDENTITY_ACCESS_CHANGE_IN_PROGRESS":
@@ -332,7 +341,11 @@ function InitialTenantUserFields({
             <CircleAlert aria-hidden="true" />
             <AlertDescription>
               <p>{t(submissionError.message)}</p>
-              {submissionError.message === tenantCreationUnconfirmed && (
+              {[
+                tenantCreationUnconfirmed,
+                tenantTransferResultUnavailable,
+                tenantTransferRequestConflict,
+              ].includes(submissionError.message) && (
                 <LinkBase
                   to={createPath({ resource: "tenants", type: "list" })}
                   target="_blank"
@@ -520,10 +533,35 @@ function TenantCreate() {
   const translate = useTranslate();
   const [submissionError, setSubmissionError] =
     useState<TenantCreateSubmissionError>();
+  const transferIdempotency = useRef(new Map<string, string>());
+  const transform = (data: Record<string, unknown>) => {
+    if (data.memberMode !== "existing") return data;
+    const transfer = {
+      operation: "tenant-transfer-create-v1",
+      name: typeof data.name === "string" ? data.name.trim() : "",
+      idSlug: normalizeTenantSlug(data.idSlug) ?? null,
+      isActive: data.isActive ?? true,
+      existingMember: {
+        principalId: String(data.existingUserId ?? ""),
+        role: data.existingRole ?? "tenant_admin",
+      },
+    };
+    const signature = JSON.stringify(transfer);
+    let key = transferIdempotency.current.get(signature);
+    if (!key) {
+      key = crypto.randomUUID();
+      transferIdempotency.current.set(signature, key);
+    }
+    return {
+      ...data,
+      __tenantTransferIdempotencyKey: key,
+    };
+  };
   return (
     <Create
       title={translate("savia.tenants.newTenant", { _: "Nuevo tenant" })}
       redirect="edit"
+      transform={transform}
       mutationOptions={{
         onMutate: () => setSubmissionError(undefined),
         onError: (error) => {

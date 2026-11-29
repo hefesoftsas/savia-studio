@@ -63,6 +63,18 @@ export const tenantSettingsMessages = {
       "Savia could not confirm the tenant creation. Check the tenant list before trying again.",
       "O Savia não conseguiu confirmar a criação do tenant. Verifique a lista antes de tentar novamente.",
     ],
+  "This transfer already completed, but its tenant is no longer available. Refresh the tenant list before starting another transfer.":
+    [
+      "Esta transferencia ya se completó, pero su tenant no está disponible. Actualiza la lista antes de iniciar otra transferencia.",
+      "This transfer already completed, but its tenant is no longer available. Refresh the tenant list before starting another transfer.",
+      "Esta transferência já foi concluída, mas seu tenant não está disponível. Atualize a lista antes de iniciar outra transferência.",
+    ],
+  "This transfer retry no longer matches its original request. Refresh the tenant list before starting another transfer.":
+    [
+      "Este reintento ya no coincide con la solicitud original. Actualiza la lista antes de iniciar otra transferencia.",
+      "This transfer retry no longer matches its original request. Refresh the tenant list before starting another transfer.",
+      "Esta nova tentativa não corresponde mais à solicitação original. Atualize a lista antes de iniciar outra transferência.",
+    ],
   "View tenants in a new tab": [
     "Ver tenants en otra pestaña",
     "View tenants in a new tab",

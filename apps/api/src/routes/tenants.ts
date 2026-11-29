@@ -262,6 +262,14 @@ const createDefinition = createRoute({
   path: "/v1/tenants",
   tags,
   request: {
+    headers: z.object({
+      "idempotency-key": z
+        .string()
+        .optional()
+        .describe(
+          "Optional UUID used to replay an existing-member tenant transfer.",
+        ),
+    }),
     body: {
       required: true,
       content: { "application/json": { schema: inputSchema } },
@@ -385,6 +393,92 @@ function memberConflict(
   return { error: { code: "TENANT_CONFLICT", reason, message } };
 }
 
+const tenantTransferKeyConflict = {
+  error: {
+    code: "TENANT_TRANSFER_REQUEST_CONFLICT",
+    message: "This idempotency key was used with different transfer data.",
+  },
+};
+const tenantTransferUnavailable = {
+  error: {
+    code: "TENANT_TRANSFER_RESULT_UNAVAILABLE",
+    message:
+      "This transfer was already completed, but its tenant is no longer available.",
+  },
+};
+
+type TenantTransferReceipt = {
+  request_hash: string;
+  created_tenant_id: number;
+};
+type ScopedTenantTransferRequest = {
+  actorPrincipalId: string;
+  requestKey: string;
+  requestHash: string;
+};
+
+async function tenantTransferFingerprint(input: {
+  name: string;
+  idSlug?: string;
+  isActive?: boolean;
+  existingMember: { principalId: string; role: z.infer<typeof tenantRole> };
+}) {
+  const payload = JSON.stringify({
+    operation: "tenant-transfer-create-v1",
+    name: input.name,
+    idSlug: input.idSlug ?? null,
+    isActive: input.isActive ?? true,
+    existingMember: {
+      principalId: input.existingMember.principalId,
+      role: input.existingMember.role,
+    },
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(payload),
+  );
+  return Array.from(new Uint8Array(digest), (value) =>
+    value.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+async function transferReceipt(
+  db: D1Database,
+  transfer: ScopedTenantTransferRequest,
+) {
+  return db
+    .prepare(
+      `SELECT request_hash,created_tenant_id
+       FROM tenant_transfer_creation_receipts
+       WHERE actor_principal_id=? AND request_key=?`,
+    )
+    .bind(transfer.actorPrincipalId, transfer.requestKey)
+    .first<TenantTransferReceipt>();
+}
+
+async function transferReceiptResponse(
+  c: Context,
+  db: D1Database,
+  transfer: ScopedTenantTransferRequest,
+  knownReceipt?: TenantTransferReceipt | null,
+) {
+  const receipt =
+    knownReceipt === undefined
+      ? await transferReceipt(db, transfer)
+      : knownReceipt;
+  if (!receipt) return null;
+  if (receipt.request_hash !== transfer.requestHash)
+    return c.json(tenantTransferKeyConflict, 409);
+  const row = await db
+    .prepare(
+      `${select} WHERE t.id=? AND t.kind='commercial' AND t.purge_token IS NULL`,
+    )
+    .bind(receipt.created_tenant_id)
+    .first<TenantRow>();
+  if (!row) return c.json(tenantTransferUnavailable, 409);
+  return c.json({ data: document(row) }, 201);
+}
+
 const leaseActive =
   "EXISTS(SELECT 1 FROM tenant_deletion_leases WHERE tenant_id=? AND lease_token=? AND lease_until>?)";
 
@@ -471,10 +565,25 @@ async function createTenantWithExistingMember(
   },
   realtime?: RealtimeHubClient,
   userAdministrator?: IdentityUserAdministrator,
+  transferRequest?: { actorPrincipalId: string; requestKey: string },
 ) {
+  const transfer = transferRequest
+    ? {
+        ...transferRequest,
+        requestHash: await tenantTransferFingerprint(input),
+      }
+    : undefined;
+  if (transfer) {
+    const replay = await transferReceiptResponse(c, db, transfer);
+    if (replay) return replay;
+  }
   const principal = await findPrincipal(db, input.existingMember.principalId);
   if (!principal || !principal.isActive) return c.json(userMissing, 404);
   return withIdentityAccessChange(db, principal.id, async (accessChange) => {
+    if (transfer) {
+      const replay = await transferReceiptResponse(c, db, transfer);
+      if (replay) return replay;
+    }
     if ((await listGlobalRoles(db, principal.id)).includes("platform_admin"))
       return c.json(
         memberConflict(
@@ -486,6 +595,7 @@ async function createTenantWithExistingMember(
     await accessChange.assertSourceAvailable();
     const now = new Date().toISOString();
     let provisioning: TenantProvisioning | undefined;
+    let membershipWriteAttempted = false;
     const previousMembership = await db
       .prepare(
         "SELECT tenant_id FROM identity_tenant_membership WHERE principal_id=? AND is_active=1",
@@ -510,42 +620,97 @@ async function createTenantWithExistingMember(
       }
       await lease.renew();
       await accessChange.renew();
+      const receiptStatement = transfer
+        ? db
+            .prepare(
+              `INSERT INTO tenant_transfer_creation_receipts(
+                   actor_principal_id,request_key,request_hash,created_tenant_id
+                 )
+                 SELECT ?,?,?,?
+                 WHERE EXISTS (
+                   SELECT 1 FROM identity_tenant_membership member
+                   WHERE member.principal_id=? AND member.tenant_id=?
+                     AND member.role=? AND member.is_active=1
+                 )`,
+            )
+            .bind(
+              transfer.actorPrincipalId,
+              transfer.requestKey,
+              transfer.requestHash,
+              tenantId,
+              principal.id,
+              tenantId,
+              input.existingMember.role,
+            )
+        : undefined;
+      membershipWriteAttempted = true;
       await assignOrTransferMembership(
         db,
         principal.id,
         tenantId,
         input.existingMember.role,
         { allowInactiveTenant: input.isActive === false },
+        receiptStatement ? [receiptStatement] : [],
       );
     } catch (error) {
-      try {
-        if (emailScopeChanged) {
-          await accessChange.renew();
-          await userAdministrator!.updateUser(
-            principal.subject,
-            { tenantId: previousMembership?.tenant_id ?? null },
-            c.req.raw,
-          );
+      let committedReceipt: TenantTransferReceipt | null = null;
+      if (transfer && membershipWriteAttempted) {
+        try {
+          committedReceipt = await transferReceipt(db, transfer);
+        } catch {
+          // A failed receipt read cannot prove the transfer rolled back. Leave
+          // the tenant and Auth scope intact so a retry can resolve the receipt.
+          throw error;
         }
-      } finally {
-        if (provisioning) await rollbackTenantCreation(db, provisioning);
       }
-      if (
-        error instanceof TenantMembershipInvariantError &&
-        error.code === "LAST_ACTIVE_MEMBER"
-      )
-        return c.json(
-          memberConflict(
-            "LAST_ACTIVE_MEMBER",
-            "El usuario es el último miembro activo de su organización. Agrega otro miembro allí antes de transferirlo.",
-          ),
-          409,
-        );
-      if (isUniqueConstraint(error) || error instanceof TenantSlugConflictError)
-        return c.json(conflict, 409);
-      if (error instanceof TenantDeletionLeaseLostError)
-        return c.json(deletionInProgress, 409);
-      throw error;
+      const committedCurrentTransfer = Boolean(
+        committedReceipt &&
+        transfer &&
+        committedReceipt.request_hash === transfer.requestHash &&
+        committedReceipt.created_tenant_id === provisioning?.id,
+      );
+      if (!committedCurrentTransfer) {
+        try {
+          if (emailScopeChanged) {
+            await accessChange.renew();
+            await userAdministrator!.updateUser(
+              principal.subject,
+              { tenantId: previousMembership?.tenant_id ?? null },
+              c.req.raw,
+            );
+          }
+        } finally {
+          if (provisioning) await rollbackTenantCreation(db, provisioning);
+        }
+        if (committedReceipt && transfer) {
+          const replay = await transferReceiptResponse(
+            c,
+            db,
+            transfer,
+            committedReceipt,
+          );
+          if (replay) return replay;
+        }
+        if (
+          error instanceof TenantMembershipInvariantError &&
+          error.code === "LAST_ACTIVE_MEMBER"
+        )
+          return c.json(
+            memberConflict(
+              "LAST_ACTIVE_MEMBER",
+              "El usuario es el último miembro activo de su organización. Agrega otro miembro allí antes de transferirlo.",
+            ),
+            409,
+          );
+        if (
+          isUniqueConstraint(error) ||
+          error instanceof TenantSlugConflictError
+        )
+          return c.json(conflict, 409);
+        if (error instanceof TenantDeletionLeaseLostError)
+          return c.json(deletionInProgress, 409);
+        throw error;
+      }
     } finally {
       await provisioning?.lease.release();
     }
@@ -673,9 +838,21 @@ export function registerTenantRoutes(
     return c.json({ data: document(row) }, 200);
   });
   const createTenant: RouteHandler<typeof createDefinition> = async (c) => {
-    requirePlatformAdministrator(actorFromContext(c));
+    const actor = actorFromContext(c);
+    requirePlatformAdministrator(actor);
     const input = c.req.valid("json");
     if (input.existingMember) {
+      const requestKey = c.req.header("idempotency-key");
+      if (requestKey !== undefined && !z.uuid().safeParse(requestKey).success)
+        return c.json(
+          {
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "Idempotency-Key must be a UUID.",
+            },
+          },
+          400,
+        );
       return createTenantWithExistingMember(
         c,
         db,
@@ -690,6 +867,9 @@ export function registerTenantRoutes(
         },
         realtime,
         userAdministrator,
+        requestKey
+          ? { actorPrincipalId: actor.principal.id, requestKey }
+          : undefined,
       );
     }
     if (!userAdministrator) {
