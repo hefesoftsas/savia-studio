@@ -604,9 +604,22 @@ it("clears denied connected documents while the provider lookup is pending", asy
   }
 });
 
-it("saves to a confirmed provider while a connected document refresh is pending", async () => {
+it("lists existing documents after saving to a confirmed provider during the first document read", async () => {
   vi.spyOn(window, "open").mockReturnValue(null);
-  const view = setup();
+  let finishDocuments!: (response: Response) => void;
+  const connectedListResponse = new Promise<Response>((resolve) => {
+    finishDocuments = resolve;
+  });
+  const existing = {
+    id: "cloud-existing",
+    name: "Existing cloud document.docx",
+    format: "docx",
+    provider: "google_drive",
+    url: "https://drive.example.test/cloud-existing",
+    createdAt: "2026-10-02T10:00:00Z",
+  };
+  const view = setup(false, { connectedListResponse });
+  view.connectedFiles.push(existing);
   await screen.findByRole("option", { name: /Google Drive/ });
   const storage = screen.getByLabelText("Save document in");
   fireEvent.change(storage, { target: { value: "google_drive" } });
@@ -614,26 +627,27 @@ it("saves to a confirmed provider while a connected document refresh is pending"
     target: { value: "New office draft" },
   });
 
-  let finishDocuments!: (response: Response) => void;
-  view.options.connectedListResponse = new Promise((resolve) => {
-    finishDocuments = resolve;
-  });
+  view.options.connectedListResponse = undefined;
   try {
-    fireEvent(window, new Event("focus"));
     const save = screen.getByRole("button", { name: "Create and save" });
     await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.queryByRole("link", { name: existing.name })).toBeNull();
     fireEvent.click(save);
     expect(
       await screen.findByRole("link", { name: "New office draft.docx" }),
     ).toBeVisible();
+    expect(
+      await screen.findByRole("link", { name: existing.name }),
+    ).toBeVisible();
     expect(view.connectedPosts).toHaveLength(1);
     expect(view.connectedPosts[0].get("provider")).toBe("google_drive");
   } finally {
-    await act(async () => finishDocuments(Response.json({ data: [] })));
+    await act(async () => finishDocuments(Response.json({ data: [existing] })));
   }
   expect(
     screen.getByRole("link", { name: "New office draft.docx" }),
   ).toBeVisible();
+  expect(screen.getByRole("link", { name: existing.name })).toBeVisible();
 });
 
 it("confirms document deletion and keeps it deleted after refresh", async () => {

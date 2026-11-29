@@ -159,7 +159,7 @@ export function OfficeSuitePage({
   const mounted = useRef(true);
   const loadGeneration = useRef(0);
   const providersGeneration = useRef(0);
-  const connectedDocumentsGeneration = useRef(0);
+  const connectedDocumentsRequest = useRef<symbol | undefined>(undefined);
   const contextGeneration = useRef(0);
   const requestRef = useRef<{ signature: string; id: string } | undefined>(
     undefined,
@@ -245,9 +245,10 @@ export function OfficeSuitePage({
     }
   }, [services.apiClient, t]);
   const loadConnectedDocuments = useCallback(async () => {
-    const generation = ++connectedDocumentsGeneration.current;
+    const request = Symbol();
+    connectedDocumentsRequest.current = request;
     const isCurrent = () =>
-      mounted.current && generation === connectedDocumentsGeneration.current;
+      mounted.current && connectedDocumentsRequest.current === request;
     setConnectedDocumentsLoading(true);
     setConnectedDocumentsError("");
     try {
@@ -269,7 +270,10 @@ export function OfficeSuitePage({
         t("Could not load connected-drive documents."),
       );
     } finally {
-      if (isCurrent()) setConnectedDocumentsLoading(false);
+      if (isCurrent()) {
+        connectedDocumentsRequest.current = undefined;
+        setConnectedDocumentsLoading(false);
+      }
     }
   }, [services.apiClient, t]);
   const loadAll = useCallback(() => {
@@ -303,7 +307,7 @@ export function OfficeSuitePage({
       ++contextGeneration.current;
       ++loadGeneration.current;
       ++providersGeneration.current;
-      ++connectedDocumentsGeneration.current;
+      connectedDocumentsRequest.current = undefined;
       setDocuments([]);
       setConnectedDocuments([]);
       setConnectedProviders([]);
@@ -355,7 +359,7 @@ export function OfficeSuitePage({
       ++loadGeneration.current;
       setLoading(false);
     } else {
-      ++connectedDocumentsGeneration.current;
+      connectedDocumentsRequest.current = undefined;
       setConnectedDocumentsLoading(false);
     }
     try {
@@ -483,7 +487,9 @@ export function OfficeSuitePage({
           }
         }
         if (!mounted.current) return;
-        ++connectedDocumentsGeneration.current;
+        const reloadPendingList =
+          connectedDocumentsRequest.current !== undefined;
+        connectedDocumentsRequest.current = undefined;
         setConnectedDocumentsLoading(false);
         setConnectedDocumentsError("");
         setConnectedDocuments((current) => [
@@ -493,6 +499,7 @@ export function OfficeSuitePage({
         requestRef.current = undefined;
         setConnectedSaved(cloudDocument);
         setSearch("");
+        if (reloadPendingList) void loadConnectedDocuments();
       }
     } catch (error) {
       try {

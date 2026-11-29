@@ -86,6 +86,8 @@ destination. Retry the storage lookup or explicitly choose an available location
 before saving.
 Office checks storage availability and refreshes the saved document list in
 parallel. Each result is applied as soon as its request finishes.
+If a document is created while its connected list is loading, Office refreshes
+the list after saving so it includes both the new and existing documents.
 OneDrive file identifiers are retained as opaque values, while editor links
 are validated separately.
 
