@@ -43,6 +43,17 @@ export class PagesClient {
   private path(id = "") {
     return `/v1/pages${id ? `/${encodeURIComponent(id)}` : ""}`;
   }
+  private async requestInSession<T>(
+    request: (signal: AbortSignal) => Promise<T>,
+    cache = pagesReadCache(this.api),
+  ): Promise<T> {
+    try {
+      return await request(cache.signal);
+    } finally {
+      // Retire both successful responses and errors when access changes.
+      cache.assertCurrentSession();
+    }
+  }
   cachedList(q = "") {
     return pagesReadCache(this.api).peek<PageSummary[]>(`list:${q}`);
   }
@@ -63,23 +74,24 @@ export class PagesClient {
     );
   }
   async exportAll() {
-    const cache = pagesReadCache(this.api);
-    const { data } = await this.api.get<{ data: PagesArchive }>(
-      `${this.path()}/export`,
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{ data: PagesArchive }>(`${this.path()}/export`, { signal }),
     );
-    cache.assertCurrentSession();
     return data;
   }
   async importArchive(archive: PagesArchive) {
     const cache = pagesReadCache(this.api);
-    const result = (
-      await this.api.post<{ data: PagesImportResult }>(
-        `${this.path()}/import`,
-        archive,
-      )
-    ).data;
+    const { data } = await this.requestInSession(
+      (signal) =>
+        this.api.post<{ data: PagesImportResult }>(
+          `${this.path()}/import`,
+          archive,
+          { signal },
+        ),
+      cache,
+    );
     cache.invalidate();
-    return result;
+    return data;
   }
   async get(id: string, force = false) {
     return pagesReadCache(this.api).read(
@@ -110,9 +122,11 @@ export class PagesClient {
     binding?: RecordBinding;
   }) {
     const cache = pagesReadCache(this.api);
-    const page = (
-      await this.api.post<{ data: PageDocument }>(this.path(), input)
-    ).data;
+    const { data: page } = await this.requestInSession(
+      (signal) =>
+        this.api.post<{ data: PageDocument }>(this.path(), input, { signal }),
+      cache,
+    );
     cache.changed(page);
     publishPageChange({ api: this.api, page });
     return page;
@@ -125,13 +139,17 @@ export class PagesClient {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
-      const page = (
-        await this.api.post<{ data: PageDocument }>(
-          `${this.path()}/capture`,
-          input,
-          { signal: controller.signal },
-        )
-      ).data;
+      const { data: page } = await this.requestInSession(
+        (signal) =>
+          this.api.post<{ data: PageDocument }>(
+            `${this.path()}/capture`,
+            input,
+            {
+              signal: AbortSignal.any([signal, controller.signal]),
+            },
+          ),
+        cache,
+      );
       // The capture may also have created the private destination folder.
       cache.invalidate();
       cache.changed(page);
@@ -146,16 +164,11 @@ export class PagesClient {
     input: { title: string; content: Value; version: number },
   ) {
     const cache = pagesReadCache(this.api);
-    const page = (
-      await this.api
-        .put<{ data: PageDocument }>(this.path(id), input, {
-          signal: cache.signal,
-        })
-        .catch((error: unknown) => {
-          cache.assertCurrentSession();
-          throw error;
-        })
-    ).data;
+    const { data: page } = await this.requestInSession(
+      (signal) =>
+        this.api.put<{ data: PageDocument }>(this.path(id), input, { signal }),
+      cache,
+    );
     this.confirmSave(cache, page);
     return page;
   }
@@ -168,96 +181,123 @@ export class PagesClient {
   }
   async remove(id: string, version: number) {
     const cache = pagesReadCache(this.api);
-    await this.api.request(`${this.path(id)}?version=${version}`, {
-      method: "DELETE",
-    });
+    await this.requestInSession(
+      (signal) =>
+        this.api.delete(`${this.path(id)}?version=${version}`, { signal }),
+      cache,
+    );
     cache.changed(undefined, id);
     publishPageChange({ api: this.api, removedId: id });
   }
   async revisions(id: string) {
-    return (
-      await this.api.get<{ data: PageRevision[] }>(`${this.path(id)}/revisions`)
-    ).data;
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{ data: PageRevision[] }>(`${this.path(id)}/revisions`, {
+        signal,
+      }),
+    );
+    return data;
   }
   async clearHistory(id: string, version: number) {
-    await this.api.request(`${this.path(id)}/revisions?version=${version}`, {
-      method: "DELETE",
-    });
+    await this.requestInSession((signal) =>
+      this.api.delete(`${this.path(id)}/revisions?version=${version}`, {
+        signal,
+      }),
+    );
   }
   async revision(id: string, version: number) {
-    return (
-      await this.api.get<{ data: { title: string; content: Value } }>(
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{ data: { title: string; content: Value } }>(
         `${this.path(id)}/revisions/${version}`,
-      )
-    ).data;
+        { signal },
+      ),
+    );
+    return data;
   }
   async restore(id: string, revision: number, version: number) {
     const cache = pagesReadCache(this.api);
-    const page = (
-      await this.api.post<{ data: PageDocument }>(`${this.path(id)}/restore`, {
-        revision,
-        version,
-      })
-    ).data;
+    const { data: page } = await this.requestInSession(
+      (signal) =>
+        this.api.post<{ data: PageDocument }>(
+          `${this.path(id)}/restore`,
+          { revision, version },
+          { signal },
+        ),
+      cache,
+    );
     cache.changed(page);
     publishPageChange({ api: this.api, page });
     return page;
   }
   async members() {
-    return (
-      await this.api.get<{
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{
         data: Array<{
           principalId: string;
           displayName: string;
           email: string;
         }>;
-      }>(`${this.path()}/members`)
-    ).data;
+      }>(`${this.path()}/members`, { signal }),
+    );
+    return data;
   }
   async shares(id: string) {
-    return (
-      await this.api.get<{
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{
         data: { rootId: string; version: number; shares: PageShare[] };
-      }>(`${this.path(id)}/shares`)
-    ).data;
+      }>(`${this.path(id)}/shares`, { signal }),
+    );
+    return data;
   }
   async share(id: string, shares: PageShare[], version: number) {
     const cache = pagesReadCache(this.api);
-    const result = await this.api.put(`${this.path(id)}/shares`, {
-      shares,
-      version,
-    });
+    const result = await this.requestInSession(
+      (signal) =>
+        this.api.put(
+          `${this.path(id)}/shares`,
+          { shares, version },
+          { signal },
+        ),
+      cache,
+    );
     cache.invalidate();
     publishPageChange({ api: this.api });
     return result;
   }
   async publicLinks(id: string) {
-    return (
-      await this.api.get<{ data: PagePublicLink[] }>(
+    const { data } = await this.requestInSession((signal) =>
+      this.api.get<{ data: PagePublicLink[] }>(
         `${this.path(id)}/public-links`,
-      )
-    ).data;
+        { signal },
+      ),
+    );
+    return data;
   }
   async shortenPublicLink(id: string, linkId: string) {
-    return (
-      await this.api.post<{ data: { shortUrl: string } }>(
+    const { data } = await this.requestInSession((signal) =>
+      this.api.post<{ data: { shortUrl: string } }>(
         `${this.path(id)}/public-links/${encodeURIComponent(linkId)}/short-url`,
         {},
-      )
-    ).data;
+        { signal },
+      ),
+    );
+    return data;
   }
   async createPublicLink(id: string, expiresAt?: string | null) {
-    return (
-      await this.api.post<{ data: PagePublicLink }>(
+    const { data } = await this.requestInSession((signal) =>
+      this.api.post<{ data: PagePublicLink }>(
         `${this.path(id)}/public-links`,
         { ...(expiresAt ? { expiresAt } : {}) },
-      )
-    ).data;
+        { signal },
+      ),
+    );
+    return data;
   }
   async revokePublicLink(id: string, linkId: string) {
-    return this.api.request(
-      `${this.path(id)}/public-links/${encodeURIComponent(linkId)}`,
-      { method: "DELETE" },
+    return this.requestInSession((signal) =>
+      this.api.request(
+        `${this.path(id)}/public-links/${encodeURIComponent(linkId)}`,
+        { method: "DELETE", signal },
+      ),
     );
   }
   async upload(id: string, file: File, signal?: AbortSignal) {

@@ -210,11 +210,10 @@ Previously read snapshots remain available while the browser reports offline,
 including after navigating away and returning during the same session. This is
 session-only reuse, not a persistent offline replica: refreshing the browser
 clears these snapshots, and saving, uncached documents, attachments, history and
-uncached search still require a connection. Logout or identity changes clear the
-cache, discard pending archive responses before download, and keep late link
-capture results from updating the new session. An account change or sign-out
-cancels pending reads and stops queued autosaves from using the new session.
-A temporary refresh failure
+uncached search still require a connection. Signing out or switching accounts
+clears the cache, cancels pending Page requests and queued autosaves, and
+discards late responses. To import an archive after switching accounts, select
+the file again in the new session. A temporary refresh failure
 leaves the previously loaded links visible in the sidebar. **Retry page list**
 refreshes the index with the editor and its draft still open. An authorization
 failure on the index clears the cached reads, closes an open document, and

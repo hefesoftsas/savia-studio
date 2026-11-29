@@ -220,6 +220,31 @@ export function PagesPage({
     [archiveError, setArchiveError] = useState<string | null>(null),
     [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const archiveInput = useRef<HTMLInputElement>(null);
+  const archiveDialogScope = useRef<AbortSignal | null>(null);
+  const archiveOperation = useRef(0);
+  useEffect(() => {
+    const clearArchive = () => {
+      archiveOperation.current++;
+      archiveDialogScope.current = null;
+      setArchiveFile(null);
+      setArchiveBusy(false);
+      setExportingArchive(false);
+      setArchiveError(null);
+      setArchiveNotice(null);
+      setArchiveDialogOpen(false);
+      if (archiveInput.current) archiveInput.current.value = "";
+    };
+    window.addEventListener("savia:session-cleared", clearArchive);
+    window.addEventListener("savia:principal-changed", clearArchive);
+    const unsubscribe = subscribePageIndexDenials((deniedClient) => {
+      if (deniedClient === services.apiClient) clearArchive();
+    });
+    return () => {
+      window.removeEventListener("savia:session-cleared", clearArchive);
+      window.removeEventListener("savia:principal-changed", clearArchive);
+      unsubscribe();
+    };
+  }, [services.apiClient]);
   const canLeave = useRef<() => boolean>(() => true);
   const bindingRequests = useMemo(
     () => new Map<string, Promise<PageSummary>>(),
@@ -415,12 +440,17 @@ export function PagesPage({
   ]);
   const byId = new Map(pages.map((page) => [page.id, page]));
   async function exportAllPages() {
+    const operation = ++archiveOperation.current;
+    const signal = pagesReadCache(services.apiClient).signal;
+    const isCurrent = () =>
+      operation === archiveOperation.current && !signal.aborted;
     setArchiveBusy(true);
     setExportingArchive(true);
     setArchiveNotice(null);
     setArchiveError(null);
     try {
       const archive = await client.exportAll();
+      if (!isCurrent()) return;
       const blob = new Blob([JSON.stringify(archive)], {
         type: "application/json;charset=utf-8",
       });
@@ -436,6 +466,7 @@ export function PagesPage({
       URL.revokeObjectURL(url);
       setArchiveNotice(t("Pages exported"));
     } catch (failure) {
+      if (!isCurrent()) return;
       setArchiveError(
         failure instanceof ApiClientError &&
           (failure.status === 413 || failure.code === "ARCHIVE_TOO_LARGE")
@@ -443,27 +474,38 @@ export function PagesPage({
           : t("Could not export pages"),
       );
     } finally {
-      setExportingArchive(false);
-      setArchiveBusy(false);
+      if (isCurrent()) {
+        setExportingArchive(false);
+        setArchiveBusy(false);
+      }
     }
   }
   async function importPages() {
-    if (!archiveFile) {
+    const signal = archiveDialogScope.current;
+    if (!signal || signal.aborted) return;
+    const file = archiveFile;
+    if (!file) {
       setArchiveError(t("Select archive first"));
       return;
     }
-    if (archiveFile.size > MAX_PAGES_ARCHIVE_BYTES) {
+    if (file.size > MAX_PAGES_ARCHIVE_BYTES) {
       setArchiveError(t("Archive too large"));
       if (archiveInput.current) archiveInput.current.value = "";
       return;
     }
+    const operation = ++archiveOperation.current;
+    const isCurrent = () =>
+      operation === archiveOperation.current && !signal.aborted;
     setArchiveBusy(true);
     setArchiveError(null);
     try {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(await archiveFile.text());
+        const contents = await file.text();
+        if (!isCurrent()) return;
+        parsed = JSON.parse(contents);
       } catch {
+        if (!isCurrent()) return;
         setArchiveError(t("Invalid archive JSON"));
         if (archiveInput.current) archiveInput.current.value = "";
         return;
@@ -474,6 +516,7 @@ export function PagesPage({
         return;
       }
       const result = await client.importArchive(parsed);
+      if (!isCurrent()) return;
       setArchiveNotice(
         t("Pages imported", {
           pages: result.pages,
@@ -482,10 +525,12 @@ export function PagesPage({
         }),
       );
       setArchiveDialogOpen(false);
+      archiveDialogScope.current = null;
       setArchiveFile(null);
       if (archiveInput.current) archiveInput.current.value = "";
       publishPageChange({ api: services.apiClient });
     } catch (failure) {
+      if (!isCurrent()) return;
       setArchiveError(
         failure instanceof ApiClientError &&
           (failure.status === 413 || failure.code === "ARCHIVE_TOO_LARGE")
@@ -497,14 +542,20 @@ export function PagesPage({
       );
       if (archiveInput.current) archiveInput.current.value = "";
     } finally {
-      setArchiveBusy(false);
+      if (isCurrent()) setArchiveBusy(false);
     }
   }
   function closeArchiveDialog() {
+    archiveOperation.current++;
+    archiveDialogScope.current = null;
     setArchiveDialogOpen(false);
     setArchiveError(null);
     setArchiveFile(null);
     if (archiveInput.current) archiveInput.current.value = "";
+  }
+  function openArchiveDialog() {
+    archiveDialogScope.current = pagesReadCache(services.apiClient).signal;
+    setArchiveDialogOpen(true);
   }
   const ancestors: PageSummary[] = [];
   let parent = document?.parentId;
@@ -654,7 +705,7 @@ export function PagesPage({
                       onSelect={() => {
                         setArchiveError(null);
                         setArchiveNotice(null);
-                        setArchiveDialogOpen(true);
+                        openArchiveDialog();
                       }}
                     >
                       <Upload size={16} />
@@ -711,7 +762,7 @@ export function PagesPage({
               open={archiveDialogOpen}
               onOpenChange={(open) => {
                 if (archiveBusy) return;
-                if (open) setArchiveDialogOpen(true);
+                if (open) openArchiveDialog();
                 else closeArchiveDialog();
               }}
             >
@@ -737,8 +788,14 @@ export function PagesPage({
                     disabled={archiveBusy}
                     aria-describedby="pages-archive-hint"
                     onChange={(event) => {
+                      const signal = archiveDialogScope.current;
+                      if (!signal || signal.aborted) {
+                        event.currentTarget.value = "";
+                        return;
+                      }
                       setArchiveFile(event.currentTarget.files?.[0] ?? null);
                       setArchiveError(null);
+                      setArchiveNotice(null);
                     }}
                   />
                   <p
