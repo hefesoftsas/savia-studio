@@ -333,6 +333,11 @@ it("keeps the retry key and draft after reverting following an unconfirmed save"
   const save = vi.fn().mockRejectedValue(new Error("Connection lost"));
   const view = mount(save, { id: "parent", name: "Server", _version: 9 });
   await screen.findByDisplayValue("Server");
+  await waitFor(() =>
+    expect(state.observedInitialValues).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Server" }),
+    ),
+  );
 
   act(() =>
     state.props.onValuesChange({
@@ -342,6 +347,7 @@ it("keeps the retry key and draft after reverting following an unconfirmed save"
   );
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0]).toMatchObject({ name: "Attempted edit" });
   act(() =>
     state.props.onValuesChange({ ...state.props.values, name: "Server" }),
   );

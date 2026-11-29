@@ -115,8 +115,11 @@ it("requires reload after a conflict and does not overwrite other changes", asyn
     ).toBeEnabled(),
   );
   expect(
-    screen.getByRole("combobox", { name: "Permission for Alice" }),
+    await screen.findByRole("combobox", { name: "Permission for Alice" }),
   ).toHaveValue("none");
+  expect(view.writes).toEqual([
+    { version: 1, shares: [{ principalId: "alice", role: "editor" }] },
+  ]);
 });
 it("keeps saving disabled when sharing cannot load and provides retry", async () => {
   const view = setup({ failLoad: true });
