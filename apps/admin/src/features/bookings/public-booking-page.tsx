@@ -117,6 +117,19 @@ function PublicBookingLink({ token }: { token: string }) {
     useState<UnconfirmedBooking>();
   const verifyPreviousBooking =
     step === 2 && unconfirmedBooking?.needsVerification;
+  const normalizedName = customerName.trim();
+  const normalizedEmail = customerEmail.trim().toLowerCase();
+  const contactDetailsChanged =
+    unconfirmedBooking !== undefined &&
+    (normalizedName !== unconfirmedBooking.body.customerName ||
+      normalizedEmail !== unconfirmedBooking.body.customerEmail);
+  const canReviewSelection =
+    !unconfirmedBooking ||
+    (selection !== undefined &&
+      selection.serviceId === unconfirmedBooking.body.serviceId &&
+      selection.professionalId === unconfirmedBooking.body.professionalId &&
+      Date.parse(selection.slot.startsAt) ===
+        Date.parse(unconfirmedBooking.body.startsAt));
   const [reservation, setReservation] = useState<{
     selection: BookingSelection;
     status: "confirmed" | "cancelled";
@@ -303,12 +316,17 @@ function PublicBookingLink({ token }: { token: string }) {
       busy
     )
       return;
+    if (unconfirmedBooking) {
+      if (canReviewSelection && !contactDetailsChanged)
+        retryPreviousBooking({ ...unconfirmedBooking, selection });
+      return;
+    }
     const body = {
       serviceId: selection.serviceId,
       professionalId: selection.professionalId,
       startsAt: selection.slot.startsAt,
-      customerName: customerName.trim(),
-      customerEmail: customerEmail.trim().toLowerCase(),
+      customerName: normalizedName,
+      customerEmail: normalizedEmail,
       captchaToken,
     };
     const signature = JSON.stringify({
@@ -335,11 +353,15 @@ function PublicBookingLink({ token }: { token: string }) {
   }
 
   function retryPreviousBooking(booking: UnconfirmedBooking) {
-    if (booking.needsVerification && !captchaToken) return;
-    const body = booking.needsVerification
-      ? { ...booking.body, captchaToken }
-      : booking.body;
-    void sendBooking({ ...booking, body });
+    const proof =
+      step === 3 || booking.needsVerification
+        ? captchaToken
+        : booking.body.captchaToken;
+    if (!proof) return;
+    void sendBooking({
+      ...booking,
+      body: { ...booking.body, captchaToken: proof },
+    });
   }
 
   async function sendBooking(submission: BookingSubmission) {
@@ -590,11 +612,17 @@ function PublicBookingLink({ token }: { token: string }) {
     selection &&
     selection.serviceId === serviceId &&
     selection.professionalId === professionalId &&
-    availabilityReady,
+    availabilityReady &&
+    canReviewSelection,
   );
-  const visibleError = submissionLimit
-    ? bookingLimitMessage(submissionLimit)
-    : error;
+  const visibleError =
+    step === 3 && contactDetailsChanged
+      ? t(
+          "Go back to retry the previous booking with its original contact details.",
+        )
+      : submissionLimit
+        ? bookingLimitMessage(submissionLimit)
+        : error;
   return (
     <main className="mx-auto grid max-w-3xl gap-5 px-4 py-6 md:gap-7 md:py-12">
       <header className="grid gap-3">
@@ -657,7 +685,7 @@ function PublicBookingLink({ token }: { token: string }) {
           {step === 2 && unconfirmedBooking && (
             <section className="grid gap-3 rounded-lg border bg-card p-4">
               <p className="text-sm">
-                {t("The previous booking could not be confirmed.")}
+                {t("Retry the previous booking before starting another.")}
               </p>
               <PublicBookingSummary
                 catalog={catalog}
@@ -899,7 +927,8 @@ function PublicBookingLink({ token }: { token: string }) {
                     submissionBlocked ||
                     !availabilityReady ||
                     !captchaToken ||
-                    !selection
+                    !selection ||
+                    contactDetailsChanged
                   }
                 >
                   {busy
