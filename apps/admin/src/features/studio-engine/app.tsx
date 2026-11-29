@@ -134,7 +134,10 @@ import {
   uploadTemporaryR2Attachment,
 } from "./r2-attachment-upload";
 import { getStudioRuntime } from "./runtime";
-import { StudioRealtimeBridge } from "./studio-realtime";
+import {
+  StudioRealtimeBridge,
+  studioRecordLinkQueryKeys,
+} from "./studio-realtime";
 import { useListObjects, getListObjectsQueryKey } from "./generated/studio";
 import type { ScreenDeletionPreview } from "@savia/studio-shared/screen-deletion";
 import {
@@ -763,13 +766,38 @@ function App({
       !!object &&
       collectionCapabilities(object).read &&
       (view === "records" || view === "edit"),
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
   });
-  const detailStatus = (detailQuery.error as { status?: number } | null)
-    ?.status;
   const detailUnavailable =
     isReadAccessDenied(detailQuery.error) ||
-    detailStatus === 404 ||
-    detailStatus === 410;
+    isReadMissing(detailQuery.error) ||
+    isHubspotConnectionUnavailable(detailQuery.error);
+  const { apiBasePath, tenantId } = runtime;
+  useEffect(() => {
+    if (!detailUnavailable || !recordId) return;
+    const links = studioRecordLinkQueryKeys(
+      { apiBasePath, tenantId },
+      resolvedObjectName,
+      recordId,
+    );
+    for (const queryKey of [
+      ["record-detail", resolvedObjectName, recordId],
+      links.metadata,
+      links.rows,
+    ]) {
+      activeQueryClient.removeQueries({ queryKey, type: "inactive" });
+    }
+  }, [
+    activeQueryClient,
+    apiBasePath,
+    detailUnavailable,
+    recordId,
+    resolvedObjectName,
+    tenantId,
+  ]);
   const editing =
     view === "create"
       ? "new"

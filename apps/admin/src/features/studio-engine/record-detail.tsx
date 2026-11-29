@@ -13,9 +13,12 @@ import { recordOptionLabel } from "./record-option-label";
 import { RecordOriginLinks } from "./record-origin-links";
 import RecordLinks, {
   HorizontalScrollControls,
+  recordLinkReadMeta,
   UnavailableHubSpotRelationsNotice,
+  useDiscardUnavailableRecordLinkPages,
   useHorizontalScroll,
 } from "./record-links";
+import { studioRecordLinkQueryKeys } from "./studio-realtime";
 import {
   collectionCapabilities,
   supportsLocalRecordTools,
@@ -60,6 +63,7 @@ import "./operations.css";
 import { RecordChatShareAction } from "./record-chat-share";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { isHubspotCollection } from "@/features/studio/studio-navigation";
 
 type Relation = {
   object: string;
@@ -204,33 +208,52 @@ export default function RecordDetail({
   const collectionLinks = Boolean(onNavigate);
   const managedCustomer = !supportsLocalRecordTools(object);
   const capabilities = collectionCapabilities(object);
+  const isHubSpotCollection = isHubspotCollection(
+    object.config.studio?.collection,
+  );
   const client = useQueryClient(),
     relationRuntime = getStudioRuntime(),
     base = `${encodeURIComponent(object.name)}/${encodeURIComponent(record.id)}`;
   const detail = useQuery({
+    // HubSpot relations are read separately. The record prop already holds
+    // the same provider read that the expanded endpoint would repeat.
+    enabled: !isHubSpotCollection,
     queryKey: ["record-detail", object.name, record.id, relationPage],
     queryFn: () =>
       api<{ data: { record: StudioRecord; relations: Relation[] } }>(
         `/record-detail/${base}?page=${relationPage}`,
       ),
   });
+  const detailData = isHubSpotCollection ? undefined : detail.data?.data;
+  const detailError = isHubSpotCollection ? null : detail.error;
+  const linkKeys = studioRecordLinkQueryKeys(
+    relationRuntime,
+    object.name,
+    record.id,
+  );
   const relatedLinks = useQuery({
     enabled: collectionLinks,
-    queryKey: [
-      "record-links",
-      "meta",
-      relationRuntime.apiBasePath,
-      relationRuntime.tenantId,
-      object.name,
-      record.id,
-      1,
-    ],
-    queryFn: () =>
+    queryKey: [...linkKeys.metadata, 1],
+    queryFn: ({ signal }) =>
       api<{
         data: RecordRelationGroup[];
         hasUnavailableRelations?: boolean;
-      }>(`/record-links/${base}?page=1&perPage=20&includeRecords=false`),
+      }>(
+        `/record-links/${base}?page=1&perPage=20&includeRecords=false`,
+        "GET",
+        undefined,
+        { signal },
+      ),
+    meta: recordLinkReadMeta,
   });
+  useDiscardUnavailableRecordLinkPages(
+    object.name,
+    record.id,
+    relatedLinks.error,
+  );
+  const relationsLoading = isHubSpotCollection
+    ? collectionLinks && relatedLinks.isPending
+    : detail.isPending;
   const relationGroups =
     object.config.studio?.collection?.kind === "crm"
       ? [...(relatedLinks.data?.data ?? [])].sort(
@@ -241,33 +264,14 @@ export default function RecordDetail({
       : relatedLinks.data?.data;
   const usesCollectionRelationGroups =
     collectionLinks && (relationGroups?.length ?? 0) > 0;
-  const isHubSpotCollection =
-    object.config.studio?.collection?.kind === "crm" &&
-    object.config.studio.collection.sourceId === "hubspot";
   const hasUnavailableRelationMetadata =
     isHubSpotCollection && relatedLinks.data?.hasUnavailableRelations === true;
   const relationMetadataError = isHubSpotCollection ? relatedLinks.error : null;
   const hasRelationMetadataIssue =
     Boolean(relationMetadataError) || hasUnavailableRelationMetadata;
   const retryRelationMetadata = () => {
-    void client.invalidateQueries({
-      predicate: ({ queryKey }) => {
-        if (queryKey[0] !== "record-links") return false;
-        if (queryKey[1] === "meta")
-          return (
-            queryKey[2] === relationRuntime.apiBasePath &&
-            queryKey[3] === relationRuntime.tenantId &&
-            queryKey[4] === object.name &&
-            queryKey[5] === record.id
-          );
-        return (
-          queryKey[1] === relationRuntime.apiBasePath &&
-          queryKey[2] === relationRuntime.tenantId &&
-          queryKey[3] === object.name &&
-          queryKey[4] === record.id
-        );
-      },
-    });
+    void client.invalidateQueries({ queryKey: linkKeys.metadata });
+    void client.invalidateQueries({ queryKey: linkKeys.rows });
   };
   const relationMetadataNotice = relationMetadataError ? (
     <OperationError
@@ -290,8 +294,8 @@ export default function RecordDetail({
     queryKey: ["record-files", object.name, record.id],
     queryFn: () => api<{ data: FileInfo[] }>(`/files/${base}`),
   });
-  const current = detail.data?.data.record ?? record;
-  const legacyRelations = detail.data?.data.relations ?? [];
+  const current = detailData?.record ?? record;
+  const legacyRelations = detailData?.relations ?? [];
   const selectedLegacyRelation = tab.startsWith("legacy-relation:")
     ? legacyRelations[Number(tab.slice("legacy-relation:".length))]
     : undefined;
@@ -524,7 +528,7 @@ export default function RecordDetail({
       setSaving(false);
     }
   }
-  if (isReadAccessDenied(detail.error)) {
+  if (isReadAccessDenied(detailError)) {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
         <DialogContent
@@ -534,7 +538,7 @@ export default function RecordDetail({
           <DialogHeader>
             <DialogTitle>{t("Registro no disponible")}</DialogTitle>
           </DialogHeader>
-          <p role="alert">{detail.error?.message}</p>
+          <p role="alert">{detailError?.message}</p>
           <Button variant="outline" onClick={onClose}>
             {t("Cerrar")}
           </Button>
@@ -607,7 +611,7 @@ export default function RecordDetail({
               ) : null}
             </div>
           </div>
-          {duplicateError && !detail.error && (
+          {duplicateError && !detailError && (
             <p role="alert">{duplicateError}</p>
           )}
           <RecordOriginLinks record={current} />
@@ -640,7 +644,7 @@ export default function RecordDetail({
           </div>
         </nav>
         <div className="op-detail-body">
-          <OperationError error={detail.error} retry={() => detail.refetch()} />
+          <OperationError error={detailError} retry={() => detail.refetch()} />
           {tab === "summary" && (
             <>
               <dl className="op-record-fields">
@@ -652,7 +656,7 @@ export default function RecordDetail({
                         attachmentValue(name)
                       ) : field.config?.relation ? (
                         (() => {
-                          const related = detail.data?.data.relations.find(
+                          const related = detailData?.relations.find(
                             (r) =>
                               r.direction === "outgoing" && r.field === name,
                           );
@@ -732,7 +736,7 @@ export default function RecordDetail({
                 </div>
                 {relationMetadataNotice ? (
                   relationMetadataNotice
-                ) : detail.isPending ? (
+                ) : relationsLoading ? (
                   <p>{t("Cargando relaciones…")}</p>
                 ) : !legacyRelations.length ? (
                   <div className="op-empty">
@@ -807,7 +811,7 @@ export default function RecordDetail({
                     </article>
                   ))
                 )}
-                {detail.data && (
+                {detailData && (
                   <OperationPager
                     page={relationPage}
                     total={Math.max(

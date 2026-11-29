@@ -27,6 +27,22 @@ function workflowScope(runtime: ReturnType<typeof getStudioRuntime>) {
   ]);
 }
 
+export function studioRecordLinkQueryKeys(
+  runtime: Pick<
+    ReturnType<typeof getStudioRuntime>,
+    "apiBasePath" | "tenantId"
+  >,
+  collection: string,
+  recordId?: string,
+) {
+  const scope = [runtime.apiBasePath, runtime.tenantId, collection];
+  if (recordId !== undefined) scope.push(recordId);
+  return {
+    rows: ["record-links", ...scope] as const,
+    metadata: ["record-links", "meta", ...scope] as const,
+  };
+}
+
 function recordQueryKeys(
   collection: string,
   id?: string | number,
@@ -34,6 +50,7 @@ function recordQueryKeys(
 ): QueryKey[] {
   const tenant = runtime.tenantId;
   const base = runtime.apiBasePath;
+  const links = studioRecordLinkQueryKeys(runtime, collection);
   const keys: QueryKey[] = [
     ["/api/objects"],
     ["objects"],
@@ -44,8 +61,8 @@ function recordQueryKeys(
     ["relation-selected", base, tenant, collection],
     ["relation-labels", collection],
     ["link-candidates", base, tenant, collection],
-    ["record-links", base, tenant, collection],
-    ["record-links", "meta", base, tenant, collection],
+    links.rows,
+    links.metadata,
     ["record-link-form", base, collection],
     ["operational-tasks", collection],
     ["pipeline", collection],
@@ -57,14 +74,19 @@ function recordQueryKeys(
   ];
   if (id !== undefined) {
     const recordId = String(id);
+    const recordLinks = studioRecordLinkQueryKeys(
+      runtime,
+      collection,
+      recordId,
+    );
     keys.push(
       ["record-detail", collection, recordId],
       ["open-record", collection, recordId],
       ["record-activity", collection, recordId],
       ["record-files", collection, recordId],
       ["r2-attachments", collection, recordId],
-      ["record-links", base, tenant, collection, recordId],
-      ["record-links", "meta", base, tenant, collection, recordId],
+      recordLinks.rows,
+      recordLinks.metadata,
       ["record-link-form", base, collection, recordId],
     );
   }

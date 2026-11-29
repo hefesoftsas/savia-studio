@@ -2,12 +2,19 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import RecordDetail from "../record-detail";
 import { api } from "../api";
 import { setStudioRuntime } from "../runtime";
+import { createStudioQueryClient } from "../studio-query-cache";
 import { makeConfig } from "@savia/studio-shared/metadata";
 vi.mock("../api", () => ({
   api: vi.fn(),
@@ -56,13 +63,9 @@ function hubspotDealConfig() {
   };
   return config;
 }
-function renderHubSpotDealDetail() {
+function renderHubSpotDealDetail(client = createStudioQueryClient()) {
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <RecordDetail
         object={{
           name: "deals",
@@ -220,6 +223,67 @@ it("selects the first verified relation tab after retry clears a partial metadat
       "No se pudieron verificar todas las relaciones en HubSpot.",
     ),
   ).not.toBeInTheDocument();
+});
+
+it("clears HubSpot relation tabs and saved pages after a disconnect", async () => {
+  const apiBasePath = "/v1/studio/5";
+  const tenantId = 5;
+  setStudioRuntime({ apiBasePath, tenantId });
+  const client = createStudioQueryClient();
+  const scope = [apiBasePath, tenantId, "deals", hubspotDealRecord.id];
+  const metadataKey = ["record-links", "meta", ...scope];
+  const savedPage = ["record-links", ...scope, 2, "contacts:outgoing"];
+  const otherRecord = [
+    "record-links",
+    apiBasePath,
+    tenantId,
+    "deals",
+    "other",
+    2,
+  ];
+  const previous = { data: [{ ...hubspotContactRelation, total: 31 }] };
+  const updated = { data: [{ ...hubspotContactRelation, total: 2 }] };
+  client.setQueryData(savedPage, previous);
+  client.setQueryData(otherRecord, previous);
+  vi.mocked(api)
+    .mockResolvedValueOnce(previous)
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Connection unavailable"), {
+        status: 409,
+        code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+      }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Temporary failure"), { status: 503 }),
+    )
+    .mockResolvedValueOnce(updated);
+  renderHubSpotDealDetail(client);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Contactos.*31/ }));
+  expect(await screen.findByText("CRM relationships content")).toBeVisible();
+  const refresh = () =>
+    act(async () => client.invalidateQueries({ queryKey: metadataKey }));
+  await refresh();
+  expect(await screen.findByText("Connection unavailable")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /Contactos/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("CRM relationships content"),
+  ).not.toBeInTheDocument();
+  expect(client.getQueryData(savedPage)).toBeUndefined();
+  expect(client.getQueryData(otherRecord)).toEqual(previous);
+
+  await refresh();
+  expect(await screen.findByText("Temporary failure")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /Contactos/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(
+    await screen.findByRole("button", { name: /Contactos.*2/ }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByText("CRM relationships content")).toBeVisible();
 });
 
 it("shows declarative quote details and opens the selected detail", async () => {

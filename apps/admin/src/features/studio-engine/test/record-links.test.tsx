@@ -2,11 +2,18 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import RecordLinks from "../record-links";
 import { api } from "../api";
+import { createStudioQueryClient } from "../studio-query-cache";
 import {
   makeConfig,
   type StudioObject,
@@ -22,6 +29,28 @@ const object: StudioObject = {
   label: "Clientes",
   description: "",
   config: makeConfig({}),
+};
+const hubspotObject: StudioObject = {
+  ...object,
+  config: {
+    ...object.config,
+    studio: {
+      collection: {
+        sourceId: "hubspot",
+        resource: "deals",
+        kind: "crm",
+        capabilities: {
+          list: true,
+          read: true,
+          create: false,
+          update: false,
+          delete: false,
+          schema: false,
+          customFields: false,
+        },
+      },
+    },
+  },
 };
 const record = { id: "client/1" } as StudioRecord;
 const group = {
@@ -144,31 +173,13 @@ it("keeps missing targets unlinkable without offering navigation", async () => {
 });
 it("shows the HubSpot empty state without suggesting local relationship configuration", async () => {
   vi.mocked(api).mockResolvedValue({ data: [] });
-  const studioObject = {
-    ...object,
-    config: {
-      ...object.config,
-      studio: {
-        collection: {
-          sourceId: "hubspot",
-          resource: "deals",
-          kind: "crm" as const,
-          capabilities: {
-            list: true,
-            read: true,
-            create: false,
-            update: false,
-            delete: false,
-            schema: false,
-            customFields: false,
-          },
-        },
-      },
-    },
-  };
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <RecordLinks object={studioObject} record={record} onNavigate={vi.fn()} />
+      <RecordLinks
+        object={hubspotObject}
+        record={record}
+        onNavigate={vi.fn()}
+      />
     </QueryClientProvider>,
   );
   expect(
@@ -184,28 +195,6 @@ it("reports unavailable HubSpot associations without hiding verified relationshi
     data: [group],
     hasUnavailableRelations: true,
   } as never);
-  const hubspotObject = {
-    ...object,
-    config: {
-      ...object.config,
-      studio: {
-        collection: {
-          sourceId: "hubspot",
-          resource: "deals",
-          kind: "crm" as const,
-          capabilities: {
-            list: true,
-            read: true,
-            create: false,
-            update: false,
-            delete: false,
-            schema: false,
-            customFields: false,
-          },
-        },
-      },
-    },
-  };
   const navigate = setup(hubspotObject);
 
   expect(
@@ -222,6 +211,69 @@ it("reports unavailable HubSpot associations without hiding verified relationshi
   expect(navigate).toHaveBeenCalledWith("agencies", "a/1");
   fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
   await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+});
+it("keeps previously verified rows through a temporary failure and discards them on disconnect", async () => {
+  const client = createStudioQueryClient();
+  const source = { id: "42" };
+  const previous = { data: [{ ...group, total: 21 }] };
+  const updated = {
+    data: [{ ...group, records: [{ id: "92", label: "Agencia Sur" }] }],
+  };
+  vi.mocked(api)
+    .mockResolvedValueOnce(previous)
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Temporary failure"), { status: 503 }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Connection unavailable"), {
+        status: 409,
+        code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+      }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Temporary failure"), { status: 503 }),
+    )
+    .mockResolvedValueOnce(updated);
+  render(
+    <QueryClientProvider client={client}>
+      <RecordLinks
+        object={hubspotObject}
+        record={source}
+        onNavigate={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Agencia Norte" }),
+  ).toBeVisible();
+  const { queryKey } = client
+    .getQueryCache()
+    .find({ queryKey: ["record-links"], exact: false })!;
+  const savedPage = [...queryKey.slice(0, -2), 2, "all"];
+  client.setQueryData(savedPage, previous);
+  const refresh = () => act(async () => client.invalidateQueries({ queryKey }));
+
+  await refresh();
+  expect(await screen.findByText("Temporary failure")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Agencia Norte" })).toBeVisible();
+  await refresh();
+  expect(await screen.findByText("Connection unavailable")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Agencia Norte" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Vincular registro" }),
+  ).not.toBeInTheDocument();
+  expect(client.getQueryData(savedPage)).toBeUndefined();
+  await refresh();
+  expect(await screen.findByText("Temporary failure")).toBeVisible();
+  expect(
+    screen.queryByRole("tab", { name: /Agencia/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(
+    await screen.findByRole("button", { name: "Agencia Sur" }),
+  ).toBeVisible();
 });
 it("names the provider in an empty remote relation state", async () => {
   vi.mocked(api).mockResolvedValue({ data: [] });
@@ -279,6 +331,9 @@ it("uses hasNextPage when a remote relationship has no exact total", async () =>
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
       "/record-links/clients/client%2F1?page=2&perPage=20&includeRecords=true",
+      "GET",
+      undefined,
+      { signal: expect.any(AbortSignal) },
     ),
   );
 });
