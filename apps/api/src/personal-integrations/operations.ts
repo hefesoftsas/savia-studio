@@ -2883,8 +2883,8 @@ export class PersonalIntegrationOperations {
       to,
       subject,
       body,
-      connectionId: expectedConnectionId,
-      connectionUpdatedAt: expectedConnectionUpdatedAt,
+      expectedConnectionId,
+      expectedConnectionUpdatedAt,
     } = parsed.data;
     const isVersioned =
       expectedConnectionId !== undefined ||

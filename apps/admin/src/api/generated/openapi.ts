@@ -16601,8 +16601,8 @@ export interface paths {
           "application/json": {
             /** @enum {string} */
             provider: "gmail" | "outlook";
-            connectionId?: string;
-            connectionUpdatedAt?: string;
+            expectedConnectionId?: string;
+            expectedConnectionUpdatedAt?: string;
             to: string[];
             subject: string;
             body: string;

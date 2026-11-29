@@ -107,10 +107,10 @@ export function MailComposer({
       provider: selectedSender.provider,
       ...(selectedSender.id === undefined
         ? {}
-        : { connectionId: selectedSender.id }),
+        : { expectedConnectionId: selectedSender.id }),
       ...(selectedSender.updatedAt === undefined
         ? {}
-        : { connectionUpdatedAt: selectedSender.updatedAt }),
+        : { expectedConnectionUpdatedAt: selectedSender.updatedAt }),
       to: to
         .split(/[,;]/)
         .map((address) => address.trim())

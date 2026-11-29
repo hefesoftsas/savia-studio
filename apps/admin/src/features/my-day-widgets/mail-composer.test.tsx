@@ -146,8 +146,8 @@ it("refreshes the sender list and preserves the draft when the API reports a cha
 
   expect(input.personalIntegrations.sendMail).toHaveBeenCalledWith(
     expect.objectContaining({
-      connectionId: gmail.id,
-      connectionUpdatedAt: gmail.updatedAt,
+      expectedConnectionId: gmail.id,
+      expectedConnectionUpdatedAt: gmail.updatedAt,
     }),
   );
   expect(screen.getByRole("status")).toHaveTextContent(

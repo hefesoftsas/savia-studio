@@ -4126,8 +4126,8 @@ describe("personal integration providers", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider: "outlook",
-          connectionId: "composer-outlook-stale-revision",
-          connectionUpdatedAt,
+          expectedConnectionId: "composer-outlook-stale-revision",
+          expectedConnectionUpdatedAt: connectionUpdatedAt,
           to: ["recipient@example.com"],
           subject: "Update",
           body: "Please review.",
@@ -4161,8 +4161,8 @@ describe("personal integration providers", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider: "gmail",
-          connectionId: "removed-gmail-connection",
-          connectionUpdatedAt: "mail-revision-one",
+          expectedConnectionId: "removed-gmail-connection",
+          expectedConnectionUpdatedAt: "mail-revision-one",
           to: ["recipient@example.com"],
           subject: "Update",
           body: "Please review.",
