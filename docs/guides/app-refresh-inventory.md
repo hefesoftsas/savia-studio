@@ -154,6 +154,10 @@ An open child editor keeps its changes in the draft while access is unavailable.
 After recovery, those changes still use the record version from the initial edit.
 Edits to a saved record follow its ID if its position changes. Unlinking that
 record while its editor is loading cancels the request and keeps the editor closed.
+Record forms with bundled relations track changes as users edit. Returning
+every value to its starting point before a save attempt clears a newly created
+draft. If the form opened a recovered draft, that draft keeps its original
+values and version checks.
 
 ## Controlled browser evidence
 

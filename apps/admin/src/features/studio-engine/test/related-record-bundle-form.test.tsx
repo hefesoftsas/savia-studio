@@ -54,6 +54,32 @@ const object = {
     },
   }),
 };
+it("clears a reverted edit against the normalized values of an existing record", async () => {
+  vi.mocked(api).mockImplementation(async (path) => ({
+    data: path === "/collection-relations" ? [relation] : [],
+  }));
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CollectionRecordForm
+        object={object}
+        values={{ id: "p1", _version: 7, name: "Original" }}
+        onSave={save}
+      />
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText(/Nombre principal/);
+  const discard = () =>
+    screen.queryByRole("button", { name: "Descartar borrador y recargar" });
+  expect(input).toHaveValue("Original");
+  expect(discard()).not.toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: "Temporary edit" } });
+  expect(discard()).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "Original" } });
+  expect(discard()).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+});
 it("bundles child data, strips virtual fields and retains changes after a rejected save", async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path === "/collection-relations"

@@ -159,6 +159,10 @@ function ManualRelationsForm(props: DynamicFormProps) {
   >(undefined);
   const snapshot = useRef<DraftSnapshot | undefined>(undefined);
   const fresh = useRef<DraftSnapshot | undefined>(undefined);
+  const initialSnapshot = useRef<DraftSnapshot | undefined>(undefined);
+  const initialObservedValues = useRef<string | undefined>(undefined);
+  const restoredDraft = useRef(false);
+  const saveAttempted = useRef(false);
   const confirmed = useRef(false);
   const initializedRef = useRef(false);
   useEffect(
@@ -343,6 +347,10 @@ function ManualRelationsForm(props: DynamicFormProps) {
       if (cancelled || (!stored && !ready)) return;
       const next = stored?.value ?? baseline;
       snapshot.current = next;
+      // Snapshot the mounted values independently: `save` mutates snapshot.current
+      // and the fresh baseline may intentionally be incomplete during restoration.
+      initialSnapshot.current = structuredClone(next);
+      restoredDraft.current = !!stored;
       persisted.current = next.previousIds;
       setInitialValues(next.values);
       setRestored(!!stored);
@@ -359,8 +367,23 @@ function ManualRelationsForm(props: DynamicFormProps) {
   function observeValues(values: Record<string, unknown>) {
     props.onValuesChange?.(values);
     if (!bundled || !snapshot.current || confirmed.current) return;
-    if (JSON.stringify(snapshot.current.values) === JSON.stringify(values))
+    const serialized = JSON.stringify(values);
+    if (initialObservedValues.current === undefined) {
+      initialObservedValues.current = serialized;
       return;
+    }
+    if (JSON.stringify(snapshot.current.values) === serialized) return;
+    if (
+      initialObservedValues.current === serialized &&
+      !saveAttempted.current
+    ) {
+      const initial = initialSnapshot.current;
+      if (initial) snapshot.current = structuredClone(initial);
+      setDirty(false);
+      if (restoredDraft.current) draft.current?.schedule(snapshot.current);
+      else void draft.current?.clear();
+      return;
+    }
     setDirty(true);
     snapshot.current = { ...snapshot.current, values };
     draft.current?.schedule(snapshot.current);
@@ -408,6 +431,10 @@ function ManualRelationsForm(props: DynamicFormProps) {
       await draft.current?.clear();
       fresh.current = next;
       snapshot.current = next;
+      initialSnapshot.current = structuredClone(next);
+      initialObservedValues.current = undefined;
+      restoredDraft.current = false;
+      saveAttempted.current = false;
       persisted.current = next.previousIds;
       confirmed.current = false;
       setInitialValues(next.values);
@@ -470,6 +497,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
         current.values = completeValues;
         draft.current?.schedule(current);
         await draft.current?.flush();
+        saveAttempted.current = true;
         const saved = await props.onSave(parent, current.previous, groups, {
           idempotencyKey: current.idempotencyKey,
         });
