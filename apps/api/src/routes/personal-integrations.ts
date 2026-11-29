@@ -26,6 +26,7 @@ import type {
 } from "../personal-integrations/contracts";
 import {
   isPersonalIntegrationProviderId,
+  PersonalIntegrationConnectionChangedError,
   PersonalIntegrationAccessError,
   PersonalIntegrationInputError,
   PersonalIntegrationUnavailableError,
@@ -621,6 +622,8 @@ const createCalendarEventRoute = createRoute({
           schema: z
             .object({
               provider: z.enum(["google_calendar", "outlook"]),
+              connectionId: z.string().trim().min(1).max(255).optional(),
+              connectionUpdatedAt: z.string().min(1).max(255).optional(),
               title: z.string().trim().min(1).max(2000),
               startsAt: z.string().trim().min(1).max(64),
               endsAt: z.string().trim().min(1).max(64),
@@ -673,6 +676,7 @@ const createCalendarEventRoute = createRoute({
       description: "Calendar event created for the caller",
     },
     400: { description: "Invalid event details" },
+    409: { description: "Calendar connection changed; reload before retrying" },
     502: { description: "Provider request failed" },
     503: { description: "Provider or connection unavailable" },
   },
@@ -698,6 +702,7 @@ const deleteCalendarEventRoute = createRoute({
           schema: z.object({
             confirmed: z.literal(true),
             connectionId: z.string().trim().min(1).max(255),
+            connectionUpdatedAt: z.string().min(1).max(255).optional(),
           }),
         },
       },
@@ -844,6 +849,11 @@ function personalErrorResponse(exception: unknown) {
   if (exception instanceof PersonalIntegrationAccessError)
     return {
       status: 403,
+      body: errorBody(exception.code, exception.message),
+    } as const;
+  if (exception instanceof PersonalIntegrationConnectionChangedError)
+    return {
+      status: 409,
       body: errorBody(exception.code, exception.message),
     } as const;
   if (exception instanceof PersonalIntegrationUnavailableError)
@@ -1519,7 +1529,10 @@ export function registerPersonalIntegrationRoutes(
       );
     try {
       const { provider, eventId } = context.req.valid("param");
-      const { connectionId: expectedConnectionId } = context.req.valid("json");
+      const {
+        connectionId: expectedConnectionId,
+        connectionUpdatedAt: expectedConnectionUpdatedAt,
+      } = context.req.valid("json");
       const connection = await activeConnectionFor(
         repository,
         actor.principal.id,
@@ -1528,7 +1541,9 @@ export function registerPersonalIntegrationRoutes(
       if (
         !connection ||
         connection.status !== "connected" ||
-        connection.id !== expectedConnectionId
+        connection.id !== expectedConnectionId ||
+        (expectedConnectionUpdatedAt !== undefined &&
+          connection.updatedAt !== expectedConnectionUpdatedAt)
       )
         throw new PersonalIntegrationUnavailableError(
           "The personal integration connection changed; refresh the calendar and try again",
@@ -1578,6 +1593,9 @@ export function registerPersonalIntegrationRoutes(
         provider,
         eventId,
         expectedConnectionId,
+        ...(expectedConnectionUpdatedAt !== undefined
+          ? { expectedConnectionUpdatedAt }
+          : {}),
       });
       return context.json({ data: { deleted: true as const } }, 200);
     } catch (exception) {
@@ -1604,6 +1622,8 @@ export function registerPersonalIntegrationRoutes(
           data: await operations.createCalendarEvent({
             principalId: actor.principal.id,
             provider: input.provider,
+            expectedConnectionId: input.connectionId,
+            expectedConnectionUpdatedAt: input.connectionUpdatedAt,
             title: input.title,
             startsAt: input.startsAt,
             endsAt: input.endsAt,

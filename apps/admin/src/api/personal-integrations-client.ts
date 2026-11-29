@@ -402,6 +402,8 @@ export class PersonalIntegrationsClient {
 
   async createCalendarEvent(input: {
     provider: PersonalCalendarProvider;
+    connectionId?: string;
+    connectionUpdatedAt?: string;
     title: string;
     startsAt: string;
     endsAt: string;
@@ -422,6 +424,7 @@ export class PersonalIntegrationsClient {
     provider: PersonalCalendarProvider;
     eventId: string;
     connectionId: string;
+    connectionUpdatedAt?: string;
   }): Promise<void> {
     await this.api.delete(
       `/v1/personal-integrations/events/${encodeURIComponent(input.provider)}/${encodeURIComponent(input.eventId)}`,
@@ -430,6 +433,7 @@ export class PersonalIntegrationsClient {
         body: JSON.stringify({
           confirmed: true,
           connectionId: input.connectionId,
+          connectionUpdatedAt: input.connectionUpdatedAt,
         }),
       },
     );

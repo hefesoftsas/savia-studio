@@ -66,7 +66,7 @@ async function connectedCalendar(principalId: string, connectionId: string) {
 function fakeNango(
   respond: (
     request: Parameters<PersonalIntegrationNangoClient["proxy"]>[0],
-  ) => Response,
+  ) => Response | Promise<Response>,
 ) {
   return {
     proxy: vi.fn(
@@ -130,6 +130,127 @@ describe("Zoom personal meeting service", () => {
       duration: 30,
     });
     expect(JSON.stringify(first)).not.toContain("host-secret");
+  });
+
+  it("cancels only a new unassociated meeting when the calendar precondition changes", async () => {
+    const principalId = crypto.randomUUID();
+    const zoomConnectionId = crypto.randomUUID();
+    const calendarConnectionId = crypto.randomUUID();
+    await connectedZoomConnection(principalId, zoomConnectionId);
+    await connectedCalendar(principalId, calendarConnectionId);
+    const requests: Parameters<PersonalIntegrationNangoClient["proxy"]>[0][] =
+      [];
+    const nango = fakeNango(async (request) => {
+      requests.push(request);
+      if (
+        request.method === "POST" &&
+        request.path === "/v2/users/me/meetings"
+      ) {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET updated_at = 'changed' WHERE id = ?",
+        )
+          .bind(calendarConnectionId)
+          .run();
+        return Response.json({
+          id: "meeting-stale-calendar",
+          join_url: "https://zoom.us/j/9191",
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    const service = createZoomMeetingService(env.DB, nango);
+
+    await expect(
+      service.sync({
+        principalId,
+        connectionId: zoomConnectionId,
+        resourceKey: "my-day:stale-calendar-request",
+        title: "Planning",
+        startsAt: "2026-11-02T10:00:00.000Z",
+        endsAt: "2026-11-02T10:30:00.000Z",
+        cancelled: false,
+        calendarPrecondition: {
+          provider: "google_calendar",
+          connectionId: calendarConnectionId,
+          updatedAt: "now",
+        },
+      }),
+    ).rejects.toThrow("The personal integration connection changed");
+
+    expect(requests.map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/v2/users/me/meetings"],
+      ["DELETE", "/v2/meetings/meeting-stale-calendar"],
+    ]);
+    expect(requests[1]).toMatchObject({
+      connection: {
+        provider: "zoom",
+        nangoConnectionId: "nango-zoom-account",
+        nangoIntegrationId: "zoom-app",
+      },
+    });
+    const row = await env.DB.prepare(
+      "SELECT * FROM zoom_personal_meetings WHERE principal_id = ? AND resource_key = ?",
+    )
+      .bind(principalId, "my-day:stale-calendar-request")
+      .first();
+    expect(row).toBeNull();
+  });
+
+  it("keeps a failed Zoom cleanup uncertain to prevent a duplicate retry", async () => {
+    const principalId = crypto.randomUUID();
+    const zoomConnectionId = crypto.randomUUID();
+    const calendarConnectionId = crypto.randomUUID();
+    await connectedZoomConnection(principalId, zoomConnectionId);
+    await connectedCalendar(principalId, calendarConnectionId);
+    const nango = fakeNango(async (request) => {
+      if (
+        request.method === "POST" &&
+        request.path === "/v2/users/me/meetings"
+      ) {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET updated_at = 'changed' WHERE id = ?",
+        )
+          .bind(calendarConnectionId)
+          .run();
+        return Response.json({
+          id: "meeting-cleanup-uncertain",
+          join_url: "https://zoom.us/j/9192",
+        });
+      }
+      return new Response("failed", { status: 500 });
+    });
+    const service = createZoomMeetingService(env.DB, nango);
+    const input = {
+      principalId,
+      connectionId: zoomConnectionId,
+      resourceKey: "my-day:uncertain-cleanup-request",
+      title: "Planning",
+      startsAt: "2026-11-02T10:00:00.000Z",
+      endsAt: "2026-11-02T10:30:00.000Z",
+      cancelled: false,
+      calendarPrecondition: {
+        provider: "google_calendar" as const,
+        connectionId: calendarConnectionId,
+        updatedAt: "now",
+      },
+    };
+
+    await expect(service.sync(input)).rejects.toThrow();
+    await expect(service.sync(input)).rejects.toThrow(
+      "Zoom meeting creation is awaiting reconciliation",
+    );
+
+    expect(nango.proxy).toHaveBeenCalledTimes(2);
+    const row = await env.DB.prepare(
+      "SELECT state, meeting_id, join_url FROM zoom_personal_meetings WHERE principal_id = ? AND resource_key = ?",
+    )
+      .bind(principalId, input.resourceKey)
+      .first<{ state: string; meeting_id: string; join_url: string }>();
+    expect(row).toEqual({
+      state: "uncertain",
+      meeting_id: "meeting-cleanup-uncertain",
+      join_url: "https://zoom.us/j/9192",
+    });
   });
 
   it("never retries an uncertain Zoom create with a duplicate POST", async () => {

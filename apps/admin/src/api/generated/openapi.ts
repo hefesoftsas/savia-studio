@@ -16953,6 +16953,8 @@ export interface paths {
           "application/json": {
             /** @enum {string} */
             provider: "google_calendar" | "outlook";
+            connectionId?: string;
+            connectionUpdatedAt?: string;
             title: string;
             startsAt: string;
             endsAt: string;
@@ -16995,6 +16997,13 @@ export interface paths {
         };
         /** @description Invalid event details */
         400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Calendar connection changed; reload before retrying */
+        409: {
           headers: {
             [name: string]: unknown;
           };
@@ -17052,6 +17061,7 @@ export interface paths {
             /** @enum {boolean} */
             confirmed: true;
             connectionId: string;
+            connectionUpdatedAt?: string;
           };
         };
       };

@@ -17,6 +17,7 @@ import type {
 } from "./contracts";
 import {
   PersonalIntegrationAccessError,
+  PersonalIntegrationConnectionChangedError,
   PersonalIntegrationInputError,
   PersonalIntegrationUnavailableError,
   PersonalIntegrationUpstreamError,
@@ -2257,6 +2258,7 @@ export class PersonalIntegrationOperations {
     provider: "google_calendar" | "outlook";
     eventId: string;
     expectedConnectionId?: string;
+    expectedConnectionUpdatedAt?: string;
   }): Promise<void> {
     if (
       !input.eventId ||
@@ -2270,8 +2272,10 @@ export class PersonalIntegrationOperations {
       input.provider,
     );
     if (
-      input.expectedConnectionId &&
-      connection.id !== input.expectedConnectionId
+      (input.expectedConnectionId &&
+        connection.id !== input.expectedConnectionId) ||
+      (input.expectedConnectionUpdatedAt !== undefined &&
+        connection.updatedAt !== input.expectedConnectionUpdatedAt)
     )
       throw new PersonalIntegrationUnavailableError(
         "The personal integration connection changed; refresh the calendar and try again",
@@ -2340,6 +2344,22 @@ export class PersonalIntegrationOperations {
         "Savia booking events must be cancelled from bookings",
       );
 
+    if (input.expectedConnectionUpdatedAt !== undefined) {
+      const currentConnection = await this.repository.findActiveConnection(
+        input.principalId,
+        input.provider,
+      );
+      if (
+        !currentConnection ||
+        currentConnection.status !== "connected" ||
+        currentConnection.id !== connection.id ||
+        currentConnection.updatedAt !== input.expectedConnectionUpdatedAt
+      )
+        throw new PersonalIntegrationUnavailableError(
+          "The personal integration connection changed; refresh the calendar and try again",
+        );
+    }
+
     await this.zoomMeetings?.cancelCalendarEvent({
       principalId: input.principalId,
       provider: input.provider,
@@ -2361,6 +2381,8 @@ export class PersonalIntegrationOperations {
   async createCalendarEvent(input: {
     principalId: string;
     provider: "google_calendar" | "outlook";
+    expectedConnectionId?: string;
+    expectedConnectionUpdatedAt?: string;
     title: string;
     startsAt: string;
     endsAt: string;
@@ -2398,15 +2420,36 @@ export class PersonalIntegrationOperations {
     if (input.conferenceProvider && !input.videoCall)
       return invalidAction("A conference provider requires videoCall");
     const attendees = calendarAttendees(input);
-    const connection = await this.connectedConnection(
-      input.principalId,
-      input.provider,
-    );
+    const isVersioned =
+      input.expectedConnectionId !== undefined ||
+      input.expectedConnectionUpdatedAt !== undefined;
+    const connection = isVersioned
+      ? await this.repository.findActiveConnection(
+          input.principalId,
+          input.provider,
+        )
+      : await this.connectedConnection(input.principalId, input.provider);
+    if (!connection || connection.status !== "connected") {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
+      throw new PersonalIntegrationUnavailableError(
+        "The personal integration connection is not ready",
+      );
+    }
+    if (
+      isVersioned &&
+      ((input.expectedConnectionId !== undefined &&
+        connection.id !== input.expectedConnectionId) ||
+        (input.expectedConnectionUpdatedAt !== undefined &&
+          connection.updatedAt !== input.expectedConnectionUpdatedAt))
+    )
+      throw new PersonalIntegrationConnectionChangedError();
     const requestId = input.requestId ?? crypto.randomUUID();
     const jitsiUrl =
       input.conferenceProvider === "jitsi"
         ? `https://meet.jit.si/savia-${crypto.randomUUID()}`
         : null;
+    const awaitedConferenceCapability =
+      input.videoCall && input.conferenceProvider === undefined;
     const conferenceProvider =
       input.videoCall && input.conferenceProvider === "zoom"
         ? "zoom"
@@ -2421,6 +2464,12 @@ export class PersonalIntegrationOperations {
       throw new PersonalIntegrationUnavailableError(
         "Zoom meeting creation is unavailable",
       );
+    if (isVersioned && conferenceProvider === "zoom")
+      await this.assertVersionedCalendarConnection(
+        input.principalId,
+        input.provider,
+        connection,
+      );
     const zoomMeeting =
       conferenceProvider === "zoom"
         ? await this.zoomMeetings!.sync({
@@ -2431,6 +2480,15 @@ export class PersonalIntegrationOperations {
             startsAt: startsAt.toISOString(),
             endsAt: endsAt.toISOString(),
             cancelled: false,
+            ...(isVersioned
+              ? {
+                  calendarPrecondition: {
+                    provider: input.provider,
+                    connectionId: connection.id,
+                    updatedAt: connection.updatedAt,
+                  },
+                }
+              : {}),
             immutableRequest: JSON.stringify({
               provider: input.provider,
               calendarConnectionId: connection.id,
@@ -2587,7 +2645,9 @@ export class PersonalIntegrationOperations {
           };
     let response: Response;
     const associatedOutlookEventId =
-      zoomMeeting && input.provider === "outlook"
+      zoomMeeting &&
+      !zoomMeeting.calendarPreconditionChecked &&
+      input.provider === "outlook"
         ? await this.zoomMeetings!.associatedCalendarEvent({
             principalId: input.principalId,
             resourceKey: `my-day:${requestId}`,
@@ -2597,6 +2657,16 @@ export class PersonalIntegrationOperations {
             calendarNangoIntegrationId: connection.nangoIntegrationId,
           })
         : undefined;
+    if (
+      isVersioned &&
+      (awaitedConferenceCapability ||
+        (zoomMeeting !== undefined && !zoomMeeting.calendarPreconditionChecked))
+    )
+      await this.assertVersionedCalendarConnection(
+        input.principalId,
+        input.provider,
+        connection,
+      );
     if (associatedOutlookEventId) {
       response = await this.nango.proxy({
         method: "GET",
@@ -2841,6 +2911,24 @@ export class PersonalIntegrationOperations {
         "The personal integration connection is not ready",
       );
     return connection;
+  }
+
+  private async assertVersionedCalendarConnection(
+    principalId: string,
+    provider: "google_calendar" | "outlook",
+    initialConnection: ActivePersonalIntegrationConnection,
+  ): Promise<void> {
+    const currentConnection = await this.repository.findActiveConnection(
+      principalId,
+      provider,
+    );
+    if (
+      !currentConnection ||
+      currentConnection.status !== "connected" ||
+      currentConnection.id !== initialConnection.id ||
+      currentConnection.updatedAt !== initialConnection.updatedAt
+    )
+      throw new PersonalIntegrationConnectionChangedError();
   }
 
   private async write(

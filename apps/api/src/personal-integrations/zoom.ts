@@ -1,5 +1,9 @@
-import type { PersonalIntegrationNangoClient } from "./contracts";
+import type {
+  ActivePersonalIntegrationConnection,
+  PersonalIntegrationNangoClient,
+} from "./contracts";
 import {
+  PersonalIntegrationConnectionChangedError,
   PersonalIntegrationUnavailableError,
   PersonalIntegrationUpstreamError,
 } from "./contracts";
@@ -29,9 +33,18 @@ export type ZoomMeetingSyncInput = {
   endsAt: string;
   cancelled: boolean;
   immutableRequest?: string;
+  calendarPrecondition?: {
+    provider: ZoomCalendarProvider;
+    connectionId: string;
+    updatedAt: string;
+  };
 };
 
-export type ZoomMeetingSyncResult = { meetingId: string; joinUrl: string };
+export type ZoomMeetingSyncResult = {
+  meetingId: string;
+  joinUrl: string;
+  calendarPreconditionChecked?: true;
+};
 
 export type ZoomCalendarProvider = "google_calendar" | "outlook";
 
@@ -105,6 +118,121 @@ async function setState(
       resourceKey,
     )
     .run();
+}
+
+async function cancelUnassociatedCreatedMeeting(input: {
+  database: D1Database;
+  nango: PersonalIntegrationNangoClient;
+  principalId: string;
+  resourceKey: string;
+  connection: ActivePersonalIntegrationConnection;
+  meeting: ZoomMeetingSyncResult;
+}): Promise<void> {
+  const row = await input.database
+    .prepare(
+      `SELECT state, connection_id, nango_connection_id, nango_integration_id,
+         meeting_id, calendar_connection_id, calendar_nango_connection_id,
+         calendar_nango_integration_id, calendar_provider, calendar_event_id
+       FROM zoom_personal_meetings
+       WHERE principal_id = ? AND resource_key = ? LIMIT 1`,
+    )
+    .bind(input.principalId, input.resourceKey)
+    .first<{
+      state: ZoomMeetingRow["state"];
+      connection_id: string;
+      nango_connection_id: string;
+      nango_integration_id: string;
+      meeting_id: string | null;
+      calendar_connection_id: string | null;
+      calendar_nango_connection_id: string | null;
+      calendar_nango_integration_id: string | null;
+      calendar_provider: ZoomCalendarProvider | null;
+      calendar_event_id: string | null;
+    }>();
+  if (
+    !row ||
+    row.state !== "creating" ||
+    row.connection_id !== input.connection.id ||
+    row.nango_connection_id !== input.connection.nangoConnectionId ||
+    row.nango_integration_id !== input.connection.nangoIntegrationId ||
+    row.meeting_id !== null ||
+    row.calendar_connection_id !== null ||
+    row.calendar_nango_connection_id !== null ||
+    row.calendar_nango_integration_id !== null ||
+    row.calendar_provider !== null ||
+    row.calendar_event_id !== null
+  )
+    throw new PersonalIntegrationUpstreamError();
+
+  let response: Response;
+  try {
+    response = await input.nango.proxy({
+      method: "DELETE",
+      path: `/v2/meetings/${encodeURIComponent(input.meeting.meetingId)}`,
+      connection: { ...input.connection, provider: "zoom" },
+    });
+  } catch {
+    await markCreatedMeetingUncertain(input);
+    throw new PersonalIntegrationUpstreamError();
+  }
+  if (!response.ok && response.status !== 404) {
+    await markCreatedMeetingUncertain(input);
+    throw new PersonalIntegrationUpstreamError();
+  }
+
+  const deleted = await input.database
+    .prepare(
+      `DELETE FROM zoom_personal_meetings
+       WHERE principal_id = ? AND resource_key = ? AND state = 'creating'
+         AND connection_id = ? AND nango_connection_id = ?
+         AND nango_integration_id = ? AND meeting_id IS NULL
+         AND calendar_connection_id IS NULL
+         AND calendar_nango_connection_id IS NULL
+         AND calendar_nango_integration_id IS NULL AND calendar_provider IS NULL
+         AND calendar_event_id IS NULL`,
+    )
+    .bind(
+      input.principalId,
+      input.resourceKey,
+      input.connection.id,
+      input.connection.nangoConnectionId,
+      input.connection.nangoIntegrationId,
+    )
+    .run();
+  if (deleted.meta.changes !== 1) throw new PersonalIntegrationUpstreamError();
+}
+
+async function markCreatedMeetingUncertain(input: {
+  database: D1Database;
+  principalId: string;
+  resourceKey: string;
+  connection: ActivePersonalIntegrationConnection;
+  meeting: ZoomMeetingSyncResult;
+}): Promise<void> {
+  const result = await input.database
+    .prepare(
+      `UPDATE zoom_personal_meetings SET state = 'uncertain', meeting_id = ?,
+       join_url = ?, updated_at = ?
+       WHERE principal_id = ? AND resource_key = ? AND state = 'creating'
+         AND connection_id = ? AND nango_connection_id = ?
+         AND nango_integration_id = ? AND meeting_id IS NULL
+         AND calendar_connection_id IS NULL
+         AND calendar_nango_connection_id IS NULL
+         AND calendar_nango_integration_id IS NULL AND calendar_provider IS NULL
+         AND calendar_event_id IS NULL`,
+    )
+    .bind(
+      input.meeting.meetingId,
+      input.meeting.joinUrl,
+      new Date().toISOString(),
+      input.principalId,
+      input.resourceKey,
+      input.connection.id,
+      input.connection.nangoConnectionId,
+      input.connection.nangoIntegrationId,
+    )
+    .run();
+  if (result.meta.changes !== 1) throw new PersonalIntegrationUpstreamError();
 }
 
 export function createZoomMeetingService(
@@ -250,7 +378,10 @@ export function createZoomMeetingService(
           input.resourceKey,
           "cancelled",
         );
-        return { meetingId: row.meeting_id, joinUrl: row.join_url };
+        return {
+          meetingId: row.meeting_id,
+          joinUrl: row.join_url,
+        };
       }
 
       const body = {
@@ -321,14 +452,63 @@ export function createZoomMeetingService(
         );
         throw new PersonalIntegrationUpstreamError();
       }
-      await setState(
-        database,
-        input.principalId,
-        input.resourceKey,
-        "active",
-        meeting,
-      );
-      return meeting;
+      if (input.calendarPrecondition) {
+        const activated = await database
+          .prepare(
+            `UPDATE zoom_personal_meetings SET state = 'active', meeting_id = ?,
+             join_url = ?, updated_at = ?
+             WHERE principal_id = ? AND resource_key = ? AND state = 'creating'
+               AND connection_id = ? AND nango_connection_id = ?
+               AND nango_integration_id = ? AND meeting_id IS NULL
+               AND calendar_connection_id IS NULL
+               AND calendar_nango_connection_id IS NULL
+               AND calendar_nango_integration_id IS NULL AND calendar_provider IS NULL
+               AND calendar_event_id IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM personal_integration_connections
+                 WHERE id = ? AND principal_id = ? AND provider = ?
+                   AND status = 'connected' AND disconnected_at IS NULL
+                   AND updated_at = ?
+               )`,
+          )
+          .bind(
+            meeting.meetingId,
+            meeting.joinUrl,
+            new Date().toISOString(),
+            input.principalId,
+            input.resourceKey,
+            connection.id,
+            connection.nangoConnectionId,
+            connection.nangoIntegrationId,
+            input.calendarPrecondition.connectionId,
+            input.principalId,
+            input.calendarPrecondition.provider,
+            input.calendarPrecondition.updatedAt,
+          )
+          .run();
+        if (activated.meta.changes !== 1) {
+          await cancelUnassociatedCreatedMeeting({
+            database,
+            nango,
+            principalId: input.principalId,
+            resourceKey: input.resourceKey,
+            connection,
+            meeting,
+          });
+          throw new PersonalIntegrationConnectionChangedError();
+        }
+      } else {
+        await setState(
+          database,
+          input.principalId,
+          input.resourceKey,
+          "active",
+          meeting,
+        );
+      }
+      return input.calendarPrecondition
+        ? { ...meeting, calendarPreconditionChecked: true }
+        : meeting;
     },
 
     async associateCalendarEvent(input: {

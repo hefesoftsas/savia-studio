@@ -96,6 +96,80 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("My Day calendar views", () => {
+  it.each(["confirmation", "pending delete"])(
+    "clears a %s when the account changes but the event ID stays the same",
+    async (stage) => {
+      const user = userEvent.setup();
+      const client = service(0);
+      const connection = {
+        id: "same-connection-id",
+        status: "connected",
+        provider: "google_calendar",
+        updatedAt: "2026-10-03T10:00:00.000Z",
+      };
+      const event = {
+        id: "same-event-id",
+        title: "Previous account event",
+        startsAt: "2026-10-03T14:00:00.000Z",
+        endsAt: "2026-10-03T14:30:00.000Z",
+        webLink: null,
+      };
+      vi.mocked(client.listConnections).mockResolvedValue([connection]);
+      vi.mocked(client.listEvents).mockResolvedValue([event]);
+      let finishDelete!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      });
+      vi.mocked(client.deleteCalendarEvent!).mockReturnValueOnce(pending);
+      render(<Harness client={client} />);
+
+      await user.click(
+        await screen.findByRole("button", { name: /^Previous account event,/ }),
+      );
+      await user.click(screen.getByRole("button", { name: "Eliminar evento" }));
+      if (stage === "pending delete") {
+        await user.click(
+          screen.getByRole("button", { name: "Confirmar eliminación" }),
+        );
+        expect(client.deleteCalendarEvent).toHaveBeenCalledTimes(1);
+        expect(client.deleteCalendarEvent).toHaveBeenCalledWith({
+          provider: "google_calendar",
+          eventId: event.id,
+          connectionId: connection.id,
+          connectionUpdatedAt: connection.updatedAt,
+        });
+      }
+
+      vi.mocked(client.listConnections).mockResolvedValue([
+        { ...connection, updatedAt: "2026-10-03T11:00:00.000Z" },
+      ]);
+      vi.mocked(client.listEvents).mockResolvedValue([
+        { ...event, title: "Current account event" },
+      ]);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      try {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        await user.click(
+          await screen.findByRole("button", {
+            name: /^Current account event,/,
+          }),
+        );
+      } finally {
+        await act(async () => finishDelete());
+      }
+      expect(
+        screen.getByRole("dialog", { name: "Current account event" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Eliminar evento" }),
+      ).toBeEnabled();
+      expect(client.deleteCalendarEvent).toHaveBeenCalledTimes(
+        stage === "pending delete" ? 1 : 0,
+      );
+      expect(client.listEvents).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("requires a second confirmation before deleting a personal provider event and refreshes the agenda", async () => {
     const user = userEvent.setup(),
       client = service();

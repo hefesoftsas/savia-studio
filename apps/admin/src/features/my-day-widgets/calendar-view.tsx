@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   CalendarDays,
   CalendarRange,
@@ -45,7 +52,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { safeConferenceLink, type AgendaState } from "./agenda-widget";
+import {
+  safeConferenceLink,
+  samePersonalCalendarEvent,
+  type AgendaState,
+  type CalendarEvent,
+} from "./agenda-widget";
 import type { PersonalCalendarConference } from "@/api/personal-integrations-client";
 import { agendaMessages } from "./agenda-messages";
 import {
@@ -117,9 +129,7 @@ export function tenantBookingsLink(
 type AgendaOccurrence = CalendarOccurrence & {
   booking?: BookingAgendaEntry;
   conference?: PersonalCalendarConference;
-  personalEventProvider?: "google_calendar" | "outlook";
-  personalEventId?: string;
-  personalConnectionId?: string;
+  personalEvent?: CalendarEvent;
 };
 
 function safeEventConferenceLink(
@@ -169,11 +179,18 @@ export function CalendarView({
   const agendaText = useMessages(agendaMessages);
   const locale = intlLocale(useAppLocale());
   const [managerOpen, setManagerOpen] = useState(false),
-    [detail, setDetail] = useState<CalendarOccurrence | null>(null),
+    [selectedDetail, setDetail] = useState<AgendaOccurrence | null>(null),
     [deleteConfirmation, setDeleteConfirmation] = useState(false),
     [deletePending, setDeletePending] = useState(false),
     [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteGeneration = useRef(0);
+  const closeDetail = useCallback(() => {
+    setDetail(null);
+    setDeleteConfirmation(false);
+    setDeletePending(false);
+    setDeleteError(null);
+    deleteGeneration.current += 1;
+  }, []);
   const {
     selectedDay,
     setSelectedDay,
@@ -187,55 +204,20 @@ export function CalendarView({
   useEffect(() => {
     const reset = () => {
       setManagerOpen(false);
-      setDetail(null);
-      setDeleteConfirmation(false);
-      setDeletePending(false);
-      setDeleteError(null);
-      deleteGeneration.current += 1;
+      closeDetail();
     };
+    reset();
     window.addEventListener("savia:principal-changed", reset);
     window.addEventListener("savia:session-cleared", reset);
     window.addEventListener("savia:personal-integrations-changed", reset);
     return () => {
+      deleteGeneration.current += 1;
       window.removeEventListener("savia:principal-changed", reset);
       window.removeEventListener("savia:session-cleared", reset);
       window.removeEventListener("savia:personal-integrations-changed", reset);
     };
-  }, []);
-  useEffect(() => {
-    setDetail(null);
-    setManagerOpen(false);
-    setDeleteConfirmation(false);
-    setDeletePending(false);
-    setDeleteError(null);
-    deleteGeneration.current += 1;
-  }, [agenda.personalIntegrations]);
-  useEffect(() => {
-    setDeleteError(null);
-  }, [detail?.id]);
-  useEffect(() => {
-    if (!detail?.id.startsWith("savia-booking:")) return;
-    const booking = agenda.bookings.entries.find(
-      (entry) => `savia-booking:${entry.id}` === detail.id,
-    );
-    if (!booking) {
-      setDetail(null);
-      return;
-    }
-    setDetail((current) =>
-      current
-        ? {
-            ...current,
-            title: `${booking.serviceName} · ${booking.customerName}`,
-            startsAt: booking.startsAt,
-            endsAt: booking.endsAt,
-            timeZone: booking.timeZone,
-            booking,
-          }
-        : current,
-    );
-  }, [agenda.bookings.entries, detail?.id]);
-  const events = useMemo(
+  }, [agenda.personalIntegrations, closeDetail]);
+  const events = useMemo<AgendaOccurrence[]>(
     () => [
       ...agenda.events
         .filter(
@@ -261,9 +243,7 @@ export function CalendarView({
                   timeZone: event.timeZone ?? timeZone,
                   webLink: event.webLink,
                   conference: event.conference,
-                  personalEventProvider: event.provider,
-                  personalEventId: event.id,
-                  personalConnectionId: event.connectionId,
+                  personalEvent: event,
                 },
               ]
             : [],
@@ -277,7 +257,7 @@ export function CalendarView({
         allDay: false,
         timeZone: booking.timeZone,
         webLink: null,
-        conference: booking.conference,
+        conference: booking.conference ?? undefined,
         booking,
       })),
       ...sources.events,
@@ -290,14 +270,24 @@ export function CalendarView({
       timeZone,
     ],
   );
-  const detailAvailable =
-    !detail ||
-    events.some(
-      (event) => event.id === detail.id && event.sourceId === detail.sourceId,
-    );
+  const detail =
+    selectedDetail &&
+    events.find((event) => {
+      if (
+        event.id !== selectedDetail.id ||
+        event.sourceId !== selectedDetail.sourceId
+      )
+        return false;
+      if (!event.personalEvent || !selectedDetail.personalEvent)
+        return event.personalEvent === selectedDetail.personalEvent;
+      return samePersonalCalendarEvent(
+        event.personalEvent,
+        selectedDetail.personalEvent,
+      );
+    });
   useEffect(() => {
-    if (!detailAvailable) setDetail(null);
-  }, [detailAvailable]);
+    if (selectedDetail && !detail) closeDetail();
+  }, [closeDetail, detail, selectedDetail]);
   const days = calendarDays(bounds.start, bounds.end);
   const today = dateKey(new Date());
   const label =
@@ -381,7 +371,7 @@ export function CalendarView({
         <button
           type="button"
           onClick={() => {
-            setDeleteConfirmation(false);
+            closeDetail();
             setDetail(event);
           }}
           className={`relative w-full min-w-0 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ProviderIcon ? "pr-8" : ""}`}
@@ -517,58 +507,52 @@ export function CalendarView({
     agenda.syncError ||
     agenda.bookings.error,
   );
-  const detailOccurrence = (
-    detailAvailable ? detail : null
-  ) as AgendaOccurrence | null;
-  const deletableProvider = detailOccurrence?.personalEventProvider;
+  const personalEvent = detail?.personalEvent;
+  const personalIntegrations = agenda.personalIntegrations;
   const canDeletePersonalEvent = Boolean(
-    detailOccurrence &&
-    !detailOccurrence.booking &&
-    deletableProvider &&
-    detailOccurrence.personalEventId &&
-    detailOccurrence.personalConnectionId &&
-    agenda.calendarProviders.includes(deletableProvider) &&
-    agenda.personalIntegrations?.deleteCalendarEvent,
+    personalEvent?.connectionId &&
+    agenda.calendarProviders.includes(personalEvent.provider) &&
+    personalIntegrations?.deleteCalendarEvent &&
+    agenda.isCalendarConnectionCurrent(personalEvent),
   );
   async function confirmDeleteEvent() {
     if (
-      !detailOccurrence ||
       !canDeletePersonalEvent ||
-      !deletableProvider ||
-      !detailOccurrence.personalEventId ||
-      !detailOccurrence.personalConnectionId
+      !personalEvent?.connectionId ||
+      !personalIntegrations?.deleteCalendarEvent ||
+      !agenda.isCalendarConnectionCurrent(personalEvent)
     )
       return;
     const generation = deleteGeneration.current;
+    const isCurrent = () =>
+      generation === deleteGeneration.current &&
+      agenda.isCalendarConnectionCurrent(personalEvent);
     setDeletePending(true);
     setDeleteError(null);
     try {
-      await agenda.personalIntegrations!.deleteCalendarEvent!({
-        provider: deletableProvider,
-        eventId: detailOccurrence.personalEventId,
-        connectionId: detailOccurrence.personalConnectionId,
+      await personalIntegrations.deleteCalendarEvent({
+        provider: personalEvent.provider,
+        eventId: personalEvent.id,
+        connectionId: personalEvent.connectionId,
+        ...(personalEvent.connectionUpdatedAt === undefined
+          ? {}
+          : {
+              connectionUpdatedAt: personalEvent.connectionUpdatedAt,
+            }),
       });
     } catch {
-      if (generation !== deleteGeneration.current) return;
+      if (!isCurrent()) return;
       setDeleteError(t("Could not delete this event. Try again."));
       setDeletePending(false);
       return;
     }
-    if (generation !== deleteGeneration.current) return;
-    const deletedProvider = deletableProvider;
-    const deletedEventId = detailOccurrence.personalEventId;
-    const deletedConnectionId = detailOccurrence.personalConnectionId;
+    if (!isCurrent()) return;
     agenda.setEvents((current) =>
       current.filter(
-        (event) =>
-          event.provider !== deletedProvider ||
-          event.id !== deletedEventId ||
-          event.connectionId !== deletedConnectionId,
+        (event) => !samePersonalCalendarEvent(event, personalEvent),
       ),
     );
-    setDeleteConfirmation(false);
-    setDetail(null);
-    setDeletePending(false);
+    closeDetail();
     try {
       await agenda.refresh();
     } catch {
@@ -873,14 +857,9 @@ export function CalendarView({
         />
       ) : null}
       <Dialog
-        open={Boolean(detail && detailAvailable)}
+        open={Boolean(detail)}
         onOpenChange={(open) => {
-          if (!open) {
-            if (deletePending) return;
-            setDetail(null);
-            setDeleteConfirmation(false);
-            setDeleteError(null);
-          }
+          if (!open && !deletePending) closeDetail();
         }}
       >
         <DialogContent>
@@ -907,9 +886,9 @@ export function CalendarView({
               <p className="text-muted-foreground">
                 {t("Source time zone: %{zone}", { zone: detail.timeZone })}
               </p>
-              {(detail as AgendaOccurrence).conference
+              {detail.conference
                 ? (() => {
-                    const conference = (detail as AgendaOccurrence).conference!;
+                    const conference = detail.conference!;
                     const joinUrl = safeEventConferenceLink(conference);
                     const providerName =
                       conference.provider === "jitsi"
@@ -965,11 +944,8 @@ export function CalendarView({
                     );
                   })()
                 : null}
-              {(detail as AgendaOccurrence).booking ? (
-                <BookingDetails
-                  booking={(detail as AgendaOccurrence).booking!}
-                  t={t}
-                />
+              {detail.booking ? (
+                <BookingDetails booking={detail.booking} t={t} />
               ) : null}
               {safeLink(detail.webLink) ? (
                 <Button asChild variant="outline">
