@@ -338,17 +338,23 @@ export function OfficeSuitePage({
   async function removeDocument() {
     if (!deleteTarget || deletingRef.current) return;
     const target = deleteTarget;
+    const isLocal = target.kind === "local";
     const context = contextGeneration.current;
     deletingRef.current = true;
     setDeleting(true);
     setDeleteError("");
-    // Invalidate list requests started before deletion so they cannot restore it.
-    ++loadGeneration.current;
-    ++connectedLoadGeneration.current;
+    // Invalidate earlier reads of the affected list so they cannot restore the item.
+    if (isLocal) {
+      ++loadGeneration.current;
+      setLoading(false);
+    } else {
+      ++connectedLoadGeneration.current;
+      setConnectedLoading(false);
+    }
     try {
       await services.apiClient.delete(
-        `${target.kind === "local" ? base : connectedBase}/${encodeURIComponent(target.document.id)}`,
-        target.kind === "local"
+        `${isLocal ? base : connectedBase}/${encodeURIComponent(target.document.id)}`,
+        isLocal
           ? {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ version: target.document.version }),
@@ -356,7 +362,7 @@ export function OfficeSuitePage({
           : undefined,
       );
       if (!mounted.current || context !== contextGeneration.current) return;
-      if (target.kind === "local") {
+      if (isLocal) {
         setDocuments((current) =>
           current.filter((item) => item.id !== target.document.id),
         );
@@ -376,15 +382,11 @@ export function OfficeSuitePage({
             : t("Could not delete the document. Try again."),
         );
         // A version conflict needs the current summary before retrying.
-        await Promise.all([load(), loadConnected()]);
+        await (isLocal ? load() : loadConnected());
       }
     } finally {
       deletingRef.current = false;
       if (mounted.current) setDeleting(false);
-      if (mounted.current && context === contextGeneration.current) {
-        setLoading(false);
-        setConnectedLoading(false);
-      }
     }
   }
   async function create(event: React.FormEvent) {

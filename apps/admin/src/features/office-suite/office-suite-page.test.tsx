@@ -2,6 +2,7 @@ import {
   cleanup,
   render,
   screen,
+  act,
   fireEvent,
   waitFor,
   within,
@@ -24,6 +25,7 @@ function setup(
     failConnectedList?: boolean;
     failDelete?: boolean;
     localListErrorStatus?: number;
+    localListResponse?: Promise<Response>;
     connectedListErrorStatus?: number;
     providerErrorStatus?: number;
     initialLocal?: unknown;
@@ -144,6 +146,8 @@ function setup(
         files.push(saved);
         return Response.json({ data: saved });
       }
+      if (pathname === "/v1/office-documents" && options.localListResponse)
+        return options.localListResponse;
       if (pathname === "/v1/office-documents" && options.localListErrorStatus)
         return Response.json(
           { error: { code: "FAILED", message: "Savia list unavailable" } },
@@ -669,6 +673,53 @@ it("removes a connected reference with an explicit provider-file explanation", a
       screen.queryByRole("link", { name: "Cloud.docx" }),
     ).not.toBeInTheDocument(),
   );
+});
+
+it("applies a pending Savia authorization response after removing a connected reference", async () => {
+  const view = setup(false, { initialLocal: localDocument });
+  await screen.findByRole("link", { name: localDocument.name });
+  view.connectedFiles.push({
+    id: "cloud-1",
+    name: "Cloud.docx",
+    format: "docx",
+    provider: "google_drive",
+    url: "https://drive.example.test/cloud-1",
+    createdAt: "2026-10-02T10:00:00Z",
+  });
+  fireEvent(window, new Event("focus"));
+  await screen.findByRole("link", { name: "Cloud.docx" });
+
+  let resolveSavia!: (response: Response) => void;
+  view.options.localListResponse = new Promise((resolve) => {
+    resolveSavia = resolve;
+  });
+  try {
+    fireEvent(window, new Event("focus"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove reference: Cloud.docx" }),
+    );
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Remove reference",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("link", { name: "Cloud.docx" })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: localDocument.name }),
+    ).toBeVisible();
+  } finally {
+    await act(async () => {
+      resolveSavia(
+        Response.json(
+          { error: { code: "DENIED", message: "Savia unavailable" } },
+          { status: 403 },
+        ),
+      );
+    });
+  }
+  expect(await screen.findByText("Savia unavailable")).toBeVisible();
+  expect(screen.queryByRole("link", { name: localDocument.name })).toBeNull();
 });
 
 it.each(["reader", "editor"])(

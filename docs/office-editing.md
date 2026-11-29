@@ -29,6 +29,7 @@ list refreshes its current versions. There is no browser document persistence.
 Temporary list errors retain the last loaded documents for that source. An
 access denial clears that source's list and closes its open sharing or removal
 dialog. Documents from other sources remain available if their reads succeed.
+Removing a document updates the list for that storage source.
 
 The editor shows a discreet ZetaOffice attribution in its loading screen and
 footer. Product navigation and creation controls use **Office suite**.
