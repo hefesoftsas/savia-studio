@@ -4,6 +4,7 @@ import {
   agencyMemberAuthenticator,
   platformAdministratorAuthenticator,
 } from "./auth-fixtures";
+import { publicAuthUrls } from "../src/public-origin";
 import { createTestApp } from "./test-app";
 
 const migrations = Object.entries(
@@ -145,6 +146,71 @@ describe("tenantHostGuard", () => {
       "https://savia.hefesoft.com/v1/identity/me",
     );
     expect(response.status).toBe(200);
+  });
+});
+
+describe("notification workspace host", () => {
+  const canonicalHost = "savia-preview.hefesoft.com";
+  const ownHost = `example-organization.${canonicalHost}`;
+  const oauthUrls = publicAuthUrls(`https://${canonicalHost}`);
+
+  it.each([
+    {
+      endpoint: "inbox",
+      url: `https://other-agency.${canonicalHost}/api/notifications`,
+      init: undefined,
+    },
+    {
+      endpoint: "unread count through the gateway",
+      url: `https://${canonicalHost}/api/notifications/count?filter=unread`,
+      init: { headers: { "x-savia-tenant-slug": "other-agency" } },
+    },
+    {
+      endpoint: "mark all as read",
+      url: `https://other-agency.${canonicalHost}/api/notifications/read-all`,
+      init: { method: "POST" },
+    },
+  ])("uses the standard host check for $endpoint", async ({ url, init }) => {
+    const app = createTestApp({ auth: agencyMemberAuthenticator(), oauthUrls });
+    const response = await app.request(url, init, { DB: env.DB });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_HOST_MISMATCH" },
+      expectedHost: ownHost,
+    });
+  });
+
+  it.each([
+    { location: "the main site", host: canonicalHost, init: undefined },
+    { location: "the member's workspace", host: ownHost, init: undefined },
+    {
+      location: "the member's workspace through the gateway",
+      host: canonicalHost,
+      init: { headers: { "x-savia-tenant-slug": "example-organization" } },
+    },
+  ])("keeps the inbox available on $location", async ({ host, init }) => {
+    const app = createTestApp({ auth: agencyMemberAuthenticator(), oauthUrls });
+    const response = await app.request(
+      `https://${host}/api/notifications`,
+      init,
+      { DB: env.DB },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { items: [] } });
+  });
+
+  it("preserves platform administrator access on dedicated hosts", async () => {
+    const app = createTestApp({
+      auth: platformAdministratorAuthenticator(),
+      oauthUrls,
+    });
+    const response = await app.request(
+      `https://other-agency.${canonicalHost}/api/notifications/count`,
+      undefined,
+      { DB: env.DB },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { count: 0 } });
   });
 });
 

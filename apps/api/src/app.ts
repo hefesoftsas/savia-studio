@@ -46,7 +46,7 @@ import {
   deleteTenantEmailSettings,
   registerTenantEmailRoutes,
 } from "./tenant-email/routes";
-import { canonicalHostForApi } from "./auth/tenant-host-guard";
+import { canonicalHostForApi, tenantHostGuard } from "./auth/tenant-host-guard";
 import { solutionOptions } from "./solutions/catalog";
 import { registerAccessControlRoutes } from "./routes/access-control";
 import {
@@ -165,6 +165,7 @@ export function createApp(
   realtimeOutboxRecoveryEnabled = false,
 ): OpenAPIHono {
   const resolvedAuthService = serviceBinding ?? authService;
+  const canonicalHost = canonicalHostForApi(oauthUrls.authorizationUrl);
   const app = createApiShell(
     db,
     authenticator,
@@ -235,12 +236,7 @@ export function createApp(
     resolvedAuthService,
     identityBridgeKey,
   );
-  registerTenantHomeRoutes(
-    app,
-    db,
-    identityBridgeKey,
-    canonicalHostForApi(oauthUrls.authorizationUrl),
-  );
+  registerTenantHomeRoutes(app, db, identityBridgeKey, canonicalHost);
   installRequestResultEnvelope(app);
   registerPublicPluginEntryRoutes(app, db, studioIntegrationKey);
   registerAccessControlRoutes(app, db, realtime);
@@ -373,6 +369,7 @@ export function createApp(
         identityBridgeKey,
       ),
   );
+  const notificationHostGuard = tenantHostGuard(db, canonicalHost);
   const notificationSession = async (context: Context, next: Next) => {
     const actor = actorFromContext(context);
     const membership = actor.memberships.find(
@@ -390,6 +387,7 @@ export function createApp(
   };
   for (const path of ["/api/notifications", "/api/notifications/*"]) {
     app.use(path, notificationAuth);
+    app.use(path, notificationHostGuard);
     app.use(path, notificationSession);
   }
   registerNotifications(app as never, { policy: createNotificationPolicy(db) });
@@ -428,11 +426,6 @@ export function createApp(
       : undefined,
   );
   registerAccountAvatarRoutes(app, documents, resolvedAuthService);
-  registerTenantBrandingRoutes(
-    app,
-    db,
-    documents,
-    canonicalHostForApi(oauthUrls.authorizationUrl),
-  );
+  registerTenantBrandingRoutes(app, db, documents, canonicalHost);
   return app;
 }
