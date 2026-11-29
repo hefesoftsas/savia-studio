@@ -283,9 +283,11 @@ sources listed above. The feature modules covered by this lane live directly in
 modules in these directories keep full CI and publication.
 The public and admin message catalogs in
 `apps/admin/src/features/tenant-registration/` are also eligible for the frontend lane.
-The browser modules `data.ts`, `types.ts`, `widget-messages.ts`,
+The browser modules `agenda-messages.ts`, `data.ts`, `types.ts`, `widget-messages.ts`,
 `use-calendar-sources.ts`, and `use-my-day-widgets.ts` directly under
 `apps/admin/src/features/my-day-widgets/` are also eligible.
+The Admin client at `apps/admin/src/api/personal-integrations-client.ts` is
+eligible for the same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
 The frontend lane also covers edits to the shared browser query helpers
