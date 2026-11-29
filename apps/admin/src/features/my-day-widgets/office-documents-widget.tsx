@@ -29,6 +29,12 @@ type WidgetState = {
   refreshing?: boolean;
 };
 
+type DocumentSource = "savia" | "connected";
+type DocumentRead = {
+  status: "pending" | "ready" | "failed" | "denied";
+  documents: RecentDocument[];
+};
+
 const visibleDocumentLimit = 5;
 const emptyState: WidgetState = {
   status: "loading",
@@ -101,6 +107,10 @@ function toRecentDocuments(
   return documents;
 }
 
+function newestFirst(left: RecentDocument, right: RecentDocument) {
+  return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+}
+
 export function OfficeDocumentsWidgetBody({
   apiClient,
 }: {
@@ -154,103 +164,71 @@ export function OfficeDocumentsWidgetBody({
           publish({ status: "disabled", documents: [] });
           return;
         }
-        const readDocuments = async (source: "savia" | "connected") => {
+        const previousDocuments = hasCurrentRead ? previous.documents : [];
+        const reads: Record<DocumentSource, DocumentRead> = {
+          savia: {
+            status: "pending",
+            documents: previousDocuments.filter(
+              (document) => document.provider === "savia",
+            ),
+          },
+          connected: {
+            status: "pending",
+            documents: previousDocuments.filter(
+              (document) => document.provider !== "savia",
+            ),
+          },
+        };
+        const readDocuments = async (source: DocumentSource) => {
           const isSavia = source === "savia";
+          let read: DocumentRead;
           try {
-            return await apiClient.get<{ data: unknown[] }>(
+            const { data } = await apiClient.get<{ data: unknown[] }>(
               isSavia
                 ? "/v1/office-documents"
                 : "/v1/connected-office-documents",
               { signal: AbortSignal.timeout(15_000) },
             );
-          } catch (error) {
-            if (
-              request === generation.current &&
-              hasCurrentRead &&
-              isReadAccessDenied(error)
-            ) {
-              const current = stateRef.current;
-              publish({
-                ...current,
-                documents: current.documents.filter(
-                  (document) => (document.provider === "savia") !== isSavia,
-                ),
-              });
-            }
-            throw error;
-          }
-        };
-        const [savedResult, connectedResult] = await Promise.allSettled([
-          readDocuments("savia"),
-          readDocuments("connected"),
-        ]);
-        if (request !== generation.current) return;
-        const saved =
-          savedResult.status === "fulfilled" ? savedResult.value.data : [];
-        const connected =
-          connectedResult.status === "fulfilled"
-            ? connectedResult.value.data
-            : [];
-        const retainedFromFailedSource = hasCurrentRead
-          ? previous.documents.filter((document) =>
-              document.provider === "savia"
-                ? savedResult.status === "rejected" &&
-                  !isReadAccessDenied(savedResult.reason)
-                : connectedResult.status === "rejected" &&
-                  !isReadAccessDenied(connectedResult.reason),
+            // Keep a sixth candidate to preserve knowledge of older files.
+            const documents = toRecentDocuments(
+              isSavia ? data : undefined,
+              isSavia ? undefined : data,
             )
-          : [];
-        if (
-          savedResult.status === "rejected" &&
-          connectedResult.status === "rejected"
-        ) {
-          const deniedSaved = isReadAccessDenied(savedResult.reason);
-          const deniedConnected = isReadAccessDenied(connectedResult.reason);
+              .sort(newestFirst)
+              .slice(0, visibleDocumentLimit + 1);
+            read = { status: "ready", documents };
+          } catch (error) {
+            read = isReadAccessDenied(error)
+              ? { status: "denied", documents: [] }
+              : { status: "failed", documents: reads[source].documents };
+          }
+          if (request !== generation.current) return;
+          reads[source] = read;
+          const sources = Object.values(reads);
+          const pending = sources.some((item) => item.status === "pending");
+          const ready = sources.filter(
+            (item) => item.status === "ready",
+          ).length;
+          const documents = sources
+            .flatMap((item) => item.documents)
+            .sort(newestFirst);
+          let status: WidgetState["status"] = "error";
+          if (pending)
+            status =
+              hasCurrentRead || documents.length > 0 ? "ready" : "loading";
+          else if (ready === sources.length) status = "ready";
+          else if (ready > 0) status = "partial";
+
           hasSuccessfulRead.current =
-            hasCurrentRead &&
-            !(deniedSaved && deniedConnected) &&
-            (retainedFromFailedSource.length > 0 ||
-              (!deniedSaved && !deniedConnected));
-          publish({
-            status: "error",
-            documents: retainedFromFailedSource,
-          });
+            ready > 0 ||
+            (hasCurrentRead &&
+              (documents.length > 0 ||
+                sources.every((item) => item.status !== "denied")));
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
-          return;
-        }
-        // Keep one extra item per source so a temporary failure preserves
-        // both that source's candidates and evidence of undisplayed files.
-        const remainingBySource = {
-          savia: visibleDocumentLimit + 1,
-          connected: visibleDocumentLimit + 1,
+          publish({ status, documents, refreshing: pending });
         };
-        const documents = [
-          ...toRecentDocuments(saved, connected),
-          ...retainedFromFailedSource,
-        ]
-          .sort(
-            (left, right) =>
-              Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
-          )
-          .filter((document) => {
-            const source =
-              document.provider === "savia" ? "savia" : "connected";
-            if (remainingBySource[source] === 0) return false;
-            remainingBySource[source] -= 1;
-            return true;
-          });
-        publish({
-          status:
-            savedResult.status === "fulfilled" &&
-            connectedResult.status === "fulfilled"
-              ? "ready"
-              : "partial",
-          documents,
-        });
-        hasSuccessfulRead.current = true;
-        loadedClientRef.current = apiClient;
-        setLoadedClient(apiClient);
+        await Promise.all([readDocuments("savia"), readDocuments("connected")]);
       } catch (error) {
         if (request !== generation.current) return;
         if (isReadAccessDenied(error)) {
@@ -411,7 +389,7 @@ export function OfficeDocumentsWidgetBody({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : state.refreshing ? null : (
             <p className="text-sm text-muted-foreground">
               {state.status === "partial"
                 ? t(
