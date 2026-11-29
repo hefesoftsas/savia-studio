@@ -233,6 +233,8 @@ status (validation, provider, or policy messages) instead of a generic error;
 only unexpected failures stay a sanitized 503 with no provider details. After
 an uncertain response, the open form keeps the submitted values, identifier,
 and original verification for the visitor to retry and recover the receipt.
+A definite validation rejection makes the fields editable again and requires a
+new verification before sending the corrected values.
 Revocation blocks new reservations; it cannot undo provider calls already started.
 If a link is revoked or its workspace deactivated during verification, the
 request is rejected as unavailable without consuming a submission slot.

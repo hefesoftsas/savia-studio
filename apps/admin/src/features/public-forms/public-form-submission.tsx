@@ -373,6 +373,10 @@ export function usePublicFormSubmission({
         if (result.status === 408 || result.status >= 500) {
           setUncertain(true);
           keepProof = true;
+        } else if (result.status === 400 || result.status === 422) {
+          submission.current = null;
+          setSubmissionId(null);
+          setUncertain(false);
         } else if (!uncertain) submission.current = null;
         if (result.status === 429) {
           setSubmissionRetryAt(result.retryAt);

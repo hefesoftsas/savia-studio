@@ -236,6 +236,43 @@ it("requires a new Turnstile proof after a definitive rejection", async () => {
   expect(await screen.findByText("new-proof-receipt")).toBeInTheDocument();
   expect(JSON.parse(fetchMock.mock.calls[2][1].body).token).toBe("new-proof");
 });
+it("retires an uncertain submission after a definitive 422 and allows corrected values", async () => {
+  render(<PublicFormPage token="public-token" />);
+  await fill();
+  await solve();
+  fetchMock.mockRejectedValueOnce(new Error("Connection closed after commit"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("confirmar");
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 422 }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Reintentar el mismo envío/ }),
+  );
+
+  await waitFor(() =>
+    expect(screen.getByLabelText(/Nombre/)).not.toBeDisabled(),
+  );
+  expect(screen.getByLabelText(/Nombre/)).toHaveValue("Ana");
+  fireEvent.change(screen.getByLabelText(/Nombre/), {
+    target: { value: "Beatriz" },
+  });
+  act(() => (widget!.callback as (token: string) => void)("corrected-proof"));
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ok: true, reference: "corrected-receipt" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+
+  expect(await screen.findByText("corrected-receipt")).toBeInTheDocument();
+  const original = JSON.parse(fetchMock.mock.calls[1][1].body);
+  const rejectedRetry = JSON.parse(fetchMock.mock.calls[2][1].body);
+  const corrected = JSON.parse(fetchMock.mock.calls[3][1].body);
+  expect(rejectedRetry.submissionId).toBe(original.submissionId);
+  expect(corrected.submissionId).not.toBe(original.submissionId);
+  expect(corrected).toMatchObject({
+    token: "corrected-proof",
+    values: { name: "Beatriz", age: 32, consent: true },
+  });
+});
 it("keeps the form values and prevents submission until the daily limit resets", async () => {
   render(<PublicFormPage token="public-token" />);
   await fill();
