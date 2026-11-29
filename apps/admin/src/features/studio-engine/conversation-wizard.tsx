@@ -71,6 +71,7 @@ import { useDependentOptions } from "./dependent-options";
 import {
   AttachmentQueueProvider,
   releaseUnavailableAttachmentUploads,
+  temporaryAttachmentsToDiscardOnClose,
   updateUploadingFiles,
   type AttachmentUploadFailure,
 } from "./attachment-queue";
@@ -241,6 +242,7 @@ export default function ConversationWizard({
   onUploadTemporaryAttachment,
   onPersistTemporaryAttachments,
   onDiscardTemporaryAttachments,
+  retainSubmittedTemporaryAttachments,
   onSaved,
   submitLabel: suppliedSubmitLabel,
   renderFieldActions,
@@ -261,6 +263,7 @@ export default function ConversationWizard({
   onDiscardTemporaryAttachments?: (
     attachments: TemporaryR2Attachment[],
   ) => Promise<void>;
+  retainSubmittedTemporaryAttachments?: boolean;
   onSaved?: (record: StudioRecord | void) => void;
   submitLabel?: string;
   renderFieldActions?: (field: string) => ReactNode;
@@ -332,6 +335,7 @@ export default function ConversationWizard({
     { field: string; file: File; attachment: TemporaryR2Attachment }[]
   >([]);
   const submittedAttachments = useRef<TemporaryR2Attachment[]>([]);
+  const retainedAttachmentIds = useRef(new Set<string>());
   const handledAttachmentsRef = useRef(new Set<File>());
   const cancelledRef = useRef(false);
   const discardTemporaryAttachmentsRef = useRef(onDiscardTemporaryAttachments);
@@ -341,11 +345,11 @@ export default function ConversationWizard({
   useEffect(
     () => () => {
       cancelledRef.current = true;
-      const attachments = temporaryAttachmentsRef.current
-        .map(({ attachment }) => attachment)
-        .filter(
-          (attachment) => !submittedAttachments.current.includes(attachment),
-        );
+      const attachments = temporaryAttachmentsToDiscardOnClose(
+        temporaryAttachmentsRef.current,
+        retainedAttachmentIds.current,
+        submittedAttachments.current,
+      );
       discardTemporaryAttachmentsInBackground(
         discardTemporaryAttachmentsRef.current,
         attachments,
@@ -357,6 +361,7 @@ export default function ConversationWizard({
   useEffect(() => {
     queuedAttachmentsRef.current = {};
     temporaryAttachmentsRef.current = [];
+    retainedAttachmentIds.current.clear();
     handledAttachmentsRef.current.clear();
     cancelledRef.current = false;
     setQueuedAttachments({});
@@ -714,6 +719,9 @@ export default function ConversationWizard({
     )
       return;
     submittedAttachments.current = temporary;
+    if (retainSubmittedTemporaryAttachments)
+      for (const attachment of temporary)
+        retainedAttachmentIds.current.add(attachment.id);
     saving.current = true;
     setBusy(true);
     try {

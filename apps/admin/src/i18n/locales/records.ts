@@ -7,6 +7,7 @@ export const recordsMessages = {
     "Abra Configurar visualização para mostrar as colunas necessárias.",
   ],
   Abrir: ["Abrir", "Open", "Abrir"],
+  "Abrir registro": ["Abrir registro", "Open record", "Abrir registro"],
   Acciones: ["Acciones", "Actions", "Ações"],
   "Activar historial de cambios": [
     "Activar historial de cambios",
@@ -69,6 +70,32 @@ export const recordsMessages = {
     "Archivos pendientes",
     "Pending files",
     "Arquivos pendentes",
+  ],
+  "Asociar archivo": ["Asociar archivo", "Attach file", "Associar arquivo"],
+  "Descartar archivo pendiente": [
+    "Descartar archivo pendiente",
+    "Discard pending file",
+    "Descartar arquivo pendente",
+  ],
+  "No se pudieron cargar los archivos pendientes.": [
+    "No se pudieron cargar los archivos pendientes.",
+    "Pending files could not be loaded.",
+    "Não foi possível carregar os arquivos pendentes.",
+  ],
+  "No se pudo asociar el archivo pendiente.": [
+    "No se pudo asociar el archivo pendiente.",
+    "The pending file could not be attached.",
+    "Não foi possível associar o arquivo pendente.",
+  ],
+  "No se pudo descartar el archivo pendiente.": [
+    "No se pudo descartar el archivo pendiente.",
+    "The pending file could not be discarded.",
+    "Não foi possível descartar o arquivo pendente.",
+  ],
+  "Cargando archivos pendientes…": [
+    "Cargando archivos pendientes…",
+    "Loading pending files…",
+    "Carregando arquivos pendentes…",
   ],
   "Arrastra para reordenar": [
     "Arrastra para reordenar",

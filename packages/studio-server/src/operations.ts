@@ -6,9 +6,12 @@ import {
 } from "./attachment-deletions";
 import {
   authorizeAttachmentAssociation,
+  authorizeAttachmentDraftRead,
+  parseAttachmentCreationReceipt,
   requireAttachmentCreator,
   requireAttachmentCreateGrant,
   requireAttachmentRecord,
+  type AttachmentCreationReceipt,
   type AttachmentIntent,
 } from "./attachment-access";
 import type { Hono } from "hono";
@@ -132,6 +135,11 @@ type StoredAttachment = AttachmentIntent & {
   version: number;
 };
 type DraftAttachment = StoredAttachment & { target_record_id: string | null };
+type ResumableDraftAttachment = StoredAttachment & {
+  expires_at: string;
+  target_record_id: string | null;
+  receipt_response?: string | null;
+};
 type SavedAttachmentAssociation = StoredAttachment & {
   record_id: string;
   original_storage_key: string | null;
@@ -556,6 +564,163 @@ export function registerOperations(app: Hono<Env>) {
       )
       .all();
     return c.json({ data: results });
+  });
+  app.get("/api/file-drafts/:object", async (c) => {
+    const db = c.env.DB;
+    const tenant = c.get("tenant");
+    const object = c.req.param("object");
+    const principalId = c.get("principalId");
+    const recordIdValue = c.req.query("recordId");
+    const recordId =
+      recordIdValue === undefined
+        ? undefined
+        : z.string().trim().min(1).max(200).parse(recordIdValue);
+    const definition = await getObject(db, tenant, object);
+    const policy = policyFor(db);
+    if (
+      policy &&
+      (definition.config.studio?.business ||
+        definition.config.studio?.collection)
+    )
+      accessDenied();
+    await assertLocalCollection(db, tenant, object);
+
+    if (recordId)
+      await requireAttachmentRecord(
+        db,
+        tenant,
+        { object_name: object, field_name: "" },
+        recordId,
+        "read",
+      );
+
+    const expiryClock = dialectFor(db).utcNow();
+
+    const data: Array<{
+      id: string;
+      name: string;
+      mime: string;
+      size: number;
+      field: string;
+      version: number;
+      expiresAt: string;
+      recordId: string;
+    }> = [];
+    const appendDraft = async (
+      draft: ResumableDraftAttachment,
+      created?: AttachmentCreationReceipt,
+    ) => {
+      const field = definition.config.fields[draft.field_name];
+      if (field?.type !== R2_ATTACHMENT_TYPE) return;
+      try {
+        let associatedRecordId: string;
+        if (draft.create_request_key) {
+          if (!created) return;
+          associatedRecordId = created.id;
+          if (recordId && associatedRecordId !== recordId) return;
+          await authorizeAttachmentDraftRead(
+            db,
+            tenant,
+            draft,
+            associatedRecordId,
+            principalId,
+            false,
+            created,
+          );
+        } else {
+          if (!recordId || draft.target_record_id !== recordId) return;
+          associatedRecordId = recordId;
+          await authorizeAttachmentDraftRead(
+            db,
+            tenant,
+            draft,
+            associatedRecordId,
+            principalId,
+            true,
+          );
+        }
+        data.push({
+          id: draft.id,
+          name: draft.name,
+          mime: draft.mime,
+          size: draft.size,
+          field: draft.field_name,
+          version: draft.version,
+          expiresAt: draft.expires_at,
+          recordId: associatedRecordId,
+        });
+      } catch (error) {
+        if (
+          error instanceof HTTPException &&
+          (error.status === 403 || error.status === 404)
+        )
+          return;
+        throw error;
+      }
+    };
+
+    const directDrafts = recordId
+      ? await db
+          .prepare(
+            `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
+                    created_by,create_request_key,target_record_id
+               FROM studio_file_drafts
+              WHERE tenant_id=? AND object_name=? AND created_by=?
+                AND expires_at>${expiryClock} AND target_record_id=?
+                AND create_request_key IS NULL
+              ORDER BY expires_at,id LIMIT 100`,
+          )
+          .bind(tenant, object, principalId, recordId)
+          .all<ResumableDraftAttachment>()
+      : { results: [] as ResumableDraftAttachment[] };
+    for (const draft of directDrafts.results) {
+      await appendDraft(draft);
+    }
+
+    let afterId = "";
+    while (data.length < 100) {
+      const { results } = await db
+        .prepare(
+          `SELECT d.id,d.object_name,d.field_name,d.name,d.mime,d.size,d.version,
+                  d.expires_at,d.created_by,d.create_request_key,d.target_record_id,
+                  r.response AS receipt_response
+             FROM studio_file_drafts d
+             INNER JOIN studio_requests r
+               ON r.tenant_id=d.tenant_id AND r.request_key=d.create_request_key
+            WHERE d.tenant_id=? AND d.object_name=? AND d.created_by=?
+              AND d.expires_at>${expiryClock} AND d.target_record_id IS NULL
+              AND d.create_request_key IS NOT NULL AND r.response IS NOT NULL
+              AND d.id>?
+            ORDER BY d.id LIMIT 100`,
+        )
+        .bind(tenant, object, principalId, afterId)
+        .all<ResumableDraftAttachment>();
+      if (!results.length) break;
+      for (const draft of results) {
+        afterId = draft.id;
+        let response: unknown;
+        try {
+          response = draft.receipt_response
+            ? JSON.parse(draft.receipt_response)
+            : null;
+        } catch {
+          continue;
+        }
+        const parsed = parseAttachmentCreationReceipt(response);
+        if (!parsed.success) continue;
+        const created =
+          "result" in parsed.data ? parsed.data.result.data : parsed.data;
+        if (recordId && created.id !== recordId) continue;
+        await appendDraft(draft, created);
+        if (data.length >= 100) break;
+      }
+      if (results.length < 100 || data.length >= 100) break;
+    }
+    data.sort(
+      (a, b) =>
+        a.expiresAt.localeCompare(b.expiresAt) || a.id.localeCompare(b.id),
+    );
+    return c.json({ data });
   });
   app.post("/api/file-drafts/:object", async (c) => {
     const db = c.env.DB,

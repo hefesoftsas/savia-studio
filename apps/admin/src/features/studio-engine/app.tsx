@@ -29,6 +29,7 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
+import { PendingRecordAttachments } from "./pending-record-attachments";
 import { collectionCapabilities } from "./collection-capabilities";
 import {
   isHubspotArchive,
@@ -145,6 +146,7 @@ import {
   makeConfig,
   recordSurface,
   isDrawerSurface,
+  R2_ATTACHMENT_TYPE,
   stageOptions,
   usesNativeRecordStorage,
   type StudioObject,
@@ -829,7 +831,7 @@ function App({
       runtime.sessionGeneration === getSessionGeneration());
   const currentEditor = () =>
     sameWorkspace() && activeEditor.current === writeKey;
-  const openRecord = (record: StudioRecord) => {
+  const openRecord = (record: Pick<StudioRecord, "id">) => {
     const params = new URLSearchParams({
       object: resolvedObjectName,
       view: "records",
@@ -1338,6 +1340,9 @@ function App({
   );
   const copying = editing === "new" && editor.copyValues !== undefined;
   const attachmentRequest = createStudioRequest(runtime);
+  const canResumeAttachments =
+    usesNativeRecordStorage(object) &&
+    fieldEntries(object).some(([, field]) => field.type === R2_ATTACHMENT_TYPE);
   const recordEditor =
     editing && editorAvailable ? (
       <Modal
@@ -1365,9 +1370,24 @@ function App({
         onClose={closeEditor}
       >
         {editing !== "new" && <RecordOriginLinks record={editing} />}
+        {canResumeAttachments && !copying && (
+          <PendingRecordAttachments
+            key={`pending-attachments:${writeKey}`}
+            object={object.name}
+            recordId={editing === "new" ? undefined : editing.id}
+            onOpenRecord={
+              editing === "new"
+                ? (id) => {
+                    if (currentEditor()) openRecord({ id });
+                  }
+                : undefined
+            }
+          />
+        )}
         <DynamicForm
           key={writeKey}
           ephemeralDraft={copying}
+          retainSubmittedTemporaryAttachments={canResumeAttachments}
           object={object}
           values={editing === "new" ? (editor.copyValues ?? {}) : editing}
           onCancel={editorSurface === "page" ? undefined : closeEditor}

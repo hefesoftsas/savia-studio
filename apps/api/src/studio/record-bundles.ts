@@ -75,9 +75,11 @@ const canonical = (value: unknown): unknown =>
 export function createRecordBundlesApp({
   db,
   tenant,
+  principalId,
 }: {
   db: D1Database;
   tenant: string;
+  principalId?: string;
 }) {
   const policy = policyFor(db);
   const app = new Hono();
@@ -456,7 +458,10 @@ export function createRecordBundlesApp({
       }
       writes.push(...(await checkRelations(db, tenant, object, data)));
       const id = before?.id ?? identity.slice(objectName.length + 1),
-        now = new Date().toISOString();
+        now = new Date().toISOString(),
+        creator = before
+          ? (before.created_by ?? null)
+          : (policy?.principalId ?? principalId ?? null);
       if (before)
         writes.push(
           db
@@ -491,7 +496,7 @@ export function createRecordBundlesApp({
               JSON.stringify(data),
               now,
               now,
-              policy?.principalId ?? null,
+              creator,
             ),
         );
       }
@@ -513,7 +518,7 @@ export function createRecordBundlesApp({
         updated_at: now,
         _version: (before?._version ?? 0) + 1,
         deleted_at: null,
-        created_by: before?.created_by ?? policy?.principalId ?? null,
+        created_by: creator,
       } as StudioRecord;
       requireWriteAccess(
         db,

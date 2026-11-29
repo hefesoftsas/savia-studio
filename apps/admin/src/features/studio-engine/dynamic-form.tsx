@@ -36,6 +36,7 @@ import ConversationWizard from "./conversation-wizard";
 import {
   AttachmentQueueProvider,
   releaseUnavailableAttachmentUploads,
+  temporaryAttachmentsToDiscardOnClose,
   updateUploadingFiles,
   type AttachmentUploadFailure,
 } from "./attachment-queue";
@@ -289,6 +290,7 @@ export type DynamicFormProps = {
   onDiscardTemporaryAttachments?: (
     attachments: TemporaryR2Attachment[],
   ) => Promise<void>;
+  retainSubmittedTemporaryAttachments?: boolean;
   onCancel?: () => void;
   onSaved?: (record: StudioRecord | void) => void;
   submitLabel?: string;
@@ -326,6 +328,7 @@ function StepForm({
   onUploadTemporaryAttachment,
   onPersistTemporaryAttachments,
   onDiscardTemporaryAttachments,
+  retainSubmittedTemporaryAttachments,
   onCancel,
   onSaved,
   submitLabel: suppliedSubmitLabel,
@@ -394,6 +397,7 @@ function StepForm({
   const submittedAttachments = useRef<TemporaryR2Attachment[] | undefined>(
     undefined,
   );
+  const retainedAttachmentIds = useRef(new Set<string>());
   const handledAttachmentsRef = useRef(new Set<File>());
   const cancelledRef = useRef(false);
   const discardTemporaryAttachmentsRef = useRef(onDiscardTemporaryAttachments);
@@ -403,11 +407,11 @@ function StepForm({
   useEffect(
     () => () => {
       cancelledRef.current = true;
-      const attachments = temporaryAttachmentsRef.current
-        .map(({ attachment }) => attachment)
-        .filter(
-          (attachment) => !submittedAttachments.current?.includes(attachment),
-        );
+      const attachments = temporaryAttachmentsToDiscardOnClose(
+        temporaryAttachmentsRef.current,
+        retainedAttachmentIds.current,
+        submittedAttachments.current,
+      );
       discardTemporaryAttachmentsInBackground(
         discardTemporaryAttachmentsRef.current,
         attachments,
@@ -420,6 +424,7 @@ function StepForm({
   useEffect(() => {
     queuedAttachmentsRef.current = {};
     temporaryAttachmentsRef.current = [];
+    retainedAttachmentIds.current.clear();
     handledAttachmentsRef.current.clear();
     cancelledRef.current = false;
     setQueuedAttachments({});
@@ -604,8 +609,9 @@ function StepForm({
     queuedAttachmentsRef.current = {};
     setQueuedAttachments({});
     setFailedAttachments([]);
-    const attachments = temporaryAttachmentsRef.current.map(
-      ({ attachment }) => attachment,
+    const attachments = temporaryAttachmentsToDiscardOnClose(
+      temporaryAttachmentsRef.current,
+      retainedAttachmentIds.current,
     );
     replaceTemporaryAttachments([]);
     discardTemporaryAttachmentsInBackground(
@@ -975,6 +981,9 @@ function StepForm({
                     )
                       return;
                     submittedAttachments.current = temporary;
+                    if (retainSubmittedTemporaryAttachments)
+                      for (const attachment of temporary)
+                        retainedAttachmentIds.current.add(attachment.id);
                     setBusy(true);
                     const attachments = fieldEntries(object).flatMap(
                       ([field, definition]) =>

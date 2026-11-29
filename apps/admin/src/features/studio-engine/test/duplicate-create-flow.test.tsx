@@ -95,6 +95,60 @@ function prepareEditors() {
   return navigate;
 }
 
+it("opens the original saved record from pending uploads in a new editor", async () => {
+  const navigate = prepareEditors();
+  const contact = state.objects![0];
+  contact.config = {
+    ...makeConfig({
+      ...contact.config.fields,
+      evidence: { type: "R2Attachment", label: "Evidence" },
+    }),
+    studio: contact.config.studio,
+  };
+  const draft = {
+    id: "pending-evidence",
+    name: "proof.pdf",
+    field: "evidence",
+    mime: "application/pdf",
+    size: 5,
+    version: 1,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    recordId: "original",
+  };
+  const transport = vi.fn(async (path: string, _init?: RequestInit) =>
+    Response.json(
+      path === "/api/file-drafts/contacts" ? { data: [draft] } : { ok: true },
+    ),
+  );
+  setStudioRuntime({ ...getStudioRuntime(), transport });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/records/contacts/original"
+      ? { data: { id: "original", name: "Saved contact", _version: 1 } }
+      : { data: [] },
+  );
+  render(<Root embedded search="object=contacts&view=create" />);
+  await screen.findByText(draft.name);
+  expect(state.form.retainSubmittedTemporaryAttachments).toBe(true);
+  const requests = transport.mock.calls.filter(([path]) =>
+    path.startsWith("/api/file-drafts"),
+  );
+  expect(requests.length).toBeGreaterThan(0);
+  for (const request of requests)
+    expect(request).toEqual([
+      "/api/file-drafts/contacts",
+      expect.objectContaining({ method: "GET" }),
+    ]);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Abrir registro|Open record/ }),
+  );
+  expect(navigate).toHaveBeenCalledWith(
+    "object=contacts&view=records&record=original",
+    false,
+  );
+  await screen.findByText("Edit source");
+});
+
 it.each(["loading", "cached"])(
   "opens a different collection's %s record with a fresh editor",
   async (status) => {

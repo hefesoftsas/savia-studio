@@ -201,6 +201,7 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
       (method === "POST" &&
         (/^\/api\/file-drafts\/[^/]+(?:\/attach)?$/.test(path) ||
           /^\/api\/file\/[^/]+\/revisions$/.test(path))) ||
+      (method === "GET" && /^\/api\/file-drafts\/[^/]+$/.test(path)) ||
       (method === "DELETE" && /^\/api\/file\/[^/]+$/.test(path)) ||
       (method === "GET" &&
         /^\/api\/file\/[^/]+\/(?:download|office|revisions(?:\/[^/]+\/download)?)$/.test(

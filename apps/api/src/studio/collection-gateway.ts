@@ -161,6 +161,7 @@ export function createCollectionGateway(context: CollectionGatewayContext) {
             { kind: "user", id: actor.principal.id },
           ),
           tenant,
+          principalId: actor.principal.id,
         }).fetch(request);
       if (
         context.accessPolicy &&
@@ -256,6 +257,7 @@ export function createCollectionGateway(context: CollectionGatewayContext) {
             id: actor.principal.id,
           }),
           tenant,
+          principalId: actor.principal.id,
         }).fetch(request);
       if (path === "/api/collection-catalog" && context.externalCollections) {
         try {

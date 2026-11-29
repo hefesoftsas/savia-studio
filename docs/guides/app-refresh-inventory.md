@@ -172,6 +172,10 @@ original request. While the form remains open and the save is unconfirmed,
 draft discard is disabled and only the exact original request can be retried.
 Once confirmed, any later edits use the receipt's IDs and versions with a new
 request key. An expired attachment is renewed against the confirmed record.
+Studio keeps temporary files that were submitted with a save when the editor
+closes. On reopening the record, the uploader can associate or discard the
+pending files before they expire. A new editor can also show pending files from
+confirmed creates in that collection and open their saved records.
 
 ## Controlled browser evidence
 
