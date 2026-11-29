@@ -187,6 +187,106 @@ it("keeps a failed continuation retryable without erasing the current page", asy
   });
 });
 
+it.each(["continuation-first", "head-first"])(
+  "supersedes pending pagination with a head refresh when %s settles",
+  async (settleOrder) => {
+    const client = service();
+    const { result } = renderHook(() => useMyDayMail(client));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+
+    client.listMessagePage.mockResolvedValueOnce({
+      messages: [message("older")],
+      nextCursor: "cursor-3",
+    });
+    await act(() => result.current.loadMore!());
+    expect(result.current.messages.map((row) => row.id)).toEqual([
+      "first",
+      "older",
+    ]);
+
+    let finishContinuation!: (
+      page: Awaited<ReturnType<typeof client.listMessagePage>>,
+    ) => void;
+    client.listMessagePage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishContinuation = resolve;
+        }),
+    );
+    let finishHead!: (
+      page: Awaited<ReturnType<typeof client.listMessagePage>>,
+    ) => void;
+    const pagination = result.current.loadMore!();
+    await waitFor(() => expect(finishContinuation).toBeTypeOf("function"));
+    client.listMessagePage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishHead = resolve;
+        }),
+    );
+
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = result.current.refresh();
+    });
+    try {
+      expect(client.listConnections).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(finishHead).toBeTypeOf("function"));
+      expect(client.listMessagePage).toHaveBeenLastCalledWith({
+        provider: "gmail",
+      });
+
+      const cursorPage = { messages: [message("too-old")], nextCursor: null };
+      const headPage = {
+        messages: [message("new"), message("first")],
+        nextCursor: "head-next",
+      };
+      if (settleOrder === "continuation-first") {
+        await act(async () => finishContinuation(cursorPage));
+        expect(result.current.loading).toBe(true);
+        expect(result.current.loadingMore).toBe(false);
+        expect(result.current.messages.map((row) => row.id)).toEqual([
+          "first",
+          "older",
+        ]);
+        await act(async () => {
+          finishHead(headPage);
+          await refresh;
+        });
+      } else {
+        await act(async () => {
+          finishHead(headPage);
+          await refresh;
+        });
+        expect(result.current.loading).toBe(false);
+        expect(result.current.messages.map((row) => row.id)).toEqual([
+          "first",
+          "new",
+          "older",
+        ]);
+        await act(async () => finishContinuation(cursorPage));
+      }
+
+      await pagination;
+      expect(result.current.loading).toBe(false);
+      expect(result.current.loadingMore).toBe(false);
+      expect(result.current.messages.map((row) => row.id)).toEqual([
+        "first",
+        "new",
+        "older",
+      ]);
+    } finally {
+      if (finishContinuation && finishHead) {
+        await act(async () => {
+          finishContinuation({ messages: [], nextCursor: null });
+          finishHead({ messages: [], nextCursor: null });
+          await Promise.all([pagination, refresh]);
+        });
+      }
+    }
+  },
+);
+
 it.each(["ready", "unavailable"])(
   "restarts from the inbox head after a stale cursor (%s)",
   async (connectionRead) => {

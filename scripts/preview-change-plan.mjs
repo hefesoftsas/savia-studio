@@ -52,7 +52,7 @@ const FRONTEND_FEATURE_TYPESCRIPT =
 const REGISTRATION_MESSAGE_TYPESCRIPT =
   /^apps\/admin\/src\/features\/tenant-registration\/(?:tenant-)?registration-messages\.ts$/;
 const MY_DAY_WIDGET_TYPESCRIPT =
-  /^apps\/admin\/src\/features\/my-day-widgets\/(?:agenda-messages|data|types|widget-messages|use-calendar-sources|use-my-day-widgets)\.ts$/;
+  /^apps\/admin\/src\/features\/my-day-widgets\/(?:agenda-messages|data|types|widget-messages|use-calendar-sources|use-my-day-mail|use-my-day-widgets)\.ts$/;
 const ADMIN_API_TYPESCRIPT = new Set([
   "apps/admin/src/api/personal-integrations-client.ts",
   "apps/admin/src/features/studio-engine/api.ts",

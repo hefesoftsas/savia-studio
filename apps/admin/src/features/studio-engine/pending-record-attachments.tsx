@@ -11,9 +11,25 @@ import {
   deleteTemporaryR2Attachments,
   type TemporaryR2Attachment,
 } from "./r2-attachment-upload";
-import { getStudioRuntime } from "./runtime";
+import { getStudioRuntime, type StudioRuntime } from "./runtime";
 
 type PendingRecordAttachment = TemporaryR2Attachment & { recordId: string };
+
+export function pendingRecordAttachmentsKey(
+  runtime: StudioRuntime,
+  object: string,
+  recordId?: string,
+) {
+  return [
+    "pending-record-attachments",
+    runtime.apiBasePath ?? null,
+    runtime.tenantId ?? null,
+    runtime.localWorkspace?.scope ?? null,
+    runtime.sessionGeneration ?? null,
+    object,
+    recordId ?? null,
+  ];
+}
 
 export type PendingRecordAttachmentsProps = {
   object: string;
@@ -33,23 +49,8 @@ export function PendingRecordAttachments({
   const runtime = getStudioRuntime();
   const request = useMemo(() => createStudioRequest(runtime), [runtime]);
   const pendingKey = useMemo(
-    () => [
-      "pending-record-attachments",
-      runtime.apiBasePath ?? null,
-      runtime.tenantId ?? null,
-      runtime.localWorkspace?.scope ?? null,
-      runtime.sessionGeneration ?? null,
-      object,
-      recordId ?? null,
-    ],
-    [
-      object,
-      recordId,
-      runtime.apiBasePath,
-      runtime.localWorkspace?.scope,
-      runtime.sessionGeneration,
-      runtime.tenantId,
-    ],
+    () => pendingRecordAttachmentsKey(runtime, object, recordId),
+    [object, recordId, runtime],
   );
   const query = useQuery({
     queryKey: pendingKey,

@@ -29,7 +29,10 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
-import { PendingRecordAttachments } from "./pending-record-attachments";
+import {
+  PendingRecordAttachments,
+  pendingRecordAttachmentsKey,
+} from "./pending-record-attachments";
 import { collectionCapabilities } from "./collection-capabilities";
 import {
   isHubspotArchive,
@@ -1406,6 +1409,28 @@ function App({
             const target =
               previous ?? (editing === "new" ? undefined : editing);
             const creating = !target;
+            const refreshPendingUploadsAfterFailure = (
+              error: unknown,
+            ): never => {
+              if (
+                creating &&
+                canResumeAttachments &&
+                !copying &&
+                currentEditor() &&
+                saveOptions?.hasTemporaryAttachments
+              ) {
+                const filters = {
+                  queryKey: pendingRecordAttachmentsKey(runtime, object.name),
+                  exact: true,
+                };
+                // The initial read may have started before the save committed.
+                void activeQueryClient.cancelQueries(filters).then(() => {
+                  if (currentEditor())
+                    return activeQueryClient.invalidateQueries(filters);
+                });
+              }
+              throw error;
+            };
             if (relations)
               return saveRelatedRecords(
                 object.name,
@@ -1414,7 +1439,7 @@ function App({
                 relations,
                 saveOptions?.idempotencyKey ?? writeKey,
                 saveOptions?.bundleCommit,
-              );
+              ).catch(refreshPendingUploadsAfterFailure);
             if (
               creating &&
               saveOptions?.hasTemporaryAttachments &&
@@ -1441,7 +1466,7 @@ function App({
               creating ? "POST" : "PATCH",
               creating ? data : { ...data, _version: target._version },
               creating ? { headers: { "Idempotency-Key": writeKey } } : {},
-            );
+            ).catch(refreshPendingUploadsAfterFailure);
             if (requiresBackend)
               void runtime.localWorkspace
                 ?.syncNow(object.name, true)
