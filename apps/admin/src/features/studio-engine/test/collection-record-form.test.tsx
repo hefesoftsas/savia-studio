@@ -109,56 +109,67 @@ it("shows a client selector on creation and saves the link after the record", as
   ).not.toBeInTheDocument();
 });
 
-it("follows the source pagination when selecting a related record", async () => {
-  responses();
-  const original = vi.mocked(api).getMockImplementation()!;
-  vi.mocked(api).mockImplementation(async (path, ...rest) => {
-    const url = new URL(path, "https://savia.test");
-    if (url.pathname !== "/records/clients") return original(path, ...rest);
-    if (url.searchParams.get("page") === "1") {
+it.each(["mismatched record", "list-only collection"])(
+  "follows the source pagination when selecting from a %s",
+  async (scenario) => {
+    responses();
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, ...rest) => {
+      const url = new URL(path, "https://savia.test");
+      if (
+        url.pathname === "/records/clients/c2" &&
+        scenario === "list-only collection"
+      )
+        throw Object.assign(
+          new Error("Collection does not support individual reads"),
+          { status: 405 },
+        );
+      if (url.pathname !== "/records/clients") return original(path, ...rest);
+      if (url.searchParams.get("page") === "1") {
+        return {
+          data: [{ id: "c1", display_name: "Ana Pérez" }],
+          pageInfo: { hasNextPage: true },
+        };
+      }
       return {
-        data: [{ id: "c1", display_name: "Ana Pérez" }],
-        pageInfo: { hasNextPage: true },
+        data: Array.from({ length: 20 }, (_, index) => ({
+          id: `c${index + 2}`,
+          display_name: `Contacto ${index + 2}`,
+        })),
+        pageInfo: { hasNextPage: false },
       };
-    }
-    return {
-      data: Array.from({ length: 20 }, (_, index) => ({
-        id: `c${index + 2}`,
-        display_name: `Contacto ${index + 2}`,
-      })),
-      pageInfo: { hasNextPage: false },
-    };
-  });
-  const save = vi
-    .fn()
-    .mockResolvedValue({ id: "new-1", name: "Prueba", _version: 1 });
-  const done = vi.fn();
-  const user = userEvent.setup();
-  mount(save, done);
-  await user.click(
-    await screen.findByRole("combobox", { name: "cliente_id", exact: true }),
-  );
-  expect(
-    await screen.findByRole("option", { name: "Ana Pérez" }),
-  ).toBeVisible();
-  const next = screen.getByRole("button", { name: "Siguiente", exact: true });
-  expect(next).toBeEnabled();
-  await user.click(next);
-  const contact = await screen.findByRole("option", { name: "Contacto 2" });
-  expect(next).toBeDisabled();
-  await user.click(contact);
-  expect(
-    screen.getByRole("combobox", { name: "cliente_id" }),
-  ).toHaveTextContent("Contacto 2");
+    });
+    const save = vi
+      .fn()
+      .mockResolvedValue({ id: "new-1", name: "Prueba", _version: 1 });
+    const done = vi.fn();
+    const user = userEvent.setup();
+    mount(save, done);
+    await user.click(
+      await screen.findByRole("combobox", { name: "cliente_id", exact: true }),
+    );
+    expect(
+      await screen.findByRole("option", { name: "Ana Pérez" }),
+    ).toBeVisible();
+    const next = screen.getByRole("button", { name: "Siguiente", exact: true });
+    expect(next).toBeEnabled();
+    await user.click(next);
+    const contact = await screen.findByRole("option", { name: "Contacto 2" });
+    expect(next).toBeDisabled();
+    await user.click(contact);
+    expect(
+      screen.getByRole("combobox", { name: "cliente_id" }),
+    ).toHaveTextContent("Contacto 2");
 
-  await user.type(screen.getByLabelText(/Nombre/), "Prueba");
-  await user.click(screen.getByRole("button", { name: "Guardar registro" }));
-  await waitFor(() => expect(done).toHaveBeenCalled());
-  expect(save.mock.calls[0][0]).toEqual({ name: "Prueba", cliente_id: "c2" });
-  expect(api).toHaveBeenCalledWith("/record-links/test/new-1/r1", "POST", {
-    targetId: "c2",
-  });
-});
+    await user.type(screen.getByLabelText(/Nombre/), "Prueba");
+    await user.click(screen.getByRole("button", { name: "Guardar registro" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(save.mock.calls[0][0]).toEqual({ name: "Prueba", cliente_id: "c2" });
+    expect(api).toHaveBeenCalledWith("/record-links/test/new-1/r1", "POST", {
+      targetId: "c2",
+    });
+  },
+);
 
 it("retries linking using the already created record instead of creating again", async () => {
   responses(true);

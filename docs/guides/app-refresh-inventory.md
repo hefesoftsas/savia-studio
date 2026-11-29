@@ -143,6 +143,10 @@ after denied access, a missing source, or a disconnected HubSpot connection.
 A HubSpot disconnect also clears other open searches for the same collection.
 The form retains its selected values. If a relationship field becomes read-only,
 its open picker closes.
+Selected links and the final review of a guided form resolve the label of each
+record independently. A deleted or inaccessible record shows as unavailable
+until its read succeeds again. Temporary failures keep its last verified label
+or unavailable state. The draft keeps the selected IDs until the user edits them.
 
 ## Controlled browser evidence
 

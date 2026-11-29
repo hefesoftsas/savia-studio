@@ -10,16 +10,14 @@ import { DateTimeField } from "./date-time-field";
 import { TimeField } from "./time-field";
 import {
   CollectionRelationPicker,
+  useRelationLabels,
   useRelationOptions,
 } from "./collection-relation-picker";
 import { useDependentOptions } from "./dependent-options";
 import { useEffect, useRef, useState } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
-import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "./api";
-import { getStudioRuntime } from "./runtime";
 import { relationRecordLabel } from "./relation-record-label";
 import { prepareRecord } from "@savia/studio-shared/rules";
 import {
@@ -513,7 +511,6 @@ export function RelationField(p: IFieldProps) {
   const t = useMessages(recordsMessages);
 
   const relation = String(p.config?.relation ?? "");
-  const runtime = getStudioRuntime();
   const displayField = p.config?.relationDisplayField
     ? String(p.config.relationDisplayField)
     : undefined;
@@ -544,35 +541,7 @@ export function RelationField(p: IFieldProps) {
     page,
     enabled: !p.readOnly,
   });
-  const labels = useQuery({
-    queryKey: [
-      "relation-selected",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      relation,
-      displayField,
-      selected,
-    ],
-    enabled: selected.length > 0,
-    queryFn: async () =>
-      Object.fromEntries(
-        await Promise.all(
-          selected.map(async (id) => {
-            try {
-              const result = await api(
-                `/records/${encodeURIComponent(relation)}/${encodeURIComponent(id)}`,
-              );
-              return [
-                id,
-                relationRecordLabel({ ...result.data, id }, displayField),
-              ];
-            } catch {
-              return [id, id];
-            }
-          }),
-        ),
-      ),
-  });
+  const { labelFor } = useRelationLabels(relation, displayField, selected);
   const toggle = (id: string) =>
     p.setFieldValue?.(
       p.fieldName!,
@@ -596,9 +565,9 @@ export function RelationField(p: IFieldProps) {
               key={id}
               disabled={p.readOnly}
               onClick={() => toggle(id)}
-              aria-label={t("Quitar %{p0}", { p0: labels.data?.[id] ?? id })}
+              aria-label={t("Quitar %{p0}", { p0: labelFor(id) })}
             >
-              {labels.data?.[id] ?? id} ×
+              {labelFor(id)} ×
             </Button>
           ))}
         </div>

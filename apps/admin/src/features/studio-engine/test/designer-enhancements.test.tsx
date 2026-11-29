@@ -370,6 +370,132 @@ it("closes an open relationship picker when the field becomes read-only", async 
   );
 });
 
+it.each([
+  { Picker: RelationField, popover: false, optionRole: "button", status: 404 },
+  {
+    Picker: CollectionRelationPicker,
+    popover: true,
+    optionRole: "option",
+    status: 403,
+  },
+  {
+    Picker: CollectionRelationPicker,
+    popover: true,
+    optionRole: "option",
+    status: 409,
+  },
+])(
+  "keeps the selected relationship and updates its label after HTTP $status",
+  async ({ Picker, popover, optionRole, status }) => {
+    const client = createStudioQueryClient();
+    const target = "contacts";
+    const first = { id: "41", name: "Previous contact" };
+    const second = { id: "42", name: "Other contact" };
+    const setFieldValue = vi.fn();
+    const readFirst = vi
+      .fn()
+      .mockImplementationOnce(() => Response.json({ data: first }))
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Temporary failure" }, { status: 503 }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json(
+          {
+            error:
+              status === 409
+                ? {
+                    code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+                    message: "Record unavailable",
+                  }
+                : "Record unavailable",
+          },
+          { status },
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Temporary failure" }, { status: 503 }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({ data: { ...first, name: "Restored contact" } }),
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: string) => {
+        const url = new URL(request, "http://localhost");
+        if (url.pathname.endsWith(`/${target}/${first.id}`)) return readFirst();
+        if (url.pathname.endsWith(`/${target}/${second.id}`))
+          return Response.json({ data: second });
+        return Response.json({ data: [first, second], total: 2 });
+      }),
+    );
+    function Field() {
+      const [value, setValue] = React.useState<string[]>([second.id]);
+      return (
+        <>
+          <label id="contacts_label" htmlFor="contacts">
+            Contactos
+          </label>
+          <Picker
+            fieldName="contacts"
+            value={value}
+            config={{
+              relation: target,
+              collectionRelationTarget: target,
+              multiple: true,
+            }}
+            setFieldValue={(field, next) => {
+              setFieldValue(field, next);
+              setValue(next as string[]);
+            }}
+          />
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Field />
+      </QueryClientProvider>,
+    );
+    if (popover)
+      fireEvent.click(screen.getByRole("combobox", { name: "Contactos" }));
+    fireEvent.click(await screen.findByRole(optionRole, { name: first.name }));
+    if (popover)
+      fireEvent.click(screen.getByRole("combobox", { name: "Contactos" }));
+    await screen.findByRole("button", { name: `Quitar ${first.name}` });
+    await waitFor(() => expect(readFirst).toHaveBeenCalledTimes(1));
+    const refresh = () =>
+      act(async () =>
+        client.invalidateQueries({ queryKey: ["relation-selected"] }),
+      );
+    await refresh();
+    expect(
+      screen.getByRole("button", { name: `Quitar ${first.name}` }),
+    ).toBeVisible();
+    await refresh();
+    expect(readFirst).toHaveBeenCalledTimes(3);
+    const unavailable = () =>
+      screen.findByRole("button", { name: /Quitar Registro no disponible/ });
+    expect(await unavailable()).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: `Quitar ${first.name}` }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: `Quitar ${second.name}` }),
+    ).toBeVisible();
+    await refresh();
+    expect(readFirst).toHaveBeenCalledTimes(4);
+    expect(await unavailable()).toBeVisible();
+    await refresh();
+    expect(
+      await screen.findByRole("button", { name: "Quitar Restored contact" }),
+    ).toBeVisible();
+    expect(setFieldValue).toHaveBeenCalledExactlyOnceWith("contacts", [
+      second.id,
+      first.id,
+    ]);
+  },
+);
+
 it("preserves untouched single and multiple relationships when editing another field", async () => {
   vi.stubGlobal(
     "fetch",
