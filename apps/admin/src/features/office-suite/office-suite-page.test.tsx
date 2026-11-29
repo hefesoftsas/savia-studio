@@ -650,6 +650,97 @@ it("lists existing documents after saving to a confirmed provider during the fir
   expect(screen.getByRole("link", { name: existing.name })).toBeVisible();
 });
 
+it("lists existing Savia files after saving during the first document read", async () => {
+  let finishDocuments!: (response: Response) => void;
+  const localListResponse = new Promise<Response>((resolve) => {
+    finishDocuments = resolve;
+  });
+  const view = setup(false, { initialLocal: localDocument, localListResponse });
+  const [existing] = view.files;
+  try {
+    await screen.findByRole("option", { name: /Google Drive/ });
+    expect(
+      screen.queryByRole("link", { name: localDocument.name }),
+    ).not.toBeInTheDocument();
+    view.options.localListResponse = undefined;
+    fireEvent.click(screen.getByRole("button", { name: /Spreadsheet/ }));
+    fireEvent.change(screen.getByLabelText("Document name"), {
+      target: { value: "Budget" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+    expect(
+      await screen.findByRole("link", { name: "Budget.xlsx" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("link", { name: localDocument.name }),
+    ).toBeVisible();
+  } finally {
+    await act(async () => finishDocuments(Response.json({ data: [existing] })));
+  }
+  expect(screen.getByRole("link", { name: "Budget.xlsx" })).toBeVisible();
+  expect(screen.getByRole("link", { name: localDocument.name })).toBeVisible();
+});
+
+it.each([
+  {
+    storage: "savia",
+    failure: "Savia list unavailable",
+    savedName: "Budget.xlsx",
+  },
+  {
+    storage: "google_drive",
+    failure: "Could not load connected-drive documents.",
+    savedName: "Budget.docx",
+  },
+])(
+  "keeps the $storage list retry available after saving a new document",
+  async ({ storage, failure, savedName }) => {
+    const isSavia = storage === "savia";
+    const existingCloud = {
+      id: "cloud-existing",
+      name: "Existing cloud document.docx",
+      format: "docx",
+      provider: "google_drive",
+      url: "https://drive.example.test/cloud-existing",
+      createdAt: "2026-10-02T10:00:00Z",
+    };
+    const view = setup(false, {
+      initialLocal: isSavia ? localDocument : undefined,
+      localListErrorStatus: isSavia ? 503 : undefined,
+      connectedListErrorStatus: isSavia ? undefined : 503,
+    });
+    view.connectedFiles.push(existingCloud);
+    await screen.findByText(failure);
+    if (isSavia) {
+      fireEvent.click(screen.getByRole("button", { name: /Spreadsheet/ }));
+    } else {
+      vi.spyOn(window, "open").mockReturnValue(null);
+      await screen.findByRole("option", { name: /Google Drive/ });
+      fireEvent.change(screen.getByLabelText("Save document in"), {
+        target: { value: storage },
+      });
+    }
+    fireEvent.change(screen.getByLabelText("Document name"), {
+      target: { value: "Budget" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+    expect(await screen.findByRole("link", { name: savedName })).toBeVisible();
+
+    view.options.localListErrorStatus = undefined;
+    view.options.connectedListErrorStatus = undefined;
+    fireEvent.click(
+      within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }),
+    );
+    expect(
+      await screen.findByRole("link", {
+        name: isSavia ? localDocument.name : existingCloud.name,
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: savedName })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
 it("confirms document deletion and keeps it deleted after refresh", async () => {
   const view = setup(false, { initialLocal: localDocument });
   const remove = vi.spyOn(view.apiClient, "delete");
