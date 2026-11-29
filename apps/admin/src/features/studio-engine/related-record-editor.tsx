@@ -1,13 +1,12 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { useId, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IFieldProps } from "@form-eng/core";
 import {
   fieldEntries,
   R2_ATTACHMENT_TYPE,
   type StudioObject,
-  type StudioRecord,
 } from "@savia/studio-shared/metadata";
 import type { RelatedRecordChanges } from "@savia/studio-shared/related-records";
 import { Button } from "@/components/ui/button";
@@ -20,7 +19,12 @@ import {
 } from "@/components/ui/dialog";
 import { RelatedRecordSubform } from "./related-record-subform";
 import DynamicForm from "./dynamic-form";
-import { CollectionRelationPicker } from "./collection-relation-picker";
+import {
+  CollectionRelationPicker,
+  isRelationReadUnavailable,
+  readAvailableRelationRecord,
+  readRelationRecord,
+} from "./collection-relation-picker";
 import { relationRecordLabel } from "./relation-record-label";
 import { getStudioRuntime } from "./runtime";
 import { api } from "./api";
@@ -50,6 +54,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
 
   const inputPrefix = useId();
   const runtime = getStudioRuntime();
+  const client = useQueryClient();
   const target = String(props.config?.collectionRelationTarget ?? "");
   const multiple = !!props.config?.multiple;
   const allowCreate =
@@ -85,29 +90,36 @@ export function RelatedRecordEditor(props: IFieldProps) {
     queryFn: () =>
       api<{ data: StudioObject }>(`/objects/${encodeURIComponent(target)}`),
   });
-  const details = useQuery({
-    queryKey: [
-      "related-page",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      target,
-      visibleRows.map((row) => row.id),
-    ],
-    enabled: expanded && visibleRows.some((row) => row.id),
-    queryFn: async () =>
-      Object.fromEntries(
-        await Promise.all(
-          visibleRows
-            .filter((row) => row.id)
-            .map(async (row) => {
-              const result = await api<{ data: StudioRecord }>(
-                `/records/${encodeURIComponent(target)}/${encodeURIComponent(row.id!)}`,
-              );
-              return [row.id, result.data];
-            }),
-        ),
-      ),
+  const editingId = editing?.values.id ? String(editing.values.id) : undefined;
+  const visibleIds = expanded
+    ? visibleRows.flatMap(({ id }) => (id ? [id] : []))
+    : [];
+  const ids = [...new Set(editingId ? [...visibleIds, editingId] : visibleIds)];
+  const detailScope = [
+    "related-record",
+    runtime.apiBasePath,
+    runtime.tenantId,
+    target,
+  ] as const;
+  const details = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...detailScope, id],
+      enabled: !!target,
+      queryFn: ({ signal }) => readAvailableRelationRecord(target, id, signal),
+    })),
   });
+  const records = new Map(ids.map((id, index) => [id, details[index].data]));
+  const editingUnavailable =
+    editingId !== undefined && records.get(editingId) === null;
+  const failedDetails = details.filter(
+    ({ error, data }) => error || data === null,
+  );
+  const detailError = failedDetails.find(({ error }) => error)?.error;
+  function retryReads() {
+    if (schema.error) void schema.refetch();
+    for (const result of failedDetails) void result.refetch();
+    setError("");
+  }
   const childObject = useMemo(() => {
     if (!schema.data) return undefined;
     const source = schema.data.data;
@@ -186,17 +198,17 @@ export function RelatedRecordEditor(props: IFieldProps) {
     props.setFieldValue?.(props.fieldName!, next);
   }
   async function edit(index: number) {
-    if (props.readOnly) return;
+    const row = rows[index];
+    if (
+      !row ||
+      (row.id ? !allowEdit || records.get(row.id) === null : !allowCreate)
+    )
+      return;
     setError("");
     setLoading(true);
     try {
-      const row = rows[index];
       const original: Record<string, unknown> = row.id
-        ? (
-            await api<{ data: StudioRecord }>(
-              `/records/${encodeURIComponent(target)}/${encodeURIComponent(row.id)}`,
-            )
-          ).data
+        ? await readRelationRecord(target, row.id)
         : {};
       // Retain the version associated with staged edits so concurrent changes conflict.
       setEditing({
@@ -211,13 +223,18 @@ export function RelatedRecordEditor(props: IFieldProps) {
         },
       });
     } catch (cause) {
+      if (row.id && isRelationReadUnavailable(cause)) {
+        const queryKey = [...detailScope, row.id];
+        await client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData(queryKey, null);
+      }
       setError((cause as Error).message);
     } finally {
       setLoading(false);
     }
   }
   function stage(data: Record<string, unknown>, errors?: string[]) {
-    if (!editing || !childObject) return;
+    if (!editing || !childObject || editingUnavailable) return;
     const writable = Object.fromEntries(
       Object.entries(data).filter(([name]) => {
         const field = childObject.config.fields[name];
@@ -247,15 +264,6 @@ export function RelatedRecordEditor(props: IFieldProps) {
         rows.map((current, index) => (index === editing.index ? row : current)),
       );
   }
-  const label = (row: Row, index: number) =>
-    relationRecordLabel(
-      {
-        ...details.data?.[row.id ?? ""],
-        ...row.data,
-        id: row.id ?? t("Nuevo %{p0}", { p0: index + 1 }),
-      },
-      props.config?.relationDisplayField as string | undefined,
-    );
   const columns = childObject
     ? (
         (props.config?.relationFields as string[] | undefined) ??
@@ -270,6 +278,56 @@ export function RelatedRecordEditor(props: IFieldProps) {
         )
         .slice(0, 6)
     : [];
+  const isSubform = props.config?.relationPresentation === "subform";
+  const editor = editing && childObject && (
+    <>
+      {editingUnavailable && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{t("Registro no disponible")}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={retryReads}
+          >
+            {t("Reintentar")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setEditing(null)}
+          >
+            {t("Cerrar")}
+          </Button>
+        </div>
+      )}
+      <div hidden={editingUnavailable} inert={editingUnavailable || undefined}>
+        {isSubform ? (
+          <RelatedRecordSubform
+            key={editing.key}
+            object={childObject}
+            values={editing.values}
+            onChange={stage}
+            onClose={() => setEditing(null)}
+          />
+        ) : (
+          <DynamicForm
+            key={`${editing.index}:${editing.values.id ?? "new"}`}
+            object={childObject}
+            values={editing.values}
+            submitLabel="Aplicar al formulario"
+            onCancel={() => setEditing(null)}
+            onSave={async (data) => {
+              if (editingUnavailable) return;
+              stage(data);
+              setEditing(null);
+            }}
+          />
+        )}
+      </div>
+    </>
+  );
   return (
     <div className="min-w-0 space-y-3">
       <Button
@@ -291,18 +349,12 @@ export function RelatedRecordEditor(props: IFieldProps) {
             )}
           </p>
           {schema.isPending && <p role="status">{t("Cargando campos…")}</p>}
-          {(schema.error || details.error || error) && (
+          {(schema.error || failedDetails.length > 0 || error) && (
             <p role="alert" className="text-sm text-destructive">
-              {schema.error?.message ?? details.error?.message ?? error}{" "}
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  void schema.refetch();
-                  void details.refetch();
-                  setError("");
-                }}
-              >
+              {schema.error?.message ??
+                detailError?.message ??
+                (error || t("No se pudo cargar el registro. Reintenta."))}{" "}
+              <Button type="button" variant="ghost" onClick={retryReads}>
                 {t("Reintentar")}
               </Button>
             </p>
@@ -388,11 +440,24 @@ export function RelatedRecordEditor(props: IFieldProps) {
                 <tbody>
                   {visibleRows.map((row, offset) => {
                     const index = (activePage - 1) * PAGE_SIZE + offset;
-                    const name = label(row, index);
-                    const data = {
-                      ...details.data?.[row.id ?? ""],
-                      ...row.data,
-                    };
+                    const record = row.id ? records.get(row.id) : undefined;
+                    const unavailable = record === null;
+                    const data = unavailable
+                      ? {}
+                      : {
+                          ...record,
+                          ...row.data,
+                        };
+                    const name = unavailable
+                      ? `${t("Registro no disponible")} (${row.id})`
+                      : relationRecordLabel(
+                          {
+                            ...data,
+                            id: row.id ?? t("Nuevo %{p0}", { p0: index + 1 }),
+                          },
+                          props.config?.relationDisplayField as
+                            string | undefined,
+                        );
                     return (
                       <tr key={row.id ?? `new-${index}`} className="border-b">
                         <th
@@ -425,6 +490,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
                               size="sm"
                               disabled={
                                 !(row.id ? allowEdit : allowCreate) ||
+                                unavailable ||
                                 loading ||
                                 !childObject
                               }
@@ -490,19 +556,9 @@ export function RelatedRecordEditor(props: IFieldProps) {
           )}
         </div>
       )}
-      {editing &&
-        childObject &&
-        props.config?.relationPresentation === "subform" && (
-          <RelatedRecordSubform
-            key={editing.key}
-            object={childObject}
-            values={editing.values}
-            onChange={stage}
-            onClose={() => setEditing(null)}
-          />
-        )}
+      {isSubform && editor}
       <Dialog
-        open={!!editing && props.config?.relationPresentation !== "subform"}
+        open={!!editing && !isSubform}
         onOpenChange={(open) => {
           if (!open) setEditing(null);
         }}
@@ -527,19 +583,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
               )}
             </DialogDescription>
           </DialogHeader>
-          {editing && childObject && (
-            <DynamicForm
-              key={`${editing.index}:${editing.values.id ?? "new"}`}
-              object={childObject}
-              values={editing.values}
-              submitLabel="Aplicar al formulario"
-              onCancel={() => setEditing(null)}
-              onSave={async (data) => {
-                stage(data);
-                setEditing(null);
-              }}
-            />
-          )}
+          {!isSubform && editor}
         </DialogContent>
       </Dialog>
     </div>

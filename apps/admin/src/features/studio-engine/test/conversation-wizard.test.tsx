@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import React from "react";
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import {
+  act,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DynamicForm from "../dynamic-form";
+import { createStudioQueryClient } from "../studio-query-cache";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 beforeEach(() =>
   vi.stubGlobal(
@@ -69,13 +76,10 @@ function mount(
   o = object,
   save = vi.fn().mockResolvedValue(undefined),
   values?: Record<string, unknown>,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <DynamicForm object={o} onSave={save} values={values} />
     </QueryClientProvider>,
   );
@@ -216,14 +220,18 @@ it("keeps the review and answers after a network error, and disables duplicate s
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
 });
 it("keeps remote relations and computed values on edits even if they are not the focused question", async () => {
+  const client = createStudioQueryClient();
+  let denied = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: any) =>
-      Response.json(
-        String(url).includes("/a1")
-          ? { data: { id: "a1", name: "Empresa uno" } }
-          : { data: [], total: 0 },
-      ),
+      denied && String(url).endsWith("/a1")
+        ? Response.json({ error: "Access denied" }, { status: 403 })
+        : Response.json(
+            String(url).includes("/a1")
+              ? { data: { id: "a1", name: "Empresa uno" } }
+              : { data: [], total: 0 },
+          ),
     ),
   );
   const o: StudioObject = {
@@ -273,13 +281,18 @@ it("keeps remote relations and computed values on edits even if they are not the
       },
     },
   };
-  const save = mount(o, undefined, {
-    id: "r1",
-    name: "Original",
-    company: "a1",
-    a: 2,
-    b: 3,
-  });
+  const save = mount(
+    o,
+    undefined,
+    {
+      id: "r1",
+      name: "Original",
+      company: "a1",
+      a: 2,
+      b: 3,
+    },
+    client,
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "Continuar", exact: true }),
   );
@@ -287,6 +300,12 @@ it("keeps remote relations and computed values on edits even if they are not the
   fireEvent.click(screen.getByRole("button", { name: "Revisar respuestas" }));
   await screen.findByRole("heading", { name: "¿Todo está bien?" });
   await screen.findByText("Empresa uno");
+  denied = true;
+  await act(async () =>
+    client.invalidateQueries({ queryKey: ["relation-selected"] }),
+  );
+  await screen.findByText("Registro no disponible (a1)");
+  expect(screen.queryByText("Empresa uno")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({

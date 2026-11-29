@@ -24,7 +24,6 @@ import {
   type IEntityData,
   type IFieldProps,
 } from "@form-eng/core";
-import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
@@ -65,7 +64,7 @@ import {
   DISPLAY_TEXT_TYPE,
 } from "@savia/studio-shared/metadata";
 import { registry } from "./fields";
-import { api } from "./api";
+import { useRelationLabels } from "./collection-relation-picker";
 import { useFieldLabelLocale } from "./localized-field-label-editor";
 import "./conversation-wizard.css";
 import { useDependentOptions } from "./dependent-options";
@@ -199,24 +198,21 @@ function SummaryValue({
   value: unknown;
 }) {
   const t = useMessages(recordsMessages);
-  const validationLocale = useAppLocale();
 
-  const ids = field.config?.relation
+  const relation = String(
+    field.config?.collectionRelationTarget ?? field.config?.relation ?? "",
+  );
+  const ids = relation
     ? (Array.isArray(value) ? value : blank(value) ? [] : [value]).map(String)
     : [];
-  const relation = String(field.config?.relation ?? "");
-  const names = useQuery({
-    queryKey: ["wizard-summary", relation, ids],
-    queryFn: () =>
-      Promise.all(
-        ids.map((id) =>
-          api(`/records/${relation}/${encodeURIComponent(id)}`)
-            .then((r) => String(r.data.name ?? r.data.title ?? id))
-            .catch(() => t("Registro no disponible")),
-        ),
-      ),
-    enabled: !!ids.length,
-  });
+  const displayField = field.config?.relationDisplayField
+    ? String(field.config.relationDisplayField)
+    : undefined;
+  const { labelFor, isPending } = useRelationLabels(
+    relation,
+    displayField,
+    ids,
+  );
   if (field.type === FORM_HTML_TYPE || field.type === DISPLAY_TEXT_TYPE)
     return (
       <span className="conversation-empty-value">{t("Bloque visual")}</span>
@@ -225,7 +221,16 @@ function SummaryValue({
     return (
       <span className="conversation-empty-value">{t("Sin completar")}</span>
     );
-  if (ids.length) return <>{names.data?.join(", ") ?? t("Cargando…")}</>;
+  if (ids.length)
+    return (
+      <>
+        {isPending
+          ? t("Cargando…")
+          : ids
+              .map((id) => labelFor(id, t("Registro no disponible")))
+              .join(", ")}
+      </>
+    );
   return <FieldValueDisplay value={value} field={field} />;
 }
 export default function ConversationWizard({

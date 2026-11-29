@@ -1,7 +1,7 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IFieldProps } from "@form-eng/core";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,47 @@ import { getStudioRuntime } from "./runtime";
 import { relationRecordLabel } from "./relation-record-label";
 import { isHubspotConnectionUnavailable } from "./crm-provider";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
+import type { StudioRecord } from "@savia/studio-shared/metadata";
 
 const pageSize = 20;
+
+export function isRelationReadUnavailable(error: unknown) {
+  return (
+    isReadAccessDenied(error) ||
+    isReadMissing(error) ||
+    isHubspotConnectionUnavailable(error)
+  );
+}
+
+export async function readRelationRecord(
+  target: string,
+  id: string,
+  signal?: AbortSignal,
+) {
+  const result = await api<{ data: StudioRecord }>(
+    `/records/${encodeURIComponent(target)}/${encodeURIComponent(id)}`,
+    "GET",
+    undefined,
+    { signal },
+  );
+  if (result.data?.id != null && String(result.data.id) !== id)
+    throw new Error("The related record response returned a different ID.");
+  return result.data;
+}
+
+export async function readAvailableRelationRecord(
+  target: string,
+  id: string,
+  signal: AbortSignal,
+) {
+  try {
+    return await readRelationRecord(target, id, signal);
+  } catch (error) {
+    // A definitive loss of access replaces any previously verified data.
+    if (!signal.aborted && isRelationReadUnavailable(error)) return null;
+    throw error;
+  }
+}
 
 export function useRelationOptions({
   target,
@@ -51,10 +90,7 @@ export function useRelationOptions({
       discardOnError: isHubspotConnectionUnavailable,
     },
   });
-  const unavailable =
-    isReadAccessDenied(error) ||
-    isReadMissing(error) ||
-    isHubspotConnectionUnavailable(error);
+  const unavailable = isRelationReadUnavailable(error);
   useEffect(() => {
     if (!unavailable) return;
     const queryKey = ["relation-options", apiBasePath, tenantId, target];
@@ -92,6 +128,52 @@ export function useRelationOptions({
   };
 }
 
+export function useRelationLabels(
+  target: string,
+  displayField: string | undefined,
+  selected: string[],
+) {
+  const t = useMessages(recordsMessages);
+  const { apiBasePath, tenantId } = getStudioRuntime();
+  const client = useQueryClient();
+  const scope = [
+    "relation-selected",
+    apiBasePath,
+    tenantId,
+    target,
+    displayField,
+  ] as const;
+  const ids = [...new Set(selected)];
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...scope, id],
+      enabled: !!target,
+      staleTime: 0,
+      queryFn: async ({ signal }): Promise<string | null> => {
+        const record = await readAvailableRelationRecord(target, id, signal);
+        return record === null
+          ? null
+          : relationRecordLabel({ ...record, id }, displayField);
+      },
+    })),
+  });
+  const labels = new Map(ids.map((id, index) => [id, results[index].data]));
+  return {
+    labelFor(id: string, fallback = id) {
+      const label = labels.get(id);
+      return label === null
+        ? `${t("Registro no disponible")} (${id})`
+        : (label ?? fallback);
+    },
+    rememberLabel(id: string, label: string) {
+      client.setQueryData<string | null>([...scope, id], (current) =>
+        current === undefined ? label : current,
+      );
+    },
+    isPending: results.some((result) => result.isPending),
+  };
+}
+
 export function CollectionRelationPicker(props: IFieldProps) {
   const t = useMessages(recordsMessages);
 
@@ -100,8 +182,6 @@ export function CollectionRelationPicker(props: IFieldProps) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [knownLabels, setKnownLabels] = useState<Record<string, string>>({});
-  const runtime = getStudioRuntime();
   const target = String(props.config?.collectionRelationTarget ?? "");
   const displayField = props.config?.relationDisplayField
     ? String(props.config.relationDisplayField)
@@ -138,39 +218,14 @@ export function CollectionRelationPicker(props: IFieldProps) {
     (options.data?.total != null
       ? page * pageSize < options.data.total
       : (options.data?.data.length ?? 0) >= pageSize);
-  const labels = useQuery({
-    queryKey: [
-      "relation-selected",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      target,
-      displayField,
-      selected,
-    ],
-    enabled: !!target && selected.length > 0,
-    queryFn: async () =>
-      Object.fromEntries(
-        await Promise.all(
-          selected.map(async (id) => {
-            try {
-              const result = await api<{ data: Record<string, unknown> }>(
-                `/records/${encodeURIComponent(target)}/${encodeURIComponent(id)}`,
-              );
-              return [
-                id,
-                relationRecordLabel({ ...result.data, id }, displayField),
-              ];
-            } catch {
-              return [id, id];
-            }
-          }),
-        ),
-      ),
-  });
-  const labelFor = (id: string) => knownLabels[id] ?? labels.data?.[id] ?? id;
+  const { labelFor, rememberLabel } = useRelationLabels(
+    target,
+    displayField,
+    selected,
+  );
   function choose(id: string, label: string) {
     if (props.readOnly) return;
-    setKnownLabels((current) => ({ ...current, [id]: label }));
+    if (!selected.includes(id)) rememberLabel(id, label);
     props.setFieldValue?.(
       props.fieldName!,
       multiple

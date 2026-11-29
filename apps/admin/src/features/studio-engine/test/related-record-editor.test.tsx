@@ -2,12 +2,21 @@
 import React, { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { RelatedRecordEditor } from "../related-record-editor";
 import { api } from "../api";
+import { createStudioQueryClient } from "../studio-query-cache";
+import { invalidateStudioRealtimeEvent } from "../studio-realtime";
 vi.mock("../api", () => ({ api: vi.fn() }));
 vi.mock("../runtime", () => ({
   getStudioRuntime: () => ({
@@ -33,12 +42,20 @@ function mount(
   readOnly = false,
   config: Record<string, unknown> = {},
   parentSubmit = vi.fn(),
+  client = createStudioQueryClient(),
 ) {
   const changed = vi.fn();
   vi.mocked(api).mockImplementation(async (path) =>
     path === "/objects/clients"
       ? { data: child }
-      : { data: { id: "c1", name: "Ana", code: "fixed", _version: 3 } },
+      : {
+          data: {
+            id: path.split("/").at(-1),
+            name: "Ana",
+            code: "fixed",
+            _version: 3,
+          },
+        },
   );
   function Harness() {
     const [value, setValue] = useState(initial);
@@ -65,11 +82,7 @@ function mount(
     );
   }
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <Harness />
     </QueryClientProvider>,
   );
@@ -101,7 +114,11 @@ it("loads details on demand, validates and stages a new child without writing", 
       { data: expect.objectContaining({ name: "Nueva" }) },
     ]),
   );
-  expect(vi.mocked(api).mock.calls.every(([, method]) => !method)).toBe(true);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(([, method]) => !method || method === "GET"),
+  ).toBe(true);
 });
 it("stages edits with the existing version and preserves readonly values", async () => {
   const changed = mount([{ id: "c1" }]);
@@ -123,6 +140,137 @@ it("stages edits with the existing version and preserves readonly values", async
     ]),
   );
 });
+it("loads related rows independently and preserves the draft when one becomes unavailable", async () => {
+  const client = createStudioQueryClient();
+  const firstRead = Promise.withResolvers<{
+    data: { id: string; name: string; code: string };
+  }>();
+  const first = { id: "c1", name: "Original name", code: "Secret code" };
+  const changed = mount(
+    [{ id: first.id, version: 3, data: { name: "Staged name" } }, { id: "c2" }],
+    false,
+    {},
+    vi.fn(),
+    client,
+  );
+  const firstReads = vi
+    .fn()
+    .mockReturnValueOnce(firstRead.promise)
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Temporary failure"), { status: 503 }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Record not found"), { status: 404 }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Temporary failure"), { status: 503 }),
+    )
+    .mockResolvedValueOnce({ data: { ...first, code: "Updated code" } });
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/objects/clients") return { data: child };
+    if (path === "/records/clients/c1") return firstReads();
+    return { data: { id: "c2", name: "Available row", code: "Public code" } };
+  });
+  const refresh = () =>
+    act(async () =>
+      invalidateStudioRealtimeEvent(client, {
+        topic: "records",
+        collection: "clients",
+        id: "c1",
+      }),
+    );
+  const available = () =>
+    within(screen.getByRole("table")).getByRole("button", {
+      name: "Editar Available row",
+    });
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  try {
+    expect(
+      await screen.findByRole("button", { name: "Editar Available row" }),
+    ).toBeEnabled();
+  } finally {
+    await act(async () => firstRead.resolve({ data: first }));
+  }
+  expect(await screen.findByText("Secret code")).toBeVisible();
+  await refresh();
+  expect(await screen.findByText("Temporary failure")).toBeVisible();
+  expect(screen.getByText("Secret code")).toBeVisible();
+  await refresh();
+  const missing = { name: "Editar Registro no disponible (c1)" };
+  expect(await screen.findByRole("button", missing)).toBeDisabled();
+  expect(
+    screen.getByRole("button", {
+      name: "Desvincular Registro no disponible (c1)",
+    }),
+  ).toBeEnabled();
+  expect(screen.queryByText("Secret code")).not.toBeInTheDocument();
+  expect(screen.queryByText("Staged name")).not.toBeInTheDocument();
+  expect(available()).toBeEnabled();
+  await refresh();
+  expect(await screen.findByText("Temporary failure")).toBeVisible();
+  expect(screen.getByRole("button", missing)).toBeDisabled();
+  await refresh();
+  expect(await screen.findByText("Updated code")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Editar Staged name" }),
+  ).toBeEnabled();
+  expect(available()).toBeEnabled();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it("keeps an open child draft while its record cannot be read", async () => {
+  const client = createStudioQueryClient();
+  const changed = mount([{ id: "c1" }], false, {}, vi.fn(), client);
+  let denied = false;
+  let version = 3;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/objects/clients") return { data: child };
+    if (denied)
+      throw Object.assign(new Error("Access denied"), { status: 403 });
+    return {
+      data: { id: "c1", name: "Ana", code: "fixed", _version: version },
+    };
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Editar Ana" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(await dialog.findByRole("textbox", { name: "Nombre" }), {
+    target: { value: "Unsaved draft" },
+  });
+
+  denied = true;
+  await act(async () =>
+    invalidateStudioRealtimeEvent(client, {
+      topic: "records",
+      collection: "clients",
+      id: "c1",
+    }),
+  );
+  expect(await dialog.findByText("Registro no disponible")).toBeVisible();
+  expect(
+    dialog.queryByRole("textbox", { name: "Nombre" }),
+  ).not.toBeInTheDocument();
+  expect(
+    dialog.queryByRole("button", { name: "Aplicar al formulario" }),
+  ).not.toBeInTheDocument();
+  expect(changed).not.toHaveBeenCalled();
+
+  denied = false;
+  version = 4;
+  fireEvent.click(dialog.getByRole("button", { name: "Reintentar" }));
+  expect(await dialog.findByRole("textbox", { name: "Nombre" })).toHaveValue(
+    "Unsaved draft",
+  );
+  fireEvent.click(
+    dialog.getByRole("button", { name: "Aplicar al formulario" }),
+  );
+  await waitFor(() =>
+    expect(changed).toHaveBeenCalledWith([
+      { id: "c1", version: 3, data: { name: "Unsaved draft" } },
+    ]),
+  );
+});
+
 it("unlinks explicitly without deleting and respects readonly", async () => {
   const changed = mount([{ id: "c1" }]);
   fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
@@ -130,7 +278,11 @@ it("unlinks explicitly without deleting and respects readonly", async () => {
     await screen.findByRole("button", { name: /Desvincular Ana/ }),
   );
   expect(changed).toHaveBeenCalledWith([]);
-  expect(vi.mocked(api).mock.calls.every(([, method]) => !method)).toBe(true);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(([, method]) => !method || method === "GET"),
+  ).toBe(true);
   cleanup();
   mount([{ id: "c1" }], true);
   fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
@@ -154,7 +306,11 @@ it("loads one visible page and keeps unvisited rows when unlinking", async () =>
   fireEvent.click(
     screen.getByRole("button", { name: "Siguiente", exact: true }),
   );
-  await waitFor(() => expect(api).toHaveBeenCalledWith("/records/clients/c20"));
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith("/records/clients/c20", "GET", undefined, {
+      signal: expect.any(AbortSignal),
+    }),
+  );
   fireEvent.click(
     (await screen.findAllByRole("button", { name: /Desvincular Ana/ }))[0],
   );
@@ -188,7 +344,11 @@ it("edits a genuine inline subform without a nested native form and stages inval
   await waitFor(() =>
     expect(changed).toHaveBeenLastCalledWith([{ data: { name: "Inline" } }]),
   );
-  expect(vi.mocked(api).mock.calls.every(([, method]) => !method)).toBe(true);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(([, method]) => !method || method === "GET"),
+  ).toBe(true);
 });
 
 it("allows editing an unsaved new row when only creation is enabled", async () => {
