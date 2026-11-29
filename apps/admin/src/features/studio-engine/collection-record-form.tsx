@@ -11,7 +11,10 @@ import type {
 import DynamicForm, { type DynamicFormProps } from "./dynamic-form";
 import { api } from "./api";
 import { getStudioRuntime } from "./runtime";
-import type { RelatedRecordChanges } from "@savia/studio-shared/related-records";
+import type {
+  RelatedRecordBundleReceipt,
+  RelatedRecordChanges,
+} from "@savia/studio-shared/related-records";
 import { relatedRows } from "./related-record-editor";
 import { createRelatedRecordDraft } from "./related-record-drafts";
 import { Button } from "@/components/ui/button";
@@ -23,6 +26,11 @@ type DraftSnapshot = {
   previous?: StudioRecord;
   previousIds: Selections;
   idempotencyKey: string;
+};
+type PendingBundleReceipt = {
+  controller: AbortController;
+  receive: (receipt: RelatedRecordBundleReceipt) => void;
+  lookup?: () => Promise<RelatedRecordBundleReceipt>;
 };
 const enc = encodeURIComponent;
 
@@ -153,6 +161,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
   const [warning, setWarning] = useState("");
   const [restored, setRestored] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [relationEditingLocked, setRelationEditingLocked] = useState(false);
   const [formGeneration, setFormGeneration] = useState(0);
   const draft = useRef<
     ReturnType<typeof createRelatedRecordDraft<DraftSnapshot>> | undefined
@@ -164,9 +173,11 @@ function ManualRelationsForm(props: DynamicFormProps) {
   const restoredDraft = useRef(false);
   const saveAttempted = useRef(false);
   const confirmed = useRef(false);
+  const pendingReceipt = useRef<PendingBundleReceipt | undefined>(undefined);
   const initializedRef = useRef(false);
   useEffect(
     () => () => {
+      pendingReceipt.current?.controller.abort();
       void draft.current?.close();
     },
     [],
@@ -457,6 +468,40 @@ function ManualRelationsForm(props: DynamicFormProps) {
     ? snapshot.current?.idempotencyKey
     : undefined;
   const uploadTemporary = props.onUploadTemporaryAttachment;
+  async function confirmPendingReceipt() {
+    const pending = pendingReceipt.current;
+    if (!pending) return;
+    try {
+      await runtime.localWorkspace?.syncNow(object, true);
+    } catch (error) {
+      if (pendingReceipt.current === pending) throw error;
+    }
+    if (pendingReceipt.current === pending && pending.lookup) {
+      const receipt = await pending.lookup();
+      if (pendingReceipt.current === pending) pending.receive(receipt);
+    }
+    if (pendingReceipt.current)
+      throw new Error(
+        t(
+          "Espera la confirmación de los vínculos antes de guardar los cambios.",
+        ),
+      );
+  }
+  async function reloadSavedRelations() {
+    setBusy(true);
+    setWarning("");
+    try {
+      await confirmPendingReceipt();
+    } catch (error) {
+      setWarning(
+        error instanceof Error
+          ? error.message
+          : t("No se pudieron guardar las relaciones."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   const save: DynamicFormProps["onSave"] = async (
     data,
     previous,
@@ -468,10 +513,25 @@ function ManualRelationsForm(props: DynamicFormProps) {
         t("Espera a que se carguen las relaciones antes de guardar."),
       );
     setBusy(true);
+    let receiptRequest: PendingBundleReceipt | undefined;
     try {
       if (bundled) {
+        let submitted = data;
+        if (pendingReceipt.current) {
+          await confirmPendingReceipt();
+          // While the receipt was pending, relation inputs could not be edited.
+          submitted = {
+            ...data,
+            ...Object.fromEntries(
+              bindings.map(({ field }) => [
+                field,
+                snapshot.current!.values[field],
+              ]),
+            ),
+          };
+        }
         const current = snapshot.current!;
-        const completeValues = { ...current.values, ...data };
+        const completeValues = { ...current.values, ...submitted };
         const groups: RelatedRecordChanges[] = bindings.map((binding) => ({
           relationId: binding.relation.id,
           previousIds: persisted.current[binding.relation.id] ?? [],
@@ -494,12 +554,81 @@ function ManualRelationsForm(props: DynamicFormProps) {
               !bindings.some((binding) => binding.field === name),
           ),
         );
-        current.values = completeValues;
-        draft.current?.schedule(current);
-        await draft.current?.flush();
+        const firstSave = !confirmed.current;
+        if (firstSave) {
+          current.values = completeValues;
+          draft.current?.schedule(current);
+          await draft.current?.flush();
+        }
         saveAttempted.current = true;
-        const saved = await props.onSave(parent, current.previous, groups, {
+        let saved: StudioRecord | void;
+        let receipt: RelatedRecordBundleReceipt | undefined;
+        const applySavedRelations = options?.applySavedRelations;
+        function useReceipt() {
+          if (
+            !receipt ||
+            !saved ||
+            !applySavedRelations ||
+            !receiptRequest ||
+            receiptRequest !== pendingReceipt.current ||
+            receiptRequest.controller.signal.aborted ||
+            receipt.data.id !== saved.id ||
+            !receipt.data._version
+          )
+            return;
+          const selections: Selections = {};
+          const values: Record<string, unknown> = {};
+          for (const { relation, field, multiple } of bindings) {
+            const committed = receipt.related.find(
+              ({ relationId }) => relationId === relation.id,
+            );
+            if (!committed) return;
+            const ids = committed.records.map(({ id }) => id);
+            selections[relation.id] = ids;
+            values[field] = ["subform", "table"].includes(
+              String(
+                formObject.config.fields[field].config?.relationPresentation,
+              ),
+            )
+              ? ids.map((id) => ({ id }))
+              : multiple
+                ? ids
+                : (ids[0] ?? "");
+          }
+          snapshot.current = {
+            values: { ...completeValues, ...values },
+            previous: receipt.data,
+            previousIds: selections,
+            idempotencyKey: crypto.randomUUID(),
+          };
+          persisted.current = selections;
+          pendingReceipt.current = undefined;
+          receiptRequest.controller.abort();
+          applySavedRelations(receipt.data, values);
+          setRelationEditingLocked(false);
+        }
+        if (applySavedRelations) {
+          receiptRequest = {
+            controller: new AbortController(),
+            receive: (result) => {
+              receipt = result;
+              useReceipt();
+            },
+          };
+          pendingReceipt.current = receiptRequest;
+        }
+        const pending = receiptRequest;
+        saved = await props.onSave(parent, current.previous, groups, {
           idempotencyKey: current.idempotencyKey,
+          ...(pending && {
+            bundleCommit: {
+              signal: pending.controller.signal,
+              receive: pending.receive,
+              setRecovery: (lookup) => {
+                pending.lookup = lookup;
+              },
+            },
+          }),
         });
         if (!saved)
           throw new Error(
@@ -508,7 +637,9 @@ function ManualRelationsForm(props: DynamicFormProps) {
             ),
           );
         confirmed.current = true;
-        await draft.current?.clear();
+        useReceipt();
+        setRelationEditingLocked(!!pendingReceipt.current);
+        if (firstSave) await draft.current?.clear();
         setRestored(false);
         setDirty(false);
         await client.invalidateQueries({ queryKey: ["record-links"] });
@@ -561,6 +692,10 @@ function ManualRelationsForm(props: DynamicFormProps) {
       await client.invalidateQueries({ queryKey: ["record-link-form"] });
       return saved;
     } catch (error) {
+      if (receiptRequest && pendingReceipt.current === receiptRequest) {
+        receiptRequest.controller.abort();
+        pendingReceipt.current = undefined;
+      }
       if (savedRecord.current)
         throw new Error(
           t(
@@ -599,6 +734,23 @@ function ManualRelationsForm(props: DynamicFormProps) {
         </p>
       )}
       {warning && <p role="alert">{warning}</p>}
+      {relationEditingLocked && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status">
+            {t(
+              "Espera la confirmación de los vínculos antes de guardar los cambios.",
+            )}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void reloadSavedRelations()}
+          >
+            {t("Cargar vínculos guardados")}
+          </Button>
+        </div>
+      )}
       {initialized && bundled && (restored || dirty) && (
         <div className="flex items-center gap-3">
           {restored && (
@@ -623,6 +775,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
             {...props}
             object={formObject}
             values={initialValues}
+            relationEditingLocked={relationEditingLocked}
             onSave={save}
             onUploadTemporaryAttachment={
               bundleCreationKey && uploadTemporary

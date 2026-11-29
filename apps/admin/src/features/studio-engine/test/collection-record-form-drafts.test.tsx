@@ -281,6 +281,11 @@ it("clears the dirty prompt when bundled values return to their initial state", 
     _version: 9,
   });
   const input = await screen.findByDisplayValue("Server");
+  await waitFor(() =>
+    expect(state.observedInitialValues).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Server" }),
+    ),
+  );
 
   fireEvent.change(input, { target: { value: "Temporary edit" } });
   expect(screen.getByText("Descartar borrador y recargar")).toBeInTheDocument();

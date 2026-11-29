@@ -1,18 +1,27 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { saveRelatedRecords } from "../save-related-records";
-import { api } from "../api";
+import { api, createStudioRequest } from "../api";
 const { workspace, runtime } = vi.hoisted(() => {
   const workspace = {
-    store: { enqueueBundle: vi.fn() },
+    store: {
+      enqueueBundle: vi.fn(),
+      enqueueBundleWithInput: vi.fn(),
+      observeBundleReceipt: vi.fn(),
+    },
     syncNow: vi.fn(),
     requestSync: vi.fn(),
+    request: vi.fn(),
   };
   return {
     workspace,
+    request: workspace.request,
     runtime: { localWorkspace: workspace as typeof workspace | undefined },
   };
 });
-vi.mock("../api", () => ({ api: vi.fn() }));
+vi.mock("../api", () => ({
+  api: vi.fn(),
+  createStudioRequest: vi.fn(() => workspace.request),
+}));
 vi.mock("../runtime", () => ({ getStudioRuntime: () => runtime }));
 afterEach(() => {
   vi.resetAllMocks();
@@ -80,6 +89,135 @@ it("retains the online atomic endpoint outside local workspaces", async () => {
     { record: { data: {} }, relations: [] },
     { headers: { "Idempotency-Key": "key" } },
   );
+});
+it("forwards the exact remote bundle receipt before returning the parent", async () => {
+  runtime.localWorkspace = undefined;
+  const receipt = {
+    data: { id: "p", _version: 2 },
+    related: [{ relationId: "relation", records: [{ id: "c", _version: 1 }] }],
+  };
+  const events: string[] = [];
+  const receive = vi.fn(() => events.push("receipt"));
+  const controller = new AbortController();
+  vi.mocked(api).mockResolvedValue(receipt);
+
+  const saved = await saveRelatedRecords("parents", {}, undefined, [], "key", {
+    signal: controller.signal,
+    receive,
+  }).then((result) => {
+    events.push("returned");
+    return result;
+  });
+
+  expect(saved).toBe(receipt.data);
+  expect(events).toEqual(["receipt", "returned"]);
+  expect(receive).toHaveBeenCalledExactlyOnceWith(receipt);
+});
+it("forwards a local bundle acknowledgment while retaining the observer", async () => {
+  const receipt = {
+    data: { id: "p", _version: 2 },
+    related: [{ relationId: "relation", records: [{ id: "c", _version: 1 }] }],
+  };
+  const receive = vi.fn();
+  const unsubscribe = vi.fn();
+  const controller = new AbortController();
+  let acknowledge!: (value: typeof receipt) => void;
+  vi.mocked(api).mockResolvedValue({ data: [] });
+  workspace.store.observeBundleReceipt.mockImplementation((key, onReceipt) => {
+    expect(key).toBe("key");
+    expect(onReceipt).toBe(receive);
+    acknowledge = onReceipt;
+    return unsubscribe;
+  });
+  workspace.store.enqueueBundle.mockImplementation(async () => {
+    expect(workspace.store.observeBundleReceipt).toHaveBeenCalledOnce();
+    acknowledge(receipt);
+    return { id: "p", _version: 2, _localPending: true };
+  });
+
+  const saved = await saveRelatedRecords("parents", {}, undefined, [], "key", {
+    signal: controller.signal,
+    receive,
+  });
+
+  expect(saved).toMatchObject({ id: "p", _localPending: true });
+  expect(receive).toHaveBeenCalledExactlyOnceWith(receipt);
+  expect(unsubscribe).not.toHaveBeenCalled();
+});
+it("unsubscribes a local bundle receipt observer when enqueue fails", async () => {
+  const receive = vi.fn();
+  const unsubscribe = vi.fn();
+  const controller = new AbortController();
+  vi.mocked(api).mockResolvedValue({ data: [] });
+  workspace.store.observeBundleReceipt.mockReturnValue(unsubscribe);
+  workspace.store.enqueueBundleWithInput.mockRejectedValue(
+    new Error("enqueue failed"),
+  );
+
+  await expect(
+    saveRelatedRecords("parents", {}, undefined, [], "key", {
+      signal: controller.signal,
+      receive,
+      setRecovery: vi.fn(),
+    }),
+  ).rejects.toThrow("enqueue failed");
+
+  expect(workspace.store.enqueueBundleWithInput).toHaveBeenCalledOnce();
+  expect(workspace.store.enqueueBundle).not.toHaveBeenCalled();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+it("defers a receipt-only lookup using the exact enriched local bundle input", async () => {
+  const controller = new AbortController();
+  const receive = vi.fn();
+  const setRecovery = vi.fn();
+  const receipt = {
+    data: { id: "parent-id", _version: 2 },
+    related: [
+      { relationId: "relation", records: [{ id: "child-id", _version: 1 }] },
+    ],
+  };
+  const staged = {
+    data: { id: "parent-id", _version: 1, _localPending: true },
+    input: {
+      record: { clientId: "parent-id", data: { name: "Normalized" } },
+      relations: [
+        {
+          relationId: "relation",
+          previousIds: [],
+          rows: [{ clientId: "child-id", data: { name: "Child" } }],
+        },
+      ],
+    },
+  };
+  vi.mocked(api).mockResolvedValue({ data: [] });
+  workspace.store.enqueueBundleWithInput.mockResolvedValue(staged);
+  workspace.request.mockResolvedValue(receipt);
+
+  const saved = await saveRelatedRecords("parents", {}, undefined, [], "key", {
+    signal: controller.signal,
+    receive,
+    setRecovery,
+  });
+
+  expect(saved).toBe(staged.data);
+  expect(workspace.store.enqueueBundleWithInput).toHaveBeenCalledOnce();
+  expect(workspace.store.enqueueBundle).not.toHaveBeenCalled();
+  expect(setRecovery).toHaveBeenCalledOnce();
+  expect(createStudioRequest).toHaveBeenCalledExactlyOnceWith(runtime);
+  expect(workspace.request).not.toHaveBeenCalled();
+  const lookup = setRecovery.mock.calls[0][0];
+  await expect(lookup()).resolves.toBe(receipt);
+  expect(createStudioRequest).toHaveBeenCalledOnce();
+  expect(workspace.request).toHaveBeenCalledWith(
+    "/record-bundles/parents?receipt=only",
+    "POST",
+    staged.input,
+    {
+      headers: { "Idempotency-Key": "key" },
+      signal: controller.signal,
+    },
+  );
+  expect(receive).not.toHaveBeenCalled();
 });
 it("preserves the offline restriction outside local workspaces", async () => {
   runtime.localWorkspace = undefined;

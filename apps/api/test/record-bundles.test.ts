@@ -876,6 +876,113 @@ it("publishes bounded hints from tenant and platform bundle routes only after su
   }
 });
 
+it("allows receipt-only bundle reads without writes, automation delivery or realtime publication", async () => {
+  const tenantId = 99007;
+  await seedTenantAgency(env.DB, tenantId);
+  const tenant = `tenant:${tenantId}`;
+  const { relationId } = await fixture("one-to-many", tenant);
+  const events: unknown[] = [];
+  const app = createTestApp({
+    documents: env.DOCUMENTS,
+    auth: platformAdministratorAuthenticator(),
+    realtime: {
+      publish: (_room: string, event: unknown) => events.push(event),
+    } as any,
+  });
+  const key = crypto.randomUUID();
+  const body = {
+    record: { data: { name: "Parent" } },
+    relations: [{ relationId, rows: [{ data: { name: "Child" } }] }],
+  };
+  const request = (
+    requestKey: string,
+    requestBody: unknown,
+    receiptOnly = false,
+  ) =>
+    app.request(
+      `/v1/dynamic-crm/${tenantId}/api/record-bundles/parents${receiptOnly ? "?receipt=only" : ""}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": requestKey,
+        },
+        body: JSON.stringify(requestBody),
+      },
+    );
+
+  const missing = await request(crypto.randomUUID(), body, true);
+  expect(missing.status).toBe(404);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) count FROM studio_records WHERE tenant_id=?",
+    )
+      .bind(tenant)
+      .first(),
+  ).toEqual({ count: 0 });
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) count FROM studio_requests WHERE tenant_id=?",
+    )
+      .bind(tenant)
+      .first(),
+  ).toEqual({ count: 0 });
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) count FROM studio_collection_versions WHERE tenant_id=?",
+    )
+      .bind(tenant)
+      .first(),
+  ).toEqual({ count: 0 });
+  expect(events).toEqual([]);
+
+  const created = await request(key, body);
+  expect(created.status, await created.clone().text()).toBe(200);
+  const receipt = await created.json();
+  const stored = await env.DB.prepare(
+    "SELECT response FROM studio_requests WHERE tenant_id=? AND request_key=?",
+  )
+    .bind(tenant, key)
+    .first<{ response: string }>();
+  const saved = JSON.parse(stored!.response);
+  saved.deliveryComplete = false;
+  await env.DB.prepare(
+    "UPDATE studio_requests SET response=? WHERE tenant_id=? AND request_key=?",
+  )
+    .bind(JSON.stringify(saved), tenant, key)
+    .run();
+  const eventCount = events.length;
+
+  const matched = await request(key, body, true);
+  expect(matched.status, await matched.clone().text()).toBe(200);
+  expect(await matched.json()).toEqual(receipt);
+  expect(events).toHaveLength(eventCount);
+  const afterReceiptOnly = await env.DB.prepare(
+    "SELECT response FROM studio_requests WHERE tenant_id=? AND request_key=?",
+  )
+    .bind(tenant, key)
+    .first<{ response: string }>();
+  expect(JSON.parse(afterReceiptOnly!.response).deliveryComplete).toBe(false);
+
+  const changed = await request(
+    key,
+    {
+      ...body,
+      record: { data: { name: "Changed" } },
+    },
+    true,
+  );
+  expect(changed.status).toBe(409);
+  expect(events).toHaveLength(eventCount);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) count FROM studio_records WHERE tenant_id=?",
+    )
+      .bind(tenant)
+      .first(),
+  ).toEqual({ count: 2 });
+});
+
 it("preserves offline create IDs and replays the original receipt after later edits", async () => {
   const { relationId, call } = await fixture();
   const parentId = crypto.randomUUID(),

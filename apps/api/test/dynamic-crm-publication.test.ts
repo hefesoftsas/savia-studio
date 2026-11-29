@@ -80,6 +80,15 @@ it("publishes individual typed paths from current agency metadata and refreshes 
   expect(response.headers.get("cache-control")).toBe("no-store");
   const spec: any = await response.json();
   expect(spec.openapi).toBe("3.1.0");
+  expect(
+    spec.paths["/record-bundles/published_clients"].post.parameters,
+  ).toContainEqual(
+    expect.objectContaining({
+      name: "receipt",
+      in: "query",
+      schema: { type: "string", enum: ["only"] },
+    }),
+  );
   for (const provider of ["salesforce", "zoho", "pipedrive"]) {
     expect(spec.paths[`/crm-workspace/${provider}`].get.operationId).toBe(
       `discover_${provider}_screens`,

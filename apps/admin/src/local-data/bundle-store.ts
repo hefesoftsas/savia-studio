@@ -2,7 +2,10 @@ import {
   validateRecord,
   type StudioRecord,
 } from "@savia/studio-shared/metadata";
-import type { RelatedRecordBundle } from "@savia/studio-shared/related-records";
+import type {
+  RelatedRecordBundle,
+  RelatedRecordBundleReceipt,
+} from "@savia/studio-shared/related-records";
 import type {
   RelationDefinition,
   RecordRelationGroup,
@@ -36,6 +39,23 @@ export async function pendingBundle(
   );
 }
 export async function enqueueBundle(
+  s: LocalStore,
+  collection: string,
+  original: RelatedRecordBundle,
+  definitions: RelationDefinition[],
+  mutationId: string,
+) {
+  return (
+    await enqueueBundleWithInput(
+      s,
+      collection,
+      original,
+      definitions,
+      mutationId,
+    )
+  ).data;
+}
+export async function enqueueBundleWithInput(
   s: LocalStore,
   collection: string,
   original: RelatedRecordBundle,
@@ -244,20 +264,22 @@ export async function enqueueBundle(
     }
     await s.db.linkSnapshots.put({ collection, id: parent.id, groups });
     await s.db.outbox.add(mutation);
-    return { ...parent, _localPending: true };
+    return {
+      data: { ...parent, _localPending: true },
+      input: structuredClone(input),
+    };
   });
 }
 export async function acknowledgeBundle(
   s: LocalStore,
   mutation: Mutation,
-  result: {
-    data: StudioRecord;
-    related: Array<{ relationId: string; records: StudioRecord[] }>;
-  },
+  result: RelatedRecordBundleReceipt,
 ) {
-  return bundleTransaction(s, async () => {
+  let acknowledged = false;
+  await bundleTransaction(s, async () => {
     const current = await s.db.outbox.get(mutation.mutationId);
-    if (!current?.bundle || current.quarantined) return;
+    if (!current?.bundle || current.quarantined || current.state !== "pending")
+      return;
     // A response arriving after access was revoked must not reveal hidden replicas.
     for (const member of current.bundle.members)
       if (
@@ -315,7 +337,9 @@ export async function acknowledgeBundle(
     });
     await s.db.outbox.delete(current.mutationId);
     await s.db.conflicts.delete(current.mutationId);
+    acknowledged = true;
   });
+  return acknowledged;
 }
 export async function resolveBundle(
   s: LocalStore,

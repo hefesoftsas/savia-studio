@@ -58,7 +58,7 @@ const schema = z
   .strict();
 function fail(
   message: string,
-  status: 403 | 404 | 409 | 422 | 428 = 422,
+  status: 400 | 403 | 404 | 409 | 422 | 428 = 422,
 ): never {
   throw new HTTPException(status, { message });
 }
@@ -94,6 +94,10 @@ export function createRecordBundlesApp({
     }),
   );
   app.post("/api/record-bundles/:object", async (c) => {
+    const receiptValues = new URL(c.req.url).searchParams.getAll("receipt");
+    if (receiptValues.includes("only") && receiptValues.length !== 1)
+      fail("The receipt query may only be supplied once.", 400);
+    const receiptOnly = receiptValues[0] === "only";
     const expectedRevision = c.req.header("X-Savia-Policy-Revision");
     if (
       policy &&
@@ -269,13 +273,17 @@ export function createRecordBundlesApp({
         )
         .bind(tenant, key)
         .first<{ fingerprint: string; response: string }>();
-      if (!old) return null;
+      if (!old) {
+        if (receiptOnly)
+          fail("The committed bundle receipt was not found.", 404);
+        return null;
+      }
       if (old.fingerprint !== hash)
         fail("This idempotency key was used with other data.", 409);
       const saved = JSON.parse(old.response);
       const result = saved.result ?? saved;
       await authorizeResult(result);
-      await deliverSaved(saved);
+      if (!receiptOnly) await deliverSaved(saved);
       return projectResult(result);
     };
     // Replays return the original committed result even when a later edit changed versions.

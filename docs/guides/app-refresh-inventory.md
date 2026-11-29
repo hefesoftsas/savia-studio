@@ -160,6 +160,10 @@ draft. If the form opened a recovered draft, that draft keeps its original
 values and version checks.
 Once the record and its relations are saved, the discard action is removed.
 Pending file attachments can be retried on the saved record.
+Edits made during an attachment retry use the last confirmed receipt for
+record IDs, versions, and link selections. Until the receipt is available,
+the form keeps the relation fields read-only and can load the saved links
+without replaying the write or changing its versions.
 The bundled save advances the refresh versions of affected collections in the
 same database transaction. Retrying a committed save with the same request key
 and data returns its receipt without advancing those versions again.

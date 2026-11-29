@@ -4,6 +4,7 @@ import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { RelatedRecordEditor } from "./related-record-editor";
 import type { RelatedRecordChanges } from "@savia/studio-shared/related-records";
+import type { BundleCommitObserver } from "./save-related-records";
 import { canonicalJson } from "@savia/studio-shared/solution-package";
 import { DateTimeField } from "./date-time-field";
 import { CollectionOptionField } from "./collection-option-field";
@@ -12,12 +13,18 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
+  type RefObject,
 } from "react";
-import { useWatch } from "react-hook-form";
+import {
+  useFormContext,
+  useWatch,
+  type UseFormSetValue,
+} from "react-hook-form";
 import {
   FormEngine,
   InjectedFieldProvider,
@@ -63,24 +70,30 @@ import "./wizard.css";
 const EMPTY_VALUES: Record<string, unknown> = {};
 
 const WizardContext = createContext<{
-  active: string;
-  first: string;
+  active?: string;
+  first?: string;
   activeTitle?: string;
+  relationEditingLocked?: boolean;
 } | null>(null);
 function WizardField({
   element,
   object,
-  ...props
+  ...field
 }: IFieldProps & { element: ReactElement<IFieldProps>; object: StudioObject }) {
   const wizard = useContext(WizardContext);
   const values = useWatch();
+  const props =
+    wizard?.relationEditingLocked && field.config?.collectionRelationTarget
+      ? { ...field, readOnly: true }
+      : field;
   const section = props.config?.section
     ? object.config.studio?.sections?.find(
         (s) => s.id === props.config?.section,
       )
     : undefined;
   const hidden =
-    (!!wizard && (props.config?.step ?? wizard.first) !== wizard.active) ||
+    (!!wizard?.active &&
+      (props.config?.step ?? wizard.first) !== wizard.active) ||
     (!!props.config?.section && !isSectionVisible(section, values)) ||
     Boolean(
       props.config?.visibleWhen &&
@@ -126,12 +139,21 @@ const wizardRegistry = (object: StudioObject) =>
 
 function FormValuesObserver({
   onChange,
+  setValueRef,
 }: {
   onChange?: (values: Record<string, unknown>) => void;
+  setValueRef: RefObject<UseFormSetValue<Record<string, unknown>> | undefined>;
 }) {
+  const { setValue } = useFormContext<Record<string, unknown>>();
   const values = useWatch();
   const callback = useRef(onChange);
   callback.current = onChange;
+  useLayoutEffect(() => {
+    setValueRef.current = setValue;
+    return () => {
+      setValueRef.current = undefined;
+    };
+  }, [setValue, setValueRef]);
   const serialized = JSON.stringify(values);
   useEffect(() => {
     callback.current?.(JSON.parse(serialized));
@@ -165,7 +187,7 @@ function FieldLabel({ object, name }: { object: StudioObject; name: string }) {
   const visible =
     sectionVisible &&
     !field.hidden &&
-    (!wizard || (cfg.step ?? wizard.first) === wizard.active) &&
+    (!wizard?.active || (cfg.step ?? wizard.first) === wizard.active) &&
     (!cfg.visibleWhen || evaluateCondition(cfg.visibleWhen as any, values));
   const required =
     visible &&
@@ -184,7 +206,7 @@ function FieldLabel({ object, name }: { object: StudioObject; name: string }) {
         fCfg.section === cfg.section &&
         (!fCfg.section || isSectionVisible(fSection, values)) &&
         !f.hidden &&
-        (!wizard || (fCfg.step ?? wizard.first) === wizard.active) &&
+        (!wizard?.active || (fCfg.step ?? wizard.first) === wizard.active) &&
         (!fCfg.visibleWhen ||
           evaluateCondition(fCfg.visibleWhen as any, values))
       );
@@ -228,6 +250,16 @@ function FieldLabel({ object, name }: { object: StudioObject; name: string }) {
   );
 }
 
+type RecordFormSaveOptions = {
+  idempotencyKey?: string;
+  hasTemporaryAttachments?: boolean;
+  bundleCommit?: BundleCommitObserver;
+  applySavedRelations?: (
+    record: StudioRecord,
+    fields: Record<string, unknown>,
+  ) => void;
+};
+
 export type DynamicFormProps = {
   /** Keep a transient copy separate from the ordinary persisted create draft. */
   ephemeralDraft?: boolean;
@@ -237,7 +269,7 @@ export type DynamicFormProps = {
     data: Record<string, unknown>,
     previous?: StudioRecord,
     relations?: RelatedRecordChanges[],
-    options?: { idempotencyKey?: string; hasTemporaryAttachments?: boolean },
+    options?: RecordFormSaveOptions,
   ) => Promise<StudioRecord | void>;
   onPersistAttachments?: (
     record: StudioRecord,
@@ -263,6 +295,7 @@ export type DynamicFormProps = {
   formActions?: React.ReactNode;
   renderFieldActions?: (field: string) => React.ReactNode;
   onValuesChange?: (values: Record<string, unknown>) => void;
+  relationEditingLocked?: boolean;
 };
 export type PendingAttachment = { field: string; files: File[] };
 export type AttachmentUploadStatus = {
@@ -299,30 +332,8 @@ function StepForm({
   formActions,
   renderFieldActions,
   onValuesChange,
-}: {
-  object: StudioObject;
-  values?: Record<string, unknown>;
-  onSave: DynamicFormProps["onSave"];
-  onPersistAttachments?: (
-    record: StudioRecord,
-    attachments: PendingAttachment[],
-    onStatus: (status: AttachmentUploadStatus) => void,
-  ) => Promise<void>;
-  onUploadTemporaryAttachment?: DynamicFormProps["onUploadTemporaryAttachment"];
-  onPersistTemporaryAttachments?: (
-    record: StudioRecord,
-    attachments: TemporaryR2Attachment[],
-  ) => Promise<void>;
-  onDiscardTemporaryAttachments?: (
-    attachments: TemporaryR2Attachment[],
-  ) => Promise<void>;
-  onCancel?: () => void;
-  onSaved?: (record: StudioRecord | void) => void;
-  submitLabel?: string;
-  formActions?: React.ReactNode;
-  renderFieldActions?: (field: string) => React.ReactNode;
-  onValuesChange?: (values: Record<string, unknown>) => void;
-}) {
+  relationEditingLocked,
+}: DynamicFormProps) {
   const t = useMessages(recordsMessages);
   const validationLocale = useAppLocale();
   const submitLabel = suppliedSubmitLabel ?? t("Guardar registro");
@@ -365,6 +376,8 @@ function StepForm({
       }
     | undefined
   >(undefined);
+  const formSetValue =
+    useRef<UseFormSetValue<Record<string, unknown>>>(undefined);
   const steps = object.config.studio?.wizard?.enabled
     ? object.config.studio.wizard.steps
     : [];
@@ -746,11 +759,12 @@ function StepForm({
       )}
       <WizardContext.Provider
         value={
-          activeStep
+          activeStep || relationEditingLocked
             ? {
-                active: activeStep.id,
-                first: steps[0].id,
-                activeTitle: activeStep.title,
+                active: activeStep?.id,
+                first: steps[0]?.id,
+                activeTitle: activeStep?.title,
+                relationEditingLocked,
               }
             : null
         }
@@ -780,7 +794,10 @@ function StepForm({
                 isManualSave
                 renderSaveButton={() =>
                   onValuesChange ? (
-                    <FormValuesObserver onChange={onValuesChange} />
+                    <FormValuesObserver
+                      onChange={onValuesChange}
+                      setValueRef={formSetValue}
+                    />
                   ) : null
                 }
                 renderLabel={({ id }) => (
@@ -978,28 +995,65 @@ function StepForm({
                       : payload !== previousWrite?.payload;
                     let saved: StudioRecord | void = previousWrite?.record;
                     if (!previousWrite?.pendingAttachments || recordChanged) {
-                      saved = temporary.length
+                      const saveOptions: RecordFormSaveOptions = {};
+                      if (temporary.length)
+                        saveOptions.hasTemporaryAttachments = true;
+                      let committedRecord: StudioRecord | undefined;
+                      let committedPayload = payload;
+                      let committedFields = fieldValues;
+                      let write: typeof confirmedWrite.current;
+                      if (
+                        related.length &&
+                        formSetValue.current &&
+                        (temporary.length || attachments.length)
+                      ) {
+                        saveOptions.applySavedRelations = (record, values) => {
+                          committedRecord = record;
+                          committedPayload = canonicalJson({
+                            ...recordData,
+                            ...values,
+                          });
+                          if (committedFields)
+                            committedFields = {
+                              ...committedFields,
+                              ...Object.fromEntries(
+                                Object.entries(values).map(([name, value]) => [
+                                  name,
+                                  JSON.stringify(value),
+                                ]),
+                              ),
+                            };
+                          if (write && confirmedWrite.current === write) {
+                            write.record = record;
+                            write.payload = committedPayload;
+                            write.fields = committedFields;
+                          }
+                          for (const [name, value] of Object.entries(values))
+                            formSetValue.current?.(name, value);
+                        };
+                      }
+                      saved = Object.keys(saveOptions).length
                         ? await onSave(
                             recordData,
                             previousWrite?.record,
                             undefined,
-                            {
-                              hasTemporaryAttachments: true,
-                            },
+                            saveOptions,
                           )
                         : previousWrite
                           ? await onSave(recordData, previousWrite.record)
                           : await onSave(recordData);
-                    }
-                    if (saved) {
-                      confirmedWrite.current = {
-                        record: saved,
-                        payload,
-                        fields: fieldValues,
-                        pendingAttachments:
-                          temporary.length > 0 || attachments.length > 0,
-                      };
-                      setSavedRecordId(saved.id);
+                      if (saved) {
+                        saved = committedRecord ?? saved;
+                        write = {
+                          record: saved,
+                          payload: committedPayload,
+                          fields: committedFields,
+                          pendingAttachments:
+                            temporary.length > 0 || attachments.length > 0,
+                        };
+                        confirmedWrite.current = write;
+                        setSavedRecordId(saved.id);
+                      }
                     }
                     if (temporary.length) {
                       if (!saved || !onPersistTemporaryAttachments)
@@ -1028,7 +1082,10 @@ function StepForm({
                     }
                     if (confirmedWrite.current)
                       confirmedWrite.current.pendingAttachments = false;
-                    onSaved?.(saved);
+                    const committed = confirmedWrite.current?.record;
+                    onSaved?.(
+                      saved && committed?.id === saved.id ? committed : saved,
+                    );
                   } catch (e) {
                     if (!(
                       !cancelledRef.current &&

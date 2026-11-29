@@ -1,3 +1,5 @@
+import type { StudioRecord } from "./metadata";
+
 /** Staged relation changes submitted together with their parent record. */
 export type RelatedRecordRow = {
   /** UUID reserved locally for a new row; never combined with id or version. */
@@ -19,4 +21,8 @@ export type RelatedRecordBundle = {
     data: Record<string, unknown>;
   };
   relations: RelatedRecordChanges[];
+};
+export type RelatedRecordBundleReceipt = {
+  data: StudioRecord;
+  related: Array<{ relationId: string; records: StudioRecord[] }>;
 };
