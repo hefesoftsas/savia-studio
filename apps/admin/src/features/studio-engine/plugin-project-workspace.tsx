@@ -101,6 +101,14 @@ export default function PluginProjectWorkspace({
   const session = useRef<PluginProjectSession | null>(null);
   const owner = useRef("");
   const latest = useRef<ProjectDraft | null>(null);
+  const copyProjectAttempt = useRef<{
+    scope: string;
+    sourceSession: PluginProjectSession;
+    snapshot: string;
+    id: string;
+  } | null>(null);
+  const tenantScope = useRef(tenantId);
+  tenantScope.current = tenantId;
   const mounted = useRef(true);
   const storeCatalogRequest = useRef(0);
   const key = (id: string) =>
@@ -290,7 +298,8 @@ export default function PluginProjectWorkspace({
   async function create(
     draft: ProjectDraft = { files: createPluginProject(), history: [] },
     recoveredId?: string,
-  ) {
+    isCurrent: () => boolean = () => true,
+  ): Promise<boolean> {
     const id = recoveredId ?? crypto.randomUUID();
     const path = `/plugin-projects/${id}`;
     const result = await request<{ data: Project }>(path, "PUT", {
@@ -306,7 +315,9 @@ export default function PluginProjectWorkspace({
         return existing;
       throw error;
     });
-    if (mounted.current) await activate(result.data);
+    if (!mounted.current || !isCurrent()) return false;
+    await activate(result.data);
+    return true;
   }
   async function importFromStore(sourceId: string, sourceVersion: string) {
     const response = await request<{
@@ -548,16 +559,55 @@ export default function PluginProjectWorkspace({
                 disabled={acting}
                 onClick={() => {
                   const draft = latest.current;
-                  const previousKey = key(project.id);
-                  if (draft)
+                  const sourceProjectId = project.id;
+                  const sourceSession = session.current;
+                  const sourceOwner = owner.current;
+                  const sourceTenant = tenantId;
+                  const previousKey = key(sourceProjectId);
+                  if (draft && sourceSession) {
+                    const snapshot = serializeDraft(draft);
+                    let attempt = copyProjectAttempt.current;
+                    if (
+                      !attempt ||
+                      attempt.scope !== previousKey ||
+                      attempt.sourceSession !== sourceSession ||
+                      attempt.snapshot !== snapshot
+                    ) {
+                      attempt = {
+                        scope: previousKey,
+                        sourceSession,
+                        snapshot,
+                        id: crypto.randomUUID(),
+                      };
+                      copyProjectAttempt.current = attempt;
+                    }
+                    const copyId = attempt.id;
+                    const sameScope = () =>
+                      mounted.current &&
+                      tenantScope.current === sourceTenant &&
+                      owner.current === sourceOwner &&
+                      key(sourceProjectId) === previousKey;
+                    const sameSnapshot = () =>
+                      latest.current !== null &&
+                      serializeDraft(latest.current) === snapshot;
+                    const isCurrent = () =>
+                      sameScope() &&
+                      session.current === sourceSession &&
+                      sameSnapshot();
                     void action(async () => {
-                      await create(draft);
+                      const activated = await create(draft, copyId, isCurrent);
+                      if (!activated) return;
+                      if (!sameScope() || !sameSnapshot()) return;
+                      if (copyProjectAttempt.current?.id === copyId)
+                        copyProjectAttempt.current = null;
+                      setError("");
                       try {
                         localStorage.removeItem(previousKey);
                       } catch {
                         /* The new server copy is already saved. */
                       }
                     });
+                  }
                 }}
               >
                 {tr("Guardar como copia", "Save as copy", "Salvar como cópia")}

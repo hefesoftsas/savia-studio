@@ -1,11 +1,20 @@
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { matchTenantApiBasePath } from "@/features/studio/studio-navigation";
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Component,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { RefreshCw } from "lucide-react";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
+import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
-import { useAppLocale, useMessages } from "@/i18n/core";
+import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
+import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { isReadAccessDenied } from "@/queries/read-state";
 import type { MyDayWidget } from "@savia/studio-shared/my-day-widgets";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
@@ -97,14 +106,22 @@ export function PluginWidgetBody({
     revision: number;
     extensions?: ExtensionInstallation[];
     failed: boolean;
+    retryAt?: number;
   }>();
   const [revision, setRevision] = useState(0);
-  const retry = () => setRevision((value) => value + 1);
+  const current = verification?.scope === scope ? verification : undefined;
+  const retryAt = current?.retryAt;
+  const retryDisabled = useRetryBlocked(retryAt);
+  const isRateLimited = useEffectEvent(() => retryIsBlocked(retryAt));
+  const retry = () => {
+    if (!retryIsBlocked(retryAt)) setRevision((value) => value + 1);
+  };
   const tenantId = matchTenantApiBasePath(apiBasePath);
   useRealtimeRefresh({
     topics: ["studio"],
     tenantId: Number(tenantId),
     enabled: tenantId !== undefined && Boolean(apiClient) && !readsPaused,
+    blocked: retryDisabled,
     refreshScope: scope,
     refresh: retry,
   });
@@ -113,6 +130,12 @@ export function PluginWidgetBody({
   useEffect(() => {
     const { apiClient, apiBasePath, readsPaused } = scope;
     if (!apiClient || !ref || readsPaused) return;
+    if (isRateLimited()) {
+      setVerification((previous) =>
+        previous?.scope === scope ? { ...previous, revision } : previous,
+      );
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     void listWidgetExtensions(apiClient, apiBasePath, { signal }).then(
@@ -134,6 +157,7 @@ export function PluginWidgetBody({
               ? previous.extensions
               : undefined,
           failed: true,
+          retryAt: retryDeadlineFromError(reason),
         }));
       },
     );
@@ -148,16 +172,28 @@ export function PluginWidgetBody({
     [apiClient, ref, apiBasePath],
   );
 
-  const current = verification?.scope === scope ? verification : undefined;
   if (!ref || !current) return <PluginWidgetSkeleton />;
+  const retryTime = formatRetryTime(
+    { status: 429, retryAt },
+    intlLocale(locale),
+  );
+  const message = t("Could not verify this widget extension.");
+  const error = retryTime
+    ? `${message} ${t("You can retry from %{p0}.", { p0: retryTime })}`
+    : message;
   if (!current.extensions) {
     if (current.revision !== revision) return <PluginWidgetSkeleton />;
-    const message = t("Could not verify this widget extension.");
     return (
       <Alert aria-label={message}>
         <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-          <span>{message}</span>
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
+          <span>{error}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={retry}
+            disabled={retryDisabled}
+          >
             <RefreshCw className="size-3.5" aria-hidden="true" />
             {t("Retry")}
           </Button>
@@ -227,12 +263,9 @@ export function PluginWidgetBody({
     <>
       <ReadRefreshStatus
         refreshing={current.revision !== revision}
-        error={
-          current.failed
-            ? t("Could not verify this widget extension.")
-            : undefined
-        }
+        error={current.failed ? error : undefined}
         onRetry={retry}
+        retryDisabled={retryDisabled}
       />
       {content}
     </>

@@ -30,6 +30,7 @@ function setup(
     connectedListResponse?: Promise<Response>;
     providerErrorStatus?: number;
     providersResponse?: Promise<Response>;
+    loseLocalCreateResponseOnce?: boolean;
     initialLocal?: unknown;
     providers?: {
       provider: string;
@@ -50,6 +51,7 @@ function setup(
   const connectedFiles: unknown[] = [];
   const connectedPosts: FormData[] = [];
   let failedConnected = false;
+  let lostLocalCreateResponse = false;
   const apiClient = new ApiClient({
     baseUrl: "https://savia.test",
     tokenSource: { getAccessToken: async () => null },
@@ -137,8 +139,16 @@ function setup(
             { status: 503 },
           );
         const file = (init.body as FormData).get("file") as File;
+        const sourceKey = (init.body as FormData).get("sourceKey");
+        const existing = sourceKey
+          ? files.find(
+              (candidate) =>
+                (candidate as { sourceKey?: string }).sourceKey === sourceKey,
+            )
+          : undefined;
+        if (existing) return Response.json({ data: existing });
         const saved = {
-          id: "doc-1",
+          id: `doc-${files.length + 1}`,
           role: "owner",
           ownerName: "Owner",
           name: file.name,
@@ -146,8 +156,13 @@ function setup(
           size: file.size,
           version: 1,
           updatedAt: "2026-10-02T10:00:00Z",
+          ...(typeof sourceKey === "string" ? { sourceKey } : {}),
         };
         files.push(saved);
+        if (options.loseLocalCreateResponseOnce && !lostLocalCreateResponse) {
+          lostLocalCreateResponse = true;
+          throw new Error("Connection lost after save");
+        }
         return Response.json({ data: saved });
       }
       if (pathname === "/v1/office-documents" && options.localListResponse)
@@ -250,6 +265,54 @@ it("preserves the creation form and offers retry after failed persistence", asyn
   expect(
     screen.queryByRole("link", { name: "Budget.xlsx" }),
   ).not.toBeInTheDocument();
+});
+
+it("reuses a source key when a saved local document response is lost", async () => {
+  const view = setup(false, { loseLocalCreateResponseOnce: true });
+  await screen.findByText("You have no documents yet");
+  fireEvent.change(screen.getByRole("textbox", { name: "Document name" }), {
+    target: { value: "Budget" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Connection lost after save",
+  );
+  const firstSourceKey = (view.files[0] as { sourceKey?: string }).sourceKey;
+  expect(firstSourceKey).toMatch(/^[0-9a-f-]{36}$/i);
+
+  fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+  expect(
+    await screen.findByRole("link", { name: "Budget.xlsx" }),
+  ).toBeVisible();
+  expect(view.files).toHaveLength(1);
+  expect((view.files[0] as { sourceKey?: string }).sourceKey).toBe(
+    firstSourceKey,
+  );
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Document name" }), {
+    target: { value: "Budget revised" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+  await waitFor(() => expect(view.files).toHaveLength(2));
+  expect(
+    await screen.findAllByRole("link", { name: "Budget.xlsx" }),
+  ).toHaveLength(2);
+  const revisedSourceKey = (view.files[1] as { sourceKey?: string }).sourceKey;
+  expect(revisedSourceKey).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(revisedSourceKey).not.toBe(firstSourceKey);
+
+  fireEvent(window, new Event("savia:active-tenant-changed"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Document name" }), {
+    target: { value: "Budget revised" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+  expect(
+    await screen.findAllByRole("link", { name: "Budget.xlsx" }),
+  ).toHaveLength(3);
+  expect(view.files).toHaveLength(3);
+  expect((view.files[2] as { sourceKey?: string }).sourceKey).not.toBe(
+    revisedSourceKey,
+  );
 });
 
 it("creates a Google Drive document, persists its link, and lists it after reload", async () => {

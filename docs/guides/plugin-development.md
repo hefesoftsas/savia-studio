@@ -283,8 +283,10 @@ and workspace. **Create plugin** lists saved projects and offers a new project.
 The editor loads after you open, create, or import a project.
 Saved projects can be deleted from that list without deleting published releases.
 Each save uses optimistic versioning; a conflicting save leaves the draft intact
-and offers retry or saving a separate copy. A scoped browser recovery copy protects
-pending edits across reloads when local storage is available. The editor warns
+and offers retry or saving a separate copy. If **Save as copy** loses its
+response, retrying it with the same draft opens the copy if it was saved.
+A scoped browser recovery copy protects pending edits across reloads when local
+storage is available. The editor warns
 before unloading while a server save is still pending, including when undoing
 the edit that is being saved. If its response is lost, Retry checks whether the
 next server version matches an unconfirmed save. Once confirmed, newer edits

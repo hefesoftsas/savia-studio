@@ -99,6 +99,51 @@ describe("PluginWidgetBody", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])(
+    "honors the catalog Retry-After deadline with a loaded catalog %s",
+    async (loaded) => {
+      vi.useFakeTimers();
+      try {
+        const get = vi.fn().mockResolvedValue(catalog(false));
+        if (loaded) get.mockResolvedValueOnce(catalog(false));
+        get.mockRejectedValueOnce(
+          new ApiClientError(
+            429,
+            "RATE_LIMITED",
+            "Too many requests",
+            undefined,
+            Date.now() + 30_000,
+          ),
+        );
+        render(
+          <PluginWidgetBody apiClient={apiWithCatalog(get)} widget={widget} />,
+        );
+        await act(async () => {});
+        if (loaded) await act(async () => realtime.refresh?.());
+
+        const readsAfterError = loaded ? 2 : 1;
+        const retry = screen.getByRole("button", { name: "Reintentar" });
+        expect(retry).toBeDisabled();
+        expect(screen.getByText(/Puedes reintentar a partir de/)).toBeVisible();
+        expect(Boolean(screen.queryByText(enableMessage))).toBe(loaded);
+
+        fireEvent.click(retry);
+        await act(async () => realtime.refresh?.());
+        expect(get).toHaveBeenCalledTimes(readsAfterError);
+
+        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        expect(retry).toBeEnabled();
+        fireEvent.click(retry);
+        await act(async () => {});
+        expect(screen.getByText(enableMessage)).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+        expect(get).toHaveBeenCalledTimes(readsAfterError + 1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(["organization", "account", "API client"])(
     "rechecks installation before rendering a widget after changing the %s",
     async (change) => {

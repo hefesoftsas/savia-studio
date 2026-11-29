@@ -328,6 +328,221 @@ it("flushes editor changes and returns to the project list when the IDE closes",
   expect(writes[0].files["entry.tsx"]).toBe("edited before close");
   expect(await screen.findByText("Tus proyectos de plugins")).toBeVisible();
 });
+it("reconciles a Save as copy retry after its first response is lost", async () => {
+  const projects = new Map<string, Record<string, unknown>>();
+  let sourceId = "";
+  const copyIds: string[] = [];
+  let copyReconciliationUnavailable = false;
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 1,
+    pluginTransport: async (path, init) => {
+      if (path === "/api/plugin-projects") return Response.json({ data: [] });
+      if (path.endsWith("/registry"))
+        return Response.json({ canPublish: false });
+      if (path.startsWith("/api/plugin-projects/") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        const projectId = path.split("/").at(-1)!;
+        if (body.version === 0 && !sourceId) {
+          sourceId = projectId;
+          const created = { ...body, id: projectId, version: 1 };
+          projects.set(projectId, created);
+          return Response.json({ data: created });
+        }
+        if (projectId === sourceId) {
+          return Response.json(
+            { error: "Source save failed" },
+            { status: 503 },
+          );
+        }
+        copyIds.push(projectId);
+        if (projects.has(projectId))
+          return Response.json(
+            { error: "Project already exists" },
+            { status: 409 },
+          );
+        const copy: Record<string, unknown> = {
+          ...body,
+          id: projectId,
+          version: 1,
+        };
+        projects.set(projectId, copy);
+        if (copyIds.length === 1) {
+          copyReconciliationUnavailable = true;
+          return Response.json(
+            { error: "Copy response lost" },
+            { status: 503 },
+          );
+        }
+        return Response.json({ data: copy });
+      }
+      if (path.startsWith("/api/plugin-projects/")) {
+        const projectId = path.split("/").at(-1)!;
+        const saved = projects.get(projectId);
+        if (saved && copyReconciliationUnavailable) {
+          copyReconciliationUnavailable = false;
+          return Response.json(
+            { error: "Reconciliation unavailable" },
+            { status: 503 },
+          );
+        }
+        return saved
+          ? Response.json({ data: saved })
+          : new Response(null, { status: 404 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    },
+  });
+  render(<Workspace tenantId={1} onClose={() => {}} onPublished={() => {}} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Nuevo proyecto" }),
+  );
+  const source = await screen.findByRole("textbox", { name: "source" });
+  fireEvent.change(source, { target: { value: "edited source" } });
+  expect(await screen.findByText(/Source save failed/)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Guardar como copia" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Copy response lost",
+  );
+  expect(projects.size).toBe(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Guardar como copia" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("save-status")).toHaveTextContent("Guardado"),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await screen.findByRole("textbox", { name: "source" })).toHaveValue(
+    "edited source",
+  );
+  expect(copyIds).toHaveLength(2);
+  expect(new Set(copyIds).size).toBe(1);
+  expect(projects.size).toBe(2);
+});
+it("does not activate a Save as copy result after its source session ends", async () => {
+  let resolveCopy!: (response: Response) => void;
+  const copyResponse = new Promise<Response>((resolve) => {
+    resolveCopy = resolve;
+  });
+  const recoveredSource = "edited source";
+  const close = vi.fn();
+  let copyId = "";
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 1,
+    pluginTransport: async (path, init) => {
+      if (path === "/api/plugin-projects")
+        return Response.json({ data: [{ id, label: "Draft", version: 1 }] });
+      if (path.endsWith("/registry"))
+        return Response.json({ canPublish: false });
+      if (
+        path === `/api/plugin-projects/${id}` &&
+        (!init?.method || init.method === "GET")
+      )
+        return Response.json({ data: { id, files, history: [], version: 1 } });
+      if (init?.method === "PUT" && path === `/api/plugin-projects/${id}`)
+        return Response.json({ error: "Source save failed" }, { status: 503 });
+      if (init?.method === "PUT") {
+        copyId = path.split("/").at(-1)!;
+        return copyResponse;
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    },
+  });
+  render(<Workspace tenantId={1} onClose={close} onPublished={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Draft" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "source" }), {
+    target: { value: recoveredSource },
+  });
+  expect(await screen.findByText(/Source save failed/)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Guardar como copia" }));
+  await waitFor(() => expect(copyId).not.toBe(""));
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:session-cleared"));
+  });
+  await act(async () =>
+    resolveCopy(
+      Response.json({
+        data: {
+          id: copyId,
+          files: { ...files, "entry.tsx": recoveredSource },
+          history: [],
+          version: 1,
+        },
+      }),
+    ),
+  );
+
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "source" })).toBeNull(),
+  );
+  expect(close).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(`savia:plugin-project:alice:1:${id}`)).toContain(
+    recoveredSource,
+  );
+});
+it("does not activate a copy after the source draft changes during its request", async () => {
+  let resolveCopy!: (response: Response) => void;
+  let copyId = "";
+  let copyBody: Record<string, any> | undefined;
+  const copyResponse = new Promise<Response>((resolve) => {
+    resolveCopy = resolve;
+  });
+  const close = vi.fn();
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 1,
+    pluginTransport: async (path, init) => {
+      if (path === "/api/plugin-projects")
+        return Response.json({ data: [{ id, label: "Draft", version: 1 }] });
+      if (path.endsWith("/registry"))
+        return Response.json({ canPublish: false });
+      if (
+        path === `/api/plugin-projects/${id}` &&
+        (!init?.method || init.method === "GET")
+      )
+        return Response.json({ data: { id, files, history: [], version: 1 } });
+      if (init?.method === "PUT" && path === `/api/plugin-projects/${id}`)
+        return Response.json({ error: "Source save failed" }, { status: 503 });
+      if (init?.method === "PUT") {
+        copyId = path.split("/").at(-1)!;
+        copyBody = JSON.parse(String(init.body));
+        return copyResponse;
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    },
+  });
+  render(<Workspace tenantId={1} onClose={close} onPublished={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Draft" }));
+  const source = await screen.findByRole("textbox", { name: "source" });
+  fireEvent.change(source, { target: { value: "copy snapshot" } });
+  expect(await screen.findByText(/Source save failed/)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Guardar como copia" }));
+  await waitFor(() => expect(copyId).not.toBe(""));
+  fireEvent.change(source, { target: { value: "newer source edit" } });
+  await act(async () =>
+    resolveCopy(
+      Response.json({
+        data: {
+          ...copyBody,
+          id: copyId,
+          version: 1,
+        },
+      }),
+    ),
+  );
+
+  expect(await screen.findByRole("textbox", { name: "source" })).toHaveValue(
+    "newer source edit",
+  );
+  expect(close).not.toHaveBeenCalled();
+  expect(localStorage.getItem(`savia:plugin-project:alice:1:${id}`)).toContain(
+    "newer source edit",
+  );
+});
 it("loads the selected release source into a new project and clears the deep link", async () => {
   const calls: string[] = [];
   setStudioRuntime({
