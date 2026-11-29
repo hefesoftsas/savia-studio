@@ -133,6 +133,104 @@ it("does not retain a response from a cleared session", async () => {
   await assertion;
   expect(client.cachedDocument("notes")).toBeUndefined();
 });
+
+const pageOperations: Array<
+  [string, (client: PagesClient) => Promise<unknown>]
+> = [
+  ["archive export", (client) => client.exportAll()],
+  [
+    "archive import",
+    (client) =>
+      client.importArchive({
+        format: "savia-pages",
+        version: 1,
+        exportedAt: page.updatedAt,
+        pages: [],
+        files: [],
+      }),
+  ],
+  ["page creation", (client) => client.create({ title: "New page" })],
+  [
+    "link capture",
+    (client) =>
+      client.capture({
+        captureId: "capture-1",
+        title: "Captured page",
+        url: "https://example.test/article",
+      }),
+  ],
+  ["page deletion", (client) => client.remove(page.id, page.version)],
+  ["revision listing", (client) => client.revisions(page.id)],
+  ["revision reading", (client) => client.revision(page.id, page.version)],
+  [
+    "revision restoration",
+    (client) => client.restore(page.id, 1, page.version),
+  ],
+  ["history clearing", (client) => client.clearHistory(page.id, page.version)],
+  ["member listing", (client) => client.members()],
+  ["sharing review", (client) => client.shares(page.id)],
+  ["sharing update", (client) => client.share(page.id, [], page.version)],
+  ["public link listing", (client) => client.publicLinks(page.id)],
+  ["public link creation", (client) => client.createPublicLink(page.id)],
+  [
+    "public link shortening",
+    (client) => client.shortenPublicLink(page.id, "link"),
+  ],
+  [
+    "public link revocation",
+    (client) => client.revokePublicLink(page.id, "link"),
+  ],
+];
+
+it.each(pageOperations)(
+  "keeps %s in the session that requested it",
+  async (_name, operation) => {
+    let resolveToken!: (value: string) => void;
+    const getAccessToken = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveToken = resolve;
+        }),
+    );
+    const fetcher = vi.fn(async () => new Response(null, { status: 403 }));
+    const client = new PagesClient(
+      new ApiClient({
+        baseUrl: "https://savia.test",
+        tokenSource: { getAccessToken },
+        fetcher,
+      }),
+    );
+    const completion = operation(client).catch((error: unknown) => error);
+    await waitFor(() => expect(getAccessToken).toHaveBeenCalledOnce());
+    window.dispatchEvent(new Event("savia:principal-changed"));
+    resolveToken("next-account");
+
+    expect(await completion).toEqual(new Error("Page session changed"));
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it("cancels an in-progress revision request on sign-out and discards its response", async () => {
+  const { client, fetcher } = setup();
+  let finish!: (response: Response) => void;
+  fetcher.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const completion = client
+    .revision(page.id, 1)
+    .catch((error: unknown) => error);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+
+  window.dispatchEvent(new Event("savia:session-cleared"));
+  finish(Response.json({ data: { title: page.title, content: [] } }));
+
+  expect(await completion).toEqual(new Error("Page session changed"));
+  expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});
+
 it("does not share private document snapshots between API clients", async () => {
   const first = setup();
   const second = setup();

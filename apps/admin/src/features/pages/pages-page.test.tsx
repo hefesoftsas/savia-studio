@@ -1176,6 +1176,123 @@ it("imports new pages and refreshes the Pages navigation", async () => {
   );
 });
 
+it("discards an archive being read when the session changes", async () => {
+  let importRequests = 0;
+  let readStarted = false;
+  let finishRead!: (contents: string) => void;
+  const archive = {
+    format: "savia-pages",
+    version: 1,
+    exportedAt: "2026-10-02T10:00:00.000Z",
+    pages: [],
+    files: [],
+  };
+  const freshArchive = { ...archive, exportedAt: "2026-10-03T10:00:00.000Z" };
+  const importedArchives: unknown[] = [];
+  renderPagesHome(async (input, init) => {
+    if (
+      new URL(String(input)).pathname === "/v1/pages/import" &&
+      init?.method === "POST"
+    ) {
+      importRequests++;
+      importedArchives.push(JSON.parse(String(init.body)));
+      return Response.json({ data: { pages: 0, folders: 0, files: 0 } });
+    }
+    return Response.json({ data: [] });
+  });
+  const user = userEvent.setup();
+  await openPagesOptions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
+  const file = new File([JSON.stringify(archive)], "old-session.json", {
+    type: "application/json",
+  });
+  const reading = new Promise<string>((resolve) => {
+    finishRead = resolve;
+  });
+  Object.defineProperty(file, "text", {
+    value: () => {
+      readStarted = true;
+      return reading;
+    },
+  });
+  await user.upload(screen.getByLabelText("Choose archive"), file);
+  await user.click(screen.getByRole("button", { name: "Import archive" }));
+  await waitFor(() => expect(readStarted).toBe(true));
+  act(() => window.dispatchEvent(new Event("savia:session-cleared")));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await openPagesOptions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
+  expect(screen.queryByText(/Selected archive:/)).not.toBeInTheDocument();
+  await user.upload(
+    screen.getByLabelText("Choose archive"),
+    new File([JSON.stringify(freshArchive)], "new-session.json", {
+      type: "application/json",
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Import archive" }));
+  await waitFor(() => expect(importRequests).toBe(1));
+  finishRead(JSON.stringify(archive));
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(importedArchives).toEqual([freshArchive]);
+  expect(screen.getByRole("status")).toHaveTextContent(/Pages: 0/);
+});
+
+it("discards an archive being read after page-index access is denied", async () => {
+  let denyIndex = false;
+  let finishRead!: (contents: string) => void;
+  let importRequests = 0;
+  const archive = {
+    format: "savia-pages",
+    version: 1,
+    exportedAt: "2026-10-02T10:00:00.000Z",
+    pages: [],
+    files: [],
+  };
+  const { api } = renderPagesHome(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/v1/pages" && denyIndex)
+      return Response.json({ error: "Access denied" }, { status: 403 });
+    if (path === "/v1/pages/import" && init?.method === "POST") {
+      importRequests++;
+      return Response.json({ data: { pages: 0, folders: 0, files: 0 } });
+    }
+    return Response.json({ data: [] });
+  });
+  const user = userEvent.setup();
+  await openPagesOptions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
+  const file = new File([JSON.stringify(archive)], "denied-session.json", {
+    type: "application/json",
+  });
+  const reading = new Promise<string>((resolve) => {
+    finishRead = resolve;
+  });
+  let readStarted = false;
+  Object.defineProperty(file, "text", {
+    value: () => {
+      readStarted = true;
+      return reading;
+    },
+  });
+  await user.upload(screen.getByLabelText("Choose archive"), file);
+  await user.click(screen.getByRole("button", { name: "Import archive" }));
+  await waitFor(() => expect(readStarted).toBe(true));
+  denyIndex = true;
+  act(() => publishPageChange({ api }));
+  await screen.findByRole("button", { name: "Retry page list" });
+  expect(screen.queryByText(/Selected archive:/)).not.toBeInTheDocument();
+  finishRead(JSON.stringify(archive));
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(importRequests).toBe(0);
+  expect(screen.queryByText(/Pages imported/)).not.toBeInTheDocument();
+});
+
 it("rejects malformed and oversized archives before making an import request", async () => {
   let importRequests = 0;
   renderPagesHome(async (input, init) => {
