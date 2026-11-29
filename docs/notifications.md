@@ -61,6 +61,9 @@ worker is no longer part of the scheduler.
   (bulk reads are idempotent, capped at 100 with resumable cursors).
   Cursors support Unicode delivery IDs and remain compatible with earlier
   cursors. Invalid cursor contents return HTTP 400.
+  The inbox follows Savia's workspace host checks. If a workspace URL does
+  not match your membership, open your dedicated workspace URL or Savia's
+  main site.
 - **Mark all as read** follows every cursor and covers account notices and
   notices from the current workspace. While the inbox stays open, retrying
   after a partial failure resumes the failed batch from its saved cursor.
