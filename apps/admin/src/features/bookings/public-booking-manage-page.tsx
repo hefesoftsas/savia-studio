@@ -46,6 +46,17 @@ type ManageBootstrap = {
   leadMinutes: number;
   canReschedule: boolean;
 };
+type RescheduleTime = { startsAt: string; displayTimeZone: string };
+type ChangeToVerify =
+  { kind: "cancel" } | ({ kind: "reschedule" } & RescheduleTime);
+
+function isConfirmedAt(reservation: Reservation, startsAt: string) {
+  return (
+    reservation.status === "confirmed" &&
+    Date.parse(reservation.startsAt) === Date.parse(startsAt)
+  );
+}
+
 function timeForZone(iso: string, zone: string, locale: string) {
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -96,14 +107,13 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
-  const [needsVerification, setNeedsVerification] = useState(false);
+  const [changeToVerify, setChangeToVerify] = useState<ChangeToVerify>();
+  const needsVerification = changeToVerify !== undefined;
   const [closedDeadline, setClosedDeadline] = useState<number>();
   const [rescheduling, setRescheduling] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [rescheduleConfirmation, setRescheduleConfirmation] = useState<{
-    startsAt: string;
-    displayTimeZone: string;
-  }>();
+  const [rescheduleConfirmation, setRescheduleConfirmation] =
+    useState<RescheduleTime>();
   const [selection, setSelection] = useState<BookingSelection>();
   const [displayTimeZone, setDisplayTimeZone] = useState("");
   const [slotsReady, setSlotsReady] = useState(false);
@@ -211,16 +221,22 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     setError(message);
   }
 
-  function requireVerification() {
+  function showRescheduleConfirmation(confirmedTime: RescheduleTime) {
+    closeRescheduleReview();
+    setRescheduleConfirmation(confirmedTime);
+  }
+
+  function requireVerification(change: ChangeToVerify) {
     closeRescheduleReview();
     setRefreshError("");
-    setNeedsVerification(true);
+    setChangeToVerify(change);
   }
 
   function showUnavailableAppointment() {
     invalidateRefresh();
     setBootstrap(undefined);
     setCanRetryLoad(false);
+    setChangeToVerify(undefined);
     setRescheduleConfirmation(undefined);
     closeRescheduleReview();
   }
@@ -262,7 +278,18 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       )
         throw new Error("The appointment refresh returned stale data");
       updateBootstrap(data);
-      setNeedsVerification(false);
+      setChangeToVerify(undefined);
+
+      if (
+        changeToVerify?.kind === "reschedule" &&
+        isConfirmedAt(data.reservation, changeToVerify.startsAt)
+      ) {
+        showRescheduleConfirmation({
+          startsAt: data.reservation.startsAt,
+          displayTimeZone: changeToVerify.displayTimeZone,
+        });
+        return;
+      }
 
       const moved =
         data.reservation.status === "confirmed" &&
@@ -321,9 +348,12 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     return true;
   }
 
-  async function verifyAppointmentAfterChange(previous: Reservation) {
+  async function verifyAppointmentAfterChange(
+    previous: Reservation,
+    change: ChangeToVerify,
+  ) {
     if (readIsBlocked()) {
-      requireVerification();
+      requireVerification(change);
       return;
     }
     setReadLimit(undefined);
@@ -345,7 +375,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       rememberReadDeadline(limit?.retryAt);
       setReadLimit(limit);
     }
-    requireVerification();
+    requireVerification(change);
   }
 
   async function cancel() {
@@ -378,7 +408,12 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       const failureMessage = t(
         "This booking could not be cancelled. Refresh the page and retry.",
       );
-      const current = await verifyAppointmentAfterChange(bootstrap.reservation);
+      const current = await verifyAppointmentAfterChange(
+        bootstrap.reservation,
+        {
+          kind: "cancel",
+        },
+      );
       if (!current) return;
       if (current.reservation.status === "cancelled") {
         setRescheduleConfirmation(undefined);
@@ -414,7 +449,10 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       !checkChangeDeadline()
     )
       return;
-    const submittedStartsAt = selection.slot.startsAt;
+    const requestedTime = {
+      startsAt: selection.slot.startsAt,
+      displayTimeZone: selection.displayTimeZone,
+    };
     invalidateRefresh();
     setBusy(true);
     setWriteLimit(undefined);
@@ -427,16 +465,14 @@ function PublicBookingManagementLink({ token }: { token: string }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             version: bootstrap.reservation.version,
-            startsAt: submittedStartsAt,
+            startsAt: requestedTime.startsAt,
           }),
         },
       );
       updateReservation(nextReservation);
-      setRescheduling(false);
-      setReviewing(false);
-      setRescheduleConfirmation({
+      showRescheduleConfirmation({
         startsAt: nextReservation.startsAt,
-        displayTimeZone: selection.displayTimeZone,
+        displayTimeZone: requestedTime.displayTimeZone,
       });
     } catch (requestError) {
       if (deferThrottledWrite(requestError)) return;
@@ -451,18 +487,22 @@ function PublicBookingManagementLink({ token }: { token: string }) {
         return;
       }
 
-      const current = await verifyAppointmentAfterChange(bootstrap.reservation);
+      const current = await verifyAppointmentAfterChange(
+        bootstrap.reservation,
+        {
+          kind: "reschedule",
+          ...requestedTime,
+        },
+      );
       if (!current) return;
 
       const currentStart = Date.parse(current.reservation.startsAt);
       const confirmed = current.reservation.status === "confirmed";
-      if (confirmed && currentStart === Date.parse(submittedStartsAt)) {
-        setRescheduleConfirmation({
+      if (isConfirmedAt(current.reservation, requestedTime.startsAt)) {
+        showRescheduleConfirmation({
           startsAt: current.reservation.startsAt,
-          displayTimeZone: selection.displayTimeZone,
+          displayTimeZone: requestedTime.displayTimeZone,
         });
-        setRescheduling(false);
-        setReviewing(false);
         return;
       }
 

@@ -241,6 +241,8 @@ Choose **Reschedule** from the private management page to use the same inline ca
 If the management page cannot verify the result of a cancellation or reschedule,
 choose **Refresh appointment**. Further changes are available once the page has
 loaded the current reservation and confirmed it can still be changed.
+If the refresh confirms the requested new time, the confirmation shows it in
+the time zone chosen before submitting the change.
 
 If the server rejects availability while the calendar is open, the management
 page rechecks the appointment and closes the calendar if the appointment moved

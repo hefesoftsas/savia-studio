@@ -936,15 +936,23 @@ it.each(["cancel", "reschedule"])(
   },
 );
 
-it.each(["cancel", "reschedule"])(
-  "requires a successful appointment refresh before allowing changes after an unverified %s",
-  async (action) => {
+it.each([
+  { action: "cancel", movedElsewhere: false },
+  { action: "reschedule", movedElsewhere: false },
+  { action: "reschedule", movedElsewhere: true },
+])(
+  "recovers an unverified $action after a successful refresh (moved elsewhere: $movedElsewhere)",
+  async ({ action, movedElsewhere }) => {
     const changed =
       action === "cancel"
         ? confirmedReservation({ status: "cancelled", version: 8 })
         : confirmedReservation({
-            startsAt: "2026-10-06T15:00:00Z",
-            endsAt: "2026-10-06T15:30:00Z",
+            startsAt: movedElsewhere
+              ? "2026-10-07T16:00:00Z"
+              : "2026-10-06T11:00:00-04:00",
+            endsAt: movedElsewhere
+              ? "2026-10-07T16:30:00Z"
+              : "2026-10-06T11:30:00-04:00",
             version: 8,
           });
     let reads = 0;
@@ -966,7 +974,10 @@ it.each(["cancel", "reschedule"])(
       fireEvent.click(
         await screen.findByRole("button", { name: "Reschedule" }),
       );
-      fireEvent.click(await screen.findByRole("button", { name: "10:00 AM" }));
+      fireEvent.change(await screen.findByLabelText("Time zone"), {
+        target: { value: "America/New_York" },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "11:00 AM" }));
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     }
     fireEvent.click(
@@ -991,8 +1002,22 @@ it.each(["cancel", "reschedule"])(
     fireEvent.click(refresh);
     if (action === "cancel") {
       expect(await screen.findByText("Cancelled")).toBeVisible();
+    } else if (movedElsewhere) {
+      expect(
+        await screen.findByText(
+          "This appointment was rescheduled. Review the updated time before making another change.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+      expect(
+        screen.queryByText("Your appointment has been updated."),
+      ).toBeNull();
+      expect(cancel).toBeEnabled();
     } else {
-      expect(await screen.findByText(/Oct 6, 2026, 10:00 AM/)).toBeVisible();
+      expect(
+        await screen.findByText("Your appointment has been updated."),
+      ).toBeVisible();
+      expect(screen.getByText("America/New_York")).toBeVisible();
       expect(cancel).toBeEnabled();
     }
     expect(
