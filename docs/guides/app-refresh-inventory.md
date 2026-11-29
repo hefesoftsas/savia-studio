@@ -123,6 +123,11 @@ current page again. Temporary failures keep the last loaded cards visible.
 Grouped summaries discard obsolete counts after the same definitive failures
 or a disconnected HubSpot connection. They can be retried independently of
 the list. Changing the grouping field loads a summary for the new field.
+Opening a HubSpot record uses one record read. Its associations load separately.
+If the record read reports denied access, a missing record, or a disconnected
+HubSpot connection, Studio hides the record details and discards their cached
+copies. A later temporary error cannot restore those details. The record opens
+again after a successful read.
 
 ## Controlled browser evidence
 

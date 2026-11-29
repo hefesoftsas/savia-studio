@@ -689,6 +689,99 @@ it("does not infer a collection for a record link with no collection identifier"
   expect(navigate).not.toHaveBeenCalled();
 });
 
+it.each([
+  {
+    status: 409,
+    code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+    object: hubspotContacts,
+  },
+  { status: 410, code: "RECORD_GONE", object: agencyProfiles },
+])(
+  "discards a cached record after a definitive $status response",
+  async ({ status, code, object }) => {
+    const collection = object.name;
+    const queryClient = createStudioQueryClient();
+    const queryKey = ["open-record", collection, "12"];
+    const detailKey = ["record-detail", collection, "12", 1];
+    const currentRecord = {
+      id: "12",
+      firstname: "Previous record",
+      name: "Previous record",
+    };
+    const freshRecord = {
+      id: "12",
+      firstname: "Current record",
+      name: "Current record",
+    };
+    const recordRequest = vi
+      .fn()
+      .mockImplementationOnce(() => Response.json({ data: currentRecord }))
+      .mockImplementationOnce(() =>
+        Response.json(
+          { error: { code, message: "Record unavailable" } },
+          { status },
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Temporary read failure" }, { status: 503 }),
+      )
+      .mockImplementationOnce(() => Response.json({ data: freshRecord }));
+    const readDetails = vi.fn(() => {
+      const record =
+        recordRequest.mock.calls.length === 1 ? currentRecord : freshRecord;
+      return Response.json({ data: { record, relations: [] } });
+    });
+    if (object === hubspotContacts)
+      queryClient.setQueryData(detailKey, {
+        data: {
+          record: { ...currentRecord, firstname: "Older record" },
+          relations: [],
+        },
+      });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path) => {
+        if (path === "/api/objects") return Response.json({ data: [object] });
+        if (path === `/api/records/${collection}/12`) return recordRequest();
+        if (path.startsWith(`/api/record-detail/${collection}/12?`))
+          return readDetails();
+        return Response.json({ data: [], total: 0 });
+      },
+    });
+    render(
+      <Root
+        embedded
+        search={`object=${collection}&view=records&record=12`}
+        queryClient={queryClient}
+      />,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Previous record" }),
+    ).toBeVisible();
+    if (object === hubspotContacts) expect(readDetails).not.toHaveBeenCalled();
+    else
+      await waitFor(() =>
+        expect(queryClient.getQueryData(detailKey)).toBeDefined(),
+      );
+    const refresh = () =>
+      act(async () => queryClient.invalidateQueries({ queryKey }));
+    await refresh();
+    expect(await screen.findByText("Record unavailable")).toBeVisible();
+    expect(screen.queryAllByText("Previous record")).toHaveLength(0);
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+    expect(queryClient.getQueryData(detailKey)).toBeUndefined();
+    await refresh();
+    expect(await screen.findByText("Temporary read failure")).toBeVisible();
+    expect(screen.queryAllByText("Previous record")).toHaveLength(0);
+    await refresh();
+    expect(
+      await screen.findByRole("heading", { name: "Current record" }),
+    ).toBeVisible();
+    if (object === hubspotContacts) expect(readDetails).not.toHaveBeenCalled();
+  },
+);
+
 it("retries catalog verification without changing a saved record link", async () => {
   const object = { ...agencyProfiles, name: "orders", label: "Orders" };
   const record = { id: "12", displayName: "Linked order" };

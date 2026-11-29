@@ -763,13 +763,22 @@ function App({
       !!object &&
       collectionCapabilities(object).read &&
       (view === "records" || view === "edit"),
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
   });
-  const detailStatus = (detailQuery.error as { status?: number } | null)
-    ?.status;
   const detailUnavailable =
     isReadAccessDenied(detailQuery.error) ||
-    detailStatus === 404 ||
-    detailStatus === 410;
+    isReadMissing(detailQuery.error) ||
+    isHubspotConnectionUnavailable(detailQuery.error);
+  useEffect(() => {
+    if (!detailUnavailable || !recordId) return;
+    activeQueryClient.removeQueries({
+      queryKey: ["record-detail", resolvedObjectName, recordId],
+      type: "inactive",
+    });
+  }, [activeQueryClient, detailUnavailable, recordId, resolvedObjectName]);
   const editing =
     view === "create"
       ? "new"
