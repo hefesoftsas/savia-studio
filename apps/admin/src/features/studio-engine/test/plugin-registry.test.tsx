@@ -137,3 +137,48 @@ it("installs the imported pinned version explicitly", async () => {
   );
   expect(await screen.findByText("Versión instalada")).toBeInTheDocument();
 });
+
+it.each(["workspace inventory", "confirmed installation"])(
+  "blocks installing an older copy based on the %s",
+  async (source) => {
+    const newer = { ...release, version: "1.3.0", sha256: "b".repeat(64) };
+    vi.mocked(api).mockImplementation(async (path) =>
+      path === "/plugin-store/registry"
+        ? { configured: true, data: [release, newer], cursor: null }
+        : { data: { id: release.id, version: newer.version, enabled: true } },
+    );
+    const onImported = vi.fn().mockRejectedValue(new Error("Offline"));
+    render(
+      <PluginRegistry
+        onImported={onImported}
+        workspaceVersions={[release, newer].map(({ id, version, sha256 }) => ({
+          manifest: { id },
+          version,
+          sha256,
+          installed:
+            source === "workspace inventory"
+              ? { version: newer.version, enabled: false }
+              : null,
+        }))}
+      />,
+    );
+
+    const olderButton = await screen.findByRole("button", {
+      name: "Instalar versión Shared demo 1.2.0",
+    });
+    if (source === "confirmed installation") {
+      expect(olderButton).toBeEnabled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Instalar versión Shared demo 1.3.0",
+        }),
+      );
+      await screen.findByText("Versión instalada");
+    }
+
+    expect(olderButton).toBeDisabled();
+    expect(
+      screen.getByText("Ya tienes instalada la versión 1.3.0."),
+    ).toBeVisible();
+  },
+);

@@ -85,6 +85,8 @@ copy.
 After import, **Install version** verifies the selected version and ZIP digest
 against the workspace copy before activating it. If the copy changed, reload
 the page and review the version in **My plugins** before trying again.
+When a newer version is already installed, the shared catalog shows that
+version beside the older copy and disables its install action.
 The ordinary local store install button continues selecting the latest version.
 
 From the Extensions tab, run one plugin change at a time. The upload,
