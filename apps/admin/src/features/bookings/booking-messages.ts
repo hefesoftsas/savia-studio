@@ -313,6 +313,11 @@ export const bookingMessages = {
     "Booking links could not be updated. Check your connection and retry.",
     "Não foi possível atualizar os links. Verifique sua conexão e tente novamente.",
   ],
+  "You do not have access to these booking links.": [
+    "No tienes acceso a estos enlaces de reserva.",
+    "You do not have access to these booking links.",
+    "Você não tem acesso a estes links de agendamento.",
+  ],
   "Loading booking links…": [
     "Cargando enlaces de reserva…",
     "Loading booking links…",

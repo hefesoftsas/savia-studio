@@ -18,9 +18,17 @@ import {
 } from "@/components/ui/tooltip";
 import { PwaSpinner } from "@/pwa/pwa-splash";
 import { Button } from "@/components/ui/button";
+import { useLinkExpirationClock } from "@/hooks/use-link-expiration-clock";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
+import { isReadAccessDenied } from "@/queries/read-state";
 import QRCode from "react-qr-code";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { bookingMessages } from "./booking-messages";
 import type { BookingLinkScope, BookingPublicLink } from "./booking-types";
 
@@ -64,10 +72,9 @@ function expiryDate(expiry: Expiry) {
   return new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
 }
 
-function linkIsActive(link: BookingPublicLink) {
+function linkIsActive(link: BookingPublicLink, now: number) {
   return (
-    !link.revokedAt &&
-    !(link.expiresAt && Date.parse(link.expiresAt) <= Date.now())
+    !link.revokedAt && !(link.expiresAt && Date.parse(link.expiresAt) <= now)
   );
 }
 
@@ -94,6 +101,7 @@ export function BookingPublicLinksPanel({
   const [loading, setLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [notice, setNotice] = useState("");
   const [expiry, setExpiry] = useState<Expiry>("30d");
   const [serviceId, setServiceId] = useState("");
@@ -104,6 +112,15 @@ export function BookingPublicLinksPanel({
   const [shorteningId, setShorteningId] = useState("");
   const [qrVisible, setQrVisible] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState("");
+  const panelMounted = useRef(false);
+  const now = useLinkExpirationClock(accessDenied ? undefined : links);
+
+  useLayoutEffect(() => {
+    panelMounted.current = true;
+    return () => {
+      panelMounted.current = false;
+    };
+  }, []);
 
   const availableServices = services.filter((service) =>
     canManageTeamLinks
@@ -126,6 +143,15 @@ export function BookingPublicLinksPanel({
   const endpoint = `/v1/tenants/${encodeURIComponent(tenantId)}/booking/public-links`;
   const handleRequestError = useCallback(
     (error: unknown) => {
+      if (!panelMounted.current) return;
+      if (isReadAccessDenied(error)) {
+        setAccessDenied(true);
+        setLinks([]);
+        setConfirming(null);
+        setQrVisible({});
+        setCopied("");
+        setNotice("");
+      }
       if (!recoverExpiredSession(error)) setError(true);
     },
     [recoverExpiredSession],
@@ -136,10 +162,14 @@ export function BookingPublicLinksPanel({
     const { signal } = controller;
     setLoading(true);
     setError(false);
+    setNotice("");
     void apiClient
       .get<{ data: { links: BookingPublicLink[] } }>(endpoint, { signal })
       .then(({ data }) => {
-        if (!signal.aborted) setLinks(data.links);
+        if (!signal.aborted) {
+          setLinks(data.links);
+          setAccessDenied(false);
+        }
       })
       .catch((error: unknown) => {
         if (!signal.aborted) handleRequestError(error);
@@ -150,7 +180,9 @@ export function BookingPublicLinksPanel({
     return () => controller.abort();
   }, [apiClient, endpoint, handleRequestError, loadAttempt]);
 
-  const activeLinks = useMemo(() => links.filter(linkIsActive), [links]);
+  const showLinks = !loading && !accessDenied;
+  const hasActiveLinks =
+    showLinks && links.some((link) => linkIsActive(link, now));
   const expiryLabel = (link: BookingPublicLink) =>
     link.expiresAt
       ? t("Expires %{date}", {
@@ -163,6 +195,7 @@ export function BookingPublicLinksPanel({
   async function create(scope: BookingLinkScope) {
     if (
       loading ||
+      accessDenied ||
       busy ||
       (scope.kind === "team" ? !canCreateTeam : !canCreatePersonal)
     )
@@ -363,7 +396,7 @@ export function BookingPublicLinksPanel({
           <Button
             type="button"
             className="min-h-11"
-            disabled={loading || busy || !canCreatePersonal}
+            disabled={loading || accessDenied || busy || !canCreatePersonal}
             onClick={() =>
               currentProfessionalId &&
               void create({
@@ -379,7 +412,7 @@ export function BookingPublicLinksPanel({
               type="button"
               variant="outline"
               className="min-h-11"
-              disabled={loading || busy || !canCreateTeam}
+              disabled={loading || accessDenied || busy || !canCreateTeam}
               onClick={() => void create({ kind: "team" })}
             >
               {t("Create team agenda link")}
@@ -413,7 +446,7 @@ export function BookingPublicLinksPanel({
           </p>
         )}
       </div>
-      {notice && (
+      {notice && !accessDenied && (
         <p role="status" className="text-sm text-green-700 dark:text-green-400">
           {notice}
         </p>
@@ -422,7 +455,9 @@ export function BookingPublicLinksPanel({
         <div className="grid justify-items-start gap-2">
           <p role="alert" className="text-sm text-destructive">
             {t(
-              "Booking links could not be updated. Check your connection and retry.",
+              accessDenied
+                ? "You do not have access to these booking links."
+                : "Booking links could not be updated. Check your connection and retry.",
             )}
           </p>
           <Button
@@ -444,15 +479,15 @@ export function BookingPublicLinksPanel({
           <span>{t("Loading booking links…")}</span>
         </div>
       )}
-      {!loading && !error && !links.length && (
+      {showLinks && !error && !links.length && (
         <p className="text-sm text-muted-foreground">
           {t("No booking links yet.")}
         </p>
       )}
-      {!loading && !!links.length && (
+      {showLinks && !!links.length && (
         <ul className="m-0 grid min-w-0 list-none gap-4 p-0">
           {links.map((link) => {
-            const active = linkIsActive(link);
+            const active = linkIsActive(link, now);
             const service = services.find((item) => item.id === link.serviceId);
             return (
               <li
@@ -662,7 +697,7 @@ export function BookingPublicLinksPanel({
           })}
         </ul>
       )}
-      {!!activeLinks.length && (
+      {hasActiveLinks && (
         <p className="text-xs text-muted-foreground">
           {t(
             "Revoking a booking link does not affect confirmed appointments or their private management links.",
