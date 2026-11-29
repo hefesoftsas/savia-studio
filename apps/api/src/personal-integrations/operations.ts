@@ -89,6 +89,7 @@ const calendarPageSize = 100;
 const calendarPageLimit = 20;
 const calendarEventLimit = 2000;
 const calendarRangeMaxMilliseconds = 62 * 24 * 60 * 60 * 1000;
+const mailCursorLimit = 4096;
 const googleVideoCallProperty = "saviaVideoCall";
 const googleConferenceProviderProperty = "saviaConferenceProvider";
 const googleConferenceUrlProperty = "saviaConferenceUrl";
@@ -193,15 +194,22 @@ type MailContinuation =
       value: string;
     };
 
-type MailCursor = {
-  version: 1;
+type MailCursorBase = {
   provider: "gmail" | "outlook";
   query: string | null;
   connectionId: string;
   continuation: MailContinuation;
 };
 
-function encodeMailCursor(cursor: MailCursor): string {
+type MailCursor = MailCursorBase &
+  ({ version: 1 } | { version: 2; connectionUpdatedAt: string });
+
+type CurrentMailCursor = MailCursorBase & {
+  version: 2;
+  connectionUpdatedAt: string;
+};
+
+function encodeMailCursor(cursor: CurrentMailCursor): string {
   const bytes = new TextEncoder().encode(JSON.stringify(cursor));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -213,9 +221,9 @@ function encodeMailCursor(cursor: MailCursor): string {
 
 function decodeMailCursor(
   value: string,
-  expected: Omit<MailCursor, "continuation">,
-): MailContinuation {
-  if (!/^[A-Za-z0-9_-]{1,2048}$/.test(value))
+  expected: Pick<MailCursorBase, "provider" | "query">,
+): MailCursor {
+  if (value.length > mailCursorLimit || !/^[A-Za-z0-9_-]+$/.test(value))
     return invalidAction("The mail cursor is invalid");
   try {
     const standard = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -223,39 +231,87 @@ function decodeMailCursor(
     const bytes = Uint8Array.from(binary, (character) =>
       character.charCodeAt(0),
     );
-    const cursor = JSON.parse(new TextDecoder().decode(bytes)) as MailCursor;
+    const cursor: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor))
+      return invalidAction("The mail cursor is invalid");
+    const record = cursor as Record<string, unknown>;
+    const provider = record.provider;
+    const query = record.query;
+    const connectionId = record.connectionId;
+    const continuation = record.continuation;
     if (
-      cursor.version !== 1 ||
-      cursor.provider !== expected.provider ||
-      cursor.query !== expected.query ||
-      cursor.connectionId !== expected.connectionId ||
-      !cursor.continuation ||
-      cursor.continuation.provider !== expected.provider
+      (record.version !== 1 && record.version !== 2) ||
+      (provider !== "gmail" && provider !== "outlook") ||
+      (query !== null && typeof query !== "string") ||
+      typeof connectionId !== "string" ||
+      connectionId.length < 1 ||
+      connectionId.length > 255 ||
+      !continuation ||
+      typeof continuation !== "object" ||
+      Array.isArray(continuation)
     )
       return invalidAction("The mail cursor is invalid");
+    const item = continuation as Record<string, unknown>;
+    if (item.provider !== provider)
+      return invalidAction("The mail cursor is invalid");
+    let validContinuation: MailContinuation | undefined;
     if (
-      cursor.provider === "gmail" &&
-      cursor.continuation.kind === "page-token" &&
-      typeof cursor.continuation.token === "string" &&
-      cursor.continuation.token.length > 0 &&
-      cursor.continuation.token.length <= 1024
+      provider === "gmail" &&
+      item.kind === "page-token" &&
+      typeof item.token === "string" &&
+      item.token.length > 0 &&
+      item.token.length <= 1024
     )
-      return cursor.continuation;
+      validContinuation = {
+        provider,
+        kind: "page-token",
+        token: item.token,
+      };
     if (
-      cursor.provider === "outlook" &&
-      cursor.continuation.kind === "skip-token" &&
-      typeof cursor.continuation.value === "string" &&
-      cursor.continuation.value.length > 0 &&
-      cursor.continuation.value.length <= 1024
+      provider === "outlook" &&
+      item.kind === "skip-token" &&
+      typeof item.value === "string" &&
+      item.value.length > 0 &&
+      item.value.length <= 1024
     )
-      return cursor.continuation;
+      validContinuation = {
+        provider,
+        kind: "skip-token",
+        value: item.value,
+      };
     if (
-      cursor.provider === "outlook" &&
-      cursor.continuation.kind === "skip" &&
-      typeof cursor.continuation.value === "string" &&
-      /^(?:0|[1-9][0-9]{0,6})$/.test(cursor.continuation.value)
+      provider === "outlook" &&
+      item.kind === "skip" &&
+      typeof item.value === "string" &&
+      /^(?:0|[1-9][0-9]{0,6})$/.test(item.value)
     )
-      return cursor.continuation;
+      validContinuation = { provider, kind: "skip", value: item.value };
+    if (!validContinuation) return invalidAction("The mail cursor is invalid");
+    if (provider !== expected.provider || query !== expected.query)
+      return invalidAction("The mail cursor is invalid");
+    if (record.version === 1)
+      return {
+        version: 1,
+        provider,
+        query,
+        connectionId,
+        continuation: validContinuation,
+      };
+    const connectionUpdatedAt = record.connectionUpdatedAt;
+    if (
+      typeof connectionUpdatedAt !== "string" ||
+      connectionUpdatedAt.length < 1 ||
+      connectionUpdatedAt.length > 255
+    )
+      return invalidAction("The mail cursor is invalid");
+    return {
+      version: 2,
+      provider,
+      query,
+      connectionId,
+      connectionUpdatedAt,
+      continuation: validContinuation,
+    };
   } catch {
     // Invalid cursors are a client input error, with no upstream request made.
   }
@@ -1903,12 +1959,35 @@ export class PersonalIntegrationOperations {
     query?: string;
     cursor?: string;
   }): Promise<PersonalMailPage> {
-    const connection = await this.connectedConnection(
-      input.principalId,
-      input.provider,
-    );
     const term =
       input.query === undefined ? undefined : safeSearchTerm(input.query);
+    const decodedCursor = input.cursor
+      ? decodeMailCursor(input.cursor, {
+          provider: input.provider,
+          query: term ?? null,
+        })
+      : undefined;
+    let connection: ActivePersonalIntegrationConnection;
+    if (decodedCursor) {
+      const currentConnection = await this.repository.findActiveConnection(
+        input.principalId,
+        input.provider,
+      );
+      if (!currentConnection || currentConnection.status !== "connected")
+        throw new PersonalIntegrationConnectionChangedError();
+      if (
+        decodedCursor.version !== 2 ||
+        decodedCursor.connectionId !== currentConnection.id ||
+        decodedCursor.connectionUpdatedAt !== currentConnection.updatedAt
+      )
+        throw new PersonalIntegrationConnectionChangedError();
+      connection = currentConnection;
+    } else {
+      connection = await this.connectedConnection(
+        input.principalId,
+        input.provider,
+      );
+    }
     const parameters =
       input.provider === "gmail"
         ? new URLSearchParams({
@@ -1923,19 +2002,13 @@ export class PersonalIntegrationOperations {
               : { $filter: `contains(subject,'${term}')` }),
           });
     const expectedCursor = {
-      version: 1 as const,
+      version: 2 as const,
       provider: input.provider,
       query: term ?? null,
       connectionId: connection.id,
+      connectionUpdatedAt: connection.updatedAt,
     };
-    const continuation = input.cursor
-      ? decodeMailCursor(input.cursor, expectedCursor)
-      : undefined;
-    if (
-      continuation?.provider !== undefined &&
-      continuation.provider !== input.provider
-    )
-      return invalidAction("The mail cursor is invalid");
+    const continuation = decodedCursor?.continuation;
     if (input.provider === "gmail" && continuation?.kind === "page-token")
       parameters.set("pageToken", continuation.token);
     if (input.provider === "outlook" && continuation?.kind === "skip-token")
@@ -1973,6 +2046,12 @@ export class PersonalIntegrationOperations {
           const message = normalizeOutlookMessage(item);
           return message ? [message] : [];
         });
+      if (decodedCursor)
+        await this.assertVersionedConnection(
+          input.principalId,
+          input.provider,
+          connection,
+        );
       return {
         messages,
         nextCursor: next
@@ -2061,6 +2140,12 @@ export class PersonalIntegrationOperations {
       nextPageToken.length <= 1024
     )
       next = { provider: "gmail", kind: "page-token", token: nextPageToken };
+    if (decodedCursor)
+      await this.assertVersionedConnection(
+        input.principalId,
+        input.provider,
+        connection,
+      );
     return {
       messages: messages.map(({ message, linkPayload }) => ({
         ...message,
@@ -2356,7 +2441,7 @@ export class PersonalIntegrationOperations {
       );
 
     if (isVersioned)
-      await this.assertVersionedCalendarConnection(
+      await this.assertVersionedConnection(
         input.principalId,
         input.provider,
         connection,
@@ -2372,7 +2457,7 @@ export class PersonalIntegrationOperations {
         eventId: input.eventId,
       });
       if (isVersioned)
-        await this.assertVersionedCalendarConnection(
+        await this.assertVersionedConnection(
           input.principalId,
           input.provider,
           connection,
@@ -2475,7 +2560,7 @@ export class PersonalIntegrationOperations {
         "Zoom meeting creation is unavailable",
       );
     if (isVersioned && conferenceProvider === "zoom")
-      await this.assertVersionedCalendarConnection(
+      await this.assertVersionedConnection(
         input.principalId,
         input.provider,
         connection,
@@ -2672,7 +2757,7 @@ export class PersonalIntegrationOperations {
       (awaitedConferenceCapability ||
         (zoomMeeting !== undefined && !zoomMeeting.calendarPreconditionChecked))
     )
-      await this.assertVersionedCalendarConnection(
+      await this.assertVersionedConnection(
         input.principalId,
         input.provider,
         connection,
@@ -2923,9 +3008,9 @@ export class PersonalIntegrationOperations {
     return connection;
   }
 
-  private async assertVersionedCalendarConnection(
+  private async assertVersionedConnection(
     principalId: string,
-    provider: "google_calendar" | "outlook",
+    provider: PersonalIntegrationProviderId,
     initialConnection: ActivePersonalIntegrationConnection,
   ): Promise<void> {
     const currentConnection = await this.repository.findActiveConnection(

@@ -40,7 +40,16 @@ If the connection changes while Zoom creates a meeting, Savia checks the
 connection before using the meeting and attempts to cancel that unlinked
 meeting. Existing linked meetings stay associated with their original events.
 
-The server remains authoritative for both widget layout and calendar data. The
+The mail inbox uses the active connection revision for saved pages and new-message
+notices. When My Day detects a replacement or disconnection, it clears the
+affected inbox history, restarts pagination, and ignores earlier page results.
+The replacement inbox's first successful read establishes its notification
+baseline.
+Continuation cursors are bound to the connection revision. If the API detects
+an obsolete cursor, My Day clears that inbox history and reloads the first page
+with the current connection.
+
+The server remains authoritative for widget layout, calendar data, and mail. The
 in-memory copy is only a display aid between route mounts, and older in-flight
 responses are discarded after a newer refresh or an identity change.
 

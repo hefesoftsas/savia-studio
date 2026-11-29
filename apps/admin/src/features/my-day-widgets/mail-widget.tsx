@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { PersonalMailProvider } from "@savia/studio-shared/mail-contracts";
 import {
+  mailConnectionKey,
   mailProviderLabel,
   type MailRow,
   type MailState,
@@ -108,14 +109,8 @@ export function MailWidgetBody({
   )
     ? filter
     : "all";
-  const accountKey = mail.connections
-    .map(
-      (connection) =>
-        `${connection.provider}:${connection.externalAccountLabel ?? ""}`,
-    )
-    .sort()
-    .join("|");
-  const resetKey = `${activeFilter}:${mail.sessionRevision}:${accountKey}`;
+  const accountKey = mail.connections.map(mailConnectionKey).sort().join("|");
+  const resetKey = `${activeFilter}:${mail.sessionRevision}:${mail.paginationRevision ?? 0}:${accountKey}`;
   const previousResetKey = useRef(resetKey);
   const filteredRows = useMemo(
     () =>
