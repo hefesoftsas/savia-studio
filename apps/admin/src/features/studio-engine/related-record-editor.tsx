@@ -1,6 +1,6 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IFieldProps } from "@form-eng/core";
 import {
@@ -71,11 +71,29 @@ export function RelatedRecordEditor(props: IFieldProps) {
   const editingSequence = useRef(0);
   const [editing, setEditing] = useState<{
     key: number;
-    index: number;
+    row: string | number | null;
     values: Record<string, unknown>;
   } | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [pendingEdit, setPendingEdit] = useState<{
+    id: string;
+    controller: AbortController;
+  } | null>(null);
+  const latestRows = useRef(rows);
+  useLayoutEffect(() => {
+    latestRows.current = rows;
+  }, [rows]);
+  useLayoutEffect(
+    () => () => pendingEdit?.controller.abort(),
+    [
+      pendingEdit,
+      allowEdit,
+      props.fieldName,
+      runtime.apiBasePath,
+      runtime.tenantId,
+      target,
+    ],
+  );
   const activePage = Math.min(
     page,
     Math.max(1, Math.ceil(rows.length / PAGE_SIZE)),
@@ -90,7 +108,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
     queryFn: () =>
       api<{ data: StudioObject }>(`/objects/${encodeURIComponent(target)}`),
   });
-  const editingId = editing?.values.id ? String(editing.values.id) : undefined;
+  const editingId = typeof editing?.row === "string" ? editing.row : undefined;
   const visibleIds = expanded
     ? visibleRows.flatMap(({ id }) => (id ? [id] : []))
     : [];
@@ -197,6 +215,23 @@ export function RelatedRecordEditor(props: IFieldProps) {
     setError("");
     props.setFieldValue?.(props.fieldName!, next);
   }
+  function openEditor(
+    row: Row,
+    selection: string | number,
+    original: Record<string, unknown> = {},
+  ) {
+    setEditing({
+      key: ++editingSequence.current,
+      row: selection,
+      values: {
+        ...original,
+        ...row.data,
+        ...(row.id
+          ? { id: row.id, _version: row.version ?? original._version }
+          : {}),
+      },
+    });
+  }
   async function edit(index: number) {
     const row = rows[index];
     if (
@@ -205,36 +240,44 @@ export function RelatedRecordEditor(props: IFieldProps) {
     )
       return;
     setError("");
-    setLoading(true);
+    if (!row.id) {
+      openEditor(row, index);
+      return;
+    }
+    const { id } = row;
+    const controller = new AbortController();
+    const pending = { id, controller };
+    const { signal } = controller;
+    setPendingEdit(pending);
     try {
-      const original: Record<string, unknown> = row.id
-        ? await readRelationRecord(target, row.id)
-        : {};
+      const original = await readRelationRecord(target, id, signal);
+      if (signal.aborted) return;
+      const current = latestRows.current.find(
+        (candidate) => candidate.id === id,
+      );
       // Retain the version associated with staged edits so concurrent changes conflict.
-      setEditing({
-        key: ++editingSequence.current,
-        index,
-        values: {
-          ...original,
-          ...row.data,
-          ...(row.id
-            ? { id: row.id, _version: row.version ?? original._version }
-            : {}),
-        },
-      });
+      if (current) openEditor(current, id, original);
     } catch (cause) {
-      if (row.id && isRelationReadUnavailable(cause)) {
-        const queryKey = [...detailScope, row.id];
+      if (signal.aborted) return;
+      if (isRelationReadUnavailable(cause)) {
+        const queryKey = [...detailScope, id];
         await client.cancelQueries({ queryKey, exact: true });
+        if (signal.aborted) return;
         client.setQueryData(queryKey, null);
       }
       setError((cause as Error).message);
     } finally {
-      setLoading(false);
+      setPendingEdit((current) => (current === pending ? null : current));
     }
   }
   function stage(data: Record<string, unknown>, errors?: string[]) {
     if (!editing || !childObject || editingUnavailable) return;
+    const selection = editing.row;
+    const index =
+      typeof selection === "string"
+        ? rows.findIndex(({ id }) => id === selection)
+        : selection;
+    if (index === -1 || !(editingId ? allowEdit : allowCreate)) return;
     const writable = Object.fromEntries(
       Object.entries(data).filter(([name]) => {
         const field = childObject.config.fields[name];
@@ -248,20 +291,20 @@ export function RelatedRecordEditor(props: IFieldProps) {
         );
       }),
     );
-    const row: Row & { __errors?: string[] } = editing.values.id
+    const row: Row & { __errors?: string[] } = editingId
       ? {
-          id: String(editing.values.id),
+          id: editingId,
           version: Number(editing.values._version),
           data: writable,
         }
       : { data: writable };
     if (errors?.length) row.__errors = errors;
-    if (editing.index === -1) {
+    if (index === null) {
       change([...rows, row]);
-      setEditing({ ...editing, index: rows.length });
+      setEditing({ ...editing, row: rows.length });
     } else
       change(
-        rows.map((current, index) => (index === editing.index ? row : current)),
+        rows.map((current, position) => (position === index ? row : current)),
       );
   }
   const columns = childObject
@@ -313,7 +356,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
           />
         ) : (
           <DynamicForm
-            key={`${editing.index}:${editing.values.id ?? "new"}`}
+            key={editing.key}
             object={childObject}
             values={editing.values}
             submitLabel="Aplicar al formulario"
@@ -366,6 +409,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
               disabled={
                 !allowCreate ||
                 !!editing ||
+                !!pendingEdit ||
                 !childObject ||
                 rows.length >= 100 ||
                 (!multiple && rows.length > 0)
@@ -373,7 +417,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
               onClick={() =>
                 setEditing({
                   key: ++editingSequence.current,
-                  index: -1,
+                  row: null,
                   values: {},
                 })
               }
@@ -491,7 +535,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
                               disabled={
                                 !(row.id ? allowEdit : allowCreate) ||
                                 unavailable ||
-                                loading ||
+                                !!pendingEdit ||
                                 !childObject
                               }
                               aria-label={t("Editar %{p0}", { p0: name })}
@@ -506,6 +550,10 @@ export function RelatedRecordEditor(props: IFieldProps) {
                               disabled={!allowUnlink}
                               aria-label={t("Desvincular %{p0}", { p0: name })}
                               onClick={() => {
+                                if (pendingEdit && pendingEdit.id === row.id) {
+                                  pendingEdit.controller.abort();
+                                  setPendingEdit(null);
+                                }
                                 setEditing(null);
                                 change(
                                   rows.filter(
@@ -573,7 +621,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
         >
           <DialogHeader>
             <DialogTitle>
-              {editing?.index === -1
+              {editing?.row === null
                 ? t("Crear relacionado")
                 : t("Editar relacionado")}
             </DialogTitle>

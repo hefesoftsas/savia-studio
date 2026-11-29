@@ -778,15 +778,16 @@ function StepForm({
                 entityId={String(values.id ?? "new")}
                 isCreate={!values.id}
                 isManualSave
-                renderSaveButton={() => null}
+                renderSaveButton={() =>
+                  onValuesChange ? (
+                    <FormValuesObserver onChange={onValuesChange} />
+                  ) : null
+                }
                 renderLabel={({ id }) => (
                   <>
                     <FieldLabel object={object} name={id} />
                     {renderFieldActions?.(id)}
                   </>
-                )}
-                renderStatus={() => (
-                  <FormValuesObserver onChange={onValuesChange} />
                 )}
                 renderError={({ id, error: runtimeError }) =>
                   fieldErrors[id] || runtimeError ? (

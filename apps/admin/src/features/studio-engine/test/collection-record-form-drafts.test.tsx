@@ -109,6 +109,7 @@ const key = () => ({
 });
 function mount(
   save = vi.fn().mockResolvedValue({ id: "parent", _version: 10 }),
+  values?: Record<string, unknown>,
 ) {
   return render(
     <QueryClientProvider
@@ -118,7 +119,7 @@ function mount(
     >
       <CollectionRecordForm
         object={object}
-        values={{ id: "parent", name: "Server", _version: 9 }}
+        values={values ?? { id: "parent", name: "Server", _version: 9 }}
         onSave={save}
       />
     </QueryClientProvider>,
@@ -270,6 +271,85 @@ it("flushes edited parent and staged child rows on close before restoring", asyn
   expect(state.props.values.children).toEqual([
     { clientId: "local-child", data: { name: "New child" } },
   ]);
+});
+
+it("clears the dirty prompt when bundled values return to their initial state", async () => {
+  state.scope = scope();
+  const view = mount(undefined, {
+    id: "parent",
+    name: "Server",
+    _version: 9,
+  });
+  const input = await screen.findByDisplayValue("Server");
+
+  fireEvent.change(input, { target: { value: "Temporary edit" } });
+  expect(screen.getByText("Descartar borrador y recargar")).toBeInTheDocument();
+
+  act(() =>
+    state.props.onValuesChange({ ...state.props.values, name: "Server" }),
+  );
+  expect(
+    screen.queryByText("Descartar borrador y recargar"),
+  ).not.toBeInTheDocument();
+  view.unmount();
+  const reader = createRelatedRecordDraft(key());
+  expect(await reader.read()).toBeUndefined();
+  await reader.close();
+});
+
+it("retains a restored retry checkpoint when values return to that draft", async () => {
+  state.scope = scope();
+  await seed();
+  const view = mount();
+  const input = await screen.findByDisplayValue("Draft");
+
+  fireEvent.change(input, { target: { value: "Temporary edit" } });
+  act(() =>
+    state.props.onValuesChange({ ...state.props.values, name: "Draft" }),
+  );
+  expect(screen.getByText(/Borrador recuperado/)).toBeInTheDocument();
+  view.unmount();
+
+  const reader = createRelatedRecordDraft(key());
+  expect((await reader.read())?.value).toMatchObject({
+    idempotencyKey: "stable-retry-key",
+    previous: { id: "parent", _version: 3 },
+    previousIds: { r1: ["child"] },
+    values: {
+      name: "Draft",
+      children: [{ id: "child", _version: 2, data: { name: "Child draft" } }],
+    },
+  });
+  await reader.close();
+});
+
+it("keeps the retry key and draft after reverting following an unconfirmed save", async () => {
+  state.scope = scope();
+  const save = vi.fn().mockRejectedValue(new Error("Connection lost"));
+  const view = mount(save, { id: "parent", name: "Server", _version: 9 });
+  await screen.findByDisplayValue("Server");
+
+  act(() =>
+    state.props.onValuesChange({
+      ...state.props.values,
+      name: "Attempted edit",
+    }),
+  );
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  act(() =>
+    state.props.onValuesChange({ ...state.props.values, name: "Server" }),
+  );
+  expect(screen.getByText("Descartar borrador y recargar")).toBeInTheDocument();
+  view.unmount();
+
+  const reader = createRelatedRecordDraft(key());
+  expect((await reader.read())?.value).toMatchObject({
+    idempotencyKey: save.mock.calls[0][3].idempotencyKey,
+    previous: { id: "parent", _version: 9 },
+    values: { name: "Server" },
+  });
+  await reader.close();
 });
 
 it("retains the draft if discard cannot reload the server baseline", async () => {

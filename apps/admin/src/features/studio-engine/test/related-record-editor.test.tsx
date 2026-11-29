@@ -140,6 +140,110 @@ it("stages edits with the existing version and preserves readonly values", async
     ]),
   );
 });
+it.each([false, true])(
+  "keeps a delayed edit bound to its row when a record is unlinked (selected row: %s)",
+  async (unlinkSelected) => {
+    const selected = { id: "c2", name: "Second", _version: 3 };
+    const pending = Promise.withResolvers<{ data: typeof selected }>();
+    const selectedReads = vi
+      .fn()
+      .mockResolvedValueOnce({ data: selected })
+      .mockReturnValueOnce(pending.promise);
+    const changed = mount([{ id: "c1" }, { id: selected.id }, { id: "c3" }]);
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/objects/clients") return { data: child };
+      if (path === "/records/clients/c2") return selectedReads();
+      const id = path.split("/").at(-1);
+      return {
+        data: { id, name: id === "c1" ? "First" : "Third", _version: 3 },
+      };
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Editar Second" }),
+    );
+    expect(selectedReads).toHaveBeenCalledTimes(2);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: unlinkSelected ? "Desvincular Second" : "Desvincular First",
+      }),
+    );
+    await act(async () => pending.resolve({ data: selected }));
+
+    if (unlinkSelected) {
+      const editCall = vi
+        .mocked(api)
+        .mock.calls.findLast(([path]) => path === "/records/clients/c2");
+      expect(editCall?.[3]?.signal?.aborted).toBe(true);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(changed).toHaveBeenCalledExactlyOnceWith([
+        { id: "c1" },
+        { id: "c3" },
+      ]);
+      return;
+    }
+    fireEvent.change(await screen.findByLabelText(/Nombre/), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Aplicar al formulario" }),
+    );
+    await waitFor(() =>
+      expect(changed).toHaveBeenLastCalledWith([
+        { id: selected.id, version: 3, data: { name: "Updated" } },
+        { id: "c3" },
+      ]),
+    );
+  },
+);
+it("applies a modal draft to the selected record after the relation order changes", async () => {
+  const client = createStudioQueryClient();
+  const changed = vi.fn();
+  const first = { id: "c1", name: "First", _version: 3 };
+  const second = { id: "c2", name: "Second", _version: 3 };
+  vi.mocked(api).mockImplementation(async (path) => ({
+    data:
+      path === "/objects/clients"
+        ? child
+        : path === "/records/clients/c1"
+          ? first
+          : second,
+  }));
+  function form(value: Array<{ id: string }>) {
+    return (
+      <QueryClientProvider client={client}>
+        <RelatedRecordEditor
+          fieldName="clients"
+          value={value}
+          config={{
+            collectionRelationTarget: "clients",
+            relationPresentation: "table",
+            multiple: true,
+          }}
+          setFieldValue={changed}
+        />
+      </QueryClientProvider>
+    );
+  }
+  const view = render(form([{ id: "c1" }, { id: "c2" }]));
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Editar Second" }));
+  fireEvent.change(await screen.findByLabelText(/Nombre/), {
+    target: { value: "Updated" },
+  });
+  view.rerender(form([{ id: "c2" }, { id: "c1" }]));
+  expect(screen.getByLabelText(/Nombre/)).toHaveValue("Updated");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Aplicar al formulario" }),
+  );
+  await waitFor(() =>
+    expect(changed).toHaveBeenCalledExactlyOnceWith("clients", [
+      { id: "c2", version: 3, data: { name: "Updated" } },
+      { id: "c1" },
+    ]),
+  );
+});
 it("loads related rows independently and preserves the draft when one becomes unavailable", async () => {
   const client = createStudioQueryClient();
   const firstRead = Promise.withResolvers<{
