@@ -49,7 +49,8 @@ The same refresh applies when the server confirms only part of a bulk write.
 For large selections, Studio submits up to 200 records per request. Records
 without a verified version stay selected for review. If a request is
 interrupted, earlier confirmations are retained and Studio stops sending
-further requests.
+further requests. On retry, Studio removes records from the selection when the
+server confirms they are already gone.
 
 Creating a record with uploaded files waits for the server to confirm the
 creation before associating the files. Retries in the open form reuse that

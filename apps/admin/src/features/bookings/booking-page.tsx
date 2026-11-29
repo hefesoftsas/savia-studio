@@ -6,6 +6,7 @@ import type { paths } from "@/api/generated/openapi";
 import { Button } from "@/components/ui/button";
 import { ResponsiveActionButton } from "@/components/ui/responsive-action-button";
 import { Plus, RefreshCw, Save, Trash2, Unplug, XCircle } from "lucide-react";
+import isEqual from "lodash/isEqual";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -176,6 +177,27 @@ function isConflict(error: unknown) {
       );
 }
 
+function matchesSavedSettings(saved: Settings, submitted: Settings): boolean {
+  return (
+    saved.version > submitted.version &&
+    isEqual(
+      { ...saved, conferenceProvider: saved.conferenceProvider ?? "automatic" },
+      {
+        ...submitted,
+        version: saved.version,
+        conferenceProvider: submitted.conferenceProvider ?? "automatic",
+        title: submitted.title.trim(),
+        description: submitted.description.trim(),
+        services: submitted.services.map((service) => ({
+          ...service,
+          name: service.name.trim(),
+          description: service.description.trim(),
+        })),
+      },
+    )
+  );
+}
+
 function displayTime(iso: string, zone: string, locale: string) {
   try {
     return new Intl.DateTimeFormat(locale, {
@@ -251,6 +273,7 @@ function BookingWorkspace({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const settingsSaveRequest = useRef<AbortController | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [searchParams, setSearchParams] = useSearchParams();
   const { tab = "settings", date: appointmentDate } =
@@ -332,6 +355,8 @@ function BookingWorkspace({
     )
       ? currentProfessional
       : undefined;
+
+  useEffect(() => () => settingsSaveRequest.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -556,6 +581,7 @@ function BookingWorkspace({
   );
 
   async function saveSettings(settings: Settings) {
+    if (settingsSaveRequest.current) return;
     if (
       settings.published &&
       (!settings.enabled ||
@@ -576,23 +602,57 @@ function BookingWorkspace({
       );
       return;
     }
+    const controller = new AbortController();
+    const { signal } = controller;
+    settingsSaveRequest.current = controller;
     setSaving(true);
     setError("");
     setNotice("");
     try {
-      const result = await services.apiClient.put<{ data: Bootstrap }>(
-        `/v1/tenants/${tenantId}/booking`,
-        settings,
-      );
-      const next = result.data;
+      const path = `/v1/tenants/${tenantId}/booking`;
+      let next: Bootstrap | undefined;
+      try {
+        const { data } = await services.apiClient.put<{ data: Bootstrap }>(
+          path,
+          settings,
+        );
+        if (!data?.settings) throw new Error("Missing saved booking settings");
+        next = data;
+      } catch (exception) {
+        if (signal.aborted || recoverExpiredSession(exception)) return;
+        const mayHaveSaved =
+          !isConflict(exception) &&
+          (!(exception instanceof ApiClientError) ||
+            exception.status === 0 ||
+            exception.status === 408 ||
+            exception.status >= 500);
+        if (mayHaveSaved) {
+          try {
+            const { data } = await services.apiClient.get<{ data: Bootstrap }>(
+              path,
+              { signal },
+            );
+            if (matchesSavedSettings(data.settings, settings)) next = data;
+          } catch (readError) {
+            if (signal.aborted) return;
+            const problem = bookingReadProblem(readError);
+            if (problem) {
+              onAccessProblem(problem);
+              return;
+            }
+          }
+        }
+        if (!next && !signal.aborted) {
+          setError(saveErrorMessage(exception, "settings"));
+        }
+      }
+      if (!next || signal.aborted) return;
       setBootstrap(next);
       setSettings(next.settings);
       setNotice(t("Booking settings saved."));
-    } catch (exception) {
-      if (recoverExpiredSession(exception)) return;
-      setError(saveErrorMessage(exception, "settings"));
     } finally {
-      setSaving(false);
+      settingsSaveRequest.current = null;
+      if (!signal.aborted) setSaving(false);
     }
   }
 

@@ -522,12 +522,137 @@ describe("MyDayPage", () => {
       await screen.findByRole("button", { name: "Confirmar creación" }),
     );
 
+    const retryDialog = await screen.findByRole("dialog");
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "La tarea quedó creada en Google Calendar. No se pudo crear en Outlook.",
+    );
+    expect(screen.getByText("Preparar propuesta")).toBeVisible();
+  });
+
+  it("retries only a failed calendar with the same task request id", async () => {
+    const user = userEvent.setup();
+    const services = createServices(["google_calendar", "outlook"]);
+    const createCalendarEvent = (
+      services.personalIntegrations as unknown as {
+        createCalendarEvent: Mock;
+      }
+    ).createCalendarEvent;
+    createCalendarEvent
+      .mockResolvedValueOnce({
+        id: "google-event-2",
+        title: "Preparar propuesta",
+        startsAt: "2026-01-03T15:00:00.000Z",
+        endsAt: "2026-01-03T15:30:00.000Z",
+        webLink:
+          "https://calendar.google.com/calendar/event?eid=google-event-2",
+      })
+      .mockRejectedValueOnce(new Error("calendar unavailable"))
+      .mockRejectedValueOnce(new Error("still unavailable"))
+      .mockResolvedValueOnce({
+        id: "outlook-event-2",
+        title: "Preparar propuesta",
+        startsAt: "2026-01-03T15:00:00.000Z",
+        endsAt: "2026-01-03T15:30:00.000Z",
+        webLink: "https://outlook.office.com/calendar/item/outlook-event-2",
+      });
+
+    render(<MyDayPage services={services} />);
+    await screen.findByText("Revisar renovación en Google");
+    await user.type(screen.getByLabelText("Tarea"), "Preparar propuesta");
+    await user.clear(screen.getByLabelText("Hora"));
+    await user.type(screen.getByLabelText("Hora"), "10:00");
+    await user.click(screen.getByRole("button", { name: "Crear tarea" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirmar creación" }),
+    );
+
+    const retryDialog = await screen.findByRole("dialog");
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "La tarea quedó creada en Google Calendar. No se pudo crear en Outlook.",
+    );
+    expect(retryDialog).toBeVisible();
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "No se pudo crear en Outlook",
+    );
+    expect(retryDialog).toHaveTextContent("Google Calendar");
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar creación" }),
+    );
+
+    await waitFor(() => expect(createCalendarEvent).toHaveBeenCalledTimes(3));
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "La tarea quedó creada en Google Calendar. No se pudo crear en Outlook.",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar creación" }),
+    );
+
+    await waitFor(() => expect(createCalendarEvent).toHaveBeenCalledTimes(4));
+    expect(
+      createCalendarEvent.mock.calls.map(([input]) => input.provider),
+    ).toEqual(["google_calendar", "outlook", "outlook", "outlook"]);
+    const requestIds = createCalendarEvent.mock.calls.map(
+      ([input]) => input.requestId,
+    );
+    expect(requestIds[0]).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(requestIds).toEqual([
+      requestIds[0],
+      requestIds[0],
+      requestIds[0],
+      requestIds[0],
+    ]);
     expect(
       await screen.findByText(
-        "La tarea quedó creada en Google Calendar. No se pudo crear en Outlook.",
+        "La tarea quedó creada en Google Calendar y Outlook.",
       ),
     ).toBeVisible();
-    expect(screen.getByText("Preparar propuesta")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the request id when a calendar create response is lost", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    const createCalendarEvent = (
+      services.personalIntegrations as unknown as {
+        createCalendarEvent: Mock;
+      }
+    ).createCalendarEvent;
+    createCalendarEvent
+      .mockRejectedValueOnce(new Error("Connection lost after save"))
+      .mockResolvedValueOnce({
+        id: "outlook-event-2",
+        title: "Preparar propuesta",
+        startsAt: "2026-01-03T15:00:00.000Z",
+        endsAt: "2026-01-03T15:30:00.000Z",
+        webLink: "https://outlook.office.com/calendar/item/outlook-event-2",
+      });
+
+    render(<MyDayPage services={services} />);
+    await screen.findByText("Revisar renovación");
+    await user.type(screen.getByLabelText("Tarea"), "Preparar propuesta");
+    await user.clear(screen.getByLabelText("Hora"));
+    await user.type(screen.getByLabelText("Hora"), "10:00");
+    await user.click(screen.getByRole("button", { name: "Crear tarea" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirmar creación" }),
+    );
+
+    const retryDialog = await screen.findByRole("dialog");
+    expect(retryDialog).toBeVisible();
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "No pudimos crear la tarea",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar creación" }),
+    );
+
+    await waitFor(() => expect(createCalendarEvent).toHaveBeenCalledTimes(2));
+    expect(createCalendarEvent.mock.calls[0][0].requestId).toMatch(
+      /^[0-9a-f-]{36}$/i,
+    );
+    expect(createCalendarEvent.mock.calls[1][0].requestId).toBe(
+      createCalendarEvent.mock.calls[0][0].requestId,
+    );
   });
 
   it("adds a task after the user confirms it in Savia", async () => {
