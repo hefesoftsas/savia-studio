@@ -1,6 +1,7 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import isEqual from "lodash/isEqual";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IFieldProps } from "@form-eng/core";
 import {
@@ -73,6 +74,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
     key: number;
     row: string | number | null;
     values: Record<string, unknown>;
+    rowData?: Record<string, unknown>;
   } | null>(null);
   const [error, setError] = useState("");
   const [pendingEdit, setPendingEdit] = useState<{
@@ -80,9 +82,20 @@ export function RelatedRecordEditor(props: IFieldProps) {
     controller: AbortController;
   } | null>(null);
   const latestRows = useRef(rows);
+  // The parent can replace draft rows with IDs after a successful bundle save.
+  const editingDraftIndex =
+    typeof editing?.row === "number" ? editing.row : undefined;
+  const editingDraftRow =
+    editingDraftIndex === undefined ? undefined : rows[editingDraftIndex];
+  const editingDraftReplaced =
+    editingDraftIndex !== undefined &&
+    (!editingDraftRow ||
+      !!editingDraftRow.id ||
+      !isEqual(editingDraftRow.data ?? {}, editing?.rowData ?? {}));
   useLayoutEffect(() => {
     latestRows.current = rows;
-  }, [rows]);
+    if (editingDraftReplaced) setEditing(null);
+  }, [rows, editingDraftReplaced]);
   useLayoutEffect(
     () => () => pendingEdit?.controller.abort(),
     [
@@ -230,6 +243,7 @@ export function RelatedRecordEditor(props: IFieldProps) {
           ? { id: row.id, _version: row.version ?? original._version }
           : {}),
       },
+      ...(!row.id && { rowData: row.data ?? {} }),
     });
   }
   async function edit(index: number) {
@@ -271,7 +285,8 @@ export function RelatedRecordEditor(props: IFieldProps) {
     }
   }
   function stage(data: Record<string, unknown>, errors?: string[]) {
-    if (!editing || !childObject || editingUnavailable) return;
+    if (!editing || !childObject || editingUnavailable || editingDraftReplaced)
+      return;
     const selection = editing.row;
     const index =
       typeof selection === "string"
@@ -301,11 +316,13 @@ export function RelatedRecordEditor(props: IFieldProps) {
     if (errors?.length) row.__errors = errors;
     if (index === null) {
       change([...rows, row]);
-      setEditing({ ...editing, row: rows.length });
-    } else
+      setEditing({ ...editing, row: rows.length, rowData: writable });
+    } else {
       change(
         rows.map((current, position) => (position === index ? row : current)),
       );
+      if (!editingId) setEditing({ ...editing, rowData: writable });
+    }
   }
   const columns = childObject
     ? (

@@ -510,3 +510,48 @@ it("switches between unsaved inline rows without resetting the active draft", as
     ]),
   );
 });
+
+it("closes an inline draft when its row is replaced by another draft", async () => {
+  const client = createStudioQueryClient();
+  const changed = vi.fn();
+  let replaceRows!: (rows: Array<{ data?: Record<string, unknown> }>) => void;
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/objects/clients"
+      ? { data: child }
+      : { data: { id: path.split("/").at(-1), name: "Ana", _version: 3 } },
+  );
+  function Harness() {
+    const [value, setValue] = useState([{ data: { name: "Draft" } }]);
+    replaceRows = setValue;
+    return (
+      <QueryClientProvider client={client}>
+        <RelatedRecordEditor
+          fieldName="clients"
+          value={value}
+          config={{
+            collectionRelationTarget: "clients",
+            relationPresentation: "subform",
+            multiple: true,
+          }}
+          setFieldValue={(_field, next) => {
+            setValue(next as Array<{ data?: Record<string, unknown> }>);
+            changed(next);
+          }}
+        />
+      </QueryClientProvider>
+    );
+  }
+  render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  const edit = await screen.findByRole("button", { name: "Editar Draft" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  expect(await screen.findByLabelText(/Nombre/)).toHaveValue("Draft");
+
+  act(() => replaceRows([{ data: { name: "Replacement" } }]));
+
+  await waitFor(() =>
+    expect(screen.queryByLabelText(/Nombre/)).not.toBeInTheDocument(),
+  );
+  expect(screen.getByText("Replacement")).toBeInTheDocument();
+});

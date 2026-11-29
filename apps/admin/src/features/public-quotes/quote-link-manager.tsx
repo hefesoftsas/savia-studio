@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { ApiClientError } from "@/api/api-client";
 import { useAppLocale } from "@/i18n/core";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { Copy, ExternalLink, Loader2, ShieldOff } from "lucide-react";
 
 const quoteLinkSchema = z
@@ -35,7 +37,7 @@ const labels = {
     copied: "Enlace copiado.",
     revoke: "Revocar enlace",
     revoking: "Revocando…",
-    revokeError: "No se pudo revocar el enlace. Sigue activo.",
+    revokeError: "No se pudo confirmar la revocación del enlace.",
     loadError: "No se pudieron cargar los enlaces de cotización.",
     copyError: "No se pudo copiar el enlace.",
   },
@@ -54,7 +56,7 @@ const labels = {
     copied: "Link copied.",
     revoke: "Revoke link",
     revoking: "Revoking…",
-    revokeError: "The link could not be revoked. It is still active.",
+    revokeError: "The link revocation could not be confirmed.",
     loadError: "Quote links could not be loaded.",
     copyError: "The link could not be copied.",
   },
@@ -73,7 +75,7 @@ const labels = {
     copied: "Link copiado.",
     revoke: "Revogar link",
     revoking: "Revogando…",
-    revokeError: "Não foi possível revogar o link. Ele continua ativo.",
+    revokeError: "Não foi possível confirmar a revogação do link.",
     loadError: "Não foi possível carregar os links de cotação.",
     copyError: "Não foi possível copiar o link.",
   },
@@ -125,55 +127,61 @@ function ScopedQuoteLinkManager({
   const locale = activeLocale(useAppLocale());
   const text = labels[locale];
   const [opened, setOpened] = useState(false);
-  const [items, setItems] = useState<QuoteLink[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [items, setItems] = useState<QuoteLink[]>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<string>();
-  const [revokedIds, setRevokedIds] = useState<Set<string>>(() => new Set());
+  const confirmedRevocations = useRef(new Map<string, string>());
+  const loadController = useRef<AbortController | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const endpoint = `/api/tenants/${encodeURIComponent(String(tenantId))}/quote-links`;
 
   useEffect(() => {
-    if (!opened || loaded) return;
-    let current = true;
+    if (!opened) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadController.current = controller;
     setLoading(true);
-    setError("");
-    void request(endpoint)
-      .then(async (response) => {
-        if (!response.ok) throw new Error(text.loadError);
-        const parsed = quoteLinksSchema.safeParse(await response.json());
-        if (!parsed.success) throw new Error(text.loadError);
-        if (current) {
-          setItems(
-            parsed.data.items.map((item) =>
-              revokedIds.has(item.id) && !item.revokedAt
-                ? { ...item, revokedAt: new Date().toISOString() }
-                : item,
-            ),
+    setLoadFailed(false);
+
+    async function loadLinks() {
+      try {
+        const response = await request(endpoint, { signal });
+        if (!response.ok) {
+          throw new ApiClientError(
+            response.status,
+            "QUOTE_LINKS_READ_FAILED",
+            "Unable to read quote links.",
           );
-          setLoaded(true);
         }
-      })
-      .catch(() => {
-        if (current) setError(text.loadError);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [
-    endpoint,
-    loaded,
-    opened,
-    refreshKey,
-    request,
-    revokedIds,
-    text.loadError,
-  ]);
+        const parsed = quoteLinksSchema.safeParse(await response.json());
+        if (!parsed.success) throw new Error("Invalid quote links response.");
+        if (signal.aborted) return;
+        setItems(
+          parsed.data.items.map((item) => ({
+            ...item,
+            revokedAt:
+              item.revokedAt ??
+              confirmedRevocations.current.get(item.id) ??
+              null,
+          })),
+        );
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (isReadAccessDenied(cause) || isReadMissing(cause)) {
+          setItems(undefined);
+          setNotice("");
+        }
+        setLoadFailed(true);
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    void loadLinks();
+    return () => controller.abort();
+  }, [endpoint, opened, refreshKey, request]);
 
   const copyLink = useCallback(
     async (url: string) => {
@@ -181,10 +189,10 @@ function ScopedQuoteLinkManager({
         if (!safeHref(url)) throw new Error("unsafe URL");
         await navigator.clipboard.writeText(url);
         setNotice(text.copied);
-        setError("");
+        setActionError("");
       } catch {
         setNotice("");
-        setError(text.copyError);
+        setActionError(text.copyError);
       }
     },
     [text.copied, text.copyError],
@@ -198,27 +206,38 @@ function ScopedQuoteLinkManager({
     )
       return;
     setPending(link.id);
-    setError("");
+    setActionError("");
     setNotice("");
     try {
       const response = await request(
         `${endpoint}/${encodeURIComponent(link.id)}`,
         { method: "DELETE" },
       );
-      if (!response.ok) throw new Error(text.revokeError);
-      setRevokedIds((previous) => new Set(previous).add(link.id));
+      if (!response.ok) {
+        throw new ApiClientError(
+          response.status,
+          "QUOTE_LINK_REVOKE_FAILED",
+          text.revokeError,
+        );
+      }
+      const revokedAt = new Date().toISOString();
+      confirmedRevocations.current.set(link.id, revokedAt);
       setItems((previous) =>
-        previous.map((item) =>
-          item.id === link.id
-            ? { ...item, revokedAt: new Date().toISOString() }
-            : item,
+        previous?.map((item) =>
+          item.id === link.id ? { ...item, revokedAt } : item,
         ),
       );
       setNotice(text.revoked);
-      setLoaded(false);
       setRefreshKey((key) => key + 1);
-    } catch {
-      setError(text.revokeError);
+    } catch (cause) {
+      if (isReadAccessDenied(cause)) {
+        loadController.current?.abort();
+        setItems(undefined);
+        setLoading(false);
+        setLoadFailed(true);
+      } else {
+        setActionError(text.revokeError);
+      }
     } finally {
       setPending(undefined);
     }
@@ -238,9 +257,9 @@ function ScopedQuoteLinkManager({
         </span>
       </summary>
       <div className="grid gap-4 border-t px-4 py-4">
-        {error && (
+        {actionError && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {actionError}
           </p>
         )}
         {notice && (
@@ -248,7 +267,7 @@ function ScopedQuoteLinkManager({
             {notice}
           </p>
         )}
-        {loading ? (
+        {loading && (
           <p
             role="status"
             className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -256,23 +275,27 @@ function ScopedQuoteLinkManager({
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             {text.load}
           </p>
-        ) : error && !loaded && items.length === 0 ? (
-          <button
-            type="button"
-            className="w-fit rounded-md border px-3 py-1.5 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => {
-              setError("");
-              setRefreshKey((key) => key + 1);
-            }}
-          >
-            {text.retry}
-          </button>
-        ) : items.length ? (
+        )}
+        {loadFailed && (
+          <div className="grid gap-2">
+            <p role="alert" className="text-sm text-destructive">
+              {text.loadError}
+            </p>
+            <button
+              type="button"
+              className="w-fit rounded-md border px-3 py-1.5 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => setRefreshKey((key) => key + 1)}
+            >
+              {text.retry}
+            </button>
+          </div>
+        )}
+        {items?.length ? (
           <ul className="grid gap-3">
             {items.map((link) => {
               const href = safeHref(link.url);
               const expired = new Date(link.expiresAt).getTime() <= Date.now();
-              const revoked = !!link.revokedAt || revokedIds.has(link.id);
+              const revoked = !!link.revokedAt;
               const status = revoked
                 ? text.revoked
                 : expired
@@ -338,9 +361,9 @@ function ScopedQuoteLinkManager({
               );
             })}
           </ul>
-        ) : (
+        ) : items && !loading && !loadFailed ? (
           <p className="text-sm text-muted-foreground">{text.empty}</p>
-        )}
+        ) : null}
       </div>
     </details>
   );

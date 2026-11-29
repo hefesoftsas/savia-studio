@@ -15,6 +15,10 @@ Action settings restrict what this form may submit; they do not grant access bey
 
 Subforms expose child fields inside the parent editor. Tables show a bounded page of rows and open a child editor on demand. Changes stay in the parent form until its save succeeds. **Desvincular** removes the link and preserves the original related record.
 
+When a save confirms a new related record and the parent form stays open, the
+inline draft editor closes. Use the edit action for the saved row to make further
+changes to that record.
+
 ## Drafts and synchronization
 
 Authenticated local workspaces keep related-form drafts in IndexedDB, scoped by environment, user, API scope and permissions. Closing a form or a failed save preserves its draft. Reopening restores the original record versions and relation selections, so a concurrent server change produces a conflict rather than silently overwriting newer data. A successful submission clears the draft.
