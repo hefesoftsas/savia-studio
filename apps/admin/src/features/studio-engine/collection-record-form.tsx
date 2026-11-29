@@ -510,6 +510,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
         confirmed.current = true;
         await draft.current?.clear();
         setRestored(false);
+        setDirty(false);
         await client.invalidateQueries({ queryKey: ["record-links"] });
         await client.invalidateQueries({ queryKey: ["record-link-form"] });
         return saved;

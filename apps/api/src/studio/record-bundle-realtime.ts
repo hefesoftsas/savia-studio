@@ -37,15 +37,13 @@ export async function publishRecordBundleChanges(options: {
     for (const collection of collections) {
       let version: number | undefined;
       try {
-        const bumped = await db
+        const current = await db
           .prepare(
-            `INSERT INTO studio_collection_versions(tenant_id, collection, version, updated_at)
-          VALUES(?, ?, 1, ?) ON CONFLICT(tenant_id, collection) DO UPDATE
-          SET version=studio_collection_versions.version+1, updated_at=excluded.updated_at RETURNING version`,
+            "SELECT version FROM studio_collection_versions WHERE tenant_id=? AND collection=?",
           )
-          .bind(tenant, collection, new Date().toISOString())
+          .bind(tenant, collection)
           .first<{ version: number }>();
-        version = bumped?.version;
+        version = current?.version;
       } catch {
         /* A hint must not fail an already committed mutation. */
       }

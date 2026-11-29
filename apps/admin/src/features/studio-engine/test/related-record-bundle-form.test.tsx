@@ -80,6 +80,73 @@ it("clears a reverted edit against the normalized values of an existing record",
   expect(discard()).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
 });
+it("removes draft actions after a confirmed bundle while its attachment still needs a retry", async () => {
+  vi.mocked(api).mockImplementation(async (path) => ({
+    data: path === "/collection-relations" ? [relation] : [],
+  }));
+  const withAttachment = {
+    ...object,
+    config: makeConfig({
+      ...object.config.fields,
+      evidence: { type: "R2Attachment", label: "Evidencia" },
+    }),
+  };
+  const file = new File(["evidence"], "evidence.pdf", {
+    type: "application/pdf",
+  });
+  const attachment = {
+    id: "temporary-attachment",
+    name: file.name,
+    mime: file.type,
+    size: file.size,
+    field: "evidence",
+    version: 1,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const saved = { id: "p1", _version: 1 };
+  const save = vi.fn().mockResolvedValue(saved);
+  const persist = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Attachment confirmation interrupted"))
+    .mockResolvedValueOnce(undefined);
+  const onSaved = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CollectionRecordForm
+        object={withAttachment}
+        onSave={save}
+        onSaved={onSaved}
+        onUploadTemporaryAttachment={vi.fn().mockResolvedValue(attachment)}
+        onPersistTemporaryAttachments={persist}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText(/Nombre principal/), {
+    target: { value: "Nuevo registro" },
+  });
+  const discard = () =>
+    screen.queryByRole("button", { name: "Descartar borrador y recargar" });
+  expect(discard()).toBeEnabled();
+  fireEvent.change(screen.getByTestId("file-picker-input"), {
+    target: { files: [file] },
+  });
+  await screen.findByText("Archivo cargado");
+  const submit = () => screen.getByRole("button", { name: "Guardar registro" });
+  fireEvent.click(submit());
+
+  await screen.findByText("Attachment confirmation interrupted");
+  expect(discard()).not.toBeInTheDocument();
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(submit());
+  await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith(saved));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(persist.mock.calls).toEqual([
+    [saved, [attachment]],
+    [saved, [attachment]],
+  ]);
+});
 it("bundles child data, strips virtual fields and retains changes after a rejected save", async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path === "/collection-relations"

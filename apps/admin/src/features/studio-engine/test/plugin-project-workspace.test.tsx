@@ -888,7 +888,7 @@ it.each([false, true])(
     );
     const draft = await screen.findByRole("button", { name: "Draft" });
     await act(async () => fireEvent.click(draft));
-    expect(recoveryResponses).toHaveLength(1);
+    await waitFor(() => expect(recoveryResponses).toHaveLength(1));
     expect(draft).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Nuevo proyecto" }),
@@ -904,7 +904,7 @@ it.each([false, true])(
       );
       expect(localStorage.getItem(recoveryKey)).toContain("stale local edit");
       await act(async () => fireEvent.click(draft));
-      expect(recoveryResponses).toHaveLength(2);
+      await waitFor(() => expect(recoveryResponses).toHaveLength(2));
       expect(screen.queryByRole("alert")).toBeNull();
     }
     const recovered = writes.at(-1)!;

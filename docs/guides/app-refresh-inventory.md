@@ -158,6 +158,11 @@ Record forms with bundled relations track changes as users edit. Returning
 every value to its starting point before a save attempt clears a newly created
 draft. If the form opened a recovered draft, that draft keeps its original
 values and version checks.
+Once the record and its relations are saved, the discard action is removed.
+Pending file attachments can be retried on the saved record.
+The bundled save advances the refresh versions of affected collections in the
+same database transaction. Retrying a committed save with the same request key
+and data returns its receipt without advancing those versions again.
 
 ## Controlled browser evidence
 

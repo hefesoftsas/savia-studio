@@ -543,6 +543,7 @@ export function createRecordBundlesApp({
     if (old) return c.json(old);
     const parent = await prepare(name, input.record),
       related: { relationId: string; records: StudioRecord[] }[] = [];
+    const affectedCollections = new Set([name]);
     for (const group of input.relations) {
       try {
         const relation = await db
@@ -569,6 +570,7 @@ export function createRecordBundlesApp({
           target = outgoing ? relation.target_object : relation.source_object,
           field = outgoing ? "source_id" : "target_id",
           other = outgoing ? "target_id" : "source_id";
+        affectedCollections.add(target);
         await local(target, "read");
         const ids = (
           await db
@@ -794,10 +796,22 @@ export function createRecordBundlesApp({
       );
     }
     const saved = { result, events, rules, deliveryComplete: false };
+    const now = new Date().toISOString();
     try {
       await transaction(db, [
         ...guards.map((g) => g.start),
         ...writes,
+        ...Array.from(affectedCollections)
+          .sort()
+          .map((collection) =>
+            db
+              .prepare(
+                `INSERT INTO studio_collection_versions(tenant_id, collection, version, updated_at)
+                 VALUES(?, ?, 1, ?) ON CONFLICT(tenant_id, collection) DO UPDATE
+                 SET version=studio_collection_versions.version+1, updated_at=excluded.updated_at`,
+              )
+              .bind(tenant, collection, now),
+          ),
         ...guards.map((g) => g.end),
         db
           .prepare(
