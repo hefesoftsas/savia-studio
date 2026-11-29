@@ -686,6 +686,9 @@ function ManualRelationsForm(props: DynamicFormProps) {
         const pending = receiptRequest;
         saved = await props.onSave(parent, current.previous, groups, {
           idempotencyKey: current.idempotencyKey,
+          ...(options?.hasTemporaryAttachments && {
+            hasTemporaryAttachments: true,
+          }),
           ...(pending && {
             bundleCommit: {
               signal: pending.controller.signal,

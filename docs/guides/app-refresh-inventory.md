@@ -104,6 +104,10 @@ The baseline table above records the original findings. This implementation audi
 
 Shell, query and transport regressions cover profile-preserved DOM, genuine principal remount/revocation, current-tenant deduplication, 200 ms bursts, shared identical consumers, in-flight follow-up, cancellation and blocked editors. PWA/lazy-module deployment recovery remains an intentional document reload boundary with existing bounded recovery tests.
 
+My Day mail refreshes the connection list and first page even while an older
+page is loading. An obsolete page response cannot change the refreshed inbox.
+Already loaded messages stay visible when the connection remains the same.
+
 Studio clears the displayed rows and collection total when its list endpoint
 reports that the collection was not found or is gone. **Retry** reads the current
 list and displays rows and a total once they are available again. If the list
@@ -175,7 +179,9 @@ request key. An expired attachment is renewed against the confirmed record.
 Studio keeps temporary files that were submitted with a save when the editor
 closes. On reopening the record, the uploader can associate or discard the
 pending files before they expire. A new editor can also show pending files from
-confirmed creates in that collection and open their saved records.
+confirmed creates in that collection and open their saved records. If a create
+with attachments loses its confirmation, the open editor refreshes this list
+to offer the original record when the server committed the save.
 
 ## Controlled browser evidence
 

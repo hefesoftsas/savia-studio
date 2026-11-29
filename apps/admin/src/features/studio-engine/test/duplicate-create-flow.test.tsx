@@ -95,7 +95,7 @@ function prepareEditors() {
   return navigate;
 }
 
-it("opens the original saved record from pending uploads in a new editor", async () => {
+function prepareAttachmentEditor() {
   const navigate = prepareEditors();
   const contact = state.objects![0];
   contact.config = {
@@ -105,6 +105,11 @@ it("opens the original saved record from pending uploads in a new editor", async
     }),
     studio: contact.config.studio,
   };
+  return navigate;
+}
+
+it("opens the original saved record from pending uploads in a new editor", async () => {
+  const navigate = prepareAttachmentEditor();
   const draft = {
     id: "pending-evidence",
     name: "proof.pdf",
@@ -148,6 +153,83 @@ it("opens the original saved record from pending uploads in a new editor", async
   );
   await screen.findByText("Edit source");
 });
+
+it.each(["complete", "pending"])(
+  "finds the saved record after its create response is lost with the first read %s",
+  async (firstRead) => {
+    const navigate = prepareAttachmentEditor();
+    const pending = {
+      id: "pending-receipt",
+      name: "receipt.pdf",
+      field: "evidence",
+      mime: "application/pdf",
+      size: 5,
+      version: 1,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      recordId: "original",
+    };
+    let committed = false;
+    let releaseFirstRead: ((response: Response) => void) | undefined;
+    const transport = vi.fn(async (path: string, _init?: RequestInit) => {
+      if (path !== "/api/file-drafts/contacts")
+        return Response.json({ ok: true });
+      if (committed) return Response.json({ data: [pending] });
+      if (firstRead === "pending")
+        return new Promise<Response>((resolve) => {
+          releaseFirstRead = resolve;
+        });
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({ ...getStudioRuntime(), transport });
+    vi.mocked(api).mockImplementation(async (path, method) => {
+      if (path === "/records/contacts" && method === "POST") {
+        committed = true;
+        throw new ApiClientError(503, "UNAVAILABLE", "Connection lost");
+      }
+      if (path === "/records/contacts/original")
+        return { data: { id: "original", name: "Saved contact", _version: 1 } };
+      return { data: [] };
+    });
+    render(
+      <Root
+        embedded
+        search="object=contacts&view=create"
+        queryClient={createStudioQueryClient()}
+      />,
+    );
+    const originalEditor = await screen.findByLabelText("Copy name");
+    await waitFor(() =>
+      expect(transport).toHaveBeenCalledWith(
+        "/api/file-drafts/contacts",
+        expect.objectContaining({ method: "GET" }),
+      ),
+    );
+    expect(screen.queryByText(pending.name)).not.toBeInTheDocument();
+
+    await expect(
+      state.form.onSave({ name: "Saved contact" }, undefined, undefined, {
+        hasTemporaryAttachments: true,
+      }),
+    ).rejects.toThrow("Connection lost");
+
+    try {
+      expect(await screen.findByText(pending.name)).toBeInTheDocument();
+    } finally {
+      await act(async () => releaseFirstRead?.(Response.json({ data: [] })));
+    }
+    expect(screen.getByLabelText("Copy name")).toBe(originalEditor);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Abrir registro|Open record/ }),
+    );
+    expect(navigate).toHaveBeenCalledWith(
+      "object=contacts&view=records&record=original",
+      false,
+    );
+    expect(
+      vi.mocked(api).mock.calls.filter(([, method]) => method === "POST"),
+    ).toHaveLength(1);
+  },
+);
 
 it.each(["loading", "cached"])(
   "opens a different collection's %s record with a fresh editor",

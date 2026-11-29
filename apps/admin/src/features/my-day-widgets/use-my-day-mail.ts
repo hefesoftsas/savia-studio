@@ -131,13 +131,19 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
   const [paginationRevision, setPaginationRevision] = useState(0);
   const [active, setActive] = useState(canRefreshMail);
   const revision = useRef(0);
-  const pending = useRef<Promise<void> | null>(null);
+  const pending = useRef<{
+    kind: "head" | "continuation";
+    promise: Promise<void>;
+  } | null>(null);
   const knownMessages = useRef(new Map<string, Set<string>>());
   const continuations = useRef(new Map<string, string | null>());
   const history = useRef(new Map<string, MailRow[]>());
   const refresh = useCallback((): Promise<void> => {
     // Manual, focus, and realtime refreshes share one read.
-    if (pending.current) return pending.current;
+    if (pending.current?.kind === "head") return pending.current.promise;
+    // A head refresh supersedes an in-flight older-page request. Its revision
+    // check prevents that cursor response from changing the refreshed inbox.
+    if (pending.current?.kind === "continuation") pending.current = null;
     const request = ++revision.current;
     if (!client) {
       setSnapshot({ ...empty, owner: client });
@@ -307,12 +313,12 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
     const promise = read().finally(() => {
       if (request === revision.current) pending.current = null;
     });
-    pending.current = promise;
+    pending.current = { kind: "head", promise };
     return promise;
   }, [client]);
   const loadMore = useCallback(
     (providers?: PersonalMailProvider[]): Promise<void> => {
-      if (pending.current) return pending.current;
+      if (pending.current) return pending.current.promise;
       if (!client?.listMessagePage) return Promise.resolve();
       const request = revision.current;
       const previous = snapshotRef.current;
@@ -413,7 +419,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       const promise = read().finally(() => {
         if (request === revision.current) pending.current = null;
       });
-      pending.current = promise;
+      pending.current = { kind: "continuation", promise };
       return promise;
     },
     [client, refresh],

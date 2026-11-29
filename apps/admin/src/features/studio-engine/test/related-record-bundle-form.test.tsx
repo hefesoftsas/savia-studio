@@ -421,6 +421,7 @@ it.each([
   expect(discard()).not.toBeInTheDocument();
   expect(onSaved).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][3]?.hasTemporaryAttachments).toBe(true);
   expect(save.mock.calls[0][2]?.[0].rows).toEqual([
     { data: { name: "Hijo guardado" } },
   ]);

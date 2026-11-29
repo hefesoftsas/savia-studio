@@ -235,6 +235,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/my-day-widgets/agenda-messages.ts",
     "apps/admin/src/api/personal-integrations-client.ts",
     "apps/admin/src/features/my-day-widgets/use-calendar-sources.ts",
+    "apps/admin/src/features/my-day-widgets/use-my-day-mail.ts",
     "apps/admin/src/features/my-day-widgets/use-my-day-widgets.ts",
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
