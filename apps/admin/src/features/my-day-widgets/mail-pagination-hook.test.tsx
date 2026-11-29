@@ -34,15 +34,20 @@ const message = (id: string) => ({
   receivedAt: null,
   webLink: null,
 });
+const gmailConnection = {
+  id: "gmail-connection",
+  provider: "gmail",
+  status: "connected",
+  externalAccountLabel: "me@example.com",
+  updatedAt: "2026-10-04T10:00:00.000Z",
+};
+const replacementConnection = {
+  ...gmailConnection,
+  updatedAt: "2026-10-04T11:00:00.000Z",
+};
 function service() {
   return {
-    listConnections: vi.fn(async () => [
-      {
-        provider: "gmail",
-        status: "connected",
-        externalAccountLabel: "me@example.com",
-      },
-    ]),
+    listConnections: vi.fn(async () => [gmailConnection]),
     listMessages: vi.fn(async () => []),
     listMessagePage: vi.fn(async ({ cursor }: { cursor?: string }) =>
       cursor
@@ -52,6 +57,99 @@ function service() {
     sendMail: vi.fn(),
   };
 }
+
+it("clears inbox history, cursors, and notices for a replaced account before its messages load", async () => {
+  const client = service();
+  const { result } = renderHook(() => useMyDayMail(client));
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  client.listMessagePage.mockResolvedValueOnce({
+    messages: [message("older")],
+    nextCursor: "old-next",
+  });
+  await act(() => result.current.loadMore!());
+  client.listMessagePage.mockResolvedValueOnce({
+    messages: [message("new"), message("first")],
+    nextCursor: "head-next",
+  });
+  await act(() => result.current.refresh());
+  expect(result.current.messages.map(({ id }) => id)).toContain("older");
+  expect(result.current.hasMore?.gmail).toBe(true);
+  expect(result.current.newMessageCount).toBe(1);
+
+  let finishReplacement!: (
+    page: Awaited<ReturnType<typeof client.listMessagePage>>,
+  ) => void;
+  client.listConnections.mockResolvedValue([replacementConnection]);
+  client.listMessagePage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishReplacement = resolve;
+      }),
+  );
+  act(() => {
+    void result.current.refresh();
+  });
+  await waitFor(() => expect(finishReplacement).toBeTypeOf("function"));
+  try {
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.hasMore?.gmail).toBe(false);
+    expect(result.current.newMessageCount).toBe(0);
+  } finally {
+    await act(async () =>
+      finishReplacement({
+        messages: [message("replacement")],
+        nextCursor: "replacement-next",
+      }),
+    );
+  }
+  expect(result.current.messages.map(({ id }) => id)).toEqual(["replacement"]);
+  expect(result.current.newMessageCount).toBe(0);
+  await act(() => result.current.loadMore!());
+  expect(client.listMessagePage).toHaveBeenLastCalledWith({
+    provider: "gmail",
+    cursor: "replacement-next",
+  });
+});
+
+it("supersedes an older page when a local mail connection change arrives", async () => {
+  const client = service();
+  const { result } = renderHook(() => useMyDayMail(client));
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  let finishOldPage!: (
+    page: Awaited<ReturnType<typeof client.listMessagePage>>,
+  ) => void;
+  client.listMessagePage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOldPage = resolve;
+      }),
+  );
+  act(() => {
+    void result.current.loadMore!();
+  });
+  expect(finishOldPage).toBeTypeOf("function");
+  client.listConnections.mockResolvedValue([replacementConnection]);
+  client.listMessagePage.mockResolvedValue({
+    messages: [message("replacement")],
+    nextCursor: null,
+  });
+  act(() =>
+    window.dispatchEvent(new Event("savia:personal-integrations-changed")),
+  );
+  try {
+    await waitFor(() =>
+      expect(result.current.messages.map(({ id }) => id)).toEqual([
+        "replacement",
+      ]),
+    );
+  } finally {
+    await act(async () =>
+      finishOldPage({ messages: [message("stale")], nextCursor: null }),
+    );
+  }
+  expect(result.current.messages.map(({ id }) => id)).toEqual(["replacement"]);
+  expect(result.current.loadingMore).toBe(false);
+});
 it("loads and deduplicates older pages without announcing them as new mail, retaining history on refresh", async () => {
   const client = service();
   const { result } = renderHook(() => useMyDayMail(client));

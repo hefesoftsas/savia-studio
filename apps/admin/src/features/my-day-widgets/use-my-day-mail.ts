@@ -13,14 +13,15 @@ import { myDayStateMessages } from "./my-day-state-messages";
 export type MailConnection = {
   provider: PersonalMailProvider;
   status: string;
+  id?: string;
+  updatedAt?: string;
   externalAccountLabel?: string | null;
 };
 export type PersonalMailLike = {
   listConnections(
     refresh?: boolean,
-  ): Promise<
-    { provider: string; status: string; externalAccountLabel?: string | null }[]
-  >;
+  ): Promise<Array<Omit<MailConnection, "provider"> & { provider: string }>>;
+  clearCache?(): void;
   listMessages(input: {
     provider: PersonalMailProvider;
     query?: string;
@@ -82,8 +83,26 @@ const empty = {
   errors: [] as MailError[],
   newMessageCount: 0,
 };
-const accountKey = (connection: MailConnection) =>
-  `${connection.provider}:${connection.externalAccountLabel ?? ""}`;
+export function mailConnectionKey(connection: MailConnection): string {
+  return JSON.stringify([
+    connection.provider,
+    connection.id ?? null,
+    connection.updatedAt ?? null,
+    connection.externalAccountLabel ?? null,
+  ]);
+}
+
+function availableContinuations(
+  connections: MailConnection[],
+  cursors: Map<string, string | null>,
+) {
+  return Object.fromEntries(
+    connections.map((connection) => [
+      connection.provider,
+      Boolean(cursors.get(mailConnectionKey(connection))),
+    ]),
+  );
+}
 function sortedRows(rows: MailRow[]) {
   const unique = [
     ...new Map(rows.map((row) => [`${row.provider}:${row.id}`, row])).values(),
@@ -121,7 +140,12 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       setSnapshot({ ...empty, owner: client });
       return Promise.resolve();
     }
-    setSnapshot((previous) => ({ ...previous, loading: true, errors: [] }));
+    setSnapshot((previous) => ({
+      ...previous,
+      loading: true,
+      loadingMore: false,
+      errors: [],
+    }));
     const read = async () => {
       try {
         const allConnections = await client.listConnections(true);
@@ -138,7 +162,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
             entry.status === "connected" &&
             (entry.provider === "gmail" || entry.provider === "outlook"),
         );
-        const currentAccounts = new Set(connections.map(accountKey));
+        const currentAccounts = new Set(connections.map(mailConnectionKey));
         for (const key of knownMessages.current.keys()) {
           if (!currentAccounts.has(key)) knownMessages.current.delete(key);
         }
@@ -150,23 +174,28 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
         }
         const previous =
           snapshotRef.current.owner === client ? snapshotRef.current : empty;
-        const retained = previous.messages.filter((row) =>
-          connections.some(
-            (connection) =>
-              connection.provider === row.provider &&
-              (connection.externalAccountLabel ??
-                mailProviderLabel(connection.provider)) === row.accountLabel,
-          ),
+        const retainedConnections = previous.connections.filter((connection) =>
+          currentAccounts.has(mailConnectionKey(connection)),
         );
+        const retainedProviders = new Set(
+          retainedConnections.map(({ provider }) => provider),
+        );
+        const retained = previous.messages.filter((row) =>
+          retainedProviders.has(row.provider),
+        );
+        const removedAccount =
+          retainedConnections.length !== previous.connections.length;
         setSnapshot({
           ...previous,
           connections,
           reconnectRequired,
           messages: retained,
           loading: connections.length > 0,
+          loadingMore: false,
+          hasMore: availableContinuations(connections, continuations.current),
           errors: [],
           owner: client,
-          newMessageCount: connections.length ? previous.newMessageCount : 0,
+          newMessageCount: removedAccount ? 0 : previous.newMessageCount,
         });
         const results = await Promise.allSettled(
           connections.map(async (connection) => {
@@ -194,7 +223,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
         let discovered = 0;
         const messages = results.flatMap((result, index) => {
           const connection = connections[index]!;
-          const key = accountKey(connection);
+          const key = mailConnectionKey(connection);
           if (result.status === "rejected") {
             const denied =
               result.reason instanceof ApiClientError &&
@@ -246,12 +275,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
           messages: sortedRows(messages),
           loading: false,
           loadingMore: false,
-          hasMore: Object.fromEntries(
-            connections.map((connection) => [
-              connection.provider,
-              Boolean(continuations.current.get(accountKey(connection))),
-            ]),
-          ),
+          hasMore: availableContinuations(connections, continuations.current),
           owner: client,
           errors,
           newMessageCount: current.newMessageCount + discovered,
@@ -292,14 +316,16 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       const targets = previous.connections.filter(
         (connection) =>
           (!providers || providers.includes(connection.provider)) &&
-          continuations.current.get(accountKey(connection)),
+          continuations.current.get(mailConnectionKey(connection)),
       );
       if (!targets.length) return Promise.resolve();
       setSnapshot((current) => ({ ...current, loadingMore: true, errors: [] }));
       const read = async () => {
         const results = await Promise.allSettled(
           targets.map(async (connection) => {
-            const cursor = continuations.current.get(accountKey(connection))!;
+            const cursor = continuations.current.get(
+              mailConnectionKey(connection),
+            )!;
             const page = await client.listMessagePage!({
               provider: connection.provider,
               cursor,
@@ -312,7 +338,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
         const errors: MailError[] = [];
         for (const [index, result] of results.entries()) {
           const connection = targets[index]!;
-          const key = accountKey(connection);
+          const key = mailConnectionKey(connection);
           if (result.status === "rejected") {
             if (
               result.reason instanceof ApiClientError &&
@@ -357,11 +383,9 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
           messages: rows,
           errors,
           loadingMore: false,
-          hasMore: Object.fromEntries(
-            previous.connections.map((connection) => [
-              connection.provider,
-              Boolean(continuations.current.get(accountKey(connection))),
-            ]),
+          hasMore: availableContinuations(
+            previous.connections,
+            continuations.current,
           ),
         }));
       };
@@ -391,13 +415,28 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       setSessionRevision((value) => value + 1);
       if (canRefreshMail()) void refresh();
     };
+    const connectionsChanged = () => {
+      if (!client) return;
+      ++revision.current;
+      pending.current = null;
+      client.clearCache?.();
+      if (canRefreshMail()) void refresh();
+    };
     window.addEventListener("savia:principal-changed", clear);
     window.addEventListener("savia:session-cleared", clear);
+    window.addEventListener(
+      "savia:personal-integrations-changed",
+      connectionsChanged,
+    );
     return () => {
       ++revision.current;
       pending.current = null;
       window.removeEventListener("savia:principal-changed", clear);
       window.removeEventListener("savia:session-cleared", clear);
+      window.removeEventListener(
+        "savia:personal-integrations-changed",
+        connectionsChanged,
+      );
     };
   }, [client, refresh]);
   useEffect(() => {
