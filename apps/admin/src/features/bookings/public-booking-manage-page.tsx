@@ -120,6 +120,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const refreshSequence = useRef(0);
+  const changeInProgress = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -214,6 +215,20 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     refreshSequence.current += 1;
     setRefreshing(false);
   }
+
+  function beginChange() {
+    changeInProgress.current = true;
+    invalidateRefresh();
+    setBusy(true);
+    setWriteLimit(undefined);
+    setError("");
+  }
+
+  function finishChange() {
+    changeInProgress.current = false;
+    setBusy(false);
+  }
+
   function closeRescheduleReview(message = "") {
     setSelection(undefined);
     setReviewing(false);
@@ -263,7 +278,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   const writeLimitMessage = throttledMessage(writeLimit, writeBlocked);
 
   async function refreshAppointment() {
-    if (!bootstrap || readIsBlocked()) return;
+    if (!bootstrap || changeInProgress.current || readIsBlocked()) return;
     const previous = bootstrap.reservation;
     const request = ++refreshSequence.current;
     setRefreshing(true);
@@ -381,16 +396,13 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   async function cancel() {
     if (
       !bootstrap ||
-      busy ||
+      changeInProgress.current ||
       needsVerification ||
       retryIsBlocked(writeLimit?.retryAt) ||
       !checkChangeDeadline()
     )
       return;
-    invalidateRefresh();
-    setBusy(true);
-    setWriteLimit(undefined);
-    setError("");
+    beginChange();
     try {
       const nextReservation = await publicRequest<Reservation>(
         `${managePath}/cancel`,
@@ -433,7 +445,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       }
       setError(failureMessage);
     } finally {
-      setBusy(false);
+      finishChange();
     }
   }
 
@@ -443,7 +455,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       !selection ||
       Date.parse(selection.slot.startsAt) ===
         Date.parse(bootstrap.reservation.startsAt) ||
-      busy ||
+      changeInProgress.current ||
       needsVerification ||
       retryIsBlocked(writeLimit?.retryAt) ||
       !checkChangeDeadline()
@@ -453,10 +465,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       startsAt: selection.slot.startsAt,
       displayTimeZone: selection.displayTimeZone,
     };
-    invalidateRefresh();
-    setBusy(true);
-    setWriteLimit(undefined);
-    setError("");
+    beginChange();
     try {
       const nextReservation = await publicRequest<Reservation>(
         `${managePath}/reschedule`,
@@ -542,7 +551,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
         ),
       );
     } finally {
-      setBusy(false);
+      finishChange();
     }
   }
 

@@ -1242,6 +1242,59 @@ it("uses a read limit received while a cancellation is still pending", async () 
   ).toBeDisabled();
 });
 
+it.each([200, 503])(
+  "keeps an availability failure from refreshing during cancellation (%s)",
+  async (cancellationStatus) => {
+    let respondToAvailability!: (response: Response) => void;
+    let respondToCancellation!: (response: Response) => void;
+    const pendingAvailability = new Promise<Response>((resolve) => {
+      respondToAvailability = resolve;
+    });
+    const pendingCancellation = new Promise<Response>((resolve) => {
+      respondToCancellation = resolve;
+    });
+    const cancelled = confirmedReservation({ status: "cancelled", version: 8 });
+    let appointmentReads = 0;
+    const request = vi.fn(async (input: string) => {
+      const path = new URL(input, "https://savia.test").pathname;
+      if (path === `${managePath}/availability`) return pendingAvailability;
+      if (path === `${managePath}/cancel`) return pendingCancellation;
+      if (path === managePath) {
+        appointmentReads += 1;
+        return Response.json({
+          data: manageData(
+            appointmentReads === 1 ? confirmedReservation() : cancelled,
+          ),
+        });
+      }
+      throw new Error(`Unexpected management path ${path}`);
+    });
+    vi.stubGlobal("fetch", request);
+    renderManagePage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reschedule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+    await act(async () => {
+      respondToAvailability(new Response(null, { status: 409 }));
+    });
+    expect(appointmentReads).toBe(1);
+    expect(screen.getByText("Confirmed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Cancel reservation" }),
+    ).toBeDisabled();
+
+    await act(async () => {
+      respondToCancellation(
+        cancellationStatus === 200
+          ? Response.json({ data: cancelled })
+          : new Response(null, { status: cancellationStatus }),
+      );
+    });
+    expect(screen.getByText("Cancelled")).toBeVisible();
+    expect(appointmentReads).toBe(cancellationStatus === 200 ? 1 : 2);
+  },
+);
+
 it("leaves the appointment unchanged when a reviewed change is backed out", async () => {
   const requests: string[] = [];
   vi.stubGlobal(
