@@ -804,6 +804,13 @@ export async function dynamicOpenApi(
           parameters: [
             { ...idempotency, required: true },
             parameter("X-Savia-Sync-Principal", "header", { type: "string" }),
+            parameter(
+              "receipt",
+              "query",
+              { type: "string", enum: ["only"] },
+              false,
+              "Set to only to return an existing committed receipt without applying writes or delivering automations.",
+            ),
           ],
         },
       };

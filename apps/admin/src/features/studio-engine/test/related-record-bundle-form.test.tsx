@@ -11,18 +11,26 @@ import {
 } from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { makeConfig } from "@savia/studio-shared/metadata";
+import { makeConfig, type StudioRecord } from "@savia/studio-shared/metadata";
+import type { RelatedRecordBundleReceipt } from "@savia/studio-shared/related-records";
 import CollectionRecordForm from "../collection-record-form";
+import type { DynamicFormProps } from "../dynamic-form";
 import { api } from "../api";
+const workspace = vi.hoisted(() => ({
+  enabled: false,
+  syncNow: vi.fn(),
+}));
 vi.mock("../api", () => ({ api: vi.fn() }));
 vi.mock("../runtime", () => ({
   getStudioRuntime: () => ({
     apiBasePath: "/v1/studio/0",
     tenantId: 0,
+    localWorkspace: workspace.enabled ? workspace : undefined,
   }),
 }));
 afterEach(() => {
   cleanup();
+  workspace.enabled = false;
   vi.resetAllMocks();
 });
 const relation = {
@@ -80,9 +88,47 @@ it("clears a reverted edit against the normalized values of an existing record",
   expect(discard()).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
 });
-it("removes draft actions after a confirmed bundle while its attachment still needs a retry", async () => {
+it.each([
+  "attachment only",
+  "parent and child edits",
+  "pending sync",
+  "another tab",
+  "interrupted correction",
+])("retries attachments on the confirmed bundle (%s)", async (scenario) => {
+  const editAfterFailure = scenario !== "attachment only";
+  const anotherTab = scenario === "another tab";
+  const interruptedCorrection = scenario === "interrupted correction";
+  const waitForReceipt = scenario === "pending sync" || anotherTab;
+  workspace.enabled = waitForReceipt;
+  const dates = {
+    created_at: "2026-09-09T00:00:00Z",
+    updated_at: "2026-09-09T00:00:00Z",
+  };
+  const committedChild = {
+    ...dates,
+    id: "c1",
+    name: "Hijo guardado",
+    _version: 1,
+  };
   vi.mocked(api).mockImplementation(async (path) => ({
-    data: path === "/collection-relations" ? [relation] : [],
+    data:
+      path === "/collection-relations"
+        ? [relation]
+        : path === "/objects/children"
+          ? {
+              name: "children",
+              label: "Hijos",
+              config: makeConfig({
+                name: {
+                  type: "Textbox",
+                  label: "Nombre del hijo",
+                  required: true,
+                },
+              }),
+            }
+          : path === "/records/children/c1"
+            ? committedChild
+            : [],
   }));
   const withAttachment = {
     ...object,
@@ -103,8 +149,42 @@ it("removes draft actions after a confirmed bundle while its attachment still ne
     version: 1,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
   };
-  const saved = { id: "p1", _version: 1 };
-  const save = vi.fn().mockResolvedValue(saved);
+  const saved: StudioRecord = { ...dates, id: "p1", _version: 1 };
+  const updated: StudioRecord = { ...saved, _version: 2 };
+  const receipt = (record: StudioRecord): RelatedRecordBundleReceipt => ({
+    data: record,
+    related: [{ relationId: "r1", records: [committedChild] }],
+  });
+  const queued: StudioRecord = {
+    ...saved,
+    _version: undefined,
+    _localPending: true,
+  };
+  const lookup = vi
+    .fn(async () => receipt(saved))
+    .mockRejectedValueOnce(
+      new Error("The committed bundle receipt was not found."),
+    );
+  const save = vi
+    .fn<DynamicFormProps["onSave"]>()
+    .mockImplementationOnce(async (_data, _previous, _relations, options) => {
+      if (waitForReceipt) {
+        if (anotherTab) options?.bundleCommit?.setRecovery?.(lookup);
+        else
+          workspace.syncNow.mockImplementation(async () => {
+            options?.bundleCommit?.receive(receipt(saved));
+          });
+        return queued;
+      }
+      options?.bundleCommit?.receive(receipt(saved));
+      return saved;
+    })
+    .mockImplementation(async (_data, _previous, _relations, options) => {
+      options?.bundleCommit?.receive(receipt(updated));
+      return updated;
+    });
+  if (interruptedCorrection)
+    save.mockRejectedValueOnce(new Error("Correction save interrupted"));
   const persist = vi
     .fn()
     .mockRejectedValueOnce(new Error("Attachment confirmation interrupted"))
@@ -127,6 +207,22 @@ it("removes draft actions after a confirmed bundle while its attachment still ne
   const discard = () =>
     screen.queryByRole("button", { name: "Descartar borrador y recargar" });
   expect(discard()).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  const createChild = await screen.findByRole("button", {
+    name: "Crear relacionado",
+  });
+  await waitFor(() => expect(createChild).toBeEnabled());
+  fireEvent.click(createChild);
+  let dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText(/Nombre del hijo/), {
+    target: { value: "Hijo guardado" },
+  });
+  fireEvent.click(
+    dialog.getByRole("button", { name: "Aplicar al formulario" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
   fireEvent.change(screen.getByTestId("file-picker-input"), {
     target: { files: [file] },
   });
@@ -138,13 +234,93 @@ it("removes draft actions after a confirmed bundle while its attachment still ne
   expect(discard()).not.toBeInTheDocument();
   expect(onSaved).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][2]?.[0].rows).toEqual([
+    { data: { name: "Hijo guardado" } },
+  ]);
 
+  if (waitForReceipt) {
+    expect(
+      screen.getByRole("button", { name: "Crear relacionado" }),
+    ).toBeDisabled();
+  }
+  if (editAfterFailure)
+    fireEvent.change(screen.getByLabelText(/Nombre principal/), {
+      target: { value: "Nombre corregido" },
+    });
+  if (anotherTab) {
+    const load = () =>
+      screen.getByRole("button", { name: "Cargar vínculos guardados" });
+    fireEvent.click(load());
+    await screen.findByText("The committed bundle receipt was not found.");
+    expect(
+      screen.getByRole("button", { name: "Crear relacionado" }),
+    ).toBeDisabled();
+    expect(save).toHaveBeenCalledOnce();
+    fireEvent.click(load());
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Crear relacionado" }),
+      ).toBeEnabled(),
+    );
+  }
+  const editChild = editAfterFailure && (!waitForReceipt || anotherTab);
+  if (editChild) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Editar Hijo guardado" }),
+    );
+    dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText(/Nombre del hijo/), {
+      target: { value: "Hijo corregido" },
+    });
+    fireEvent.click(
+      dialog.getByRole("button", { name: "Aplicar al formulario" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  }
   fireEvent.click(submit());
-  await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith(saved));
-  expect(save).toHaveBeenCalledTimes(1);
+  if (interruptedCorrection) {
+    await screen.findByText("Correction save interrupted");
+    expect(persist).toHaveBeenCalledTimes(1);
+    fireEvent.click(submit());
+  }
+  const expected = editAfterFailure ? updated : saved;
+  await waitFor(() =>
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(expected),
+  );
+  expect(save).toHaveBeenCalledTimes(
+    interruptedCorrection ? 3 : editAfterFailure ? 2 : 1,
+  );
+  if (editAfterFailure) {
+    expect(save.mock.calls[1][0]).toMatchObject({ name: "Nombre corregido" });
+    expect(save.mock.calls[1][1]).toEqual(saved);
+    expect(save.mock.calls[1][3]?.idempotencyKey).toEqual(expect.any(String));
+    expect(save.mock.calls[1][3]?.idempotencyKey).not.toBe(
+      save.mock.calls[0][3]?.idempotencyKey,
+    );
+    expect(save.mock.calls[1][2]).toEqual([
+      {
+        relationId: "r1",
+        previousIds: ["c1"],
+        rows: editChild
+          ? [{ id: "c1", version: 1, data: { name: "Hijo corregido" } }]
+          : [{ id: "c1" }],
+      },
+    ]);
+  }
+  if (interruptedCorrection) {
+    expect(save.mock.calls[2].slice(0, 3)).toEqual(
+      save.mock.calls[1].slice(0, 3),
+    );
+    expect(save.mock.calls[2][3]?.idempotencyKey).toBe(
+      save.mock.calls[1][3]?.idempotencyKey,
+    );
+  }
   expect(persist.mock.calls).toEqual([
-    [saved, [attachment]],
-    [saved, [attachment]],
+    [waitForReceipt ? queued : saved, [attachment]],
+    [expected, [attachment]],
   ]);
 });
 it("bundles child data, strips virtual fields and retains changes after a rejected save", async () => {

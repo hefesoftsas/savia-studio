@@ -1,10 +1,14 @@
 import {
   enqueueBundle,
+  enqueueBundleWithInput,
   acknowledgeBundle,
   resolveBundle,
   pendingBundle,
 } from "./bundle-store";
-import type { RelatedRecordBundle } from "@savia/studio-shared/related-records";
+import type {
+  RelatedRecordBundle,
+  RelatedRecordBundleReceipt,
+} from "@savia/studio-shared/related-records";
 import type {
   RelationDefinition,
   RecordRelationGroup,
@@ -27,6 +31,13 @@ import type {
 
 export class LocalDeleteConflict extends Error {}
 
+type BundleReceiptObserver = {
+  receive: (receipt: RelatedRecordBundleReceipt) => void;
+  signal: AbortSignal;
+  unsubscribe: () => void;
+  active: boolean;
+};
+
 function overlay(
   document: StudioRecord | undefined,
   mutation: Mutation,
@@ -42,6 +53,10 @@ function overlay(
 }
 export class LocalStore {
   readonly db: LocalDatabase;
+  private bundleReceiptObservers = new Map<
+    string,
+    Set<BundleReceiptObserver>
+  >();
   private syncError?: string;
   private syncing = false;
   setSyncing(value: boolean) {
@@ -92,14 +107,75 @@ export class LocalStore {
   ) {
     return enqueueBundle(this, collection, input, definitions, mutationId);
   }
-  acknowledgeBundle(
-    mutation: Mutation,
-    result: {
-      data: StudioRecord;
-      related: Array<{ relationId: string; records: StudioRecord[] }>;
-    },
+  enqueueBundleWithInput(
+    collection: string,
+    input: RelatedRecordBundle,
+    definitions: RelationDefinition[],
+    mutationId: string,
   ) {
-    return acknowledgeBundle(this, mutation, result);
+    return enqueueBundleWithInput(
+      this,
+      collection,
+      input,
+      definitions,
+      mutationId,
+    );
+  }
+  acknowledgeBundle(mutation: Mutation, result: RelatedRecordBundleReceipt) {
+    return acknowledgeBundle(this, mutation, result).then((acknowledged) => {
+      if (acknowledged) this.deliverBundleReceipt(mutation.mutationId, result);
+    });
+  }
+  observeBundleReceipt(
+    mutationId: string,
+    receive: (receipt: RelatedRecordBundleReceipt) => void,
+    signal: AbortSignal,
+  ): () => void {
+    let observer: BundleReceiptObserver | undefined;
+    const unsubscribe = () => {
+      if (!observer?.active) return;
+      observer.active = false;
+      signal.removeEventListener("abort", unsubscribe);
+      const observers = this.bundleReceiptObservers.get(mutationId);
+      observers?.delete(observer);
+      if (observers?.size === 0) this.bundleReceiptObservers.delete(mutationId);
+    };
+    if (signal.aborted) return unsubscribe;
+    observer = { receive, signal, unsubscribe, active: true };
+    let observers = this.bundleReceiptObservers.get(mutationId);
+    if (!observers) {
+      observers = new Set();
+      this.bundleReceiptObservers.set(mutationId, observers);
+    }
+    observers.add(observer);
+    signal.addEventListener("abort", unsubscribe, { once: true });
+    if (signal.aborted) unsubscribe();
+    return unsubscribe;
+  }
+  private deliverBundleReceipt(
+    mutationId: string,
+    receipt: RelatedRecordBundleReceipt,
+  ) {
+    const observers = this.bundleReceiptObservers.get(mutationId);
+    if (!observers) return;
+    this.bundleReceiptObservers.delete(mutationId);
+    for (const observer of [...observers]) {
+      if (!observer.active || observer.signal.aborted) {
+        observer.unsubscribe();
+        continue;
+      }
+      observer.unsubscribe();
+      try {
+        const delivered = observer.receive(structuredClone(receipt)) as unknown;
+        if (
+          delivered &&
+          typeof (delivered as { then?: unknown }).then === "function"
+        )
+          void Promise.resolve(delivered).catch(() => undefined);
+      } catch {
+        // Receipt observers are transient UI handoffs; they cannot undo an ACK.
+      }
+    }
   }
   getPendingBundle(collection: string, id: string) {
     return pendingBundle(this, collection, id);
@@ -905,11 +981,18 @@ export class LocalStore {
       subscription.unsubscribe();
     };
   }
+  private clearBundleReceiptObservers() {
+    for (const observers of this.bundleReceiptObservers.values())
+      for (const observer of observers) observer.unsubscribe();
+    this.bundleReceiptObservers.clear();
+  }
   close() {
+    this.clearBundleReceiptObservers();
     this.listeners.clear();
     this.db.close();
   }
   async destroy() {
+    this.clearBundleReceiptObservers();
     await this.db.delete();
   }
 }

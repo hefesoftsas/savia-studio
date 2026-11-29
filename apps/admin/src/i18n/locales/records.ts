@@ -1388,6 +1388,16 @@ export const recordsMessages = {
     "Wait for relationships to load before saving.",
     "Aguarde o carregamento das relações antes de salvar.",
   ],
+  "Espera la confirmación de los vínculos antes de guardar los cambios.": [
+    "Espera la confirmación de los vínculos antes de guardar los cambios.",
+    "Wait for the related records to be confirmed before saving changes.",
+    "Aguarde a confirmação dos registros relacionados antes de salvar as alterações.",
+  ],
+  "Cargar vínculos guardados": [
+    "Cargar vínculos guardados",
+    "Load saved links",
+    "Carregar vínculos salvos",
+  ],
   "El formulario admite hasta 10 relaciones y 100 registros relacionados en total.":
     [
       "El formulario admite hasta 10 relaciones y 100 registros relacionados en total.",

@@ -550,7 +550,12 @@ export function registerStudioRoutes(
       });
     }
     const bundleMatch = /^\/api\/record-bundles\/([^/]+)$/.exec(path);
-    if (bundleMatch && c.req.method === "POST" && response.ok) {
+    if (
+      bundleMatch &&
+      c.req.method === "POST" &&
+      response.ok &&
+      c.req.query("receipt") !== "only"
+    ) {
       await publishRecordBundleChanges({
         db,
         tenant: tenantKey,

@@ -1393,6 +1393,7 @@ function App({
                 target,
                 relations,
                 saveOptions?.idempotencyKey ?? writeKey,
+                saveOptions?.bundleCommit,
               );
             if (
               creating &&

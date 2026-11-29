@@ -72,6 +72,26 @@ it("persists immutable bundle identities and protects children from pull resets"
       .ids,
   ).toEqual([child.id]);
 });
+it("returns the exact enriched request committed to the local outbox", async () => {
+  const s = await setup();
+  const original = input();
+  const staged = await s.enqueueBundleWithInput(
+    "parents",
+    original,
+    [definition],
+    "op",
+  );
+  const mutation = (await s.db.outbox.get("op"))!;
+
+  expect(staged.input).toEqual(mutation.bundle!.input);
+  expect(staged.input).not.toBe(original);
+  expect(original.record).not.toHaveProperty("clientId");
+  expect(staged.data.id).toBe(staged.input.record.clientId);
+  expect(staged.input.relations[0].rows[0].clientId).toBe(
+    mutation.bundle!.members[1].id,
+  );
+  expect(staged.input.relations[0].rows[0].data).toEqual({});
+});
 it("marks the entire operation rejected on child revocation and restores optimistic members", async () => {
   const s = await setup();
   await s.enqueueBundle("parents", input(), [definition], "op");
@@ -112,6 +132,107 @@ it("acknowledges parent and children together and clears the single queue entry"
   expect(
     (await s.get("children", mutation.bundle!.members[1].id))?._version,
   ).toBe(1);
+});
+it("hands the exact committed bundle receipt to one-shot observers", async () => {
+  const s = await setup();
+  await s.enqueueBundle("parents", input(), [definition], "op");
+  const mutation = (await s.db.outbox.get("op"))!;
+  const receipt = {
+    data: { ...mutation.bundle!.members[0].document, _version: 1 },
+    related: [
+      {
+        relationId: "rel",
+        records: [{ ...mutation.bundle!.members[1].document, _version: 1 }],
+      },
+    ],
+  };
+  const delivered: unknown[] = [];
+  const signal = new AbortController();
+  s.observeBundleReceipt(
+    "op",
+    () => {
+      throw new Error("observer failure");
+    },
+    signal.signal,
+  );
+  s.observeBundleReceipt("op", (value) => delivered.push(value), signal.signal);
+  const unsubscribe = s.observeBundleReceipt(
+    "op",
+    () => delivered.push("unsubscribed"),
+    signal.signal,
+  );
+  unsubscribe();
+
+  await expect(
+    s.acknowledgeBundle(mutation, { ...receipt, related: [] }),
+  ).rejects.toThrow("Incomplete bundle acknowledgement");
+  expect(delivered).toEqual([]);
+  expect(await s.db.outbox.get("op")).toEqual(mutation);
+
+  await s.acknowledgeBundle(mutation, receipt);
+  expect(delivered).toEqual([receipt]);
+  expect(await s.db.outbox.get("op")).toBeUndefined();
+  expect((await s.get("parents", mutation.id))?._version).toBe(1);
+  expect(
+    (await s.get("children", mutation.bundle!.members[1].id))?._version,
+  ).toBe(1);
+
+  await s.acknowledgeBundle(mutation, receipt);
+  expect(delivered).toEqual([receipt]);
+});
+it("drops aborted receipt observers and does not notify rejected bundles", async () => {
+  const s = await setup();
+  await s.enqueueBundle("parents", input(), [definition], "op");
+  const mutation = (await s.db.outbox.get("op"))!;
+  const receipt = {
+    data: { ...mutation.bundle!.members[0].document, _version: 1 },
+    related: [
+      {
+        relationId: "rel",
+        records: [{ ...mutation.bundle!.members[1].document, _version: 1 }],
+      },
+    ],
+  };
+  const delivered: unknown[] = [];
+  const controller = new AbortController();
+  s.observeBundleReceipt(
+    "op",
+    (value) => delivered.push(value),
+    controller.signal,
+  );
+  controller.abort();
+  s.observeBundleReceipt(
+    "op",
+    (value) => delivered.push(value),
+    new AbortController().signal,
+  );
+  await s.rejectMutation(mutation, "conflict", "Changed remotely");
+  await s.acknowledgeBundle(mutation, receipt);
+  expect(delivered).toEqual([]);
+  expect((await s.db.outbox.get("op"))?.state).toBe("conflict");
+});
+it("does not notify a receipt observer after its queued bundle disappears", async () => {
+  const s = await setup();
+  await s.enqueueBundle("parents", input(), [definition], "op");
+  const mutation = (await s.db.outbox.get("op"))!;
+  const receipt = {
+    data: { ...mutation.bundle!.members[0].document, _version: 1 },
+    related: [
+      {
+        relationId: "rel",
+        records: [{ ...mutation.bundle!.members[1].document, _version: 1 }],
+      },
+    ],
+  };
+  const delivered: unknown[] = [];
+  s.observeBundleReceipt(
+    "op",
+    (value) => delivered.push(value),
+    new AbortController().signal,
+  );
+  await s.db.outbox.delete("op");
+  await s.acknowledgeBundle(mutation, receipt);
+  expect(delivered).toEqual([]);
 });
 it("rebases a rejected bundle atomically under a fresh operation ID", async () => {
   const s = await setup();
@@ -197,6 +318,12 @@ it("keeps revoked bundle replicas hidden when a late success arrives", async () 
   const s = await setup();
   await s.enqueueBundle("parents", input(), [definition], "op");
   const mutation = (await s.db.outbox.get("op"))!;
+  const delivered: unknown[] = [];
+  s.observeBundleReceipt(
+    "op",
+    (value) => delivered.push(value),
+    new AbortController().signal,
+  );
   await s.refreshManifest([manifest[0]]);
   await s.acknowledgeBundle(mutation, {
     data: mutation.bundle!.members[0].document,
@@ -208,6 +335,7 @@ it("keeps revoked bundle replicas hidden when a late success arrives", async () 
     await s.db.records.where("collection").equals("children").count(),
   ).toBe(0);
   expect((await s.db.outbox.get("op"))?.state).toBe("error");
+  expect(delivered).toEqual([]);
 });
 it("queues link-only rows without a version and preserves writable update patches", async () => {
   const s = await setup();
