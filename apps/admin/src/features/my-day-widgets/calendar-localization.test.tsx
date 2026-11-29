@@ -43,6 +43,7 @@ function Harness() {
     },
     calendarProviders: [],
     loading: false,
+    checkingCalendars: false,
     syncError: null,
     timeZone: "UTC",
     personalIntegrations: {},

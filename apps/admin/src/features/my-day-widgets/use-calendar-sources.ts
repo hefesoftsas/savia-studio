@@ -122,6 +122,7 @@ export function useCalendarSources(
         session === generation &&
         active.current.client === client &&
         active.current.key === key;
+      publish({ ...current.current, loading: true });
       const promise = (async () => {
         try {
           const [sourcesResult, preferencesResult] = await Promise.allSettled([
@@ -167,7 +168,7 @@ export function useCalendarSources(
                     },
                   }
                 : {},
-            loading: ids.size > 0 && current.current.events.length === 0,
+            loading: ids.size > 0,
           });
           await Promise.all(
             sources
@@ -199,7 +200,6 @@ export function useCalendarSources(
                         : item,
                     ),
                     errors,
-                    loading: false,
                   });
                 } catch (error) {
                   if (!isCurrent()) return;
@@ -219,7 +219,6 @@ export function useCalendarSources(
                       ...current.current.errors,
                       [source.id]: errorMessage(error),
                     },
-                    loading: false,
                   });
                 }
               }),

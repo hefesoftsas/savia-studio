@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -338,6 +339,99 @@ describe("My Day calendar views", () => {
       ).not.toBeInTheDocument(),
     );
   });
+  it.each(["shared calendars", "connected providers"])(
+    "waits for every source before showing an empty day with %s",
+    async (kind) => {
+      const client = service(0);
+      let finishFirst!: () => void;
+      let finishLast!: () => void;
+      const first = new Promise<[]>((resolve) => {
+        finishFirst = () => resolve([]);
+      });
+      const last = new Promise<[]>((resolve) => {
+        finishLast = () => resolve([]);
+      });
+      if (kind === "shared calendars") {
+        vi.mocked(client.listCalendarSources).mockResolvedValue([
+          source,
+          { ...source, id: "second", name: "Segundo calendario" },
+        ]);
+        vi.mocked(client.listCalendarSourceEvents).mockImplementation(
+          async (id) => ({
+            data: await (id === source.id ? first : last),
+            stale: false,
+            error: null,
+            lastSyncedAt: null,
+          }),
+        );
+      } else {
+        vi.mocked(client.listCalendarSources).mockResolvedValue([]);
+        vi.mocked(client.listConnections).mockResolvedValue([
+          { status: "connected", provider: "google_calendar" },
+          { status: "connected", provider: "outlook" },
+        ]);
+        vi.mocked(client.listEvents).mockImplementation(({ provider }) =>
+          provider === "google_calendar" ? first : last,
+        );
+      }
+      render(<Harness client={client} />);
+      const listEvents =
+        kind === "shared calendars"
+          ? client.listCalendarSourceEvents
+          : client.listEvents;
+      const emptyDay = "Sin eventos para este día.";
+      try {
+        await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+        const emptyBeforeEitherResponse = screen.queryByText(emptyDay);
+        await act(async () => finishFirst());
+        expect(screen.getByText("Cargando calendario…")).toBeVisible();
+        expect(screen.queryByText(emptyDay)).not.toBeInTheDocument();
+        expect(emptyBeforeEitherResponse).toBeNull();
+      } finally {
+        await act(async () => {
+          finishFirst();
+          finishLast();
+        });
+      }
+      expect(await screen.findByText(emptyDay)).toBeVisible();
+    },
+  );
+
+  it("shows loaded events while another connected provider is still pending", async () => {
+    const client = { ...service(0), deleteCalendarEvent: undefined };
+    let finishOutlook!: () => void;
+    const outlook = new Promise<[]>((resolve) => {
+      finishOutlook = () => resolve([]);
+    });
+    vi.mocked(client.listCalendarSources).mockResolvedValue([]);
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+      { status: "connected", provider: "outlook" },
+    ]);
+    vi.mocked(client.listEvents).mockImplementation(async ({ provider }) =>
+      provider === "outlook"
+        ? outlook
+        : [
+            {
+              id: "google-event",
+              title: "Google event",
+              startsAt: "2026-10-03T09:00:00Z",
+              endsAt: "2026-10-03T10:00:00Z",
+              webLink: "https://calendar.google.com/calendar/event?eid=sample",
+            },
+          ],
+    );
+    render(<Harness client={client} />);
+    try {
+      expect(await screen.findByText("Google event")).toBeVisible();
+      expect(screen.getByText("Cargando calendario…")).toBeVisible();
+    } finally {
+      await act(async () => finishOutlook());
+    }
+    expect(screen.getByText("Google event")).toBeVisible();
+    expect(screen.queryByText("Cargando calendario…")).toBeNull();
+  });
+
   it("does not claim the day is free when its calendars could not be read", async () => {
     const client = service();
     vi.mocked(client.listCalendarSourceEvents).mockRejectedValue(

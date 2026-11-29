@@ -186,6 +186,7 @@ type AgendaSnapshot = {
   calendarProviders: CalendarProvider[];
   zoomConnected: boolean;
   loading: boolean;
+  checkingProviders: boolean;
   feedback: AgendaFeedback;
   syncError: AgendaFeedback;
 };
@@ -207,6 +208,7 @@ function emptyAgendaSnapshot(): AgendaSnapshot {
     calendarProviders: [],
     zoomConnected: false,
     loading: true,
+    checkingProviders: false,
     feedback: null,
     syncError: null,
   };
@@ -541,14 +543,14 @@ export function useMyDayAgenda(
         generationRef.current === generation &&
         target.revision === requestRevision;
       target.inFlight = true;
-      if (!target.snapshot.events.length && target.snapshot.loading) {
-        publishAgenda(target, {
-          ...target.snapshot,
-          loading: true,
-          feedback: null,
-          syncError: null,
-        });
-      }
+      const initialRead =
+        target.snapshot.loading && !target.snapshot.events.length;
+      publishAgenda(target, {
+        ...target.snapshot,
+        checkingProviders: true,
+        feedback: initialRead ? null : target.snapshot.feedback,
+        syncError: initialRead ? null : target.snapshot.syncError,
+      });
       try {
         const connections = await personalIntegrations.listConnections(true);
         if (!isCurrent()) return;
@@ -579,6 +581,7 @@ export function useMyDayAgenda(
             calendarProviders: [],
             zoomConnected: false,
             loading: false,
+            checkingProviders: false,
             syncError: null,
             feedback: isCalendarConnectNoticeDismissed()
               ? null
@@ -586,7 +589,6 @@ export function useMyDayAgenda(
           });
           return;
         }
-        const settled = new Set<CalendarProvider>();
         const failedProviders: CalendarProvider[] = [];
         await Promise.all(
           connectedCalendars.map(async (provider) => {
@@ -596,7 +598,6 @@ export function useMyDayAgenda(
                 ...range,
               });
               if (!isCurrent()) return;
-              settled.add(provider);
               const withoutProvider = target.snapshot.events.filter(
                 (event) => event.provider !== provider,
               );
@@ -639,7 +640,6 @@ export function useMyDayAgenda(
               });
             } catch {
               if (!isCurrent()) return;
-              settled.add(provider);
               failedProviders.push(provider);
               publishAgenda(target, {
                 ...target.snapshot,
@@ -652,25 +652,16 @@ export function useMyDayAgenda(
         );
         if (!isCurrent()) return;
         // A provider that rejected keeps its previous cached events for stale-while-refresh.
-        if (settled.size === connectedCalendars.length) {
-          publishAgenda(target, {
-            ...target.snapshot,
-            loading: false,
-            feedback:
-              failedProviders.length > 0
-                ? calendarSyncFeedback(failedProviders)
-                : null,
-            syncError:
-              failedProviders.length > 0
-                ? calendarSyncFeedback(failedProviders)
-                : null,
-          });
-        }
+        publishAgenda(target, {
+          ...target.snapshot,
+          checkingProviders: false,
+        });
       } catch (error) {
         if (isCurrent()) {
           publishAgenda(target, {
             ...target.snapshot,
             loading: false,
+            checkingProviders: false,
             feedback: feedbackFrom(error),
             syncError: feedbackFrom(error),
           });
@@ -805,6 +796,11 @@ export function useMyDayAgenda(
     calendarProviders,
     zoomConnected: snapshot.zoomConnected,
     loading: loading || bookings.loading,
+    checkingCalendars:
+      loading ||
+      bookings.loading ||
+      sources.loading ||
+      snapshot.checkingProviders,
     bookings,
     feedback,
     syncError: localizeFeedback(snapshot.syncError),
@@ -834,6 +830,7 @@ export function AgendaWidgetBody({ agenda }: { agenda: AgendaState }) {
             ...agenda,
             events: visibleEvents,
             eventGroups: groupCalendarEvents(visibleEvents),
+            loading: agenda.checkingCalendars,
           }}
         />
       }
@@ -846,7 +843,7 @@ function ProviderAgendaBody({ agenda }: { agenda: AgendaState }) {
   const locale = useAppLocale();
   const { eventGroups, loading, refresh } = agenda;
 
-  if (loading) {
+  if (loading && !eventGroups.length) {
     return (
       <div
         role="status"
