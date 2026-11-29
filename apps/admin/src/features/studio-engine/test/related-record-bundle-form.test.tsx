@@ -3,12 +3,14 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import * as formEngine from "@form-eng/core";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { makeConfig, type StudioRecord } from "@savia/studio-shared/metadata";
@@ -22,6 +24,10 @@ const workspace = vi.hoisted(() => ({
   enabled: false,
   syncNow: vi.fn(),
 }));
+vi.mock("@form-eng/core", async (importOriginal) => {
+  const original = await importOriginal<typeof formEngine>();
+  return { ...original, FormEngine: vi.fn(original.FormEngine) };
+});
 vi.mock("../api", () => {
   const request = vi.fn();
   return { api: request, createStudioRequest: () => request };
@@ -100,6 +106,7 @@ it.each([
   "missing receipt",
   "edited before receipt",
   "expired attachment",
+  "expired attachment after delayed validation",
 ])(
   "resolves the original write before retrying an unconfirmed remote save (%s)",
   async (scenario) => {
@@ -123,7 +130,31 @@ it.each([
       .mockResolvedValueOnce(committed);
     const edited =
       scenario === "edited" || scenario === "edited before receipt";
-    const withExpiredAttachment = scenario === "expired attachment";
+    const withDelayedValidation =
+      scenario === "expired attachment after delayed validation";
+    const withExpiredAttachment =
+      scenario === "expired attachment" || withDelayedValidation;
+    let completeValidation: (() => void | Promise<void>) | undefined;
+    if (withDelayedValidation) {
+      const engine = vi.mocked(formEngine.FormEngine);
+      const FormEngine = engine.getMockImplementation()!;
+      engine.mockImplementation((props) => {
+        const submit = props.onSubmit;
+        return (
+          <FormEngine
+            {...props}
+            onSubmit={
+              submit &&
+              ((values) => {
+                if (completeValidation) return submit(values);
+                // Hold a submit callback from before the receipt was pending.
+                completeValidation = () => submit(values);
+              })
+            }
+          />
+        );
+      });
+    }
     const now = Date.now();
     const file = new File(["evidence"], "evidence.pdf", {
       type: "application/pdf",
@@ -218,6 +249,10 @@ it.each([
       });
       await screen.findByText("Archivo cargado");
     }
+    if (withDelayedValidation) {
+      fireEvent.click(submit());
+      await waitFor(() => expect(completeValidation).toBeTypeOf("function"));
+    }
     fireEvent.click(submit());
     await screen.findByText("Failed to fetch");
     expect(
@@ -226,7 +261,11 @@ it.each([
     if (withExpiredAttachment)
       vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
     if (edited) fireEvent.change(input, { target: { value: "Updated" } });
-    fireEvent.click(submit());
+    if (withDelayedValidation)
+      await act(async () => {
+        await completeValidation?.();
+      });
+    else fireEvent.click(submit());
     if (scenario === "edited before receipt") {
       await screen.findByText(/El primer guardado sigue sin confirmarse/);
       expect(writes).toHaveBeenCalledOnce();
@@ -235,10 +274,13 @@ it.each([
     }
     if (withExpiredAttachment) {
       await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-      expect(upload.mock.calls[1].slice(0, 3)).toEqual([
+      expect(findReceipt).toHaveBeenCalledTimes(2);
+      expect(persist).toHaveBeenCalledExactlyOnceWith(record, [attachment]);
+      expect(upload.mock.calls[1]).toEqual([
         "evidence",
         file,
         record.id,
+        undefined,
       ]);
       await screen.findByText("Archivo cargado");
       fireEvent.click(submit());
@@ -249,6 +291,13 @@ it.each([
     );
 
     const original = writes.mock.calls[0];
+    if (withExpiredAttachment)
+      expect(upload.mock.calls[0]).toEqual([
+        "evidence",
+        file,
+        undefined,
+        original[1].headers["Idempotency-Key"],
+      ]);
     expect(findReceipt).toHaveBeenCalledTimes(
       scenario === "edited before receipt" ? 3 : 2,
     );
