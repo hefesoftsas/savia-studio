@@ -152,7 +152,6 @@ exit 1
     executeFile("sh", ["scripts/dev-local.sh"], {
       timeout: 5000,
       env: {
-        ...process.env,
         PATH: `${directory}:${process.env.PATH}`,
         SAVIA_SECRETS_DIR: secrets,
         SAVIA_DEV_HOST: devHost,
@@ -443,12 +442,19 @@ test("uses the next free Admin port for both Vite and OAuth", async () => {
 test("runs without MCP when its shared secret is absent", async () => {
   const commands = await localDevelopmentCommands({ mcpEnabled: false });
 
-  assert.doesNotMatch(commands, /--filter @savia\/mcp dev/);
+  assert.doesNotMatch(commands, /--filter @savia\/mcp start/);
   assert.doesNotMatch(commands, /--var SAVIA_MCP_URL/);
   assert.doesNotMatch(commands, /--var SAVIA_MCP_SHARED_SECRET/);
 });
 
-test("shares an ephemeral Auth bridge key with the API without MCP", async () => {
+test("tests the ephemeral Auth bridge key independently of the caller's credentials", async (t) => {
+  const previousKey = process.env.SAVIA_INTERNAL_BRIDGE_KEY;
+  process.env.SAVIA_INTERNAL_BRIDGE_KEY = "savia-test-caller-bridge";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.SAVIA_INTERNAL_BRIDGE_KEY;
+    else process.env.SAVIA_INTERNAL_BRIDGE_KEY = previousKey;
+  });
+
   const commands = await localDevelopmentCommands({ mcpEnabled: false });
   const authKey = commands.match(
     /--var SAVIA_INTERNAL_BRIDGE_KEY:([a-f0-9]{64})/,

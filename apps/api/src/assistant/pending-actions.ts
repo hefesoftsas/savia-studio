@@ -88,7 +88,11 @@ export class PendingActionRepository {
   async status(
     id: string,
     principalId: string,
-  ): Promise<{ state: string; result: unknown; studioTenantId?: number } | null> {
+  ): Promise<{
+    state: string;
+    result: unknown;
+    studioTenantId?: number;
+  } | null> {
     const row = await this.database
       .prepare(
         "SELECT status,result_json,expires_at,studio_tenant_id FROM assistant_pending_actions WHERE id=? AND principal_id=?",

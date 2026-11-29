@@ -1,0 +1,3 @@
+# Keep Wrangler's generated declarations in the generator's format.
+apps/auth/worker-configuration.d.ts
+apps/connector-gateway/worker-configuration.d.ts

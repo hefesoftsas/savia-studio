@@ -193,4 +193,4 @@ A second tab kept an independent query client and draft. Switching its tenant du
 
 The native Companion mobile controllers and existing controller tests were inspected for generation/selection guards and capture ownership. Flutter is unavailable locally, so mobile device interruption/capture was not executed. Desktop client tests passed; native OS capture was not executed. No native behavior was changed. Standalone Savia Request is an API worker; its tenant/cache boundary suites passed (23 tests).
 
-Full repository checks, final-head CI and exact preview deployment/navigation results are recorded with the delivery PR. The pre-existing repository lint failure is separate from changed-file formatting. Native device acceptance and a comparable production HAR remain follow-up measurements; this inventory does not declare them passed.
+Full repository checks, final-head CI and exact preview deployment/navigation results are recorded with the delivery PR. Native device acceptance and a comparable production HAR remain follow-up measurements.
