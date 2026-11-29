@@ -31,6 +31,9 @@ user to review the agenda before retrying.
 Each create request includes the connection ID and revision from its task
 confirmation. If the API detects a changed connection before the agenda does,
 the agenda refreshes and leaves the draft ready for a new confirmation.
+If the connection changes while Zoom creates a meeting, Savia checks the
+connection before using the meeting and attempts to cancel that unlinked
+meeting. Existing linked meetings stay associated with their original events.
 
 The server remains authoritative for both widget layout and calendar data. The
 in-memory copy is only a display aid between route mounts, and older in-flight

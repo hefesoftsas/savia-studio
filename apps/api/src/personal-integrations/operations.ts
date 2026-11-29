@@ -2480,6 +2480,15 @@ export class PersonalIntegrationOperations {
             startsAt: startsAt.toISOString(),
             endsAt: endsAt.toISOString(),
             cancelled: false,
+            ...(isVersioned
+              ? {
+                  calendarPrecondition: {
+                    provider: input.provider,
+                    connectionId: connection.id,
+                    updatedAt: connection.updatedAt,
+                  },
+                }
+              : {}),
             immutableRequest: JSON.stringify({
               provider: input.provider,
               calendarConnectionId: connection.id,
@@ -2636,7 +2645,9 @@ export class PersonalIntegrationOperations {
           };
     let response: Response;
     const associatedOutlookEventId =
-      zoomMeeting && input.provider === "outlook"
+      zoomMeeting &&
+      !zoomMeeting.calendarPreconditionChecked &&
+      input.provider === "outlook"
         ? await this.zoomMeetings!.associatedCalendarEvent({
             principalId: input.principalId,
             resourceKey: `my-day:${requestId}`,
@@ -2646,7 +2657,11 @@ export class PersonalIntegrationOperations {
             calendarNangoIntegrationId: connection.nangoIntegrationId,
           })
         : undefined;
-    if (isVersioned && (awaitedConferenceCapability || zoomMeeting))
+    if (
+      isVersioned &&
+      (awaitedConferenceCapability ||
+        (zoomMeeting !== undefined && !zoomMeeting.calendarPreconditionChecked))
+    )
       await this.assertVersionedCalendarConnection(
         input.principalId,
         input.provider,

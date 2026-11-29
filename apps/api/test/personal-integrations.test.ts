@@ -2499,6 +2499,213 @@ describe("personal integration providers", () => {
     );
   });
 
+  it("cancels a newly created Zoom meeting when the versioned calendar changes midflight", async () => {
+    const calendarConnectionId = "personal-outlook-raced-zoom-task-connection";
+    const zoomConnectionId = "personal-zoom-raced-task-connection";
+    const requestId = "3c826a09-061e-4c17-a85e-3f1a5feb8934";
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (
+        request.method === "POST" &&
+        request.path === "/v2/users/me/meetings"
+      ) {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET updated_at = ? WHERE id = ?",
+        )
+          .bind("2026-01-02T00:00:00.000Z", calendarConnectionId)
+          .run();
+        return Response.json({
+          id: "zoom-created-during-stale-calendar",
+          join_url: "https://us02web.zoom.us/j/9345756?pwd=guest",
+        });
+      }
+      if (
+        request.method === "DELETE" &&
+        request.path === "/v2/meetings/zoom-created-during-stale-calendar"
+      )
+        return new Response(null, { status: 204 });
+      return Response.json({ id: "unexpected-calendar-event" });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        calendarConnectionId,
+        "test-agency-member",
+        "outlook",
+        "nango-outlook-raced-zoom-calendar",
+        "outlook-savia",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'zoom', 'nango-zoom-raced-task', 'zoom-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        zoomConnectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      "https://savia.test/v1/personal-integrations/events",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "outlook",
+          connectionId: calendarConnectionId,
+          connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+          title: "Planning",
+          startsAt: "2026-11-02T10:00:00.000Z",
+          endsAt: "2026-11-02T10:30:00.000Z",
+          videoCall: true,
+          conferenceProvider: "zoom",
+          requestId,
+        }),
+      },
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(
+      nango.proxy.mock.calls.map(([request]) => [request.method, request.path]),
+    ).toEqual([
+      ["POST", "/v2/users/me/meetings"],
+      ["DELETE", "/v2/meetings/zoom-created-during-stale-calendar"],
+    ]);
+    expect(nango.proxy.mock.calls[1]?.[0]).toMatchObject({
+      connection: {
+        provider: "zoom",
+        nangoConnectionId: "nango-zoom-raced-task",
+        nangoIntegrationId: "zoom-savia",
+      },
+    });
+    const meeting = await env.DB.prepare(
+      "SELECT state FROM zoom_personal_meetings WHERE principal_id = ? AND resource_key = ?",
+    )
+      .bind("test-agency-member", `my-day:${requestId}`)
+      .first<{ state: string }>();
+    expect(meeting).toBeNull();
+  });
+
+  it("reuses an associated Outlook event on an ordinary Zoom task retry", async () => {
+    const calendarConnectionId =
+      "personal-outlook-associated-zoom-task-connection";
+    const zoomConnectionId = "personal-zoom-associated-task-connection";
+    const requestId = "8161d5f6-083f-49ba-b746-bb98cf3c1db8";
+    const eventPayload = {
+      id: "outlook-associated-zoom-event",
+      subject: "Planning",
+      start: { dateTime: "2026-11-02T10:00:00.0000000", timeZone: "UTC" },
+      end: { dateTime: "2026-11-02T10:30:00.0000000", timeZone: "UTC" },
+      webLink:
+        "https://outlook.office.com/calendar/item/outlook-associated-zoom-event",
+    };
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (request.method === "POST" && request.path === "/v2/users/me/meetings")
+        return Response.json({
+          id: "zoom-associated-task-meeting",
+          join_url: "https://zoom.us/j/8811357",
+        });
+      if (
+        request.method === "PATCH" &&
+        request.path === "/v2/meetings/zoom-associated-task-meeting"
+      )
+        return new Response(null, { status: 204 });
+      if (request.method === "POST" && request.path === "/v1.0/me/events")
+        return Response.json(eventPayload);
+      if (
+        request.method === "GET" &&
+        request.path === "/v1.0/me/events/outlook-associated-zoom-event"
+      )
+        return Response.json(eventPayload);
+      return new Response(null, { status: 404 });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        calendarConnectionId,
+        "test-agency-member",
+        "outlook",
+        "nango-outlook-associated-zoom-calendar",
+        "outlook-savia",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'zoom', 'nango-zoom-associated-task', 'zoom-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        zoomConnectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const body = {
+      provider: "outlook",
+      connectionId: calendarConnectionId,
+      connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+      title: "Planning",
+      startsAt: "2026-11-02T10:00:00.000Z",
+      endsAt: "2026-11-02T10:30:00.000Z",
+      videoCall: true,
+      conferenceProvider: "zoom",
+      requestId,
+    };
+
+    const first = await app.request(
+      "https://savia.test/v1/personal-integrations/events",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    const retry = await app.request(
+      "https://savia.test/v1/personal-integrations/events",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(201);
+    expect(
+      nango.proxy.mock.calls.map(([request]) => [request.method, request.path]),
+    ).toEqual([
+      ["POST", "/v2/users/me/meetings"],
+      ["POST", "/v1.0/me/events"],
+      ["PATCH", "/v2/meetings/zoom-associated-task-meeting"],
+      ["GET", "/v1.0/me/events/outlook-associated-zoom-event"],
+    ]);
+  });
+
   it("creates a confirmed My Day task in the caller's Google calendar", async () => {
     const nango = fakeNango();
     nango.proxy.mockResolvedValueOnce(
