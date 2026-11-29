@@ -107,7 +107,12 @@ it("loads candidates without unsupported query filters and submits target id", a
     await screen.findByRole("button", { name: "Vincular registro" }),
   );
   await screen.findByRole("option", { name: "Sur" });
-  expect(api).toHaveBeenCalledWith("/records/agencies?page=1&perPage=20");
+  expect(api).toHaveBeenCalledWith(
+    "/records/agencies?page=1&perPage=20",
+    "GET",
+    undefined,
+    { signal: expect.any(AbortSignal) },
+  );
   fireEvent.change(screen.getByLabelText("Registro de Agencias"), {
     target: { value: "a2" },
   });
@@ -120,6 +125,205 @@ it("loads candidates without unsupported query filters and submits target id", a
       "POST",
       { targetId: "a2" },
     ),
+  );
+});
+it.each(["missing from the refreshed page", "unavailable after disconnect"])(
+  "requires a new selection when the link target is %s",
+  async (scenario) => {
+    const client = createStudioQueryClient();
+    const previous = { id: "51", name: "Agencia anterior" };
+    const current = { id: "52", name: "Agencia actual" };
+    const disconnect = scenario === "unavailable after disconnect";
+    const candidates = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [previous], total: 21 });
+    if (disconnect) {
+      candidates.mockRejectedValueOnce(
+        Object.assign(new Error("Connection unavailable"), {
+          status: 409,
+          code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+        }),
+      );
+    } else {
+      candidates.mockResolvedValueOnce({ data: [current], total: 1 });
+    }
+    candidates
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Temporary failure"), { status: 503 }),
+      )
+      .mockResolvedValueOnce({ data: [previous, current], total: 2 });
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.startsWith("/records/") ? candidates() : { data: [group] },
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <RecordLinks
+          object={hubspotObject}
+          record={{ id: "42" }}
+          onNavigate={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Vincular registro" }),
+    );
+    await screen.findByRole("option", { name: previous.name });
+    const picker = screen.getByLabelText("Registro de Agencias");
+    const submit = screen.getByRole("button", {
+      name: "Vincular",
+      exact: true,
+    });
+    fireEvent.change(picker, { target: { value: previous.id } });
+    expect(submit).toBeEnabled();
+
+    const { queryKey } = client
+      .getQueryCache()
+      .find({ queryKey: ["link-candidates"], exact: false })!;
+    const savedPage = [...queryKey.slice(0, -1), 2];
+    client.setQueryData(savedPage, { data: [previous], total: 21 });
+    const refresh = () =>
+      act(async () => client.invalidateQueries({ queryKey }));
+    await refresh();
+    if (disconnect) {
+      expect(await screen.findByText("Connection unavailable")).toBeVisible();
+      expect(client.getQueryData(savedPage)).toBeUndefined();
+    } else {
+      expect(
+        await screen.findByRole("option", { name: current.name }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByRole("option", { name: previous.name }),
+    ).not.toBeInTheDocument();
+    expect(picker).toHaveValue("");
+    expect(submit).toBeDisabled();
+    fireEvent.submit(picker.closest("form")!);
+    expect(
+      vi.mocked(api).mock.calls.some(([, method]) => method === "POST"),
+    ).toBe(false);
+
+    await refresh();
+    expect(await screen.findByText("Temporary failure")).toBeVisible();
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(
+      await screen.findByRole("option", { name: previous.name }),
+    ).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.change(picker, { target: { value: current.id } });
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/record-links/clients/42/rel1",
+        "POST",
+        { targetId: current.id },
+      ),
+    );
+  },
+);
+it("closes the selector when the relationship becomes read-only", async () => {
+  const client = createStudioQueryClient();
+  let canEdit = true;
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.startsWith("/records/")
+      ? { data: [{ id: "51", name: "Agencia Norte" }], total: 1 }
+      : { data: [{ ...group, canEdit }] },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RecordLinks object={object} record={record} onNavigate={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Vincular registro" }),
+  );
+  await screen.findByRole("option", { name: "Agencia Norte" });
+  fireEvent.change(screen.getByLabelText("Registro de Agencias"), {
+    target: { value: "51" },
+  });
+  const refresh = () =>
+    act(async () => client.invalidateQueries({ queryKey: ["record-links"] }));
+
+  canEdit = false;
+  await refresh();
+  await waitFor(() =>
+    expect(
+      screen.queryByLabelText("Registro de Agencias"),
+    ).not.toBeInTheDocument(),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Vincular registro" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Agencia Norte" })).toBeVisible();
+
+  canEdit = true;
+  await refresh();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Vincular registro" }),
+  );
+  expect(
+    await screen.findByRole("option", { name: "Agencia Norte" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Vincular", exact: true }),
+  ).toBeDisabled();
+});
+it("refreshes the picker after the server reports that the selected record is missing", async () => {
+  const previous = { id: "51", name: "Agencia anterior" };
+  const current = { id: "52", name: "Agencia actual" };
+  let removed = false;
+  let failedRefresh = false;
+  const submitLink = vi.fn((values: unknown) => {
+    if ((values as { targetId?: string }).targetId === previous.id) {
+      removed = true;
+      throw Object.assign(new Error("Target record is missing"), {
+        status: 404,
+      });
+    }
+    return { data: [group] };
+  });
+  vi.mocked(api).mockImplementation(async (path, method, data) => {
+    if (method === "POST") return submitLink(data);
+    if (path.startsWith("/records/")) {
+      if (removed && !failedRefresh) {
+        failedRefresh = true;
+        throw Object.assign(new Error("Temporary refresh failure"), {
+          status: 503,
+        });
+      }
+      return { data: removed ? [current] : [previous], total: 1 };
+    }
+    return { data: [group] };
+  });
+  setup();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Vincular registro" }),
+  );
+  await screen.findByRole("option", { name: previous.name });
+  const picker = screen.getByLabelText("Registro de Agencias");
+  const submit = screen.getByRole("button", { name: "Vincular", exact: true });
+  fireEvent.change(picker, { target: { value: previous.id } });
+  fireEvent.click(submit);
+
+  expect(await screen.findByText("Target record is missing")).toBeVisible();
+  expect(await screen.findByText("Temporary refresh failure")).toBeVisible();
+  expect(
+    screen.queryByRole("option", { name: previous.name }),
+  ).not.toBeInTheDocument();
+  expect(submit).toBeDisabled();
+  fireEvent.submit(picker.closest("form")!);
+  expect(submitLink.mock.calls).toEqual([[{ targetId: previous.id }]]);
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(
+    await screen.findByRole("option", { name: current.name }),
+  ).toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: current.id } });
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(submitLink.mock.calls).toEqual([
+      [{ targetId: previous.id }],
+      [{ targetId: current.id }],
+    ]),
   );
 });
 it("shows backend mutation errors without removing the record", async () => {

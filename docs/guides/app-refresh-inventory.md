@@ -132,6 +132,12 @@ Studio also discards that record's cached association tabs and pages when its
 record read fails definitively. Definitive failures from the association reads
 clear the affected tabs or rows and discard saved association pages for the
 record. Temporary refresh failures keep the last verified results available.
+The link picker clears its selection when a fresh page omits the selected
+record or the candidate source becomes unavailable. The form closes if the
+relationship becomes read-only. If a write reports lost access, a missing
+record, or a disconnected source, Studio refreshes the picker and the open
+record's associations. Previously cached candidates stay hidden until a fresh
+read succeeds.
 
 ## Controlled browser evidence
 
