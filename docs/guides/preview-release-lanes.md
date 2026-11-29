@@ -297,6 +297,8 @@ Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and
 assistant API/MCP gates together. Other backend files can require full CI.
 Mixed frontend changes involving other backend Workers require full publication.
+The generated Admin OpenAPI types are eligible for code-only publication when
+the diff changes only single-line descriptions. Full CI covers these changes.
 Unknown previous file contents and additions or deletions also require full
 publication even when focused frontend tests are appropriate.
 

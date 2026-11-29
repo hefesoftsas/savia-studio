@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { PersonalIntegrationOperations } from "../src/personal-integrations/operations";
-import type { PersonalIntegrationRepository } from "../src/personal-integrations/contracts";
+import {
+  PersonalIntegrationAccessError,
+  PersonalIntegrationUpstreamError,
+  type PersonalIntegrationRepository,
+} from "../src/personal-integrations/contracts";
 
 function operations(
   provider: "google_calendar" | "outlook",
@@ -57,6 +61,77 @@ function outlookCalendarContinuation(
 }
 
 describe("personal calendar provider pagination", () => {
+  it.each([
+    ["Google Calendar", "google_calendar", 401],
+    ["Google Calendar", "google_calendar", 403],
+    ["Outlook", "outlook", 401],
+    ["Outlook", "outlook", 403],
+  ] as const)(
+    "preserves explicit %s (%s) HTTP %i calendar access denial",
+    async (_providerName, provider, status) => {
+      const { service, proxy } = operations(provider, [
+        new Response(null, { status }),
+      ]);
+
+      const error = await service
+        .listEvents({ principalId: "principal-1", provider, ...range })
+        .catch((value: unknown) => value);
+
+      expect(error).toBeInstanceOf(PersonalIntegrationAccessError);
+      expect(error).toMatchObject({
+        code: "PERSONAL_INTEGRATION_ACCESS_DENIED",
+        message: "Access to the connected calendar was denied",
+      });
+      expect(proxy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([500, 503])(
+    "keeps HTTP %i calendar provider failures as upstream errors",
+    async (status) => {
+      const { service, proxy } = operations("google_calendar", [
+        new Response(null, { status }),
+      ]);
+
+      const error = await service
+        .listEvents({
+          principalId: "principal-1",
+          provider: "google_calendar",
+          ...range,
+        })
+        .catch((value: unknown) => value);
+
+      expect(error).toBeInstanceOf(PersonalIntegrationUpstreamError);
+      expect(proxy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("rejects the calendar if access is denied after an earlier page", async () => {
+    const { service, proxy } = operations("google_calendar", [
+      Response.json({
+        items: [{ id: "first-page-event" }],
+        nextPageToken: "page-two",
+      }),
+      new Response(null, { status: 403 }),
+    ]);
+
+    const error = await service
+      .listEvents({
+        principalId: "principal-1",
+        provider: "google_calendar",
+        ...range,
+      })
+      .catch((value: unknown) => value);
+
+    expect(error).toBeInstanceOf(PersonalIntegrationAccessError);
+    expect(error).toMatchObject({
+      code: "PERSONAL_INTEGRATION_ACCESS_DENIED",
+      message: "Access to the connected calendar was denied",
+    });
+    expect(proxy).toHaveBeenCalledTimes(2);
+    expect(proxy.mock.calls[1]?.[0].path).toContain("pageToken=page-two");
+  });
+
   it("loads all Google events across nextPageToken pages and preserves all-day metadata", async () => {
     const { service, proxy } = operations("google_calendar", [
       Response.json({

@@ -1659,7 +1659,7 @@ describe("personal integration providers", () => {
     },
   );
 
-  it("lists Google Calendar events through a fixed personal operation", async () => {
+  it("lists caller calendar events and distinguishes denied access from upstream failure", async () => {
     const nango = fakeNango();
     nango.proxy.mockResolvedValueOnce(
       Response.json({
@@ -1693,9 +1693,9 @@ describe("personal integration providers", () => {
       .run();
     const app = configuredApp(nango);
 
-    const response = await app.request(
-      "https://savia.test/v1/personal-integrations/events?provider=google_calendar",
-    );
+    const path =
+      "https://savia.test/v1/personal-integrations/events?provider=google_calendar";
+    const response = await app.request(path);
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
@@ -1716,6 +1716,20 @@ describe("personal integration providers", () => {
         path: expect.stringContaining("/calendar/v3/calendars/primary/events?"),
       }),
     );
+
+    nango.proxy.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const denied = await app.request(path);
+    expect(denied.status).toBe(403);
+    await expect(denied.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_ACCESS_DENIED" },
+    });
+
+    nango.proxy.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const unavailable = await app.request(path);
+    expect(unavailable.status).toBe(502);
+    await expect(unavailable.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_REQUEST_FAILED" },
+    });
   });
 
   it("deletes a confirmed caller-owned event using an encoded provider event id", async () => {

@@ -174,6 +174,51 @@ test("unknown, configuration, schema and entrypoint changes require full publica
   assert.equal(classifyPreviewCodeChanges([file("docs/guide.md")]), null);
 });
 
+test("an OpenAPI description update keeps an eligible frontend and API release scoped", () => {
+  const path = "apps/admin/src/api/generated/openapi.ts";
+  const before = [
+    "export interface paths {",
+    "  /** @description Connection belongs to a different user */",
+    "  calendar: string;",
+    "}",
+    "",
+  ].join("\n");
+  const after = before.replace(
+    "Connection belongs to a different user",
+    "Connection or calendar access was denied",
+  );
+  const runtime = [
+    file("apps/admin/src/features/my-day-widgets/agenda-widget.tsx"),
+    file("apps/api/src/personal-integrations/operations.ts"),
+  ];
+
+  assert.deepEqual(
+    classifyPreviewCodeChanges([...runtime, { path, before, after }]),
+    ["api", "pluginEditor", "gateway"],
+  );
+  for (const unclassified of [
+    {
+      path,
+      before,
+      after: after.replace("calendar: string", "calendar: number"),
+    },
+    { path, before, after: after + "export const version = 2;\n" },
+    { path, before, after: null },
+  ])
+    assert.equal(classifyPreviewCodeChanges([...runtime, unclassified]), null);
+  assert.equal(
+    classifyPreviewCodeChanges([
+      ...runtime,
+      { path, before, after },
+      file(
+        "apps/api/src/personal-integrations/store.ts",
+        "CREATE TABLE sample",
+      ),
+    ]),
+    null,
+  );
+});
+
 test("frontend source freezes both frontend targets and includes compatible API and MCP changes", () => {
   for (const path of [
     "apps/admin/src/components/Button.tsx",

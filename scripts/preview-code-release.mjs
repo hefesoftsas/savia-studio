@@ -15,6 +15,16 @@ const roots = {
 // statements embedded in application source. Missing source/history means full.
 const schema =
   /\b(?:CREATE\s+(?:(?:UNIQUE|TEMP|TEMPORARY|VIRTUAL)\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)|getMigrations|betterAuth|createBetterAuth|oauthProvider)\b/i;
+
+function onlyGeneratedApiDescriptionsChanged(before, after) {
+  const description =
+    /^([ \t]*\/\*\* @description) (?:(?!\*\/)[^\r\n])* \*\/$/gm;
+  return (
+    before.startsWith("export interface paths {\n") &&
+    before.replace(description, "$1 */") === after.replace(description, "$1 */")
+  );
+}
+
 export function classifyPreviewCodeChanges(files) {
   const targets = new Set();
   let frontend = false;
@@ -36,7 +46,11 @@ export function classifyPreviewCodeChanges(files) {
       targets.add("api");
       continue;
     }
-    if (isFrontendSourcePath(path)) {
+    if (
+      isFrontendSourcePath(path) ||
+      (path === "apps/admin/src/api/generated/openapi.ts" &&
+        onlyGeneratedApiDescriptionsChanged(before, after))
+    ) {
       frontend = true;
       continue;
     }

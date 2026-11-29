@@ -2154,7 +2154,13 @@ export class PersonalIntegrationOperations {
           ? { upstreamHeaders: outlookUtcPreference }
           : {}),
       });
-      if (!response.ok) throw new PersonalIntegrationUpstreamError();
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403)
+          throw new PersonalIntegrationAccessError(
+            "Access to the connected calendar was denied",
+          );
+        throw new PersonalIntegrationUpstreamError();
+      }
       const payload = await response.json().catch(() => undefined);
       if (!payload || typeof payload !== "object" || Array.isArray(payload))
         throw new PersonalIntegrationUpstreamError();

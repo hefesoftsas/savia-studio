@@ -600,7 +600,7 @@ const eventListRoute = createRoute({
       },
       description: "On-demand calendar events",
     },
-    403: { description: "Connection belongs to a different user" },
+    403: { description: "Connection or calendar access was denied" },
     502: { description: "Provider request failed" },
     503: { description: "Provider or connection unavailable" },
   },

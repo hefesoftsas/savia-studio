@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { PersonalCalendarEvent } from "@/api/personal-integrations-client";
 import type { CalendarSourcesClient } from "@/api/personal-integrations-client";
+import { isReadAccessDenied } from "@/queries/read-state";
 import {
   calendarRange,
   dateKey,
@@ -193,6 +194,7 @@ type AgendaSnapshot = {
 type AgendaCacheRecord = {
   snapshot: AgendaSnapshot;
   revision: number;
+  providerAccessRevision: Record<CalendarProvider, number>;
   inFlight: boolean;
   listeners: Set<(snapshot: AgendaSnapshot) => void>;
 };
@@ -228,6 +230,7 @@ function agendaRecord(
     record = {
       snapshot: emptyAgendaSnapshot(),
       revision: 0,
+      providerAccessRevision: { google_calendar: 0, outlook: 0 },
       inFlight: false,
       listeners: new Set(),
     };
@@ -239,6 +242,44 @@ function agendaRecord(
 function publishAgenda(record: AgendaCacheRecord, snapshot: AgendaSnapshot) {
   record.snapshot = snapshot;
   for (const listener of record.listeners) listener(snapshot);
+}
+
+function clearDeniedCalendarEvents(
+  client: PersonalIntegrationsLike,
+  error: AgendaMessage,
+  provider?: CalendarProvider,
+) {
+  const ranges = agendaCache.get(client);
+  if (!ranges) return;
+  for (const record of ranges.values()) {
+    if (!provider) {
+      record.revision += 1;
+      record.inFlight = false;
+      publishAgenda(record, {
+        ...emptyAgendaSnapshot(),
+        loading: false,
+        feedback: error,
+        syncError: error,
+      });
+      continue;
+    }
+    record.providerAccessRevision[provider] += 1;
+    const snapshot = record.snapshot;
+    const events = snapshot.events.filter(
+      (event) => event.provider !== provider,
+    );
+    if (
+      events.length !== snapshot.events.length ||
+      snapshot.calendarProviders.includes(provider)
+    ) {
+      publishAgenda(record, {
+        ...snapshot,
+        events,
+        feedback: snapshot.feedback ?? error,
+        syncError: snapshot.syncError ?? error,
+      });
+    }
+  }
 }
 
 function clearAgendaCache() {
@@ -535,6 +576,9 @@ export function useMyDayAgenda(
       const generation = agendaSessionGeneration;
       generationRef.current = generation;
       const requestRevision = ++target.revision;
+      const providerAccess = { ...target.providerAccessRevision };
+      const accessChanged = (provider: CalendarProvider) =>
+        providerAccess[provider] !== target.providerAccessRevision[provider];
       const startedWithEventIds = new Set(
         target.snapshot.events.map((event) => `${event.provider}:${event.id}`),
       );
@@ -589,15 +633,23 @@ export function useMyDayAgenda(
           });
           return;
         }
-        const failedProviders: CalendarProvider[] = [];
+        const failedProviders = new Set<CalendarProvider>();
+        const syncFailure = () => {
+          const failed = [...connectedSet].filter(
+            (provider) =>
+              failedProviders.has(provider) || accessChanged(provider),
+          );
+          return failed.length > 0 ? calendarSyncFeedback(failed) : null;
+        };
         await Promise.all(
           connectedCalendars.map(async (provider) => {
+            if (accessChanged(provider)) return;
             try {
               const providerEvents = await personalIntegrations.listEvents({
                 provider,
                 ...range,
               });
-              if (!isCurrent()) return;
+              if (!isCurrent() || accessChanged(provider)) return;
               const withoutProvider = target.snapshot.events.filter(
                 (event) => event.provider !== provider,
               );
@@ -625,45 +677,55 @@ export function useMyDayAgenda(
                   ) === index,
               );
               const nextEvents = [...withoutProvider, ...uniqueRefreshedEvents];
+              const feedback = syncFailure();
               publishAgenda(target, {
                 ...target.snapshot,
                 events: sorted(nextEvents),
                 loading: false,
-                feedback:
-                  failedProviders.length > 0
-                    ? calendarSyncFeedback(failedProviders)
-                    : null,
-                syncError:
-                  failedProviders.length > 0
-                    ? calendarSyncFeedback(failedProviders)
-                    : null,
+                feedback,
+                syncError: feedback,
               });
-            } catch {
-              if (!isCurrent()) return;
-              failedProviders.push(provider);
+            } catch (error) {
+              if (!isCurrent() || accessChanged(provider)) return;
+              failedProviders.add(provider);
+              if (isReadAccessDenied(error))
+                clearDeniedCalendarEvents(
+                  personalIntegrations,
+                  calendarSyncFeedback([provider]),
+                  provider,
+                );
+              const feedback = syncFailure();
               publishAgenda(target, {
                 ...target.snapshot,
                 loading: false,
-                feedback: calendarSyncFeedback(failedProviders),
-                syncError: calendarSyncFeedback(failedProviders),
+                feedback,
+                syncError: feedback,
               });
             }
           }),
         );
         if (!isCurrent()) return;
-        // A provider that rejected keeps its previous cached events for stale-while-refresh.
+        const feedback = syncFailure();
         publishAgenda(target, {
           ...target.snapshot,
+          loading: false,
           checkingProviders: false,
+          feedback: target.snapshot.feedback ?? feedback,
+          syncError: feedback,
         });
       } catch (error) {
         if (isCurrent()) {
+          const feedback = feedbackFrom(error);
+          if (isReadAccessDenied(error)) {
+            clearDeniedCalendarEvents(personalIntegrations, feedback);
+            return;
+          }
           publishAgenda(target, {
             ...target.snapshot,
             loading: false,
             checkingProviders: false,
-            feedback: feedbackFrom(error),
-            syncError: feedbackFrom(error),
+            feedback,
+            syncError: feedback,
           });
         }
       } finally {

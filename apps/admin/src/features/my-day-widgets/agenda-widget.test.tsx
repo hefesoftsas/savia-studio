@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiClientError } from "@/api/api-client";
 import type { PersonalCalendarEvent } from "@/api/personal-integrations-client";
 import { useMyDayAgenda, type PersonalIntegrationsLike } from "./agenda-widget";
 
@@ -185,6 +186,166 @@ describe("useMyDayAgenda", () => {
       ]),
     );
   });
+
+  it.each([401, 403, 503])(
+    "handles cached events when the calendar refresh returns %s",
+    async (status) => {
+      const client = integrations({
+        listEvents: vi.fn(async ({ provider }: { provider: string }) => [
+          event(
+            provider,
+            provider === "google_calendar" ? "Google" : "Outlook",
+          ),
+        ]),
+      });
+      const { result } = renderHook(() => useMyDayAgenda(client));
+      await waitFor(() => expect(result.current.events).toHaveLength(2));
+      vi.mocked(client.listEvents).mockImplementation(async ({ provider }) => {
+        if (provider === "google_calendar")
+          throw new ApiClientError(status, "CALENDAR_ERROR", "Read failed");
+        return [event("outlook", "Updated Outlook")];
+      });
+
+      await act(async () => result.current.refresh());
+
+      expect(result.current.events.map(({ title }) => title).sort()).toEqual(
+        status === 503 ? ["Google", "Updated Outlook"] : ["Updated Outlook"],
+      );
+      expect(result.current.checkingCalendars).toBe(false);
+      expect(result.current.syncError).toBeTruthy();
+    },
+  );
+
+  it.each([403, 503])(
+    "handles cached connections when listing integrations returns %s",
+    async (status) => {
+      const client = integrations({
+        listConnections: vi.fn().mockResolvedValue([
+          { status: "connected", provider: "google_calendar" },
+          { status: "connected", provider: "zoom" },
+        ]),
+      });
+      const { result } = renderHook(() => useMyDayAgenda(client));
+      await waitFor(() => expect(result.current.events).toHaveLength(1));
+      expect(result.current.zoomConnected).toBe(true);
+      vi.mocked(client.listConnections).mockRejectedValue(
+        new ApiClientError(status, "CONNECTIONS_ERROR", "Read failed"),
+      );
+
+      await act(async () => result.current.refresh());
+
+      expect(result.current.events).toHaveLength(status === 403 ? 0 : 1);
+      expect(result.current.calendarProviders).toEqual(
+        status === 403 ? [] : ["google_calendar"],
+      );
+      expect(result.current.zoomConnected).toBe(status === 503);
+      expect(result.current.syncError).toBeTruthy();
+    },
+  );
+
+  it.each(["events", "connections"])(
+    "clears a denied provider across ranges while an earlier %s read is pending",
+    async (pendingRead) => {
+      const firstRange = {
+        from: "2026-09-29T00:00:00.000Z",
+        to: "2026-09-30T00:00:00.000Z",
+      };
+      const secondRange = {
+        from: "2026-09-30T00:00:00.000Z",
+        to: "2026-10-01T00:00:00.000Z",
+      };
+      const inRange = (id: string, from: string) => ({
+        ...event(id, id),
+        startsAt: from,
+        endsAt: new Date(Date.parse(from) + 30 * 60_000).toISOString(),
+      });
+      const connections = [
+        { status: "connected", provider: "google_calendar" },
+        { status: "connected", provider: "outlook" },
+      ];
+      const client = integrations({
+        listConnections: vi.fn().mockResolvedValue(connections),
+        listEvents: vi.fn(
+          async ({ provider, from }: { provider: string; from: string }) => [
+            inRange(provider, from),
+          ],
+        ),
+      });
+      const first = renderHook(() => useMyDayAgenda(client, firstRange));
+      const second = renderHook(() => useMyDayAgenda(client, secondRange));
+      await waitFor(() => expect(first.result.current.events).toHaveLength(2));
+      await waitFor(() => expect(second.result.current.events).toHaveLength(2));
+      let finishEarlierRead!: (events: PersonalCalendarEvent[]) => void;
+      const earlierRead = new Promise<PersonalCalendarEvent[]>((resolve) => {
+        finishEarlierRead = resolve;
+      });
+      let finishEarlierConnections!: () => void;
+      const earlierConnections = new Promise<typeof connections>((resolve) => {
+        finishEarlierConnections = () => resolve(connections);
+      });
+      vi.mocked(client.listConnections).mockClear();
+      if (pendingRead === "connections")
+        vi.mocked(client.listConnections).mockImplementationOnce(
+          () => earlierConnections,
+        );
+      vi.mocked(client.listEvents).mockClear();
+      vi.mocked(client.listEvents).mockImplementation(
+        async ({ provider, from }) => {
+          if (provider === "outlook") return [inRange(provider, from)];
+          if (from === secondRange.from) return earlierRead;
+          throw new ApiClientError(403, "CALENDAR_ERROR", "Read denied");
+        },
+      );
+
+      try {
+        act(() => {
+          void second.result.current.refresh();
+        });
+        if (pendingRead === "events")
+          await waitFor(() =>
+            expect(client.listEvents).toHaveBeenCalledWith({
+              provider: "google_calendar",
+              ...secondRange,
+            }),
+          );
+        else
+          await waitFor(() =>
+            expect(client.listConnections).toHaveBeenCalledTimes(1),
+          );
+        await act(async () => first.result.current.refresh());
+        expect(
+          first.result.current.events.map(({ provider }) => provider),
+        ).toEqual(["outlook"]);
+        expect(
+          second.result.current.events.map(({ provider }) => provider),
+        ).toEqual(["outlook"]);
+      } finally {
+        await act(async () => {
+          finishEarlierConnections();
+          finishEarlierRead([inRange("Earlier response", secondRange.from)]);
+        });
+      }
+      expect(
+        second.result.current.events.map(({ provider }) => provider),
+      ).toEqual(["outlook"]);
+      expect(second.result.current.checkingCalendars).toBe(false);
+      expect(second.result.current.syncError).toBeTruthy();
+      if (pendingRead === "connections")
+        expect(client.listEvents).not.toHaveBeenCalledWith({
+          provider: "google_calendar",
+          ...secondRange,
+        });
+
+      vi.mocked(client.listEvents).mockImplementation(
+        async ({ provider, from }) => [inRange(provider, from)],
+      );
+      await act(async () => second.result.current.refresh());
+      expect(
+        second.result.current.events.map(({ provider }) => provider).sort(),
+      ).toEqual(["google_calendar", "outlook"]);
+      expect(second.result.current.syncError).toBeNull();
+    },
+  );
 
   it("does not show a previous session agenda after principal replacement", async () => {
     const client = integrations({
