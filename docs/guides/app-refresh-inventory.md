@@ -108,6 +108,9 @@ My Day mail refreshes the connection list and first page even while an older
 page is loading. An obsolete page response cannot change the refreshed inbox.
 Already loaded messages stay visible when the connection remains the same.
 
+My Day plugin widgets honor the catalog's retry deadline on opening and
+refresh. Previously verified widgets stay visible during that pause.
+
 Changing the tenant in the Savia Request scope selector saves the current
 flow before switching. If the save fails, the editor keeps the draft and
 shows the error in the current scope.

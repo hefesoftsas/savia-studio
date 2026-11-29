@@ -416,11 +416,16 @@ export function OfficeSuitePage({
     setConnectedSaved(undefined);
     let waitingTab: Window | null = null;
     try {
+      const signature = JSON.stringify([storage, format, name.trim()]);
+      if (requestRef.current?.signature !== signature)
+        requestRef.current = { signature, id: crypto.randomUUID() };
+      const requestId = requestRef.current.id;
       if (storage === "savia") {
         const file = await createBlankOfficeFile(format, name);
         if (!mounted.current || context !== contextGeneration.current) return;
         const body = new FormData();
         body.set("file", file);
+        body.set("sourceKey", requestId);
         const response = await services.apiClient.request<{
           data: DocumentSummary;
         }>(base, { method: "POST", body });
@@ -452,14 +457,11 @@ export function OfficeSuitePage({
         } catch {
           waitingTab = null;
         }
-        const signature = JSON.stringify([storage, format, name.trim()]);
-        if (requestRef.current?.signature !== signature)
-          requestRef.current = { signature, id: crypto.randomUUID() };
         const body = new FormData();
         body.set("provider", storage);
         body.set("format", format);
         body.set("name", name.trim());
-        body.set("requestId", requestRef.current.id);
+        body.set("requestId", requestId);
         if (storage !== "google_drive")
           body.set("file", await createBlankOfficeFile(format, name));
         if (!mounted.current || context !== contextGeneration.current) {

@@ -28,6 +28,9 @@ sharing permissions and immutable revision history stay in D1. Returning to the
 list refreshes its current versions. There is no browser document persistence.
 Saving while the Savia list is loading shows the new document and starts a
 fresh list read so previously saved files appear alongside it.
+If a Savia save loses its response, retry **Create and save** in the open form
+with the same name and format. Savia returns the original document if the save
+succeeded.
 Temporary list errors retain the last loaded documents for that source. An
 access denial clears that source's list and closes its open sharing or removal
 dialog. Documents from other sources remain available if their reads succeed.
