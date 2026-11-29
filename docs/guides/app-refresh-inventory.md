@@ -108,6 +108,10 @@ My Day mail refreshes the connection list and first page even while an older
 page is loading. An obsolete page response cannot change the refreshed inbox.
 Already loaded messages stay visible when the connection remains the same.
 
+Changing the tenant in the Savia Request scope selector saves the current
+flow before switching. If the save fails, the editor keeps the draft and
+shows the error in the current scope.
+
 Studio clears the displayed rows and collection total when its list endpoint
 reports that the collection was not found or is gone. **Retry** reads the current
 list and displays rows and a total once they are available again. If the list

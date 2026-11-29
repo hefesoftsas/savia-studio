@@ -577,6 +577,18 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     ],
   );
 
+  const applyScopeOverride = useCallback(
+    async (nextScope: string | null) => {
+      if ((scopeState.scope ?? null) === nextScope) return;
+      const isCurrent = beginNavigation();
+      if (!isCurrent) return;
+      if (dirtyRef.current && !(await saveDraft())) return;
+      if (!isCurrent() || dirtyRef.current) return;
+      scopeState.applyOverride(nextScope);
+    },
+    [beginNavigation, saveDraft, scopeState.applyOverride, scopeState.scope],
+  );
+
   const openSecrets = useCallback(() => {
     if (beginNavigation()) navigate(secretsSelection());
   }, [beginNavigation, navigate]);
@@ -995,7 +1007,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       canOverrideScope: scopeState.canOverride,
       scopeOptions: scopeState.options,
       isPlatformAdmin: scopeState.isPlatformAdmin,
-      applyScopeOverride: scopeState.applyOverride,
+      applyScopeOverride,
       createAndSelectFlow,
       duplicateAndSelectFlow,
       selectFlow,
@@ -1038,7 +1050,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       scopeState.canOverride,
       scopeState.options,
       scopeState.isPlatformAdmin,
-      scopeState.applyOverride,
+      applyScopeOverride,
     ],
   );
 

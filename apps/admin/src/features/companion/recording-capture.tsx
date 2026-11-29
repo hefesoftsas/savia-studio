@@ -10,6 +10,7 @@ import {
   startMicCapture,
   type CapturedTake,
 } from "./mic-capture";
+import { WAV_HEADER_BYTES } from "./wav-encoder";
 
 const formatElapsed = (seconds: number) =>
   `${Math.floor(seconds / 60)
@@ -56,9 +57,9 @@ export function RecordingCapture({
   const [name, setName] = useState(defaultName);
   const [starting, setStarting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<"denied" | "unsupported" | "save" | null>(
-    null,
-  );
+  const [error, setError] = useState<
+    "denied" | "unsupported" | "save" | "empty" | null
+  >(null);
   const handle = useRef<Awaited<ReturnType<typeof startMicCapture>> | null>(
     null,
   );
@@ -73,6 +74,16 @@ export function RecordingCapture({
     };
   }, []);
   const enterReview = (next: CapturedTake) => {
+    if (next.blob.size <= WAV_HEADER_BYTES) {
+      if (preview.current) URL.revokeObjectURL(preview.current);
+      preview.current = null;
+      setPreviewUrl(null);
+      setTake(null);
+      setElapsed(0);
+      setError("empty");
+      setPhase("consent");
+      return;
+    }
     if (preview.current) URL.revokeObjectURL(preview.current);
     preview.current = URL.createObjectURL(next.blob);
     setTake(next);
@@ -171,9 +182,11 @@ export function RecordingCapture({
           {t(
             error === "denied"
               ? "Microphone access was denied. Allow it in your browser and try again."
-              : error === "unsupported"
-                ? "This browser cannot record audio. Use a recent Chrome, Edge, Firefox or Safari."
-                : "Unable to save the recording. Try again.",
+              : error === "empty"
+                ? "No audio was captured. Check your microphone and try again."
+                : error === "unsupported"
+                  ? "This browser cannot record audio. Use a recent Chrome, Edge, Firefox or Safari."
+                  : "Unable to save the recording. Try again.",
           )}
         </p>
       )}

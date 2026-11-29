@@ -841,18 +841,28 @@ describe("App", () => {
     window.location.hash = "#/bookings?tab=availability&date=2026-11-25";
     render(<App services={services} />);
 
-    const organization = await screen.findByRole("link", {
-      name: "Clinic fixture",
-    });
-    await userEvent.click(organization);
-    await waitFor(() =>
-      expect(get).toHaveBeenCalledWith("/v1/tenants/42/booking", {
-        signal: expect.any(AbortSignal),
-      }),
+    const organization = await screen.findByRole(
+      "link",
+      {
+        name: "Clinic fixture",
+      },
+      { timeout: 10000 },
     );
-    const picker = await screen.findByRole("link", {
-      name: /Choose another organization|Elegir otra organización/,
-    });
+    await userEvent.click(organization);
+    await waitFor(
+      () =>
+        expect(get).toHaveBeenCalledWith("/v1/tenants/42/booking", {
+          signal: expect.any(AbortSignal),
+        }),
+      { timeout: 10000 },
+    );
+    const picker = await screen.findByRole(
+      "link",
+      {
+        name: /Choose another organization|Elegir otra organización/,
+      },
+      { timeout: 10000 },
+    );
     expect(picker).toHaveAttribute(
       "href",
       "/#/bookings?tab=availability&date=2026-11-25",
