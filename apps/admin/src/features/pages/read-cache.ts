@@ -1,4 +1,5 @@
 import type { ApiClient } from "@/api/api-client";
+import { withRequestTimeout } from "@/api/request-timeout";
 import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
 import type { PageDocument, PageSummary } from "./client";
 
@@ -68,6 +69,22 @@ class PagesReadCache {
     });
     while (this.entries.size > MAX_ENTRIES)
       this.entries.delete(this.entries.keys().next().value!);
+  }
+
+  async readCurrent<T>(load: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    try {
+      const value = await withRequestTimeout(
+        load,
+        READ_TIMEOUT_MS,
+        this.signal,
+      );
+      this.assertCurrentSession();
+      return value;
+    } catch (error) {
+      this.assertCurrentSession();
+      if (isReadAccessDenied(error) || isReadNotFound(error)) this.invalidate();
+      throw error;
+    }
   }
 
   async read<T>(

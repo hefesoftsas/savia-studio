@@ -873,7 +873,7 @@ function DocumentPane({
         readCurrent: async () => {
           if (!accessStillCurrent())
             throw new Error("Page access scope changed");
-          const saved = await client.get(document.id, true);
+          const saved = await client.readForSaveRecovery(document.id);
           if (!accessStillCurrent())
             throw new Error("Page access scope changed");
           if (saved.role === "reader")

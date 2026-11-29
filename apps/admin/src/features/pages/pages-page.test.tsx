@@ -527,6 +527,49 @@ it("keeps a draft when the server saved a different revision during a lost save 
   expect(writes.map(({ version }) => version)).toEqual([1, 1]);
 });
 
+it("checks the saved revision without waiting for an older document read", async () => {
+  let holdRead = false;
+  let heldReadStarted = false;
+  let releaseRead!: () => void;
+  const heldRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let attempts = 0;
+  const { api, writes } = setup(
+    "owner",
+    false,
+    async (commit) => {
+      if (++attempts !== 1) return;
+      commit();
+      return Response.json(
+        { error: "Save response unavailable" },
+        { status: 503 },
+      );
+    },
+    undefined,
+    async (path) => {
+      if (!holdRead || path !== "/v1/pages/one") return;
+      holdRead = false;
+      heldReadStarted = true;
+      await heldRead;
+    },
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  holdRead = true;
+  const olderRead = new PagesClient(api).get("one", true);
+  try {
+    await waitFor(() => expect(heldReadStarted).toBe(true));
+    fireEvent.change(body, { target: { value: "Confirmed draft" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry save" }));
+
+    await screen.findByText("Saved");
+    expect(writes.map(({ version }) => version)).toEqual([1, 1]);
+  } finally {
+    releaseRead();
+    await olderRead;
+  }
+});
+
 it("keeps shared reader documents read-only", async () => {
   setup("reader");
   expect(

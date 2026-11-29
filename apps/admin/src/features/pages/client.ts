@@ -90,6 +90,17 @@ export class PagesClient {
       force,
     );
   }
+  async readForSaveRecovery(id: string) {
+    return pagesReadCache(this.api).readCurrent(
+      async (signal) =>
+        (
+          await this.api.get<{ data: PageDocument }>(this.path(id), {
+            signal,
+            cache: "no-store",
+          })
+        ).data,
+    );
+  }
   async create(input: {
     title: string;
     parentId?: string;
