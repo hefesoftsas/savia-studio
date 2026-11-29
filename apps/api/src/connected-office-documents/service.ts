@@ -449,6 +449,12 @@ export class ConnectedOfficeDocumentsService {
         "IDEMPOTENCY_CONFLICT",
         "This requestId was already used for a different document",
       );
+    if (operation.nango_connection_id !== connection.nangoConnectionId)
+      throw new ConnectedOfficeDocumentsError(
+        409,
+        "PROVIDER_CONNECTION_CHANGED",
+        "The drive connection changed since this request started. Use a new requestId to create a document in the current account.",
+      );
     if (operation.state === "ready" && operation.url)
       return {
         summary: this.summary(operation, operation.url),

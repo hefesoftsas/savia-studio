@@ -11,7 +11,7 @@ import {
   Trash2,
   Share2,
 } from "lucide-react";
-import type { ApiClient } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -260,8 +260,21 @@ export function OfficeSuitePage({
       const response = await services.apiClient.get<{
         data: ConnectedOfficeDocument[];
       }>(connectedBase);
-      if (isCurrent())
-        setConnectedDocuments(response.data.filter(isConnectedOfficeDocument));
+      if (isCurrent()) {
+        const documents = response.data.filter(isConnectedOfficeDocument);
+        setConnectedDocuments(documents);
+        setDeleteTarget((current) =>
+          current?.kind === "connected" &&
+          !documents.some((item) => item.id === current.document.id)
+            ? undefined
+            : current,
+        );
+        setConnectedSaved((current) =>
+          current && !documents.some((item) => item.id === current.id)
+            ? undefined
+            : current,
+        );
+      }
     } catch (error) {
       if (!isCurrent()) return;
       if (isReadAccessDenied(error)) {
@@ -514,12 +527,26 @@ export function OfficeSuitePage({
       } catch {
         /* popup closure is best-effort */
       }
-      if (mounted.current && context === contextGeneration.current)
-        setCreateError(
-          error instanceof Error
-            ? error.message
-            : t("Could not create the document."),
-        );
+      if (mounted.current && context === contextGeneration.current) {
+        if (
+          error instanceof ApiClientError &&
+          error.code === "PROVIDER_CONNECTION_CHANGED"
+        ) {
+          requestRef.current = undefined;
+          setCreateError(
+            t(
+              "The drive connection changed. Check the storage location and choose Create and save again.",
+            ),
+          );
+          void loadProviders();
+        } else {
+          setCreateError(
+            error instanceof Error
+              ? error.message
+              : t("Could not create the document."),
+          );
+        }
+      }
     } finally {
       creatingRef.current = false;
       if (mounted.current) setCreating(false);

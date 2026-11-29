@@ -24,6 +24,8 @@ function setup(
     failConnectedOnce?: boolean;
     failConnectedList?: boolean;
     failDelete?: boolean;
+    loseConnectedDeleteResponseOnce?: boolean;
+    previousConnectionRequestId?: FormDataEntryValue | null;
     localListErrorStatus?: number;
     localListResponse?: Promise<Response>;
     connectedListErrorStatus?: number;
@@ -63,15 +65,20 @@ function setup(
             { error: { code: "FAILED", message: "Deletion unavailable" } },
             { status: 503 },
           );
-        const target = pathname.startsWith("/v1/connected-office-documents/")
-          ? connectedFiles
-          : files;
+        const connected = pathname.startsWith(
+          "/v1/connected-office-documents/",
+        );
+        const target = connected ? connectedFiles : files;
         const index = target.findIndex(
           (file) =>
             (file as { id: string }).id ===
             decodeURIComponent(pathname.split("/").pop()!),
         );
         if (index >= 0) target.splice(index, 1);
+        if (connected && options.loseConnectedDeleteResponseOnce) {
+          options.loseConnectedDeleteResponseOnce = false;
+          throw new Error("Connection lost after removing reference");
+        }
         return new Response(null, { status: 204 });
       }
       if (pathname === "/v1/connected-office-documents/providers") {
@@ -100,6 +107,19 @@ function setup(
         if (init?.method === "POST") {
           const body = init.body as FormData;
           connectedPosts.push(body);
+          if (
+            options.previousConnectionRequestId &&
+            body.get("requestId") === options.previousConnectionRequestId
+          )
+            return Response.json(
+              {
+                error: {
+                  code: "PROVIDER_CONNECTION_CHANGED",
+                  message: "Provider connection changed",
+                },
+              },
+              { status: 409 },
+            );
           if (options.failConnectedOnce && !failedConnected) {
             failedConnected = true;
             return Response.json(
@@ -421,6 +441,45 @@ it("includes a generated Office template for OneDrive and reuses an idempotency 
     await screen.findByRole("link", { name: "Quarterly plan revised.xlsx" }),
   ).toBeTruthy();
   expect(view.connectedPosts[2].get("requestId")).not.toBe(requestId);
+});
+
+it("keeps the draft and lets the user start a fresh attempt after a drive connection changes", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const view = setup(false, { failConnectedOnce: true });
+  await screen.findByRole("option", { name: /Google Drive/ });
+  const name = screen.getByRole("textbox", { name: "Document name" });
+  const storage = screen.getByLabelText("Save document in");
+  const create = screen.getByRole("button", { name: "Create and save" });
+  fireEvent.change(storage, { target: { value: "google_drive" } });
+  fireEvent.change(name, { target: { value: "Cloud draft" } });
+  fireEvent.click(create);
+  await screen.findByText("Cloud storage unavailable");
+  const previousId = view.connectedPosts[0].get("requestId");
+
+  view.options.previousConnectionRequestId = previousId;
+  view.options.providers = [
+    {
+      provider: "google_drive",
+      label: "Google Drive",
+      accountLabel: "another@example.test",
+    },
+  ];
+  fireEvent(window, new Event("savia:personal-integrations-changed"));
+  await screen.findByRole("option", { name: /another@example\.test/ });
+  fireEvent.click(create);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The drive connection changed. Check the storage location and choose Create and save again.",
+  );
+  expect(view.connectedPosts[1].get("requestId")).toBe(previousId);
+  expect(name).toHaveValue("Cloud draft");
+  expect(storage).toHaveValue("google_drive");
+
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  expect(
+    await screen.findByRole("link", { name: "Cloud draft.docx" }),
+  ).toBeVisible();
+  expect(view.connectedPosts[2].get("requestId")).not.toBe(previousId);
 });
 
 it("filters saved documents by storage without changing their persisted links", async () => {
@@ -910,6 +969,37 @@ it("removes a connected reference with an explicit provider-file explanation", a
       screen.queryByRole("link", { name: "Cloud.docx" }),
     ).not.toBeInTheDocument(),
   );
+});
+
+it("closes the removal dialog when the refreshed list confirms the reference is gone", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const view = setup(false, { loseConnectedDeleteResponseOnce: true });
+  await screen.findByRole("option", { name: /Google Drive/ });
+  fireEvent.change(screen.getByLabelText("Save document in"), {
+    target: { value: "google_drive" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Document name" }), {
+    target: { value: "Cloud" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create and save" }));
+  await screen.findByRole("link", { name: "Cloud.docx" });
+  const savedNotice =
+    "Connected document saved. Open it below or in the new tab.";
+  expect(screen.getByText(savedNotice)).toBeVisible();
+  const remove = vi.spyOn(view.apiClient, "delete");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove reference: Cloud.docx" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Remove reference",
+    }),
+  );
+
+  expect(await screen.findByText("You have no documents yet")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByText(savedNotice)).not.toBeInTheDocument();
+  expect(remove).toHaveBeenCalledOnce();
 });
 
 it("applies a pending Savia authorization response after removing a connected reference", async () => {

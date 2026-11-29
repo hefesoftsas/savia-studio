@@ -338,6 +338,61 @@ describe("connected office documents", () => {
     ).toEqual([]);
   });
 
+  it("rejects replaying a ready request after the active provider connection changes", async () => {
+    let createdFiles = 0;
+    const { nango, requests } = mockNango(() => {
+      const fileId = `google-recovery-file-${++createdFiles}`;
+      return Response.json({
+        id: fileId,
+        name: "Quarterly Plan",
+        webViewLink: `https://docs.google.com/document/d/${fileId}/edit`,
+      });
+    });
+    const owner = appFor(actor("connected-office-owner", 9481), nango);
+    const send = (requestId = "91adca36-5ec8-4811-8a7e-ccac27cde500") => {
+      const form = new FormData();
+      form.set("provider", "google_drive");
+      form.set("format", "docx");
+      form.set("name", "Quarterly Plan");
+      form.set("requestId", requestId);
+      return owner.request("/v1/connected-office-documents", {
+        method: "POST",
+        body: form,
+      });
+    };
+
+    const created = await send();
+    expect(created.status).toBe(201);
+    const previousDocument = (await json(created)).data;
+    await env.DB.prepare(
+      "UPDATE personal_integration_connections SET nango_connection_id='replacement-account' WHERE id='drive-owner'",
+    ).run();
+
+    const replay = await send();
+    expect(replay.status).toBe(409);
+    expect((await json(replay)).error).toMatchObject({
+      code: "PROVIDER_CONNECTION_CHANGED",
+      message: expect.stringContaining("new requestId"),
+    });
+    expect(requests).toHaveLength(1);
+
+    const replacement = await send("742cc252-8968-47f8-b6df-a3ee5ddd4d35");
+    expect(replacement.status).toBe(201);
+    const replacementDocument = (await json(replacement)).data;
+    expect(replacementDocument.id).not.toBe(previousDocument.id);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].connection).toMatchObject({
+      nangoConnectionId: "replacement-account",
+    });
+    const { data } = await json(
+      await owner.request("/v1/connected-office-documents"),
+    );
+    expect(data).toHaveLength(2);
+    expect(data).toEqual(
+      expect.arrayContaining([previousDocument, replacementDocument]),
+    );
+  });
+
   it("removes only the caller's saved connected document reference", async () => {
     const { nango, requests } = mockNango();
     const owner = appFor(actor("connected-office-owner", 9481), nango);
