@@ -340,9 +340,55 @@ it("clears unreadable history on denied pagination", async () => {
   client.listMessagePage.mockRejectedValueOnce(
     new ApiClientError(403, "FORBIDDEN", "Access denied"),
   );
-  await act(() => result.current.loadMore!());
+  await act(async () => {
+    expect(await result.current.loadMore!()).toBe("failed");
+  });
   expect(result.current.messages).toEqual([]);
   expect(result.current.hasMore?.gmail).toBe(false);
+});
+
+it("keeps the other provider's warning when paging a healthy inbox", async () => {
+  const olderPage = { messages: [message("older")], nextCursor: null };
+  let resolveOlder!: (page: typeof olderPage) => void;
+  const client = {
+    ...service(),
+    listConnections: vi.fn(async () => [
+      gmailConnection,
+      { ...gmailConnection, id: "outlook-connection", provider: "outlook" },
+    ]),
+    listMessagePage: vi.fn(
+      async ({ provider, cursor }: { provider: string; cursor?: string }) => {
+        if (provider === "outlook") throw new Error("Outlook is unavailable");
+        if (!cursor)
+          return { messages: [message("first")], nextCursor: "next" };
+        return new Promise<typeof olderPage>((resolve) => {
+          resolveOlder = resolve;
+        });
+      },
+    ),
+  };
+  const { result } = renderHook(() => useMyDayMail(client));
+  await waitFor(() => expect(result.current.errors).toHaveLength(1));
+  const [warning] = result.current.errors;
+  expect(warning).toContain("No pudimos cargar Outlook.");
+
+  let pagination!: ReturnType<NonNullable<typeof result.current.loadMore>>;
+  act(() => {
+    pagination = result.current.loadMore!(["gmail"]);
+  });
+  expect(result.current.loadingMore).toBe(true);
+  expect(result.current.errors).toEqual([warning]);
+
+  await act(async () => {
+    resolveOlder(olderPage);
+    await pagination;
+  });
+  expect(result.current.messages.map(({ id }) => id)).toEqual([
+    "first",
+    "older",
+  ]);
+  expect(result.current.errors).toEqual([warning]);
+  expect(client.listMessagePage).toHaveBeenCalledTimes(3);
 });
 it("coalesces pagination and ignores a previous principal's pending response", async () => {
   const client = service();
@@ -358,7 +404,7 @@ it("coalesces pagination and ignores a previous principal's pending response", a
         resolve = done;
       }),
   );
-  let first!: Promise<void>;
+  let first!: ReturnType<NonNullable<typeof result.current.loadMore>>;
   act(() => {
     first = result.current.loadMore!();
     void result.current.loadMore!();
