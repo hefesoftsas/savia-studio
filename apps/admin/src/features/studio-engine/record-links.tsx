@@ -1,6 +1,6 @@
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -29,6 +29,14 @@ export const recordLinkReadMeta = {
   discardOnError: isHubspotConnectionUnavailable,
 };
 
+function isRecordLinkReadUnavailable(error: unknown) {
+  return (
+    isReadAccessDenied(error) ||
+    isReadMissing(error) ||
+    isHubspotConnectionUnavailable(error)
+  );
+}
+
 export function useDiscardUnavailableRecordLinkPages(
   collection: string,
   recordId: string,
@@ -37,12 +45,7 @@ export function useDiscardUnavailableRecordLinkPages(
   const client = useQueryClient();
   const { apiBasePath, tenantId } = getStudioRuntime();
   useEffect(() => {
-    if (
-      !isReadAccessDenied(error) &&
-      !isReadMissing(error) &&
-      !isHubspotConnectionUnavailable(error)
-    )
-      return;
+    if (!isRecordLinkReadUnavailable(error)) return;
     client.removeQueries({
       queryKey: studioRecordLinkQueryKeys(
         { apiBasePath, tenantId },
@@ -384,36 +387,66 @@ function RelatedRecordsTable({
 function LinkGroup({
   group,
   base,
+  linkKeys,
   onNavigate,
 }: {
   group: PagedRelationGroup;
   base: string;
+  linkKeys: ReturnType<typeof studioRecordLinkQueryKeys>;
   onNavigate: (object: string, id: string) => void;
 }) {
   const t = useMessages(recordsMessages);
   const locale = useAppLocale();
 
-  const runtime = getStudioRuntime();
+  const { apiBasePath, tenantId } = getStudioRuntime();
   const client = useQueryClient();
   const [selecting, setSelecting] = useState(false);
   const [page, setPage] = useState(1);
   const [targetId, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const canEdit = group.canEdit;
+  const showSelector = selecting && canEdit;
+  const candidateScope = useMemo(
+    () => ["link-candidates", apiBasePath, tenantId, group.targetObject],
+    [apiBasePath, group.targetObject, tenantId],
+  );
   const candidates = useQuery({
-    queryKey: [
-      "link-candidates",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      group.targetObject,
-      page,
-    ],
-    queryFn: () =>
+    queryKey: [...candidateScope, page],
+    queryFn: ({ signal }) =>
       api<{ data: StudioRecord[]; total: number }>(
         `/records/${enc(group.targetObject)}?page=${page}&perPage=20`,
+        "GET",
+        undefined,
+        { signal },
       ),
-    enabled: selecting && group.canEdit,
+    enabled: showSelector,
+    meta: recordLinkReadMeta,
   });
+  const candidatesUnavailable = isRecordLinkReadUnavailable(candidates.error);
+  const candidatePage = candidatesUnavailable ? undefined : candidates.data;
+  const targetAvailable =
+    candidatePage?.data.some(({ id }) => id === targetId) === true;
+  const canSubmit =
+    showSelector && targetAvailable && !busy && !candidates.isFetching;
+  useEffect(() => {
+    if (!canEdit) setSelecting(false);
+    if (
+      !canEdit ||
+      candidatesUnavailable ||
+      (candidates.isSuccess && !targetAvailable)
+    )
+      setTarget("");
+    if (candidatesUnavailable)
+      client.removeQueries({ queryKey: candidateScope, type: "inactive" });
+  }, [
+    canEdit,
+    candidates.isSuccess,
+    candidatesUnavailable,
+    candidateScope,
+    client,
+    targetAvailable,
+  ]);
   async function mutate(method: string, id: string) {
     setBusy(true);
     setError("");
@@ -429,13 +462,21 @@ function LinkGroup({
           ? e.message
           : t("No se pudo actualizar la asociación. Intenta nuevamente."),
       );
+      if (method === "POST" && isRecordLinkReadUnavailable(e)) {
+        setTarget("");
+        await Promise.all([
+          client.resetQueries({ queryKey: candidateScope }),
+          client.invalidateQueries({ queryKey: linkKeys.metadata }),
+          client.invalidateQueries({ queryKey: linkKeys.rows }),
+        ]);
+      }
     } finally {
       setBusy(false);
     }
   }
   return (
     <section className="min-w-0 space-y-3 border-b pb-4">
-      {group.canEdit && (
+      {canEdit && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             size="sm"
@@ -466,12 +507,12 @@ function LinkGroup({
           busy={busy}
         />
       )}
-      {selecting && (
+      {showSelector && (
         <form
           className="space-y-2 rounded-md bg-muted/40 p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (targetId) void mutate("POST", targetId);
+            if (canSubmit) void mutate("POST", targetId);
           }}
         >
           <Label
@@ -503,19 +544,19 @@ function LinkGroup({
           <select
             id={`link-target-${group.definition.id}-${group.direction}`}
             className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm"
-            value={targetId}
+            value={targetAvailable ? targetId : ""}
             onChange={(e) => setTarget(e.target.value)}
             required
-            disabled={busy || candidates.isFetching}
+            disabled={busy || candidates.isFetching || candidatesUnavailable}
           >
             <option value="">{t("Seleccionar registro")}</option>
-            {candidates.data?.data.map((r) => (
+            {candidatePage?.data.map((r) => (
               <option key={r.id} value={r.id}>
                 {recordLabel(r)}
               </option>
             ))}
           </select>
-          {candidates.data?.data.length === 0 && (
+          {candidatePage?.data.length === 0 && (
             <p className="text-sm">
               {t("No hay registros disponibles en esta página.")}
             </p>
@@ -542,10 +583,10 @@ function LinkGroup({
               variant="outline"
               disabled={
                 candidates.isFetching ||
-                !candidates.data ||
-                (candidates.data.total !== undefined
-                  ? page * 20 >= candidates.data.total
-                  : candidates.data.data.length < 20)
+                !candidatePage ||
+                (candidatePage.total !== undefined
+                  ? page * 20 >= candidatePage.total
+                  : candidatePage.data.length < 20)
               }
               onClick={() => {
                 setPage(page + 1);
@@ -554,10 +595,7 @@ function LinkGroup({
             >
               {t("Siguiente")}
             </Button>
-            <Button
-              size="sm"
-              disabled={!targetId || busy || candidates.isFetching}
-            >
+            <Button size="sm" disabled={!canSubmit}>
               {busy ? t("Guardando…") : t("Vincular")}
             </Button>
           </div>
@@ -782,9 +820,15 @@ function RecordLinksContent({
           className="record-links-tabpanel"
         >
           <LinkGroup
-            key={relationKey(activeGroup)}
+            key={JSON.stringify([
+              runtime.apiBasePath,
+              runtime.tenantId,
+              relationKey(activeGroup),
+              activeGroup.targetObject,
+            ])}
             group={activeGroup}
             base={base}
+            linkKeys={linkKeys}
             onNavigate={onNavigate}
           />
         </div>

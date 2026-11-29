@@ -8,7 +8,10 @@ import { MultiSelectField } from "./multi-select-field";
 import { RichTextField } from "./rich-text-field";
 import { DateTimeField } from "./date-time-field";
 import { TimeField } from "./time-field";
-import { CollectionRelationPicker } from "./collection-relation-picker";
+import {
+  CollectionRelationPicker,
+  useRelationOptions,
+} from "./collection-relation-picker";
 import { useDependentOptions } from "./dependent-options";
 import { useEffect, useRef, useState } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
@@ -535,19 +538,11 @@ export function RelationField(p: IFieldProps) {
         ? [p.value]
         : []
   ).map(String);
-  const results = useQuery({
-    queryKey: [
-      "relation-options",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      relation,
-      search,
-      page,
-    ],
-    queryFn: () =>
-      api(
-        `/records/${encodeURIComponent(relation)}?${new URLSearchParams({ q: search, page: String(page), perPage: "20" })}`,
-      ),
+  const results = useRelationOptions({
+    target: relation,
+    search,
+    page,
+    enabled: !p.readOnly,
   });
   const labels = useQuery({
     queryKey: [
@@ -636,10 +631,10 @@ export function RelationField(p: IFieldProps) {
             role="group"
             aria-label={t("Registros disponibles")}
           >
-            {results.data?.data.map((record: any) => (
+            {results.data?.data.map((record) => (
               <button
                 type="button"
-                key={record.id}
+                key={String(record.id)}
                 aria-pressed={selected.includes(String(record.id))}
                 onClick={() => toggle(String(record.id))}
               >

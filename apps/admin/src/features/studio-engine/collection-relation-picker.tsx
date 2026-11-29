@@ -1,7 +1,7 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IFieldProps } from "@form-eng/core";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,13 +14,89 @@ import {
 import { api } from "./api";
 import { getStudioRuntime } from "./runtime";
 import { relationRecordLabel } from "./relation-record-label";
+import { isHubspotConnectionUnavailable } from "./crm-provider";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 
 const pageSize = 20;
+
+export function useRelationOptions({
+  target,
+  search,
+  page,
+  enabled,
+}: {
+  target: string;
+  search: string;
+  page: number;
+  enabled: boolean;
+}) {
+  const { apiBasePath, tenantId } = getStudioRuntime();
+  const client = useQueryClient();
+  const { data, error, isPending, isFetching, refetch } = useQuery({
+    queryKey: ["relation-options", apiBasePath, tenantId, target, search, page],
+    enabled: enabled && !!target,
+    queryFn: ({ signal }) =>
+      api<{
+        data: Record<string, unknown>[];
+        total?: number;
+        pageInfo?: { hasNextPage?: boolean };
+      }>(
+        `/records/${encodeURIComponent(target)}?${new URLSearchParams({ q: search, page: String(page), perPage: String(pageSize) })}`,
+        "GET",
+        undefined,
+        { signal },
+      ),
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
+  });
+  const unavailable =
+    isReadAccessDenied(error) ||
+    isReadMissing(error) ||
+    isHubspotConnectionUnavailable(error);
+  useEffect(() => {
+    if (!unavailable) return;
+    const queryKey = ["relation-options", apiBasePath, tenantId, target];
+    client.removeQueries({ queryKey, type: "inactive" });
+    if (!error || !isHubspotConnectionUnavailable(error)) return;
+
+    // A disconnected source invalidates every active search for this target.
+    for (const query of client
+      .getQueryCache()
+      .findAll({ queryKey, type: "active" })) {
+      if (
+        query.state.data === undefined &&
+        query.state.fetchStatus === "idle" &&
+        isHubspotConnectionUnavailable(query.state.error)
+      )
+        continue;
+      void query.cancel({ revert: true });
+      query.setState({
+        data: undefined,
+        dataUpdatedAt: 0,
+        error,
+        errorUpdateCount: query.state.errorUpdateCount + 1,
+        errorUpdatedAt: Date.now(),
+        fetchStatus: "idle",
+        status: "error",
+      });
+    }
+  }, [apiBasePath, client, error, target, tenantId, unavailable]);
+  return {
+    data: unavailable ? undefined : data,
+    error,
+    isPending,
+    isFetching,
+    refetch,
+  };
+}
 
 export function CollectionRelationPicker(props: IFieldProps) {
   const t = useMessages(recordsMessages);
 
   const [open, setOpen] = useState(false);
+  const pickerOpen = open && !props.readOnly;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -41,6 +117,9 @@ export function CollectionRelationPicker(props: IFieldProps) {
         : []
   ).map(String);
   useEffect(() => {
+    if (props.readOnly) setOpen(false);
+  }, [props.readOnly]);
+  useEffect(() => {
     if (query === search) return;
     const timer = setTimeout(() => {
       setSearch(query);
@@ -48,24 +127,11 @@ export function CollectionRelationPicker(props: IFieldProps) {
     }, 250);
     return () => clearTimeout(timer);
   }, [query, search]);
-  const options = useQuery({
-    queryKey: [
-      "relation-options",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      target,
-      search,
-      page,
-    ],
-    enabled: open && !!target,
-    queryFn: () =>
-      api<{
-        data: Record<string, unknown>[];
-        total?: number;
-        pageInfo?: { hasNextPage?: boolean };
-      }>(
-        `/records/${encodeURIComponent(target)}?${new URLSearchParams({ q: search, page: String(page), perPage: String(pageSize) })}`,
-      ),
+  const options = useRelationOptions({
+    target,
+    search,
+    page,
+    enabled: pickerOpen,
   });
   const hasNextPage =
     options.data?.pageInfo?.hasNextPage ??
@@ -103,6 +169,7 @@ export function CollectionRelationPicker(props: IFieldProps) {
   });
   const labelFor = (id: string) => knownLabels[id] ?? labels.data?.[id] ?? id;
   function choose(id: string, label: string) {
+    if (props.readOnly) return;
     setKnownLabels((current) => ({ ...current, [id]: label }));
     props.setFieldValue?.(
       props.fieldName!,
@@ -116,7 +183,7 @@ export function CollectionRelationPicker(props: IFieldProps) {
   }
   return (
     <div className="relative space-y-2">
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={pickerOpen} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -124,7 +191,7 @@ export function CollectionRelationPicker(props: IFieldProps) {
             role="combobox"
             id={props.fieldName}
             aria-labelledby={`${props.fieldName}_label`}
-            aria-expanded={open}
+            aria-expanded={pickerOpen}
             aria-controls={`${props.fieldName}-options`}
             disabled={props.readOnly}
             className="w-full justify-between font-normal"

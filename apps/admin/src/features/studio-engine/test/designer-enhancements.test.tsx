@@ -12,6 +12,8 @@ import { render } from "./studio-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DynamicForm from "../dynamic-form";
 import { RelationField } from "../fields";
+import { CollectionRelationPicker } from "../collection-relation-picker";
+import { createStudioQueryClient } from "../studio-query-cache";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 beforeEach(() => {
   vi.stubGlobal(
@@ -150,6 +152,224 @@ it("relation selector requests later pages and preserves multiple choices while 
     ).toBe(true),
   );
 });
+it.each([
+  { Picker: RelationField, popover: false, optionRole: "button" },
+  { Picker: CollectionRelationPicker, popover: true, optionRole: "option" },
+])(
+  "discards unavailable relationship options (popover: $popover)",
+  async ({ Picker, popover, optionRole }) => {
+    const client = createStudioQueryClient();
+    const target = "hubspot_contacts";
+    const previous = {
+      data: [{ id: "41", firstname: "Previous contact" }],
+      total: 21,
+    };
+    const current = {
+      data: [{ id: "42", firstname: "Current contact" }],
+      total: 1,
+    };
+    const reads = vi
+      .fn()
+      .mockImplementationOnce(() => Response.json(previous))
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Temporary failure" }, { status: 503 }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json(
+          {
+            error: {
+              code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+              message: "Connection unavailable",
+            },
+          },
+          { status: 409 },
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Temporary failure" }, { status: 503 }),
+      )
+      .mockImplementationOnce(() => Response.json(current));
+    vi.stubGlobal("fetch", reads);
+    const setFieldValue = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <label id="contact_label" htmlFor="contact">
+          Contacto
+        </label>
+        <Picker
+          fieldName="contact"
+          config={{ relation: target, collectionRelationTarget: target }}
+          setFieldValue={setFieldValue}
+        />
+      </QueryClientProvider>,
+    );
+    if (popover)
+      fireEvent.click(screen.getByRole("combobox", { name: "Contacto" }));
+    expect(
+      await screen.findByRole(optionRole, { name: "Previous contact" }),
+    ).toBeVisible();
+    const { queryKey } = client
+      .getQueryCache()
+      .find({ queryKey: ["relation-options"], exact: false })!;
+    const savedPage = [...queryKey.slice(0, -1), 2];
+    client.setQueryData(savedPage, previous);
+    const refresh = () =>
+      act(async () => client.invalidateQueries({ queryKey }));
+    await refresh();
+    expect(await screen.findByText("Temporary failure")).toBeVisible();
+    expect(
+      screen.getByRole(optionRole, { name: "Previous contact" }),
+    ).toBeVisible();
+    await refresh();
+    expect(await screen.findByText("Connection unavailable")).toBeVisible();
+    expect(
+      screen.queryByRole(optionRole, { name: "Previous contact" }),
+    ).not.toBeInTheDocument();
+    expect(client.getQueryData(savedPage)).toBeUndefined();
+    await refresh();
+    expect(await screen.findByText("Temporary failure")).toBeVisible();
+    expect(
+      screen.queryByRole(optionRole, { name: "Previous contact" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    fireEvent.click(
+      await screen.findByRole(optionRole, { name: "Current contact" }),
+    );
+    expect(setFieldValue).toHaveBeenCalledExactlyOnceWith("contact", "42");
+  },
+);
+
+it("clears other active searches when HubSpot disconnects", async () => {
+  const client = createStudioQueryClient();
+  const target = "hubspot_contacts";
+  const previous = {
+    data: [{ id: "41", firstname: "Previous contact" }],
+    total: 1,
+  };
+  const other = {
+    data: [{ id: "7", firstname: "Unrelated record" }],
+    total: 1,
+  };
+  const pending = Promise.withResolvers<Response>();
+  let unfilteredReads = 0;
+  let pendingSignal: AbortSignal | null | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (request: string, init?: RequestInit) => {
+      const url = new URL(request, "http://localhost");
+      if (!url.pathname.endsWith(`/${target}`)) return Response.json(other);
+      if (!url.searchParams.get("q") && ++unfilteredReads === 2) {
+        pendingSignal = init?.signal;
+        return pending.promise;
+      }
+      return url.searchParams.get("q")
+        ? Response.json(
+            {
+              error: {
+                code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+                message: "Connection unavailable",
+              },
+            },
+            { status: 409 },
+          )
+        : Response.json(previous);
+    }),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <label id="first_label" htmlFor="first">
+        Primer contacto
+      </label>
+      <RelationField fieldName="first" config={{ relation: target }} />
+      <label id="second_label" htmlFor="second">
+        Segundo contacto
+      </label>
+      <RelationField fieldName="second" config={{ relation: target }} />
+      <label id="other_label" htmlFor="other">
+        Otro registro
+      </label>
+      <RelationField
+        fieldName="other"
+        config={{ relation: "other_collection" }}
+      />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findAllByRole("button", { name: "Previous contact" }),
+  ).toHaveLength(2);
+  const { queryKey } = client.getQueryCache().find({
+    queryKey: ["relation-options", undefined, undefined, target],
+    exact: false,
+  })!;
+  try {
+    await act(async () => {
+      void client.invalidateQueries({ queryKey });
+    });
+    await waitFor(() => expect(pendingSignal?.aborted).toBe(false));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Segundo contacto" }),
+      {
+        target: { value: "Ana" },
+      },
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("Connection unavailable")).toHaveLength(2),
+    );
+    expect(pendingSignal?.aborted).toBe(true);
+  } finally {
+    await act(async () => pending.resolve(Response.json(previous)));
+  }
+  expect(
+    screen.queryByRole("button", { name: "Previous contact" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Unrelated record" }),
+  ).toBeVisible();
+});
+
+it("closes an open relationship picker when the field becomes read-only", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        data: [{ id: "42", name: "Current contact" }],
+        total: 1,
+      }),
+    ),
+  );
+  const client = createStudioQueryClient();
+  const setFieldValue = vi.fn();
+  const field = (readOnly: boolean) => (
+    <QueryClientProvider client={client}>
+      <label id="contact_label" htmlFor="contact">
+        Contacto
+      </label>
+      <CollectionRelationPicker
+        fieldName="contact"
+        readOnly={readOnly}
+        config={{ collectionRelationTarget: "hubspot_contacts" }}
+        setFieldValue={setFieldValue}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(field(false));
+  fireEvent.click(screen.getByRole("combobox", { name: "Contacto" }));
+  expect(
+    await screen.findByRole("option", { name: "Current contact" }),
+  ).toBeVisible();
+  rerender(field(true));
+  expect(screen.getByRole("combobox", { name: "Contacto" })).toBeDisabled();
+  expect(
+    screen.queryByRole("option", { name: "Current contact" }),
+  ).not.toBeInTheDocument();
+  expect(setFieldValue).not.toHaveBeenCalled();
+  rerender(field(false));
+  expect(screen.getByRole("combobox", { name: "Contacto" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
+
 it("preserves untouched single and multiple relationships when editing another field", async () => {
   vi.stubGlobal(
     "fetch",
