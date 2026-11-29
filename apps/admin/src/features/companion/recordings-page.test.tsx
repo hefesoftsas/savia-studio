@@ -1,4 +1,4 @@
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, waitFor, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
@@ -44,6 +44,11 @@ const mockClient = () => ({
   generate: vi.fn().mockResolvedValue(result),
   remove: vi.fn().mockResolvedValue(undefined),
 });
+const googleDrive = {
+  provider: "google_drive" as const,
+  label: "Google Drive",
+  connectionVersion: "drive-version-one",
+};
 beforeEach(() => {
   URL.createObjectURL = vi.fn().mockReturnValue("blob:private-audio");
   URL.revokeObjectURL = vi.fn();
@@ -429,16 +434,20 @@ it("retries a disk upload with the same file and recording identifier", async ()
 });
 
 it("offers only connected drives and reuses the recording identifier for a failed import", async () => {
+  const file = {
+    id: "cloud-one",
+    name: "Cloud meeting.mp3",
+    mimeType: "audio/mpeg",
+  };
+  let resolveSearch!: (files: (typeof file)[]) => void;
   const client = {
     ...mockClient(),
-    connectedDrives: vi
-      .fn()
-      .mockResolvedValue([{ provider: "google_drive", label: "Google Drive" }]),
-    searchFiles: vi
-      .fn()
-      .mockResolvedValue([
-        { id: "cloud-one", name: "Cloud meeting.mp3", mimeType: "audio/mpeg" },
-      ]),
+    connectedDrives: vi.fn().mockResolvedValue([googleDrive]),
+    searchFiles: vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveSearch = resolve;
+      }),
+    ),
     importFile: vi
       .fn()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
@@ -463,10 +472,20 @@ it("offers only connected drives and reuses the recording identifier for a faile
   ).not.toBeInTheDocument();
   await user.type(screen.getByLabelText("Search audio files"), "meeting");
   await user.click(screen.getByRole("button", { name: "Search" }));
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+  });
+  expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
+  await act(async () => {
+    resolveSearch([file]);
+  });
   await user.click(
     await screen.findByRole("button", { name: "Import Cloud meeting.mp3" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+  });
   await user.click(
     screen.getByRole("button", { name: "Import Cloud meeting.mp3" }),
   );
@@ -478,6 +497,135 @@ it("offers only connected drives and reuses the recording identifier for a faile
     ["google_drive", "cloud-one", client.importFile.mock.calls[0][2]],
   ]);
   expect(client.generate).not.toHaveBeenCalled();
+});
+
+it("falls back to disk and ignores earlier cloud reads after a drive disconnects", async () => {
+  const cloudFile = {
+    id: "old",
+    name: "Old meeting.mp3",
+    mimeType: "audio/mpeg",
+  };
+  let resolveOldDrives!: (result: (typeof googleDrive)[]) => void;
+  let resolveSearch!: (result: (typeof cloudFile)[]) => void;
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi
+      .fn()
+      .mockResolvedValueOnce([googleDrive])
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOldDrives = resolve;
+        }),
+      )
+      .mockResolvedValue([]),
+    searchFiles: vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveSearch = resolve;
+      }),
+    ),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  await screen.findByRole("option", { name: "Google Drive" });
+  const source = screen.getByLabelText("Source");
+  await user.selectOptions(source, "google_drive");
+  await user.type(screen.getByLabelText("Search audio files"), "meeting");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(client.searchFiles).toHaveBeenCalledOnce();
+
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+    window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+  });
+  expect(screen.getByLabelText("Audio file")).toBeEnabled();
+  expect(source).toHaveValue("local");
+
+  await act(async () => {
+    resolveOldDrives([googleDrive]);
+    resolveSearch([cloudFile]);
+  });
+  expect(screen.queryByRole("option", { name: "Google Drive" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Import Old meeting.mp3" }),
+  ).toBeNull();
+  expect(source).toHaveValue("local");
+});
+
+it("requires a new search and import identifier after a drive account changes", async () => {
+  const oldFile = {
+    id: "file-one",
+    name: "Old meeting.mp3",
+    mimeType: "audio/mpeg",
+  };
+  const newFile = { ...oldFile, name: "New meeting.mp3" };
+  let resolveDriveChange!: (result: (typeof googleDrive)[]) => void;
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi
+      .fn()
+      .mockResolvedValueOnce([googleDrive])
+      .mockReturnValue(
+        new Promise((resolve) => {
+          resolveDriveChange = resolve;
+        }),
+      ),
+    searchFiles: vi
+      .fn()
+      .mockResolvedValueOnce([oldFile])
+      .mockResolvedValue([newFile]),
+    importFile: vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ ...recording, id: "new", name: newFile.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  await screen.findByRole("option", { name: "Google Drive" });
+  await user.selectOptions(screen.getByLabelText("Source"), "google_drive");
+  await user.type(screen.getByLabelText("Search audio files"), "meeting");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Import Old meeting.mp3" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+  });
+  expect(
+    screen.queryByRole("button", { name: "Import Old meeting.mp3" }),
+  ).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const search = screen.getByRole("button", { name: "Search" });
+  expect(search).toBeDisabled();
+  await act(async () => {
+    resolveDriveChange([
+      { ...googleDrive, connectionVersion: "drive-version-two" },
+    ]);
+  });
+  expect(search).toBeEnabled();
+  await user.click(search);
+  await user.click(
+    await screen.findByRole("button", { name: "Import New meeting.mp3" }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "New meeting.mp3" }),
+  ).toBeVisible();
+  expect(client.importFile.mock.calls[1]).toEqual([
+    "google_drive",
+    "file-one",
+    expect.any(String),
+  ]);
+  expect(client.importFile.mock.calls[1][2]).not.toBe(
+    client.importFile.mock.calls[0][2],
+  );
 });
 it("rejects local files larger than 50 MB before uploading", async () => {
   const client = {

@@ -68,7 +68,9 @@ worker is no longer part of the scheduler.
   invalid JSON bodies before changing any notices.
 - You can mark individual account or workspace notices as read or archive them
   from the same inbox. Archiving removes a notice from **All** and **Unread**
-  and preserves it for the archive retention period.
+  and preserves it for the archive retention period. Actions on separate
+  notices can run at the same time. Bulk read stays unavailable until all
+  active inbox actions finish.
 - Task notices stay pageable when the inbox contains more than 100 distinct
   tasks. A notice whose task is missing or assigned to someone else remains
   in **All** without a completion action. Task status and pending counts use

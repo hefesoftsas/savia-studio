@@ -75,7 +75,9 @@ production remains disabled until explicitly configured.
 - Cloud choices require both an enabled provider and a connected personal account.
   Configure these accounts in **Personal integrations**. Sign-in with Google or
   Microsoft alone does not grant file access. A disconnected or expired connection
-  must be connected again before import.
+  must be connected again before import. If the connection changes while the
+  form is open, search again in the connected drive. If the selected drive is
+  no longer available, the form switches to **Local disk**.
 - File access and credentials remain on the server. The server resolves the
   authenticated user's connection and reads the selected file identifier; the
   browser never submits a download URL or a provider token.
