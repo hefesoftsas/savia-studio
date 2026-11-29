@@ -33,6 +33,7 @@ import {
   type IFieldProps,
 } from "@form-eng/core";
 import ConversationWizard from "./conversation-wizard";
+import { useFormValidationScope } from "./use-form-validation-scope";
 import {
   AttachmentQueueProvider,
   attachmentSaveMayHaveCommitted,
@@ -425,6 +426,12 @@ function StepForm({
   );
   const [focusField, setFocusField] = useState("");
   const editorKey = `${object.name}:${String(values.id ?? "new")}`;
+  const validation = useFormValidationScope(
+    editorKey,
+    activeStep?.id,
+    activeIndex,
+    lastStep,
+  );
   useEffect(() => {
     queuedAttachmentsRef.current = {};
     temporaryAttachmentsRef.current = [];
@@ -602,8 +609,12 @@ function StepForm({
       else heading.current?.focus();
     }
   }, [activeIndex, focusField]);
-  const goBack = (index: number) => {
+  const moveToStep = (index: number) => {
+    if (index !== activeIndex) validation.invalidate();
     setStepIndex(index);
+  };
+  const goBack = (index: number) => {
+    moveToStep(index);
     setError("");
     setFieldErrors({});
     setFocusField("");
@@ -835,7 +846,11 @@ function StepForm({
                   ) : null
                 }
                 onSubmit={async (data) => {
-                  if (cancelledRef.current || submittedAttachments.current)
+                  if (
+                    cancelledRef.current ||
+                    submittedAttachments.current ||
+                    !validation.isCurrent()
+                  )
                     return;
                   setError("");
                   setFieldErrors({});
@@ -926,7 +941,7 @@ function StepForm({
                               step.id ===
                               object.config.fields[firstError]?.config?.step,
                           );
-                          if (destination >= 0) setStepIndex(destination);
+                          if (destination >= 0) moveToStep(destination);
                         }
                         setFocusField(firstError);
                       }
@@ -946,13 +961,13 @@ function StepForm({
                         const destination = steps.findIndex(
                           ({ id }) => id === step,
                         );
-                        if (destination >= 0) setStepIndex(destination);
+                        if (destination >= 0) moveToStep(destination);
                       }
                       setFocusField(failed.field);
                       return;
                     }
                     if (activeStep && !lastStep) {
-                      setStepIndex(activeIndex + 1);
+                      moveToStep(activeIndex + 1);
                       setFocusField("");
                       return;
                     }
