@@ -296,7 +296,11 @@ The frontend lane also covers edits to the shared browser query helpers
 The Office browser message catalog at
 `apps/admin/src/features/office-suite/messages.ts` can use the frontend lane.
 The Companion browser WAV encoder at
-`apps/admin/src/features/companion/wav-encoder.ts` can use the same lane.
+`apps/admin/src/features/companion/wav-encoder.ts` and recordings API client at
+`apps/admin/src/features/companion/client.ts` can use the same frontend lane.
+Preview code release planning scopes compatible client changes to the plugin
+editor and gateway. Unlisted TypeScript paths, configuration, schemas, or
+unknown files retain full CI and publication fallbacks.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and

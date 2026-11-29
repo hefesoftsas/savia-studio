@@ -22,6 +22,9 @@ If the upload response is lost, retry from the open form. Choose **Retry upload*
 for a local file, **Import** again for the same cloud file, or **Save recording**
 again for a microphone recording. These actions reuse the original upload
 identifier. If Savia already saved the same file, it returns that recording.
+The browser allows up to five minutes for both local uploads and cloud imports.
+Cloud imports include the server's download from the connected drive and the
+save to Savia.
 
 The transcript language remains selectable after processing. Retrying a summary
 in the saved language reuses the saved transcript. Changing the language asks you
