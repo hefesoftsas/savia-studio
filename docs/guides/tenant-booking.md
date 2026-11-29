@@ -241,10 +241,13 @@ Choose **Reschedule** from the private management page to use the same inline ca
 If the management page cannot verify the result of a cancellation or reschedule,
 choose **Refresh appointment**. Further changes are available once the page has
 loaded the current reservation and confirmed it can still be changed.
+If the refresh confirms the requested new time, the confirmation shows it in
+the time zone chosen before submitting the change.
 
 If the server rejects availability while the calendar is open, the management
 page rechecks the appointment and closes the calendar if the appointment moved
-or can no longer be rescheduled.
+or can no longer be rescheduled. If a cancellation is in progress, the page
+waits for its result and checks the appointment only if needed to verify it.
 If the service duration or buffer changes, the API reports the changed service
 before checking connected calendar availability.
 The current and proposed times both show the applicable time zone designation

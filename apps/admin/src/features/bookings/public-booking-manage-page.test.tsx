@@ -936,15 +936,23 @@ it.each(["cancel", "reschedule"])(
   },
 );
 
-it.each(["cancel", "reschedule"])(
-  "requires a successful appointment refresh before allowing changes after an unverified %s",
-  async (action) => {
+it.each([
+  { action: "cancel", movedElsewhere: false },
+  { action: "reschedule", movedElsewhere: false },
+  { action: "reschedule", movedElsewhere: true },
+])(
+  "recovers an unverified $action after a successful refresh (moved elsewhere: $movedElsewhere)",
+  async ({ action, movedElsewhere }) => {
     const changed =
       action === "cancel"
         ? confirmedReservation({ status: "cancelled", version: 8 })
         : confirmedReservation({
-            startsAt: "2026-10-06T15:00:00Z",
-            endsAt: "2026-10-06T15:30:00Z",
+            startsAt: movedElsewhere
+              ? "2026-10-07T16:00:00Z"
+              : "2026-10-06T11:00:00-04:00",
+            endsAt: movedElsewhere
+              ? "2026-10-07T16:30:00Z"
+              : "2026-10-06T11:30:00-04:00",
             version: 8,
           });
     let reads = 0;
@@ -966,7 +974,10 @@ it.each(["cancel", "reschedule"])(
       fireEvent.click(
         await screen.findByRole("button", { name: "Reschedule" }),
       );
-      fireEvent.click(await screen.findByRole("button", { name: "10:00 AM" }));
+      fireEvent.change(await screen.findByLabelText("Time zone"), {
+        target: { value: "America/New_York" },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "11:00 AM" }));
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     }
     fireEvent.click(
@@ -991,8 +1002,22 @@ it.each(["cancel", "reschedule"])(
     fireEvent.click(refresh);
     if (action === "cancel") {
       expect(await screen.findByText("Cancelled")).toBeVisible();
+    } else if (movedElsewhere) {
+      expect(
+        await screen.findByText(
+          "This appointment was rescheduled. Review the updated time before making another change.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+      expect(
+        screen.queryByText("Your appointment has been updated."),
+      ).toBeNull();
+      expect(cancel).toBeEnabled();
     } else {
-      expect(await screen.findByText(/Oct 6, 2026, 10:00 AM/)).toBeVisible();
+      expect(
+        await screen.findByText("Your appointment has been updated."),
+      ).toBeVisible();
+      expect(screen.getByText("America/New_York")).toBeVisible();
       expect(cancel).toBeEnabled();
     }
     expect(
@@ -1216,6 +1241,59 @@ it("uses a read limit received while a cancellation is still pending", async () 
     screen.getByRole("button", { name: "Cancel reservation" }),
   ).toBeDisabled();
 });
+
+it.each([200, 503])(
+  "keeps an availability failure from refreshing during cancellation (%s)",
+  async (cancellationStatus) => {
+    let respondToAvailability!: (response: Response) => void;
+    let respondToCancellation!: (response: Response) => void;
+    const pendingAvailability = new Promise<Response>((resolve) => {
+      respondToAvailability = resolve;
+    });
+    const pendingCancellation = new Promise<Response>((resolve) => {
+      respondToCancellation = resolve;
+    });
+    const cancelled = confirmedReservation({ status: "cancelled", version: 8 });
+    let appointmentReads = 0;
+    const request = vi.fn(async (input: string) => {
+      const path = new URL(input, "https://savia.test").pathname;
+      if (path === `${managePath}/availability`) return pendingAvailability;
+      if (path === `${managePath}/cancel`) return pendingCancellation;
+      if (path === managePath) {
+        appointmentReads += 1;
+        return Response.json({
+          data: manageData(
+            appointmentReads === 1 ? confirmedReservation() : cancelled,
+          ),
+        });
+      }
+      throw new Error(`Unexpected management path ${path}`);
+    });
+    vi.stubGlobal("fetch", request);
+    renderManagePage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reschedule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reservation" }));
+    await act(async () => {
+      respondToAvailability(new Response(null, { status: 409 }));
+    });
+    expect(appointmentReads).toBe(1);
+    expect(screen.getByText("Confirmed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Cancel reservation" }),
+    ).toBeDisabled();
+
+    await act(async () => {
+      respondToCancellation(
+        cancellationStatus === 200
+          ? Response.json({ data: cancelled })
+          : new Response(null, { status: cancellationStatus }),
+      );
+    });
+    expect(screen.getByText("Cancelled")).toBeVisible();
+    expect(appointmentReads).toBe(cancellationStatus === 200 ? 1 : 2);
+  },
+);
 
 it("leaves the appointment unchanged when a reviewed change is backed out", async () => {
   const requests: string[] = [];
