@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import { isReadMissing } from "@/queries/read-state";
+import { isHubspotConnectionUnavailable } from "./crm-provider";
 
 export type RecordListTotal =
   | { status: "verified"; total: number | undefined; minimumTotal: number }
@@ -83,9 +84,7 @@ export function RetainedListResults({
   }, [queryClient, context.resource]);
   const currentRevoked =
     context.data !== undefined && revoked.current.has(context.data);
-  const failure = context.error as
-    { status?: number; code?: string } | undefined;
-  const status = failure?.status;
+  const status = (context.error as { status?: number } | undefined)?.status;
   const retryAt = retryDeadlineFromError(context.error);
   const retryBlocked = useRetryBlocked(retryAt);
   const retryTime = retryBlocked
@@ -94,7 +93,7 @@ export function RetainedListResults({
   const denied = status === 401 || status === 403;
   const collectionUnavailable =
     isReadMissing(context.error) ||
-    failure?.code === "HUBSPOT_CONNECTION_UNAVAILABLE";
+    isHubspotConnectionUnavailable(context.error);
   const invalidated = denied || collectionUnavailable;
   // Only invalidate on a new failure or data change. The query cache can
   // report a successful retry before the list context clears its error.

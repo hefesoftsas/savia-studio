@@ -47,3 +47,10 @@ export function isStudioCrmProvider(value: string): value is StudioCrmProvider {
 export function isHubspotArchive(sourceId?: string, kind?: string): boolean {
   return kind === "crm" && sourceId === "hubspot";
 }
+
+export function isHubspotConnectionUnavailable(error: unknown): boolean {
+  return (
+    (error as { code?: unknown } | null | undefined)?.code ===
+    "HUBSPOT_CONNECTION_UNAVAILABLE"
+  );
+}
