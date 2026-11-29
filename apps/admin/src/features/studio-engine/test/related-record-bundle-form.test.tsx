@@ -16,11 +16,16 @@ import type { RelatedRecordBundleReceipt } from "@savia/studio-shared/related-re
 import CollectionRecordForm from "../collection-record-form";
 import type { DynamicFormProps } from "../dynamic-form";
 import { api } from "../api";
+import { saveRelatedRecords } from "../save-related-records";
+import { TemporaryAttachmentUnavailableError } from "../r2-attachment-upload";
 const workspace = vi.hoisted(() => ({
   enabled: false,
   syncNow: vi.fn(),
 }));
-vi.mock("../api", () => ({ api: vi.fn() }));
+vi.mock("../api", () => {
+  const request = vi.fn();
+  return { api: request, createStudioRequest: () => request };
+});
 vi.mock("../runtime", () => ({
   getStudioRuntime: () => ({
     apiBasePath: "/v1/studio/0",
@@ -31,6 +36,7 @@ vi.mock("../runtime", () => ({
 afterEach(() => {
   cleanup();
   workspace.enabled = false;
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 const relation = {
@@ -88,6 +94,187 @@ it("clears a reverted edit against the normalized values of an existing record",
   expect(discard()).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
 });
+it.each([
+  "edited",
+  "unchanged",
+  "missing receipt",
+  "edited before receipt",
+  "expired attachment",
+])(
+  "resolves the original write before retrying an unconfirmed remote save (%s)",
+  async (scenario) => {
+    const record: StudioRecord = {
+      id: "original-parent",
+      _version: 1,
+      created_at: "2026-09-09T00:00:00Z",
+      updated_at: "2026-09-09T00:00:00Z",
+    };
+    const committed = {
+      data: record,
+      related: [{ relationId: "r1", records: [] }],
+    };
+    const writes = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(committed);
+    const findReceipt = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(committed);
+    const edited =
+      scenario === "edited" || scenario === "edited before receipt";
+    const withExpiredAttachment = scenario === "expired attachment";
+    const now = Date.now();
+    const file = new File(["evidence"], "evidence.pdf", {
+      type: "application/pdf",
+    });
+    const attachment = {
+      id: "expired-upload",
+      name: file.name,
+      field: "evidence",
+      mime: file.type,
+      size: file.size,
+      version: 1,
+      expiresAt: new Date(now + 60_000).toISOString(),
+    };
+    const upload = vi
+      .fn()
+      .mockResolvedValueOnce(attachment)
+      .mockResolvedValueOnce({
+        ...attachment,
+        id: "renewed-upload",
+        expiresAt: new Date(now + 180_000).toISOString(),
+      });
+    const persist = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new TemporaryAttachmentUnavailableError(
+          attachment.id,
+          "Upload expired",
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    const formObject = withExpiredAttachment
+      ? {
+          ...object,
+          config: makeConfig({
+            ...object.config.fields,
+            evidence: { type: "R2Attachment", label: "Evidencia" },
+          }),
+        }
+      : object;
+    if (
+      scenario === "missing receipt" ||
+      scenario === "edited before receipt"
+    ) {
+      findReceipt
+        .mockReset()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockRejectedValueOnce(
+          Object.assign(new Error("Missing receipt"), { status: 404 }),
+        )
+        .mockResolvedValueOnce(committed);
+    }
+    vi.mocked(api).mockImplementation(async (path, method, data, options) => {
+      if (path === "/record-bundles/parents") return writes(data, options);
+      if (path === "/record-bundles/parents?receipt=only") {
+        expect(method).toBe("POST");
+        return findReceipt(data, options);
+      }
+      return { data: path === "/collection-relations" ? [relation] : [] };
+    });
+    const onSaved = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CollectionRecordForm
+          object={formObject}
+          onSave={(data, previous, relations, options) =>
+            saveRelatedRecords(
+              "parents",
+              data,
+              previous,
+              relations!,
+              options!.idempotencyKey!,
+              options?.bundleCommit,
+            )
+          }
+          onSaved={onSaved}
+          onUploadTemporaryAttachment={
+            withExpiredAttachment ? upload : undefined
+          }
+          onPersistTemporaryAttachments={
+            withExpiredAttachment ? persist : undefined
+          }
+        />
+      </QueryClientProvider>,
+    );
+    const input = await screen.findByLabelText(/Nombre principal/);
+    const submit = () =>
+      screen.getByRole("button", { name: "Guardar registro" });
+    fireEvent.change(input, { target: { value: "Original" } });
+    if (withExpiredAttachment) {
+      fireEvent.change(screen.getByTestId("file-picker-input"), {
+        target: { files: [file] },
+      });
+      await screen.findByText("Archivo cargado");
+    }
+    fireEvent.click(submit());
+    await screen.findByText("Failed to fetch");
+    expect(
+      screen.queryByText("Descartar borrador y recargar"),
+    ).not.toBeInTheDocument();
+    if (withExpiredAttachment)
+      vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
+    if (edited) fireEvent.change(input, { target: { value: "Updated" } });
+    fireEvent.click(submit());
+    if (scenario === "edited before receipt") {
+      await screen.findByText(/El primer guardado sigue sin confirmarse/);
+      expect(writes).toHaveBeenCalledOnce();
+      expect(screen.getByLabelText(/Nombre principal/)).toHaveValue("Updated");
+      fireEvent.click(submit());
+    }
+    if (withExpiredAttachment) {
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+      expect(upload.mock.calls[1].slice(0, 3)).toEqual([
+        "evidence",
+        file,
+        record.id,
+      ]);
+      await screen.findByText("Archivo cargado");
+      fireEvent.click(submit());
+      await waitFor(() => expect(persist).toHaveBeenCalledTimes(2));
+    }
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledExactlyOnceWith(record),
+    );
+
+    const original = writes.mock.calls[0];
+    expect(findReceipt).toHaveBeenCalledTimes(
+      scenario === "edited before receipt" ? 3 : 2,
+    );
+    for (const [body, options] of findReceipt.mock.calls) {
+      expect(body).toEqual(original[0]);
+      expect(options.headers).toEqual(original[1].headers);
+    }
+    if (scenario === "unchanged" || withExpiredAttachment)
+      expect(writes).toHaveBeenCalledOnce();
+    else {
+      expect(writes).toHaveBeenCalledTimes(2);
+      if (scenario === "missing receipt")
+        expect(writes.mock.calls[1]).toEqual(original);
+      else {
+        expect(writes.mock.calls[1][0].record).toEqual({
+          id: record.id,
+          version: record._version,
+          data: { name: "Updated" },
+        });
+        expect(writes.mock.calls[1][1].headers["Idempotency-Key"]).not.toBe(
+          original[1].headers["Idempotency-Key"],
+        );
+      }
+    }
+  },
+);
 it.each([
   "attachment only",
   "parent and child edits",

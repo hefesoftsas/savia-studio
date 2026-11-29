@@ -970,6 +970,7 @@ function StepForm({
                     }
                     if (
                       !confirmedWrite.current &&
+                      !relationEditingLocked &&
                       restartTemporaryUploads(expiredAttachmentIds(temporary))
                     )
                       return;
@@ -1002,13 +1003,10 @@ function StepForm({
                       let committedPayload = payload;
                       let committedFields = fieldValues;
                       let write: typeof confirmedWrite.current;
-                      if (
-                        related.length &&
-                        formSetValue.current &&
-                        (temporary.length || attachments.length)
-                      ) {
+                      if (related.length && formSetValue.current) {
                         saveOptions.applySavedRelations = (record, values) => {
                           committedRecord = record;
+                          setSavedRecordId(record.id);
                           committedPayload = canonicalJson({
                             ...recordData,
                             ...values,

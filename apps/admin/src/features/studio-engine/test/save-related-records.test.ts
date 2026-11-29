@@ -113,6 +113,78 @@ it("forwards the exact remote bundle receipt before returning the parent", async
   expect(events).toEqual(["receipt", "returned"]);
   expect(receive).toHaveBeenCalledExactlyOnceWith(receipt);
 });
+it("recovers a committed remote bundle after the write response is lost", async () => {
+  runtime.localWorkspace = undefined;
+  const receipt = {
+    data: { id: "p", _version: 1 },
+    related: [{ relationId: "children", records: [{ id: "c", _version: 1 }] }],
+  };
+  const body = {
+    record: { data: { name: "Parent" } },
+    relations: [
+      { relationId: "children", rows: [{ data: { name: "Child" } }] },
+    ],
+  };
+  const controller = new AbortController();
+  const receive = vi.fn();
+  vi.mocked(api).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  workspace.request.mockResolvedValueOnce(receipt);
+
+  await expect(
+    saveRelatedRecords(
+      "parents",
+      body.record.data,
+      undefined,
+      body.relations,
+      "key",
+      {
+        signal: controller.signal,
+        receive,
+      },
+    ),
+  ).resolves.toBe(receipt.data);
+
+  expect(api).toHaveBeenCalledOnce();
+  expect(createStudioRequest).toHaveBeenCalledExactlyOnceWith(runtime);
+  expect(workspace.request).toHaveBeenCalledExactlyOnceWith(
+    "/record-bundles/parents?receipt=only",
+    "POST",
+    body,
+    {
+      headers: { "Idempotency-Key": "key" },
+      signal: controller.signal,
+    },
+  );
+  expect(receive).toHaveBeenCalledExactlyOnceWith(receipt);
+});
+it("retains the original failure if receipt-only recovery fails", async () => {
+  runtime.localWorkspace = undefined;
+  const failed = Object.assign(new Error("Bad gateway"), { status: 502 });
+  vi.mocked(api).mockRejectedValueOnce(failed);
+  workspace.request.mockRejectedValueOnce(
+    Object.assign(new Error("Missing receipt"), { status: 404 }),
+  );
+
+  await expect(
+    saveRelatedRecords("parents", {}, undefined, [], "key"),
+  ).rejects.toBe(failed);
+  expect(api).toHaveBeenCalledOnce();
+  expect(workspace.request).toHaveBeenCalledOnce();
+});
+it.each([
+  Object.assign(new Error("Missing required field"), { status: 422 }),
+  new DOMException("The Studio session changed", "AbortError"),
+])(
+  "does not look up receipts for rejected or canceled saves ($message)",
+  async (failure) => {
+    runtime.localWorkspace = undefined;
+    vi.mocked(api).mockRejectedValueOnce(failure);
+    await expect(
+      saveRelatedRecords("parents", {}, undefined, [], "key"),
+    ).rejects.toBe(failure);
+    expect(workspace.request).not.toHaveBeenCalled();
+  },
+);
 it("forwards a local bundle acknowledgment while retaining the observer", async () => {
   const receipt = {
     data: { id: "p", _version: 2 },
