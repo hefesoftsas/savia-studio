@@ -8,11 +8,16 @@ import {
   platformAdministratorAuthenticator,
   agencyMemberAuthenticator,
 } from "./auth-fixtures";
-import type { AppActor, Authenticator } from "../src/auth/types";
+import {
+  AuthenticationError,
+  type AppActor,
+  type Authenticator,
+} from "../src/auth/types";
 import {
   registerPublicFormRoutes,
   type PublicFormsOptions,
 } from "../src/public-forms/routes";
+import { createTestApp } from "./test-app";
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
     eager: true,
@@ -1547,8 +1552,6 @@ it("closes links when their tenant becomes inactive and rejects metadata-only re
   expect(response.status).toBe(422);
 });
 it("integrates anonymous submissions with the real API shell while private routes still require authentication", async () => {
-  const { createTestApp } = await import("./test-app");
-  const { AuthenticationError } = await import("../src/auth/types");
   const options = {
     siteKey: "configured-site-key",
     secretKey: "configured-secret-key",
