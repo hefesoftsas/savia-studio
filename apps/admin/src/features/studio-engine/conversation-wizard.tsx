@@ -9,7 +9,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -69,6 +68,7 @@ import { useRelationLabels } from "./collection-relation-picker";
 import { useFieldLabelLocale } from "./localized-field-label-editor";
 import "./conversation-wizard.css";
 import { useDependentOptions } from "./dependent-options";
+import { useFormValidationScope } from "./use-form-validation-scope";
 import {
   AttachmentQueueProvider,
   attachmentSaveMayHaveCommitted,
@@ -571,17 +571,14 @@ export default function ConversationWizard({
     isReview = review || !question;
   const lastQuestion = index === questions.length - 1;
   const [name, field] = question ?? ["", undefined];
-  const validationScreen = useMemo(
-    () => ({ editorKey, isReview, name, index, editingReview, lastQuestion }),
-    [editorKey, isReview, name, index, editingReview, lastQuestion],
+  const validation = useFormValidationScope(
+    editorKey,
+    isReview,
+    name,
+    index,
+    editingReview,
+    lastQuestion,
   );
-  const activeValidationScreen = useRef<typeof validationScreen | null>(null);
-  useLayoutEffect(() => {
-    activeValidationScreen.current = validationScreen;
-    return () => {
-      activeValidationScreen.current = null;
-    };
-  }, [validationScreen]);
   const step = steps.find((s) => s.id === field?.config?.step) ?? steps[0];
   const stepIndex = steps.findIndex((s) => s.id === step?.id);
   const required =
@@ -630,7 +627,7 @@ export default function ConversationWizard({
     else heading.current?.focus();
   }, [name, isReview, ready, focusRequest]);
   function openQuestion(index: number, editing = false) {
-    activeValidationScreen.current = null;
+    validation.invalidate();
     setPosition(index);
     setReview(false);
     setEditingReview(editing);
@@ -662,11 +659,7 @@ export default function ConversationWizard({
     continueButton.current?.click();
   }
   async function submit(data: Record<string, unknown>) {
-    if (
-      cancelledRef.current ||
-      submitLocked.current ||
-      activeValidationScreen.current !== validationScreen
-    )
+    if (cancelledRef.current || submitLocked.current || !validation.isCurrent())
       return;
     setError("");
     setErrors({});
@@ -709,7 +702,7 @@ export default function ConversationWizard({
     }
     if (!isReview) {
       if (editingReview || lastQuestion) {
-        activeValidationScreen.current = null;
+        validation.invalidate();
         setReview(true);
         setEditingReview(false);
       } else openQuestion(index + 1);

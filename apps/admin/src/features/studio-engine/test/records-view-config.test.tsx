@@ -105,6 +105,11 @@ const hubspotContacts = {
 it.each(["table", "editor"])(
   "confirms an offline save and queues deletion of an unversioned record from the %s",
   async (surface) => {
+    // Load the lazy editor and table before the test waits for their controls.
+    await Promise.all([
+      import("../collection-record-form"),
+      import("../records"),
+    ]);
     const object = {
       name: "local_records",
       label: "Registros locales",

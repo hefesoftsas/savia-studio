@@ -2,7 +2,14 @@
 import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { it, expect, vi, afterEach, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import * as formEngine from "@form-eng/core";
+import {
+  act,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -23,6 +30,10 @@ import {
   objectSchema,
   type StudioObject,
 } from "@savia/studio-shared/metadata";
+vi.mock("@form-eng/core", async (importOriginal) => {
+  const original = await importOriginal<typeof formEngine>();
+  return { ...original, FormEngine: vi.fn(original.FormEngine) };
+});
 beforeEach(() =>
   vi.stubGlobal(
     "ResizeObserver",
@@ -35,6 +46,7 @@ beforeEach(() =>
 );
 afterEach(() => {
   cleanup();
+  vi.mocked(formEngine.FormEngine).mockReset();
   vi.unstubAllGlobals();
 });
 const object: StudioObject = {
@@ -108,6 +120,68 @@ function mount(
   );
   return save;
 }
+it.each([false, true])(
+  "ignores delayed save validation after going back (returned to final step: %s)",
+  async (returnBeforeValidation) => {
+    let delay = false;
+    let finishValidation: (() => void | Promise<void>) | undefined;
+    const engine = vi.mocked(formEngine.FormEngine);
+    const FormEngine = engine.getMockImplementation()!;
+    engine.mockImplementation((props) => {
+      const submit = props.onSubmit;
+      return (
+        <FormEngine
+          {...props}
+          onSubmit={
+            submit &&
+            ((values) => {
+              if (!delay || finishValidation) return submit(values);
+              finishValidation = () => submit(values);
+            })
+          }
+        />
+      );
+    });
+    const save = vi.fn().mockResolvedValue({ id: "record-1" });
+    mount(object, save, { name: "Project", email: "test@example.test" });
+    const next = () => screen.getByRole("button", { name: "Siguiente paso" });
+    const submit = () =>
+      screen.getByRole("button", { name: "Guardar registro" });
+    await screen.findByRole("textbox", { name: "Nombre" });
+    fireEvent.click(next());
+    await screen.findByRole("textbox", { name: "Correo" });
+    delay = true;
+    fireEvent.click(submit());
+    await waitFor(() => expect(finishValidation).toBeTypeOf("function"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Anterior" }));
+    const name = await screen.findByRole("textbox", { name: "Nombre" });
+    fireEvent.input(name, { target: { value: "Updated project" } });
+    if (returnBeforeValidation) {
+      fireEvent.click(next());
+      await screen.findByRole("textbox", { name: "Correo" });
+    }
+
+    await act(async () => {
+      await finishValidation?.();
+    });
+
+    expect(save).not.toHaveBeenCalled();
+    if (!returnBeforeValidation) {
+      expect(screen.getByRole("textbox", { name: "Nombre" })).toHaveValue(
+        "Updated project",
+      );
+      fireEvent.click(next());
+      await screen.findByRole("textbox", { name: "Correo" });
+    }
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ name: "Updated project" }),
+      ),
+    );
+  },
+);
 it("validates current step, retains values and calculations across navigation, and saves only at the end", async () => {
   const save = mount();
   await screen.findByRole("textbox", { name: "Nombre" });
