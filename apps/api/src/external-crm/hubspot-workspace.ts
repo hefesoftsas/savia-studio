@@ -1431,6 +1431,13 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
         const nextPage = readRecordPage(result, cursors, recordIds);
         records = nextPage.records;
         after = nextPage.after;
+        // Records counted in a checkpoint can stop matching between requests.
+        if (
+          state &&
+          nextPage.total !== undefined &&
+          nextPage.total < recordIds.size
+        )
+          fail("La página guardada de HubSpot ya no está actualizada.", 422);
         providerTotal = verifyPageTotal(
           nextPage.total ?? providerTotal,
           recordIds.size,
