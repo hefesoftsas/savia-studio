@@ -1,6 +1,7 @@
 import { I18nContextProvider } from "ra-core";
 import type { ReactElement, ReactNode } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render as testingRender,
@@ -10,6 +11,115 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { PublicLinkManager } from "./public-link-manager";
 afterEach(cleanup);
+
+const existingLink = {
+  id: "existing-link",
+  token: "existing-token",
+  path: "/public/forms/existing-token",
+  url: "https://public.savia.test/public/forms/existing-token",
+  shortUrl: "https://go.cloud.hefesoft.com/existing-link",
+  kind: "record",
+  dailyLimit: 25,
+  expiresAt: null,
+  revokedAt: null,
+};
+
+it("offers a list retry after a temporary error instead of showing an empty link list", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ data: [existingLink] }));
+  render(
+    <PublicLinkManager
+      tenantId={0}
+      objectName="people"
+      kind="record"
+      request={request}
+    />,
+  );
+
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/Aún no hay enlaces/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText(/versión actual/));
+  expect(
+    screen.getByRole("button", { name: "Publicar enlace" }),
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar carga" }));
+
+  expect(
+    await screen.findByRole("link", { name: "Abrir enlace" }),
+  ).toHaveAttribute("href", existingLink.url);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    "/v1/public-forms?tenantId=0&objectName=people",
+    "/v1/public-forms?tenantId=0&objectName=people",
+  ]);
+});
+
+it("removes cached public form links when the server denies a management action", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: [existingLink] }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ data: [] }));
+  render(
+    <PublicLinkManager
+      tenantId={0}
+      objectName="people"
+      kind="record"
+      request={request}
+    />,
+  );
+
+  await screen.findByRole("link", { name: "Abrir enlace" });
+  fireEvent.click(screen.getByRole("button", { name: "Revocar enlace" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/permiso/i);
+  expect(screen.queryByDisplayValue(existingLink.url)).not.toBeInTheDocument();
+  expect(
+    screen.queryByDisplayValue(existingLink.shortUrl),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Copiar enlace" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar carga" }));
+
+  expect(await screen.findByText(/Aún no hay enlaces/)).toBeVisible();
+});
+
+it("marks a published link as expired while the manager stays open", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-11-29T12:00:00.000Z"));
+  try {
+    const request = vi.fn().mockResolvedValueOnce(
+      Response.json({
+        data: [{ ...existingLink, expiresAt: "2026-11-29T12:00:01.000Z" }],
+      }),
+    );
+    await act(async () => {
+      render(
+        <PublicLinkManager
+          tenantId={0}
+          objectName="people"
+          kind="record"
+          request={request}
+        />,
+      );
+    });
+    expect(screen.getByText("Activo")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copiar enlace" })).toBeEnabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+    expect(screen.getByText("Vencido")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Copiar enlace" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "Abrir enlace" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("publishes an acknowledged snapshot, copies its public URL and revokes its link", async () => {
   const row = {
     id: "link-id",

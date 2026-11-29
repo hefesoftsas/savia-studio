@@ -156,6 +156,9 @@ and **Download draft** exports it to a file.
 
 **Share → Public link** creates a separate, read-only link for the selected page or folder and its descendants. Publishing a child does not publish its parent or siblings. Only the owner can create or revoke links. An optional expiration limits their lifetime; revoking a link immediately stops new page and file requests through it. Public links show the current saved content, so later edits are visible. Links are not created automatically when opening the sharing dialog.
 
+The sharing dialog updates the link's status and available actions when it
+expires, including while the Public link tab stays open.
+
 Anyone holding an active public URL can read its scope without signing in. The public view has no editing, member management, revision history, or bound-record properties. Collections remain private placeholders and issue cards become ordinary external links; the public view never uses the owner's Studio permissions or Jira/Linear/GitHub connections. Referenced attachments are served through the same scoped link, and removing an attachment from the document removes its public download access. Public routes bypass the administrative service worker. New private-app workers activate in the background. Safe private views reload automatically after activation; open forms, editors, embedded apps, busy regions and edited controls defer the reload until they close. Existing unload guards remain effective, and the deployment notice retains explicit recovery. Public HTML, API responses, and downloads use no-store and no-referrer headers; public documents request no indexing. Expired or revoked links do not expose document titles or contents.
 
 If the public document cannot load after a connection failure or temporary

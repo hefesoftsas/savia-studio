@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,7 +11,11 @@ import { ApiClient } from "@/api/api-client";
 import { PagesClient } from "./client";
 import { SharePanel } from "./share-panel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 function setup(fetcher: typeof fetch) {
   const api = new ApiClient({
@@ -213,4 +218,70 @@ it("keeps the full public URL usable when shortening fails", async () => {
     "href",
     new URL("/public/pages/long-token", window.location.origin).href,
   );
+});
+
+async function openExpiringPublicLink(expiresAt: string) {
+  await act(async () => {
+    setup(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/members")) return Response.json({ data: [] });
+      if (path.endsWith("/shares"))
+        return Response.json({
+          data: { rootId: "page-1", version: 1, shares: [] },
+        });
+      return Response.json({
+        data: [
+          {
+            id: "link-1",
+            path: "/public/pages/expiring-token",
+            createdAt: new Date().toISOString(),
+            expiresAt,
+            revokedAt: null,
+          },
+        ],
+      });
+    });
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "Public link" }));
+}
+
+it("updates public-link status and actions when a link expires", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-29T12:00:00.000Z"));
+  await openExpiringPublicLink("2026-11-29T12:01:00.000Z");
+
+  expect(screen.getByText("Active")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open link" })).toBeInTheDocument();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_001);
+  });
+
+  expect(screen.getByText("Expired")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Open link" }),
+  ).not.toBeInTheDocument();
+});
+
+it("bounds far-future expiry timers and syncs the clock when the tab returns", async () => {
+  vi.useFakeTimers();
+  const now = new Date("2026-11-29T12:00:00.000Z");
+  vi.setSystemTime(now);
+  const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+  await openExpiringPublicLink(
+    new Date(now.getTime() + 2_147_483_647 + 5_000).toISOString(),
+  );
+
+  expect(screen.getByText("Active")).toBeInTheDocument();
+  expect(
+    timeoutSpy.mock.calls.some(([, delay]) => delay === 2_147_483_647),
+  ).toBe(true);
+
+  vi.setSystemTime(now.getTime() + 2_147_483_647 + 6_000);
+  fireEvent(document, new Event("visibilitychange"));
+
+  expect(screen.getByText("Expired")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Open link" }),
+  ).not.toBeInTheDocument();
 });
