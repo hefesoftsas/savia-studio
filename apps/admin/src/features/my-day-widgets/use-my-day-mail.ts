@@ -48,6 +48,7 @@ export type MailState = {
   loadMore?(providers?: PersonalMailProvider[]): Promise<void>;
   errors: string[];
   sessionRevision: number;
+  paginationRevision?: number;
   newMessageCount?: number;
   dismissNewMessages?(): void;
   refresh(): Promise<void>;
@@ -126,6 +127,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [paginationRevision, setPaginationRevision] = useState(0);
   const [active, setActive] = useState(canRefreshMail);
   const revision = useRef(0);
   const pending = useRef<Promise<void> | null>(null);
@@ -336,18 +338,27 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
         if (request !== revision.current) return;
         let rows = [...previous.messages];
         const errors: MailError[] = [];
+        let restartInbox = false;
         for (const [index, result] of results.entries()) {
           const connection = targets[index]!;
           const key = mailConnectionKey(connection);
           if (result.status === "rejected") {
-            if (
+            const staleCursor =
               result.reason instanceof ApiClientError &&
-              [401, 403].includes(result.reason.status)
+              result.reason.code === "PERSONAL_INTEGRATION_CONNECTION_CHANGED";
+            if (
+              staleCursor ||
+              (result.reason instanceof ApiClientError &&
+                [401, 403].includes(result.reason.status))
             ) {
               rows = rows.filter((row) => row.provider !== connection.provider);
               history.current.delete(key);
               continuations.current.delete(key);
               knownMessages.current.delete(key);
+            }
+            if (staleCursor) {
+              restartInbox = true;
+              continue;
             }
             errors.push(
               mailError(
@@ -378,8 +389,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
             rows.filter((row) => row.provider === connection.provider),
           );
         }
-        setSnapshot((current) => ({
-          ...current,
+        const update = {
           messages: rows,
           errors,
           loadingMore: false,
@@ -387,7 +397,17 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
             previous.connections,
             continuations.current,
           ),
-        }));
+          ...(restartInbox ? { newMessageCount: 0 } : {}),
+        };
+        setSnapshot((current) => ({ ...current, ...update }));
+        if (restartInbox) {
+          // The head read must see the cleared inbox even before React renders.
+          snapshotRef.current = { ...snapshotRef.current, ...update };
+          setPaginationRevision((value) => value + 1);
+          pending.current = null;
+          client.clearCache?.();
+          await refresh();
+        }
       };
       const promise = read().finally(() => {
         if (request === revision.current) pending.current = null;
@@ -395,7 +415,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       pending.current = promise;
       return promise;
     },
-    [client],
+    [client, refresh],
   );
   useEffect(() => {
     knownMessages.current.clear();
@@ -469,6 +489,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       ? snapshot
       : { ...empty, loading: Boolean(client) }),
     sessionRevision,
+    paginationRevision,
     refresh,
     loadMore,
     dismissNewMessages,

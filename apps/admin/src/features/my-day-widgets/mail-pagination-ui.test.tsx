@@ -173,6 +173,42 @@ it("returns to page one when the same mail connection gets a new revision", asyn
   expect(screen.queryByText("Message 11")).not.toBeInTheDocument();
 });
 
+it("returns to page one when pagination reloads without a connection change", async () => {
+  const user = userEvent.setup();
+  const mail = state(messages(25), {
+    connections: [
+      {
+        provider: "gmail",
+        id: "gmail-connection",
+        status: "connected",
+        externalAccountLabel: "gmail@example.com",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        provider: "outlook",
+        id: "outlook-connection",
+        status: "connected",
+        externalAccountLabel: "outlook@example.com",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  });
+  const view = render(<MailWidgetBody mail={mail} onCompose={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+  expect(screen.getByText("Página 2")).toBeInTheDocument();
+
+  view.rerender(
+    <MailWidgetBody
+      mail={{ ...mail, paginationRevision: 1 }}
+      onCompose={() => {}}
+    />,
+  );
+
+  await waitFor(() => expect(screen.getByText("Página 1")).toBeInTheDocument());
+  expect(screen.getByText("Message 1")).toBeInTheDocument();
+  expect(screen.queryByText("Message 11")).not.toBeInTheDocument();
+});
+
 it("does not advance when an older-page request makes no progress", async () => {
   const mail = state(messages(10), {
     hasMore: { gmail: true, outlook: false },

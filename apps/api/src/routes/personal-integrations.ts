@@ -376,7 +376,7 @@ const messageListRoute = createRoute({
     query: z.object({
       provider: z.enum(["gmail", "outlook"]),
       query: z.string().trim().min(1).max(100).optional(),
-      cursor: z.string().min(1).max(2048).optional(),
+      cursor: z.string().min(1).max(4096).optional(),
     }),
   },
   responses: {
@@ -400,6 +400,7 @@ const messageListRoute = createRoute({
       description: "On-demand message metadata",
     },
     400: { description: "Invalid message cursor" },
+    409: { description: "The mailbox connection changed; reload messages" },
     403: { description: "Connection belongs to a different user" },
     502: { description: "Provider request failed" },
     503: { description: "Provider or connection unavailable" },

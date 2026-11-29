@@ -16564,6 +16564,13 @@ export interface paths {
           };
           content?: never;
         };
+        /** @description The mailbox connection changed; reload messages */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
         /** @description Provider request failed */
         502: {
           headers: {

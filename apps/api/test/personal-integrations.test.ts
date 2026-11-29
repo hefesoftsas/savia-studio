@@ -1501,6 +1501,243 @@ describe("personal integration providers", () => {
     ).toBe("renewal");
   });
 
+  it("rejects an issued mail cursor after the same connection revision changes", async () => {
+    const connectionId = "personal-gmail-stale-page-connection";
+    const nango = fakeNango();
+    nango.proxy.mockResolvedValueOnce(
+      Response.json({ messages: [], nextPageToken: "gmail-next-page" }),
+    );
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'gmail', 'nango-gmail-stale-page', 'gmail-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "mail-revision-one",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const first = await app.request(
+      "https://savia.test/v1/personal-integrations/messages?provider=gmail&query=renewal",
+    );
+    const firstBody = (await first.json()) as {
+      pagination: { nextCursor: string };
+    };
+    const providerCallsAfterFirstPage = nango.proxy.mock.calls.length;
+
+    await env.DB.prepare(
+      "UPDATE personal_integration_connections SET updated_at = ? WHERE id = ?",
+    )
+      .bind("mail-revision-two", connectionId)
+      .run();
+    const stale = await app.request(
+      `https://savia.test/v1/personal-integrations/messages?provider=gmail&query=renewal&cursor=${encodeURIComponent(firstBody.pagination.nextCursor)}`,
+    );
+
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).toHaveBeenCalledTimes(providerCallsAfterFirstPage);
+  });
+
+  it("accepts the bounded v2 cursor envelope for long Unicode queries", async () => {
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (request.path.startsWith("/gmail/v1/users/me/messages?"))
+        return request.path.includes("pageToken")
+          ? Response.json({ messages: [] })
+          : Response.json({ messages: [], nextPageToken: "p".repeat(1024) });
+      return Response.json({ emailAddress: "member@savia.test" });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'gmail', 'nango-gmail-long-cursor', 'gmail-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "mail-revision-long-query",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const query = "界".repeat(100);
+    const first = await app.request(
+      `https://savia.test/v1/personal-integrations/messages?provider=gmail&query=${encodeURIComponent(query)}`,
+    );
+    const firstBody = (await first.json()) as {
+      pagination: { nextCursor: string };
+    };
+    expect(firstBody.pagination.nextCursor.length).toBeGreaterThan(2048);
+    expect(firstBody.pagination.nextCursor.length).toBeLessThanOrEqual(4096);
+
+    const second = await app.request(
+      `https://savia.test/v1/personal-integrations/messages?provider=gmail&query=${encodeURIComponent(query)}&cursor=${encodeURIComponent(firstBody.pagination.nextCursor)}`,
+    );
+
+    expect(second.status).toBe(200);
+  });
+
+  it("returns a connection-changed conflict when a cursor's mailbox is no longer active", async () => {
+    const connectionId = "personal-gmail-inactive-page-connection";
+    const nango = fakeNango();
+    nango.proxy.mockResolvedValueOnce(
+      Response.json({ messages: [], nextPageToken: "gmail-next-page" }),
+    );
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'gmail', 'nango-gmail-inactive-page', 'gmail-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "mail-revision-one",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const first = await app.request(
+      "https://savia.test/v1/personal-integrations/messages?provider=gmail",
+    );
+    const firstBody = (await first.json()) as {
+      pagination: { nextCursor: string };
+    };
+    const callsAfterFirstPage = nango.proxy.mock.calls.length;
+    const cursorPath = `https://savia.test/v1/personal-integrations/messages?provider=gmail&cursor=${encodeURIComponent(firstBody.pagination.nextCursor)}`;
+
+    await env.DB.prepare(
+      "UPDATE personal_integration_connections SET status = 'reconnect_required' WHERE id = ?",
+    )
+      .bind(connectionId)
+      .run();
+    const disconnected = await app.request(cursorPath);
+    expect(disconnected.status).toBe(409);
+    await expect(disconnected.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).toHaveBeenCalledTimes(callsAfterFirstPage);
+
+    await env.DB.prepare(
+      "UPDATE personal_integration_connections SET status = 'disconnected', disconnected_at = ? WHERE id = ?",
+    )
+      .bind("2026-01-02T00:00:00.000Z", connectionId)
+      .run();
+    const missing = await app.request(cursorPath);
+    expect(missing.status).toBe(409);
+    await expect(missing.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).toHaveBeenCalledTimes(callsAfterFirstPage);
+  });
+
+  it("rechecks a mailbox revision after a cursor page provider read", async () => {
+    const connectionId = "personal-gmail-raced-page-connection";
+    let cursorPage = false;
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (request.path.startsWith("/gmail/v1/users/me/messages?")) {
+        if (cursorPage) {
+          await env.DB.prepare(
+            "UPDATE personal_integration_connections SET updated_at = ? WHERE id = ?",
+          )
+            .bind("mail-revision-two", connectionId)
+            .run();
+          return Response.json({ messages: [] });
+        }
+        return Response.json({
+          messages: [],
+          nextPageToken: "gmail-next-page",
+        });
+      }
+      return Response.json({ emailAddress: "member@savia.test" });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'gmail', 'nango-gmail-raced-page', 'gmail-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "mail-revision-one",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const first = await app.request(
+      "https://savia.test/v1/personal-integrations/messages?provider=gmail",
+    );
+    const firstBody = (await first.json()) as {
+      pagination: { nextCursor: string };
+    };
+    cursorPage = true;
+
+    const stale = await app.request(
+      `https://savia.test/v1/personal-integrations/messages?provider=gmail&cursor=${encodeURIComponent(firstBody.pagination.nextCursor)}`,
+    );
+
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects a structurally valid legacy mail cursor because it has no revision", async () => {
+    const nango = fakeNango();
+    const connectionId = "personal-gmail-legacy-page-connection";
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'gmail', 'nango-gmail-legacy-page', 'gmail-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "mail-revision-two",
+      )
+      .run();
+    const cursor = btoa(
+      JSON.stringify({
+        version: 1,
+        provider: "gmail",
+        query: "renewal",
+        connectionId,
+        continuation: {
+          provider: "gmail",
+          kind: "page-token",
+          token: "legacy-next-page",
+        },
+      }),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      `https://savia.test/v1/personal-integrations/messages?provider=gmail&query=renewal&cursor=${encodeURIComponent(cursor)}`,
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed and provider-mismatched mail cursors", async () => {
     await env.DB.prepare(
       `INSERT INTO personal_integration_connections (

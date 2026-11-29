@@ -186,6 +186,53 @@ it("keeps a failed continuation retryable without erasing the current page", asy
     cursor: "next",
   });
 });
+
+it.each(["ready", "unavailable"])(
+  "restarts from the inbox head after a stale cursor (%s)",
+  async (connectionRead) => {
+    const client = service();
+    const { result } = renderHook(() => useMyDayMail(client));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    client.listMessagePage.mockResolvedValueOnce({
+      messages: [message("older")],
+      nextCursor: "old-cursor",
+    });
+    await act(() => result.current.loadMore!());
+    client.listMessagePage.mockRejectedValueOnce(
+      new ApiClientError(
+        409,
+        "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+        "The mail connection changed",
+      ),
+    );
+    if (connectionRead === "unavailable")
+      client.listConnections.mockRejectedValueOnce(
+        new Error("network unavailable"),
+      );
+    client.listMessagePage.mockResolvedValue({
+      messages: [message("current")],
+      nextCursor: "current-cursor",
+    });
+
+    await act(() => result.current.loadMore!());
+
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(result.current.paginationRevision).toBe(1);
+    expect(result.current.loadingMore).toBe(false);
+    if (connectionRead === "unavailable") {
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.hasMore?.gmail).toBe(false);
+      expect(result.current.errors).toHaveLength(1);
+      await act(() => result.current.refresh());
+    }
+    expect(client.listMessagePage).toHaveBeenLastCalledWith({
+      provider: "gmail",
+    });
+    expect(result.current.messages.map(({ id }) => id)).toEqual(["current"]);
+    expect(result.current.hasMore?.gmail).toBe(true);
+    expect(result.current.errors).toEqual([]);
+  },
+);
 it("clears unreadable history on denied pagination", async () => {
   const client = service();
   const { result } = renderHook(() => useMyDayMail(client));
