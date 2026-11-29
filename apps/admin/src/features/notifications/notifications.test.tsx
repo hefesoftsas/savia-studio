@@ -240,6 +240,63 @@ it("refreshes counts and resumes the failed bulk-read page without including new
   expect(unread).toBe(1);
 });
 
+it("pauses bulk reads during logout and resumes the saved cursor if logout fails", async () => {
+  const firstBatch = deferred<{ updated: number; nextCursor: string | null }>();
+  const readAll = vi
+    .fn<NotificationClient["readAll"]>()
+    .mockReturnValueOnce(firstBatch.promise)
+    .mockResolvedValue({ updated: 1, nextCursor: null });
+  const inbox = vi.fn(async () => ({
+    items: [],
+    nextCursor: null,
+    cutoff: "",
+  }));
+  setupNoRetry({ readAll, inbox });
+  await screen.findByTestId("notifications-empty");
+  const markAll = screen.getByRole("button", {
+    name: "savia.notificationInbox.markAllRead",
+  });
+  fireEvent.click(markAll);
+  expect(readAll.mock.calls).toEqual([[undefined]]);
+
+  let finishLogout!: () => void;
+  try {
+    act(() => {
+      finishLogout = beginLogout();
+    });
+    await act(async () =>
+      firstBatch.resolve({ updated: 100, nextCursor: "after-100" }),
+    );
+    expect(readAll).toHaveBeenCalledTimes(1);
+    expect(inbox).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => finishLogout?.());
+  }
+
+  await waitFor(() => expect(inbox).toHaveBeenCalledTimes(2));
+  fireEvent.click(markAll);
+  await waitFor(() =>
+    expect(readAll.mock.calls).toEqual([[undefined], ["after-100"]]),
+  );
+});
+
+it("clears the previous principal's notification action error", async () => {
+  const readAll = vi.fn().mockRejectedValue(new Error("Unavailable"));
+  setupNoRetry({ readAll });
+  fireEvent.click(
+    screen.getByRole("button", { name: "savia.notificationInbox.markAllRead" }),
+  );
+  expect(
+    await screen.findByText("savia.notificationInbox.actionError"),
+  ).toBeVisible();
+
+  act(() => rotateSessionScope("principal-change"));
+
+  expect(
+    screen.queryByText("savia.notificationInbox.actionError"),
+  ).not.toBeInTheDocument();
+});
+
 function setupNoRetry(client: Partial<NotificationClient>) {
   const full = {
     inbox: async () => ({ items: [], nextCursor: null, cutoff: "" }),
@@ -348,6 +405,60 @@ it("checks a stale notification count when the bell opens and reuses a fresh cou
   fireEvent.click(updatedCount);
   fireEvent.click(updatedCount);
   expect(unreadCount).toHaveBeenCalledTimes(1);
+});
+
+it("shows a retry when refreshing a stale notification count fails", async () => {
+  const unreadCount = vi
+    .fn<NotificationClient["unreadCount"]>()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValue(1);
+  const cache = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  cache.setQueryData(
+    notificationReadKey(getSessionGeneration(), "unread-count"),
+    3,
+    { updatedAt: Date.now() - 31_000 },
+  );
+  render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter>
+        <NotificationBell client={{ ...notificationClient, unreadCount }} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "savia.notificationInbox.title (3)" }),
+  );
+
+  expect(
+    await screen.findByText("savia.notificationInbox.countLoadError"),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "savia.notificationInbox.title (3)" }),
+  ).toBeVisible();
+  const retry = screen.getByRole("button", {
+    name: "savia.notificationInbox.retry",
+  });
+  let finishLogout!: () => void;
+  try {
+    act(() => {
+      finishLogout = beginLogout();
+    });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(unreadCount).toHaveBeenCalledOnce();
+  } finally {
+    act(() => finishLogout?.());
+  }
+
+  fireEvent.click(retry);
+  expect(
+    await screen.findByRole("button", {
+      name: "savia.notificationInbox.title (1)",
+    }),
+  ).toBeVisible();
 });
 
 it("shows loading and retries when the notification count is unavailable", async () => {
