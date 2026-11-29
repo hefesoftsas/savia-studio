@@ -24,6 +24,11 @@ print or in-person sharing. The default budget is
 review and publish a new link after changing a form. Revoke the previous link when
 replacing it.
 
+If the published-form list fails to load, use **Reintentar carga** to reload
+it and resume publishing. Savia hides previously loaded links when the server
+denies management access. Link status updates at expiration while the list
+is open.
+
 Read-only quote result links use the same public-link lifecycle primitives as
 forms and shared Pages: 256-bit random bearer tokens, canonical expiry checks,
 no-store/noindex responses, and idempotent revocation. They remain a separate
@@ -37,7 +42,8 @@ times out, the visitor can retry the same link.
 The management list refreshes when reopened. If a refresh fails temporarily,
 previously loaded links and confirmed revocations remain visible while an
 administrator retries. The list clears if the workspace is no longer available
-or the administrator loses access.
+or the administrator loses access. Quote result links switch to expired status
+while the list is open.
 
 Savia keeps an internal random short code as a fallback. When Shlink is configured,
 it also creates a short URL on the self-hosted `go.cloud.hefesoft.com` domain and

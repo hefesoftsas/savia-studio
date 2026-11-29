@@ -285,6 +285,11 @@ export const publicFormsMessages = {
     "Loading links…",
     "Carregando links…",
   ],
+  "No se pudieron cargar los enlaces publicados.": [
+    "No se pudieron cargar los enlaces publicados.",
+    "Published links could not be loaded.",
+    "Não foi possível carregar os links publicados.",
+  ],
   Revocado: ["Revocado", "Revoked", "Revogado"],
   Vencido: ["Vencido", "Expired", "Expirado"],
   Activo: ["Activo", "Active", "Ativo"],

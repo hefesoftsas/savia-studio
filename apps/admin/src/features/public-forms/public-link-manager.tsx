@@ -2,9 +2,12 @@ import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { publicFormsMessages } from "@/i18n/locales/public-forms";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
+import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { useLinkExpirationClock } from "@/hooks/use-link-expiration-clock";
+import { isReadAccessDenied } from "@/queries/read-state";
 import {
   Tooltip,
   TooltipContent,
@@ -112,6 +115,11 @@ type Props = {
   onBack?: () => void;
 };
 
+const listUnavailable = "No se pudieron cargar los enlaces publicados.";
+const listAccessDenied =
+  "No tienes permiso para administrar estos enlaces. Verifica tu sesión y tus permisos.";
+type LinkListError = typeof listUnavailable | typeof listAccessDenied;
+
 function managementError(
   status: number,
   kind: Props["kind"],
@@ -119,8 +127,7 @@ function managementError(
 ) {
   if (status === 503)
     return "No se pueden publicar enlaces todavía: falta configurar la verificación de seguridad. Contacta al administrador.";
-  if (status === 401 || status === 403)
-    return "No tienes permiso para administrar estos enlaces. Verifica tu sesión y tus permisos.";
+  if (status === 401 || status === 403) return listAccessDenied;
   if (status === 404)
     return "Este formulario, enlace o cotizador ya no está disponible. Recarga la página e inténtalo de nuevo.";
   if (status === 409 && kind === "quote" && operation === "publish")
@@ -132,6 +139,19 @@ function managementError(
   if (status >= 500)
     return "El servidor no pudo completar la operación. Inténtalo más tarde.";
   return "No se pudo completar la operación. Revisa tu conexión y vuelve a intentarlo.";
+}
+
+function checkManagementResponse(
+  response: Response,
+  kind: Props["kind"],
+  operation?: "publish",
+) {
+  if (!response.ok)
+    throw new ApiClientError(
+      response.status,
+      "PUBLIC_FORM_MANAGEMENT_FAILED",
+      managementError(response.status, kind, operation),
+    );
 }
 
 function linkUrl(link: PublicLink) {
@@ -160,6 +180,8 @@ export function PublicLinkManager({
   const id = useId();
   const [links, setLinks] = useState<PublicLink[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<LinkListError>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<string>();
@@ -176,6 +198,7 @@ export function PublicLinkManager({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [shortUrls, setShortUrls] = useState<Record<string, string>>({});
   const [shorteningId, setShorteningId] = useState<string | null>(null);
+  const now = useLinkExpirationClock(links);
 
   const canShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -185,19 +208,29 @@ export function PublicLinkManager({
 
   useEffect(() => {
     const current = ++generation.current;
+    const controller = new AbortController();
+    busy.current = false;
     setLoading(true);
+    setLoadError(undefined);
     setError("");
     setLinks([]);
     setShortUrls({});
     setNotice("");
     setConfirmed(false);
     setConfirming(null);
+    setPending(undefined);
+    setShorteningId(null);
     void request(
       `/v1/public-forms?${new URLSearchParams({ tenantId: String(tenantId), objectName })}`,
+      { signal: controller.signal },
     )
       .then(async (response) => {
         if (!response.ok)
-          throw new Error(managementError(response.status, kind));
+          throw new ApiClientError(
+            response.status,
+            "PUBLIC_FORM_LINK_LIST_FAILED",
+            "Unable to load published form links.",
+          );
         const body = z
           .object({ data: z.array(linkSchema) })
           .parse(await response.json());
@@ -216,10 +249,8 @@ export function PublicLinkManager({
       })
       .catch((cause) => {
         if (current === generation.current)
-          setError(
-            cause instanceof Error && !(cause instanceof z.ZodError)
-              ? cause.message
-              : managementError(500, kind),
+          setLoadError(
+            isReadAccessDenied(cause) ? listAccessDenied : listUnavailable,
           );
       })
       .finally(() => {
@@ -227,8 +258,33 @@ export function PublicLinkManager({
       });
     return () => {
       generation.current++;
+      controller.abort();
     };
-  }, [tenantId, objectName, request]);
+  }, [tenantId, objectName, request, loadAttempt]);
+
+  function discardLinksIfAccessDenied(cause: unknown) {
+    if (!isReadAccessDenied(cause)) return false;
+    generation.current++;
+    busy.current = false;
+    setLinks([]);
+    setShortUrls({});
+    setQrVisible({});
+    setCopiedId(null);
+    setConfirming(null);
+    setConfirmed(false);
+    setPending(undefined);
+    setShorteningId(null);
+    setError("");
+    setNotice("");
+    setLoadError(listAccessDenied);
+    return true;
+  }
+
+  function finishMutation(current: number) {
+    if (current !== generation.current) return;
+    busy.current = false;
+    setPending(undefined);
+  }
 
   function setPresetExpiration(hours: number) {
     if (hours === 0) {
@@ -244,7 +300,7 @@ export function PublicLinkManager({
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!confirmed || busy.current || loading) return;
+    if (!confirmed || busy.current || loading || loadError) return;
     busy.current = true;
     setPending("publish");
     setError("");
@@ -266,8 +322,7 @@ export function PublicLinkManager({
           ...(logoImage ? { logoImage } : {}),
         }),
       });
-      if (!response.ok)
-        throw new Error(managementError(response.status, kind, "publish"));
+      checkManagementResponse(response, kind, "publish");
       const body = z.object({ data: linkSchema }).parse(await response.json());
       if (current === generation.current) {
         setLinks((previous) => [body.data, ...previous]);
@@ -288,8 +343,11 @@ export function PublicLinkManager({
               ...previous,
               [body.data.id]: shortUrl,
             }));
-        } catch {
-          if (current === generation.current)
+        } catch (cause) {
+          if (
+            current === generation.current &&
+            !discardLinksIfAccessDenied(cause)
+          )
             setError(
               "No se pudo acortar el enlace. Puedes usar el enlace completo.",
             );
@@ -298,15 +356,14 @@ export function PublicLinkManager({
         }
       }
     } catch (cause) {
-      if (current === generation.current)
+      if (current === generation.current && !discardLinksIfAccessDenied(cause))
         setError(
           cause instanceof Error && !(cause instanceof z.ZodError)
             ? cause.message
             : managementError(500, kind),
         );
     } finally {
-      busy.current = false;
-      if (current === generation.current) setPending(undefined);
+      finishMutation(current);
     }
   }
 
@@ -322,7 +379,7 @@ export function PublicLinkManager({
         `/v1/public-forms/${encodeURIComponent(link.id)}`,
         { method: "DELETE" },
       );
-      if (!response.ok) throw new Error(managementError(response.status, kind));
+      checkManagementResponse(response, kind);
       if (current === generation.current) {
         setLinks((previous) =>
           previous.map((item) =>
@@ -339,13 +396,12 @@ export function PublicLinkManager({
         setNotice("Enlace revocado. Ya no admite nuevos envíos.");
       }
     } catch (cause) {
-      if (current === generation.current)
+      if (current === generation.current && !discardLinksIfAccessDenied(cause))
         setError(
           cause instanceof Error ? cause.message : managementError(500, kind),
         );
     } finally {
-      busy.current = false;
-      if (current === generation.current) setPending(undefined);
+      finishMutation(current);
     }
   }
 
@@ -361,20 +417,19 @@ export function PublicLinkManager({
         `/v1/public-forms/${encodeURIComponent(link.id)}?hard=true`,
         { method: "DELETE" },
       );
-      if (!response.ok) throw new Error(managementError(response.status, kind));
+      checkManagementResponse(response, kind);
       if (current === generation.current) {
         setLinks((previous) => previous.filter((item) => item.id !== link.id));
         setConfirming(null);
         setNotice("Enlace eliminado.");
       }
     } catch (cause) {
-      if (current === generation.current)
+      if (current === generation.current && !discardLinksIfAccessDenied(cause))
         setError(
           cause instanceof Error ? cause.message : managementError(500, kind),
         );
     } finally {
-      busy.current = false;
-      if (current === generation.current) setPending(undefined);
+      finishMutation(current);
     }
   }
 
@@ -424,7 +479,7 @@ export function PublicLinkManager({
       `/v1/public-forms/${encodeURIComponent(linkId)}/short-url`,
       { method: "POST" },
     );
-    if (!response.ok) throw new Error(`HTTP error ${response.status}`);
+    checkManagementResponse(response, kind);
     const { data } = z
       .object({ data: z.object({ shortUrl: z.string().url() }) })
       .parse(await response.json());
@@ -441,8 +496,8 @@ export function PublicLinkManager({
       if (current !== generation.current) return;
       setShortUrls((previous) => ({ ...previous, [link.id]: shortUrl }));
       setNotice(t("Enlace corto generado."));
-    } catch {
-      if (current === generation.current)
+    } catch (cause) {
+      if (current === generation.current && !discardLinksIfAccessDenied(cause))
         setError(
           "No se pudo acortar el enlace. Puedes usar el enlace completo.",
         );
@@ -762,7 +817,7 @@ export function PublicLinkManager({
             <Button
               type="submit"
               className="gap-2 font-medium"
-              disabled={!confirmed || !!pending || loading}
+              disabled={!confirmed || !!pending || loading || !!loadError}
             >
               {pending === "publish" ? (
                 <>
@@ -836,12 +891,25 @@ export function PublicLinkManager({
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             <span>{t("Cargando enlaces…")}</span>
           </div>
+        ) : loadError ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-sm text-destructive">
+              {t(loadError)}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+            >
+              {t("Reintentar carga")}
+            </Button>
+          </div>
         ) : links.length ? (
           <ul className="m-0 grid min-w-0 list-none gap-4 p-0">
             {links.map((link) => {
               const expired =
-                !!link.expiresAt &&
-                new Date(link.expiresAt).getTime() <= Date.now();
+                !!link.expiresAt && Date.parse(link.expiresAt) <= now;
               const unavailable = !!link.revokedAt || expired;
               const url = linkUrl(link);
               const shortUrl = shortUrls[link.id];

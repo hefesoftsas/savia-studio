@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useLinkExpirationClock } from "@/hooks/use-link-expiration-clock";
 import { useMessages } from "@/i18n/core";
 import { pagesMessages } from "./messages";
 import { PagesClient, type PagePublicLink, type PageShare } from "./client";
@@ -43,6 +44,7 @@ export function SharePanel({
   const [pendingLink, setPendingLink] = useState<string>();
   const [notice, setNotice] = useState("");
   const [operationError, setOperationError] = useState(false);
+  const now = useLinkExpirationClock(links);
 
   async function loadMembers() {
     setMembersLoading(true);
@@ -105,8 +107,7 @@ export function SharePanel({
   ];
   const activeLinks = links.filter(
     (link) =>
-      !link.revokedAt &&
-      !(link.expiresAt && Date.parse(link.expiresAt) <= Date.now()),
+      !link.revokedAt && !(link.expiresAt && Date.parse(link.expiresAt) <= now),
   );
 
   async function copyLink(link: PagePublicLink) {
@@ -319,7 +320,7 @@ export function SharePanel({
                 window.location.origin,
               ).href;
               const expired = Boolean(
-                link.expiresAt && Date.parse(link.expiresAt) <= Date.now(),
+                link.expiresAt && Date.parse(link.expiresAt) <= now,
               );
               const isActiveLink = activeLinks.some(
                 (activeLink) => activeLink.id === link.id,

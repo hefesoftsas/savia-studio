@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ApiClientError } from "@/api/api-client";
+import { useLinkExpirationClock } from "@/hooks/use-link-expiration-clock";
 import { useAppLocale } from "@/i18n/core";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { Copy, ExternalLink, Loader2, ShieldOff } from "lucide-react";
@@ -136,6 +137,7 @@ function ScopedQuoteLinkManager({
   const confirmedRevocations = useRef(new Map<string, string>());
   const loadController = useRef<AbortController | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const now = useLinkExpirationClock(opened ? items : undefined);
   const endpoint = `/api/tenants/${encodeURIComponent(String(tenantId))}/quote-links`;
 
   useEffect(() => {
@@ -294,7 +296,7 @@ function ScopedQuoteLinkManager({
           <ul className="grid gap-3">
             {items.map((link) => {
               const href = safeHref(link.url);
-              const expired = new Date(link.expiresAt).getTime() <= Date.now();
+              const expired = Date.parse(link.expiresAt) <= now;
               const revoked = !!link.revokedAt;
               const status = revoked
                 ? text.revoked

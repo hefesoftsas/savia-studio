@@ -164,6 +164,31 @@ it("revalidates loaded quote links after the panel is reopened", async () => {
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it("updates quote link expiration without reopening the panel", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-10-07T13:00:00.000Z"));
+  const request = vi.fn().mockResolvedValueOnce(
+    Response.json({
+      items: [{ ...row, expiresAt: "2026-10-07T13:00:01.000Z" }],
+    }),
+  );
+  const { container } = render(
+    <QuoteLinkManager tenantId={7} request={request} />,
+  );
+  await act(async () => {
+    const details = container.querySelector("details")!;
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  expect(screen.getByText("Active")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Revoke link" })).toBeEnabled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+  expect(screen.getByText("Expired")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Revoke link" })).toBeDisabled();
+});
+
 it("drops loaded links and ignores a pending refresh when revocation access is denied", async () => {
   let finishRefresh!: (response: Response) => void;
   const refresh = new Promise<Response>((resolve) => {
