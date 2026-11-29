@@ -235,8 +235,8 @@ tenant hostnames are supported, opening the appointment date in the workspace's
 configured booking time zone. The date filter uses that same time zone.
 **Show upcoming reservations** clears that date. Details never expose the customer's private
 management token. Rescheduling and cancellation are reflected when My Day
-refreshes, including **Synchronize**, focus/connectivity recovery and visible
-five-minute polling. See [My Day widgets](../my-day-widgets.md).
+refreshes through **Synchronize**, when you return to the visible calendar, or
+when connectivity recovers. See [My Day widgets](../my-day-widgets.md).
 
 The confirmation contains a private management link. Anyone possessing this link can view, cancel or reschedule that single reservation, so treat it as private. Customers can change a confirmed reservation before the tenant's cutoff. Cancelled reservations release their intervals. Rescheduling replaces the old occupancy atomically and keeps the old time if the new time conflicts. Changing a service's duration or buffer requires contacting the business before rescheduling an existing reservation. Administrators and assigned professionals can cancel through their authenticated agenda without the customer cutoff.
 
