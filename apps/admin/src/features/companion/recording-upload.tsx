@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { companionMessages } from "@/i18n/locales/companion";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import {
   audioFormat,
   MAX_RECORDING_BYTES,
@@ -14,8 +15,16 @@ import {
 } from "./client";
 
 type UploadAttempt = { id: string } & (
-  { file: File } | { provider: DriveProvider; fileId: string }
+  | { file: File }
+  | { provider: DriveProvider; fileId: string; connectionVersion: string }
 );
+
+type DriveSnapshot = {
+  client: CompanionRecordingsClient;
+  version: number;
+  status: "loading" | "ready" | "error";
+  drives: ConnectedDrive[];
+};
 
 export function RecordingUpload({
   client,
@@ -29,53 +38,100 @@ export function RecordingUpload({
   onBusy: (busy: boolean) => void;
 }) {
   const t = useMessages(companionMessages);
-  const [drives, setDrives] = useState<ConnectedDrive[]>([]);
+  const [driveSnapshot, setDriveSnapshot] = useState<DriveSnapshot>();
   const [source, setSource] = useState<"local" | DriveProvider>("local");
   const [query, setQuery] = useState("");
-  const [files, setFiles] = useState<DriveAudioFile[]>([]);
-  const [searched, setSearched] = useState(false);
+  const [searchResult, setSearchResult] = useState<{
+    connectionVersion: string;
+    files?: DriveAudioFile[];
+    error?: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
+  const [searchingDrive, setSearchingDrive] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<{
+    scope: string;
+    message: string;
+  } | null>(null);
   const [failedUpload, setFailedUpload] = useState<{
     client: CompanionRecordingsClient;
     attempt: UploadAttempt;
   } | null>(null);
   const retry = failedUpload?.client === client ? failedUpload.attempt : null;
-  const [driveError, setDriveError] = useState(false);
+  const currentDrives = driveSnapshot?.client === client ? driveSnapshot : null;
+  const selectedDrive =
+    currentDrives?.status === "ready"
+      ? currentDrives.drives.find((drive) => drive.provider === source)
+      : undefined;
+  const searching = searchingDrive === selectedDrive?.connectionVersion;
+  const currentSearch =
+    selectedDrive &&
+    searchResult?.connectionVersion === selectedDrive.connectionVersion
+      ? searchResult
+      : null;
+  const files = currentSearch?.files;
+  const uploadScope =
+    source === "local" ? "local" : selectedDrive?.connectionVersion;
+  const error =
+    currentSearch?.error ??
+    (uploadError?.scope === uploadScope ? uploadError?.message : undefined);
   const mounted = useRef(true),
     inFlight = useRef(false),
+    scopeVersion = useRef(0),
+    driveVersion = useRef(0),
     searchVersion = useRef(0);
+  const loadDrives = useCallback(async () => {
+    const version = ++driveVersion.current;
+    setDriveSnapshot((previous) => ({
+      client,
+      version,
+      status: "loading",
+      drives: previous?.client === client ? previous.drives : [],
+    }));
+    try {
+      const drives = await client.connectedDrives();
+      if (version !== driveVersion.current) return;
+      setDriveSnapshot({ client, version, status: "ready", drives });
+      setSource((current) =>
+        drives.some((drive) => drive.provider === current) ? current : "local",
+      );
+    } catch {
+      if (version !== driveVersion.current) return;
+      setDriveSnapshot({ client, version, status: "error", drives: [] });
+      setSource("local");
+    }
+  }, [client]);
   useEffect(() => {
     mounted.current = true;
-    const loadDrives = async () => {
-      try {
-        const result = await client.connectedDrives();
-        if (mounted.current) {
-          setDrives(result);
-          setDriveError(false);
-        }
-      } catch {
-        if (mounted.current) setDriveError(true);
-      }
-    };
+    setSearchResult(null);
+    setSearchingDrive(null);
+    setUploadError(null);
     void loadDrives();
     window.addEventListener("savia:personal-integrations-changed", loadDrives);
     return () => {
       mounted.current = false;
+      scopeVersion.current++;
+      driveVersion.current++;
       searchVersion.current++;
       window.removeEventListener(
         "savia:personal-integrations-changed",
         loadDrives,
       );
     };
-  }, [client]);
+  }, [loadDrives]);
+  useRealtimeRefresh({
+    topics: ["personal-integrations"],
+    refreshScope: client,
+    accepts: (event) => event.collection === "connections",
+    refresh: loadDrives,
+  });
   const save = async (attempt: UploadAttempt) => {
     if (inFlight.current) return;
     inFlight.current = true;
+    const version = scopeVersion.current;
+    const scope = "file" in attempt ? "local" : attempt.connectionVersion;
     setBusy(true);
     onBusy(true);
-    setError("");
+    setUploadError(null);
     try {
       const recording =
         "file" in attempt
@@ -85,18 +141,20 @@ export function RecordingUpload({
               attempt.fileId,
               attempt.id,
             );
-      if (mounted.current) {
+      if (version === scopeVersion.current) {
         setFailedUpload(null);
         onSaved(recording);
       }
     } catch (e) {
-      if (mounted.current) {
+      if (version === scopeVersion.current) {
         setFailedUpload({ client, attempt });
-        setError(
-          e instanceof Error
-            ? e.message
-            : t("Unable to upload the recording. Try again."),
-        );
+        setUploadError({
+          scope,
+          message:
+            e instanceof Error
+              ? e.message
+              : t("Unable to upload the recording. Try again."),
+        });
       }
     } finally {
       inFlight.current = false;
@@ -105,28 +163,33 @@ export function RecordingUpload({
     }
   };
   const search = async () => {
-    if (source === "local" || !query.trim() || searching) return;
+    if (
+      !selectedDrive ||
+      currentDrives?.version !== driveVersion.current ||
+      !query.trim() ||
+      searching
+    )
+      return;
     const version = ++searchVersion.current;
-    setSearching(true);
-    setError("");
-    setFiles([]);
-    setSearched(false);
+    const { provider, connectionVersion } = selectedDrive;
+    setSearchingDrive(connectionVersion);
+    setUploadError(null);
+    setSearchResult(null);
     try {
-      const result = await client.searchFiles(source, query.trim());
-      if (mounted.current && version === searchVersion.current) {
-        setFiles(result);
-        setSearched(true);
-      }
+      const files = await client.searchFiles(provider, query.trim());
+      if (version === searchVersion.current)
+        setSearchResult({ connectionVersion, files });
     } catch (e) {
-      if (mounted.current && version === searchVersion.current)
-        setError(
-          e instanceof Error
-            ? e.message
-            : t("Unable to search audio files. Try again."),
-        );
+      if (version === searchVersion.current)
+        setSearchResult({
+          connectionVersion,
+          error:
+            e instanceof Error
+              ? e.message
+              : t("Unable to search audio files. Try again."),
+        });
     } finally {
-      if (mounted.current && version === searchVersion.current)
-        setSearching(false);
+      if (version === searchVersion.current) setSearchingDrive(null);
     }
   };
   return (
@@ -158,15 +221,18 @@ export function RecordingUpload({
             onChange={(e) => {
               searchVersion.current++;
               setSource(e.target.value as typeof source);
-              setFiles([]);
-              setSearched(false);
-              setSearching(false);
-              setError("");
+              setSearchResult(null);
+              setSearchingDrive(null);
+              setUploadError(null);
             }}
           >
             <option value="local">{t("Local disk")}</option>
-            {drives.map((drive) => (
-              <option key={drive.provider} value={drive.provider}>
+            {currentDrives?.drives.map((drive) => (
+              <option
+                key={drive.provider}
+                value={drive.provider}
+                disabled={currentDrives.status !== "ready"}
+              >
                 {drive.label}
               </option>
             ))}
@@ -189,7 +255,10 @@ export function RecordingUpload({
                   !file.size ||
                   file.size > MAX_RECORDING_BYTES
                 ) {
-                  setError(t("Choose an audio file up to 50 MB."));
+                  setUploadError({
+                    scope: "local",
+                    message: t("Choose an audio file up to 50 MB."),
+                  });
                   return;
                 }
                 void save({ id: crypto.randomUUID(), file });
@@ -210,7 +279,7 @@ export function RecordingUpload({
                 className="h-11 rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:h-9"
                 maxLength={100}
                 value={query}
-                disabled={busy || searching}
+                disabled={busy || searching || !selectedDrive}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
@@ -218,19 +287,19 @@ export function RecordingUpload({
               type="submit"
               variant="outline"
               className="max-sm:h-11"
-              disabled={busy || searching || !query.trim()}
+              disabled={busy || searching || !selectedDrive || !query.trim()}
             >
               {t(searching ? "Searching…" : "Search")}
             </Button>
           </form>
         )}
       </div>
-      {driveError && (
+      {currentDrives?.status === "error" && (
         <p className="mt-3 text-sm text-muted-foreground">
           {t("Cloud connections could not be loaded. Local disk is available.")}
         </p>
       )}
-      {!driveError && !drives.length && (
+      {currentDrives?.status === "ready" && !currentDrives.drives.length && (
         <p className="mt-3 text-sm text-muted-foreground">
           {t(
             "Connect Google Drive or OneDrive in Personal integrations to import cloud audio.",
@@ -258,12 +327,12 @@ export function RecordingUpload({
           {t("Uploading recording…")}
         </p>
       )}
-      {searched && !files.length && (
+      {files?.length === 0 && (
         <p role="status" className="mt-4 text-sm text-muted-foreground">
           {t("No audio files found. Try another filename.")}
         </p>
       )}
-      {files.length > 0 && (
+      {files && files.length > 0 && (
         <ul className="mt-4 divide-y">
           {files.map((file) => (
             <li
@@ -278,19 +347,26 @@ export function RecordingUpload({
                 disabled={busy || searching}
                 aria-label={`${t("Import")} ${file.name}`}
                 onClick={() => {
-                  if (source === "local") return;
+                  if (
+                    !selectedDrive ||
+                    currentDrives?.version !== driveVersion.current
+                  )
+                    return;
+                  const { provider, connectionVersion } = selectedDrive;
                   const sameImport =
                     retry &&
                     "provider" in retry &&
-                    retry.provider === source &&
+                    retry.provider === provider &&
+                    retry.connectionVersion === connectionVersion &&
                     retry.fileId === file.id;
                   void save(
                     sameImport
                       ? retry
                       : {
                           id: crypto.randomUUID(),
-                          provider: source,
+                          provider,
                           fileId: file.id,
+                          connectionVersion,
                         },
                   );
                 }}

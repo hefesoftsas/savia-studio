@@ -5,6 +5,7 @@ import {
   render,
   screen,
   fireEvent,
+  within,
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -443,6 +444,85 @@ it("paginates filters and retries failed mutations", async () => {
   );
   await screen.findByText("Review");
 });
+
+it("keeps overlapping inbox writes busy until every write finishes", async () => {
+  const firstWrite = deferred<void>();
+  const secondWrite = deferred<void>();
+  const archive = vi.fn((id: string) =>
+    id === "first" ? firstWrite.promise : secondWrite.promise,
+  );
+  setupNoRetry({
+    archive,
+    inbox: async () => ({
+      items: [
+        {
+          id: "first",
+          title: "First notice",
+          body: "",
+          createdAt: 2,
+          readAt: null,
+          archivedAt: null,
+          source: { kind: "admin-message" },
+          actionState: "none",
+        },
+        {
+          id: "second",
+          title: "Second notice",
+          body: "",
+          createdAt: 1,
+          readAt: null,
+          archivedAt: null,
+          source: { kind: "admin-message" },
+          actionState: "none",
+        },
+      ],
+      nextCursor: null,
+      cutoff: "",
+    }),
+  });
+
+  await screen.findByText("First notice");
+  const firstRow = screen.getByRole("listitem", { name: "First notice" });
+  const secondRow = screen.getByRole("listitem", { name: "Second notice" });
+  const firstArchive = within(firstRow).getByRole("button", {
+    name: "savia.notificationInbox.archive",
+  });
+  const secondArchive = within(secondRow).getByRole("button", {
+    name: "savia.notificationInbox.archive",
+  });
+  const markAllRead = screen.getByRole("button", {
+    name: "savia.notificationInbox.markAllRead",
+  });
+
+  fireEvent.click(firstArchive);
+  await waitFor(() => expect(archive).toHaveBeenCalledWith("first"));
+  expect(firstArchive).toBeDisabled();
+
+  fireEvent.click(secondArchive);
+  await waitFor(() => expect(archive).toHaveBeenCalledWith("second"));
+  expect(firstArchive).toBeDisabled();
+  expect(secondArchive).toBeDisabled();
+  expect(markAllRead).toBeDisabled();
+
+  await act(async () => firstWrite.resolve());
+
+  expect(secondArchive).toBeDisabled();
+  expect(markAllRead).toBeDisabled();
+
+  await act(async () => secondWrite.resolve());
+  await waitFor(() => {
+    expect(secondArchive).toBeEnabled();
+    expect(markAllRead).toBeEnabled();
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 
 it.each(["mark-read", "archive", "read-all"] as const)(
   "refreshes cached unread notifications after %s from the all filter",

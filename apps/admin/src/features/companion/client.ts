@@ -1,4 +1,5 @@
 import { ApiClient, ApiClientError } from "@/api/api-client";
+import type { PersonalIntegrationConnection } from "@/api/personal-integrations-client";
 import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeout";
 
 const RECORDING_TRANSFER_TIMEOUT_MS = 300_000;
@@ -6,7 +7,11 @@ export const MAX_RECORDING_BYTES = 50_000_000;
 export type AudioFormat = "ogg" | "wav" | "mp3" | "m4a";
 export type DriveProvider =
   "google_drive" | "onedrive_personal" | "onedrive_business";
-export type ConnectedDrive = { provider: DriveProvider; label: string };
+export type ConnectedDrive = {
+  provider: DriveProvider;
+  label: string;
+  connectionVersion: string;
+};
 export type DriveAudioFile = {
   id: string;
   name: string;
@@ -99,15 +104,15 @@ export class CompanionRecordingsClient {
       }>("/v1/personal-integrations/providers"),
       this.api.get<{
         data: {
-          attributes: {
-            provider: string;
-            status: string;
-            externalAccountLabel: string | null;
-          };
+          id: PersonalIntegrationConnection["id"];
+          attributes: Pick<
+            PersonalIntegrationConnection,
+            "provider" | "status" | "externalAccountLabel" | "updatedAt"
+          >;
         }[];
       }>("/v1/personal-integrations/connections"),
     ]);
-    return connections.data.flatMap(({ attributes: connection }) => {
+    return connections.data.flatMap(({ id, attributes: connection }) => {
       const provider = providers.data.find(
         (p) =>
           p.id === connection.provider &&
@@ -124,6 +129,7 @@ export class CompanionRecordingsClient {
       return [
         {
           provider: connection.provider as DriveProvider,
+          connectionVersion: JSON.stringify([id, connection.updatedAt]),
           label: [
             provider.attributes.displayName,
             connection.externalAccountLabel,

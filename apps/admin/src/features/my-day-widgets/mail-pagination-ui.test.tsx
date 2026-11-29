@@ -217,12 +217,14 @@ it("does not advance when an older-page request makes no progress", async () => 
   render(<MailWidgetBody mail={mail} onCompose={() => {}} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
-  await waitFor(() => expect(mail.loadMore).toHaveBeenCalledTimes(4));
-  await waitFor(() => expect(screen.getByText("Página 1")).toBeInTheDocument());
-  expect(screen.getByRole("button", { name: "Siguiente" })).toBeEnabled();
   expect(
-    screen.getByText("No pudimos completar esta página. Intenta de nuevo."),
+    await screen.findByText(
+      "No pudimos completar esta página. Intenta de nuevo.",
+    ),
   ).toBeInTheDocument();
+  expect(mail.loadMore).toHaveBeenCalledTimes(4);
+  expect(screen.getByText("Página 1")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Siguiente" })).toBeEnabled();
 });
 
 it("uses shadcn tabs to filter providers and resets pagination when the account changes", async () => {

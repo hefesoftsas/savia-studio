@@ -63,7 +63,7 @@ export function NotificationInbox({
   client?: NotificationClient;
 }) {
   const [filter, setFilter] = useState<InboxFilter>("all");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Map<number, Set<string>>>(() => new Map());
   const [error, setError] = useState("");
   const bulkReadProgress = useRef<{
     sessionGeneration: number;
@@ -87,7 +87,13 @@ export function NotificationInbox({
     ]);
 
   const run = async (id: string, action: () => Promise<unknown>) => {
-    setBusy(id);
+    setBusy((current) => {
+      const next = new Map(current);
+      const sessionBusy = new Set(next.get(sessionGeneration));
+      sessionBusy.add(id);
+      next.set(sessionGeneration, sessionBusy);
+      return next;
+    });
     setError("");
     try {
       await action().finally(() => {
@@ -97,7 +103,16 @@ export function NotificationInbox({
       if (sessionGeneration === getSessionGeneration())
         setError(t("actionError"));
     } finally {
-      setBusy(null);
+      setBusy((current) => {
+        const sessionBusy = current.get(sessionGeneration);
+        if (!sessionBusy) return current;
+        const next = new Map(current);
+        const remaining = new Set(sessionBusy);
+        remaining.delete(id);
+        if (remaining.size > 0) next.set(sessionGeneration, remaining);
+        else next.delete(sessionGeneration);
+        return next;
+      });
     }
   };
 
@@ -116,6 +131,7 @@ export function NotificationInbox({
 
   const items: NoticeItem[] =
     inbox.data?.pages.flatMap((page) => page.items) ?? [];
+  const busyIds = busy.get(sessionGeneration) ?? new Set<string>();
   const showEmpty =
     !inbox.isPending &&
     (!inbox.isError || inbox.data !== undefined) &&
@@ -142,10 +158,10 @@ export function NotificationInbox({
           variant="outline"
           size="sm"
           className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
-          disabled={busy !== null}
+          disabled={busyIds.size > 0}
           onClick={() => void run("read-all", markAllRead)}
         >
-          {busy === "read-all" ? (
+          {busyIds.has("read-all") ? (
             <LoaderCircle className="animate-spin" aria-hidden="true" />
           ) : (
             <CheckCheck aria-hidden="true" />
@@ -264,7 +280,7 @@ export function NotificationInbox({
         <ul className="flex flex-col gap-3">
           {items.map((item) => {
             const unread = item.readAt === null;
-            const busyItem = busy === item.id;
+            const busyItem = busyIds.has(item.id);
             return (
               <li
                 key={item.id}

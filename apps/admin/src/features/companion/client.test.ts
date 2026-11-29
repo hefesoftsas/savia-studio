@@ -227,10 +227,12 @@ it("returns only connected and enabled cloud drives", async () => {
               ]
             : [
                 {
+                  id: "google-connection",
                   attributes: {
                     provider: "google_drive",
                     status: "connected",
                     externalAccountLabel: "me@example.com",
+                    updatedAt: "2026-11-29T00:00:00Z",
                   },
                 },
                 {
@@ -250,7 +252,14 @@ it("returns only connected and enabled cloud drives", async () => {
     }),
   );
   expect(await client.connectedDrives()).toEqual([
-    { provider: "google_drive", label: "Google Drive · me@example.com" },
+    {
+      provider: "google_drive",
+      label: "Google Drive · me@example.com",
+      connectionVersion: JSON.stringify([
+        "google-connection",
+        "2026-11-29T00:00:00Z",
+      ]),
+    },
   ]);
 });
 it("imports Opus container filenames with the Ogg format", async () => {
