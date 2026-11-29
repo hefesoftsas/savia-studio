@@ -55,9 +55,12 @@ A connected plugin assistant can advertise a DOCX generation action. Generating 
 The owner can choose **Share document** beside a Savia-hosted file. Search the
 workspace's active members, then assign **Can view**, **Can edit**, or **No
 access** and select **Save permissions**. Existing recipients remain listed even
-when they are outside the current member-search results. Permission changes use
-a separate version check; if another change wins, reload permissions and review
-the current list before saving again.
+when they are outside the current member-search results. While a new search loads
+or fails, the panel keeps existing grants and draft selections visible and hides
+the previous search's other matches. Permission changes use a separate version
+check. If another change wins, reload permissions and review the current list
+before saving again. If a document refresh confirms an owned file is gone, Office
+closes its sharing dialog. A temporary refresh failure leaves the draft open.
 
 Recipients see the file in **Office suite**, with the owner's name and their
 permission. Readers can open the native viewer, download the original file, and

@@ -176,17 +176,18 @@ export function OfficeSuitePage({
         data: DocumentSummary[];
       }>(base);
       if (isCurrent()) {
-        setDocuments(response.data);
-        setDeleteTarget((current) =>
-          current?.kind === "local"
-            ? (() => {
-                const document = response.data.find(
-                  (item) => item.id === current.document.id,
-                );
-                return document ? { kind: "local", document } : undefined;
-              })()
-            : current,
-        );
+        const { data } = response;
+        const ownedDocument = (id: string) =>
+          data.find(
+            (document) => document.id === id && document.role === "owner",
+          );
+        setDocuments(data);
+        setShareTarget((current) => current && ownedDocument(current.id));
+        setDeleteTarget((current) => {
+          if (current?.kind !== "local") return current;
+          const document = ownedDocument(current.document.id);
+          return document ? { kind: "local", document } : undefined;
+        });
       }
     } catch (error) {
       if (!isCurrent()) return;
