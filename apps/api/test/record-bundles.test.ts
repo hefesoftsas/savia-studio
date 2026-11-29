@@ -796,12 +796,13 @@ it("publishes bounded hints from tenant and platform bundle routes only after su
         },
       } as any,
     });
+    const requestKey = crypto.randomUUID();
     const request = (name: string, principal?: string) =>
       app.request(prefix + "/record-bundles/parents", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": requestKey,
           ...(principal !== undefined
             ? { "X-Savia-Sync-Principal": principal }
             : {}),
@@ -831,6 +832,31 @@ it("publishes bounded hints from tenant and platform bundle routes only after su
         }),
       ]),
     );
+    const retried = await request("Parent");
+    expect(retried.status, await retried.clone().text()).toBe(200);
+    expect(await retried.json()).toEqual(await response.clone().json());
+    expect(events.slice(2)).toHaveLength(2);
+    expect(events.slice(2)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: expect.objectContaining({ collection: "parents", version: 1 }),
+        }),
+        expect.objectContaining({
+          event: expect.objectContaining({
+            collection: "children",
+            version: 1,
+          }),
+        }),
+      ]),
+    );
+    for (const collection of ["parents", "children"])
+      expect(
+        await env.DB.prepare(
+          "SELECT version FROM studio_collection_versions WHERE tenant_id=? AND collection=?",
+        )
+          .bind(tenant, collection)
+          .first(),
+      ).toEqual({ version: 1 });
     const saved: any = await response.json();
     expect(saved).toHaveProperty("related");
     for (const path of [

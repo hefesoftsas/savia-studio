@@ -160,6 +160,9 @@ draft. If the form opened a recovered draft, that draft keeps its original
 values and version checks.
 Once the record and its relations are saved, the discard action is removed.
 Pending file attachments can be retried on the saved record.
+The bundled save advances the refresh versions of affected collections in the
+same database transaction. Retrying a committed save with the same request key
+and data returns its receipt without advancing those versions again.
 
 ## Controlled browser evidence
 
