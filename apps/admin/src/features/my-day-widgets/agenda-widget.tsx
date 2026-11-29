@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { PersonalCalendarEvent } from "@/api/personal-integrations-client";
 import type { CalendarSourcesClient } from "@/api/personal-integrations-client";
+import { ApiClientError } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
   calendarRange,
@@ -99,6 +100,7 @@ type PendingCalendarTask = {
   minutes: number;
   videoCall: boolean;
   providers: CalendarProvider[];
+  connections: Map<CalendarProvider, CalendarConnection>;
   hasOriginalAccess: (provider: CalendarProvider) => boolean;
   conferenceProvider?: "jitsi" | "zoom";
   requestId?: string;
@@ -122,6 +124,8 @@ export type PersonalIntegrationsLike = {
   }) => Promise<PersonalCalendarEvent[]>;
   createCalendarEvent: (args: {
     provider: CalendarProvider;
+    connectionId?: string;
+    connectionUpdatedAt?: string;
     title: string;
     startsAt: string;
     endsAt: string;
@@ -330,13 +334,13 @@ function reconcileCalendarConnections(
   return changed;
 }
 
-function clearDeniedCalendarEvents(
+function clearCalendarEvents(
   cache: AgendaCache,
   error: AgendaMessage,
   provider?: CalendarProvider,
 ) {
-  for (const deniedProvider of provider ? [provider] : calendarProviderOrder)
-    cache.providerAccessRevision[deniedProvider] += 1;
+  for (const calendar of provider ? [provider] : calendarProviderOrder)
+    cache.providerAccessRevision[calendar] += 1;
   for (const record of cache.ranges.values()) {
     if (!provider) {
       record.revision += 1;
@@ -778,7 +782,7 @@ export function useMyDayAgenda(
               if (!isCurrent() || accessChanged(provider)) return;
               failedProviders.add(provider);
               if (isReadAccessDenied(error))
-                clearDeniedCalendarEvents(
+                clearCalendarEvents(
                   cache,
                   calendarSyncFeedback([provider]),
                   provider,
@@ -815,7 +819,7 @@ export function useMyDayAgenda(
           const feedback = feedbackFrom(error);
           if (isReadAccessDenied(error)) {
             cache.inventory.request = inventoryRequest;
-            clearDeniedCalendarEvents(cache, feedback);
+            clearCalendarEvents(cache, feedback);
             return;
           }
           publishAgenda(target, {
@@ -1363,6 +1367,7 @@ export function QuickTaskWidgetBody({
       minutes,
       videoCall,
       providers: videoCall ? [destination] : calendarProviders,
+      connections: new Map(cache?.inventory.calendars),
       hasOriginalAccess: (provider) =>
         cache !== undefined &&
         cache === agendaCache.get(personalIntegrations) &&
@@ -1403,11 +1408,18 @@ export function QuickTaskWidgetBody({
     try {
       const results = await Promise.all(
         pendingTask.providers.map(async (provider) => {
+          const connection = pendingTask.connections.get(provider);
           try {
             return {
               provider,
               event: await personalIntegrations.createCalendarEvent({
                 provider,
+                ...(connection?.id === undefined
+                  ? {}
+                  : { connectionId: connection.id }),
+                ...(connection?.updatedAt === undefined
+                  ? {}
+                  : { connectionUpdatedAt: connection.updatedAt }),
                 title: pendingTask.title,
                 startsAt: pendingTask.startsAt,
                 endsAt: pendingTask.endsAt,
@@ -1427,17 +1439,35 @@ export function QuickTaskWidgetBody({
                   : {}),
               }),
             };
-          } catch {
-            return { provider };
+          } catch (error) {
+            return {
+              provider,
+              staleConnection:
+                error instanceof ApiClientError &&
+                error.code === "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+            };
           }
         }),
       );
       if (generation !== creationGeneration.current) return;
-      const currentResults = results.filter(({ provider }) =>
-        pendingTask.hasOriginalAccess(provider),
+      const cache = agendaCache.get(personalIntegrations);
+      const changedProviders = results.filter(
+        ({ provider, staleConnection }) =>
+          staleConnection && pendingTask.hasOriginalAccess(provider),
+      );
+      if (cache && changedProviders.length > 0) {
+        for (const { provider } of changedProviders)
+          clearCalendarEvents(cache, connectionChanged, provider);
+        await agenda.refresh().catch(() => {
+          // Keep the connection change notice if refreshing the agenda also fails.
+        });
+        if (generation !== creationGeneration.current) return;
+      }
+      const currentResults = results.filter(
+        ({ provider, staleConnection }) =>
+          !staleConnection && pendingTask.hasOriginalAccess(provider),
       );
       const changedConnections = currentResults.length !== results.length;
-      const cache = agendaCache.get(personalIntegrations);
       const created = currentResults.flatMap(({ event, provider }) =>
         event
           ? [
@@ -1471,11 +1501,15 @@ export function QuickTaskWidgetBody({
         );
         return;
       }
-      setEvents((current) =>
-        [...current, ...created].sort((left, right) =>
-          (left.startsAt ?? "").localeCompare(right.startsAt ?? ""),
+      setEvents((current) => [
+        ...current,
+        ...created.filter(
+          (event) =>
+            !current.some((existing) =>
+              samePersonalCalendarEvent(existing, event),
+            ),
         ),
-      );
+      ]);
       setTitle("");
       setGuestEmails("");
       const successfulNames = created.map(({ provider }) =>

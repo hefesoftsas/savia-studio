@@ -28,6 +28,9 @@ If a calendar connection changes before confirmation, the draft stays available
 for a new confirmation. If the change is detected during creation, the agenda
 shows results only for calendars that kept the same connection and asks the
 user to review the agenda before retrying.
+Each create request includes the connection ID and revision from its task
+confirmation. If the API detects a changed connection before the agenda does,
+the agenda refreshes and leaves the draft ready for a new confirmation.
 
 The server remains authoritative for both widget layout and calendar data. The
 in-memory copy is only a display aid between route mounts, and older in-flight

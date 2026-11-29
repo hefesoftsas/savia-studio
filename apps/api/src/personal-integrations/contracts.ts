@@ -156,6 +156,17 @@ export class PersonalIntegrationUnavailableError extends Error {
   }
 }
 
+export class PersonalIntegrationConnectionChangedError extends Error {
+  readonly code = "PERSONAL_INTEGRATION_CONNECTION_CHANGED" as const;
+
+  constructor(
+    message = "The personal integration connection changed; refresh and try again",
+  ) {
+    super(message);
+    this.name = "PersonalIntegrationConnectionChangedError";
+  }
+}
+
 export class PersonalIntegrationUpstreamError extends Error {
   readonly code = "PERSONAL_INTEGRATION_REQUEST_FAILED" as const;
 

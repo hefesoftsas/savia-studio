@@ -2381,6 +2381,124 @@ describe("personal integration providers", () => {
     );
   });
 
+  it("rejects My Day creation when the calendar revision changed under the same connection id", async () => {
+    const nango = fakeNango();
+    const connectionId = "personal-google-calendar-stale-task-connection";
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "google_calendar",
+        "nango-google-calendar-replaced-task-connection",
+        "google-calendar-savia",
+        "connected",
+        "[]",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-02T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      "https://savia.test/v1/personal-integrations/events",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "google_calendar",
+          connectionId,
+          connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+          title: "Preparar propuesta",
+          startsAt: "2026-01-03T15:00:00.000Z",
+          endsAt: "2026-01-03T15:30:00.000Z",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the calendar revision after conference capability lookup before event creation", async () => {
+    const connectionId = "personal-google-calendar-raced-task-connection";
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (request.method === "GET") {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET nango_connection_id = ?, updated_at = ? WHERE id = ?",
+        )
+          .bind(
+            "nango-google-calendar-replaced-task-connection",
+            "2026-01-02T00:00:00.000Z",
+            connectionId,
+          )
+          .run();
+        return Response.json({
+          conferenceProperties: {
+            allowedConferenceSolutionTypes: ["hangoutsMeet"],
+          },
+        });
+      }
+      return Response.json({ id: "unexpected-calendar-event" });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "google_calendar",
+        "nango-google-calendar-original-task-connection",
+        "google-calendar-savia",
+        "connected",
+        "[]",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      "https://savia.test/v1/personal-integrations/events",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "google_calendar",
+          connectionId,
+          connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+          title: "Meet Acme",
+          startsAt: "2026-01-03T15:00:00.000Z",
+          endsAt: "2026-01-03T15:30:00.000Z",
+          videoCall: true,
+        }),
+      },
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).toHaveBeenCalledTimes(1);
+    expect(nango.proxy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/calendar/v3/calendars/primary",
+      }),
+    );
+  });
+
   it("creates a confirmed My Day task in the caller's Google calendar", async () => {
     const nango = fakeNango();
     nango.proxy.mockResolvedValueOnce(
@@ -2408,7 +2526,7 @@ describe("personal integration providers", () => {
         "connected",
         "[]",
         "2026-01-01T00:00:00.000Z",
-        "2026-01-01T00:00:00.000Z",
+        "calendar-revision-v1",
       )
       .run();
     const app = configuredApp(nango);
@@ -2420,6 +2538,8 @@ describe("personal integration providers", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider: "google_calendar",
+          connectionId: "personal-google-calendar-create-connection",
+          connectionUpdatedAt: "calendar-revision-v1",
           title: "Preparar propuesta",
           startsAt: "2026-01-03T15:00:00.000Z",
           endsAt: "2026-01-03T15:30:00.000Z",

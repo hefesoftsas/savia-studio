@@ -17,6 +17,7 @@ import type {
 } from "./contracts";
 import {
   PersonalIntegrationAccessError,
+  PersonalIntegrationConnectionChangedError,
   PersonalIntegrationInputError,
   PersonalIntegrationUnavailableError,
   PersonalIntegrationUpstreamError,
@@ -2380,6 +2381,8 @@ export class PersonalIntegrationOperations {
   async createCalendarEvent(input: {
     principalId: string;
     provider: "google_calendar" | "outlook";
+    expectedConnectionId?: string;
+    expectedConnectionUpdatedAt?: string;
     title: string;
     startsAt: string;
     endsAt: string;
@@ -2417,15 +2420,36 @@ export class PersonalIntegrationOperations {
     if (input.conferenceProvider && !input.videoCall)
       return invalidAction("A conference provider requires videoCall");
     const attendees = calendarAttendees(input);
-    const connection = await this.connectedConnection(
-      input.principalId,
-      input.provider,
-    );
+    const isVersioned =
+      input.expectedConnectionId !== undefined ||
+      input.expectedConnectionUpdatedAt !== undefined;
+    const connection = isVersioned
+      ? await this.repository.findActiveConnection(
+          input.principalId,
+          input.provider,
+        )
+      : await this.connectedConnection(input.principalId, input.provider);
+    if (!connection || connection.status !== "connected") {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
+      throw new PersonalIntegrationUnavailableError(
+        "The personal integration connection is not ready",
+      );
+    }
+    if (
+      isVersioned &&
+      ((input.expectedConnectionId !== undefined &&
+        connection.id !== input.expectedConnectionId) ||
+        (input.expectedConnectionUpdatedAt !== undefined &&
+          connection.updatedAt !== input.expectedConnectionUpdatedAt))
+    )
+      throw new PersonalIntegrationConnectionChangedError();
     const requestId = input.requestId ?? crypto.randomUUID();
     const jitsiUrl =
       input.conferenceProvider === "jitsi"
         ? `https://meet.jit.si/savia-${crypto.randomUUID()}`
         : null;
+    const awaitedConferenceCapability =
+      input.videoCall && input.conferenceProvider === undefined;
     const conferenceProvider =
       input.videoCall && input.conferenceProvider === "zoom"
         ? "zoom"
@@ -2439,6 +2463,12 @@ export class PersonalIntegrationOperations {
     if (conferenceProvider === "zoom" && !this.zoomMeetings)
       throw new PersonalIntegrationUnavailableError(
         "Zoom meeting creation is unavailable",
+      );
+    if (isVersioned && conferenceProvider === "zoom")
+      await this.assertVersionedCalendarConnection(
+        input.principalId,
+        input.provider,
+        connection,
       );
     const zoomMeeting =
       conferenceProvider === "zoom"
@@ -2616,6 +2646,12 @@ export class PersonalIntegrationOperations {
             calendarNangoIntegrationId: connection.nangoIntegrationId,
           })
         : undefined;
+    if (isVersioned && (awaitedConferenceCapability || zoomMeeting))
+      await this.assertVersionedCalendarConnection(
+        input.principalId,
+        input.provider,
+        connection,
+      );
     if (associatedOutlookEventId) {
       response = await this.nango.proxy({
         method: "GET",
@@ -2860,6 +2896,24 @@ export class PersonalIntegrationOperations {
         "The personal integration connection is not ready",
       );
     return connection;
+  }
+
+  private async assertVersionedCalendarConnection(
+    principalId: string,
+    provider: "google_calendar" | "outlook",
+    initialConnection: ActivePersonalIntegrationConnection,
+  ): Promise<void> {
+    const currentConnection = await this.repository.findActiveConnection(
+      principalId,
+      provider,
+    );
+    if (
+      !currentConnection ||
+      currentConnection.status !== "connected" ||
+      currentConnection.id !== initialConnection.id ||
+      currentConnection.updatedAt !== initialConnection.updatedAt
+    )
+      throw new PersonalIntegrationConnectionChangedError();
   }
 
   private async write(

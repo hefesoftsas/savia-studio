@@ -402,6 +402,8 @@ export class PersonalIntegrationsClient {
 
   async createCalendarEvent(input: {
     provider: PersonalCalendarProvider;
+    connectionId?: string;
+    connectionUpdatedAt?: string;
     title: string;
     startsAt: string;
     endsAt: string;

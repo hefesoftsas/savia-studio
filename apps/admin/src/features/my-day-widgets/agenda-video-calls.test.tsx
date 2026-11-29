@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersonalCalendarEvent } from "@/api/personal-integrations-client";
+import { ApiClientError } from "@/api/api-client";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import {
   AgendaWidgetBody,
@@ -138,6 +139,66 @@ describe("My Day video calls", () => {
     await user.click(screen.getByRole("button", { name: "Create task" }));
     await user.click(screen.getByRole("button", { name: "Confirm creation" }));
     expect(client.createCalendarEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads and requires a new confirmation when the server detects a changed calendar first", async () => {
+    const user = userEvent.setup();
+    const client = createClient();
+    const previous = {
+      id: "google-connection",
+      status: "connected",
+      provider: "google_calendar",
+      updatedAt: "2026-10-04T10:00:00.000Z",
+    };
+    const current = { ...previous, updatedAt: "2026-10-04T11:00:00.000Z" };
+    const zoom = {
+      id: "zoom-connection",
+      status: "connected",
+      provider: "zoom",
+    };
+    vi.mocked(client.listConnections).mockResolvedValue([previous, zoom]);
+    vi.mocked(client.createCalendarEvent).mockImplementationOnce(async () => {
+      vi.mocked(client.listConnections).mockResolvedValue([current, zoom]);
+      throw new ApiClientError(
+        409,
+        "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+        "The calendar connection changed",
+      );
+    });
+    renderApp(client);
+
+    await user.type(screen.getByLabelText("Task"), "Zoom planning");
+    await user.click(screen.getByLabelText("Create a video call"));
+    await user.selectOptions(
+      screen.getByLabelText("Video meeting provider"),
+      "zoom",
+    );
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await user.click(screen.getByRole("button", { name: "Confirm creation" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Task")).toHaveValue("Zoom planning");
+    expect(screen.getByTestId("agenda-feedback")).toHaveTextContent(
+      "A calendar connection changed. Review your calendar before trying again.",
+    );
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(client.createCalendarEvent).toHaveBeenCalledTimes(1);
+    const first = vi.mocked(client.createCalendarEvent).mock.calls[0][0];
+    expect(first).toMatchObject({
+      connectionId: previous.id,
+      connectionUpdatedAt: previous.updatedAt,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await user.click(screen.getByRole("button", { name: "Confirm creation" }));
+    const second = vi.mocked(client.createCalendarEvent).mock.calls[1][0];
+    expect(second).toMatchObject({
+      connectionId: current.id,
+      connectionUpdatedAt: current.updatedAt,
+    });
+    expect(second.requestId).not.toBe(first.requestId);
   });
 
   it.each(["success", "failure"])(

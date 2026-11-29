@@ -199,7 +199,7 @@ it("requests the native booking agenda with range and time zone", async () => {
   );
 });
 
-it("requests a video conference only when creating a video call", async () => {
+it("creates a video call with the confirmed calendar connection", async () => {
   const created = {
     id: "event-1",
     title: "Planning",
@@ -218,6 +218,8 @@ it("requests a video conference only when creating a video call", async () => {
   await expect(
     client.createCalendarEvent({
       provider: "google_calendar",
+      connectionId: "calendar-connection-1",
+      connectionUpdatedAt: "2026-10-03T10:00:00.000Z",
       title: "Planning",
       startsAt: created.startsAt,
       endsAt: created.endsAt,
@@ -226,6 +228,8 @@ it("requests a video conference only when creating a video call", async () => {
   ).resolves.toEqual(created);
   expect(post).toHaveBeenCalledWith("/v1/personal-integrations/events", {
     provider: "google_calendar",
+    connectionId: "calendar-connection-1",
+    connectionUpdatedAt: "2026-10-03T10:00:00.000Z",
     title: "Planning",
     startsAt: created.startsAt,
     endsAt: created.endsAt,
