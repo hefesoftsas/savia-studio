@@ -1,6 +1,64 @@
 import { expect, it, vi } from "vitest";
 import { PersonalIntegrationsClient } from "./personal-integrations-client";
 
+it("coalesces calendar events only within the same connection version", async () => {
+  type EventResponse = {
+    data: Array<{ id: string; title: string | null }>;
+  };
+  const pending: Array<(response: EventResponse) => void> = [];
+  const get = vi.fn(
+    () =>
+      new Promise<EventResponse>((resolve) => {
+        pending.push(resolve);
+      }),
+  );
+  const client = new PersonalIntegrationsClient({ get } as never);
+  const input = {
+    provider: "google_calendar" as const,
+    from: "2026-10-05T00:00:00.000Z",
+    to: "2026-10-06T00:00:00.000Z",
+  };
+
+  const oldConnectionRequest = client.listEvents({
+    ...input,
+    connectionVersion: "old-connection",
+  });
+  const duplicateOldConnectionRequest = client.listEvents({
+    ...input,
+    connectionVersion: "old-connection",
+  });
+  const newConnectionRequest = client.listEvents({
+    ...input,
+    connectionVersion: "new-connection",
+  });
+
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenNthCalledWith(
+    1,
+    "/v1/personal-integrations/events?provider=google_calendar&from=2026-10-05T00%3A00%3A00.000Z&to=2026-10-06T00%3A00%3A00.000Z",
+  );
+  expect(get).toHaveBeenNthCalledWith(
+    2,
+    "/v1/personal-integrations/events?provider=google_calendar&from=2026-10-05T00%3A00%3A00.000Z&to=2026-10-06T00%3A00%3A00.000Z",
+  );
+
+  const oldEvents = [{ id: "old-event", title: "Old account" }];
+  pending[0]({ data: oldEvents });
+  await expect(oldConnectionRequest).resolves.toEqual(oldEvents);
+  await expect(duplicateOldConnectionRequest).resolves.toEqual(oldEvents);
+
+  const duplicateNewConnectionRequest = client.listEvents({
+    ...input,
+    connectionVersion: "new-connection",
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  const newEvents = [{ id: "new-event", title: "New account" }];
+  pending[1]({ data: newEvents });
+  await expect(newConnectionRequest).resolves.toEqual(newEvents);
+  await expect(duplicateNewConnectionRequest).resolves.toEqual(newEvents);
+});
+
 it("bypasses the short-lived connection cache on realtime refresh", async () => {
   const get = vi
     .fn()

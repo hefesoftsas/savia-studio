@@ -321,28 +321,30 @@ export class PersonalIntegrationsClient {
     provider: PersonalCalendarProvider;
     from?: string;
     to?: string;
+    connectionVersion?: string;
   }): Promise<PersonalCalendarEvent[]> {
     const query = new URLSearchParams({ provider: input.provider });
     if (input.from) query.set("from", input.from);
     if (input.to) query.set("to", input.to);
     const path = `/v1/personal-integrations/events?${query.toString()}`;
-    const inflight = this.eventsInflight.get(path);
+    const inflightKey = JSON.stringify([path, input.connectionVersion ?? null]);
+    const inflight = this.eventsInflight.get(inflightKey);
     if (inflight) return inflight;
     const promise = this.api
       .get<{ data: PersonalCalendarEvent[] }>(path)
       .then((response) => {
-        if (this.eventsInflight.get(path) === promise) {
-          this.eventsInflight.delete(path);
+        if (this.eventsInflight.get(inflightKey) === promise) {
+          this.eventsInflight.delete(inflightKey);
         }
         return response.data;
       })
       .catch((err) => {
-        if (this.eventsInflight.get(path) === promise) {
-          this.eventsInflight.delete(path);
+        if (this.eventsInflight.get(inflightKey) === promise) {
+          this.eventsInflight.delete(inflightKey);
         }
         throw err;
       });
-    this.eventsInflight.set(path, promise);
+    this.eventsInflight.set(inflightKey, promise);
     return promise;
   }
 

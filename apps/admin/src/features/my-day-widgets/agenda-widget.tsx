@@ -84,20 +84,27 @@ type PendingCalendarTask = {
   endsAt: string;
   minutes: number;
   videoCall: boolean;
+  providers: CalendarProvider[];
+  hasOriginalAccess: (provider: CalendarProvider) => boolean;
   conferenceProvider?: "jitsi" | "zoom";
   requestId?: string;
   attendees?: string[];
-  destination?: CalendarProvider;
+};
+
+type CalendarConnection = {
+  id?: string;
+  updatedAt?: string;
+  status: string;
+  provider: string;
 };
 
 export type PersonalIntegrationsLike = {
-  listConnections: (
-    refresh?: boolean,
-  ) => Promise<Array<{ id?: string; status: string; provider: string }>>;
+  listConnections: (refresh?: boolean) => Promise<CalendarConnection[]>;
   listEvents: (args: {
     provider: CalendarProvider;
     from: string;
     to: string;
+    connectionVersion: string;
   }) => Promise<PersonalCalendarEvent[]>;
   createCalendarEvent: (args: {
     provider: CalendarProvider;
@@ -194,14 +201,20 @@ type AgendaSnapshot = {
 type AgendaCacheRecord = {
   snapshot: AgendaSnapshot;
   revision: number;
-  providerAccessRevision: Record<CalendarProvider, number>;
   inFlight: boolean;
-  listeners: Set<(snapshot: AgendaSnapshot) => void>;
+  listeners: Map<(snapshot: AgendaSnapshot) => void, () => void>;
 };
-const agendaCache = new Map<
-  PersonalIntegrationsLike,
-  Map<string, AgendaCacheRecord>
->();
+type AgendaCache = {
+  ranges: Map<string, AgendaCacheRecord>;
+  providerAccessRevision: Record<CalendarProvider, number>;
+  inventory: {
+    request: number;
+    calendars: Map<CalendarProvider, CalendarConnection>;
+    zoomConnected: boolean;
+  };
+  nextInventoryRequest: number;
+};
+const agendaCache = new Map<PersonalIntegrationsLike, AgendaCache>();
 let agendaSessionGeneration = 0;
 
 function emptyAgendaSnapshot(): AgendaSnapshot {
@@ -216,42 +229,100 @@ function emptyAgendaSnapshot(): AgendaSnapshot {
   };
 }
 
-function agendaRecord(
-  client: PersonalIntegrationsLike,
-  dayKey: string,
-): AgendaCacheRecord {
-  let byDay = agendaCache.get(client);
-  if (!byDay) {
-    byDay = new Map();
-    agendaCache.set(client, byDay);
+function agendaCacheFor(client: PersonalIntegrationsLike): AgendaCache {
+  let cache = agendaCache.get(client);
+  if (!cache) {
+    cache = {
+      ranges: new Map(),
+      providerAccessRevision: { google_calendar: 0, outlook: 0 },
+      inventory: { request: 0, calendars: new Map(), zoomConnected: false },
+      nextInventoryRequest: 0,
+    };
+    agendaCache.set(client, cache);
   }
-  let record = byDay.get(dayKey);
+  return cache;
+}
+
+function agendaRecord(cache: AgendaCache, dayKey: string): AgendaCacheRecord {
+  let record = cache.ranges.get(dayKey);
   if (!record) {
     record = {
       snapshot: emptyAgendaSnapshot(),
       revision: 0,
-      providerAccessRevision: { google_calendar: 0, outlook: 0 },
       inFlight: false,
-      listeners: new Set(),
+      listeners: new Map(),
     };
-    byDay.set(dayKey, record);
+    cache.ranges.set(dayKey, record);
   }
   return record;
 }
 
 function publishAgenda(record: AgendaCacheRecord, snapshot: AgendaSnapshot) {
   record.snapshot = snapshot;
-  for (const listener of record.listeners) listener(snapshot);
+  for (const listener of record.listeners.keys()) listener(snapshot);
+}
+
+function reconcileCalendarConnections(
+  cache: AgendaCache,
+  currentRange: AgendaCacheRecord,
+  request: number,
+  connections: CalendarConnection[],
+): CalendarProvider[] {
+  // A delayed read must never replace a newer inventory for another range.
+  if (request < cache.inventory.request) return [];
+  const calendars = new Map<CalendarProvider, CalendarConnection>();
+  for (const connection of connections) {
+    if (
+      connection.status === "connected" &&
+      isCalendarProvider(connection.provider)
+    )
+      calendars.set(connection.provider, connection);
+  }
+  const changed = [...cache.inventory.calendars].flatMap(
+    ([provider, previous]) => {
+      const next = calendars.get(provider);
+      return !next ||
+        previous.id !== next.id ||
+        previous.updatedAt !== next.updatedAt
+        ? [provider]
+        : [];
+    },
+  );
+  cache.inventory = {
+    request,
+    calendars,
+    zoomConnected: connections.some(
+      (connection) =>
+        connection.provider === "zoom" && connection.status === "connected",
+    ),
+  };
+  if (!changed.length) return changed;
+  for (const provider of changed) cache.providerAccessRevision[provider] += 1;
+  for (const record of cache.ranges.values()) {
+    const snapshot = record.snapshot;
+    publishAgenda(record, {
+      ...snapshot,
+      events: snapshot.events.filter(
+        (event) => !changed.includes(event.provider),
+      ),
+      calendarProviders: snapshot.calendarProviders.filter((provider) =>
+        calendars.has(provider),
+      ),
+    });
+    // One subscriber revalidates each live range, superseding its previous read.
+    if (record !== currentRange) record.listeners.values().next().value?.();
+  }
+  return changed;
 }
 
 function clearDeniedCalendarEvents(
-  client: PersonalIntegrationsLike,
+  cache: AgendaCache,
   error: AgendaMessage,
   provider?: CalendarProvider,
 ) {
-  const ranges = agendaCache.get(client);
-  if (!ranges) return;
-  for (const record of ranges.values()) {
+  for (const deniedProvider of provider ? [provider] : calendarProviderOrder)
+    cache.providerAccessRevision[deniedProvider] += 1;
+  for (const record of cache.ranges.values()) {
     if (!provider) {
       record.revision += 1;
       record.inFlight = false;
@@ -263,7 +334,6 @@ function clearDeniedCalendarEvents(
       });
       continue;
     }
-    record.providerAccessRevision[provider] += 1;
     const snapshot = record.snapshot;
     const events = snapshot.events.filter(
       (event) => event.provider !== provider,
@@ -284,8 +354,8 @@ function clearDeniedCalendarEvents(
 
 function clearAgendaCache() {
   agendaSessionGeneration += 1;
-  for (const byDay of agendaCache.values()) {
-    for (const record of byDay.values()) {
+  for (const cache of agendaCache.values()) {
+    for (const record of cache.ranges.values()) {
       record.revision += 1;
       record.inFlight = false;
       publishAgenda(record, emptyAgendaSnapshot());
@@ -527,7 +597,7 @@ export function useMyDayAgenda(
     { from, to, timeZone },
   );
   const record = personalIntegrations
-    ? agendaRecord(personalIntegrations, dayKey)
+    ? agendaRecord(agendaCacheFor(personalIntegrations), dayKey)
     : undefined;
   const [snapshotState, setSnapshot] = useState<AgendaSnapshot>(
     () => record?.snapshot ?? emptyAgendaSnapshot(),
@@ -571,14 +641,16 @@ export function useMyDayAgenda(
       if (!personalIntegrations) {
         return;
       }
-      const target = agendaRecord(personalIntegrations, dayKey);
+      const cache = agendaCacheFor(personalIntegrations);
+      const target = agendaRecord(cache, dayKey);
       if (background && target.inFlight) return;
       const generation = agendaSessionGeneration;
       generationRef.current = generation;
       const requestRevision = ++target.revision;
-      const providerAccess = { ...target.providerAccessRevision };
+      const providerAccess = { ...cache.providerAccessRevision };
       const accessChanged = (provider: CalendarProvider) =>
-        providerAccess[provider] !== target.providerAccessRevision[provider];
+        providerAccess[provider] !== cache.providerAccessRevision[provider];
+      const inventoryRequest = ++cache.nextInventoryRequest;
       const startedWithEventIds = new Set(
         target.snapshot.events.map((event) => `${event.provider}:${event.id}`),
       );
@@ -598,28 +670,25 @@ export function useMyDayAgenda(
       try {
         const connections = await personalIntegrations.listConnections(true);
         if (!isCurrent()) return;
-        const connectedCalendars = connections.flatMap((connection) =>
-          connection.status === "connected" &&
-          isCalendarProvider(connection.provider)
-            ? [connection.provider]
-            : [],
-        );
-        const connectedSet = new Set(connectedCalendars);
+        for (const provider of reconcileCalendarConnections(
+          cache,
+          target,
+          inventoryRequest,
+          connections,
+        ))
+          providerAccess[provider] = cache.providerAccessRevision[provider];
+        const { calendars, zoomConnected } = cache.inventory;
         publishAgenda(target, {
           ...target.snapshot,
-          calendarProviders: connectedCalendars,
-          zoomConnected: connections.some(
-            (connection) =>
-              connection.provider === "zoom" &&
-              connection.status === "connected",
-          ),
+          calendarProviders: [...calendars.keys()],
+          zoomConnected,
           events: target.snapshot.events.filter((event) =>
-            connectedSet.has(event.provider),
+            calendars.has(event.provider),
           ),
           feedback: null,
           syncError: null,
         });
-        if (connectedCalendars.length === 0) {
+        if (calendars.size === 0) {
           publishAgenda(target, {
             events: [],
             calendarProviders: [],
@@ -635,19 +704,24 @@ export function useMyDayAgenda(
         }
         const failedProviders = new Set<CalendarProvider>();
         const syncFailure = () => {
-          const failed = [...connectedSet].filter(
+          const failed = target.snapshot.calendarProviders.filter(
             (provider) =>
               failedProviders.has(provider) || accessChanged(provider),
           );
           return failed.length > 0 ? calendarSyncFeedback(failed) : null;
         };
         await Promise.all(
-          connectedCalendars.map(async (provider) => {
+          [...calendars].map(async ([provider, connection]) => {
             if (accessChanged(provider)) return;
             try {
               const providerEvents = await personalIntegrations.listEvents({
                 provider,
                 ...range,
+                connectionVersion: JSON.stringify([
+                  connection.id,
+                  connection.updatedAt,
+                  providerAccess[provider],
+                ]),
               });
               if (!isCurrent() || accessChanged(provider)) return;
               const withoutProvider = target.snapshot.events.filter(
@@ -662,9 +736,7 @@ export function useMyDayAgenda(
                 ...providerEvents.map((event) => ({
                   ...event,
                   provider,
-                  connectionId: connections.find(
-                    (connection) => connection.provider === provider,
-                  )?.id,
+                  connectionId: connection.id,
                 })),
                 ...addedWhilePending,
               ];
@@ -690,7 +762,7 @@ export function useMyDayAgenda(
               failedProviders.add(provider);
               if (isReadAccessDenied(error))
                 clearDeniedCalendarEvents(
-                  personalIntegrations,
+                  cache,
                   calendarSyncFeedback([provider]),
                   provider,
                 );
@@ -715,9 +787,18 @@ export function useMyDayAgenda(
         });
       } catch (error) {
         if (isCurrent()) {
+          if (inventoryRequest < cache.inventory.request) {
+            publishAgenda(target, {
+              ...target.snapshot,
+              loading: false,
+              checkingProviders: false,
+            });
+            return;
+          }
           const feedback = feedbackFrom(error);
           if (isReadAccessDenied(error)) {
-            clearDeniedCalendarEvents(personalIntegrations, feedback);
+            cache.inventory.request = inventoryRequest;
+            clearDeniedCalendarEvents(cache, feedback);
             return;
           }
           publishAgenda(target, {
@@ -741,7 +822,7 @@ export function useMyDayAgenda(
       setSnapshot(next);
       setSnapshotKey(dayKey);
     };
-    record.listeners.add(listener);
+    record.listeners.set(listener, () => void refresh());
     setSnapshot(record.snapshot);
     setSnapshotOwner(personalIntegrations);
     setSnapshotKey(dayKey);
@@ -1163,10 +1244,18 @@ export function QuickTaskWidgetBody({
     null,
   );
   const [creating, setCreating] = useState(false);
+  const creationGeneration = useRef(0);
   const { day, calendarProviders, setEvents, setFeedback } = agenda;
+  const pendingCallCalendar = pendingTask?.videoCall
+    ? pendingTask.providers[0]
+    : undefined;
+  const connectionChanged = message(
+    "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+  );
 
   useEffect(() => {
     const reset = () => {
+      creationGeneration.current += 1;
       setPendingTask(null);
       setTitle("");
       setCreating(false);
@@ -1180,6 +1269,7 @@ export function QuickTaskWidgetBody({
     window.addEventListener("savia:principal-changed", reset);
     window.addEventListener("savia:session-cleared", reset);
     return () => {
+      creationGeneration.current += 1;
       window.removeEventListener("savia:principal-changed", reset);
       window.removeEventListener("savia:session-cleared", reset);
     };
@@ -1187,6 +1277,7 @@ export function QuickTaskWidgetBody({
 
   function prepareEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!personalIntegrations) return;
     const startsAt = eventStart(
       videoCall ? (localDateFromInput(callDate) ?? new Date(Number.NaN)) : day,
       time,
@@ -1229,12 +1320,23 @@ export function QuickTaskWidgetBody({
       return;
     }
     const endsAt = new Date(startsAt.getTime() + minutes * 60_000);
+    const destination =
+      selectedDestination && calendarProviders.includes(selectedDestination)
+        ? selectedDestination
+        : calendarProviders[0];
+    const cache = agendaCache.get(personalIntegrations);
+    const providerAccess = { ...cache?.providerAccessRevision };
     setPendingTask({
       title: title.trim(),
       startsAt: startsAt.toISOString(),
       endsAt: endsAt.toISOString(),
       minutes,
       videoCall,
+      providers: videoCall ? [destination] : calendarProviders,
+      hasOriginalAccess: (provider) =>
+        cache !== undefined &&
+        cache === agendaCache.get(personalIntegrations) &&
+        providerAccess[provider] === cache.providerAccessRevision[provider],
       ...(videoCall
         ? {
             ...(conferencePlatform === "jitsi"
@@ -1246,11 +1348,6 @@ export function QuickTaskWidgetBody({
                   }
                 : {}),
             ...(attendees.length ? { attendees } : {}),
-            destination:
-              selectedDestination &&
-              calendarProviders.includes(selectedDestination)
-                ? selectedDestination
-                : calendarProviders[0],
           }
         : {}),
     });
@@ -1259,25 +1356,23 @@ export function QuickTaskWidgetBody({
   async function createEvent() {
     if (!pendingTask || !personalIntegrations) return;
     if (
-      pendingTask.videoCall &&
-      (!pendingTask.destination ||
-        !calendarProviders.includes(pendingTask.destination))
+      pendingTask.providers.some(
+        (provider) =>
+          !calendarProviders.includes(provider) ||
+          !pendingTask.hasOriginalAccess(provider),
+      )
     ) {
-      setFeedback(message("El calendario seleccionado ya no está conectado."));
+      setFeedback(connectionChanged);
       setPendingTask(null);
       return;
     }
     setCreating(true);
     setFeedback(null);
     let closeConfirmation = true;
+    const generation = creationGeneration.current;
     try {
-      const targetProviders = pendingTask.videoCall
-        ? pendingTask.destination
-          ? [pendingTask.destination]
-          : []
-        : calendarProviders;
       const results = await Promise.all(
-        targetProviders.map(async (provider) => {
+        pendingTask.providers.map(async (provider) => {
           try {
             return {
               provider,
@@ -1307,16 +1402,31 @@ export function QuickTaskWidgetBody({
           }
         }),
       );
-      const created = results.flatMap((result) =>
+      if (generation !== creationGeneration.current) return;
+      const currentResults = results.filter(({ provider }) =>
+        pendingTask.hasOriginalAccess(provider),
+      );
+      const changedConnections = currentResults.length !== results.length;
+      const created = currentResults.flatMap((result) =>
         result.event ? [{ ...result.event, provider: result.provider }] : [],
       );
-      const failedProviders = results.flatMap((result) =>
-        result.event ? [] : [result.provider],
+      const failedProviders = currentResults.flatMap((result) =>
+        result.event ? [] : [calendarProviderLabel(result.provider)],
       );
       if (created.length === 0) {
-        closeConfirmation = pendingTask.conferenceProvider !== "zoom";
+        closeConfirmation =
+          changedConnections || pendingTask.conferenceProvider !== "zoom";
         setFeedback(
-          message("No pudimos crear la tarea en tus calendarios conectados."),
+          changedConnections
+            ? failedProviders.length > 0
+              ? message(
+                  "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+                  { failed: failedProviders },
+                )
+              : connectionChanged
+            : message(
+                "No pudimos crear la tarea en tus calendarios conectados.",
+              ),
         );
         return;
       }
@@ -1331,21 +1441,28 @@ export function QuickTaskWidgetBody({
         calendarProviderLabel(provider),
       );
       setFeedback(
-        failedProviders.length > 0
+        changedConnections
           ? message(
-              "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
-              {
-                providers: successfulNames,
-                failed: failedProviders.map(calendarProviderLabel),
-              },
+              "La tarea quedó creada en %{providers}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+              { providers: successfulNames },
             )
-          : message("La tarea quedó creada en %{providers}.", {
-              providers: successfulNames,
-            }),
+          : failedProviders.length > 0
+            ? message(
+                "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
+                {
+                  providers: successfulNames,
+                  failed: failedProviders,
+                },
+              )
+            : message("La tarea quedó creada en %{providers}.", {
+                providers: successfulNames,
+              }),
       );
     } finally {
-      setCreating(false);
-      if (closeConfirmation) setPendingTask(null);
+      if (generation === creationGeneration.current) {
+        setCreating(false);
+        if (closeConfirmation) setPendingTask(null);
+      }
     }
   }
 
@@ -1533,13 +1650,10 @@ export function QuickTaskWidgetBody({
                   start: formatTime(pendingTask?.startsAt ?? null, locale),
                   end: formatTime(pendingTask?.endsAt ?? null, locale),
                   minutes: pendingTask?.minutes ?? 0,
-                  providers:
-                    pendingTask?.videoCall && pendingTask.destination
-                      ? list([pendingTask.destination])
-                      : list(calendarProviders),
+                  providers: list(pendingTask?.providers ?? []),
                 },
               )}
-              {pendingTask?.videoCall && pendingTask.destination ? (
+              {pendingTask && pendingCallCalendar ? (
                 <span className="mt-1 block">
                   {t("Fecha: %{date}", {
                     date: formatDay(new Date(pendingTask.startsAt), locale),
@@ -1547,13 +1661,13 @@ export function QuickTaskWidgetBody({
                   {t(
                     "Crearás esta videollamada en %{calendar} con %{provider}.",
                     {
-                      calendar: calendarProviderLabel(pendingTask.destination),
+                      calendar: calendarProviderLabel(pendingCallCalendar),
                       provider: t(
                         pendingTask.conferenceProvider === "jitsi"
                           ? "Jitsi"
                           : pendingTask.conferenceProvider === "zoom"
                             ? "Zoom"
-                            : pendingTask.destination === "google_calendar"
+                            : pendingCallCalendar === "google_calendar"
                               ? "Google Meet"
                               : "Microsoft Teams",
                       ),

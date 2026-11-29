@@ -14,9 +14,17 @@ A temporary provider failure leaves its last events visible and shows a retry
 notice. If a calendar denies access, Savia removes its cached events across date
 ranges and closes any open details for those events. If the connections list
 denies access, the agenda clears the connected calendars and their cached events.
+When a connection is disconnected or replaced, the next successful connection
+read clears that calendar's old events across all cached ranges and refreshes
+the ranges currently on screen. A pending read from the previous connection
+cannot put them back.
 An explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.
+If a calendar connection changes before confirmation, the draft stays available
+for a new confirmation. If the change is detected during creation, the agenda
+shows results only for calendars that kept the same connection and asks the
+user to review the agenda before retrying.
 
 The server remains authoritative for both widget layout and calendar data. The
 in-memory copy is only a display aid between route mounts, and older in-flight

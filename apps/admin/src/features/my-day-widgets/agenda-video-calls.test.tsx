@@ -1,6 +1,7 @@
 import { StoreContextProvider, memoryStore } from "ra-core";
 import userEvent from "@testing-library/user-event";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -63,6 +64,7 @@ function App({ client }: { client: PersonalIntegrationsLike }) {
     <>
       <AgendaWidgetBody agenda={agenda} />
       <QuickTaskWidgetBody agenda={agenda} personalIntegrations={client} />
+      <p data-testid="agenda-feedback">{agenda.feedback}</p>
     </>
   );
 }
@@ -91,6 +93,153 @@ afterEach(() => {
 });
 
 describe("My Day video calls", () => {
+  async function replaceGoogleConnection(client: PersonalIntegrationsLike) {
+    const updatedAt = "2026-10-04T05:00:00.000Z";
+    vi.mocked(client.listConnections).mockResolvedValue([
+      {
+        id: "google-connection",
+        status: "connected",
+        provider: "google_calendar",
+        updatedAt,
+      },
+      { id: "outlook-connection", status: "connected", provider: "outlook" },
+    ]);
+    fireEvent(window, new Event("focus"));
+    await waitFor(() =>
+      expect(client.listEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: "google_calendar",
+          connectionVersion: expect.stringContaining(updatedAt),
+        }),
+      ),
+    );
+  }
+
+  it("requires a new confirmation after the selected calendar changes accounts", async () => {
+    const user = userEvent.setup();
+    const client = createClient();
+    renderApp(client);
+    await user.type(screen.getByLabelText("Task"), "Planning");
+    await user.click(screen.getByLabelText("Create a video call"));
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Google Calendar",
+    );
+
+    await replaceGoogleConnection(client);
+    await user.click(screen.getByRole("button", { name: "Confirm creation" }));
+
+    expect(client.createCalendarEvent).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Task")).toHaveValue("Planning");
+    expect(screen.getByTestId("agenda-feedback")).toHaveTextContent(
+      "A calendar connection changed. Review your calendar before trying again.",
+    );
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await user.click(screen.getByRole("button", { name: "Confirm creation" }));
+    expect(client.createCalendarEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["success", "failure"])(
+    "ignores a late task from a replaced calendar and reports Outlook's %s",
+    async (outcome) => {
+      const user = userEvent.setup();
+      const client = createClient();
+      const event = {
+        id: "created-1",
+        startsAt: "2026-10-04T15:00:00.000Z",
+        endsAt: "2026-10-04T15:30:00.000Z",
+        webLink: null,
+      };
+      let finishGoogle!: (event: PersonalCalendarEvent) => void;
+      const previousResult = new Promise<PersonalCalendarEvent>((resolve) => {
+        finishGoogle = resolve;
+      });
+      vi.mocked(client.createCalendarEvent).mockImplementation(
+        async ({ provider }) => {
+          if (provider === "google_calendar") return previousResult;
+          if (outcome === "failure") throw new Error("Outlook unavailable");
+          return {
+            ...event,
+            title: "Current Outlook task",
+            connectionId: "outlook-connection",
+          };
+        },
+      );
+      renderApp(client);
+      await user.type(screen.getByLabelText("Task"), "Planning");
+      await user.click(screen.getByRole("button", { name: "Create task" }));
+      await user.click(
+        screen.getByRole("button", { name: "Confirm creation" }),
+      );
+      expect(client.createCalendarEvent).toHaveBeenCalledTimes(2);
+
+      await replaceGoogleConnection(client);
+      await act(async () =>
+        finishGoogle({ ...event, title: "Previous Google task" }),
+      );
+
+      expect(
+        screen.queryByText("Previous Google task"),
+      ).not.toBeInTheDocument();
+      expect(Boolean(screen.queryByText("Current Outlook task"))).toBe(
+        outcome === "success",
+      );
+      expect(screen.getByTestId("agenda-feedback")).toHaveTextContent(
+        outcome === "success"
+          ? "The task was created in Outlook. A calendar connection changed. Review your calendar before trying again."
+          : "The task could not be created in Outlook. A calendar connection changed. Review your calendar before trying again.",
+      );
+    },
+  );
+
+  it("keeps the new session's confirmation open when an earlier creation finishes", async () => {
+    const user = userEvent.setup();
+    const client = createClient();
+    vi.mocked(client.listConnections).mockResolvedValue([
+      {
+        id: "google-connection",
+        status: "connected",
+        provider: "google_calendar",
+      },
+    ]);
+    let finishPrevious!: (event: PersonalCalendarEvent) => void;
+    vi.mocked(client.createCalendarEvent).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishPrevious = resolve;
+        }),
+    );
+    renderApp(client);
+    await user.type(screen.getByLabelText("Task"), "Old session task");
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await user.click(screen.getByRole("button", { name: "Confirm creation" }));
+    expect(client.createCalendarEvent).toHaveBeenCalledTimes(1);
+
+    fireEvent(window, new Event("savia:principal-changed"));
+    await user.type(screen.getByLabelText("Task"), "New session task");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "New session task",
+    );
+
+    await act(async () =>
+      finishPrevious({
+        id: "previous",
+        title: "Old session task",
+        startsAt: "2026-10-04T15:00:00.000Z",
+        endsAt: "2026-10-04T15:30:00.000Z",
+        webLink: null,
+      }),
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("New session task");
+    expect(screen.queryByText("Old session task")).not.toBeInTheDocument();
+    expect(screen.getByTestId("agenda-feedback")).toBeEmptyDOMElement();
+  });
+
   it("creates Zoom in the selected calendar with a stable request key on retry", async () => {
     const user = userEvent.setup();
     const client = createClient();

@@ -52,9 +52,11 @@ const FRONTEND_FEATURE_TYPESCRIPT =
 const REGISTRATION_MESSAGE_TYPESCRIPT =
   /^apps\/admin\/src\/features\/tenant-registration\/(?:tenant-)?registration-messages\.ts$/;
 const MY_DAY_WIDGET_TYPESCRIPT =
-  /^apps\/admin\/src\/features\/my-day-widgets\/(?:data|types|widget-messages|use-calendar-sources|use-my-day-widgets)\.ts$/;
-const STUDIO_ENGINE_API_TYPESCRIPT =
-  "apps/admin/src/features/studio-engine/api.ts";
+  /^apps\/admin\/src\/features\/my-day-widgets\/(?:agenda-messages|data|types|widget-messages|use-calendar-sources|use-my-day-widgets)\.ts$/;
+const ADMIN_API_TYPESCRIPT = new Set([
+  "apps/admin/src/api/personal-integrations-client.ts",
+  "apps/admin/src/features/studio-engine/api.ts",
+]);
 const ADMIN_QUERY_TYPESCRIPT = new Set([
   "apps/admin/src/queries/query-policy.ts",
   "apps/admin/src/queries/read-state.ts",
@@ -78,7 +80,7 @@ export function isFrontendSourcePath(path) {
     FRONTEND_FEATURE_TYPESCRIPT.test(path) ||
     REGISTRATION_MESSAGE_TYPESCRIPT.test(path) ||
     MY_DAY_WIDGET_TYPESCRIPT.test(path) ||
-    path === STUDIO_ENGINE_API_TYPESCRIPT ||
+    ADMIN_API_TYPESCRIPT.has(path) ||
     ADMIN_QUERY_TYPESCRIPT.has(path) ||
     path === OFFICE_SUITE_MESSAGES_TYPESCRIPT
   );

@@ -14,6 +14,16 @@ function event(id: string, title: string): PersonalCalendarEvent {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function integrations(overrides: Partial<PersonalIntegrationsLike> = {}) {
   return {
     listConnections: vi.fn().mockResolvedValue([
@@ -118,6 +128,7 @@ describe("useMyDayAgenda", () => {
     await waitFor(() => expect(result.current.events).toHaveLength(1));
     expect(client.listEvents).toHaveBeenCalledWith({
       provider: "google_calendar",
+      connectionVersion: expect.any(String),
       ...october,
     });
     vi.mocked(client.listEvents).mockImplementation(
@@ -305,6 +316,7 @@ describe("useMyDayAgenda", () => {
           await waitFor(() =>
             expect(client.listEvents).toHaveBeenCalledWith({
               provider: "google_calendar",
+              connectionVersion: expect.any(String),
               ...secondRange,
             }),
           );
@@ -333,6 +345,7 @@ describe("useMyDayAgenda", () => {
       if (pendingRead === "connections")
         expect(client.listEvents).not.toHaveBeenCalledWith({
           provider: "google_calendar",
+          connectionVersion: expect.any(String),
           ...secondRange,
         });
 
@@ -344,6 +357,134 @@ describe("useMyDayAgenda", () => {
         second.result.current.events.map(({ provider }) => provider).sort(),
       ).toEqual(["google_calendar", "outlook"]);
       expect(second.result.current.syncError).toBeNull();
+    },
+  );
+
+  it.each([
+    "connections",
+    "connections-denied",
+    "events",
+    "idle",
+    "disconnected",
+  ])(
+    "clears replaced calendar events across cached ranges (%s)",
+    async (scenario) => {
+      const firstRange = {
+        from: "2026-09-29T00:00:00.000Z",
+        to: "2026-09-30T00:00:00.000Z",
+      };
+      const secondRange = {
+        from: firstRange.from,
+        to: "2026-10-02T00:00:00.000Z",
+      };
+      const google = {
+        id: "google-connection",
+        status: "connected",
+        provider: "google_calendar",
+        updatedAt: "2026-09-28T10:00:00.000Z",
+      };
+      const outlook = { status: "connected", provider: "outlook" };
+      const previousConnections = [google, outlook];
+      const client = integrations({
+        listConnections: vi.fn().mockResolvedValue(previousConnections),
+        listEvents: vi.fn(async ({ provider }) => [event(provider, provider)]),
+      });
+      const first = renderHook(() => useMyDayAgenda(client, firstRange));
+      const second = renderHook(() => useMyDayAgenda(client, secondRange));
+      await waitFor(() => {
+        expect(first.result.current.events).toHaveLength(2);
+        expect(second.result.current.events).toHaveLength(2);
+      });
+
+      const earlierEvents = deferred<PersonalCalendarEvent[]>();
+      const earlierConnections = deferred<typeof previousConnections>();
+      const replacementEvents = deferred<PersonalCalendarEvent[]>();
+      const pendingConnections = scenario.startsWith("connections");
+      const previousVersion = vi
+        .mocked(client.listEvents)
+        .mock.calls.find(
+          ([input]) => input.provider === "google_calendar",
+        )?.[0].connectionVersion;
+      if (pendingConnections)
+        vi.mocked(client.listConnections).mockReturnValueOnce(
+          earlierConnections.promise,
+        );
+      vi.mocked(client.listEvents).mockClear();
+      vi.mocked(client.listEvents).mockImplementation(
+        async ({ provider, connectionVersion }) => {
+          if (provider === "outlook") return [event(provider, provider)];
+          return connectionVersion === previousVersion
+            ? earlierEvents.promise
+            : replacementEvents.promise;
+        },
+      );
+
+      let earlierRefresh: Promise<void> | undefined;
+      if (scenario !== "idle")
+        act(() => {
+          earlierRefresh = second.result.current.refresh();
+        });
+      if (!pendingConnections && earlierRefresh)
+        await waitFor(() =>
+          expect(client.listEvents).toHaveBeenCalledWith(
+            expect.objectContaining({
+              provider: "google_calendar",
+              to: secondRange.to,
+            }),
+          ),
+        );
+
+      const disconnected = scenario === "disconnected";
+      vi.mocked(client.listConnections).mockResolvedValue(
+        disconnected
+          ? [outlook]
+          : [{ ...google, updatedAt: "2026-09-29T10:00:00.000Z" }, outlook],
+      );
+      let latestRefresh!: Promise<void>;
+      act(() => {
+        latestRefresh = first.result.current.refresh();
+      });
+      const providers = (agenda: typeof first) =>
+        agenda.result.current.events.map(({ provider }) => provider);
+      try {
+        await waitFor(() => {
+          expect(providers(first)).toEqual(["outlook"]);
+          expect(providers(second)).toEqual(["outlook"]);
+          if (!disconnected)
+            expect(
+              vi
+                .mocked(client.listEvents)
+                .mock.calls.some(
+                  ([input]) =>
+                    input.provider === "google_calendar" &&
+                    input.to === secondRange.to &&
+                    input.connectionVersion !== previousVersion,
+                ),
+            ).toBe(true);
+        });
+      } finally {
+        await act(async () => {
+          if (scenario === "connections-denied")
+            earlierConnections.reject(
+              new ApiClientError(403, "ACCESS_DENIED", "Read denied"),
+            );
+          else earlierConnections.resolve(previousConnections);
+          earlierEvents.resolve([event("old", "Previous account")]);
+          replacementEvents.resolve([event("new", "Replacement account")]);
+          await Promise.all([earlierRefresh, latestRefresh]);
+        });
+      }
+      await waitFor(() => {
+        for (const range of [first, second]) {
+          expect(
+            range.result.current.events.map(({ id }) => id).sort(),
+          ).toEqual(disconnected ? ["outlook"] : ["new", "outlook"]);
+          expect(range.result.current.calendarProviders).toEqual(
+            disconnected ? ["outlook"] : ["google_calendar", "outlook"],
+          );
+          expect(range.result.current.syncError).toBeNull();
+        }
+      });
     },
   );
 
