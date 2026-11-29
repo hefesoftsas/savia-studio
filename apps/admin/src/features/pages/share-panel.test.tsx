@@ -60,6 +60,137 @@ it("reports a member-load failure, retries it, and shows the real empty-team sta
   expect(memberAttempts).toBe(2);
 });
 
+it.each([
+  ["Keep current role", []],
+  ["Use my role", [{ principalId: "ari", role: "editor" }]],
+])(
+  "recovers a version conflict and allows the owner to %s",
+  async (resolution, resolvedShares) => {
+    const writes: Array<{ version: number; shares: unknown[] }> = [];
+    let shareReads = 0;
+    setup(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/members"))
+        return Response.json({
+          data: [
+            {
+              principalId: "ari",
+              displayName: "Ari",
+              email: "ari@example.test",
+            },
+            {
+              principalId: "bea",
+              displayName: "Bea",
+              email: "bea@example.test",
+            },
+            {
+              principalId: "cam",
+              displayName: "Cam",
+              email: "cam@example.test",
+            },
+          ],
+        });
+      if (!path.endsWith("/shares")) return Response.json({ data: [] });
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (body.version === 4)
+          return Response.json(
+            { error: { code: "VERSION_CONFLICT", message: "Shares changed" } },
+            { status: 409 },
+          );
+        return Response.json({ data: { rootId: "page-1", ...body } });
+      }
+      return Response.json({
+        data:
+          ++shareReads === 1
+            ? {
+                rootId: "page-1",
+                version: 4,
+                shares: [{ principalId: "ari", role: "reader" }],
+              }
+            : {
+                rootId: "page-1",
+                version: 5,
+                shares: [{ principalId: "cam", role: "editor" }],
+              },
+      });
+    });
+
+    const ari = await screen.findByRole("combobox", { name: "Share Ari" });
+    const bea = screen.getByRole("combobox", { name: "Share Bea" });
+    const cam = screen.getByRole("combobox", { name: "Share Cam" });
+    fireEvent.change(ari, { target: { value: "editor" } });
+    fireEvent.change(bea, { target: { value: "reader" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const reload = await screen.findByRole("button", {
+      name: "Reload access settings",
+    });
+    expect(ari).toHaveValue("editor");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(reload);
+
+    const resolve = await screen.findByRole("button", { name: resolution });
+    expect(ari).toHaveValue("none");
+    expect(bea).toHaveValue("reader");
+    expect(cam).toHaveValue("editor");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(writes).toHaveLength(1);
+    fireEvent.click(resolve);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toEqual({
+      version: 5,
+      shares: [
+        { principalId: "cam", role: "editor" },
+        { principalId: "bea", role: "reader" },
+        ...resolvedShares,
+      ],
+    });
+  },
+);
+
+it("drops cached member roles when the page's sharing settings become unavailable", async () => {
+  let reads = 0;
+  setup(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/members"))
+      return Response.json({
+        data: [
+          { principalId: "ari", displayName: "Ari", email: "ari@example.test" },
+        ],
+      });
+    if (!path.endsWith("/shares")) return Response.json({ data: [] });
+    if (init?.method === "PUT")
+      return Response.json(
+        { error: { code: "PAGE_NOT_FOUND" } },
+        { status: 404 },
+      );
+    return Response.json({
+      data: {
+        rootId: "page-1",
+        version: ++reads,
+        shares: reads === 1 ? [{ principalId: "ari", role: "reader" }] : [],
+      },
+    });
+  });
+
+  fireEvent.change(await screen.findByRole("combobox", { name: "Share Ari" }), {
+    target: { value: "editor" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("combobox", { name: "Share Ari" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("combobox", { name: "Share Ari" }),
+  ).toHaveValue("none");
+});
+
 it("creates, copies, opens, and revokes a public link through the Pages API", async () => {
   const calls: Array<{ path: string; method: string; body?: string }> = [];
   Object.defineProperty(navigator, "clipboard", {
@@ -219,6 +350,49 @@ it("keeps the full public URL usable when shortening fails", async () => {
     new URL("/public/pages/long-token", window.location.origin).href,
   );
 });
+
+it.each([403, 404])(
+  "clears cached URLs when a public link action returns %s",
+  async (status) => {
+    const link = {
+      id: "link-1",
+      path: "/public/pages/old-link",
+      createdAt: "2026-10-01T00:00:00Z",
+      expiresAt: null,
+      revokedAt: null,
+    };
+    let reads = 0;
+    setup(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/members")) return Response.json({ data: [] });
+      if (path.endsWith("/shares"))
+        return Response.json({
+          data: { rootId: "page-1", version: 1, shares: [] },
+        });
+      if (init?.method === "DELETE")
+        return Response.json({ error: { code: "UNAVAILABLE" } }, { status });
+      return Response.json({ data: ++reads === 1 ? [link] : [] });
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Public link" }));
+    const previousUrl = await screen.findByRole("link", { name: "Open link" });
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+
+    await screen.findByRole("alert");
+    expect(previousUrl).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create public link" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Create public link" }),
+      ).toBeEnabled(),
+    );
+    expect(reads).toBe(2);
+    expect(screen.queryByRole("link", { name: "Open link" })).toBeNull();
+  },
+);
 
 async function openExpiringPublicLink(expiresAt: string) {
   await act(async () => {

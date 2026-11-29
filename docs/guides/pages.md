@@ -154,10 +154,18 @@ and **Download draft** exports it to a file.
 
 **Share → Members** assigns reader or editor access to active teammates. Changing member sharing on a subpage changes its root's sharing. Removed memberships stop granting access. An empty member list means there are no other active teammates available; a failed request offers a retry instead of presenting an unusable save action.
 
+If another session changes access before you save, select **Reload access
+settings**. The dialog restores the current roles and keeps your unrelated
+edits. For each member edited in both sessions, choose which role to keep
+before saving again. If the page's sharing settings become unavailable, the
+dialog clears the loaded roles until a retry confirms access.
+
 **Share → Public link** creates a separate, read-only link for the selected page or folder and its descendants. Publishing a child does not publish its parent or siblings. Only the owner can create or revoke links. An optional expiration limits their lifetime; revoking a link immediately stops new page and file requests through it. Public links show the current saved content, so later edits are visible. Links are not created automatically when opening the sharing dialog.
 
 The sharing dialog updates the link's status and available actions when it
-expires, including while the Public link tab stays open.
+expires, including while the Public link tab stays open. If the server reports
+that a link or its page is unavailable, the dialog clears its displayed URLs.
+Use **Retry** to reload the list.
 
 Anyone holding an active public URL can read its scope without signing in. The public view has no editing, member management, revision history, or bound-record properties. Collections remain private placeholders and issue cards become ordinary external links; the public view never uses the owner's Studio permissions or Jira/Linear/GitHub connections. Referenced attachments are served through the same scoped link, and removing an attachment from the document removes its public download access. Public routes bypass the administrative service worker. New private-app workers activate in the background. Safe private views reload automatically after activation; open forms, editors, embedded apps, busy regions and edited controls defer the reload until they close. Existing unload guards remain effective, and the deployment notice retains explicit recovery. Public HTML, API responses, and downloads use no-store and no-referrer headers; public documents request no indexing. Expired or revoked links do not expose document titles or contents.
 
