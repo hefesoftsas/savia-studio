@@ -851,10 +851,15 @@ export const bookingMessages = {
     "Retry booking",
     "Tentar agendamento novamente",
   ],
-  "The previous booking could not be confirmed.": [
-    "No se pudo confirmar la reserva anterior.",
-    "The previous booking could not be confirmed.",
-    "Não foi possível confirmar o agendamento anterior.",
+  "Retry the previous booking before starting another.": [
+    "Reintenta la reserva anterior antes de iniciar otra.",
+    "Retry the previous booking before starting another.",
+    "Tente o agendamento anterior novamente antes de iniciar outro.",
+  ],
+  "Go back to retry the previous booking with its original contact details.": [
+    "Vuelve al calendario para reintentar la reserva anterior con los datos de contacto originales.",
+    "Go back to retry the previous booking with its original contact details.",
+    "Volte ao calendário para tentar o agendamento anterior com os dados de contato originais.",
   ],
   "Booking options changed. Review the available options.": [
     "Las opciones de reserva cambiaron. Revisa las opciones disponibles.",

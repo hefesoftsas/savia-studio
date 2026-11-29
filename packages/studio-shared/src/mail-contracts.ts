@@ -27,6 +27,8 @@ export const mailContextReferenceSchema = z
 export const sendPersonalMailSchema = z
   .object({
     provider: z.enum(personalMailProviders),
+    expectedConnectionId: z.string().trim().min(1).max(255).optional(),
+    expectedConnectionUpdatedAt: z.string().min(1).max(255).optional(),
     to: z.array(z.string().trim().email().max(320)).min(1).max(20),
     subject: z
       .string()

@@ -137,6 +137,9 @@ If you go back to the calendar after a request whose outcome is unknown,
 **Retry previous booking** uses the original details and request key even when
 the selected time now appears occupied. If that retry needs fresh verification,
 complete it in the previous booking panel and retry the same request.
+Resolve the original request before submitting different contact details or
+continuing with another time. If you have edited the contact details in the
+review step, go back to the calendar to retry using the original details.
 
 When the per-minute request limit is reached, the public calendar and booking
 form show when to retry if the server supplies a reset time.

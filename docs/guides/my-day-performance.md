@@ -48,6 +48,10 @@ baseline.
 Continuation cursors are bound to the connection revision. If the API detects
 an obsolete cursor, My Day clears that inbox history and reloads the first page
 with the current connection.
+The composer preserves its draft when the selected sender disconnects or
+changes. The user must select a connected sender again before sending.
+The API checks the confirmed sender revision before sending. If the connection
+changed, My Day reloads the available senders and keeps the draft open.
 
 The server remains authoritative for widget layout, calendar data, and mail. The
 in-memory copy is only a display aid between route mounts, and older in-flight

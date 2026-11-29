@@ -756,6 +756,76 @@ it("recovers the original reservation after a rate-limited retry from the calend
   expect(posts).toEqual([posts[0], posts[0], posts[0]]);
 });
 
+it.each(["review", "calendar"])(
+  "resolves an unconfirmed booking before submitting different details from the %s step",
+  async (step) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    const alternativeSlot = {
+      startsAt: "2026-10-05T15:00:00Z",
+      endsAt: "2026-10-05T15:30:00Z",
+    };
+    const posts: Array<{ key: string | null; body: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "https://savia.test").pathname;
+        if (path.endsWith("/availability"))
+          return availabilityResponse(posts.length ? alternativeSlot : slot);
+        if (path.endsWith("/reservations")) {
+          posts.push({
+            key: new Headers(init?.headers).get("Idempotency-Key"),
+            body: String(init?.body),
+          });
+          if (posts.length === 1) return new Response(null, { status: 503 });
+          return Response.json({
+            data: {
+              reservation: { ...slot, status: "confirmed" },
+              managementUrl: "https://savia.test/manage/private-token",
+            },
+          });
+        }
+        return Response.json({
+          data: { ...catalog, captcha: { captchaProvider: "disabled" } },
+        });
+      }),
+    );
+
+    mountPage();
+    await chooseAvailability();
+    const email = screen.getByLabelText("Email");
+    fireEvent.change(screen.getByLabelText("Your name"), {
+      target: { value: "Casey" },
+    });
+    fireEvent.change(email, { target: { value: "casey@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Book appointment" }));
+    await screen.findByRole("alert");
+
+    if (step === "review") {
+      fireEvent.change(email, { target: { value: "other@example.test" } });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Go back to retry the previous booking with its original contact details.",
+      );
+      expect(
+        screen.getByRole("button", { name: "Retry booking" }),
+      ).toBeDisabled();
+      fireEvent.submit(email.closest("form")!);
+      expect(posts).toHaveLength(1);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    if (step === "calendar") {
+      fireEvent.click(await screen.findByRole("button", { name: "10:00 AM" }));
+      expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry previous booking" }),
+    );
+
+    expect(await screen.findByText("Appointment confirmed")).toBeVisible();
+    expect(posts).toEqual([posts[0], posts[0]]);
+  },
+);
+
 it("renews verification for the original request when retrying from a calendar with no slots", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));

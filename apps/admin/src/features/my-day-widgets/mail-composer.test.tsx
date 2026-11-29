@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MailComposer } from "./mail-composer";
 import { MailContextSelector } from "./mail-context-selector";
 import type { PersonalMailLike } from "./use-my-day-mail";
+import { ApiClientError } from "@/api/api-client";
 afterEach(cleanup);
 const connections = [
   {
@@ -69,6 +70,44 @@ it("retains prose while switching accounts and sends only after explicit click",
     body: "My introduction",
   });
 });
+it.each(["disconnected", "replaced"])(
+  "preserves the draft and requires an explicit sender when the account is %s",
+  (change) => {
+    const input = props();
+    const gmail = {
+      ...connections[0]!,
+      id: "gmail-connection",
+      updatedAt: "2026-10-04T10:00:00.000Z",
+    };
+    const view = render(
+      <MailComposer {...input} connections={[gmail, connections[1]!]} />,
+    );
+    fill();
+    expect(screen.getByLabelText("Enviar desde")).toHaveValue("gmail");
+
+    const available =
+      change === "disconnected"
+        ? connections[1]!
+        : { ...gmail, updatedAt: "2026-10-04T11:00:00.000Z" };
+    view.rerender(<MailComposer {...input} connections={[available]} />);
+
+    const sender = screen.getByLabelText("Enviar desde");
+    const submit = screen.getByRole("button", { name: "Enviar correo" });
+    expect(sender).toBeEnabled();
+    expect(sender).toHaveValue("");
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText("Para")).toHaveValue("ana@example.com");
+    expect(screen.getByLabelText("Asunto")).toHaveValue("Review");
+    expect(screen.getByLabelText("Mensaje")).toHaveValue("My introduction");
+    fireEvent.submit(submit.closest("form")!);
+    expect(input.personalIntegrations.sendMail).not.toHaveBeenCalled();
+
+    fireEvent.change(sender, { target: { value: available.provider } });
+    expect(sender).toHaveValue(available.provider);
+    expect(submit).toBeEnabled();
+    expect(input.personalIntegrations.sendMail).not.toHaveBeenCalled();
+  },
+);
 it("retains draft on unknown outcome and does not retry or double send", async () => {
   const input = props();
   let reject!: (error: Error) => void;
@@ -84,6 +123,47 @@ it("retains draft on unknown outcome and does not retry or double send", async (
   await act(async () => reject(new Error("network timeout")));
   expect(screen.getByRole("alert")).toHaveTextContent("Enviados");
   expect(screen.getByLabelText("Mensaje")).toHaveValue("My introduction");
+  expect(input.personalIntegrations.sendMail).toHaveBeenCalledTimes(1);
+});
+it("refreshes the sender list and preserves the draft when the API reports a changed sender", async () => {
+  const gmail = {
+    ...connections[0]!,
+    id: "gmail-connection",
+    updatedAt: "2026-10-04T10:00:00.000Z",
+  };
+  const input = { ...props(), connections: [gmail], onSenderChanged: vi.fn() };
+  vi.mocked(input.personalIntegrations.sendMail).mockRejectedValueOnce(
+    new ApiClientError(
+      409,
+      "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+      "The mail connection changed",
+    ),
+  );
+  const view = render(<MailComposer {...input} />);
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "Enviar correo" }));
+  await waitFor(() => expect(input.onSenderChanged).toHaveBeenCalledOnce());
+
+  expect(input.personalIntegrations.sendMail).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedConnectionId: gmail.id,
+      expectedConnectionUpdatedAt: gmail.updatedAt,
+    }),
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Cambió la cuenta remitente",
+  );
+  expect(screen.getByLabelText("Mensaje")).toHaveValue("My introduction");
+  expect(screen.getByRole("button", { name: "Enviar correo" })).toBeDisabled();
+  expect(input.onOpenChange).not.toHaveBeenCalled();
+
+  const replacement = { ...gmail, updatedAt: "2026-10-04T11:00:00.000Z" };
+  view.rerender(<MailComposer {...input} connections={[replacement]} />);
+  expect(screen.getByRole("button", { name: "Enviar correo" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Enviar desde"), {
+    target: { value: "gmail" },
+  });
+  expect(screen.getByRole("button", { name: "Enviar correo" })).toBeEnabled();
   expect(input.personalIntegrations.sendMail).toHaveBeenCalledTimes(1);
 });
 it("inserts only selected readable fields and sends their context reference", async () => {

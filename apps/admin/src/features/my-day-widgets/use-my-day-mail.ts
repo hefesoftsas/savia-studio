@@ -52,6 +52,7 @@ export type MailState = {
   newMessageCount?: number;
   dismissNewMessages?(): void;
   refresh(): Promise<void>;
+  reloadConnections?(): void;
 };
 type MailError =
   | string
@@ -417,6 +418,13 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
     },
     [client, refresh],
   );
+  const reloadConnections = useCallback(() => {
+    if (!client) return;
+    ++revision.current;
+    pending.current = null;
+    client.clearCache?.();
+    if (canRefreshMail()) void refresh();
+  }, [client, refresh]);
   useEffect(() => {
     knownMessages.current.clear();
     continuations.current.clear();
@@ -435,18 +443,11 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       setSessionRevision((value) => value + 1);
       if (canRefreshMail()) void refresh();
     };
-    const connectionsChanged = () => {
-      if (!client) return;
-      ++revision.current;
-      pending.current = null;
-      client.clearCache?.();
-      if (canRefreshMail()) void refresh();
-    };
     window.addEventListener("savia:principal-changed", clear);
     window.addEventListener("savia:session-cleared", clear);
     window.addEventListener(
       "savia:personal-integrations-changed",
-      connectionsChanged,
+      reloadConnections,
     );
     return () => {
       ++revision.current;
@@ -455,10 +456,10 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
       window.removeEventListener("savia:session-cleared", clear);
       window.removeEventListener(
         "savia:personal-integrations-changed",
-        connectionsChanged,
+        reloadConnections,
       );
     };
-  }, [client, refresh]);
+  }, [client, refresh, reloadConnections]);
   useEffect(() => {
     const resume = () => {
       const available = canRefreshMail();
@@ -491,6 +492,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
     sessionRevision,
     paginationRevision,
     refresh,
+    reloadConnections,
     loadMore,
     dismissNewMessages,
   };

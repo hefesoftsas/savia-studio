@@ -436,6 +436,9 @@ const sendMailRoute = createRoute({
     400: { description: "Invalid mail" },
     403: { description: "Context access denied" },
     404: { description: "Context record missing" },
+    409: {
+      description: "Mailbox connection changed; confirm again before sending",
+    },
     502: { description: "Provider request failed" },
     503: { description: "Connection unavailable" },
   },

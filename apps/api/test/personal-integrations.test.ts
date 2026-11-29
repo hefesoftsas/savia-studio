@@ -4103,6 +4103,80 @@ describe("personal integration providers", () => {
     expect(nango.proxy).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects composer mail when the same sender connection has a stale revision", async () => {
+    const nango = fakeNango();
+    nango.proxy.mockResolvedValue(Response.json({ id: "sent" }));
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'outlook', 'outlook-replaced', 'outlook-savia', 'connected', '[]', ?, ?)`,
+    )
+      .bind(
+        "composer-outlook-stale-revision",
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-02T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+    const send = (connectionUpdatedAt: string) =>
+      app.request("https://savia.test/v1/personal-integrations/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "outlook",
+          expectedConnectionId: "composer-outlook-stale-revision",
+          expectedConnectionUpdatedAt: connectionUpdatedAt,
+          to: ["recipient@example.com"],
+          subject: "Update",
+          body: "Please review.",
+        }),
+      });
+
+    const response = await send("2026-01-01T00:00:00.000Z");
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).not.toHaveBeenCalled();
+
+    expect((await send("2026-01-02T00:00:00.000Z")).status).toBe(200);
+    expect(nango.proxy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        connection: expect.objectContaining({
+          nangoConnectionId: "outlook-replaced",
+        }),
+      }),
+    );
+  });
+
+  it("returns a connection-changed conflict when a versioned sender is missing", async () => {
+    const nango = fakeNango();
+    const app = configuredApp(nango);
+    const response = await app.request(
+      "https://savia.test/v1/personal-integrations/messages",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "gmail",
+          expectedConnectionId: "removed-gmail-connection",
+          expectedConnectionUpdatedAt: "mail-revision-one",
+          to: ["recipient@example.com"],
+          subject: "Update",
+          body: "Please review.",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).not.toHaveBeenCalled();
+  });
+
   it("executes a Gmail send only from an already-confirmed caller action", async () => {
     const nango = fakeNango();
     nango.proxy.mockResolvedValueOnce(Response.json({ id: "sent-message-1" }));
