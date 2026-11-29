@@ -24,6 +24,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useMessages, useAppLocale } from "@/i18n/core";
+import { isReadAccessDenied } from "@/queries/read-state";
 import { OfficeSharePanel } from "./office-share-panel";
 import { officeSuiteMessages } from "./messages";
 import { StorageProviderIcon } from "./storage-provider-icon";
@@ -182,12 +183,19 @@ export function OfficeSuitePage({
         );
       }
     } catch (error) {
-      if (mounted.current && generation === loadGeneration.current)
-        setLoadError(
-          error instanceof Error
-            ? error.message
-            : t("Could not load documents."),
+      if (!mounted.current || generation !== loadGeneration.current) return;
+      if (isReadAccessDenied(error)) {
+        setDocuments([]);
+        setShareTarget(undefined);
+        setShareNotice(false);
+        setSaved(false);
+        setDeleteTarget((current) =>
+          current?.kind === "local" ? undefined : current,
         );
+      }
+      setLoadError(
+        error instanceof Error ? error.message : t("Could not load documents."),
+      );
     } finally {
       if (mounted.current && generation === loadGeneration.current)
         setLoading(false);
@@ -228,13 +236,11 @@ export function OfficeSuitePage({
           ? "all"
           : current,
       );
-      setStorage((current) =>
-        current === "savia" || available.has(current) ? current : "savia",
-      );
     } else {
-      setConnectedProviders([]);
-      setStorage("savia");
-      setStorageFilter("all");
+      if (isReadAccessDenied(providerResult.reason)) {
+        setConnectedProviders([]);
+        setStorageFilter("all");
+      }
       setProviderError(t("Could not load connected storage providers."));
     }
     if (documentsResult.status === "fulfilled") {
@@ -242,6 +248,13 @@ export function OfficeSuitePage({
         documentsResult.value.data.filter(isConnectedOfficeDocument),
       );
     } else {
+      if (isReadAccessDenied(documentsResult.reason)) {
+        setConnectedDocuments([]);
+        setConnectedSaved(undefined);
+        setDeleteTarget((current) =>
+          current?.kind === "connected" ? undefined : current,
+        );
+      }
       setConnectedDocumentsError(
         t("Could not load connected-drive documents."),
       );
@@ -316,20 +329,32 @@ export function OfficeSuitePage({
   const hasOneDrive = connectedProviders.some((entry) =>
     entry.provider.startsWith("onedrive_"),
   );
+  const storageUnavailable =
+    storage !== "savia" &&
+    !connectedProviders.some((entry) => entry.provider === storage);
+  const canSaveToStorage =
+    storage === "savia" ||
+    (!connectedLoading && !providerError && !storageUnavailable);
   async function removeDocument() {
     if (!deleteTarget || deletingRef.current) return;
     const target = deleteTarget;
+    const isLocal = target.kind === "local";
     const context = contextGeneration.current;
     deletingRef.current = true;
     setDeleting(true);
     setDeleteError("");
-    // Invalidate list requests started before deletion so they cannot restore it.
-    ++loadGeneration.current;
-    ++connectedLoadGeneration.current;
+    // Invalidate earlier reads of the affected list so they cannot restore the item.
+    if (isLocal) {
+      ++loadGeneration.current;
+      setLoading(false);
+    } else {
+      ++connectedLoadGeneration.current;
+      setConnectedLoading(false);
+    }
     try {
       await services.apiClient.delete(
-        `${target.kind === "local" ? base : connectedBase}/${encodeURIComponent(target.document.id)}`,
-        target.kind === "local"
+        `${isLocal ? base : connectedBase}/${encodeURIComponent(target.document.id)}`,
+        isLocal
           ? {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ version: target.document.version }),
@@ -337,7 +362,7 @@ export function OfficeSuitePage({
           : undefined,
       );
       if (!mounted.current || context !== contextGeneration.current) return;
-      if (target.kind === "local") {
+      if (isLocal) {
         setDocuments((current) =>
           current.filter((item) => item.id !== target.document.id),
         );
@@ -357,20 +382,16 @@ export function OfficeSuitePage({
             : t("Could not delete the document. Try again."),
         );
         // A version conflict needs the current summary before retrying.
-        await Promise.all([load(), loadConnected()]);
+        await (isLocal ? load() : loadConnected());
       }
     } finally {
       deletingRef.current = false;
       if (mounted.current) setDeleting(false);
-      if (mounted.current && context === contextGeneration.current) {
-        setLoading(false);
-        setConnectedLoading(false);
-      }
     }
   }
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (creatingRef.current || !name.trim()) return;
+    if (creatingRef.current || !name.trim() || !canSaveToStorage) return;
     const context = contextGeneration.current;
     creatingRef.current = true;
     setCreating(true);
@@ -584,6 +605,13 @@ export function OfficeSuitePage({
                 className="h-11 w-full rounded-md border border-input bg-background pl-10 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10"
               >
                 <option value="savia">{t("Savia (default)")}</option>
+                {storage !== "savia" && storageUnavailable && (
+                  <option value={storage} disabled>
+                    {t("%{provider} (unavailable)", {
+                      provider: cloudProviderLabel(storage),
+                    })}
+                  </option>
+                )}
                 {connectedProviders.map((provider) => (
                   <option key={provider.provider} value={provider.provider}>
                     {cloudProviderLabel(provider.provider)}
@@ -597,8 +625,19 @@ export function OfficeSuitePage({
                 "Savia stores the document content. Connected-drive entries save a reference in Savia.",
               )}
             </p>
+            {storage !== "savia" && connectedLoading && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("Checking connected storage…")}
+              </p>
+            )}
+            {storageUnavailable && !connectedLoading && !providerError && (
+              <p role="alert" className="text-sm text-destructive">
+                {t("Choose an available storage location before saving.")}
+              </p>
+            )}
             {!connectedLoading &&
             !providerError &&
+            storage === "savia" &&
             !connectedProviders.length ? (
               <p className="text-xs text-muted-foreground">
                 {t(
@@ -648,7 +687,7 @@ export function OfficeSuitePage({
             <Button
               type="submit"
               className="max-sm:h-11"
-              disabled={creating || !name.trim()}
+              disabled={creating || !name.trim() || !canSaveToStorage}
             >
               <Plus className="size-4" aria-hidden="true" />
               {t(creating ? "Creating…" : "Create and save")}
@@ -1060,7 +1099,12 @@ export function OfficeSuitePage({
             </Button>
             <Button
               variant="destructive"
-              disabled={deleting || loading}
+              disabled={
+                deleting ||
+                (deleteTarget?.kind === "connected"
+                  ? connectedLoading
+                  : loading)
+              }
               onClick={() => void removeDocument()}
             >
               {t(

@@ -140,6 +140,12 @@ summary:focus-visible {
   margin: 0 0 5px;
   max-width: 75ch;
 }
+.office-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
 .office-footer {
   position: relative;
   display: flex;

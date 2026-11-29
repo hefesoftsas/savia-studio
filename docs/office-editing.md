@@ -26,12 +26,18 @@ Files are private to their owner by default and can be shared with selected
 active members of the same workspace. Document bytes stay in R2 and metadata,
 sharing permissions and immutable revision history stay in D1. Returning to the
 list refreshes its current versions. There is no browser document persistence.
+Temporary list errors retain the last loaded documents for that source. An
+access denial clears that source's list and closes its open sharing or removal
+dialog. Documents from other sources remain available if their reads succeed.
+Removing a document updates the list for that storage source.
 
 The editor shows a discreet ZetaOffice attribution in its loading screen and
 footer. Product navigation and creation controls use **Office suite**.
 The editor uses the native ZetaOffice interface, including its menus, toolbars,
 rulers and sidebar. Savia provides the document header, save action and revision
 history around the native editor.
+If a temporary connection or server failure prevents the initial file read,
+use **Retry opening** to load the latest version in the same tab.
 
 ## Generated assistant drafts
 
@@ -75,6 +81,9 @@ server-side Nango connection belonging to the caller. OAuth tokens and Nango
 connection identifiers are never exposed to the frontend.
 The connection is checked again immediately before creation; changing the
 connected account cancels that attempt before sending a provider request.
+If Office cannot confirm the selected storage, the form keeps the draft and its
+destination. Retry the storage lookup or explicitly choose an available location
+before saving.
 OneDrive file identifiers are retained as opaque values, while editor links
 are validated separately.
 

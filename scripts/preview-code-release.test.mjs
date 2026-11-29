@@ -191,6 +191,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/office-suite/messages.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",
@@ -226,6 +227,8 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/studio-engine/cache.ts",
     "apps/admin/src/queries/query-keys.ts",
     "apps/admin/src/queries/config.ts",
+    "apps/admin/src/features/office-suite/helpers.ts",
+    "apps/admin/src/features/office-suite/config.ts",
     "apps/admin/package.json",
     "apps/admin/wrangler.preview.jsonc",
     "apps/admin/build/manual-chunks.ts",
@@ -244,6 +247,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/office-suite/messages.ts",
   ]) {
     assert.equal(classifyPreviewCodeChanges([file(path, null)]), null);
     assert.equal(

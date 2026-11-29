@@ -37,6 +37,89 @@ it("reports denied access without starting the office engine", async () => {
   render(<OfficePage search="?base=%2Fv1%2Fdynamic-crm%2F1&file=file-1" />);
   expect(await screen.findByRole("alert")).toHaveTextContent("permiso");
   expect(loadOfficeEngine).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "Reintentar apertura" }),
+  ).toBeNull();
+});
+
+it.each(["metadata", "download"])(
+  "retries a temporary Office %s failure before starting the editor",
+  async (failure) => {
+    const open = vi.fn(async () => {});
+    vi.mocked(loadOfficeEngine).mockResolvedValue({
+      open,
+      save: vi.fn(),
+      dispose: vi.fn(),
+    });
+    let metadataReads = 0;
+    const fetcher = vi.fn(
+      async (input: RequestInfo | URL, _init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/office")) {
+          metadataReads++;
+          if (failure === "metadata" && metadataReads === 1)
+            return Response.json(
+              { error: "Office temporarily unavailable" },
+              { status: 503 },
+            );
+          return Response.json({
+            data: { ...editableDocument, version: metadataReads },
+          });
+        }
+        if (url.endsWith("/revisions/1/download"))
+          return Response.json(
+            { error: "Office temporarily unavailable" },
+            { status: 503 },
+          );
+        if (url.endsWith("/revisions/2/download"))
+          return new Response(new Uint8Array([3, 4]));
+        return Response.json({ data: [] });
+      },
+    );
+    vi.stubGlobal("fetch", fetcher);
+    render(<OfficePage search="?base=%2Fv1%2Foffice-documents&file=file-1" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Office temporarily unavailable",
+    );
+    expect(loadOfficeEngine).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reintentar apertura" }),
+    );
+    expect(await screen.findByText("Guardado en Savia")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      new Uint8Array([3, 4]),
+      "policy.docx",
+      {
+        readOnly: false,
+      },
+    );
+    expect(metadataReads).toBe(2);
+    expect(
+      fetcher.mock.calls.every(([, init]) => init?.method !== "POST"),
+    ).toBe(true);
+  },
+);
+
+it("does not offer to restart an Office engine that has begun loading", async () => {
+  vi.mocked(loadOfficeEngine).mockRejectedValueOnce(
+    new TypeError("Engine failed"),
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input) =>
+      String(input).endsWith("/office")
+        ? Response.json({ data: editableDocument })
+        : new Response(new Uint8Array([1, 2])),
+    ),
+  );
+  render(<OfficePage search="?base=%2Fv1%2Foffice-documents&file=file-1" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Engine failed");
+  expect(
+    screen.queryByRole("button", { name: "Reintentar apertura" }),
+  ).toBeNull();
+  expect(screen.getByRole("link", { name: "Volver a Savia" })).toBeVisible();
 });
 
 it("opens readers without edit actions and downloads the original bytes", async () => {
