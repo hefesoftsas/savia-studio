@@ -460,6 +460,16 @@ export const widgetMessages = {
       "Escreva a mensagem e confira os dados antes de enviá-la pela sua conta conectada.",
     ],
   "Send from": ["Enviar desde", "Send from", "Enviar de"],
+  "Select a sender account": [
+    "Selecciona una cuenta remitente",
+    "Select a sender account",
+    "Selecione uma conta remetente",
+  ],
+  "Your sender account changed. Select a connected account before sending.": [
+    "Cambió la cuenta remitente. Elige una cuenta conectada antes de enviar.",
+    "Your sender account changed. Select a connected account before sending.",
+    "A conta remetente mudou. Selecione uma conta conectada antes de enviar.",
+  ],
   "Connected account": [
     "Cuenta conectada",
     "Connected account",

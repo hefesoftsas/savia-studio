@@ -16601,6 +16601,8 @@ export interface paths {
           "application/json": {
             /** @enum {string} */
             provider: "gmail" | "outlook";
+            connectionId?: string;
+            connectionUpdatedAt?: string;
             to: string[];
             subject: string;
             body: string;
@@ -16646,6 +16648,13 @@ export interface paths {
         };
         /** @description Context record missing */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Mailbox connection changed; confirm again before sending */
+        409: {
           headers: {
             [name: string]: unknown;
           };

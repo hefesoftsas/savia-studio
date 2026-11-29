@@ -2878,8 +2878,33 @@ export class PersonalIntegrationOperations {
     const parsed = sendPersonalMailSchema.safeParse(mail);
     if (!parsed.success)
       throw new PersonalIntegrationInputError("The email details are invalid");
-    const { provider, to, subject, body } = parsed.data;
-    const connection = await this.connectedConnection(principalId, provider);
+    const {
+      provider,
+      to,
+      subject,
+      body,
+      connectionId: expectedConnectionId,
+      connectionUpdatedAt: expectedConnectionUpdatedAt,
+    } = parsed.data;
+    const isVersioned =
+      expectedConnectionId !== undefined ||
+      expectedConnectionUpdatedAt !== undefined;
+    const connection = isVersioned
+      ? await this.repository.findActiveConnection(principalId, provider)
+      : await this.connectedConnection(principalId, provider);
+    if (!connection || connection.status !== "connected") {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
+      throw new PersonalIntegrationUnavailableError(
+        "The personal integration connection is not ready",
+      );
+    }
+    if (
+      (expectedConnectionId !== undefined &&
+        connection.id !== expectedConnectionId) ||
+      (expectedConnectionUpdatedAt !== undefined &&
+        connection.updatedAt !== expectedConnectionUpdatedAt)
+    )
+      throw new PersonalIntegrationConnectionChangedError();
     const request =
       provider === "gmail"
         ? {

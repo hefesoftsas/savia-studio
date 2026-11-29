@@ -5,7 +5,6 @@ import { ApiClientError } from "@/api/api-client";
 import {
   sendPersonalMailSchema,
   type MailContextReference,
-  type PersonalMailProvider,
 } from "@savia/studio-shared/mail-contracts";
 import {
   Dialog,
@@ -21,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { MailContextSelector, mailSelectClass } from "./mail-context-selector";
 import {
+  mailConnectionKey,
   mailProviderLabel,
   type PersonalMailLike,
   type MailConnection,
@@ -36,6 +36,7 @@ export function MailComposer({
   personalIntegrations,
   connections,
   sessionRevision,
+  onSenderChanged,
   onSent,
 }: {
   open: boolean;
@@ -44,13 +45,15 @@ export function MailComposer({
   personalIntegrations: PersonalMailLike;
   connections: MailConnection[];
   sessionRevision: number;
+  onSenderChanged?: () => void;
   onSent?: () => void;
 }) {
   const locale = useAppLocale();
   const uiLocale = intlLocale(locale);
   const t = useMessages(widgetMessages);
-  const [provider, setProvider] = useState<PersonalMailProvider>(
-    connections[0]?.provider ?? "gmail",
+  const [senderKey, setSenderKey] = useState<string | null>(null);
+  const [rejectedSenderKeys, setRejectedSenderKeys] = useState(
+    () => new Set<string>(),
   );
   const [to, setTo] = useState("");
   const [subject, setSubject] = useState("");
@@ -73,20 +76,41 @@ export function MailComposer({
     ++generation.current;
     inFlight.current = false;
     setSending(false);
+    setSenderKey(null);
+    setRejectedSenderKeys(new Set());
     reset();
     return () => {
       ++generation.current;
     };
   }, [sessionRevision, personalIntegrations]);
-  const selectedProvider = connections.some(
-    (connection) => connection.provider === provider,
-  )
-    ? provider
-    : connections[0]?.provider;
+  const availableSenders = connections.filter(
+    (connection) => !rejectedSenderKeys.has(mailConnectionKey(connection)),
+  );
+  const initialSender = availableSenders[0];
+  const initialSenderKey = initialSender
+    ? mailConnectionKey(initialSender)
+    : null;
+  useEffect(() => {
+    if (open && senderKey === null && initialSenderKey !== null)
+      setSenderKey(initialSenderKey);
+  }, [open, senderKey, initialSenderKey]);
+  const selectedSender =
+    senderKey === null
+      ? initialSender
+      : availableSenders.find(
+          (connection) => mailConnectionKey(connection) === senderKey,
+        );
+  const senderChanged = senderKey !== null && !selectedSender;
   async function send() {
-    if (inFlight.current) return;
+    if (inFlight.current || !selectedSender) return;
     const parsed = sendPersonalMailSchema.safeParse({
-      provider: selectedProvider,
+      provider: selectedSender.provider,
+      ...(selectedSender.id === undefined
+        ? {}
+        : { connectionId: selectedSender.id }),
+      ...(selectedSender.updatedAt === undefined
+        ? {}
+        : { connectionUpdatedAt: selectedSender.updatedAt }),
       to: to
         .split(/[,;]/)
         .map((address) => address.trim())
@@ -102,6 +126,8 @@ export function MailComposer({
       return;
     }
     const current = generation.current;
+    const confirmedSenderKey = mailConnectionKey(selectedSender);
+    setSenderKey(confirmedSenderKey);
     inFlight.current = true;
     setSending(true);
     setFeedback(null);
@@ -113,6 +139,14 @@ export function MailComposer({
       onOpenChange(false);
     } catch (error) {
       if (current !== generation.current) return;
+      if (
+        error instanceof ApiClientError &&
+        error.code === "PERSONAL_INTEGRATION_CONNECTION_CHANGED"
+      ) {
+        setRejectedSenderKeys((keys) => new Set(keys).add(confirmedSenderKey));
+        onSenderChanged?.();
+        return;
+      }
       setFeedback(
         error instanceof ApiClientError &&
           [400, 403, 404, 503].includes(error.status)
@@ -159,19 +193,45 @@ export function MailComposer({
             <select
               id="mail-provider"
               className={mailSelectClass}
-              disabled={sending || connections.length < 2}
-              value={selectedProvider ?? ""}
-              onChange={(event) =>
-                setProvider(event.target.value as PersonalMailProvider)
+              disabled={
+                sending ||
+                availableSenders.length === 0 ||
+                (availableSenders.length === 1 && !!selectedSender)
               }
+              value={selectedSender?.provider ?? ""}
+              aria-describedby={
+                senderChanged ? "mail-sender-status" : undefined
+              }
+              onChange={(event) => {
+                const connection = availableSenders.find(
+                  (candidate) => candidate.provider === event.target.value,
+                );
+                if (connection) setSenderKey(mailConnectionKey(connection));
+              }}
             >
-              {connections.map((connection) => (
+              {!selectedSender ? (
+                <option value="" disabled>
+                  {t("Select a sender account")}
+                </option>
+              ) : null}
+              {availableSenders.map((connection) => (
                 <option key={connection.provider} value={connection.provider}>
                   {mailProviderLabel(connection.provider)} ·{" "}
                   {connection.externalAccountLabel ?? t("Connected account")}
                 </option>
               ))}
             </select>
+            {senderChanged ? (
+              <p
+                id="mail-sender-status"
+                role="status"
+                className="text-sm text-muted-foreground"
+              >
+                {t(
+                  "Your sender account changed. Select a connected account before sending.",
+                )}
+              </p>
+            ) : null}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="mail-to">{t("To")}</Label>
@@ -319,7 +379,7 @@ export function MailComposer({
             >
               {t("Cancel")}
             </Button>
-            <Button type="submit" disabled={sending || !selectedProvider}>
+            <Button type="submit" disabled={sending || !selectedSender}>
               {sending ? t("Sending…") : t("Send email")}
             </Button>
           </DialogFooter>

@@ -613,6 +613,7 @@ export function MyDayWidgetsSection({
         <MailComposer
           key={mail.sessionRevision}
           open={composeOpen}
+          onSenderChanged={mail.reloadConnections}
           onSent={() => setFeedback({ key: "Email sent." })}
           onOpenChange={(open) => {
             setComposeOpen(open);
