@@ -182,6 +182,7 @@ export function CalendarView({
     bounds,
     sources,
     timeZone,
+    checkingCalendars,
   } = agenda;
   useEffect(() => {
     const reset = () => {
@@ -676,7 +677,7 @@ export function CalendarView({
           </button>
         </p>
       ) : null}
-      {sources.loading || agenda.loading ? (
+      {checkingCalendars ? (
         <div
           role="status"
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -686,10 +687,7 @@ export function CalendarView({
         </div>
       ) : null}
       {view === "day" ? (
-        incomplete &&
-        !currentEvents.length &&
-        !sources.loading &&
-        !agenda.loading ? (
+        incomplete && !currentEvents.length && !checkingCalendars ? (
           <div
             role="status"
             className="flex flex-wrap items-center gap-2 rounded-md bg-muted/60 p-3 text-sm text-muted-foreground"
@@ -716,7 +714,7 @@ export function CalendarView({
           <div className="space-y-2">
             {currentEvents.length ? (
               currentEvents.map((event) => eventRow(event))
-            ) : (
+            ) : checkingCalendars ? null : (
               <p className="py-8 text-center text-sm text-muted-foreground">
                 {t("No events for this day.")}
               </p>

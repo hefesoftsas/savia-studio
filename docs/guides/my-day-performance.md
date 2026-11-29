@@ -8,8 +8,10 @@ identity changes; it is never written to browser storage.
 
 Calendar providers load independently after the connected calendars are known.
 As each provider responds, its events appear without waiting for slower
-providers. A failed provider is reported as a partial synchronization failure;
-events already shown for that provider remain visible during refresh. An
+providers. The day view keeps its loading indicator while any calendar is still
+being checked and reports an empty day only after the reads finish successfully.
+A failed provider is reported as a partial synchronization failure. Events
+already shown for that provider remain visible during refresh. An
 explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.

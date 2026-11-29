@@ -115,54 +115,99 @@ it("does not request documents while the office suite is disabled", async () => 
   expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
 
-it("keeps Savia documents visible when connected-drive loading fails", async () => {
-  const apiClient = {
-    get: vi.fn(async (path: string) => {
-      if (path === "/v1/office-settings") return { data: { enabled: true } };
-      if (path === "/v1/office-documents")
-        return {
-          data: [
-            {
-              id: "saved-1",
-              name: "Available Savia document",
-              updatedAt: "2026-10-03T12:00:00Z",
-            },
-          ],
-        };
-      if (path === "/v1/connected-office-documents")
-        throw new Error("connected drive unavailable");
-      throw new Error(`Unexpected API path: ${path}`);
-    }),
-  };
+it.each([
+  {
+    available: "/v1/office-documents",
+    pending: "/v1/connected-office-documents",
+    document: {
+      id: "saved-1",
+      name: "Available Savia document",
+      updatedAt: "2026-10-03T12:00:00Z",
+    },
+  },
+  {
+    available: "/v1/connected-office-documents",
+    pending: "/v1/office-documents",
+    document: {
+      id: "drive-1",
+      name: "Available connected document",
+      provider: "google_drive",
+      url: "https://drive.google.com/file/d/1",
+      createdAt: "2026-10-03T12:00:00Z",
+    },
+  },
+])(
+  "shows documents from $available before the other source settles",
+  async ({ available, pending, document }) => {
+    let failPending!: (error: Error) => void;
+    const pendingRead = new Promise<never>((_resolve, reject) => {
+      failPending = reject;
+    });
+    const apiClient = {
+      get: vi.fn(async (path: string) => {
+        if (path === "/v1/office-settings") return { data: { enabled: true } };
+        if (path === available) return { data: [document] };
+        if (path === pending) return pendingRead;
+        throw new Error(`Unexpected API path: ${path}`);
+      }),
+    };
 
-  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+    render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+    const documentLink = { name: new RegExp(document.name) };
+    let earlyLink!: HTMLElement;
+    try {
+      earlyLink = await screen.findByRole("link", documentLink);
+      expect(earlyLink).toBeVisible();
+      expect(screen.getByRole("status")).toHaveTextContent("Updating");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No recent documents yet."),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        failPending(new Error("Source unavailable"));
+        await pendingRead.catch(() => undefined);
+      });
+    }
 
-  expect(
-    await screen.findByRole("link", { name: /Available Savia document/ }),
-  ).toBeVisible();
-  expect(
-    screen.getByText(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "One document source could not be loaded. Showing available documents.",
-    ),
-  ).toBeVisible();
-  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(
-    screen.queryByText("No recent documents yet."),
-  ).not.toBeInTheDocument();
-});
+    );
+    expect(screen.getByRole("link", documentLink)).toBe(earlyLink);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  },
+);
 
 it("does not claim an empty complete list if the other source fails", async () => {
+  let failConnected!: (error: Error) => void;
+  const connectedRead = new Promise<never>((_resolve, reject) => {
+    failConnected = reject;
+  });
   const apiClient = {
     get: vi.fn(async (path: string) => {
       if (path === "/v1/office-settings") return { data: { enabled: true } };
       if (path === "/v1/office-documents") return { data: [] };
-      if (path === "/v1/connected-office-documents")
-        throw new Error("connected drive unavailable");
+      if (path === "/v1/connected-office-documents") return connectedRead;
       throw new Error(`Unexpected API path: ${path}`);
     }),
   };
 
   render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+
+  try {
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(3));
+    expect(
+      screen.getByRole("status", { name: "Loading recent documents" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("No recent documents yet."),
+    ).not.toBeInTheDocument();
+  } finally {
+    await act(async () => {
+      failConnected(new Error("Connected drive unavailable"));
+      await connectedRead.catch(() => undefined);
+    });
+  }
 
   expect(
     await screen.findByText(
@@ -481,6 +526,58 @@ it("ignores an office settings response from the previous principal", async () =
     screen.queryByText("No recent documents yet."),
   ).not.toBeInTheDocument();
   expect(apiClient.get).toHaveBeenCalledTimes(2);
+});
+
+it("ignores a pending document source after switching workspace", async () => {
+  let previousWorkspace = true;
+  const previousConnected = {
+    data: [
+      {
+        id: "drive-1",
+        name: "Previous connected document",
+        provider: "google_drive",
+        url: "https://drive.google.com/file/d/1",
+        createdAt: "2026-10-03T12:00:00Z",
+      },
+    ],
+  };
+  let finishConnected!: (value: typeof previousConnected) => void;
+  const pendingConnected = new Promise<typeof previousConnected>((resolve) => {
+    finishConnected = resolve;
+  });
+  const apiClient = {
+    get: vi.fn(async (path: string) => {
+      if (path === "/v1/office-settings")
+        return { data: { enabled: previousWorkspace } };
+      if (path === "/v1/office-documents")
+        return {
+          data: [
+            {
+              id: "saved-1",
+              name: "Previous Savia document",
+              updatedAt: "2026-10-03T12:00:00Z",
+            },
+          ],
+        };
+      if (path === "/v1/connected-office-documents") return pendingConnected;
+      throw new Error(`Unexpected API path: ${path}`);
+    }),
+  };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+  try {
+    expect(
+      await screen.findByRole("link", { name: /Previous Savia document/ }),
+    ).toBeVisible();
+    previousWorkspace = false;
+    act(() => window.dispatchEvent(new Event("savia:active-tenant-changed")));
+    expect(
+      await screen.findByText("Office suite is disabled for this workspace."),
+    ).toBeVisible();
+  } finally {
+    await act(async () => finishConnected(previousConnected));
+  }
+  expect(screen.queryByRole("link", { name: /Previous/ })).toBeNull();
 });
 
 it("lets the user add the office documents system widget", async () => {

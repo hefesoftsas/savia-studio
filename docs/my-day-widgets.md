@@ -34,6 +34,8 @@ The widget merges private Savia files and connected-drive links by their update
 or creation time, opens each document in a new tab, and links to the Office
 suite to create a document. It reads no document lists while Office suite is
 disabled for the active tenant, and stores no document data in browser storage.
+The widget shows documents from each source as soon as that source responds.
+It keeps a loading indicator until both sources finish.
 If one document source fails, the widget shows up to five documents with a
 notice that the list is incomplete and a retry action. A temporarily unavailable
 source retains its recent links and **View all documents** when older files are
