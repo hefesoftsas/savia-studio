@@ -157,7 +157,15 @@ type WidgetSchemaRequest = {
   revision: number;
   result: WidgetSchemaResult;
   refreshFailed?: boolean;
+  retryAt?: number;
 };
+
+const RATE_LIMIT_RETRY_MS = 15_000;
+
+function widgetRetryAt(error: unknown): number | undefined {
+  if (error instanceof ApiClientError && error.status === 429)
+    return retryDeadlineFromError(error) ?? Date.now() + RATE_LIMIT_RETRY_MS;
+}
 
 function isTemporaryWidgetError(error: unknown): boolean {
   return error instanceof ApiClientError
@@ -170,17 +178,22 @@ function isTemporaryWidgetError(error: unknown): boolean {
 
 function WidgetSchemaFallback({
   status,
+  error,
   retry,
+  retryDisabled,
 }: {
   status: "pending" | "missing" | "failed";
+  error?: string;
   retry: () => void;
+  retryDisabled: boolean;
 }) {
   const t = useMessages(widgetMessages);
   if (status === "failed")
     return (
       <WidgetError
-        message={t("Could not read this collection.")}
+        message={error ?? t("Could not read this collection.")}
         onRetry={retry}
+        retryDisabled={retryDisabled}
       />
     );
   if (status === "missing")
@@ -199,9 +212,12 @@ function useWidgetSchema(
   widget: Extract<MyDayWidget, { apiBasePath: string; collection: string }>,
 ): WidgetSchemaResult & {
   scope: WidgetReadScope;
+  error?: string;
   retry: () => void;
-  refreshFailed: boolean;
+  retryDisabled: boolean;
 } {
+  const t = useMessages(widgetMessages);
+  const uiLocale = intlLocale(useAppLocale());
   const [request, setRequest] = useState<WidgetSchemaRequest | null>(null);
   const [revision, setRevision] = useState(0);
   const sessionGeneration = useSessionGeneration();
@@ -210,18 +226,32 @@ function useWidgetSchema(
     () => ({ apiClient, apiBasePath, collection, sessionGeneration }),
     [apiClient, apiBasePath, collection, sessionGeneration],
   );
-  const retry = () => setRevision((value) => value + 1);
+  const current = request?.scope === scope ? request : null;
+  const retryAt = current?.retryAt;
+  const retryDisabled = useRetryBlocked(retryAt);
+  const isRateLimited = useEffectEvent(() => retryIsBlocked(retryAt));
+  const retry = () => {
+    if (!retryIsBlocked(retryAt)) setRevision((value) => value + 1);
+  };
   const tenantId = matchTenantApiBasePath(apiBasePath);
   useRealtimeRefresh({
     topics: ["studio"],
     tenantId: Number(tenantId),
     enabled: tenantId !== undefined,
+    blocked: retryDisabled,
     refreshScope: scope,
     refresh: retry,
   });
   useEffect(() => {
     const { apiClient, apiBasePath, collection } = scope;
     if (!apiClient || getLogoutPending()) return;
+    if (isRateLimited()) {
+      // A refresh queued before the 429 arrived must leave Retry available.
+      setRequest((previous) =>
+        previous?.scope === scope ? { ...previous, revision } : previous,
+      );
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     void describeWidgetCollection(apiClient, apiBasePath, collection, {
@@ -230,7 +260,8 @@ function useWidgetSchema(
       (schema) => {
         if (signal.aborted) return;
         setRequest((previous) => {
-          if (!schema) return { scope, revision, result: { status: "missing" } };
+          if (!schema)
+            return { scope, revision, result: { status: "missing" } };
           const prior = previous?.scope === scope ? previous.result : undefined;
           // A metadata reread still refreshes data. Only reuse a result from
           // the same schema when no missing or denied read intervened.
@@ -248,31 +279,41 @@ function useWidgetSchema(
       },
       (error: unknown) => {
         if (signal.aborted) return;
+        const retryAt = widgetRetryAt(error);
         setRequest((previous) => {
           if (
             previous?.scope === scope &&
             previous.result.status === "ready" &&
             isTemporaryWidgetError(error)
           )
-            return { ...previous, revision, refreshFailed: true };
-          return { scope, revision, result: { status: "failed" } };
+            return { ...previous, revision, refreshFailed: true, retryAt };
+          return { scope, revision, result: { status: "failed" }, retryAt };
         });
       },
     );
     return () => controller.abort();
   }, [scope, revision]);
-  const current = request?.scope === scope ? request : null;
+  const currentRevision = current?.revision === revision;
   const result =
-    current &&
-    (current.revision === revision || current.result.status === "ready")
+    current && (currentRevision || current.result.status === "ready")
       ? current.result
       : { status: "pending" as const };
+  let error: string | undefined;
+  if (
+    result.status === "failed" ||
+    (currentRevision && current?.refreshFailed)
+  ) {
+    error = t("Could not read this collection.");
+    const retryTime = formatRetryTime({ status: 429, retryAt }, uiLocale);
+    if (retryTime)
+      error += ` ${t("You can retry from %{p0}.", { p0: retryTime })}`;
+  }
   return {
     ...result,
     scope,
+    error,
     retry,
-    refreshFailed:
-      current?.revision === revision && current.refreshFailed === true,
+    retryDisabled,
   };
 }
 
@@ -282,19 +323,16 @@ function WidgetRefreshStatus({
   onRetry,
   retryDisabled,
 }: {
-  metadata: { refreshFailed: boolean; retry: () => void };
+  metadata: { error?: string; retry: () => void; retryDisabled: boolean };
   error?: string;
   onRetry: () => void;
   retryDisabled?: boolean;
 }) {
-  const t = useMessages(widgetMessages);
   return (
     <ReadRefreshStatus
-      error={
-        metadata.refreshFailed ? t("Could not read this collection.") : error
-      }
-      onRetry={metadata.refreshFailed ? metadata.retry : onRetry}
-      retryDisabled={!metadata.refreshFailed && retryDisabled}
+      error={metadata.error ?? error}
+      onRetry={metadata.error ? metadata.retry : onRetry}
+      retryDisabled={metadata.error ? metadata.retryDisabled : retryDisabled}
     />
   );
 }
@@ -304,8 +342,6 @@ type WidgetReadFailure = {
   retryAt?: number;
   partial: boolean;
 };
-const RATE_LIMIT_RETRY_MS = 15_000;
-
 function useWidgetResult<T extends object>(
   scope: WidgetReadScope,
   schemaRevision: number | undefined,
@@ -322,11 +358,7 @@ function useWidgetResult<T extends object>(
     (result?: { data: T } | { error: unknown; data?: T }) => {
       const requestError =
         result && "error" in result ? result.error : undefined;
-      const retryAt =
-        requestError instanceof ApiClientError && requestError.status === 429
-          ? (retryDeadlineFromError(requestError) ??
-            Date.now() + RATE_LIMIT_RETRY_MS)
-          : undefined;
+      const retryAt = widgetRetryAt(requestError);
       setRequest((previous) => {
         const current =
           previous?.scope === scope &&

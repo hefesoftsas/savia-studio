@@ -88,8 +88,12 @@ for the current selection in its summary, items, chart, or actions widget.
 **Retry** becomes available at that time. Manual and live data refreshes wait
 until then, even if the widget settings or collection metadata change.
 Background collection metadata refreshes also keep the current widget visible
-during a temporary failure. Reading the same collection metadata again keeps
-the current results visible while data refreshes or waits for the retry time.
+during a temporary failure. If reading collection metadata hits a rate limit,
+manual and live metadata retries wait until the time provided by the API or
+for 15 seconds if it supplies no retry time. Live notices received during
+that wait trigger one metadata refresh when the delay ends. Reading the same
+collection metadata again keeps the current results visible while data
+refreshes or waits for the retry time.
 A new collection version, a missing collection, or an authorization failure
 hides those results until a new authorized data read succeeds.
 Collection widgets hide the previous session's data as soon as the session
