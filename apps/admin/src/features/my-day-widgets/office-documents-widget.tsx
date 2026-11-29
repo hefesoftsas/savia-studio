@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { officeEditorUrl } from "@/features/office/office-api";
 import { useMessages } from "@/i18n/core";
+import { isReadAccessDenied } from "@/queries/read-state";
 import {
   StorageProviderIcon,
   providerName,
@@ -45,19 +46,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isAccessDenied(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error.status === 401 || error.status === 403)
-  );
-}
-
 function toRecentDocuments(
   saved: unknown,
   connected: unknown,
-): { documents: RecentDocument[]; hasMore: boolean } {
+): RecentDocument[] {
   const documents: RecentDocument[] = [];
   if (Array.isArray(saved)) {
     for (const entry of saved) {
@@ -107,10 +99,7 @@ function toRecentDocuments(
       });
     }
   }
-  const sorted = documents.sort(
-    (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
-  );
-  return { documents: sorted.slice(0, 5), hasMore: sorted.length > 5 };
+  return documents;
 }
 
 export function OfficeDocumentsWidgetBody({
@@ -166,13 +155,35 @@ export function OfficeDocumentsWidgetBody({
           publish({ status: "disabled", documents: [], hasMore: false });
           return;
         }
+        const readDocuments = async (source: "savia" | "connected") => {
+          const isSavia = source === "savia";
+          try {
+            return await apiClient.get<{ data: unknown[] }>(
+              isSavia
+                ? "/v1/office-documents"
+                : "/v1/connected-office-documents",
+              { signal: AbortSignal.timeout(15_000) },
+            );
+          } catch (error) {
+            if (
+              request === generation.current &&
+              hasCurrentRead &&
+              isReadAccessDenied(error)
+            ) {
+              const current = stateRef.current;
+              publish({
+                ...current,
+                documents: current.documents.filter(
+                  (document) => (document.provider === "savia") !== isSavia,
+                ),
+              });
+            }
+            throw error;
+          }
+        };
         const [savedResult, connectedResult] = await Promise.allSettled([
-          apiClient.get<{ data: unknown[] }>("/v1/office-documents", {
-            signal: AbortSignal.timeout(15_000),
-          }),
-          apiClient.get<{ data: unknown[] }>("/v1/connected-office-documents", {
-            signal: AbortSignal.timeout(15_000),
-          }),
+          readDocuments("savia"),
+          readDocuments("connected"),
         ]);
         if (request !== generation.current) return;
         const saved =
@@ -185,30 +196,25 @@ export function OfficeDocumentsWidgetBody({
           ? previous.documents.filter((document) =>
               document.provider === "savia"
                 ? savedResult.status === "rejected" &&
-                  !isAccessDenied(savedResult.reason)
+                  !isReadAccessDenied(savedResult.reason)
                 : connectedResult.status === "rejected" &&
-                  !isAccessDenied(connectedResult.reason),
+                  !isReadAccessDenied(connectedResult.reason),
             )
           : [];
-        const currentDocuments = toRecentDocuments(saved, connected);
         if (
           savedResult.status === "rejected" &&
           connectedResult.status === "rejected"
         ) {
-          const deniedSaved = isAccessDenied(savedResult.reason);
-          const deniedConnected = isAccessDenied(connectedResult.reason);
-          const retained = hasCurrentRead
-            ? previous.documents.filter((document) =>
-                document.provider === "savia" ? !deniedSaved : !deniedConnected,
-              )
-            : [];
+          const deniedSaved = isReadAccessDenied(savedResult.reason);
+          const deniedConnected = isReadAccessDenied(connectedResult.reason);
           hasSuccessfulRead.current =
             hasCurrentRead &&
             !(deniedSaved && deniedConnected) &&
-            (retained.length > 0 || (!deniedSaved && !deniedConnected));
+            (retainedFromFailedSource.length > 0 ||
+              (!deniedSaved && !deniedConnected));
           publish({
             status: "error",
-            documents: retained,
+            documents: retainedFromFailedSource,
             hasMore: previous.hasMore,
           });
           loadedClientRef.current = apiClient;
@@ -216,13 +222,8 @@ export function OfficeDocumentsWidgetBody({
           return;
         }
         const documents = [
-          ...currentDocuments.documents,
-          ...retainedFromFailedSource.filter(
-            (document) =>
-              !currentDocuments.documents.some(
-                (current) => current.id === document.id,
-              ),
-          ),
+          ...toRecentDocuments(saved, connected),
+          ...retainedFromFailedSource,
         ].sort(
           (left, right) =>
             Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
@@ -233,15 +234,15 @@ export function OfficeDocumentsWidgetBody({
             connectedResult.status === "fulfilled"
               ? "ready"
               : "partial",
-          documents,
-          hasMore: currentDocuments.hasMore,
+          documents: documents.slice(0, 5),
+          hasMore: documents.length > 5,
         });
         hasSuccessfulRead.current = true;
         loadedClientRef.current = apiClient;
         setLoadedClient(apiClient);
       } catch (error) {
         if (request !== generation.current) return;
-        if (isAccessDenied(error)) {
+        if (isReadAccessDenied(error)) {
           hasSuccessfulRead.current = false;
           loadedClientRef.current = undefined;
           setLoadedClient(apiClient);

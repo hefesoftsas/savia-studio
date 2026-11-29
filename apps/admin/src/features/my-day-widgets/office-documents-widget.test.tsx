@@ -247,8 +247,24 @@ it("retains the same document row during a failed same-scope refresh", async () 
   );
 });
 
-it("removes a document immediately when its refreshed read is denied", async () => {
+it("removes Savia links when access is denied during a pending connected read", async () => {
   let documentsReads = 0;
+  let connectedReads = 0;
+  const connected = {
+    data: [
+      {
+        id: "drive-1",
+        name: "Connected document",
+        provider: "google_drive",
+        url: "https://drive.google.com/file/d/1",
+        createdAt: "2026-10-03T12:00:00Z",
+      },
+    ],
+  };
+  let finishConnected!: (value: typeof connected) => void;
+  const pendingConnected = new Promise<typeof connected>((resolve) => {
+    finishConnected = resolve;
+  });
   const denied = Object.assign(new Error("forbidden"), { status: 403 });
   const apiClient = {
     get: vi.fn((path: string) => {
@@ -268,8 +284,12 @@ it("removes a document immediately when its refreshed read is denied", async () 
             })
           : Promise.reject(denied);
       }
-      if (path === "/v1/connected-office-documents")
-        return Promise.resolve({ data: [] });
+      if (path === "/v1/connected-office-documents") {
+        connectedReads += 1;
+        return connectedReads === 1
+          ? Promise.resolve(connected)
+          : pendingConnected;
+      }
       throw new Error(`Unexpected API path: ${path}`);
     }),
   };
@@ -278,15 +298,72 @@ it("removes a document immediately when its refreshed read is denied", async () 
   const protectedDocument = await screen.findByRole("link", {
     name: /No longer accessible/,
   });
+  const connectedDocument = screen.getByRole("link", {
+    name: /Connected document/,
+  });
+  try {
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(connectedReads).toBe(2));
+    await waitFor(() => expect(protectedDocument).not.toBeInTheDocument());
+    expect(connectedDocument).toBeVisible();
+  } finally {
+    await act(async () => finishConnected(connected));
+  }
+  expect(protectedDocument).not.toBeInTheDocument();
+});
+
+it("keeps the five newest documents during a partial refresh", async () => {
+  let refreshing = false;
+  const apiClient = {
+    get: vi.fn(async (path: string) => {
+      if (path === "/v1/office-settings") return { data: { enabled: true } };
+      if (path === "/v1/office-documents")
+        return {
+          data: refreshing
+            ? Array.from({ length: 5 }, (_, index) => ({
+                id: `saved-${index + 1}`,
+                name: `Savia document ${index + 1}`,
+                updatedAt: `2026-10-0${index + 1}T12:00:00Z`,
+              }))
+            : [],
+        };
+      if (path === "/v1/connected-office-documents") {
+        if (refreshing) throw new Error("Connected storage offline");
+        return {
+          data: [
+            {
+              id: "drive-1",
+              name: "Most recent connected document",
+              provider: "google_drive",
+              url: "https://drive.google.com/file/d/1",
+              createdAt: "2026-10-06T12:00:00Z",
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    }),
+  };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+  const connectedDocument = await screen.findByRole("link", {
+    name: /Most recent connected document/,
+  });
+  refreshing = true;
   act(() => window.dispatchEvent(new Event("focus")));
 
-  await waitFor(() => expect(documentsReads).toBe(2));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("link", { name: /No longer accessible/ }),
-    ).not.toBeInTheDocument(),
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "One document source could not be loaded",
   );
-  expect(protectedDocument).not.toBeInTheDocument();
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(connectedDocument).toBeVisible();
+  expect(screen.getByRole("link", { name: /Savia document 5/ })).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: /Savia document 1/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "View all documents" }),
+  ).toBeVisible();
 });
 
 it("drops a previously listed document when its refreshed read is forbidden", async () => {
