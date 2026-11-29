@@ -26,9 +26,13 @@ Files are private to their owner by default and can be shared with selected
 active members of the same workspace. Document bytes stay in R2 and metadata,
 sharing permissions and immutable revision history stay in D1. Returning to the
 list refreshes its current versions. There is no browser document persistence.
+Saving while the Savia list is loading shows the new document and starts a
+fresh list read so previously saved files appear alongside it.
 Temporary list errors retain the last loaded documents for that source. An
 access denial clears that source's list and closes its open sharing or removal
 dialog. Documents from other sources remain available if their reads succeed.
+A successful save still leaves the previous list error visible with **Retry**
+until the affected list is read again.
 Removing a document updates the list for that storage source.
 
 The editor shows a discreet ZetaOffice attribution in its loading screen and

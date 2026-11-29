@@ -157,7 +157,7 @@ export function OfficeSuitePage({
   const deletingRef = useRef(false);
   const creatingRef = useRef(false);
   const mounted = useRef(true);
-  const loadGeneration = useRef(0);
+  const documentsRequest = useRef<symbol | undefined>(undefined);
   const providersGeneration = useRef(0);
   const connectedDocumentsRequest = useRef<symbol | undefined>(undefined);
   const contextGeneration = useRef(0);
@@ -165,14 +165,17 @@ export function OfficeSuitePage({
     undefined,
   );
   const load = useCallback(async () => {
-    const generation = ++loadGeneration.current;
+    const request = Symbol();
+    documentsRequest.current = request;
+    const isCurrent = () =>
+      mounted.current && documentsRequest.current === request;
     setLoading(true);
     setLoadError("");
     try {
       const response = await services.apiClient.get<{
         data: DocumentSummary[];
       }>(base);
-      if (mounted.current && generation === loadGeneration.current) {
+      if (isCurrent()) {
         setDocuments(response.data);
         setDeleteTarget((current) =>
           current?.kind === "local"
@@ -186,7 +189,7 @@ export function OfficeSuitePage({
         );
       }
     } catch (error) {
-      if (!mounted.current || generation !== loadGeneration.current) return;
+      if (!isCurrent()) return;
       if (isReadAccessDenied(error)) {
         setDocuments([]);
         setShareTarget(undefined);
@@ -200,8 +203,10 @@ export function OfficeSuitePage({
         error instanceof Error ? error.message : t("Could not load documents."),
       );
     } finally {
-      if (mounted.current && generation === loadGeneration.current)
+      if (isCurrent()) {
+        documentsRequest.current = undefined;
         setLoading(false);
+      }
     }
   }, [services.apiClient, t]);
   const loadProviders = useCallback(async () => {
@@ -305,7 +310,7 @@ export function OfficeSuitePage({
   useEffect(() => {
     const contextChanged = () => {
       ++contextGeneration.current;
-      ++loadGeneration.current;
+      documentsRequest.current = undefined;
       ++providersGeneration.current;
       connectedDocumentsRequest.current = undefined;
       setDocuments([]);
@@ -356,7 +361,7 @@ export function OfficeSuitePage({
     setDeleteError("");
     // Invalidate earlier reads of the affected list so they cannot restore the item.
     if (isLocal) {
-      ++loadGeneration.current;
+      documentsRequest.current = undefined;
       setLoading(false);
     } else {
       connectedDocumentsRequest.current = undefined;
@@ -420,9 +425,9 @@ export function OfficeSuitePage({
           data: DocumentSummary;
         }>(base, { method: "POST", body });
         if (!mounted.current || context !== contextGeneration.current) return;
-        ++loadGeneration.current;
+        const reloadPendingList = documentsRequest.current !== undefined;
+        documentsRequest.current = undefined;
         setLoading(false);
-        setLoadError("");
         setDocuments((current) => [
           response.data,
           ...current.filter((item) => item.id !== response.data.id),
@@ -431,6 +436,7 @@ export function OfficeSuitePage({
         setName("");
         setSearch("");
         setSaved(true);
+        if (reloadPendingList) void load();
       } else {
         // Open synchronously from the submit gesture so the eventual provider
         // redirect is not blocked. The saved list remains the manual fallback.
@@ -491,7 +497,6 @@ export function OfficeSuitePage({
           connectedDocumentsRequest.current !== undefined;
         connectedDocumentsRequest.current = undefined;
         setConnectedDocumentsLoading(false);
-        setConnectedDocumentsError("");
         setConnectedDocuments((current) => [
           cloudDocument,
           ...current.filter((item) => item.id !== cloudDocument.id),

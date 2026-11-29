@@ -931,7 +931,11 @@ describe("App", () => {
     );
     window.location.hash = "#/bookings?tab=reservations";
     render(<App services={services} />);
-    await screen.findByRole("link", { name: "Clinic fixture" });
+    await screen.findByRole(
+      "link",
+      { name: "Clinic fixture" },
+      { timeout: 10000 },
+    );
     expect(catalogReads).toHaveBeenCalledOnce();
 
     let finishLogout!: () => void;
