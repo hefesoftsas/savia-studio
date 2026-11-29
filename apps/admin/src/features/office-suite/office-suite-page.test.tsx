@@ -1086,3 +1086,46 @@ it("offers sharing only on owned Savia files and clears it on tenant change", as
   fireEvent(window, new Event("savia:active-tenant-changed"));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("closes sharing when a refreshed list confirms an owned file was removed", async () => {
+  const view = setup(false, { initialLocal: localDocument });
+  await screen.findByRole("link", { name: localDocument.name });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Share document: ${localDocument.name}`,
+    }),
+  );
+  expect(screen.getByRole("dialog", { name: "Share document" })).toBeVisible();
+
+  view.files.length = 0;
+  await act(async () => {
+    fireEvent(window, new Event("focus"));
+  });
+
+  expect(screen.getByText("You have no documents yet")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Share document" })).toBeNull();
+});
+
+it("keeps the sharing draft open when the document list temporarily fails to refresh", async () => {
+  const view = setup(false, { initialLocal: localDocument });
+  await screen.findByRole("link", { name: localDocument.name });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Share document: ${localDocument.name}`,
+    }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "Share document" });
+  const search = within(dialog).getByRole("textbox", {
+    name: "Search workspace members",
+  });
+  fireEvent.change(search, { target: { value: "Alice" } });
+
+  view.options.localListErrorStatus = 503;
+  await act(async () => {
+    fireEvent(window, new Event("focus"));
+  });
+
+  expect(dialog).toBeVisible();
+  expect(search).toHaveValue("Alice");
+  expect(screen.getByText("Savia list unavailable")).toBeInTheDocument();
+});

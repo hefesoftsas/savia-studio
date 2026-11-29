@@ -9,6 +9,14 @@ type Member = { principalId: string; displayName: string; email: string };
 type Share = { principalId: string; role: "reader" | "editor" };
 type Shares = { version: number; shares: (Share & Member)[] };
 
+function mergeMembers(previous: Member[], incoming: Member[]): Member[] {
+  const incomingIds = new Set(incoming.map((member) => member.principalId));
+  return [
+    ...previous.filter((member) => !incomingIds.has(member.principalId)),
+    ...incoming,
+  ];
+}
+
 export function OfficeSharePanel({
   apiClient,
   documentId,
@@ -20,7 +28,11 @@ export function OfficeSharePanel({
 }) {
   const t = useMessages(officeSuiteMessages);
   const [query, setQuery] = useState("");
-  const [members, setMembers] = useState<Member[]>([]);
+  const [memberSearchRevision, setMemberSearchRevision] = useState(0);
+  const [memberResults, setMemberResults] = useState<{
+    revision: number;
+    members: Member[];
+  }>();
   const [knownMembers, setKnownMembers] = useState<Member[]>([]);
   const [shares, setShares] = useState<Share[]>([]);
   const [version, setVersion] = useState<number>();
@@ -33,7 +45,6 @@ export function OfficeSharePanel({
   const [saveError, setSaveError] = useState("");
   const [conflict, setConflict] = useState(false);
   const [reload, setReload] = useState(0);
-  const [membersReload, setMembersReload] = useState(0);
   const active = useRef(true);
   const savingRef = useRef(false);
   const base = `/v1/office-documents/${encodeURIComponent(documentId)}/shares`;
@@ -63,7 +74,7 @@ export function OfficeSharePanel({
         setShares(
           data.shares.map(({ principalId, role }) => ({ principalId, role })),
         );
-        setKnownMembers(data.shares);
+        setKnownMembers((previous) => mergeMembers(previous, data.shares));
         setConflict(false);
         setSaveError("");
       })
@@ -91,14 +102,8 @@ export function OfficeSharePanel({
             if (cancelled) return;
             if (!Array.isArray(data))
               throw new Error("Invalid members response");
-            setMembers(data);
-            setKnownMembers((previous) => [
-              ...previous.filter(
-                (member) =>
-                  !data.some((item) => item.principalId === member.principalId),
-              ),
-              ...data,
-            ]);
+            setMemberResults({ revision: memberSearchRevision, members: data });
+            setKnownMembers((previous) => mergeMembers(previous, data));
             setMembersLoaded(true);
           })
           .catch(() => {
@@ -114,8 +119,12 @@ export function OfficeSharePanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [apiClient, query, reload, membersReload]);
+  }, [apiClient, query, memberSearchRevision]);
 
+  const members =
+    memberResults?.revision === memberSearchRevision
+      ? memberResults.members
+      : [];
   const displayed = [
     ...members,
     ...knownMembers.filter(
@@ -167,7 +176,10 @@ export function OfficeSharePanel({
         placeholder={t("Search workspace members")}
         value={query}
         disabled={saving}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setMemberSearchRevision((value) => value + 1);
+        }}
       />
       {membersLoading || sharesLoading ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -185,7 +197,7 @@ export function OfficeSharePanel({
             disabled={saving}
             onClick={() => {
               if (sharesError) setReload((value) => value + 1);
-              else setMembersReload((value) => value + 1);
+              setMemberSearchRevision((value) => value + 1);
             }}
           >
             {t("Retry")}
@@ -256,7 +268,10 @@ export function OfficeSharePanel({
           <Button
             type="button"
             variant="outline"
-            onClick={() => setReload((value) => value + 1)}
+            onClick={() => {
+              setReload((value) => value + 1);
+              setMemberSearchRevision((value) => value + 1);
+            }}
           >
             {t("Reload permissions")}
           </Button>
