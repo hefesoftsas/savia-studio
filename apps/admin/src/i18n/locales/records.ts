@@ -1098,6 +1098,11 @@ export const recordsMessages = {
     "Deleted %{p0} of %{p1} records.",
     "A exclusão de %{p0} de %{p1} registros foi concluída.",
   ],
+  "Los registros seleccionados ya no están en esta colección.": [
+    "Los registros seleccionados ya no están en esta colección.",
+    "The selected records are no longer in this collection.",
+    "Os registros selecionados não estão mais nesta coleção.",
+  ],
   "Registro eliminado": [
     "Registro eliminado",
     "Record deleted",

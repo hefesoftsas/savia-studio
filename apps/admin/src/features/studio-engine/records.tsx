@@ -1956,16 +1956,20 @@ async function recordVersionsForBulkDelete(
   ids: Array<string | number>,
   records: StudioRecord[],
   isCurrent: () => boolean,
+  ambiguouslySubmitted: ReadonlySet<string>,
 ) {
   const versions = new Map<string, number>();
+  const absent = new Set<string>();
   const visible = new Map(
     records.map((record) => [record.id, record._version]),
   );
   const missing: string[] = [];
   for (const id of ids) {
-    const version = visible.get(String(id));
-    if (validRecordVersion(version)) versions.set(String(id), version);
-    else missing.push(String(id));
+    const recordId = String(id);
+    const version = visible.get(recordId);
+    if (!ambiguouslySubmitted.has(recordId) && validRecordVersion(version))
+      versions.set(recordId, version);
+    else missing.push(recordId);
   }
   const concurrentVersionReads = 10;
   for (
@@ -1988,11 +1992,13 @@ async function recordVersionsForBulkDelete(
             (error as Error)?.name === "AbortError"
           )
             throw error;
+          if (ambiguouslySubmitted.has(id) && isReadMissing(error))
+            absent.add(id);
         }
       }),
     );
   }
-  return versions;
+  return { versions, absent };
 }
 
 function validRecordVersion(version: unknown): version is number {
@@ -2029,6 +2035,12 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
   const activeFilter = { ...filterValues, ...filter };
   const selectionScope = JSON.stringify([sort, activeFilter]);
   const pendingSelection = useRef<AbortController | null>(null);
+  const ambiguouslySubmitted = useRef(new Set<string>());
+  useEffect(() => {
+    const selected = new Set((selectedIds ?? []).map(String));
+    for (const id of ambiguouslySubmitted.current)
+      if (!selected.has(id)) ambiguouslySubmitted.current.delete(id);
+  }, [selectedIds]);
   useLayoutEffect(
     () => () => pendingSelection.current?.abort(),
     [selectionScope, selectedIds],
@@ -2063,24 +2075,27 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
   const count = selectedIds?.length ?? 0;
   const runDelete = async () => {
     if (!selectedIds?.length || !isCurrent()) return;
+    const pendingIds = ambiguouslySubmitted.current;
     const request = createStudioRequest(workspace);
     setBusy(true);
     try {
-      const versions = await recordVersionsForBulkDelete(
+      const { versions, absent } = await recordVersionsForBulkDelete(
         request,
         object.name,
         selectedIds,
         data ?? EMPTY_RECORDS,
         isCurrent,
+        pendingIds,
       );
       if (!isCurrent()) return;
+      for (const id of absent) pendingIds.delete(id);
       const records = selectedIds.flatMap((id) => {
         const version = versions.get(String(id));
         return version === undefined ? [] : [{ id: String(id), version }];
       });
-      const completed = new Set<string>();
+      const completed = new Set<string>(absent);
       const errors = new Set<string>();
-      if (records.length !== selectedIds.length)
+      if (records.length + absent.size !== selectedIds.length)
         errors.add(
           t(
             "No se pudieron obtener las versiones de algunos registros. Recarga e inténtalo de nuevo.",
@@ -2099,13 +2114,21 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
             action: "delete",
             records: batch,
           });
+          if (!Array.isArray(result.data))
+            throw new Error("Bulk delete returned an incomplete result.");
           const submitted = new Set(batch.map(({ id }) => id));
+          const confirmed = new Set<string>();
           for (const row of result.data) {
             if (!submitted.has(row.id)) continue;
+            confirmed.add(row.id);
+            pendingIds.delete(row.id);
             if (row.ok) completed.add(row.id);
             else if (row.error) errors.add(row.error);
           }
+          for (const { id } of batch)
+            if (!confirmed.has(id)) pendingIds.add(id);
         } catch (error) {
+          if (isCurrent()) for (const { id } of batch) pendingIds.add(id);
           if ((error as Error)?.name === "AbortError") return;
           if (error instanceof Error && error.message)
             errors.add(error.message);
@@ -2131,11 +2154,17 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
         else toast.error(description);
         onSelect(remaining);
       } else {
-        toast.success(
-          count === 1
-            ? t("Registro movido a la papelera")
-            : t("%{p0} registros movidos a la papelera", { p0: count }),
-        );
+        if (absent.size) {
+          toast.success(
+            t("Los registros seleccionados ya no están en esta colección."),
+          );
+        } else {
+          toast.success(
+            count === 1
+              ? t("Registro movido a la papelera")
+              : t("%{p0} registros movidos a la papelera", { p0: count }),
+          );
+        }
         onUnselectItems(true);
       }
       setConfirmOpen(false);

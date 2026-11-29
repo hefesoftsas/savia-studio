@@ -1639,7 +1639,9 @@ it("describes an empty HubSpot page without treating the collection as empty", a
     screen.queryByText("Prueba otros filtros o crea un registro."),
   ).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: /siguiente|next/i }));
-  expect(await screen.findByText("Contacto en la segunda página")).toBeVisible();
+  expect(
+    await screen.findByText("Contacto en la segunda página"),
+  ).toBeVisible();
   expect(requests).toEqual([
     { page: 1, cursor: null },
     { page: 2, cursor: "page-two" },
@@ -3396,6 +3398,206 @@ it.each(["complete", "read fails", "view changes"])(
     }
   },
 );
+
+it("retires a committed row after a lost bulk-delete response before retrying the rest", async () => {
+  let records = [
+    { id: "agency-1", displayName: "Savia", _version: 1 },
+    { id: "agency-2", displayName: "Norte", _version: 2 },
+  ];
+  const submissions: Array<Array<{ id: string; version: number }>> = [];
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({ data: [], default: null });
+    if (
+      path === "/api/records/agency_profiles/bulk" &&
+      init?.method === "POST"
+    ) {
+      const batch = (
+        JSON.parse(String(init.body)) as {
+          records: Array<{ id: string; version: number }>;
+        }
+      ).records;
+      submissions.push(batch);
+      if (submissions.length === 1) {
+        records = records.filter((record) => record.id !== "agency-1");
+        return Response.json(
+          { error: "Response lost after deletion" },
+          { status: 503 },
+        );
+      }
+      records = records.filter(
+        (record) => !batch.some(({ id }) => id === record.id),
+      );
+      return Response.json({
+        data: batch.map(({ id }) => ({ id, ok: true })),
+      });
+    }
+    if (path.startsWith("/api/records/agency_profiles/")) {
+      const record = records.find(({ id }) => id === path.split("/").at(-1));
+      return record
+        ? Response.json({ data: record })
+        : Response.json({ error: "Record not found" }, { status: 404 });
+    }
+    if (path.startsWith("/api/records/agency_profiles?"))
+      return Response.json({ data: records, total: records.length });
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 0,
+    businessSetupEnabled: false,
+    transport,
+  });
+  render(<Root embedded search="object=agency_profiles&view=records" />);
+
+  const table = await screen.findByRole("region", {
+    name: "Registros de Perfiles de agencia",
+  });
+  const checkboxes = within(table).getAllByRole("checkbox");
+  fireEvent.click(checkboxes[1]);
+  fireEvent.click(checkboxes[2]);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Eliminar seleccionados" }),
+  );
+  const firstDialog = await screen.findByRole("dialog", {
+    name: "Eliminar 2 registros",
+  });
+  fireEvent.click(
+    within(firstDialog).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() => expect(submissions).toHaveLength(1));
+  expect(submissions[0]).toEqual([
+    { id: "agency-1", version: 1 },
+    { id: "agency-2", version: 2 },
+  ]);
+  await screen.findByText("Norte");
+  await waitFor(() => expect(firstDialog).not.toBeInTheDocument());
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Eliminar seleccionados" }),
+  );
+  const retryDialog = await screen.findByRole("dialog", {
+    name: "Eliminar 2 registros",
+  });
+  fireEvent.click(
+    within(retryDialog).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() => expect(submissions).toHaveLength(2));
+  expect(submissions[1]).toEqual([{ id: "agency-2", version: 2 }]);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Eliminar seleccionados" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(records).toEqual([]);
+});
+
+it("does not resubmit an ambiguously deleted row until a retry read confirms it exists", async () => {
+  let record:
+    { id: string; displayName: string; _version: number } | undefined = {
+    id: "agency-1",
+    displayName: "Savia",
+    _version: 1,
+  };
+  const submissions: Array<Array<{ id: string; version: number }>> = [];
+  let inconclusiveReads = 1;
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({ data: [], default: null });
+    if (path === "/api/records/agency_profiles/agency-1") {
+      if (inconclusiveReads > 0) {
+        inconclusiveReads--;
+        return Response.json(
+          { error: "Read temporarily unavailable" },
+          { status: 503 },
+        );
+      }
+      return record
+        ? Response.json({ data: record })
+        : Response.json({ error: "Record not found" }, { status: 404 });
+    }
+    if (
+      path === "/api/records/agency_profiles/bulk" &&
+      init?.method === "POST"
+    ) {
+      const batch = (
+        JSON.parse(String(init.body)) as {
+          records: Array<{ id: string; version: number }>;
+        }
+      ).records;
+      submissions.push(batch);
+      if (submissions.length === 1)
+        return Response.json({ error: "Response lost" }, { status: 503 });
+      record = undefined;
+      return Response.json({
+        data: batch.map(({ id }) => ({ id, ok: true })),
+      });
+    }
+    if (path.startsWith("/api/records/agency_profiles?"))
+      return Response.json({
+        data: record ? [record] : [],
+        total: record ? 1 : 0,
+      });
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 0,
+    businessSetupEnabled: false,
+    transport,
+  });
+  render(<Root embedded search="object=agency_profiles&view=records" />);
+
+  const table = await screen.findByRole("region", {
+    name: "Registros de Perfiles de agencia",
+  });
+  fireEvent.click(within(table).getAllByRole("checkbox")[1]);
+  const deleteButton = await screen.findByRole("button", {
+    name: "Eliminar seleccionados",
+  });
+  fireEvent.click(deleteButton);
+  const firstDialog = await screen.findByRole("dialog", {
+    name: "Eliminar registro",
+  });
+  fireEvent.click(
+    within(firstDialog).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() => expect(submissions).toHaveLength(1));
+
+  fireEvent.click(deleteButton);
+  const blockedRetry = await screen.findByRole("dialog", {
+    name: "Eliminar registro",
+  });
+  fireEvent.click(
+    within(blockedRetry).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() => expect(inconclusiveReads).toBe(0));
+  expect(submissions).toHaveLength(1);
+  expect(
+    screen.getByRole("button", { name: "Eliminar seleccionados" }),
+  ).toBeVisible();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Eliminar seleccionados" }),
+  );
+  const finalRetry = await screen.findByRole("dialog", {
+    name: "Eliminar registro",
+  });
+  fireEvent.click(
+    within(finalRetry).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() => expect(submissions).toHaveLength(2));
+  expect(submissions[1]).toEqual([{ id: "agency-1", version: 1 }]);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Eliminar seleccionados" }),
+    ).not.toBeInTheDocument(),
+  );
+});
 
 it("deletes selections above one server batch and keeps unconfirmed rows after a later request fails", async () => {
   const client = createStudioQueryClient();

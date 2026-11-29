@@ -609,6 +609,57 @@ it("gives a recovery action after a failed bootstrap and reports version conflic
   );
 });
 
+it.each([true, false])(
+  "checks for a completed settings save after a lost response (matches: %s)",
+  async (matches) => {
+    const booking = {
+      settings,
+      candidates: [{ principalId: "principal-1", displayName: "Ari" }],
+      canManage: true,
+      principalId: "principal-1",
+      publicUrl: null,
+      calendar: { provider: null, status: "not_connected" },
+    };
+    const apiClient = {
+      get: vi
+        .fn()
+        .mockResolvedValueOnce({ data: booking })
+        .mockResolvedValueOnce({
+          data: {
+            ...booking,
+            settings: {
+              ...settings,
+              title: matches ? "Updated title" : "Another change",
+              version: settings.version + 1,
+              conferenceProvider: "automatic",
+            },
+          },
+        }),
+      put: vi
+        .fn()
+        .mockRejectedValue(
+          new ApiClientError(0, "REQUEST_TIMEOUT", "Response timed out"),
+        ),
+    };
+    mount(apiClient);
+    const title = await screen.findByLabelText("Public title");
+    fireEvent.change(title, { target: { value: " Updated title " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    if (matches) {
+      expect(await screen.findByText("Booking settings saved.")).toBeVisible();
+      expect(title).toHaveValue("Updated title");
+    } else {
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Response timed out",
+      );
+      expect(title).toHaveValue(" Updated title ");
+    }
+    expect(apiClient.put).toHaveBeenCalledOnce();
+    expect(apiClient.get).toHaveBeenCalledTimes(2);
+  },
+);
+
 it("aborts the previous settings request and ignores its late response after switching tenants", async () => {
   let finishFirst!: (value: unknown) => void;
   const first = new Promise((resolve) => {

@@ -160,6 +160,11 @@ Exceeded limits produce errors instead of silently truncated calendars. No
 background scheduler runs after My Day closes. Quick tasks continue to create
 today's event in connected OAuth calendars, and show that date explicitly even
 when the agenda is displaying another period.
+If a quick task succeeds in only some calendars, the confirmation lists the
+remaining destinations for a retry. Retries reuse the original request in those
+calendars so they can recover an event whose creation response was lost.
+If a connection changes during creation, the retry includes only failed
+calendars that still match the original confirmation.
 
 ### Video calls from quick tasks
 
