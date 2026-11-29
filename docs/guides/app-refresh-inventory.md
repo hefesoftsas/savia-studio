@@ -138,6 +138,11 @@ relationship becomes read-only. If a write reports lost access, a missing
 record, or a disconnected source, Studio refreshes the picker and the open
 record's associations. Previously cached candidates stay hidden until a fresh
 read succeeds.
+Relationship fields in edit forms discard cached options and saved search pages
+after denied access, a missing source, or a disconnected HubSpot connection.
+A HubSpot disconnect also clears other open searches for the same collection.
+The form retains its selected values. If a relationship field becomes read-only,
+its open picker closes.
 
 ## Controlled browser evidence
 
