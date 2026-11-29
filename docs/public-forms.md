@@ -230,9 +230,12 @@ Repeated submission identifiers never re-execute side effects. An exact replay w
 the original captcha proof can return its saved acknowledgement; a changed proof or
 incomplete attempt returns a conflict. Failed submissions keep their safe server
 status (validation, provider, or policy messages) instead of a generic error;
-only unexpected failures stay a sanitized 503 with no provider details. The browser retains the submission identifier
-after an uncertain response and does not silently start a new request. Revocation
-blocks new reservations; it cannot undo provider calls already started.
+only unexpected failures stay a sanitized 503 with no provider details. After
+an uncertain response, the open form keeps the submitted values, identifier,
+and original verification for the visitor to retry and recover the receipt.
+A definite validation rejection makes the fields editable again and requires a
+new verification before sending the corrected values.
+Revocation blocks new reservations; it cannot undo provider calls already started.
 If a link is revoked or its workspace deactivated during verification, the
 request is rejected as unavailable without consuming a submission slot.
 An HTTP 408 also preserves the original submission identifier and values.

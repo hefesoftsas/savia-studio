@@ -363,6 +363,53 @@ it("rejects invalid Lottie files without uploading", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Lottie JSON");
   expect(upload).not.toHaveBeenCalled();
 });
+
+it("does not upload an animation whose validation finishes after switching organizations", async () => {
+  let finishRead!: (value: string) => void;
+  const file = new File([lottie], "login.json", { type: "application/json" });
+  vi.spyOn(file, "text").mockReturnValue(
+    new Promise((resolve) => {
+      finishRead = resolve;
+    }),
+  );
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({
+      data: [
+        { id: 1, name: "Agencia Uno" },
+        { id: 2, name: "Agencia Dos" },
+      ],
+    })
+    .mockResolvedValueOnce({ data: branding, canManage: true })
+    .mockResolvedValueOnce({
+      data: { ...branding, displayName: "Agencia Dos" },
+      canManage: true,
+    });
+  const upload = vi.fn().mockResolvedValue({});
+  render(<TenantBrandingPage services={service(get, vi.fn(), upload)} />);
+  await selectTab("Pantalla de acceso");
+  fireEvent.change(await screen.findByLabelText("Título de acceso"), {
+    target: { value: "Edición sin guardar" },
+  });
+  const save = screen.getByRole("button", { name: "Guardar cambios" });
+  expect(save).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Subir animación Lottie"), {
+    target: { files: [file] },
+  });
+  const saveBlockedWhileReading = save.matches(":disabled");
+
+  fireEvent.change(screen.getByLabelText("Organización"), {
+    target: { value: "2" },
+  });
+  expect(await screen.findByLabelText("Nombre visible")).toHaveValue(
+    "Agencia Dos",
+  );
+  await act(async () => finishRead(lottie));
+
+  expect(upload).not.toHaveBeenCalled();
+  expect(saveBlockedWhileReading).toBe(true);
+});
+
 it("uploads a Lottie animation and restores the default without images", async () => {
   const get = vi
     .fn()

@@ -136,6 +136,8 @@ are stored in R2 under tenant-specific random keys, with ownership tracked in D1
 Only an asset belonging to the same tenant and matching its logo/cover/animation
 purpose can be saved. An uploaded file becomes publicly readable only when the saved
 branding references it; the editor uses a local preview while changes are pending.
+The editor pauses saving while it checks a login animation. Switching
+organizations during that check cancels the pending upload.
 
 Each tenant can retain at most 20 images (40 MiB maximum). On a subsequent upload,
 unused images older than 24 hours are removed; currently published images are retained.
