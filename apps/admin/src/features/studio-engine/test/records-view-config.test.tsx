@@ -1644,6 +1644,165 @@ it("loads the HubSpot summary when a filtered view settles before any unfiltered
   }
 });
 
+it.each([404, 410, 503])(
+  "recovers a grouped summary after HTTP %s without clearing the records list",
+  async (status) => {
+    const queryClient = createStudioQueryClient();
+    const queryKey = ["summary", "hubspot_contacts"];
+    const summary = vi
+      .fn(() =>
+        Response.json({
+          data: [{ value: "Grupo actual", count: 2 }],
+          total: 2,
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({
+          data: [{ value: "Grupo anterior", count: 6 }],
+          total: 6,
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({ error: "Resumen no disponible" }, { status }),
+      );
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path) => {
+        const url = new URL(path, "https://savia.test");
+        if (url.pathname === "/api/objects")
+          return Response.json({ data: [hubspotContacts] });
+        if (url.pathname === "/api/views/hubspot_contacts")
+          return Response.json({
+            data: [
+              {
+                id: "by-name",
+                name: "Por nombre",
+                config: { group: "firstname" },
+              },
+            ],
+          });
+        if (
+          url.pathname === "/api/records/hubspot_contacts/summary" &&
+          url.searchParams.has("group")
+        )
+          return summary();
+        if (url.pathname === "/api/records/hubspot_contacts")
+          return Response.json({
+            data: [{ id: "1", firstname: "Contacto visible" }],
+            total: 1,
+          });
+        return Response.json({ data: [], total: 1 });
+      },
+    });
+    render(
+      <Root
+        embedded
+        search="object=hubspot_contacts&view=records"
+        queryClient={queryClient}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Por nombre" }));
+    expect(await screen.findByText("Grupo anterior")).toBeVisible();
+    expect(await screen.findByText("Contacto visible")).toBeVisible();
+    const groupedKey = queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .find(
+        ({ state }) =>
+          state.data && "total" in (state.data as { total?: number }),
+      )!.queryKey;
+    const cachedKey = [...groupedKey, "other-view"];
+    queryClient.setQueryData(cachedKey, {
+      data: [{ value: "Otro grupo", count: 1 }],
+      total: 1,
+    });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey });
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Resumen no disponible");
+    if (status === 503) {
+      expect(screen.getByText("Grupo anterior")).toBeVisible();
+      expect(queryClient.getQueryData(cachedKey)).toBeDefined();
+    } else {
+      expect(screen.queryByText("Grupo anterior")).not.toBeInTheDocument();
+      expect(queryClient.getQueryData(groupedKey)).toBeUndefined();
+      expect(queryClient.getQueryData(cachedKey)).toBeUndefined();
+    }
+    expect(screen.getByText("Contacto visible")).toBeVisible();
+    fireEvent.click(
+      within(alert).getByRole("button", { name: "Reintentar resumen" }),
+    );
+    expect(await screen.findByText("Grupo actual")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(summary).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("reloads the grouped summary when the pipeline grouping field changes", async () => {
+  const queryClient = createStudioQueryClient();
+  const config = makeConfig({
+    name: { type: "Textbox", label: "Nombre" },
+    stage: {
+      type: "Dropdown",
+      label: "Etapa",
+      options: [{ value: "open", label: "Abierto" }],
+    },
+    status: {
+      type: "Dropdown",
+      label: "Estado",
+      options: [{ value: "ready", label: "Listo" }],
+    },
+  });
+  let field = "stage";
+  const groupedBy: Array<string | null> = [];
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 24,
+    transport: async (path) => {
+      const url = new URL(path, "https://savia.test");
+      if (url.pathname === "/api/objects")
+        return Response.json({
+          data: [
+            {
+              name: "work_items",
+              label: "Trabajo",
+              config: { ...config, studio: { pipeline: { field } } },
+            },
+          ],
+        });
+      if (url.pathname === "/api/records/work_items/summary") {
+        const group = url.searchParams.get("group");
+        groupedBy.push(group);
+        return Response.json({
+          data: [
+            { value: group === "stage" ? "Por etapa" : "Por estado", count: 1 },
+          ],
+          total: 1,
+        });
+      }
+      return Response.json({ data: [], total: 0 });
+    },
+  });
+  render(
+    <Root
+      embedded
+      search="object=work_items&view=records"
+      queryClient={queryClient}
+    />,
+  );
+  expect(await screen.findByText("Por etapa")).toBeVisible();
+
+  field = "status";
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: getListObjectsQueryKey() });
+  });
+  expect(await screen.findByText("Por estado")).toBeVisible();
+  expect(screen.queryByText("Por etapa")).not.toBeInTheDocument();
+  expect(groupedBy).toEqual(["stage", "status"]);
+});
+
 it.each([false, true])(
   "uses only HubSpot-supported list and export settings (saved view selected: %s)",
   async (useSavedView) => {

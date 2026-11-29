@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient } from "@tanstack/react-query";
 
-import { isReadAccessDenied, isReadNotFound } from "./read-state";
+import { isReadAccessDenied, isReadMissing } from "./read-state";
 
 export function shouldRetryAdminRead(failureCount: number, error: unknown) {
   return (
@@ -15,7 +15,7 @@ export function createProtectedReadCache(): QueryCache {
     onError: (error, query) => {
       if (
         isReadAccessDenied(error) ||
-        (query.meta?.discardOnNotFound === true && isReadNotFound(error))
+        (query.meta?.discardOnNotFound === true && isReadMissing(error))
       ) {
         // Keep the error visible without retaining invalidated data.
         query.setState({ data: undefined, dataUpdatedAt: 0 });

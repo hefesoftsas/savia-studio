@@ -673,6 +673,11 @@ export const recordsMessages = {
     "Retry details",
     "Tentar carregar detalhes novamente",
   ],
+  "Reintentar resumen": [
+    "Reintentar resumen",
+    "Retry summary",
+    "Tentar carregar o resumo novamente",
+  ],
   "Reordenar CRM (columna fija)": [
     "Reordenar CRM (columna fija)",
     "Reorder CRM (fixed column)",

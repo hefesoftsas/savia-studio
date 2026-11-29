@@ -161,6 +161,22 @@ it("keeps a loaded pipeline card visible when a same-scope refresh fails transie
   expect(screen.getByLabelText("Etapa de Draft")).toBeVisible();
 });
 
+it("disables pipeline retry until the server's retry deadline", async () => {
+  vi.mocked(api).mockRejectedValueOnce(
+    Object.assign(new Error("Too many requests"), {
+      status: 429,
+      retryAt: Date.now() + 30_000,
+    }),
+  );
+  mount();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Puedes reintentar a partir de");
+  const retry = within(alert).getByRole("button", { name: "Reintentar" });
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(api).toHaveBeenCalledOnce();
+});
+
 it("returns to the last available page after moving the only card on the current page", async () => {
   let records = Array.from({ length: 41 }, (_, index) => ({
     id: `quote-${index + 1}`,
@@ -387,26 +403,50 @@ it.each(["search", "sort"] as const)(
   },
 );
 
-it("removes a cached pipeline card after same-scope authorization is denied", async () => {
-  vi.mocked(api)
-    .mockResolvedValueOnce({ data: [record], total: 1 })
-    .mockRejectedValueOnce(
-      Object.assign(new Error("Pipeline access revoked"), { status: 403 }),
-    );
-  const client = mount();
-  expect(await screen.findByLabelText("Etapa de Draft")).toBeVisible();
+it.each([403, 404, 410])(
+  "clears unavailable pipeline cards and totals after HTTP %s and retries in place",
+  async (status) => {
+    vi.mocked(api)
+      .mockResolvedValueOnce({ data: [record], total: 1 })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Pipeline unavailable"), { status }),
+      )
+      .mockResolvedValueOnce({
+        data: [{ ...record, name: "Updated draft" }],
+        total: 1,
+      });
+    const client = mount();
+    expect(await screen.findByLabelText("Etapa de Draft")).toBeVisible();
+    const header = screen
+      .getByText("Sin etapa", { selector: "strong" })
+      .closest("header")!;
+    expect(within(header).getByText("1")).toBeVisible();
+    const queryKey = ["pipeline", "pipeline_quotes"];
+    const firstPageKey = client
+      .getQueryCache()
+      .find({ queryKey, exact: false })!.queryKey;
+    client.setQueryData([...firstPageKey.slice(0, -1), 2], {
+      data: [{ ...record, id: "quote-21" }],
+      total: 21,
+    });
+    void client.invalidateQueries({ queryKey });
 
-  void client.invalidateQueries({ queryKey: ["pipeline", "pipeline_quotes"] });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Pipeline unavailable");
+    expect(screen.queryByLabelText("Etapa de Draft")).not.toBeInTheDocument();
+    expect(within(header).queryByText(/^[01]$/)).not.toBeInTheDocument();
+    expect(client.getQueriesData({ queryKey })).toEqual([
+      [expect.any(Array), undefined],
+    ]);
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Pipeline access revoked",
-  );
-  await waitFor(() =>
+    fireEvent.click(within(alert).getByRole("button", { name: "Reintentar" }));
     expect(
-      client.getQueryCache().findAll({
-        queryKey: ["pipeline", "pipeline_quotes"],
-      })[0]?.state.data,
-    ).toBeUndefined(),
-  );
-  expect(screen.queryByLabelText("Etapa de Draft")).not.toBeInTheDocument();
-});
+      await screen.findByLabelText("Etapa de Updated draft"),
+    ).toBeVisible();
+    expect(within(header).getByText("1")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual(
+      Array.from({ length: 3 }, () => vi.mocked(api).mock.calls[0][0]),
+    );
+  },
+);

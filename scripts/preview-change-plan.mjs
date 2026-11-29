@@ -55,6 +55,10 @@ const MY_DAY_WIDGET_TYPESCRIPT =
   /^apps\/admin\/src\/features\/my-day-widgets\/(?:data|types|widget-messages|use-my-day-widgets)\.ts$/;
 const STUDIO_ENGINE_API_TYPESCRIPT =
   "apps/admin/src/features/studio-engine/api.ts";
+const ADMIN_QUERY_TYPESCRIPT = new Set([
+  "apps/admin/src/queries/query-policy.ts",
+  "apps/admin/src/queries/read-state.ts",
+]);
 
 /** True only for admin UI source that can use the focused frontend CI lane. */
 export function isFrontendSourcePath(path) {
@@ -72,7 +76,8 @@ export function isFrontendSourcePath(path) {
     FRONTEND_FEATURE_TYPESCRIPT.test(path) ||
     REGISTRATION_MESSAGE_TYPESCRIPT.test(path) ||
     MY_DAY_WIDGET_TYPESCRIPT.test(path) ||
-    path === STUDIO_ENGINE_API_TYPESCRIPT
+    path === STUDIO_ENGINE_API_TYPESCRIPT ||
+    ADMIN_QUERY_TYPESCRIPT.has(path)
   );
 }
 
