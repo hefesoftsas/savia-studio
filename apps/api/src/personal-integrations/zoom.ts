@@ -460,7 +460,10 @@ export function createZoomMeetingService(
              WHERE principal_id = ? AND resource_key = ? AND state = 'creating'
                AND connection_id = ? AND nango_connection_id = ?
                AND nango_integration_id = ? AND meeting_id IS NULL
-               AND calendar_connection_id IS NULL AND calendar_event_id IS NULL
+               AND calendar_connection_id IS NULL
+               AND calendar_nango_connection_id IS NULL
+               AND calendar_nango_integration_id IS NULL AND calendar_provider IS NULL
+               AND calendar_event_id IS NULL
                AND EXISTS (
                  SELECT 1 FROM personal_integration_connections
                  WHERE id = ? AND principal_id = ? AND provider = ?

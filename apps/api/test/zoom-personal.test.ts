@@ -196,6 +196,63 @@ describe("Zoom personal meeting service", () => {
     expect(row).toBeNull();
   });
 
+  it("keeps a failed Zoom cleanup uncertain to prevent a duplicate retry", async () => {
+    const principalId = crypto.randomUUID();
+    const zoomConnectionId = crypto.randomUUID();
+    const calendarConnectionId = crypto.randomUUID();
+    await connectedZoomConnection(principalId, zoomConnectionId);
+    await connectedCalendar(principalId, calendarConnectionId);
+    const nango = fakeNango(async (request) => {
+      if (
+        request.method === "POST" &&
+        request.path === "/v2/users/me/meetings"
+      ) {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET updated_at = 'changed' WHERE id = ?",
+        )
+          .bind(calendarConnectionId)
+          .run();
+        return Response.json({
+          id: "meeting-cleanup-uncertain",
+          join_url: "https://zoom.us/j/9192",
+        });
+      }
+      return new Response("failed", { status: 500 });
+    });
+    const service = createZoomMeetingService(env.DB, nango);
+    const input = {
+      principalId,
+      connectionId: zoomConnectionId,
+      resourceKey: "my-day:uncertain-cleanup-request",
+      title: "Planning",
+      startsAt: "2026-11-02T10:00:00.000Z",
+      endsAt: "2026-11-02T10:30:00.000Z",
+      cancelled: false,
+      calendarPrecondition: {
+        provider: "google_calendar" as const,
+        connectionId: calendarConnectionId,
+        updatedAt: "now",
+      },
+    };
+
+    await expect(service.sync(input)).rejects.toThrow();
+    await expect(service.sync(input)).rejects.toThrow(
+      "Zoom meeting creation is awaiting reconciliation",
+    );
+
+    expect(nango.proxy).toHaveBeenCalledTimes(2);
+    const row = await env.DB.prepare(
+      "SELECT state, meeting_id, join_url FROM zoom_personal_meetings WHERE principal_id = ? AND resource_key = ?",
+    )
+      .bind(principalId, input.resourceKey)
+      .first<{ state: string; meeting_id: string; join_url: string }>();
+    expect(row).toEqual({
+      state: "uncertain",
+      meeting_id: "meeting-cleanup-uncertain",
+      join_url: "https://zoom.us/j/9192",
+    });
+  });
+
   it("never retries an uncertain Zoom create with a duplicate POST", async () => {
     const principalId = crypto.randomUUID();
     const connectionId = crypto.randomUUID();
