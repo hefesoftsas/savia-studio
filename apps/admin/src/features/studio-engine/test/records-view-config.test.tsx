@@ -703,6 +703,11 @@ it.each([
     const queryClient = createStudioQueryClient();
     const queryKey = ["open-record", collection, "12"];
     const detailKey = ["record-detail", collection, "12", 1];
+    const apiBasePath = "/v1/studio/24";
+    const relationScope = [apiBasePath, 24, collection, "12"];
+    const metadataKey = ["record-links", "meta", ...relationScope, 1];
+    const savedLinksPage = ["record-links", ...relationScope, 2, "all"];
+    queryClient.setQueryData(savedLinksPage, { data: [] });
     const currentRecord = {
       id: "12",
       firstname: "Previous record",
@@ -740,6 +745,7 @@ it.each([
       });
     setStudioRuntime({
       embedded: true,
+      apiBasePath,
       tenantId: 24,
       transport: async (path) => {
         if (path === "/api/objects") return Response.json({ data: [object] });
@@ -759,6 +765,9 @@ it.each([
     expect(
       await screen.findByRole("heading", { name: "Previous record" }),
     ).toBeVisible();
+    await waitFor(() =>
+      expect(queryClient.getQueryData(metadataKey)).toBeDefined(),
+    );
     if (object === hubspotContacts) expect(readDetails).not.toHaveBeenCalled();
     else
       await waitFor(() =>
@@ -771,6 +780,8 @@ it.each([
     expect(screen.queryAllByText("Previous record")).toHaveLength(0);
     expect(queryClient.getQueryData(queryKey)).toBeUndefined();
     expect(queryClient.getQueryData(detailKey)).toBeUndefined();
+    expect(queryClient.getQueryData(metadataKey)).toBeUndefined();
+    expect(queryClient.getQueryData(savedLinksPage)).toBeUndefined();
     await refresh();
     expect(await screen.findByText("Temporary read failure")).toBeVisible();
     expect(screen.queryAllByText("Previous record")).toHaveLength(0);

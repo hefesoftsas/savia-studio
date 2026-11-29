@@ -13,9 +13,12 @@ import { recordOptionLabel } from "./record-option-label";
 import { RecordOriginLinks } from "./record-origin-links";
 import RecordLinks, {
   HorizontalScrollControls,
+  recordLinkReadMeta,
   UnavailableHubSpotRelationsNotice,
+  useDiscardUnavailableRecordLinkPages,
   useHorizontalScroll,
 } from "./record-links";
+import { studioRecordLinkQueryKeys } from "./studio-realtime";
 import {
   collectionCapabilities,
   supportsLocalRecordTools,
@@ -223,23 +226,31 @@ export default function RecordDetail({
   });
   const detailData = isHubSpotCollection ? undefined : detail.data?.data;
   const detailError = isHubSpotCollection ? null : detail.error;
+  const linkKeys = studioRecordLinkQueryKeys(
+    relationRuntime,
+    object.name,
+    record.id,
+  );
   const relatedLinks = useQuery({
     enabled: collectionLinks,
-    queryKey: [
-      "record-links",
-      "meta",
-      relationRuntime.apiBasePath,
-      relationRuntime.tenantId,
-      object.name,
-      record.id,
-      1,
-    ],
-    queryFn: () =>
+    queryKey: [...linkKeys.metadata, 1],
+    queryFn: ({ signal }) =>
       api<{
         data: RecordRelationGroup[];
         hasUnavailableRelations?: boolean;
-      }>(`/record-links/${base}?page=1&perPage=20&includeRecords=false`),
+      }>(
+        `/record-links/${base}?page=1&perPage=20&includeRecords=false`,
+        "GET",
+        undefined,
+        { signal },
+      ),
+    meta: recordLinkReadMeta,
   });
+  useDiscardUnavailableRecordLinkPages(
+    object.name,
+    record.id,
+    relatedLinks.error,
+  );
   const relationsLoading = isHubSpotCollection
     ? collectionLinks && relatedLinks.isPending
     : detail.isPending;
@@ -259,24 +270,8 @@ export default function RecordDetail({
   const hasRelationMetadataIssue =
     Boolean(relationMetadataError) || hasUnavailableRelationMetadata;
   const retryRelationMetadata = () => {
-    void client.invalidateQueries({
-      predicate: ({ queryKey }) => {
-        if (queryKey[0] !== "record-links") return false;
-        if (queryKey[1] === "meta")
-          return (
-            queryKey[2] === relationRuntime.apiBasePath &&
-            queryKey[3] === relationRuntime.tenantId &&
-            queryKey[4] === object.name &&
-            queryKey[5] === record.id
-          );
-        return (
-          queryKey[1] === relationRuntime.apiBasePath &&
-          queryKey[2] === relationRuntime.tenantId &&
-          queryKey[3] === object.name &&
-          queryKey[4] === record.id
-        );
-      },
-    });
+    void client.invalidateQueries({ queryKey: linkKeys.metadata });
+    void client.invalidateQueries({ queryKey: linkKeys.rows });
   };
   const relationMetadataNotice = relationMetadataError ? (
     <OperationError

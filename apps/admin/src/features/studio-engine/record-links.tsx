@@ -16,9 +16,44 @@ import { getStudioRuntime } from "./runtime";
 import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
 import type { RecordRelationGroup } from "@savia/studio-shared/relations";
 import { getScrollParent, syncScrollButtonPosition } from "./table-scroll";
-import { crmProviderLabel } from "./crm-provider";
+import {
+  crmProviderLabel,
+  isHubspotConnectionUnavailable,
+} from "./crm-provider";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
+import { studioRecordLinkQueryKeys } from "./studio-realtime";
 
 const enc = encodeURIComponent;
+export const recordLinkReadMeta = {
+  discardOnNotFound: true,
+  discardOnError: isHubspotConnectionUnavailable,
+};
+
+export function useDiscardUnavailableRecordLinkPages(
+  collection: string,
+  recordId: string,
+  error: unknown,
+) {
+  const client = useQueryClient();
+  const { apiBasePath, tenantId } = getStudioRuntime();
+  useEffect(() => {
+    if (
+      !isReadAccessDenied(error) &&
+      !isReadMissing(error) &&
+      !isHubspotConnectionUnavailable(error)
+    )
+      return;
+    client.removeQueries({
+      queryKey: studioRecordLinkQueryKeys(
+        { apiBasePath, tenantId },
+        collection,
+        recordId,
+      ).rows,
+      type: "inactive",
+    });
+  }, [apiBasePath, client, collection, error, recordId, tenantId]);
+}
+
 type PagedRelationGroup = Omit<RecordRelationGroup, "total"> & {
   total?: number;
   hasNextPage?: boolean;
@@ -588,6 +623,7 @@ function RecordLinksContent({
   const [internalActiveGroupKey, setInternalActiveGroupKey] = useState("");
   const runtime = getStudioRuntime();
   const base = `/record-links/${enc(object.name)}/${enc(record.id)}`;
+  const linkKeys = studioRecordLinkQueryKeys(runtime, object.name, record.id);
   const activeKeySeparator = activeGroupKey?.lastIndexOf(":") ?? -1;
   const selectedRelation =
     activeKeySeparator >= 0
@@ -598,16 +634,8 @@ function RecordLinksContent({
       ? activeGroupKey?.slice(activeKeySeparator + 1)
       : undefined;
   const query = useQuery({
-    queryKey: [
-      "record-links",
-      runtime.apiBasePath,
-      runtime.tenantId,
-      object.name,
-      record.id,
-      page,
-      showGroupTabs ? "all" : activeGroupKey,
-    ],
-    queryFn: () =>
+    queryKey: [...linkKeys.rows, page, showGroupTabs ? "all" : activeGroupKey],
+    queryFn: ({ signal }) =>
       api<{
         data: PagedRelationGroup[];
         hasUnavailableRelations?: boolean;
@@ -617,8 +645,13 @@ function RecordLinksContent({
             ? `&relationId=${enc(selectedRelation)}&direction=${enc(selectedDirection ?? "")}`
             : ""
         }`,
+        "GET",
+        undefined,
+        { signal },
       ),
+    meta: recordLinkReadMeta,
   });
+  useDiscardUnavailableRecordLinkPages(object.name, record.id, query.error);
   const groups =
     object.config.studio?.collection?.kind === "crm"
       ? [...(query.data?.data ?? [])].sort(

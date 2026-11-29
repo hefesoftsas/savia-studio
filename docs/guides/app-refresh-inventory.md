@@ -128,6 +128,10 @@ If the record read reports denied access, a missing record, or a disconnected
 HubSpot connection, Studio hides the record details and discards their cached
 copies. A later temporary error cannot restore those details. The record opens
 again after a successful read.
+Studio also discards that record's cached association tabs and pages when its
+record read fails definitively. Definitive failures from the association reads
+clear the affected tabs or rows and discard saved association pages for the
+record. Temporary refresh failures keep the last verified results available.
 
 ## Controlled browser evidence
 

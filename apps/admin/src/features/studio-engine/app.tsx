@@ -134,7 +134,10 @@ import {
   uploadTemporaryR2Attachment,
 } from "./r2-attachment-upload";
 import { getStudioRuntime } from "./runtime";
-import { StudioRealtimeBridge } from "./studio-realtime";
+import {
+  StudioRealtimeBridge,
+  studioRecordLinkQueryKeys,
+} from "./studio-realtime";
 import { useListObjects, getListObjectsQueryKey } from "./generated/studio";
 import type { ScreenDeletionPreview } from "@savia/studio-shared/screen-deletion";
 import {
@@ -772,13 +775,29 @@ function App({
     isReadAccessDenied(detailQuery.error) ||
     isReadMissing(detailQuery.error) ||
     isHubspotConnectionUnavailable(detailQuery.error);
+  const { apiBasePath, tenantId } = runtime;
   useEffect(() => {
     if (!detailUnavailable || !recordId) return;
-    activeQueryClient.removeQueries({
-      queryKey: ["record-detail", resolvedObjectName, recordId],
-      type: "inactive",
-    });
-  }, [activeQueryClient, detailUnavailable, recordId, resolvedObjectName]);
+    const links = studioRecordLinkQueryKeys(
+      { apiBasePath, tenantId },
+      resolvedObjectName,
+      recordId,
+    );
+    for (const queryKey of [
+      ["record-detail", resolvedObjectName, recordId],
+      links.metadata,
+      links.rows,
+    ]) {
+      activeQueryClient.removeQueries({ queryKey, type: "inactive" });
+    }
+  }, [
+    activeQueryClient,
+    apiBasePath,
+    detailUnavailable,
+    recordId,
+    resolvedObjectName,
+    tenantId,
+  ]);
   const editing =
     view === "create"
       ? "new"
