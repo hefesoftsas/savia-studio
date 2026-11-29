@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Save } from "lucide-react";
+import { RequestTimeoutError } from "@/api/request-timeout";
 import {
   OfficeApi,
   OfficeSaveUnconfirmedError,
@@ -12,6 +13,14 @@ type OfficeSaveSnapshot = {
   generation: number;
   version: number;
 };
+
+function isRetryableDocumentRead(error: unknown): boolean {
+  if (error instanceof TypeError || error instanceof RequestTimeoutError)
+    return true;
+  if (!(error instanceof Error) || !("status" in error)) return false;
+  const { status } = error;
+  return typeof status === "number" && (status === 408 || status >= 500);
+}
 
 function download(bytes: Uint8Array, name: string, mime: string) {
   const url = URL.createObjectURL(
@@ -50,6 +59,8 @@ export function OfficePage({
   >("idle");
   const [status, setStatus] = useState("Abriendo documento…"),
     [error, setError] = useState("");
+  const [openAttempt, setOpenAttempt] = useState(0);
+  const [canRetryOpen, setCanRetryOpen] = useState(false);
   const [ready, setReady] = useState(false),
     [dirty, setDirty] = useState(false),
     [saving, setSaving] = useState(false);
@@ -88,9 +99,14 @@ export function OfficePage({
   }, []);
   useEffect(() => {
     let cancelled = false;
+    let startingEditor = false;
     api.current = null;
     pendingSave.current = null;
     busy.current = false;
+    setMeta(null);
+    setError("");
+    setStatus("Abriendo documento…");
+    setCanRetryOpen(false);
     setReady(false);
     setSaving(false);
     setRevisions([]);
@@ -133,6 +149,8 @@ export function OfficePage({
         const bytes = await client.download(info.version);
         if (cancelled) return;
         originalBytes.current = bytes.slice();
+        // The Office runtime can only start once in a browser document.
+        startingEditor = true;
         const runtime = await loadOfficeEngine(canvas.current!, {
           onDirty: markDirty,
           onError: (e) => {
@@ -161,6 +179,7 @@ export function OfficePage({
             e instanceof Error ? e.message : "No se pudo abrir el documento.",
           );
           setStatus("No se pudo abrir el documento");
+          setCanRetryOpen(!startingEditor && isRetryableDocumentRead(e));
         }
       }
     })();
@@ -172,7 +191,7 @@ export function OfficePage({
       window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("keydown", keydown, true);
     };
-  }, [search, refreshHistory]);
+  }, [search, refreshHistory, openAttempt]);
   async function save() {
     const client = api.current;
     const editor = engine.current;
@@ -313,7 +332,17 @@ export function OfficePage({
               volver a abrir el archivo.
             </p>
           ) : (
-            <a href={returnTo}>Volver a Savia</a>
+            <div className="office-error-actions">
+              {canRetryOpen && !dirty && !saving && (
+                <button
+                  type="button"
+                  onClick={() => setOpenAttempt((attempt) => attempt + 1)}
+                >
+                  Reintentar apertura
+                </button>
+              )}
+              <a href={returnTo}>Volver a Savia</a>
+            </div>
           )}
         </div>
       )}

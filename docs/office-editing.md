@@ -32,6 +32,8 @@ footer. Product navigation and creation controls use **Office suite**.
 The editor uses the native ZetaOffice interface, including its menus, toolbars,
 rulers and sidebar. Savia provides the document header, save action and revision
 history around the native editor.
+If a temporary connection or server failure prevents the initial file read,
+use **Retry opening** to load the latest version in the same tab.
 
 ## Generated assistant drafts
 
