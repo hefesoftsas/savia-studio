@@ -1823,7 +1823,55 @@ describe("personal integration providers", () => {
       },
     );
 
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+    expect(nango.proxy).not.toHaveBeenCalled();
+  });
+
+  it("returns a connection-changed conflict for a missing or disconnected versioned calendar", async () => {
+    const nango = fakeNango();
+    const connectionId = "personal-calendar-unavailable-versioned-connection";
+    const app = configuredApp(nango);
+    const request = () =>
+      app.request(
+        "https://savia.test/v1/personal-integrations/events/google_calendar/event-1",
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            confirmed: true,
+            connectionId,
+            connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+        },
+      );
+
+    const missing = await request();
+    expect(missing.status).toBe(409);
+    await expect(missing.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
+
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, 'google_calendar', 'nango-calendar-disconnected', 'google-calendar-savia', 'disconnected', '[]', ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const disconnected = await request();
+    expect(disconnected.status).toBe(409);
+    await expect(disconnected.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
     expect(nango.proxy).not.toHaveBeenCalled();
   });
 
@@ -1874,7 +1922,10 @@ describe("personal integration providers", () => {
       },
     );
 
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "PERSONAL_INTEGRATION_CONNECTION_CHANGED" },
+    });
     expect(nango.proxy).toHaveBeenCalledTimes(1);
     expect(nango.proxy).toHaveBeenCalledWith(
       expect.objectContaining({ method: "GET" }),

@@ -2267,19 +2267,30 @@ export class PersonalIntegrationOperations {
       /[\u0000-\u001f\u007f]/.test(input.eventId)
     )
       return invalidAction("The calendar event id is invalid");
-    const connection = await this.connectedConnection(
-      input.principalId,
-      input.provider,
-    );
+    const isVersioned = input.expectedConnectionUpdatedAt !== undefined;
+    const connection = isVersioned
+      ? await this.repository.findActiveConnection(
+          input.principalId,
+          input.provider,
+        )
+      : await this.connectedConnection(input.principalId, input.provider);
+    if (!connection || connection.status !== "connected") {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
+      throw new PersonalIntegrationUnavailableError(
+        "The personal integration connection is not ready",
+      );
+    }
     if (
       (input.expectedConnectionId &&
         connection.id !== input.expectedConnectionId) ||
       (input.expectedConnectionUpdatedAt !== undefined &&
         connection.updatedAt !== input.expectedConnectionUpdatedAt)
-    )
+    ) {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
       throw new PersonalIntegrationUnavailableError(
         "The personal integration connection changed; refresh the calendar and try again",
       );
+    }
     const outlookParameters = new URLSearchParams({
       $select: "id,type,singleValueExtendedProperties",
       $expand: `singleValueExtendedProperties($filter=id eq '${outlookBookingPropertyId}')`,
@@ -2344,30 +2355,29 @@ export class PersonalIntegrationOperations {
         "Savia booking events must be cancelled from bookings",
       );
 
-    if (input.expectedConnectionUpdatedAt !== undefined) {
-      const currentConnection = await this.repository.findActiveConnection(
+    if (isVersioned)
+      await this.assertVersionedCalendarConnection(
         input.principalId,
         input.provider,
+        connection,
       );
-      if (
-        !currentConnection ||
-        currentConnection.status !== "connected" ||
-        currentConnection.id !== connection.id ||
-        currentConnection.updatedAt !== input.expectedConnectionUpdatedAt
-      )
-        throw new PersonalIntegrationUnavailableError(
-          "The personal integration connection changed; refresh the calendar and try again",
+
+    if (this.zoomMeetings) {
+      await this.zoomMeetings.cancelCalendarEvent({
+        principalId: input.principalId,
+        provider: input.provider,
+        calendarConnectionId: connection.id,
+        calendarNangoConnectionId: connection.nangoConnectionId,
+        calendarNangoIntegrationId: connection.nangoIntegrationId,
+        eventId: input.eventId,
+      });
+      if (isVersioned)
+        await this.assertVersionedCalendarConnection(
+          input.principalId,
+          input.provider,
+          connection,
         );
     }
-
-    await this.zoomMeetings?.cancelCalendarEvent({
-      principalId: input.principalId,
-      provider: input.provider,
-      calendarConnectionId: connection.id,
-      calendarNangoConnectionId: connection.nangoConnectionId,
-      calendarNangoIntegrationId: connection.nangoIntegrationId,
-      eventId: input.eventId,
-    });
 
     await this.write(connection, "delete-event", {
       method: "DELETE",

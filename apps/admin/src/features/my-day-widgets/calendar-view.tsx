@@ -53,6 +53,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  isCalendarConnectionChanged,
   safeConferenceLink,
   samePersonalCalendarEvent,
   type AgendaState,
@@ -540,8 +541,13 @@ export function CalendarView({
               connectionUpdatedAt: personalEvent.connectionUpdatedAt,
             }),
       });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
+      if (isCalendarConnectionChanged(error)) {
+        closeDetail();
+        await agenda.reloadChangedCalendars([personalEvent.provider]);
+        return;
+      }
       setDeleteError(t("Could not delete this event. Try again."));
       setDeletePending(false);
       return;
