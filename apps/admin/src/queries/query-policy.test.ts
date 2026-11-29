@@ -92,6 +92,54 @@ it("still retries an ordinary temporary failure once", async () => {
   client.clear();
 });
 
+it("cancels other reads in the same access group when one is denied", async () => {
+  const client = createAdminQueryClient();
+  const group = { discardGroupOnAccessDenied: "inbox:1" };
+  const inbox = ["notifications", 1, "inbox"];
+  const unread = ["notifications", 1, "unread-count"];
+  const otherSession = ["notifications", 2, "unread-count"];
+  const adminStatus = ["notifications", 1, "admin-status"];
+  client.setQueryData(unread, 3);
+  client.setQueryData(adminStatus, "delivered");
+  await client.fetchQuery({
+    queryKey: otherSession,
+    meta: { discardGroupOnAccessDenied: "inbox:2" },
+    queryFn: async () => 2,
+  });
+  let finishUnread!: (count: number) => void;
+  let unreadSignal!: AbortSignal;
+  const pending = client
+    .fetchQuery({
+      queryKey: unread,
+      meta: group,
+      staleTime: 0,
+      queryFn: ({ signal }) => {
+        unreadSignal = signal;
+        return new Promise<number>((resolve) => (finishUnread = resolve));
+      },
+    })
+    .catch(() => undefined);
+  const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
+  await expect(
+    client.fetchQuery({
+      queryKey: inbox,
+      meta: group,
+      queryFn: async () => {
+        throw forbidden;
+      },
+    }),
+  ).rejects.toBe(forbidden);
+  finishUnread(99);
+  await pending;
+
+  expect(unreadSignal.aborted).toBe(true);
+  expect(client.getQueryData(unread)).toBeUndefined();
+  expect(client.getQueryState(unread)?.error).toBe(forbidden);
+  expect(client.getQueryData(otherSession)).toBe(2);
+  expect(client.getQueryData(adminStatus)).toBe("delivered");
+  client.clear();
+});
+
 it.each([404, 410, 503])(
   "retains loaded data on HTTP %s without an eviction policy",
   async (status) => {

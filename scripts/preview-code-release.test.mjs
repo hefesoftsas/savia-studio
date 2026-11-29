@@ -241,6 +241,8 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/notifications/client.ts",
+    "apps/admin/src/features/notifications/queries.ts",
     "apps/admin/src/features/office-suite/messages.ts",
     "apps/admin/src/features/office/office-engine.ts",
     "apps/admin/src/features/companion/wav-encoder.ts",

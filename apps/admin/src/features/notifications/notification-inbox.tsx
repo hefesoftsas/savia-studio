@@ -78,7 +78,12 @@ export function NotificationInbox({
   const sessionGeneration = useSessionGeneration();
   const inbox = useNotificationInbox(filter, client);
   const isCurrentSession = () => sessionGeneration === getSessionGeneration();
-  const canRunAction = () => isCurrentSession() && !getSessionReadsPaused();
+  const canRunAction = () =>
+    isCurrentSession() &&
+    !getSessionReadsPaused() &&
+    queryClient.getQueryData(
+      notificationReadKey(sessionGeneration, "inbox", filter),
+    ) !== undefined;
 
   const refresh = () => {
     const refetchType = getSessionReadsPaused() ? "none" : "active";
@@ -168,7 +173,7 @@ export function NotificationInbox({
           variant="outline"
           size="sm"
           className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
-          disabled={busyIds.size > 0}
+          disabled={busyIds.size > 0 || inbox.data === undefined}
           onClick={() => void run("read-all", markAllRead)}
         >
           {busyIds.has("read-all") ? (
