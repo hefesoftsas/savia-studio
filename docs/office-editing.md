@@ -183,6 +183,9 @@ for 45 seconds. Retrying checks the expected revision against the original
 save's bytes. If that revision already contains the same file, the editor
 confirms it without uploading again. Edits made since that attempt stay pending
 for the next save.
+If the editor times out while preparing the file, keep the tab open and retry
+**Guardar** or use **Descargar copia**. A late response to the timed-out
+operation leaves the editor and the retry available.
 
 Revision history refreshes in the background after a save. If a refresh fails,
 use **Reintentar historial** in the history panel. The editor preserves previously

@@ -152,12 +152,15 @@ export function OfficeDocumentsWidgetBody({
         return;
       }
       try {
-        const settings = await apiClient.get<{ data: { enabled: boolean } }>(
+        const settings = await apiClient.get<{ data?: { enabled?: unknown } }>(
           "/v1/office-settings",
           { signal: AbortSignal.timeout(15_000) },
         );
         if (request !== generation.current) return;
-        if (settings.data.enabled !== true) {
+        const enabled = settings?.data?.enabled;
+        if (typeof enabled !== "boolean")
+          throw new Error("Invalid Office settings response");
+        if (!enabled) {
           hasSuccessfulRead.current = true;
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
@@ -183,12 +186,14 @@ export function OfficeDocumentsWidgetBody({
           const isSavia = source === "savia";
           let read: DocumentRead;
           try {
-            const { data } = await apiClient.get<{ data: unknown[] }>(
+            const { data } = await apiClient.get<{ data: unknown }>(
               isSavia
                 ? "/v1/office-documents"
                 : "/v1/connected-office-documents",
               { signal: AbortSignal.timeout(15_000) },
             );
+            if (!Array.isArray(data))
+              throw new Error("Invalid Office document list response");
             // Keep a sixth candidate to preserve knowledge of older files.
             const documents = toRecentDocuments(
               isSavia ? data : undefined,
@@ -389,7 +394,7 @@ export function OfficeDocumentsWidgetBody({
                 </li>
               ))}
             </ul>
-          ) : state.refreshing ? null : (
+          ) : state.refreshing || state.status === "error" ? null : (
             <p className="text-sm text-muted-foreground">
               {state.status === "partial"
                 ? t(

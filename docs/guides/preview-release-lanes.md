@@ -294,7 +294,8 @@ eligible; other Studio Engine TypeScript keeps full CI and publication.
 The frontend lane also covers edits to the shared browser query helpers
 `apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
 The Office browser message catalog at
-`apps/admin/src/features/office-suite/messages.ts` can use the frontend lane.
+`apps/admin/src/features/office-suite/messages.ts` and in-browser runtime client at
+`apps/admin/src/features/office/office-engine.ts` can use the frontend lane.
 The Companion browser WAV encoder at
 `apps/admin/src/features/companion/wav-encoder.ts` and recordings API client at
 `apps/admin/src/features/companion/client.ts` can use the same frontend lane.

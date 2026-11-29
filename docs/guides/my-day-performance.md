@@ -65,6 +65,10 @@ documents only while Office suite is enabled for the active tenant. It shows at
 most five links ordered by their most recent update or creation time. It does
 not cache document details in browser storage, and it refreshes when the
 identity, active tenant, Office settings, or connected integrations change.
+If a document source fails to refresh or returns an invalid list, the widget
+shows a retry and keeps previously loaded links for the same identity and
+tenant unless access was denied. It shows an empty list only after both
+sources return valid lists.
 
 If HubSpot rejects a grouped widget summary as unsupported for the requested
 data, My Day still shows the collection count when a separate total is

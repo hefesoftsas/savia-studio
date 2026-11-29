@@ -183,7 +183,9 @@ export async function loadOfficeEngine(
               data.cmd === "error"
                 ? item.reject(new Error(data.message))
                 : item.resolve(data);
-            } else if (data.cmd === "error") {
+            } else if (data.cmd === "error" && data.id == null) {
+              // Only errors without a command ID are runtime-wide. Late
+              // replies from timed-out commands leave the runtime usable.
               const error = new Error(data.message);
               stop(error);
               fail(error);

@@ -241,6 +241,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
+    "apps/admin/src/features/office/office-engine.ts",
     "apps/admin/src/features/companion/wav-encoder.ts",
     "apps/admin/src/features/companion/client.ts",
   ]) {
@@ -270,6 +271,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "packages/db/migrations/0099-example.sql",
     "apps/admin/src/edge-gateway.ts",
     "apps/admin/src/office-gateway.ts",
+    "apps/admin/public/office/office-worker.js",
     "apps/admin/src/features/bookings/server/runtime.ts",
     "apps/admin/src/features/pages/worker.config.ts",
     "apps/admin/src/features/other/browser.ts",
