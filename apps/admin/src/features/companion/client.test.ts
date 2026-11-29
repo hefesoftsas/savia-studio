@@ -92,12 +92,14 @@ it("sends uploads as binary bytes and preserves the filename", async () => {
   );
   await client.upload(
     new File(["binary-audio"], "meeting one.mp3", { type: "audio/mpeg" }),
+    "disk-attempt",
   );
   expect(request!.headers.get("content-type")).toBe("application/octet-stream");
   expect(new URL(request!.url).searchParams.get("name")).toBe(
     "meeting one.mp3",
   );
   expect(new URL(request!.url).searchParams.get("format")).toBe("mp3");
+  expect(new URL(request!.url).searchParams.get("id")).toBe("disk-attempt");
   const text = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -105,6 +107,27 @@ it("sends uploads as binary bytes and preserves the filename", async () => {
     reader.readAsText(uploadBody!);
   });
   expect(text).toBe("binary-audio");
+});
+it("sends the supplied recording identifier when importing cloud audio", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}));
+  const client = new CompanionRecordingsClient(
+    new ApiClient({
+      baseUrl: "https://api.savia.test",
+      tokenSource: { getAccessToken: async () => "token" },
+      fetcher,
+    }),
+  );
+
+  await client.importFile("google_drive", "cloud-file", "cloud-attempt");
+
+  const [url, init] = fetcher.mock.calls[0];
+  expect(new URL(String(url)).pathname).toBe("/v1/companion/recordings/import");
+  expect(await new Request(url, init).json()).toEqual({
+    id: "cloud-attempt",
+    provider: "google_drive",
+    fileId: "cloud-file",
+    consent: true,
+  });
 });
 it("returns only connected and enabled cloud drives", async () => {
   const client = new CompanionRecordingsClient(

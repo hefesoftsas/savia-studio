@@ -13,6 +13,10 @@ import {
   type Recording,
 } from "./client";
 
+type UploadAttempt = { id: string } & (
+  { file: File } | { provider: DriveProvider; fileId: string }
+);
+
 export function RecordingUpload({
   client,
   onSaved,
@@ -33,6 +37,11 @@ export function RecordingUpload({
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
+  const [failedUpload, setFailedUpload] = useState<{
+    client: CompanionRecordingsClient;
+    attempt: UploadAttempt;
+  } | null>(null);
+  const retry = failedUpload?.client === client ? failedUpload.attempt : null;
   const [driveError, setDriveError] = useState(false);
   const mounted = useRef(true),
     inFlight = useRef(false),
@@ -61,22 +70,34 @@ export function RecordingUpload({
       );
     };
   }, [client]);
-  const save = async (action: () => Promise<Recording>) => {
+  const save = async (attempt: UploadAttempt) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     onBusy(true);
     setError("");
     try {
-      const recording = await action();
-      if (mounted.current) onSaved(recording);
+      const recording =
+        "file" in attempt
+          ? await client.upload(attempt.file, attempt.id)
+          : await client.importFile(
+              attempt.provider,
+              attempt.fileId,
+              attempt.id,
+            );
+      if (mounted.current) {
+        setFailedUpload(null);
+        onSaved(recording);
+      }
     } catch (e) {
-      if (mounted.current)
+      if (mounted.current) {
+        setFailedUpload({ client, attempt });
         setError(
           e instanceof Error
             ? e.message
             : t("Unable to upload the recording. Try again."),
         );
+      }
     } finally {
       inFlight.current = false;
       onBusy(false);
@@ -171,7 +192,7 @@ export function RecordingUpload({
                   setError(t("Choose an audio file up to 50 MB."));
                   return;
                 }
-                void save(() => client.upload(file));
+                void save({ id: crypto.randomUUID(), file });
               }}
             />
           </label>
@@ -221,6 +242,16 @@ export function RecordingUpload({
           {error}
         </p>
       )}
+      {source === "local" && retry && "file" in retry && (
+        <Button
+          variant="outline"
+          className="mt-2 max-sm:h-11"
+          disabled={busy}
+          onClick={() => void save(retry)}
+        >
+          {t("Retry upload")}
+        </Button>
+      )}
       {busy && (
         <p role="status" className="mt-3 flex items-center gap-2 text-sm">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
@@ -247,8 +278,21 @@ export function RecordingUpload({
                 disabled={busy || searching}
                 aria-label={`${t("Import")} ${file.name}`}
                 onClick={() => {
-                  if (source !== "local")
-                    void save(() => client.importFile(source, file.id));
+                  if (source === "local") return;
+                  const sameImport =
+                    retry &&
+                    "provider" in retry &&
+                    retry.provider === source &&
+                    retry.fileId === file.id;
+                  void save(
+                    sameImport
+                      ? retry
+                      : {
+                          id: crypto.randomUUID(),
+                          provider: source,
+                          fileId: file.id,
+                        },
+                  );
                 }}
               >
                 {t("Import")}

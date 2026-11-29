@@ -57,6 +57,12 @@ export function RecordingCapture({
   const [name, setName] = useState(defaultName);
   const [starting, setStarting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadAttempt, setUploadAttempt] = useState<{
+    client: CompanionRecordingsClient;
+    file: File;
+    id: string;
+  } | null>(null);
+  const retry = uploadAttempt?.client === client ? uploadAttempt : null;
   const [error, setError] = useState<
     "denied" | "unsupported" | "save" | "empty" | null
   >(null);
@@ -139,17 +145,27 @@ export function RecordingCapture({
   };
   const save = async () => {
     if (!take || saving) return;
+    const attempt = retry ?? {
+      client,
+      file: new File(
+        [take.blob],
+        `${sanitizeFileName(name, defaultName())}.wav`,
+        {
+          type: "audio/wav",
+        },
+      ),
+      id: crypto.randomUUID(),
+    };
+    setUploadAttempt(attempt);
     setSaving(true);
     onBusy(true);
     setError(null);
     try {
-      const file = new File(
-        [take.blob],
-        `${sanitizeFileName(name, defaultName())}.wav`,
-        { type: "audio/wav" },
-      );
-      const recording = await client.upload(file);
-      if (mounted.current) onSaved(recording);
+      const recording = await client.upload(attempt.file, attempt.id);
+      if (mounted.current) {
+        setUploadAttempt(null);
+        onSaved(recording);
+      }
     } catch {
       if (mounted.current) setError("save");
     } finally {
@@ -253,7 +269,7 @@ export function RecordingCapture({
               className="mt-2 block w-full rounded-md border bg-background p-2 font-normal"
               value={name}
               maxLength={200}
-              disabled={saving}
+              disabled={saving || retry !== null}
               onChange={(event) => setName(event.target.value)}
             />
           </label>

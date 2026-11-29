@@ -18,6 +18,11 @@ file do not synchronize with the saved recording.
 5. To generate a transcript and meeting notes, grant processing consent and choose
    **Generate summary**. Uploading alone does not send audio to the AI provider.
 
+If the upload response is lost, retry from the open form. Choose **Retry upload**
+for a local file, **Import** again for the same cloud file, or **Save recording**
+again for a microphone recording. These actions reuse the original upload
+identifier. If Savia already saved the same file, it returns that recording.
+
 The transcript language remains selectable after processing. Retrying a summary
 in the saved language reuses the saved transcript. Changing the language asks you
 to confirm that the transcript and summary will be replaced and transcription may

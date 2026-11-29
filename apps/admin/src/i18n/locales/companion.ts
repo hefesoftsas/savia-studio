@@ -473,6 +473,11 @@ export const companionMessages = {
     "Uploading recording…",
     "Enviando gravação…",
   ],
+  "Retry upload": [
+    "Reintentar carga",
+    "Retry upload",
+    "Tentar enviar novamente",
+  ],
   "Unable to upload the recording. Try again.": [
     "No se pudo cargar la grabación. Inténtalo de nuevo.",
     "Unable to upload the recording. Try again.",

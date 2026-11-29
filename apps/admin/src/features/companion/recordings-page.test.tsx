@@ -401,7 +401,34 @@ it("uploads from disk and selects the saved recording without processing it", as
   expect(client.generate).not.toHaveBeenCalled();
   expect(client.upload).toHaveBeenCalledTimes(1);
 });
-it("only offers connected drives and imports a search result", async () => {
+it("retries a disk upload with the same file and recording identifier", async () => {
+  const file = new File(["audio"], "Meeting.mp3", { type: "audio/mpeg" });
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi.fn().mockResolvedValue([]),
+    upload: vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ ...recording, id: "saved", name: file.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  await user.upload(screen.getByLabelText("Audio file"), file);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  await user.click(screen.getByRole("button", { name: "Retry upload" }));
+
+  expect(await screen.findByRole("heading", { name: file.name })).toBeVisible();
+  expect(client.upload.mock.calls).toEqual([
+    [file, expect.any(String)],
+    [file, client.upload.mock.calls[0][1]],
+  ]);
+  expect(client.generate).not.toHaveBeenCalled();
+});
+
+it("offers only connected drives and reuses the recording identifier for a failed import", async () => {
   const client = {
     ...mockClient(),
     connectedDrives: vi
@@ -412,12 +439,15 @@ it("only offers connected drives and imports a search result", async () => {
       .mockResolvedValue([
         { id: "cloud-one", name: "Cloud meeting.mp3", mimeType: "audio/mpeg" },
       ]),
-    importFile: vi.fn().mockResolvedValue({
-      ...recording,
-      id: "cloud-upload",
-      source: "upload",
-      name: "Cloud meeting.mp3",
-    }),
+    importFile: vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({
+        ...recording,
+        id: "cloud-upload",
+        source: "upload",
+        name: "Cloud meeting.mp3",
+      }),
   };
   const user = userEvent.setup();
   show(client);
@@ -436,10 +466,17 @@ it("only offers connected drives and imports a search result", async () => {
   await user.click(
     await screen.findByRole("button", { name: "Import Cloud meeting.mp3" }),
   );
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  await user.click(
+    screen.getByRole("button", { name: "Import Cloud meeting.mp3" }),
+  );
   expect(
     await screen.findByRole("heading", { name: "Cloud meeting.mp3" }),
   ).toBeVisible();
-  expect(client.importFile).toHaveBeenCalledWith("google_drive", "cloud-one");
+  expect(client.importFile.mock.calls).toEqual([
+    ["google_drive", "cloud-one", expect.any(String)],
+    ["google_drive", "cloud-one", client.importFile.mock.calls[0][2]],
+  ]);
   expect(client.generate).not.toHaveBeenCalled();
 });
 it("rejects local files larger than 50 MB before uploading", async () => {
