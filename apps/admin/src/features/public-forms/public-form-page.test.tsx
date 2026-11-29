@@ -165,8 +165,7 @@ it.each(["network failure", "request timeout"])(
     await act(async () => fail());
     expect(await screen.findByRole("alert")).toHaveTextContent("confirmar");
     expect(screen.getByLabelText(/Nombre/)).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Reintentar/ })).toBeDisabled();
-    await solve();
+    expect(screen.getByRole("button", { name: /Reintentar/ })).toBeEnabled();
     fetchMock.mockResolvedValueOnce(
       Response.json(
         { error: { code: "PUBLIC_SUBMISSION_ALREADY_REGISTERED" } },
@@ -180,6 +179,63 @@ it.each(["network failure", "request timeout"])(
     );
   },
 );
+it("keeps the solved Turnstile proof through an uncertain retry", async () => {
+  render(<PublicFormPage token="public-token" />);
+  await fill();
+  await solve();
+  let fail!: () => void;
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("Connection closed after commit"));
+      }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+  act(() => (widget!["error-callback"] as () => void)());
+  await act(async () => fail());
+  expect(await screen.findByRole("alert")).toHaveTextContent("confirmar");
+  expect(
+    screen.queryByText(/No se pudo completar la verificación/),
+  ).not.toBeInTheDocument();
+
+  act(() => (widget!["expired-callback"] as () => void)());
+  act(() => (widget!["error-callback"] as () => void)());
+  act(() => (widget!.callback as (token: string) => void)("replacement-proof"));
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ok: true, reference: "recovered-receipt" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Reintentar el mismo envío/ }),
+  );
+
+  expect(await screen.findByText("recovered-receipt")).toBeInTheDocument();
+  const first = JSON.parse(fetchMock.mock.calls[1][1].body);
+  const retry = JSON.parse(fetchMock.mock.calls[2][1].body);
+  expect(retry).toEqual({ ...first, token: "captcha-token" });
+});
+it("requires a new Turnstile proof after a definitive rejection", async () => {
+  render(<PublicFormPage token="public-token" />);
+  await fill();
+  await solve();
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 422 }));
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("validar");
+  expect(reset).toHaveBeenCalledWith("widget-id");
+  const submit = screen.getByRole("button", { name: "Enviar solicitud" });
+  expect(submit).toBeDisabled();
+
+  act(() => (widget!.callback as (token: string) => void)("new-proof"));
+  expect(submit).toBeEnabled();
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ok: true, reference: "new-proof-receipt" }),
+  );
+  fireEvent.click(submit);
+
+  expect(await screen.findByText("new-proof-receipt")).toBeInTheDocument();
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body).token).toBe("new-proof");
+});
 it("keeps the form values and prevents submission until the daily limit resets", async () => {
   render(<PublicFormPage token="public-token" />);
   await fill();

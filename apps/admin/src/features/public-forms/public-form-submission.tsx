@@ -214,16 +214,16 @@ export function usePublicFormSubmission({
           language: locale,
           size: "flexible",
           callback: (value: string) => {
-            if (active) {
+            if (active && !retryProof.current) {
               setCaptcha(value);
               setCaptchaError("");
             }
           },
           "expired-callback": () => {
-            if (active) setCaptcha("");
+            if (active && !retryProof.current) setCaptcha("");
           },
           "error-callback": () => {
-            if (active) {
+            if (active && !retryProof.current) {
               setCaptcha("");
               setCaptchaError(
                 "No se pudo completar la verificación. Revisa tu conexión y vuelve a intentarlo.",
@@ -398,9 +398,7 @@ export function usePublicFormSubmission({
       keepProof = true;
       setUncertain(true);
       setError(
-        definition.captchaProvider === "altcha"
-          ? "No pudimos confirmar el envío. Puedes reintentar el mismo envío."
-          : "No pudimos confirmar el envío. Puedes reintentar con la misma solicitud después de verificarte de nuevo.",
+        "No pudimos confirmar el envío. Puedes reintentar el mismo envío.",
       );
     } finally {
       if (activePost.current !== abort) return;
@@ -409,7 +407,8 @@ export function usePublicFormSubmission({
       if (alive.current) {
         setPending(false);
         retryProof.current =
-          definition.captchaProvider === "altcha" && keepProof;
+          definition.captchaProvider !== "disabled" && keepProof;
+        if (retryProof.current) setCaptchaError("");
         if (definition.captchaProvider === "disabled")
           setCaptcha(LOCAL_CAPTCHA_TOKEN);
         else if (retryProof.current) setCaptcha(captcha);

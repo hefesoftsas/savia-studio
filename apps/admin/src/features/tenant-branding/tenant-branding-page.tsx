@@ -521,21 +521,14 @@ function BrandingEditor({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || !draft || !canManage || busy.current) return;
-    let animationData: unknown;
+    const invalidAnimation = "Usa un archivo Lottie JSON válido de hasta 2 MB.";
     if (kind === "login-animation") {
       const looksJson =
         file.type === "application/json" ||
         file.type === "" ||
         /\.json$/i.test(file.name);
       if (!looksJson || file.size > 2 * 1024 * 1024 || file.size === 0) {
-        setError("Usa un archivo Lottie JSON válido de hasta 2 MB.");
-        return;
-      }
-      try {
-        animationData = JSON.parse(await file.text());
-        if (!isLoginAnimationData(animationData)) throw 0;
-      } catch {
-        setError("Usa un archivo Lottie JSON válido de hasta 2 MB.");
+        setError(invalidAnimation);
         return;
       }
     } else if (
@@ -552,13 +545,34 @@ function BrandingEditor({
     setNotice("");
     const controller = new AbortController();
     uploadRequest.current = controller;
-    const body = new FormData();
-    body.append("file", file);
+    const isCurrent = () =>
+      alive.current &&
+      !controller.signal.aborted &&
+      loadedScope.current?.apiClient === services.apiClient &&
+      loadedScope.current.path === path;
     try {
+      let animationData: unknown;
+      if (kind === "login-animation") {
+        try {
+          const text = await file.text();
+          if (!isCurrent()) return;
+          animationData = JSON.parse(text);
+        } catch {
+          if (isCurrent()) setError(invalidAnimation);
+          return;
+        }
+        if (!isLoginAnimationData(animationData)) {
+          if (isCurrent()) setError(invalidAnimation);
+          return;
+        }
+      }
+      if (!isCurrent()) return;
+      const body = new FormData();
+      body.append("file", file);
       const result = await services.apiClient.postForm<{
         data?: { url?: unknown };
       }>(`${path}/assets/${kind}`, body, { signal: controller.signal });
-      if (!alive.current || controller.signal.aborted) return;
+      if (!isCurrent()) return;
       const url = result?.data?.url;
       const urlKey =
         kind === "login-animation" ? "loginAnimationUrl" : `${kind}Url`;
@@ -587,8 +601,9 @@ function BrandingEditor({
         );
       }
     } catch (cause) {
-      if (alive.current && !controller.signal.aborted) setError(message(cause));
+      if (isCurrent()) setError(message(cause));
     } finally {
+      uploadRequest.current = null;
       busy.current = false;
       if (alive.current) setPending(undefined);
     }
