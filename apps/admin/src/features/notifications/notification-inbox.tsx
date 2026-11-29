@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslate } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
 import {
   getSessionGeneration,
   useSessionGeneration,
@@ -31,8 +32,7 @@ import {
   type NoticeItem,
   type NotificationClient,
 } from "./client";
-import { useNotificationInbox } from "./queries";
-import { notificationReadKey } from "./queries";
+import { notificationReadKey, useNotificationInbox } from "./queries";
 
 const filterIds: InboxFilter[] = ["all", "unread", "pending"];
 
@@ -64,7 +64,10 @@ export function NotificationInbox({
 }) {
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [busy, setBusy] = useState<Map<number, Set<string>>>(() => new Map());
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState<{
+    sessionGeneration: number;
+    message: string;
+  }>();
   const bulkReadProgress = useRef<{
     sessionGeneration: number;
     cursor: string;
@@ -74,19 +77,26 @@ export function NotificationInbox({
   const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
   const inbox = useNotificationInbox(filter, client);
+  const isCurrentSession = () => sessionGeneration === getSessionGeneration();
+  const canRunAction = () => isCurrentSession() && !getSessionReadsPaused();
 
-  const refresh = () =>
-    Promise.all([
+  const refresh = () => {
+    const refetchType = getSessionReadsPaused() ? "none" : "active";
+    return Promise.all([
       queryClient.invalidateQueries({
         queryKey: notificationReadKey(sessionGeneration, "unread-count"),
         exact: true,
+        refetchType,
       }),
       queryClient.invalidateQueries({
         queryKey: notificationReadKey(sessionGeneration, "inbox"),
+        refetchType,
       }),
     ]);
+  };
 
   const run = async (id: string, action: () => Promise<unknown>) => {
+    if (!canRunAction()) return;
     setBusy((current) => {
       const next = new Map(current);
       const sessionBusy = new Set(next.get(sessionGeneration));
@@ -94,14 +104,14 @@ export function NotificationInbox({
       next.set(sessionGeneration, sessionBusy);
       return next;
     });
-    setError("");
+    setActionError(undefined);
     try {
       await action().finally(() => {
-        if (sessionGeneration === getSessionGeneration()) return refresh();
+        if (isCurrentSession()) return refresh();
       });
     } catch {
-      if (sessionGeneration === getSessionGeneration())
-        setError(t("actionError"));
+      if (canRunAction())
+        setActionError({ sessionGeneration, message: t("actionError") });
     } finally {
       setBusy((current) => {
         const sessionBusy = current.get(sessionGeneration);
@@ -121,9 +131,9 @@ export function NotificationInbox({
     let cursor =
       saved?.sessionGeneration === sessionGeneration ? saved.cursor : undefined;
     do {
-      if (sessionGeneration !== getSessionGeneration()) return;
+      if (!canRunAction()) return;
       const page = await client.readAll(cursor);
-      if (sessionGeneration !== getSessionGeneration()) return;
+      if (!isCurrentSession()) return;
       cursor = page.nextCursor ?? undefined;
       bulkReadProgress.current = cursor ? { sessionGeneration, cursor } : null;
     } while (cursor);
@@ -245,10 +255,10 @@ export function NotificationInbox({
           </Alert>
         )}
 
-        {error && (
+        {actionError?.sessionGeneration === sessionGeneration && (
           <Alert variant="destructive" className="rounded-2xl">
             <CircleAlert aria-hidden="true" />
-            <AlertTitle>{error}</AlertTitle>
+            <AlertTitle>{actionError.message}</AlertTitle>
           </Alert>
         )}
 

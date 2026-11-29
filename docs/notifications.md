@@ -64,6 +64,8 @@ worker is no longer part of the scheduler.
 - **Mark all as read** follows every cursor and covers account notices and
   notices from the current workspace. While the inbox stays open, retrying
   after a partial failure resumes the failed batch from its saved cursor.
+  Signing out pauses subsequent batches. If sign-out fails, repeat the action
+  to resume from the last saved cursor.
   The API accepts an empty body for the first batch and rejects malformed or
   invalid JSON bodies before changing any notices.
 - You can mark individual account or workspace notices as read or archive them
@@ -90,8 +92,9 @@ worker is no longer part of the scheduler.
   all/unread/pending filters, follow controls on collection pages, and an
   administrator message screen with delivery status.
   The unread count refreshes on realtime events and when a stale count is
-  shown as the menu opens. The menu shows loading and retry states while
-  the count is unavailable.
+  shown as the menu opens. The menu offers a retry when the count fails to
+  refresh and keeps the most recent successful count visible. The retry stays
+  paused while sign-out is in progress.
   Each notification request times out after 15 seconds, including while
   reading the response. The inbox offers **Retry** if loading fails.
   Collection follow controls offer a retry if their initial state cannot be
