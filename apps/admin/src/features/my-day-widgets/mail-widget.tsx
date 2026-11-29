@@ -26,6 +26,13 @@ import { widgetMessages } from "./widget-messages";
 
 const PAGE_SIZE = 10;
 type MailFilter = PersonalMailProvider | "all";
+type PendingNextPage = {
+  request: number;
+  targetPage: number;
+  baseOrder: string[];
+  rounds: number;
+  status: "pending" | "ready" | "failed";
+};
 
 function rowKey(row: Pick<MailRow, "provider" | "id">) {
   return `${row.provider}:${row.id}`;
@@ -95,12 +102,7 @@ export function MailWidgetBody({
   const [filter, setFilter] = useState<MailFilter>("all");
   const [page, setPage] = useState(0);
   const [readerOrder, setReaderOrder] = useState<string[] | null>(null);
-  const [pendingNext, setPendingNext] = useState<{
-    targetPage: number;
-    baseOrder: string[];
-    rounds: number;
-    resolved: boolean;
-  } | null>(null);
+  const [pendingNext, setPendingNext] = useState<PendingNextPage | null>(null);
   const [paginationNotice, setPaginationNotice] = useState(false);
   const requestId = useRef(0);
 
@@ -208,40 +210,50 @@ export function MailWidgetBody({
     setPaginationNotice(false);
   }, [resetKey]);
 
+  function requestOlderPage(
+    next: Omit<PendingNextPage, "request" | "status">,
+    providers: PersonalMailProvider[],
+  ) {
+    if (!mail.loadMore) return;
+    const request = requestId.current;
+    setPendingNext({ ...next, request, status: "pending" });
+    const settle = (status: "ready" | "failed") => {
+      if (request !== requestId.current) return;
+      setPendingNext((current) => (current ? { ...current, status } : current));
+    };
+    void mail.loadMore(providers).then(
+      (outcome) => settle(outcome === "failed" ? "failed" : "ready"),
+      () => settle("failed"),
+    );
+  }
+
   useEffect(() => {
-    if (!pendingNext?.resolved) return;
+    if (
+      !pendingNext ||
+      pendingNext.request !== requestId.current ||
+      pendingNext.status === "pending"
+    )
+      return;
+    if (pendingNext.status === "failed") {
+      setPaginationNotice(true);
+      setPendingNext(null);
+      return;
+    }
     const nextOrder = sortedUnion(pendingNext.baseOrder, filteredRows);
     const unsafeProviders = providersBeforeFrontier(
       nextOrder,
       pendingNext.targetPage,
     );
     const hasTargetRows = nextOrder.length > pendingNext.targetPage * PAGE_SIZE;
-    const loadMoreFailed = mail.errors.some((error) =>
-      error.startsWith("No pudimos cargar más correos de "),
-    );
-    if (loadMoreFailed) {
-      setPaginationNotice(true);
-      setPendingNext(null);
-      return;
-    }
     if (unsafeProviders.length && pendingNext.rounds < 4 && mail.loadMore) {
-      const request = requestId.current;
-      setPendingNext({
-        ...pendingNext,
-        baseOrder: nextOrder,
-        rounds: pendingNext.rounds + 1,
-        resolved: false,
-      });
-      void mail
-        .loadMore(unsafeProviders)
-        .catch(() => undefined)
-        .finally(() => {
-          if (request === requestId.current) {
-            setPendingNext((current) =>
-              current ? { ...current, resolved: true } : current,
-            );
-          }
-        });
+      requestOlderPage(
+        {
+          targetPage: pendingNext.targetPage,
+          baseOrder: nextOrder,
+          rounds: pendingNext.rounds + 1,
+        },
+        unsafeProviders,
+      );
       return;
     }
     if (unsafeProviders.length || !hasTargetRows) {
@@ -308,20 +320,9 @@ export function MailWidgetBody({
       ? unsafeProviders
       : availableMoreProviders;
     if (!providers.length || !mail.loadMore) return;
-    const request = ++requestId.current;
-    const baseOrder = order;
+    requestId.current++;
     setPaginationNotice(false);
-    setPendingNext({ targetPage, baseOrder, rounds: 1, resolved: false });
-    void mail
-      .loadMore(providers)
-      .catch(() => undefined)
-      .finally(() => {
-        if (request === requestId.current) {
-          setPendingNext((current) =>
-            current ? { ...current, resolved: true } : current,
-          );
-        }
-      });
+    requestOlderPage({ targetPage, baseOrder: order, rounds: 1 }, providers);
   }
 
   return (

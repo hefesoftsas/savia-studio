@@ -293,24 +293,31 @@ it("loads a provider page when its unseen frontier could reorder a loaded candid
   expect(screen.queryByText("outlook o1")).not.toBeInTheDocument();
 });
 
-it("stops paging after an older-page provider error and leaves the reader in place", async () => {
-  const mail = state(messages(10), {
-    hasMore: { gmail: true, outlook: false },
-    loadMore: vi.fn(async () => {
-      mail.errors = ["No pudimos cargar más correos de Gmail. Reintenta."];
-    }),
-  });
-  render(<MailWidgetBody mail={mail} onCompose={() => {}} />);
+it.each(["reported", "rejected"])(
+  "stops paging after an English provider error (%s)",
+  async (outcome) => {
+    const mail = state(messages(10), {
+      hasMore: { gmail: true, outlook: false },
+      loadMore: vi.fn(async () => {
+        mail.errors = ["Could not load more mail from Gmail. Try again."];
+        if (outcome === "rejected") throw new Error("Network unavailable");
+        return "failed" as const;
+      }),
+    });
+    render(<MailWidgetBody mail={mail} onCompose={() => {}} />, {
+      locale: "en",
+    });
 
-  fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
-  await waitFor(() =>
+    const next = screen.getByRole("button", { name: "Next" });
+    fireEvent.click(next);
     expect(
-      screen.getByText("No pudimos completar esta página. Intenta de nuevo."),
-    ).toBeInTheDocument(),
-  );
-  expect(mail.loadMore).toHaveBeenCalledOnce();
-  expect(screen.getByText("Página 1")).toBeInTheDocument();
-});
+      await screen.findByText("Could not load this email page. Try again."),
+    ).toBeInTheDocument();
+    expect(mail.loadMore).toHaveBeenCalledOnce();
+    expect(screen.getByText("Page 1")).toBeInTheDocument();
+    expect(next).toBeEnabled();
+  },
+);
 
 it("does not fetch more for an all-undated stream while loaded rows remain", () => {
   const undated = messages(20).map((row) => ({ ...row, receivedAt: null }));

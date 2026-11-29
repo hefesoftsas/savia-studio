@@ -38,6 +38,7 @@ export type MailRow = PersonalMailMessage & {
   provider: PersonalMailProvider;
   accountLabel: string;
 };
+type MailPageLoadResult = "failed" | void;
 export type MailState = {
   connections: MailConnection[];
   reconnectRequired: PersonalMailProvider[];
@@ -45,7 +46,7 @@ export type MailState = {
   loading: boolean;
   loadingMore?: boolean;
   hasMore?: Partial<Record<PersonalMailProvider, boolean>>;
-  loadMore?(providers?: PersonalMailProvider[]): Promise<void>;
+  loadMore?(providers?: PersonalMailProvider[]): Promise<MailPageLoadResult>;
   errors: string[];
   sessionRevision: number;
   paginationRevision?: number;
@@ -55,15 +56,8 @@ export type MailState = {
   reloadConnections?(): void;
 };
 type MailError =
-  | string
-  | {
-      key: keyof typeof myDayStateMessages;
-      params?: Readonly<Record<string, string | number>>;
-    };
-const mailError = (
-  key: keyof typeof myDayStateMessages,
-  params?: Readonly<Record<string, string | number>>,
-): MailError => ({ key, params });
+  | { kind: "connections" }
+  | { kind: "inbox" | "older-page"; provider: PersonalMailProvider };
 export function mailProviderLabel(provider: PersonalMailProvider): string {
   return provider === "gmail" ? "Gmail" : "Outlook";
 }
@@ -131,10 +125,11 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
   const [paginationRevision, setPaginationRevision] = useState(0);
   const [active, setActive] = useState(canRefreshMail);
   const revision = useRef(0);
-  const pending = useRef<{
-    kind: "head" | "continuation";
-    promise: Promise<void>;
-  } | null>(null);
+  const pending = useRef<
+    | { kind: "head"; promise: Promise<void> }
+    | { kind: "continuation"; promise: Promise<MailPageLoadResult> }
+    | null
+  >(null);
   const knownMessages = useRef(new Map<string, Set<string>>());
   const continuations = useRef(new Map<string, string | null>());
   const history = useRef(new Map<string, MailRow[]>());
@@ -266,16 +261,9 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
           if (history.current.has(key)) history.current.set(key, rows);
           return rows;
         });
-        const errors = results.flatMap((result, index) =>
+        const errors: MailError[] = results.flatMap((result, index) =>
           result.status === "rejected"
-            ? [
-                mailError(
-                  "No pudimos cargar %{provider}. Actualiza o revisa la conexión.",
-                  {
-                    provider: mailProviderLabel(connections[index]!.provider),
-                  },
-                ),
-              ]
+            ? [{ kind: "inbox", provider: connections[index]!.provider }]
             : [],
         );
         setSnapshot((current) => ({
@@ -303,9 +291,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
             ...(denied || current.owner !== client ? empty : current),
             loading: false,
             owner: client,
-            errors: [
-              mailError("Could not check your mail connections. Try again."),
-            ],
+            errors: [{ kind: "connections" }],
           }));
         }
       }
@@ -317,7 +303,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
     return promise;
   }, [client]);
   const loadMore = useCallback(
-    (providers?: PersonalMailProvider[]): Promise<void> => {
+    (providers?: PersonalMailProvider[]): Promise<MailPageLoadResult> => {
       if (pending.current) return pending.current.promise;
       if (!client?.listMessagePage) return Promise.resolve();
       const request = revision.current;
@@ -328,8 +314,17 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
           continuations.current.get(mailConnectionKey(connection)),
       );
       if (!targets.length) return Promise.resolve();
-      setSnapshot((current) => ({ ...current, loadingMore: true, errors: [] }));
-      const read = async () => {
+      const retainedErrors = previous.errors.filter(
+        (error) =>
+          error.kind !== "older-page" ||
+          !targets.some((connection) => connection.provider === error.provider),
+      );
+      setSnapshot((current) => ({
+        ...current,
+        loadingMore: true,
+        errors: retainedErrors,
+      }));
+      const read = async (): Promise<MailPageLoadResult> => {
         const results = await Promise.allSettled(
           targets.map(async (connection) => {
             const cursor = continuations.current.get(
@@ -344,7 +339,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
         );
         if (request !== revision.current) return;
         let rows = [...previous.messages];
-        const errors: MailError[] = [];
+        const errors = [...retainedErrors];
         let restartInbox = false;
         for (const [index, result] of results.entries()) {
           const connection = targets[index]!;
@@ -367,14 +362,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
               restartInbox = true;
               continue;
             }
-            errors.push(
-              mailError(
-                "Could not load more mail from %{provider}. Try again.",
-                {
-                  provider: mailProviderLabel(connection.provider),
-                },
-              ),
-            );
+            errors.push({ kind: "older-page", provider: connection.provider });
             continue;
           }
           const { cursor, page } = result.value;
@@ -415,6 +403,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
           client.clearCache?.();
           await refresh();
         }
+        return errors.length > retainedErrors.length ? "failed" : undefined;
       };
       const promise = read().finally(() => {
         if (request === revision.current) pending.current = null;
@@ -504,10 +493,21 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
   };
   return {
     ...state,
-    errors: state.errors.map((error) =>
-      typeof error === "string"
-        ? error
-        : translateMessage(myDayStateMessages, error.key, locale, error.params),
-    ),
+    errors: state.errors.map((error) => {
+      if (error.kind === "connections")
+        return translateMessage(
+          myDayStateMessages,
+          "Could not check your mail connections. Try again.",
+          locale,
+        );
+      return translateMessage(
+        myDayStateMessages,
+        error.kind === "inbox"
+          ? "No pudimos cargar %{provider}. Actualiza o revisa la conexión."
+          : "Could not load more mail from %{provider}. Try again.",
+        locale,
+        { provider: mailProviderLabel(error.provider) },
+      );
+    }),
   };
 }
