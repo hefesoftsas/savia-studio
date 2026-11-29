@@ -173,6 +173,92 @@ it("keeps the upload pending signal until the request settles, including a faile
   await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false));
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load");
 });
+it("does not send a pending attachment with a different account's token", async () => {
+  let resolveToken!: (token: string) => void;
+  const token = new Promise<string>((resolve) => {
+    resolveToken = resolve;
+  });
+  const getAccessToken = vi.fn(() => token);
+  const fetcher = vi.fn(async () => new Response(null, { status: 403 }));
+  const uploadApi = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken },
+    fetcher,
+  });
+  const pending = vi.fn();
+  const changed = vi.fn();
+  const { container } = render(
+    <PageEditor
+      pageId="one"
+      api={uploadApi}
+      pages={new PagesClient(uploadApi)}
+      readOnly={false}
+      initialValue={[]}
+      onChange={changed}
+      onPendingUpload={pending}
+    />,
+  );
+  const input = container.querySelector('input[type="file"]')!;
+  const selection = {
+    target: { files: [new File(["note"], "note.txt", { type: "text/plain" })] },
+  };
+  fireEvent.change(input, selection);
+  await waitFor(() => expect(getAccessToken).toHaveBeenCalledOnce());
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:principal-changed"));
+    resolveToken("next-account");
+  });
+  await act(async () => {
+    fireEvent.change(input, selection);
+  });
+  expect(getAccessToken).toHaveBeenCalledOnce();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(pending.mock.calls).toEqual([[true], [false]]);
+  expect(changed).not.toHaveBeenCalled();
+});
+it("drops a late upload receipt when the editor session ends", async () => {
+  let finish!: (result: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetcher = vi.fn(
+    (_input: RequestInfo | URL, _init?: RequestInit) => response,
+  );
+  const uploadApi = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => null },
+    fetcher,
+  });
+  const pending = vi.fn();
+  const changed = vi.fn();
+  const { container } = render(
+    <PageEditor
+      pageId="one"
+      api={uploadApi}
+      pages={new PagesClient(uploadApi)}
+      readOnly={false}
+      initialValue={[]}
+      onChange={changed}
+      onPendingUpload={pending}
+    />,
+  );
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["note"], "note.txt", { type: "text/plain" })] },
+  });
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:session-cleared"));
+    finish(
+      Response.json({
+        data: { id: "saved-file", name: "note.txt", mimeType: "text/plain" },
+      }),
+    );
+  });
+  expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(pending.mock.calls).toEqual([[true], [false]]);
+  expect(changed).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
 it("lets readers retry an attachment whose download stops making progress", async () => {
   const cancel = vi.fn();
   const fetcher = vi
@@ -254,6 +340,57 @@ it("lets readers retry an attachment whose download stops making progress", asyn
     expect(fetcher).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+it("revokes an open attachment when the account changes", async () => {
+  const fetcher = vi.fn(async () => new Response("contents"));
+  const downloadApi = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => null },
+    fetcher,
+  });
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:private-attachment");
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
+  try {
+    render(
+      <PageEditor
+        pageId="one"
+        api={downloadApi}
+        pages={new PagesClient(downloadApi)}
+        readOnly
+        initialValue={[
+          {
+            type: "attachment",
+            fileId: "file",
+            name: "note.txt",
+            mimeType: "text/plain",
+            children: [{ text: "" }],
+          },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    expect(
+      await screen.findByRole("link", { name: /note\.txt/ }),
+    ).toHaveAttribute("href", "blob:private-attachment");
+    act(() => window.dispatchEvent(new Event("savia:principal-changed")));
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:private-attachment");
+    expect(
+      screen.queryByRole("link", { name: /note\.txt/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally {
     cleanup();
     vi.unstubAllGlobals();
   }

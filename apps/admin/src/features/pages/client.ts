@@ -260,33 +260,40 @@ export class PagesClient {
       { method: "DELETE" },
     );
   }
-  async upload(id: string, file: File) {
+  async upload(id: string, file: File, signal?: AbortSignal) {
+    const sessionSignal = pagesReadCache(this.api).signal;
+    const requestSignal = signal
+      ? AbortSignal.any([sessionSignal, signal])
+      : sessionSignal;
     const body = new FormData();
     body.append("file", file);
-    return (
-      await this.api.request<{ data: PageFile }>(
-        `${this.path(id)}/files`,
-        {
-          method: "POST",
-          body,
-        },
-        300_000,
-      )
-    ).data;
+    const { data } = await this.api.request<{ data: PageFile }>(
+      `${this.path(id)}/files`,
+      { method: "POST", body, signal: requestSignal },
+      300_000,
+    );
+    requestSignal.throwIfAborted();
+    return data;
   }
   async file(id: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
+    const sessionSignal = pagesReadCache(this.api).signal;
+    const requestSignal = signal
+      ? AbortSignal.any([sessionSignal, signal])
+      : sessionSignal;
     const response = await this.api.requestResponse(
       `${this.path(id)}/files/${encodeURIComponent(fileId)}`,
-      { signal },
+      { signal: requestSignal },
     );
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       throw new Error("File unavailable");
     }
-    return readResponseBodyWithInactivityTimeout(
+    const blob = await readResponseBodyWithInactivityTimeout(
       response,
       (input) => input.blob(),
-      signal,
+      requestSignal,
     );
+    requestSignal.throwIfAborted();
+    return blob;
   }
 }
