@@ -49,12 +49,15 @@ export type RecordingNotes = {
 };
 export class CompanionRecordingsClient {
   constructor(private api: ApiClient) {}
-  async upload(file: File): Promise<Recording> {
+  async upload(
+    file: File,
+    id: string = crypto.randomUUID(),
+  ): Promise<Recording> {
     const format = audioFormat(file.name);
     if (!format || !file.size || file.size > MAX_RECORDING_BYTES)
       throw new Error("Choose an audio file up to 50 MB.");
     const query = new URLSearchParams({
-      id: crypto.randomUUID(),
+      id,
       name: file.name,
       format,
       consent: "true",
@@ -69,9 +72,13 @@ export class CompanionRecordingsClient {
       300_000,
     );
   }
-  importFile(provider: DriveProvider, fileId: string): Promise<Recording> {
+  importFile(
+    provider: DriveProvider,
+    fileId: string,
+    id: string = crypto.randomUUID(),
+  ): Promise<Recording> {
     return this.api.post("/v1/companion/recordings/import", {
-      id: crypto.randomUUID(),
+      id,
       provider,
       fileId,
       consent: true,

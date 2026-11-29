@@ -88,6 +88,51 @@ it("records, previews, names and saves the take as wav", async () => {
   expect(onSaved).toHaveBeenCalledWith(saved);
 });
 
+it("retries saving the same microphone take with its original name and identifier", async () => {
+  const user = userEvent.setup();
+  const take = {
+    blob: new Blob([encodeWavMono16([new Float32Array([0.25])], 16_000)], {
+      type: "audio/wav",
+    }),
+    durationSeconds: 1,
+  };
+  const startCapture = vi.fn().mockResolvedValue({
+    stop: vi.fn().mockResolvedValue(take),
+    cancel: vi.fn(),
+  });
+  const saved = { id: "saved", name: "Meeting.wav" };
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValue(saved);
+  const { onSaved } = show({
+    startCapture,
+    client: { upload } as unknown as CompanionRecordingsClient,
+  });
+  await user.click(screen.getByText("I have permission to record this audio."));
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+  const name = await screen.findByLabelText("Recording name");
+  await user.clear(name);
+  await user.type(name, "Meeting");
+  const save = screen.getByRole("button", { name: "Save recording" });
+  await user.click(save);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Unable to save the recording. Try again.",
+  );
+  expect(name).toBeDisabled();
+  await user.click(save);
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+  const [file, id] = upload.mock.calls[0];
+  expect(file).toBeInstanceOf(File);
+  expect(file.name).toBe("Meeting.wav");
+  expect(id).toEqual(expect.any(String));
+  expect(upload.mock.calls[1]).toEqual([file, id]);
+});
+
 it("rejects an empty manual take and lets the user record again", async () => {
   const user = userEvent.setup();
   const emptyTake = {
