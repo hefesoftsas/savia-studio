@@ -294,6 +294,9 @@ The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
 The frontend lane also covers edits to the shared browser query helpers
 `apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
+It also covers the notification browser client and read hooks at
+`apps/admin/src/features/notifications/client.ts` and
+`apps/admin/src/features/notifications/queries.ts`.
 The Office browser message catalog at
 `apps/admin/src/features/office-suite/messages.ts` and in-browser runtime client at
 `apps/admin/src/features/office/office-engine.ts` can use the frontend lane.

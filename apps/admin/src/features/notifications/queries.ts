@@ -15,6 +15,12 @@ export function notificationReadKey(
   return ["notifications", sessionGeneration, ...parts] as const;
 }
 
+function inboxReadMeta(sessionGeneration: number) {
+  return {
+    discardGroupOnAccessDenied: `notification-inbox:${sessionGeneration}`,
+  };
+}
+
 export function useUnreadNotifications(
   client: NotificationClient = notificationClient,
 ) {
@@ -29,6 +35,7 @@ export function useUnreadNotifications(
   return useQuery({
     queryKey,
     enabled,
+    meta: inboxReadMeta(sessionGeneration),
     queryFn: ({ signal }) => client.unreadCount(signal),
     // A short fresh window keeps this count out of the initial query burst.
     // On focus, React Query refreshes it after this window expires.
@@ -54,6 +61,7 @@ export function useNotificationInbox(
   return useInfiniteQuery({
     queryKey,
     enabled,
+    meta: inboxReadMeta(sessionGeneration),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => client.inbox(filter, pageParam, signal),
     getNextPageParam: (page) => page.nextCursor ?? undefined,

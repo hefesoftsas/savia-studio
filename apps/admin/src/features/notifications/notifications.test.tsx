@@ -22,6 +22,7 @@ import { getSessionGeneration, rotateSessionScope } from "@/auth/session-scope";
 import { notificationReadKey } from "./queries";
 import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { beginLogout } from "@/auth/logout-progress";
+import { createAdminQueryClient } from "@/queries/query-policy";
 
 afterEach(() => {
   cleanup();
@@ -283,6 +284,7 @@ it("pauses bulk reads during logout and resumes the saved cursor if logout fails
 it("clears the previous principal's notification action error", async () => {
   const readAll = vi.fn().mockRejectedValue(new Error("Unavailable"));
   setupNoRetry({ readAll });
+  await screen.findByTestId("notifications-empty");
   fireEvent.click(
     screen.getByRole("button", { name: "savia.notificationInbox.markAllRead" }),
   );
@@ -795,6 +797,104 @@ it("shows a retryable error without the empty state when loading fails", async (
     screen.getByRole("button", { name: "savia.notificationInbox.retry" }),
   );
   await vi.waitFor(() => expect(inbox.mock.calls.length).toBeGreaterThan(1));
+});
+
+it("discards cached notification reads across inbox filters when access is denied", async () => {
+  const cache = createAdminQueryClient();
+  const defaults = cache.getDefaultOptions();
+  cache.setDefaultOptions({
+    ...defaults,
+    queries: { ...defaults.queries, retryDelay: 0 },
+  });
+  const generation = getSessionGeneration();
+  const allKey = notificationReadKey(generation, "inbox", "all");
+  const unreadKey = notificationReadKey(generation, "inbox", "unread");
+  const countKey = notificationReadKey(generation, "unread-count");
+  const notice: NoticeItem = {
+    id: "cached-notice",
+    title: "Previously loaded notice",
+    body: "",
+    createdAt: 1,
+    readAt: null,
+    archivedAt: null,
+    source: { kind: "admin-message" },
+    actionState: "none",
+  };
+  const page = (items: NoticeItem[]) => ({
+    items,
+    nextCursor: null,
+    cutoff: "",
+  });
+  cache.setQueryData(allKey, {
+    pages: [page([notice])],
+    pageParams: [undefined],
+  });
+  cache.setQueryData(unreadKey, {
+    pages: [page([{ ...notice, title: "Cached unread notice" }])],
+    pageParams: [undefined],
+  });
+  cache.setQueryData(countKey, 3);
+
+  let status = 403;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      if (status !== 200) return new Response(null, { status });
+      const data = input.includes("/notifications/count")
+        ? { count: 1 }
+        : page([{ ...notice, title: "Fresh notice" }]);
+      return Response.json({ data });
+    }),
+  );
+  render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter>
+        <NotificationBell />
+        <NotificationInbox />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(
+    screen.getByRole("tab", { name: "savia.notificationInbox.unread" }),
+  );
+  expect(await screen.findByText("Cached unread notice")).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("tab", { name: "savia.notificationInbox.all" }),
+  );
+  expect(await screen.findByText(notice.title)).toBeVisible();
+
+  await act(async () => {
+    await cache.invalidateQueries({ queryKey: allKey, exact: true });
+  });
+  await waitFor(() => expect(screen.queryByText(notice.title)).toBeNull());
+  expect(
+    screen.queryByLabelText("savia.notificationInbox.title (3)"),
+  ).toBeNull();
+  expect(cache.getQueryData(unreadKey)).toBeUndefined();
+  expect(
+    screen.getByRole("button", { name: "savia.notificationInbox.markAllRead" }),
+  ).toBeDisabled();
+
+  status = 503;
+  fireEvent.click(
+    screen.getByRole("tab", { name: "savia.notificationInbox.unread" }),
+  );
+  expect(
+    await screen.findByText("savia.notificationInbox.loadError"),
+  ).toBeVisible();
+  expect(screen.queryByText("Cached unread notice")).toBeNull();
+  expect(screen.queryByTestId("notifications-empty")).toBeNull();
+
+  status = 200;
+  fireEvent.click(
+    screen.getByRole("button", { name: "savia.notificationInbox.retry" }),
+  );
+  expect(await screen.findByText("Fresh notice")).toBeVisible();
+  expect(
+    await screen.findByLabelText("savia.notificationInbox.title (1)"),
+  ).toBeVisible();
+  cache.clear();
 });
 
 it.each(["headers", "body"])(

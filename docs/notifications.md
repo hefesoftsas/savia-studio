@@ -98,6 +98,9 @@ worker is no longer part of the scheduler.
   shown as the menu opens. The menu offers a retry when the count fails to
   refresh and keeps the most recent successful count visible. The retry stays
   paused while sign-out is in progress.
+  When access is denied, Savia clears the unread count and every loaded inbox
+  filter for that session. Inbox actions become available after a successful
+  read. Temporary refresh failures keep previously loaded notices visible.
   Each notification request times out after 15 seconds, including while
   reading the response. The inbox offers **Retry** if loading fails.
   Collection follow controls offer a retry if their initial state cannot be

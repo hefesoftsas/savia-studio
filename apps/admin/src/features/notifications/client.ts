@@ -1,3 +1,4 @@
+import { ApiClientError } from "@/api/api-client";
 import { withRequestTimeout } from "@/api/request-timeout";
 
 export interface NoticeItem {
@@ -30,10 +31,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         },
         signal,
       });
-      if (response.status === 401) throw new Error("unauthorized");
-      if (response.status === 403) throw new Error("forbidden");
-      if (!response.ok)
-        throw new Error(`notifications request failed: ${response.status}`);
+      if (!response.ok) {
+        const status = response.status;
+        const message =
+          status === 401
+            ? "unauthorized"
+            : status === 403
+              ? "forbidden"
+              : `notifications request failed: ${status}`;
+        throw new ApiClientError(
+          status,
+          "NOTIFICATIONS_REQUEST_FAILED",
+          message,
+        );
+      }
       return (await response.json()) as T;
     },
     undefined,
