@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Paperclip, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import type { R2AttachmentPolicy } from "@savia/studio-shared/metadata";
 import { api, downloadCrm } from "./api";
 import { FilePicker } from "./file-picker";
@@ -74,6 +75,7 @@ export function R2AttachmentField({
     enabled: Boolean(recordId),
     queryKey: [...filesKey, refreshVersion],
     retry: false,
+    meta: { discardOnNotFound: true },
     queryFn: async ({ signal }) => {
       const result = await api<{ data?: StudioFileAttachment[] }>(
         `/files/${encodeURIComponent(object)}/${encodeURIComponent(recordId!)}?field=${encodeURIComponent(field)}`,
@@ -84,8 +86,12 @@ export function R2AttachmentField({
       return result?.data ?? [];
     },
   });
-  const persisted = query.data ?? [];
-  const remaining = Math.max(0, policy.maxFiles - persisted.length);
+  const recordUnavailable =
+    isReadAccessDenied(query.error) || isReadMissing(query.error);
+  const persisted = recordUnavailable ? [] : (query.data ?? []);
+  const remaining = recordUnavailable
+    ? 0
+    : Math.max(0, policy.maxFiles - persisted.length);
 
   async function remove(file: StudioFileAttachment) {
     setRemoving(true);
@@ -209,14 +215,14 @@ export function R2AttachmentField({
       </div>
       <FilePicker
         accept={policy.accept}
-        disabled={disabled || uploadingFiles.length > 0 || remaining === 0}
+        disabled={disabled || uploadingFiles.length > 0}
         failures={failures}
         files={pending}
         inputId={inputId}
-        maxFiles={Math.min(remaining, policy.maxFiles)}
+        maxFiles={remaining}
         maxSize={policy.maxSize}
         onFilesChange={onPendingChange}
-        onRetry={onRetryUpload}
+        onRetry={remaining > 0 ? onRetryUpload : undefined}
         uploadedFiles={uploadedFiles}
         uploadingFiles={uploadingFiles}
       />

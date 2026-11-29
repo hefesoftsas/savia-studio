@@ -671,6 +671,61 @@ it("auto-triggers the lookup on blur and reports an empty result", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it("shows a no-results status after a successful empty city search", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ matches: [] }));
+  let finishNextSearch!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finishNextSearch = resolve;
+      }),
+  );
+  render(
+    <PublicQuoteForm
+      definition={quoteDefinition}
+      endpoint="https://api.test/api/public/forms/quote-token"
+    />,
+  );
+
+  const city = await screen.findByLabelText(/Código de ciudad de circulación/);
+  fireEvent.change(city, { target: { value: "nowhere" } });
+
+  expect(await screen.findByText("No se encontraron ciudades.")).toBeVisible();
+  expect(city).toHaveValue("nowhere");
+
+  fireEvent.change(city, { target: { value: "cali" } });
+  expect(screen.queryByText("No se encontraron ciudades.")).toBeNull();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  finishNextSearch(
+    Response.json({
+      matches: [{ code: "76001", city: "Cali", department: "Valle del Cauca" }],
+    }),
+  );
+  expect(await screen.findByText("Cali (Valle del Cauca)")).toBeVisible();
+  fireEvent.blur(city);
+  expect(screen.queryByText("No se encontraron ciudades.")).toBeNull();
+});
+
+it("does not describe a failed city search as having no results", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  render(
+    <PublicQuoteForm
+      definition={quoteDefinition}
+      endpoint="https://api.test/api/public/forms/quote-token"
+    />,
+  );
+
+  const city = await screen.findByLabelText(/Código de ciudad de circulación/);
+  fireEvent.change(city, { target: { value: "nowhere" } });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(screen.queryByText("Consultando…")).not.toBeInTheDocument(),
+  );
+
+  expect(screen.queryByText("No se encontraron ciudades.")).toBeNull();
+  expect(city).toHaveValue("nowhere");
+});
+
 it("keeps only the latest city suggestions when requests finish out of order", async () => {
   let finishBogota!: (response: Response) => void;
   fetchMock.mockImplementationOnce(
