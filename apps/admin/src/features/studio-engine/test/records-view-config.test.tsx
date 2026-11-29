@@ -1646,112 +1646,127 @@ it("loads the HubSpot summary when a filtered view settles before any unfiltered
   }
 });
 
-it("keeps the HubSpot collection total current while a search is active", async () => {
-  const queryClient = createStudioQueryClient();
-  const summaryKey = ["summary", "hubspot_contacts", "hubspot-total"];
-  queryClient.setQueryData(summaryKey, { data: [], total: 3 });
-  const postMessage = vi.spyOn(window, "postMessage");
-  const firstSummary = Promise.withResolvers<Response>();
-  const restoredSummary = Promise.withResolvers<Response>();
-  const reply = (total: number) => Response.json({ data: [], total });
-  const summaryRequest = vi
-    .fn()
-    .mockReturnValueOnce(firstSummary.promise)
-    .mockImplementationOnce(() => reply(8))
-    .mockImplementationOnce(() => new Response(null, { status: 503 }))
-    .mockImplementationOnce(() => new Response(null, { status: 403 }))
-    .mockReturnValueOnce(restoredSummary.promise);
-  const refreshSummary = () =>
-    act(async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["summary", "hubspot_contacts"],
+it.each([
+  { reason: "access denied", status: 403, code: undefined },
+  {
+    reason: "disconnected",
+    status: 409,
+    code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+  },
+])(
+  "keeps the HubSpot collection total current while a search is active ($reason)",
+  async ({ status, code }) => {
+    const queryClient = createStudioQueryClient();
+    const summaryKey = ["summary", "hubspot_contacts", "hubspot-total"];
+    queryClient.setQueryData(summaryKey, { data: [], total: 3 });
+    const postMessage = vi.spyOn(window, "postMessage");
+    const firstSummary = Promise.withResolvers<Response>();
+    const restoredSummary = Promise.withResolvers<Response>();
+    const reply = (total: number) => Response.json({ data: [], total });
+    const summaryRequest = vi
+      .fn()
+      .mockReturnValueOnce(firstSummary.promise)
+      .mockImplementationOnce(() => reply(8))
+      .mockImplementationOnce(() => new Response(null, { status: 503 }))
+      .mockImplementationOnce(() =>
+        Response.json({ error: { code } }, { status }),
+      )
+      .mockImplementationOnce(() => new Response(null, { status: 503 }))
+      .mockReturnValueOnce(restoredSummary.promise);
+    const refreshSummary = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey: ["summary", "hubspot_contacts"],
+        });
       });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path) => {
+        const url = new URL(path, "https://savia.test");
+        if (url.pathname === "/api/objects")
+          return Response.json({ data: [hubspotContacts] });
+        if (url.pathname === "/api/views/hubspot_contacts")
+          return Response.json({
+            data: [
+              { id: "filtered", name: "Vista filtrada", config: { q: "Ana" } },
+            ],
+          });
+        if (url.pathname === "/api/records/hubspot_contacts/summary")
+          return summaryRequest(url.searchParams.get("q"));
+        if (url.pathname === "/api/records/hubspot_contacts") {
+          const query = url.searchParams.get("q");
+          return Response.json({
+            data: [{ id: "1", firstname: query ? "Ana filtrada" : "Contacto" }],
+            total: query ? 1 : 6,
+          });
+        }
+        return Response.json({ data: [] });
+      },
     });
-  setStudioRuntime({
-    embedded: true,
-    tenantId: 24,
-    transport: async (path) => {
-      const url = new URL(path, "https://savia.test");
-      if (url.pathname === "/api/objects")
-        return Response.json({ data: [hubspotContacts] });
-      if (url.pathname === "/api/views/hubspot_contacts")
-        return Response.json({
-          data: [
-            { id: "filtered", name: "Vista filtrada", config: { q: "Ana" } },
-          ],
-        });
-      if (url.pathname === "/api/records/hubspot_contacts/summary")
-        return summaryRequest(url.searchParams.get("q"));
-      if (url.pathname === "/api/records/hubspot_contacts") {
-        const query = url.searchParams.get("q");
-        return Response.json({
-          data: [{ id: "1", firstname: query ? "Ana filtrada" : "Contacto" }],
-          total: query ? 1 : 6,
-        });
-      }
-      return Response.json({ data: [] });
-    },
-  });
-  try {
-    render(
-      <Root
-        embedded
-        search="object=hubspot_contacts&view=records"
-        queryClient={queryClient}
-      />,
-    );
-    const heading = await screen.findByRole("heading", { name: /Contactos/ });
-    expect(await within(heading).findByText("6")).toBeVisible();
-    expect(summaryRequest).not.toHaveBeenCalled();
-    postMessage.mockClear();
+    try {
+      render(
+        <Root
+          embedded
+          search="object=hubspot_contacts&view=records"
+          queryClient={queryClient}
+        />,
+      );
+      const heading = await screen.findByRole("heading", { name: /Contactos/ });
+      expect(await within(heading).findByText("6")).toBeVisible();
+      expect(summaryRequest).not.toHaveBeenCalled();
+      postMessage.mockClear();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Vista filtrada" }),
-    );
-    expect(await screen.findByText("Ana filtrada")).toBeVisible();
-    await waitFor(() =>
-      expect(summaryRequest).toHaveBeenCalledExactlyOnceWith(null),
-    );
-    expect(within(heading).getByText("6")).toBeVisible();
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        hubspotCount: { name: "hubspot_contacts", total: 3 },
-      }),
-      window.location.origin,
-    );
-    firstSummary.resolve(reply(7));
-    expect(await within(heading).findByText("7")).toBeVisible();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Vista filtrada" }),
+      );
+      expect(await screen.findByText("Ana filtrada")).toBeVisible();
+      await waitFor(() =>
+        expect(summaryRequest).toHaveBeenCalledExactlyOnceWith(null),
+      );
+      expect(within(heading).getByText("6")).toBeVisible();
+      expect(postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          hubspotCount: { name: "hubspot_contacts", total: 3 },
+        }),
+        window.location.origin,
+      );
+      firstSummary.resolve(reply(7));
+      expect(await within(heading).findByText("7")).toBeVisible();
 
-    await refreshSummary();
-    expect(await within(heading).findByText("8")).toBeVisible();
-    expect(postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hubspotCount: { name: "hubspot_contacts", total: 8 },
-      }),
-      window.location.origin,
-    );
-    await refreshSummary();
-    expect(within(heading).getByText("8")).toBeVisible();
+      await refreshSummary();
+      expect(await within(heading).findByText("8")).toBeVisible();
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hubspotCount: { name: "hubspot_contacts", total: 8 },
+        }),
+        window.location.origin,
+      );
+      await refreshSummary();
+      expect(within(heading).getByText("8")).toBeVisible();
 
-    await refreshSummary();
-    await waitFor(() =>
-      expect(within(heading).queryByText("8")).not.toBeInTheDocument(),
-    );
-    expect(within(heading).queryByText("6")).not.toBeInTheDocument();
-    expect(screen.getByText("Ana filtrada")).toBeVisible();
-    await act(async () => {
-      void queryClient.invalidateQueries({ queryKey: summaryKey });
-    });
-    await waitFor(() => expect(summaryRequest).toHaveBeenCalledTimes(5));
-    expect(within(heading).queryByText("6")).not.toBeInTheDocument();
-    restoredSummary.resolve(reply(9));
-    expect(await within(heading).findByText("9")).toBeVisible();
-  } finally {
-    firstSummary.resolve(reply(7));
-    restoredSummary.resolve(reply(9));
-    postMessage.mockRestore();
-  }
-});
+      await refreshSummary();
+      await waitFor(() =>
+        expect(within(heading).queryByText("8")).not.toBeInTheDocument(),
+      );
+      expect(within(heading).queryByText("6")).not.toBeInTheDocument();
+      expect(screen.getByText("Ana filtrada")).toBeVisible();
+      await refreshSummary();
+      expect(within(heading).queryByText("8")).not.toBeInTheDocument();
+      await act(async () => {
+        void queryClient.invalidateQueries({ queryKey: summaryKey });
+      });
+      await waitFor(() => expect(summaryRequest).toHaveBeenCalledTimes(6));
+      expect(within(heading).queryByText("6")).not.toBeInTheDocument();
+      restoredSummary.resolve(reply(9));
+      expect(await within(heading).findByText("9")).toBeVisible();
+    } finally {
+      firstSummary.resolve(reply(7));
+      restoredSummary.resolve(reply(9));
+      postMessage.mockRestore();
+    }
+  },
+);
 
 it.each([404, 410, 503])(
   "recovers a grouped summary after HTTP %s without clearing the records list",

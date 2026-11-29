@@ -689,7 +689,10 @@ function App({
     queryKey: hubspotSummaryKey,
     queryFn: ({ signal }) => readCollectionSummary(resolvedObjectName, signal),
     enabled: canReadHubspotTotal && view === "records" && needsHubspotSummary,
-    meta: { discardOnNotFound: true },
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
   });
   const summaryUnavailable =
     isReadAccessDenied(hubspotSummary.error) ||
