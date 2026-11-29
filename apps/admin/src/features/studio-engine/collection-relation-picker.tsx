@@ -16,15 +16,46 @@ import { getStudioRuntime } from "./runtime";
 import { relationRecordLabel } from "./relation-record-label";
 import { isHubspotConnectionUnavailable } from "./crm-provider";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
+import type { StudioRecord } from "@savia/studio-shared/metadata";
 
 const pageSize = 20;
 
-function isRelationReadUnavailable(error: unknown) {
+export function isRelationReadUnavailable(error: unknown) {
   return (
     isReadAccessDenied(error) ||
     isReadMissing(error) ||
     isHubspotConnectionUnavailable(error)
   );
+}
+
+export async function readRelationRecord(
+  target: string,
+  id: string,
+  signal?: AbortSignal,
+) {
+  const result = await api<{ data: StudioRecord }>(
+    `/records/${encodeURIComponent(target)}/${encodeURIComponent(id)}`,
+    "GET",
+    undefined,
+    { signal },
+  );
+  if (result.data?.id != null && String(result.data.id) !== id)
+    throw new Error("The related record response returned a different ID.");
+  return result.data;
+}
+
+export async function readAvailableRelationRecord(
+  target: string,
+  id: string,
+  signal: AbortSignal,
+) {
+  try {
+    return await readRelationRecord(target, id, signal);
+  } catch (error) {
+    // A definitive loss of access replaces any previously verified data.
+    if (!signal.aborted && isRelationReadUnavailable(error)) return null;
+    throw error;
+  }
 }
 
 export function useRelationOptions({
@@ -119,23 +150,10 @@ export function useRelationLabels(
       enabled: !!target,
       staleTime: 0,
       queryFn: async ({ signal }): Promise<string | null> => {
-        try {
-          const result = await api<{ data: Record<string, unknown> }>(
-            `/records/${encodeURIComponent(target)}/${encodeURIComponent(id)}`,
-            "GET",
-            undefined,
-            { signal },
-          );
-          if (result.data?.id != null && String(result.data.id) !== id)
-            throw new Error(
-              "The related record response returned a different ID.",
-            );
-          return relationRecordLabel({ ...result.data, id }, displayField);
-        } catch (error) {
-          // Remember a definitive loss of access through later transient failures.
-          if (!signal.aborted && isRelationReadUnavailable(error)) return null;
-          throw error;
-        }
+        const record = await readAvailableRelationRecord(target, id, signal);
+        return record === null
+          ? null
+          : relationRecordLabel({ ...record, id }, displayField);
       },
     })),
   });

@@ -147,6 +147,11 @@ Selected links and the final review of a guided form resolve the label of each
 record independently. A deleted or inaccessible record shows as unavailable
 until its read succeeds again. Temporary failures keep its last verified label
 or unavailable state. The draft keeps the selected IDs until the user edits them.
+Related-record tables load each visible row independently and refresh the
+affected row after a record notice. A deleted or inaccessible row hides its
+old values and cannot be edited until a read succeeds. Other rows stay available.
+An open child editor keeps its changes in the draft while access is unavailable.
+After recovery, those changes still use the record version from the initial edit.
 
 ## Controlled browser evidence
 

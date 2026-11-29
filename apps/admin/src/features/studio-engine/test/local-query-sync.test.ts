@@ -7,12 +7,15 @@ it("clears cached records and open detail after collection access is revoked", a
   client.setQueryData(["open-record", "accounts", "private"], {
     data: { id: "private" },
   });
+  const related = ["related-record", "/api", 1, "accounts", "private"];
+  client.setQueryData(related, { id: "private" });
   client.setQueryData(["/api/objects"], { data: [{ name: "accounts" }] });
   await reconcileLocalQueries(client, new Set(["accounts"]), new Set());
   expect(client.getQueryData(["accounts", "getList"])).toBeUndefined();
   expect(
     client.getQueryData(["open-record", "accounts", "private"]),
   ).toBeUndefined();
+  expect(client.getQueryData(related)).toBeUndefined();
   expect(client.getQueryData(["/api/objects"])).toBeUndefined();
 });
 it("invalidates local list and open-record queries without refetching unrelated remote collections", async () => {
@@ -64,6 +67,7 @@ it("refreshes only changed collections and their relation labels", async () => {
     ["people", "getList"],
     ["relation-labels", "people", ["a"]],
     ["relation-options", "/api", "domain", "people"],
+    ["related-record", "/api", 1, "people", "a"],
   ];
   const untouched = ["policies", "getList"];
   for (const key of [...changedKeys, untouched]) client.setQueryData(key, {});

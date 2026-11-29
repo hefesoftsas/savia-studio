@@ -11,7 +11,9 @@ function collectionQuery(query: Query, names: Set<string>) {
   return (
     names.has(String(first)) ||
     (relatedKeys.has(String(first)) && names.has(String(second))) ||
-    (["relation-selected", "relation-options"].includes(String(first)) &&
+    (["relation-selected", "relation-options", "related-record"].includes(
+      String(first),
+    ) &&
       names.has(String(query.queryKey[3])))
   );
 }
