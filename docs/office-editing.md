@@ -118,12 +118,17 @@ connections; disconnecting the selected provider resets the filter to all storag
 Existing references remain visible by name after disconnection. Use **Remove
 reference** and confirm to remove a saved link from Savia. The confirmation
 explains that the file remains in Google Drive or OneDrive.
+If the removal response is lost, Office checks the saved list. When the link is
+already gone, the confirmation closes.
 
 Creation requests use a stable request ID for the same attempt. A retry does not
 silently repeat an uncertain external creation. Check the provider's files if a
 request reports an unresolved outcome; creating again with a new attempt can
 produce another document. Creating a reference does not publish the file or
 create an anonymous sharing permission.
+If you retry a request from a previous drive connection, Office keeps the draft
+and reloads the available storage locations. Review the destination before
+choosing **Create and save** again to start a new attempt.
 
 The implementation follows Google's [files.create API](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/create)
 and Microsoft's [driveItem content upload API](https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0).

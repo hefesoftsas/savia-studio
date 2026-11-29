@@ -196,6 +196,12 @@ export const officeSuiteMessages = {
     "The connected document response was invalid.",
     "A resposta do documento conectado é inválida.",
   ],
+  "The drive connection changed. Check the storage location and choose Create and save again.":
+    [
+      "La conexión con el almacenamiento cambió. Revisa dónde se guardará el documento y vuelve a elegir Crear y guardar.",
+      "The drive connection changed. Check the storage location and choose Create and save again.",
+      "A conexão com o armazenamento mudou. Confira onde o documento será salvo e escolha Criar e salvar novamente.",
+    ],
   "Connected document saved. Open it below or in the new tab.": [
     "Documento conectado guardado. Ábrelo abajo o en la pestaña nueva.",
     "Connected document saved. Open it below or in the new tab.",
