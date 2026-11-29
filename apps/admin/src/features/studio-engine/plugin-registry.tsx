@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
+import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 import { api } from "./api";
 
 const messages = {
@@ -26,6 +27,11 @@ const messages = {
   adding: ["Añadiendo…", "Adding…", "Adicionando…"],
   install: ["Instalar versión", "Install version", "Instalar versão"],
   installed: ["Versión instalada", "Version installed", "Versão instalada"],
+  newerInstalled: [
+    "Ya tienes instalada la versión %{version}.",
+    "Version %{version} is already installed.",
+    "A versão %{version} já está instalada.",
+  ],
   installFailed: [
     "No se pudo instalar esta versión.",
     "Could not install this version.",
@@ -123,7 +129,7 @@ export function PluginRegistry({
   const [confirmed, setConfirmed] = useState<{
     inventory: readonly WorkspaceVersion[];
     added: ReadonlySet<string>;
-    active: ReadonlyMap<string, string>;
+    active: ReadonlyMap<string, Release>;
   }>();
   // Use confirmed writes until the parent supplies a refreshed inventory.
   const changes =
@@ -133,6 +139,11 @@ export function PluginRegistry({
       pinnedReleaseKey(item.manifest.id, item.version, item.sha256),
       item,
     ]),
+  );
+  const installedVersions = new Map(
+    workspaceVersions.flatMap(({ manifest, installed }) =>
+      installed ? ([[manifest.id, installed.version]] as const) : [],
+    ),
   );
   const alive = useRef(true);
   const generation = useRef(0);
@@ -205,11 +216,14 @@ export function PluginRegistry({
           : {
               inventory,
               added: new Set<string>(),
-              active: new Map<string, string>(),
+              active: new Map<string, Release>(),
             };
       return action === "add"
         ? { ...current, added: new Set(current.added).add(key) }
-        : { ...current, active: new Map(current.active).set(release.id, key) };
+        : {
+            ...current,
+            active: new Map(current.active).set(release.id, release),
+          };
     });
   }
 
@@ -317,9 +331,15 @@ export function PluginRegistry({
               const justInstalled = changes?.active.get(release.id);
               const installed =
                 justInstalled !== undefined
-                  ? justInstalled === key
+                  ? justInstalled.version === release.version &&
+                    justInstalled.sha256 === release.sha256
                   : workspaceVersion?.installed?.enabled === true &&
                     workspaceVersion.installed.version === release.version;
+              const currentVersion =
+                justInstalled?.version ?? installedVersions.get(release.id);
+              const isOlder =
+                currentVersion !== undefined &&
+                compareSolutionVersions(release.version, currentVersion) < 0;
               return (
                 <li
                   key={key}
@@ -342,12 +362,16 @@ export function PluginRegistry({
                         role="status"
                         className="text-xs text-muted-foreground"
                       >
-                        {installed ? t("installed") : t("added")}
+                        {installed
+                          ? t("installed")
+                          : isOlder
+                            ? t("newerInstalled", { version: currentVersion })
+                            : t("added")}
                       </span>
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={operationPending || installed}
+                        disabled={operationPending || installed || isOlder}
                         aria-label={`${t("install")} ${release.label} ${release.version}`}
                         onClick={() => void runMutation(() => install(release))}
                       >
