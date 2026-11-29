@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import CollectionRecordForm from "../collection-record-form";
@@ -138,32 +133,28 @@ it("follows the source pagination when selecting a related record", async () => 
     .fn()
     .mockResolvedValue({ id: "new-1", name: "Prueba", _version: 1 });
   const done = vi.fn();
-  vi.useFakeTimers();
-  try {
-    mount(save, done);
-    await act(async () => vi.advanceTimersByTimeAsync(10));
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "cliente_id", exact: true }),
-    );
-    await act(async () => vi.advanceTimersByTimeAsync(10));
-    expect(screen.getByRole("option", { name: "Ana Pérez" })).toBeVisible();
-    const next = screen.getByRole("button", { name: "Siguiente", exact: true });
-    expect(next).toBeEnabled();
-    fireEvent.click(next);
-    await act(async () => vi.advanceTimersByTimeAsync(10));
-    expect(screen.getByRole("option", { name: "Contacto 2" })).toBeVisible();
-    expect(next).toBeDisabled();
+  const user = userEvent.setup();
+  mount(save, done);
+  await user.click(
+    await screen.findByRole("combobox", { name: "cliente_id", exact: true }),
+  );
+  expect(
+    await screen.findByRole("option", { name: "Ana Pérez" }),
+  ).toBeVisible();
+  const next = screen.getByRole("button", { name: "Siguiente", exact: true });
+  expect(next).toBeEnabled();
+  await user.click(next);
+  const contact = await screen.findByRole("option", { name: "Contacto 2" });
+  expect(next).toBeDisabled();
+  await user.click(contact);
+  expect(
+    screen.getByRole("combobox", { name: "cliente_id" }),
+  ).toHaveTextContent("Contacto 2");
 
-    await act(async () => vi.advanceTimersByTimeAsync(250));
-    fireEvent.click(screen.getByRole("option", { name: "Contacto 2" }));
-  } finally {
-    vi.useRealTimers();
-  }
-  fireEvent.change(screen.getByLabelText(/Nombre/), {
-    target: { value: "Prueba" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+  await user.type(screen.getByLabelText(/Nombre/), "Prueba");
+  await user.click(screen.getByRole("button", { name: "Guardar registro" }));
   await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(save.mock.calls[0][0]).toEqual({ name: "Prueba", cliente_id: "c2" });
   expect(api).toHaveBeenCalledWith("/record-links/test/new-1/r1", "POST", {
     targetId: "c2",
   });
