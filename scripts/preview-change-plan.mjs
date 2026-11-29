@@ -56,6 +56,7 @@ const MY_DAY_WIDGET_TYPESCRIPT =
 const ADMIN_API_TYPESCRIPT = new Set([
   "apps/admin/src/api/personal-integrations-client.ts",
   "apps/admin/src/features/studio-engine/api.ts",
+  "apps/admin/src/features/companion/client.ts",
 ]);
 const ADMIN_QUERY_TYPESCRIPT = new Set([
   "apps/admin/src/queries/query-policy.ts",

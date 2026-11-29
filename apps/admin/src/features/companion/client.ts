@@ -1,5 +1,7 @@
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeout";
+
+const RECORDING_TRANSFER_TIMEOUT_MS = 300_000;
 export const MAX_RECORDING_BYTES = 50_000_000;
 export type AudioFormat = "ogg" | "wav" | "mp3" | "m4a";
 export type DriveProvider =
@@ -69,7 +71,7 @@ export class CompanionRecordingsClient {
         headers: { "Content-Type": "application/octet-stream" },
         body: file,
       },
-      300_000,
+      RECORDING_TRANSFER_TIMEOUT_MS,
     );
   }
   importFile(
@@ -77,12 +79,15 @@ export class CompanionRecordingsClient {
     fileId: string,
     id: string = crypto.randomUUID(),
   ): Promise<Recording> {
-    return this.api.post("/v1/companion/recordings/import", {
-      id,
-      provider,
-      fileId,
-      consent: true,
-    });
+    return this.api.request(
+      "/v1/companion/recordings/import",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, provider, fileId, consent: true }),
+      },
+      RECORDING_TRANSFER_TIMEOUT_MS,
+    );
   }
   async connectedDrives(): Promise<ConnectedDrive[]> {
     const [providers, connections] = await Promise.all([

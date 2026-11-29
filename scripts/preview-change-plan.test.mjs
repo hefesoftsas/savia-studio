@@ -414,6 +414,41 @@ test("CI classification isolates only infrastructure and documentation changes",
   assert.equal(unavailable.flows, true);
 });
 
+test("companion API client is focused frontend CI, but a classifier edit keeps trusted CI full", (t) => {
+  const f = fixture(t);
+  f.put(
+    "apps/admin/src/features/companion/client.ts",
+    "export const client = true;\n",
+  );
+  const base = f.commit("base");
+  f.put(
+    "apps/admin/src/features/companion/client.ts",
+    "export const client = false;\n",
+  );
+  const clientHead = f.commit("companion client update");
+  const frontend = classifyCiChanges({
+    base,
+    head: clientHead,
+    repo: f.repo,
+  });
+  assert.equal(frontend.kind, "frontend");
+  assert.equal(frontend.flows, false);
+
+  f.put(
+    "apps/admin/src/features/companion/client.ts",
+    "export const client = true;\n",
+  );
+  f.put("scripts/preview-change-plan.mjs", "// classifier change\n");
+  const combinedHead = f.commit("classifier and client update");
+  const combined = classifyCiChanges({
+    base: clientHead,
+    head: combinedHead,
+    repo: f.repo,
+  });
+  assert.equal(combined.kind, "full");
+  assert.equal(combined.flows, true);
+});
+
 test("CI selects ci-config only for the explicit orchestration path allowlist", (t) => {
   const f = fixture(t);
   const allowedPaths = [
@@ -784,6 +819,7 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
     "apps/admin/src/features/companion/wav-encoder.ts",
+    "apps/admin/src/features/companion/client.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
     "apps/admin/src/views/page.test.tsx",
@@ -816,6 +852,7 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
+    "apps/admin/src/features/companion/client.ts",
     "apps/admin/src/features/companion/wav-encoder.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
@@ -882,6 +919,7 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/queries/query-keys.ts",
     "apps/admin/src/features/office-suite/helpers.ts",
     "apps/admin/src/features/office-suite/config.ts",
+    "apps/admin/src/features/companion/unclassified-helper.ts",
     "apps/admin/src/features/tenants/types.d.ts",
     "apps/admin/src/features/other/browser.ts",
     "apps/admin/src/services/api.ts",
@@ -900,6 +938,7 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
+    "apps/admin/src/features/companion/client.ts",
   ]) {
     assert.equal(
       isFrontendSourcePath(path),

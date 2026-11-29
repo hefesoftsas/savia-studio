@@ -122,13 +122,78 @@ it("sends the supplied recording identifier when importing cloud audio", async (
 
   const [url, init] = fetcher.mock.calls[0];
   expect(new URL(String(url)).pathname).toBe("/v1/companion/recordings/import");
-  expect(await new Request(url, init).json()).toEqual({
+  const request = new Request(url, init);
+  expect(request.headers.get("content-type")).toBe("application/json");
+  expect(await request.json()).toEqual({
     id: "cloud-attempt",
     provider: "google_drive",
     fileId: "cloud-file",
     consent: true,
   });
 });
+it("waits for a cloud import beyond the default request deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const recording = { id: "saved" };
+    const fetcher = vi.fn<typeof fetch>(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, REQUEST_TIMEOUT_MS + 1),
+      );
+      return Response.json(recording);
+    });
+    const client = new CompanionRecordingsClient(
+      new ApiClient({
+        baseUrl: "https://api.savia.test",
+        tokenSource: { getAccessToken: async () => "token" },
+        fetcher,
+      }),
+    );
+    const completed = vi.fn();
+    const rejected = vi.fn();
+    void client
+      .importFile("google_drive", "cloud-file")
+      .then(completed, rejected);
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
+
+    expect(completed).toHaveBeenCalledWith(recording);
+    expect(rejected).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("aborts a stalled cloud import at the recording transfer deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi.fn<typeof fetch>(() => new Promise(() => {}));
+    const client = new CompanionRecordingsClient(
+      new ApiClient({
+        baseUrl: "https://api.savia.test",
+        tokenSource: { getAccessToken: async () => "token" },
+        fetcher,
+      }),
+    );
+    const rejected = vi.fn();
+    void client.importFile("onedrive_business", "cloud-file").catch(rejected);
+    await vi.advanceTimersByTimeAsync(300_000 - 1);
+
+    const signal = fetcher.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(signal?.aborted).toBe(true);
+    expect(rejected).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "REQUEST_TIMEOUT" }),
+    );
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("returns only connected and enabled cloud drives", async () => {
   const client = new CompanionRecordingsClient(
     new ApiClient({

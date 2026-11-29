@@ -242,6 +242,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
     "apps/admin/src/features/companion/wav-encoder.ts",
+    "apps/admin/src/features/companion/client.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",
@@ -279,6 +280,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/queries/config.ts",
     "apps/admin/src/features/office-suite/helpers.ts",
     "apps/admin/src/features/office-suite/config.ts",
+    "apps/admin/src/features/companion/unclassified-helper.ts",
     "apps/admin/package.json",
     "apps/admin/wrangler.preview.jsonc",
     "apps/admin/build/manual-chunks.ts",
