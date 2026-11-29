@@ -26,14 +26,13 @@ type RecentDocument = {
 type WidgetState = {
   status: "loading" | "disabled" | "ready" | "partial" | "error";
   documents: RecentDocument[];
-  hasMore: boolean;
   refreshing?: boolean;
 };
 
+const visibleDocumentLimit = 5;
 const emptyState: WidgetState = {
   status: "loading",
   documents: [],
-  hasMore: false,
 };
 const providers = new Set<StorageProvider>([
   "savia",
@@ -139,7 +138,7 @@ export function OfficeDocumentsWidgetBody({
         hasSuccessfulRead.current = false;
         loadedClientRef.current = undefined;
         setLoadedClient(undefined);
-        publish({ status: "error", documents: [], hasMore: false });
+        publish({ status: "error", documents: [] });
         return;
       }
       try {
@@ -152,7 +151,7 @@ export function OfficeDocumentsWidgetBody({
           hasSuccessfulRead.current = true;
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
-          publish({ status: "disabled", documents: [], hasMore: false });
+          publish({ status: "disabled", documents: [] });
           return;
         }
         const readDocuments = async (source: "savia" | "connected") => {
@@ -215,27 +214,39 @@ export function OfficeDocumentsWidgetBody({
           publish({
             status: "error",
             documents: retainedFromFailedSource,
-            hasMore: previous.hasMore,
           });
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
           return;
         }
+        // Keep one extra item per source so a temporary failure preserves
+        // both that source's candidates and evidence of undisplayed files.
+        const remainingBySource = {
+          savia: visibleDocumentLimit + 1,
+          connected: visibleDocumentLimit + 1,
+        };
         const documents = [
           ...toRecentDocuments(saved, connected),
           ...retainedFromFailedSource,
-        ].sort(
-          (left, right) =>
-            Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
-        );
+        ]
+          .sort(
+            (left, right) =>
+              Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+          )
+          .filter((document) => {
+            const source =
+              document.provider === "savia" ? "savia" : "connected";
+            if (remainingBySource[source] === 0) return false;
+            remainingBySource[source] -= 1;
+            return true;
+          });
         publish({
           status:
             savedResult.status === "fulfilled" &&
             connectedResult.status === "fulfilled"
               ? "ready"
               : "partial",
-          documents: documents.slice(0, 5),
-          hasMore: documents.length > 5,
+          documents,
         });
         hasSuccessfulRead.current = true;
         loadedClientRef.current = apiClient;
@@ -246,7 +257,7 @@ export function OfficeDocumentsWidgetBody({
           hasSuccessfulRead.current = false;
           loadedClientRef.current = undefined;
           setLoadedClient(apiClient);
-          publish({ status: "error", documents: [], hasMore: false });
+          publish({ status: "error", documents: [] });
           return;
         }
         if (hasCurrentRead) {
@@ -254,7 +265,7 @@ export function OfficeDocumentsWidgetBody({
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
         } else {
-          publish({ status: "error", documents: [], hasMore: false });
+          publish({ status: "error", documents: [] });
           loadedClientRef.current = apiClient;
           setLoadedClient(apiClient);
         }
@@ -320,6 +331,7 @@ export function OfficeDocumentsWidgetBody({
       </p>
     );
 
+  const visibleDocuments = state.documents.slice(0, visibleDocumentLimit);
   return (
     <div className="space-y-3">
       <ReadRefreshStatus
@@ -371,7 +383,7 @@ export function OfficeDocumentsWidgetBody({
         <>
           {state.documents.length > 0 ? (
             <ul className="divide-y">
-              {state.documents.map((document) => (
+              {visibleDocuments.map((document) => (
                 <li key={document.id}>
                   <a
                     href={document.href}
@@ -412,7 +424,7 @@ export function OfficeDocumentsWidgetBody({
             <Button asChild variant="outline" size="sm">
               <a href="/#/office-suite">{t("New document")}</a>
             </Button>
-            {state.hasMore ? (
+            {state.documents.length > visibleDocumentLimit ? (
               <a
                 href="/#/office-suite"
                 className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

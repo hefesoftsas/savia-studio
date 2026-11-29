@@ -366,6 +366,51 @@ it("keeps the five newest documents during a partial refresh", async () => {
   ).toBeVisible();
 });
 
+it("keeps the full list link when the source with older documents is offline", async () => {
+  let connectedError: Error | undefined;
+  const documents = Array.from({ length: 6 }, (_, index) => ({
+    id: `drive-${index + 1}`,
+    name: `Connected document ${index + 1}`,
+    provider: "google_drive",
+    url: `https://drive.google.com/file/d/${index + 1}`,
+    createdAt: `2026-10-0${index + 1}T12:00:00Z`,
+  }));
+  const apiClient = {
+    get: vi.fn(async (path: string) => {
+      if (path === "/v1/office-settings") return { data: { enabled: true } };
+      if (path === "/v1/office-documents") return { data: [] };
+      if (path === "/v1/connected-office-documents") {
+        if (connectedError) throw connectedError;
+        return { data: documents };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    }),
+  };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+  await screen.findByRole("link", { name: "View all documents" });
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+
+  connectedError = new Error("Connected storage offline");
+  act(() => window.dispatchEvent(new Event("focus")));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "One document source could not be loaded",
+  );
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(
+    screen.getByRole("link", { name: "View all documents" }),
+  ).toBeVisible();
+
+  connectedError = Object.assign(new Error("forbidden"), { status: 403 });
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() =>
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0),
+  );
+  expect(
+    screen.queryByRole("link", { name: "View all documents" }),
+  ).not.toBeInTheDocument();
+});
+
 it("drops a previously listed document when its refreshed read is forbidden", async () => {
   let documentReads = 0;
   const apiClient = {
