@@ -84,6 +84,8 @@ connected account cancels that attempt before sending a provider request.
 If Office cannot confirm the selected storage, the form keeps the draft and its
 destination. Retry the storage lookup or explicitly choose an available location
 before saving.
+Office checks storage availability and refreshes the saved document list in
+parallel. Each result is applied as soon as its request finishes.
 OneDrive file identifiers are retained as opaque values, while editor links
 are validated separately.
 

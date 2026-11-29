@@ -27,7 +27,9 @@ function setup(
     localListErrorStatus?: number;
     localListResponse?: Promise<Response>;
     connectedListErrorStatus?: number;
+    connectedListResponse?: Promise<Response>;
     providerErrorStatus?: number;
+    providersResponse?: Promise<Response>;
     initialLocal?: unknown;
     providers?: {
       provider: string;
@@ -71,6 +73,7 @@ function setup(
         return new Response(null, { status: 204 });
       }
       if (pathname === "/v1/connected-office-documents/providers") {
+        if (options.providersResponse) return options.providersResponse;
         if (options.providerErrorStatus)
           return Response.json(
             { error: { code: "FAILED", message: "Providers unavailable" } },
@@ -117,6 +120,7 @@ function setup(
           connectedFiles.push(saved);
           return Response.json({ data: saved }, { status: 201 });
         }
+        if (options.connectedListResponse) return options.connectedListResponse;
         if (options.failConnectedList || options.connectedListErrorStatus)
           return Response.json(
             {
@@ -567,6 +571,71 @@ it("only shows the connected cloud filter", async () => {
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "OneDrive" })).toBeInTheDocument();
 });
+
+it("clears denied connected documents while the provider lookup is pending", async () => {
+  const view = setup();
+  await screen.findByRole("option", { name: /Google Drive/ });
+  view.connectedFiles.push({
+    id: "cloud-1",
+    name: "Private cloud document.docx",
+    format: "docx",
+    provider: "google_drive",
+    url: "https://drive.example.test/cloud-1",
+    createdAt: "2026-10-02T10:00:00Z",
+  });
+  fireEvent(window, new Event("focus"));
+  await screen.findByRole("link", { name: "Private cloud document.docx" });
+
+  let finishProviders!: (response: Response) => void;
+  view.options.providersResponse = new Promise((resolve) => {
+    finishProviders = resolve;
+  });
+  view.options.connectedListErrorStatus = 403;
+  try {
+    fireEvent(window, new Event("focus"));
+    expect(
+      await screen.findByText("Could not load connected-drive documents."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Private cloud document.docx" }),
+    ).toBeNull();
+  } finally {
+    await act(async () => finishProviders(Response.json({ data: [] })));
+  }
+});
+
+it("saves to a confirmed provider while a connected document refresh is pending", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const view = setup();
+  await screen.findByRole("option", { name: /Google Drive/ });
+  const storage = screen.getByLabelText("Save document in");
+  fireEvent.change(storage, { target: { value: "google_drive" } });
+  fireEvent.change(screen.getByLabelText("Document name"), {
+    target: { value: "New office draft" },
+  });
+
+  let finishDocuments!: (response: Response) => void;
+  view.options.connectedListResponse = new Promise((resolve) => {
+    finishDocuments = resolve;
+  });
+  try {
+    fireEvent(window, new Event("focus"));
+    const save = screen.getByRole("button", { name: "Create and save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(
+      await screen.findByRole("link", { name: "New office draft.docx" }),
+    ).toBeVisible();
+    expect(view.connectedPosts).toHaveLength(1);
+    expect(view.connectedPosts[0].get("provider")).toBe("google_drive");
+  } finally {
+    await act(async () => finishDocuments(Response.json({ data: [] })));
+  }
+  expect(
+    screen.getByRole("link", { name: "New office draft.docx" }),
+  ).toBeVisible();
+});
+
 it("confirms document deletion and keeps it deleted after refresh", async () => {
   const view = setup(false, { initialLocal: localDocument });
   const remove = vi.spyOn(view.apiClient, "delete");
