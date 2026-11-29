@@ -1,13 +1,53 @@
 import { useEffect, useState } from "react";
+import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLinkExpirationClock } from "@/hooks/use-link-expiration-clock";
 import { useMessages } from "@/i18n/core";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { pagesMessages } from "./messages";
 import { PagesClient, type PagePublicLink, type PageShare } from "./client";
 
 type Tab = "members" | "public";
 type Member = { principalId: string; displayName: string; email: string };
+type MemberRole = PageShare["role"] | "none";
+type ShareSnapshot = { version: number; shares: PageShare[] };
+
+function mergeShareDraft(
+  original: PageShare[],
+  draft: PageShare[],
+  current: PageShare[],
+) {
+  const roles = (shares: PageShare[]) =>
+    new Map(shares.map(({ principalId, role }) => [principalId, role]));
+  const originalRoles = roles(original);
+  const draftRoles = roles(draft);
+  const mergedRoles = roles(current);
+  const conflicts = new Map<string, MemberRole>();
+  for (const principalId of new Set([
+    ...originalRoles.keys(),
+    ...draftRoles.keys(),
+  ])) {
+    const before = originalRoles.get(principalId);
+    const desired = draftRoles.get(principalId);
+    const latest = mergedRoles.get(principalId);
+    if (desired === before || desired === latest) continue;
+    if (latest !== before) {
+      conflicts.set(principalId, desired ?? "none");
+    } else if (desired) {
+      mergedRoles.set(principalId, desired);
+    } else {
+      mergedRoles.delete(principalId);
+    }
+  }
+  return {
+    shares: Array.from(mergedRoles, ([principalId, role]) => ({
+      principalId,
+      role,
+    })),
+    conflicts,
+  };
+}
 
 export function SharePanel({
   client,
@@ -29,10 +69,13 @@ export function SharePanel({
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersError, setMembersError] = useState(false);
   const [shares, setShares] = useState<PageShare[]>([]);
-  const [version, setVersion] = useState<number>();
-  const [sharesLoaded, setSharesLoaded] = useState(false);
+  const [savedShares, setSavedShares] = useState<ShareSnapshot>();
   const [sharesLoading, setSharesLoading] = useState(true);
   const [sharesError, setSharesError] = useState(false);
+  const [shareRecovery, setShareRecovery] = useState<"reload" | "review">();
+  const [conflictingEdits, setConflictingEdits] = useState(
+    () => new Map<string, MemberRole>(),
+  );
   const [saveError, setSaveError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [links, setLinks] = useState<PagePublicLink[]>([]);
@@ -45,6 +88,34 @@ export function SharePanel({
   const [notice, setNotice] = useState("");
   const [operationError, setOperationError] = useState(false);
   const now = useLinkExpirationClock(links);
+  const linkBusy = linksLoading || creating || pendingLink !== undefined;
+
+  function discardUnavailableShares(cause: unknown) {
+    if (!isReadAccessDenied(cause) && !isReadMissing(cause)) return false;
+    setShares([]);
+    setSavedShares(undefined);
+    setShareRecovery(undefined);
+    setConflictingEdits(new Map());
+    setSharesError(true);
+    setSaveError(false);
+    return true;
+  }
+
+  function discardUnavailableLinks(cause: unknown) {
+    if (!isReadAccessDenied(cause) && !isReadMissing(cause)) return false;
+    setLinks([]);
+    setLinksLoaded(false);
+    setLinksError(true);
+    setNotice("");
+    setOperationError(false);
+    return true;
+  }
+
+  function reportLinkError(cause: unknown, message: string) {
+    if (discardUnavailableLinks(cause)) return;
+    setOperationError(true);
+    setNotice(message);
+  }
 
   async function loadMembers() {
     setMembersLoading(true);
@@ -63,10 +134,21 @@ export function SharePanel({
     setSharesError(false);
     try {
       const result = await client.shares(pageId);
-      setShares(result.shares);
-      setVersion(result.version);
-      setSharesLoaded(true);
-    } catch {
+      if (savedShares && shareRecovery === "reload") {
+        const merged = mergeShareDraft(
+          savedShares.shares,
+          shares,
+          result.shares,
+        );
+        setShares(merged.shares);
+        setConflictingEdits(merged.conflicts);
+        setShareRecovery("review");
+      } else {
+        setShares(result.shares);
+      }
+      setSavedShares(result);
+    } catch (cause) {
+      discardUnavailableShares(cause);
       setSharesError(true);
     } finally {
       setSharesLoading(false);
@@ -78,7 +160,8 @@ export function SharePanel({
     try {
       setLinks(await client.publicLinks(pageId));
       setLinksLoaded(true);
-    } catch {
+    } catch (cause) {
+      discardUnavailableLinks(cause);
       setLinksError(true);
     } finally {
       setLinksLoading(false);
@@ -92,19 +175,45 @@ export function SharePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, pageId]);
 
+  const memberIds = new Set(members.map(({ principalId }) => principalId));
+  const mentionedMemberIds = new Set([
+    ...shares.map(({ principalId }) => principalId),
+    ...conflictingEdits.keys(),
+  ]);
   const displayedMembers = [
     ...members,
-    ...shares
-      .filter(
-        (share) =>
-          !members.some((member) => member.principalId === share.principalId),
-      )
-      .map((share) => ({
-        principalId: share.principalId,
-        displayName: share.principalId,
+    ...Array.from(mentionedMemberIds)
+      .filter((principalId) => !memberIds.has(principalId))
+      .map((principalId) => ({
+        principalId,
+        displayName: principalId,
         email: "",
       })),
   ];
+  const shareEditsLocked =
+    sharesLoading || saving || shareRecovery === "reload";
+  const showShareEditor =
+    membersLoaded && !!savedShares && displayedMembers.length > 0;
+  const canSaveShares =
+    showShareEditor && !shareEditsLocked && conflictingEdits.size === 0;
+
+  function clearConflict(principalId: string) {
+    setConflictingEdits((current) => {
+      if (!current.has(principalId)) return current;
+      const updated = new Map(current);
+      updated.delete(principalId);
+      return updated;
+    });
+  }
+
+  function changeRole(principalId: string, role: MemberRole) {
+    setShares((current) => [
+      ...current.filter((share) => share.principalId !== principalId),
+      ...(role === "none" ? [] : [{ principalId, role }]),
+    ]);
+    clearConflict(principalId);
+  }
+
   const activeLinks = links.filter(
     (link) =>
       !link.revokedAt && !(link.expiresAt && Date.parse(link.expiresAt) <= now),
@@ -152,20 +261,22 @@ export function SharePanel({
           className="space-y-4"
           onSubmit={async (event) => {
             event.preventDefault();
-            if (
-              version === undefined ||
-              !membersLoaded ||
-              !sharesLoaded ||
-              saving
-            )
-              return;
+            if (!savedShares || !canSaveShares) return;
             setSaving(true);
             setSaveError(false);
             try {
-              await client.share(pageId, shares, version);
+              await client.share(pageId, shares, savedShares.version);
               onDone();
-            } catch {
-              setSaveError(true);
+            } catch (cause) {
+              if (
+                cause instanceof ApiClientError &&
+                cause.status === 409 &&
+                cause.code === "VERSION_CONFLICT"
+              ) {
+                setShareRecovery("reload");
+              } else if (!discardUnavailableShares(cause)) {
+                setSaveError(true);
+              }
             } finally {
               setSaving(false);
             }
@@ -191,7 +302,25 @@ export function SharePanel({
             </p>
           ) : null}
           {saveError && <p role="alert">{t("Sharing save failed")}</p>}
-          {sharesError ? (
+          {shareRecovery === "reload" ? (
+            <div role="alert" className="space-y-2">
+              <p>
+                {t(
+                  sharesError
+                    ? "Sharing load failed"
+                    : "Sharing version conflict",
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={sharesLoading}
+                onClick={() => void loadShares()}
+              >
+                {t("Reload access settings")}
+              </Button>
+            </div>
+          ) : sharesError ? (
             <div role="alert" className="space-y-2">
               <p>{t("Sharing load failed")}</p>
               <Button
@@ -203,50 +332,83 @@ export function SharePanel({
               </Button>
             </div>
           ) : null}
-          {sharesLoaded && membersLoaded && displayedMembers.length > 0 && (
+          {shareRecovery === "review" && (
+            <p role="status">{t("Review refreshed roles")}</p>
+          )}
+          {showShareEditor && (
             <div className="max-h-72 space-y-3 overflow-y-auto">
-              {displayedMembers.map((member) => (
-                <label
-                  key={member.principalId}
-                  className="flex items-center justify-between gap-3 text-sm"
-                >
-                  <span className="min-w-0 truncate">
-                    {member.displayName || member.email}
-                  </span>
-                  <select
-                    aria-label={`${t("Share")} ${member.displayName || member.email}`}
-                    className="page-select !w-auto"
-                    value={
-                      shares.find(
-                        (share) => share.principalId === member.principalId,
-                      )?.role ?? "none"
-                    }
-                    onChange={(event) =>
-                      setShares((value) => [
-                        ...value.filter(
-                          (share) => share.principalId !== member.principalId,
-                        ),
-                        ...(event.target.value === "none"
-                          ? []
-                          : [
-                              {
-                                principalId: member.principalId,
-                                role: event.target.value as "reader" | "editor",
-                              },
-                            ]),
-                      ])
-                    }
-                  >
-                    <option value="none">{t("No access")}</option>
-                    <option value="reader">{t("Reader")}</option>
-                    <option value="editor">{t("Editor")}</option>
-                  </select>
-                </label>
-              ))}
+              {displayedMembers.map((member) => {
+                const { principalId } = member;
+                const conflictingRole = conflictingEdits.get(principalId);
+                return (
+                  <div key={principalId} className="space-y-2">
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate">
+                        {member.displayName || member.email}
+                      </span>
+                      <select
+                        aria-label={`${t("Share")} ${member.displayName || member.email}`}
+                        className="page-select !w-auto"
+                        value={
+                          shares.find(
+                            (share) => share.principalId === principalId,
+                          )?.role ?? "none"
+                        }
+                        disabled={shareEditsLocked}
+                        onChange={(event) =>
+                          changeRole(
+                            principalId,
+                            event.target.value as MemberRole,
+                          )
+                        }
+                      >
+                        <option value="none">{t("No access")}</option>
+                        <option value="reader">{t("Reader")}</option>
+                        <option value="editor">{t("Editor")}</option>
+                      </select>
+                    </label>
+                    {conflictingRole && (
+                      <div className="space-y-2 text-sm">
+                        <p>
+                          {t("Conflicting member role", {
+                            role: t(
+                              conflictingRole === "editor"
+                                ? "Editor"
+                                : conflictingRole === "reader"
+                                  ? "Reader"
+                                  : "No access",
+                            ),
+                          })}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => clearConflict(principalId)}
+                          >
+                            {t("Keep current role")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              changeRole(principalId, conflictingRole)
+                            }
+                          >
+                            {t("Use my role")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
-          {membersLoaded && sharesLoaded && displayedMembers.length > 0 && (
-            <Button type="submit" disabled={saving || version === undefined}>
+          {showShareEditor && (
+            <Button type="submit" disabled={!canSaveShares}>
               {t(saving ? "Saving" : "Save")}
             </Button>
           )}
@@ -269,7 +431,7 @@ export function SharePanel({
           </label>
           <Button
             type="button"
-            disabled={creating || linksLoading || !linksLoaded}
+            disabled={linkBusy || !linksLoaded}
             onClick={async () => {
               setCreating(true);
               setOperationError(false);
@@ -283,9 +445,8 @@ export function SharePanel({
                 setLinksLoaded(true);
                 setExpiresAt("");
                 setNotice(t("Public link created"));
-              } catch {
-                setOperationError(true);
-                setNotice(t("Operation failed"));
+              } catch (cause) {
+                reportLinkError(cause, t("Operation failed"));
               } finally {
                 setCreating(false);
               }
@@ -300,6 +461,7 @@ export function SharePanel({
               <Button
                 type="button"
                 variant="outline"
+                disabled={linkBusy}
                 onClick={() => void loadLinks()}
               >
                 {t("Retry")}
@@ -371,7 +533,7 @@ export function SharePanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={pendingLink === link.id}
+                          disabled={linkBusy}
                           onClick={async () => {
                             setPendingLink(link.id);
                             setOperationError(false);
@@ -387,9 +549,8 @@ export function SharePanel({
                                 ),
                               );
                               setNotice(t("Short link ready"));
-                            } catch {
-                              setOperationError(true);
-                              setNotice(t("Short link failed"));
+                            } catch (cause) {
+                              reportLinkError(cause, t("Short link failed"));
                             } finally {
                               setPendingLink(undefined);
                             }
@@ -406,7 +567,7 @@ export function SharePanel({
                         type="button"
                         size="sm"
                         variant="ghost"
-                        disabled={pendingLink === link.id}
+                        disabled={linkBusy}
                         onClick={async () => {
                           setPendingLink(link.id);
                           setOperationError(false);
@@ -424,9 +585,8 @@ export function SharePanel({
                               ),
                             );
                             setNotice(t("Link revoked"));
-                          } catch {
-                            setOperationError(true);
-                            setNotice(t("Operation failed"));
+                          } catch (cause) {
+                            reportLinkError(cause, t("Operation failed"));
                           } finally {
                             setPendingLink(undefined);
                           }

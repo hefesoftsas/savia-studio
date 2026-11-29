@@ -124,6 +124,32 @@ export const pagesMessages = {
     "Could not save access settings. Reload and try again.",
     "Não foi possível salvar as permissões. Atualize e tente novamente.",
   ],
+  "Sharing version conflict": [
+    "Los permisos cambiaron desde que abriste el diálogo. Recarga para revisar tus cambios.",
+    "Access settings changed after you opened this dialog. Reload to review your changes.",
+    "As permissões mudaram depois que você abriu esta janela. Recarregue para revisar suas alterações.",
+  ],
+  "Reload access settings": [
+    "Recargar permisos",
+    "Reload access settings",
+    "Recarregar permissões",
+  ],
+  "Review refreshed roles": [
+    "Revisa los permisos actualizados antes de guardar.",
+    "Review the updated roles before saving.",
+    "Revise as permissões atualizadas antes de salvar.",
+  ],
+  "Conflicting member role": [
+    "El rol de esta persona cambió en otra sesión. Tu selección fue %{role}.",
+    "This person's role changed in another session. You selected %{role}.",
+    "A função desta pessoa mudou em outra sessão. Você selecionou %{role}.",
+  ],
+  "Keep current role": [
+    "Conservar rol actual",
+    "Keep current role",
+    "Manter função atual",
+  ],
+  "Use my role": ["Usar mi selección", "Use my role", "Usar minha seleção"],
   "Links load failed": [
     "No se pudieron cargar los enlaces públicos.",
     "Could not load public links.",
