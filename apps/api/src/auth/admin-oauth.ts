@@ -863,19 +863,20 @@ export function registerAdminOAuthRoutes(
       ? transaction.initiatedOrigin
       : undefined;
     const resume = readAdminOAuthState(input.state);
-    const destination =
-      resume
-        ? {
-            returnOrigin,
-            returnRoute: resume.route,
-            ...(resume.route === "bookings" && resume.query && {
+    const destination = resume
+      ? {
+          returnOrigin,
+          returnRoute: resume.route,
+          ...(resume.route === "bookings" &&
+            resume.query && {
               returnBookingQuery: resume.query,
             }),
-            ...(resume.route === "studio" && resume.query && {
+          ...(resume.route === "studio" &&
+            resume.query && {
               returnStudioQuery: resume.query,
             }),
-          }
-        : undefined;
+        }
+      : undefined;
     // A recently expired transaction can only supply navigation for a new login.
     if (transaction.expired)
       return Response.json(

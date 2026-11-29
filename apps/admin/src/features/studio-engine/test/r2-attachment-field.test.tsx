@@ -9,9 +9,10 @@ import {
   fireEvent,
 } from "@testing-library/react";
 import { render } from "./locale-test-render";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { R2AttachmentField } from "../r2-attachment-field";
 import { setStudioRuntime } from "../runtime";
+import { createStudioQueryClient } from "../studio-query-cache";
 import { OfficeAvailabilityContext } from "@/features/office-settings/office-availability";
 import { REQUEST_TIMEOUT_MS, RequestTimeoutError } from "@/api/request-timeout";
 
@@ -33,27 +34,35 @@ afterEach(() => {
 });
 
 function mountAttachmentField(recordId?: string, disabled = false) {
+  const client = createStudioQueryClient();
+  function Field() {
+    const [pending, setPending] = React.useState<File[]>([]);
+    return (
+      <R2AttachmentField
+        field="contract"
+        object="contracts"
+        onPendingChange={setPending}
+        pending={pending}
+        policy={{
+          accept: ["application/pdf"],
+          maxFiles: 1,
+          maxSize: 1024,
+        }}
+        recordId={recordId}
+        disabled={disabled}
+      />
+    );
+  }
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <OfficeAvailabilityContext.Provider
         value={{ enabled: true, loading: false, error: false }}
       >
-        <R2AttachmentField
-          field="contract"
-          object="contracts"
-          onPendingChange={vi.fn()}
-          pending={[]}
-          policy={{
-            accept: ["application/pdf"],
-            maxFiles: 1,
-            maxSize: 1024,
-          }}
-          recordId={recordId}
-          disabled={disabled}
-        />
+        <Field />
       </OfficeAvailabilityContext.Provider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 function stalledResponse() {
@@ -96,6 +105,65 @@ it("lists attachments belonging to its field only", async () => {
       "/api/files/contracts/record-1?field=contract",
     ),
   );
+});
+
+it("lets the user remove a queued file when the saved list fills its last place", async () => {
+  let finishList!: (response: Response) => void;
+  const list = new Promise<Response>((resolve) => {
+    finishList = resolve;
+  });
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(list));
+  mountAttachmentField("record-1");
+  const input = screen.getByTestId("file-picker-input");
+  const draft = new File(["data"], "draft.pdf", { type: "application/pdf" });
+  fireEvent.change(input, { target: { files: [draft] } });
+  expect(
+    screen.getByRole("button", { name: "Quitar draft.pdf" }),
+  ).toBeEnabled();
+
+  await act(async () => finishList(Response.json({ data: [savedAttachment] })));
+  await screen.findByText(savedAttachment.name);
+
+  expect(input).toBeDisabled();
+  const remove = screen.getByRole("button", { name: "Quitar draft.pdf" });
+  expect(remove).toBeEnabled();
+  fireEvent.click(remove);
+  expect(screen.queryByText(draft.name)).not.toBeInTheDocument();
+  expect(screen.getByText(savedAttachment.name)).toBeInTheDocument();
+});
+
+it("hides obsolete files when the saved list reports the record is missing", async () => {
+  const replacement = { ...savedAttachment, name: "replacement.pdf" };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: [savedAttachment] }))
+    .mockResolvedValueOnce(
+      Response.json({ error: "Try again later" }, { status: 503 }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: "Record missing" }, { status: 404 }),
+    )
+    .mockResolvedValueOnce(Response.json({ data: [replacement] }));
+  vi.stubGlobal("fetch", fetcher);
+  const client = mountAttachmentField("record-1");
+  await screen.findByText(savedAttachment.name);
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["r2-attachments"] });
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again later");
+  expect(screen.getByText(savedAttachment.name)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  await screen.findByText("Record missing");
+  expect(screen.queryByText(savedAttachment.name)).not.toBeInTheDocument();
+  expect(screen.getByTestId("file-picker-input")).toBeDisabled();
+  expect(
+    screen.queryByRole("button", { name: "Eliminar contract.pdf" }),
+  ).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByText(replacement.name)).toBeInTheDocument();
 });
 
 it("keeps an Office viewer link available on a read-only attachment field", async () => {

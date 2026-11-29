@@ -10,7 +10,7 @@ Industry capabilities are optional solution packages, not assumptions of the pla
 - `pnpm dev` local stack · `pnpm install` after dep changes
 - `pnpm test` (unit + contracts) · lanes: `test:unit:admin`, `test:unit:api`,
   `test:unit:workspace`, `test:contracts`
-- `pnpm run typecheck` · `pnpm run lint` (prettier; pre-existing red on main)
+- `pnpm run typecheck` · `pnpm run lint` (Prettier)
 - One package: `pnpm --filter @savia/<name> test`
 
 ## Rules

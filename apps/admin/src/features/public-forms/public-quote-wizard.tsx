@@ -236,6 +236,7 @@ function CityAutocomplete({
   const [suggestions, setSuggestions] = useState<CityMatch[]>([]);
   const [highlighted, setHighlighted] = useState(-1);
   const [loading, setLoading] = useState(false);
+  const [noResults, setNoResults] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const activeSearch = useRef<AbortController | undefined>(undefined);
@@ -252,6 +253,7 @@ function CityAutocomplete({
     setSuggestions([]);
     setHighlighted(-1);
     setLoading(false);
+    setNoResults(false);
   }, [disabled, cancelSearch]);
   const open = !disabled && suggestions.length > 0;
   const listId = `quote-${field.name}-cities`;
@@ -270,6 +272,7 @@ function CityAutocomplete({
     setSuggestions([]);
     setHighlighted(-1);
     setLoading(false);
+    setNoResults(false);
   }
 
   function applyCityCode(code: string) {
@@ -323,6 +326,9 @@ function CityAutocomplete({
                 }))
             : [];
           setSuggestions(matches);
+          setNoResults(
+            Array.isArray(data.matches) && data.matches.length === 0,
+          );
         }
       } catch {
         // City codes stay manual when the reference lookup is unreachable.
@@ -434,7 +440,7 @@ function CityAutocomplete({
           ))}
         </ul>
       )}
-      {open && !disabled && !loading && suggestions.length === 0 && (
+      {noResults && !disabled && !loading && (
         <p role="status" className="public-form-help">
           {t("No se encontraron ciudades.")}
         </p>

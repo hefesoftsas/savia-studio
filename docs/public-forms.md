@@ -100,6 +100,8 @@ City fields offer DANE autocomplete through
 `GET /api/public/forms/:token/cities?search=`, scoped to the same quote link.
 Only the latest search can update the suggestions, and timed-out searches
 leave the city code editable.
+When a successful search returns no matches, the field shows a message and
+still accepts manually entered city names and codes.
 Leaving the city control cancels the search. Choosing a suggestion returns
 focus to the city field.
 The arrow keys highlight a suggestion, Enter selects the highlighted result

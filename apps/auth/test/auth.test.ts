@@ -819,9 +819,12 @@ describe("Savia Better Auth worker", () => {
   it("restarts Studio on the original workspace host when MFA expires", async () => {
     const environment = {
       ...env,
-      SAVIA_ADMIN_REDIRECT_URI: "https://savia-preview.hefesoft.com/auth/callback",
+      SAVIA_ADMIN_REDIRECT_URI:
+        "https://savia-preview.hefesoft.com/auth/callback",
     };
-    const url = new URL("https://savia-preview.hefesoft.com/api/auth/mfa-enroll");
+    const url = new URL(
+      "https://savia-preview.hefesoft.com/api/auth/mfa-enroll",
+    );
     const destination = new URLSearchParams({
       tenantId: "14",
       object: "ventas",

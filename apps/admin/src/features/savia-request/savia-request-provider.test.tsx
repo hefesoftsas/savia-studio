@@ -166,6 +166,8 @@ describe("SaviaRequestProvider", () => {
   it("saves a dirty flow before switching to another selection", async () => {
     const user = userEvent.setup();
     const { put } = renderProvider("/savia-request?flow=autos&step=0");
+    const save = deferred<{ ok: true }>();
+    put.mockReturnValueOnce(save.promise);
 
     await screen.findByText("Autos");
     await user.click(screen.getByRole("button", { name: "Editar autos" }));
@@ -177,10 +179,16 @@ describe("SaviaRequestProvider", () => {
         expect.objectContaining({ name: "Autos editado" }),
       ),
     );
-    expect(await screen.findByTestId("active-flow")).toHaveTextContent("Hogar");
     expect(screen.getByTestId("selection-url")).toHaveTextContent(
-      "/savia-request?flow=hogar&step=0",
+      "/savia-request?flow=autos&step=0",
     );
+    await act(async () => save.resolve({ ok: true }));
+    await waitFor(() => {
+      expect(screen.getByTestId("active-flow")).toHaveTextContent("Hogar");
+      expect(screen.getByTestId("selection-url")).toHaveTextContent(
+        "/savia-request?flow=hogar&step=0",
+      );
+    });
   });
 
   it.each([false, true])(

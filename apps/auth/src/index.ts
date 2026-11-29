@@ -225,9 +225,7 @@ function adminLoginUrl(
       requested.searchParams.has("sig") &&
       requested.searchParams.getAll("ba_param").includes("state")
     ) {
-      resume = readAdminOAuthState(
-        requested.searchParams.get("state"),
-      );
+      resume = readAdminOAuthState(requested.searchParams.get("state"));
       const returnOrigin = resume?.returnOrigin;
       if (returnOrigin && isAllowedTenantOrigin(returnOrigin, canonicalHost)) {
         const target = new URL(returnOrigin);
