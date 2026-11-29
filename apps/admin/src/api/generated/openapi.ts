@@ -16913,7 +16913,7 @@ export interface paths {
             };
           };
         };
-        /** @description Connection belongs to a different user */
+        /** @description Connection or calendar access was denied */
         403: {
           headers: {
             [name: string]: unknown;

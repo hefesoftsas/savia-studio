@@ -16,6 +16,7 @@ import {
   type PersonalIntegrationsLike,
 } from "./agenda-widget";
 import type { CalendarSourcesClient } from "@/api/personal-integrations-client";
+import { ApiClientError } from "@/api/api-client";
 import type {
   CalendarOccurrence,
   CalendarSource,
@@ -484,6 +485,43 @@ describe("My Day calendar views", () => {
       await screen.findByRole("dialog", { name: "Private meeting" }),
     ).toBeVisible();
   });
+  it("closes an open event when its calendar denies access", async () => {
+    const client = service(0);
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+    ]);
+    vi.mocked(client.listEvents).mockResolvedValue([
+      {
+        id: "private-event",
+        title: "Private calendar event",
+        startsAt: "2026-10-03T09:00:00Z",
+        endsAt: "2026-10-03T10:00:00Z",
+        webLink: null,
+      },
+    ]);
+    render(<Harness client={client} />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: /Private calendar event/ }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Private calendar event" }),
+    ).toBeVisible();
+    vi.mocked(client.listEvents).mockRejectedValue(
+      new ApiClientError(403, "CALENDAR_ERROR", "Read denied"),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Private calendar event" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText("Private calendar event")).toBeNull();
+  });
+
   it("shows shared copies without an OAuth provider and opens event details", async () => {
     const user = userEvent.setup();
     render(<Harness client={service()} />);

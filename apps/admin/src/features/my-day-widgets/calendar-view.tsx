@@ -290,6 +290,14 @@ export function CalendarView({
       timeZone,
     ],
   );
+  const detailAvailable =
+    !detail ||
+    events.some(
+      (event) => event.id === detail.id && event.sourceId === detail.sourceId,
+    );
+  useEffect(() => {
+    if (!detailAvailable) setDetail(null);
+  }, [detailAvailable]);
   const days = calendarDays(bounds.start, bounds.end);
   const today = dateKey(new Date());
   const label =
@@ -509,7 +517,9 @@ export function CalendarView({
     agenda.syncError ||
     agenda.bookings.error,
   );
-  const detailOccurrence = detail as AgendaOccurrence | null;
+  const detailOccurrence = (
+    detailAvailable ? detail : null
+  ) as AgendaOccurrence | null;
   const deletableProvider = detailOccurrence?.personalEventProvider;
   const canDeletePersonalEvent = Boolean(
     detailOccurrence &&
@@ -863,7 +873,7 @@ export function CalendarView({
         />
       ) : null}
       <Dialog
-        open={Boolean(detail)}
+        open={Boolean(detail && detailAvailable)}
         onOpenChange={(open) => {
           if (!open) {
             if (deletePending) return;
