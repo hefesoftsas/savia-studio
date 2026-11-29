@@ -1768,9 +1768,14 @@ it.each([
   },
 );
 
-it.each([404, 410, 503])(
-  "recovers a grouped summary after HTTP %s without clearing the records list",
-  async (status) => {
+it.each([
+  { status: 404 },
+  { status: 409, code: "HUBSPOT_CONNECTION_UNAVAILABLE" },
+  { status: 410 },
+  { status: 503 },
+])(
+  "recovers a grouped summary after HTTP $status without clearing the records list",
+  async ({ status, code }) => {
     const queryClient = createStudioQueryClient();
     const queryKey = ["summary", "hubspot_contacts"];
     const summary = vi
@@ -1787,7 +1792,18 @@ it.each([404, 410, 503])(
         }),
       )
       .mockImplementationOnce(() =>
-        Response.json({ error: "Resumen no disponible" }, { status }),
+        Response.json(
+          {
+            error: code
+              ? { code, message: "Resumen no disponible" }
+              : "Resumen no disponible",
+          },
+          { status },
+        ),
+      );
+    if (code)
+      summary.mockImplementationOnce(() =>
+        Response.json({ error: "Sigue sin responder" }, { status: 503 }),
       );
     setStudioRuntime({
       embedded: true,
@@ -1858,9 +1874,17 @@ it.each([404, 410, 503])(
     fireEvent.click(
       within(alert).getByRole("button", { name: "Reintentar resumen" }),
     );
+    if (code) {
+      expect(await screen.findByText("Sigue sin responder")).toBeVisible();
+      expect(screen.queryByText("Grupo anterior")).not.toBeInTheDocument();
+      expect(queryClient.getQueryData(groupedKey)).toBeUndefined();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Reintentar resumen" }),
+      );
+    }
     expect(await screen.findByText("Grupo actual")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(summary).toHaveBeenCalledTimes(3);
+    expect(summary).toHaveBeenCalledTimes(code ? 4 : 3);
   },
 );
 

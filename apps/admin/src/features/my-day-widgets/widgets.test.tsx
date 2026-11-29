@@ -76,6 +76,107 @@ it("retries loading the schema after a temporary error before querying widget re
   ]);
 });
 
+it.each([
+  { cached: false, retryAfter: "30", waitMs: 30_000 },
+  { cached: true, retryAfter: undefined, waitMs: 15_000 },
+])(
+  "honors the $waitMs ms metadata retry delay (cached summary: $cached)",
+  async ({ cached, retryAfter, waitMs }) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2031-01-01T12:00:00Z"));
+    const widget = {
+      id: "contacts-metadata-retry",
+      kind: "summary" as const,
+      apiBasePath: "/v1/studio/14",
+      collection: "hubspot_contacts",
+    };
+    const rateLimitedRead = cached ? 2 : 1;
+    let schemaReads = 0;
+    let dataReads = 0;
+    const apiClient = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (url) => {
+        if (String(url).endsWith("/objects")) {
+          if (++schemaReads === rateLimitedRead)
+            return Response.json(
+              { error: "Rate limit" },
+              {
+                status: 429,
+                headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+              },
+            );
+          return Response.json({
+            data: [
+              {
+                name: widget.collection,
+                config: {
+                  studio: { collection: { kind: "crm", sourceId: "hubspot" } },
+                },
+              },
+            ],
+          });
+        }
+        dataReads++;
+        return Response.json({
+          data: [],
+          total: schemaReads < rateLimitedRead ? 37 : 6,
+        });
+      },
+    });
+    try {
+      render(<SummaryWidgetBody apiClient={apiClient} widget={widget} />);
+      await act(async () => {});
+      const notify = async () => {
+        const subscription = subscribe.mock.calls
+          .filter(([options]) => options.topics.includes("studio"))
+          .at(-1)?.[0];
+        expect(subscription).toBeDefined();
+        await act(async () => {
+          subscription?.onEvent({ topic: "studio", type: "updated" });
+          await vi.advanceTimersByTimeAsync(200);
+        });
+      };
+      if (cached) {
+        expect(screen.getByText("37")).toBeVisible();
+        await notify();
+      }
+      expect(schemaReads).toBe(rateLimitedRead);
+      const deadline = Date.now() + waitMs;
+      const retry = () => screen.getByRole("button", { name: "Reintentar" });
+      expect(retry()).toBeDisabled();
+      expect(screen.getByText(/Puedes reintentar a partir de/)).toBeVisible();
+      fireEvent.click(retry());
+      if (cached) {
+        await notify();
+        await notify();
+        expect(screen.getByText("37")).toBeVisible();
+      }
+      expect(dataReads).toBe(cached ? 1 : 0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+      });
+      expect(schemaReads).toBe(rateLimitedRead);
+      expect(retry()).toBeDisabled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      if (!cached) {
+        expect(retry()).toBeEnabled();
+        expect(schemaReads).toBe(rateLimitedRead);
+        await act(async () => {
+          fireEvent.click(retry());
+        });
+      }
+      expect(schemaReads).toBe(rateLimitedRead + 1);
+      expect(dataReads).toBe(cached ? 2 : 1);
+      expect(screen.getByText("6")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("shows that a missing summary collection is unavailable without querying its records", async () => {
   const get = vi.fn(async () => ({ data: [] }));
   render(
