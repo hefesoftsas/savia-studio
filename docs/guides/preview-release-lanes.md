@@ -285,8 +285,9 @@ modules in these directories keep full CI and publication.
 The public and admin message catalogs in
 `apps/admin/src/features/tenant-registration/` are also eligible for the frontend lane.
 The browser modules `agenda-messages.ts`, `data.ts`, `types.ts`, `widget-messages.ts`,
-`use-calendar-sources.ts`, `use-my-day-mail.ts`, and `use-my-day-widgets.ts` directly under
-`apps/admin/src/features/my-day-widgets/` are also eligible.
+`use-calendar-sources.ts`, `use-my-day-bookings.ts`, `use-my-day-mail.ts`, and
+`use-my-day-widgets.ts` directly under `apps/admin/src/features/my-day-widgets/`
+are also eligible.
 The Admin client at `apps/admin/src/api/personal-integrations-client.ts` is
 eligible for the same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` is

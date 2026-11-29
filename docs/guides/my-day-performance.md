@@ -154,9 +154,10 @@ ranges above 62 days or results above 2,000 appointments. There is no OAuth
 requirement and no management capability token in the response.
 
 Native appointment state stays in memory. Range, client and session changes clear
-private rows and invalidate pending responses. Same-range transient failures keep
-previous rows with a retry notice; denied access clears them. Manual refresh,
-focus/connectivity recovery and visible five-minute polling read updated booking
-state, so reschedules move and cancellations disappear. Exact external event
-identities tied to the current connection suppress provider copies; title/time
-matching is not used.
+private rows and invalidate pending responses. A successful empty result remains
+visible during same-range reconciliation. Transient failures and invalid responses
+keep the last valid result and show a retry notice until a refresh succeeds.
+Denied access clears previously loaded results. Manual refresh and visible-tab
+focus or connectivity recovery read updated booking state, so reschedules move
+and cancellations disappear. Exact external event identities tied to the current
+connection suppress provider copies.

@@ -121,6 +121,40 @@ describe("useMyDayBookings", () => {
     expect(result.current.error).toBe(false);
   });
 
+  it("preserves a loaded empty agenda and any subsequent error during refresh", async () => {
+    let failRefresh!: (error: Error) => void;
+    let finishRetry!: (value: BookingAgendaEntry[]) => void;
+    const client = {
+      listBookingAgenda: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => (failRefresh = reject)),
+        )
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (finishRetry = resolve)),
+        ),
+    };
+    const { result } = renderHook(() => useMyDayBookings(client, range));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.entries).toEqual([]);
+
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(client.listBookingAgenda).toHaveBeenCalledTimes(2);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.entries).toEqual([]);
+    await act(async () => failRefresh(new Error("offline")));
+    expect(result.current.error).toBe(true);
+
+    act(() => window.dispatchEvent(new Event("online")));
+    expect(client.listBookingAgenda).toHaveBeenCalledTimes(3);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe(true);
+    await act(async () => finishRetry([entry("2")]));
+    expect(result.current.entries).toEqual([entry("2")]);
+    expect(result.current.error).toBe(false);
+  });
+
   it("clears private rows after principal replacement and authorization failures", async () => {
     const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
     const client = {
@@ -156,7 +190,7 @@ describe("useMyDayBookings", () => {
     await waitFor(() => expect(result.current.entries).toHaveLength(1));
   });
 
-  it("pauses while hidden and cleans up overlapping resume timers on unmount", async () => {
+  it("refreshes on resume without polling while idle", async () => {
     vi.useFakeTimers();
     let resolvePoll!: (value: BookingAgendaEntry[]) => void;
     const client = {
@@ -192,6 +226,10 @@ describe("useMyDayBookings", () => {
       });
       expect(client.listBookingAgenda).toHaveBeenCalledTimes(1);
       online.mockReturnValue(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300_000);
+      });
+      expect(client.listBookingAgenda).toHaveBeenCalledTimes(1);
       act(() => window.dispatchEvent(new Event("online")));
       expect(client.listBookingAgenda).toHaveBeenCalledTimes(2);
       act(() => {

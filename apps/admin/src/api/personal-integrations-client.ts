@@ -354,11 +354,12 @@ export class PersonalIntegrationsClient {
     timeZone: string;
   }): Promise<BookingAgendaEntry[]> {
     const query = new URLSearchParams(input);
-    return (
-      await this.api.get<{ data: BookingAgendaEntry[] }>(
-        `/v1/personal-integrations/bookings?${query}`,
-      )
-    ).data;
+    const response = await this.api.get<{ data: BookingAgendaEntry[] }>(
+      `/v1/personal-integrations/bookings?${query}`,
+    );
+    if (!Array.isArray(response?.data))
+      throw new Error("Invalid booking agenda response");
+    return response.data;
   }
 
   async listMessages(input: {

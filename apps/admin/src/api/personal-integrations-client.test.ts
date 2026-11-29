@@ -199,6 +199,39 @@ it("requests the native booking agenda with range and time zone", async () => {
   );
 });
 
+it.each([
+  ["missing data", {}],
+  ["null data", { data: null }],
+  ["non-array data", { data: { id: "booking-1" } }],
+])(
+  "rejects a successful booking agenda reply with %s",
+  async (_case, reply) => {
+    const get = vi.fn().mockResolvedValue(reply);
+    const client = new PersonalIntegrationsClient({ get } as never);
+
+    await expect(
+      client.listBookingAgenda({
+        from: "2026-01-03T00:00:00.000Z",
+        to: "2026-01-04T00:00:00.000Z",
+        timeZone: "America/Bogota",
+      }),
+    ).rejects.toThrow("Invalid booking agenda response");
+  },
+);
+
+it("preserves an empty booking agenda", async () => {
+  const get = vi.fn().mockResolvedValue({ data: [] });
+  const client = new PersonalIntegrationsClient({ get } as never);
+
+  await expect(
+    client.listBookingAgenda({
+      from: "2026-01-03T00:00:00.000Z",
+      to: "2026-01-04T00:00:00.000Z",
+      timeZone: "America/Bogota",
+    }),
+  ).resolves.toEqual([]);
+});
+
 it("creates a video call with the confirmed calendar connection", async () => {
   const created = {
     id: "event-1",

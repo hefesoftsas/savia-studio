@@ -148,11 +148,11 @@ The full subscription URL is not returned by the source list or displayed after
 saving, because feed URL tokens may grant access to private calendars.
 
 **Synchronize** refreshes assigned Savia appointments, connected providers and visible added sources.
-While visible and online, calendars refresh every five minutes; focus and online
-recovery trigger reads. Hidden/offline pages pause periodic reads. Feed bodies
+Returning to the visible calendar or regaining connectivity triggers a refresh. Feed bodies
 younger than five minutes are reused on ordinary reads; manual synchronization
 bypasses freshness. Last successful rows remain visible with a source-specific
-notice after transient failures. Errors do not mean that a calendar is empty.
+notice after transient failures. When a refresh fails, Savia keeps the last
+appointment result and displays a retry notice until a later read succeeds.
 
 Limits are 20 added sources per principal, 1 MiB per file/feed, 62 days per query,
 2,000 occurrences per source/range, 2,000 assigned appointments per range, and 20 upstream pages per provider read.
