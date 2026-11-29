@@ -390,6 +390,51 @@ it("ignores a late session failure after leaving the booking links tab", async (
   expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
 });
 
+it("keeps the current booking tab when a link deletion returns a late session failure", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({
+      data: { settings, candidates: [], canManage: true, publicUrl: null },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        links: [
+          {
+            id: "link-1",
+            scope: { kind: "team" },
+            serviceId: null,
+            expiresAt: null,
+            revokedAt: null,
+            dailyLimit: 25,
+            version: 8,
+            publicUrl: "https://savia.test/public/bookings/team-token",
+          },
+        ],
+      },
+    });
+  let rejectDeletion!: (error: ApiClientError) => void;
+  const remove = vi.fn(
+    () =>
+      new Promise((_, reject) => {
+        rejectDeletion = reject;
+      }),
+  );
+  mount({ get, delete: remove }, 42, "/bookings?tab=sharing");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  expect(remove).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByRole("button", { name: "Availability" }));
+  await act(async () => {
+    rejectDeletion(new ApiClientError(401, "UNAUTHORIZED", "Signed out"));
+  });
+
+  expect(
+    screen.getByRole("heading", { name: "Your availability" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
+});
+
 it.each([
   ["settings", "Save settings", ""],
   ["availability", "Save availability", ""],

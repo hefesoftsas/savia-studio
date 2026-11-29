@@ -1,6 +1,8 @@
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
+import { ApiClientError } from "@/api/api-client";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,7 +12,10 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { BookingPublicLinksPanel } from "./booking-public-links-panel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function renderPanel(
   apiClient: {
@@ -171,6 +176,89 @@ const existingLink = {
   version: 8,
   publicUrl: "https://savia.test/public/bookings/team-token",
 };
+
+it("disables booking link actions when the open panel reaches its expiration", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-11-29T12:00:00.000Z"));
+  await act(async () => {
+    renderPanel({
+      get: vi.fn().mockResolvedValue({
+        data: {
+          links: [{ ...existingLink, expiresAt: "2026-11-29T12:00:01.000Z" }],
+        },
+      }),
+      post: vi.fn(),
+    });
+  });
+  expect(screen.getByRole("link", { name: "Open link" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "QR code" }));
+  expect(screen.getByTitle("QR code for Team agenda")).toBeInTheDocument();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+  expect(screen.getByText("Expired")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Open link" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy link" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Revoke link" })).toBeDisabled();
+  expect(screen.queryByTitle("QR code for Team agenda")).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete link" })).toBeEnabled();
+});
+
+it("hides cached booking links after an action is denied and reloads the authorized list on retry", async () => {
+  const personalLink = {
+    ...existingLink,
+    id: "personal-link",
+    scope: { kind: "professional", professionalId: "pro-1" },
+    publicUrl: "https://savia.test/public/bookings/personal-token",
+  };
+  const apiClient = {
+    get: vi
+      .fn()
+      .mockResolvedValueOnce({ data: { links: [existingLink] } })
+      .mockResolvedValueOnce({ data: { links: [personalLink] } }),
+    post: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError(403, "FORBIDDEN", "Booking link access denied."),
+      ),
+  };
+  renderPanel(apiClient);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Revoke link" }));
+  await screen.findByText("You do not have access to these booking links.");
+  expect(screen.queryByDisplayValue(existingLink.publicUrl)).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Create my booking link" }),
+  ).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByDisplayValue(personalLink.publicUrl)).toBeVisible();
+  expect(screen.queryByDisplayValue(existingLink.publicUrl)).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Create my booking link" }),
+  ).toBeEnabled();
+});
+
+it("does not restore cached booking links when a retry is denied", async () => {
+  renderPanel({
+    get: vi
+      .fn()
+      .mockResolvedValueOnce({ data: { links: [existingLink] } })
+      .mockRejectedValueOnce(
+        new ApiClientError(403, "FORBIDDEN", "Access denied."),
+      ),
+    post: vi.fn().mockRejectedValueOnce(new Error("offline")),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Shorten URL" }));
+  await screen.findByRole("alert");
+  expect(screen.getByDisplayValue(existingLink.publicUrl)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("You do not have access to these booking links.");
+  expect(screen.queryByDisplayValue(existingLink.publicUrl)).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Create my booking link" }),
+  ).toBeDisabled();
+});
 
 it("shows the shared loading indicator while links are being fetched", () => {
   renderPanel({ get: vi.fn(() => new Promise(() => {})), post: vi.fn() });

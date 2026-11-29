@@ -115,9 +115,16 @@ link.
 If your session expires while loading or managing links, **Sign in again**
 returns to the **Booking links** tab in the same workspace. The tab reloads
 the current list, so you can review it before trying the action again.
-Leaving this tab cancels the pending list request.
+Leaving this tab cancels the pending list request. A late response from a link
+action leaves the current view in place.
+
+If the server denies access to the links, the panel hides the loaded addresses.
+Use **Retry** to reload the links you can manage.
 
 New links default to a 30-day expiry and 25 admitted booking submissions per UTC day. Choose 24 hours, 7 days, 30 days, or explicitly no expiry; the daily budget can be configured from 1 to 1,000. Copy the canonical URL, use the device's share action, or show a QR code. Each link also receives a Savia short URL; when Shlink is configured, the short URL action uses it and falls back to the Savia URL if the provider is unavailable. Shortening does not grant different booking permissions.
+
+An open panel updates the link's status at expiration and disables its sharing
+controls. Expired links remain available for deletion.
 
 Each link has independent revocation and deletion. Delete permanently removes the public link from the panel and invalidates its canonical and short URLs, including legacy team links; it does not delete reservations or their private management links. Personal links expose only enabled services assigned to their fixed professional; optional service-scoped links expose only that service. The server enforces this scope for the catalog, challenge, availability and reservation, including caller-submitted identifiers. Disabled professionals/services, removed membership, inactive tenants, expiry and unpublishing stop new bookings. Existing tenant-wide URLs remain team links and can be revoked or deleted through the same panel; they are never silently converted into personal links.
 
