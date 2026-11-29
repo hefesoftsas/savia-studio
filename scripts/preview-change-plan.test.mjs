@@ -778,6 +778,7 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/office-suite/messages.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
     "apps/admin/src/views/page.test.tsx",
@@ -805,6 +806,7 @@ test("CI selects frontend only for eligible admin UI source and its tests", (t) 
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/office-suite/messages.ts",
     "apps/admin/src/features/tenants/use-current-tenant.ts",
     "apps/admin/src/views/page.test.ts",
     "apps/admin/src/views/page.test.tsx",
@@ -868,6 +870,8 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/queries/query-policy.test.ts",
     "apps/admin/src/queries/read-state.test.ts",
     "apps/admin/src/queries/query-keys.ts",
+    "apps/admin/src/features/office-suite/helpers.ts",
+    "apps/admin/src/features/office-suite/config.ts",
     "apps/admin/src/features/tenants/types.d.ts",
     "apps/admin/src/features/other/browser.ts",
     "apps/admin/src/services/api.ts",
@@ -883,6 +887,7 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/features/studio-engine/api.ts",
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
+    "apps/admin/src/features/office-suite/messages.ts",
   ]) {
     assert.equal(
       isFrontendSourcePath(path),

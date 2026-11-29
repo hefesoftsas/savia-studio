@@ -290,6 +290,8 @@ The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
 The frontend lane also covers edits to the shared browser query helpers
 `apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
+The Office browser message catalog at
+`apps/admin/src/features/office-suite/messages.ts` can use the frontend lane.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and

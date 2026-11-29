@@ -59,6 +59,8 @@ const ADMIN_QUERY_TYPESCRIPT = new Set([
   "apps/admin/src/queries/query-policy.ts",
   "apps/admin/src/queries/read-state.ts",
 ]);
+const OFFICE_SUITE_MESSAGES_TYPESCRIPT =
+  "apps/admin/src/features/office-suite/messages.ts";
 
 /** True only for admin UI source that can use the focused frontend CI lane. */
 export function isFrontendSourcePath(path) {
@@ -77,7 +79,8 @@ export function isFrontendSourcePath(path) {
     REGISTRATION_MESSAGE_TYPESCRIPT.test(path) ||
     MY_DAY_WIDGET_TYPESCRIPT.test(path) ||
     path === STUDIO_ENGINE_API_TYPESCRIPT ||
-    ADMIN_QUERY_TYPESCRIPT.has(path)
+    ADMIN_QUERY_TYPESCRIPT.has(path) ||
+    path === OFFICE_SUITE_MESSAGES_TYPESCRIPT
   );
 }
 
