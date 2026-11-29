@@ -112,7 +112,11 @@ import { recordsCsvFilename } from "@savia/studio-shared/records-csv-export";
 import { getScrollParent, syncScrollButtonPosition } from "./table-scroll";
 import "./records.css";
 import { RecordsCommandToolbar } from "./records-command-toolbar";
-import { crmProviderLabel, isHubspotArchive } from "./crm-provider";
+import {
+  crmProviderLabel,
+  isHubspotArchive,
+  isHubspotConnectionUnavailable,
+} from "./crm-provider";
 type Condition = { field: string; op: string; value?: unknown };
 type Settings = {
   q: string;
@@ -610,10 +614,17 @@ export default function Records({
     queryFn: ({ signal }) =>
       readCollectionSummary(object.name, signal, summaryParams),
     enabled: !!summaryGroup,
-    meta: { discardOnNotFound: true },
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
   });
   useEffect(() => {
-    if (isReadAccessDenied(summary.error) || isReadMissing(summary.error))
+    if (
+      isReadAccessDenied(summary.error) ||
+      isReadMissing(summary.error) ||
+      isHubspotConnectionUnavailable(summary.error)
+    )
       client.removeQueries({ queryKey: summaryScope, type: "inactive" });
   }, [client, summary.error, summaryScope]);
   const orderedColumnKeys = orderColumns(s.columnOrder, availableColumnKeys);
