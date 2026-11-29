@@ -90,6 +90,19 @@ export class PagesClient {
       force,
     );
   }
+  async readForSaveRecovery(id: string) {
+    const cache = pagesReadCache(this.api);
+    const page = await cache.readCurrent(
+      async (signal) =>
+        (
+          await this.api.get<{ data: PageDocument }>(this.path(id), {
+            signal,
+            cache: "no-store",
+          })
+        ).data,
+    );
+    return { page, confirm: () => this.confirmSave(cache, page) };
+  }
   async create(input: {
     title: string;
     parentId?: string;
@@ -134,11 +147,24 @@ export class PagesClient {
   ) {
     const cache = pagesReadCache(this.api);
     const page = (
-      await this.api.put<{ data: PageDocument }>(this.path(id), input)
+      await this.api
+        .put<{ data: PageDocument }>(this.path(id), input, {
+          signal: cache.signal,
+        })
+        .catch((error: unknown) => {
+          cache.assertCurrentSession();
+          throw error;
+        })
     ).data;
+    this.confirmSave(cache, page);
+    return page;
+  }
+  private confirmSave(
+    cache: ReturnType<typeof pagesReadCache>,
+    page: PageDocument,
+  ) {
     cache.changed(page);
     publishPageChange({ api: this.api, page });
-    return page;
   }
   async remove(id: string, version: number) {
     const cache = pagesReadCache(this.api);

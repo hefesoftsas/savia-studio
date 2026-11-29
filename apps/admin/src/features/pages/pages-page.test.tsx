@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { PagesPage } from "./pages-page";
 import { PagesClient, type PageDocument } from "./client";
-import { publishPageChange } from "./page-events";
+import { publishPageChange, subscribePageChanges } from "./page-events";
 vi.mock("./editor", () => ({
   PageEditor: ({ initialValue, onChange, readOnly, onPendingUpload }: any) => (
     <>
@@ -153,9 +153,12 @@ it("reopens the same record note after its initial response is lost", async () =
 function setup(
   role = "owner",
   conflict = false,
-  beforeWrite?: () => Promise<Response | void>,
+  beforeWrite?: (
+    commit: (title?: string) => Response,
+  ) => Promise<Response | void>,
   readFailure?: (path: string) => Response | undefined,
   beforeRead?: (path: string) => Promise<void>,
+  getAccessToken: () => Promise<string | null> = async () => null,
 ) {
   let page = {
     id: "one",
@@ -173,21 +176,22 @@ function setup(
   const reads: string[] = [];
   const api = new ApiClient({
     baseUrl: "https://savia.test",
-    tokenSource: { getAccessToken: async () => null },
+    tokenSource: { getAccessToken },
     fetcher: async (input, init) => {
       const url = new URL(String(input));
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         writes.push(body);
-        const failure = await beforeWrite?.();
-        if (failure) return failure;
-        if (conflict)
-          return Response.json(
-            { error: { code: "VERSION_CONFLICT", message: "Conflict" } },
-            { status: 409 },
-          );
-        page = { ...page, ...body, version: page.version + 1 };
-        return Response.json({ data: page });
+        const commit = (title = body.title.trim()) => {
+          if (conflict || body.version !== page.version)
+            return Response.json(
+              { error: { code: "VERSION_CONFLICT", message: "Conflict" } },
+              { status: 409 },
+            );
+          page = { ...page, ...body, title, version: page.version + 1 };
+          return Response.json({ data: page });
+        };
+        return (await beforeWrite?.(commit)) ?? commit();
       }
       if (init?.method === "GET") {
         reads.push(url.pathname);
@@ -317,6 +321,40 @@ it("does not dispatch a save queued before an index denial", async () => {
   expect(writes).toHaveLength(1);
 });
 
+it("stops a page save waiting for an access token when the session changes", async () => {
+  let blockToken = false;
+  let waitingForToken = false;
+  let finishToken!: (token: string) => void;
+  const pendingToken = new Promise<string>((resolve) => {
+    finishToken = resolve;
+  });
+  const { writes } = setup(
+    "owner",
+    false,
+    undefined,
+    undefined,
+    undefined,
+    async () => {
+      if (!blockToken) return null;
+      waitingForToken = true;
+      return pendingToken;
+    },
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  blockToken = true;
+  fireEvent.change(body, {
+    target: { value: "Draft from the previous session" },
+  });
+  await waitFor(() => expect(waitingForToken).toBe(true), { timeout: 2000 });
+  expect(writes).toHaveLength(0);
+
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:principal-changed"));
+    finishToken("new-session-token");
+  });
+  expect(writes).toHaveLength(0);
+});
+
 it("ignores an in-flight document read after an index denial", async () => {
   let denyIndex = false;
   let releaseDocumentRead!: () => void;
@@ -428,6 +466,123 @@ it("retries the latest page draft with the acknowledged version after an outage"
   });
   expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
 });
+
+it.each([false, true])(
+  "recovers an acknowledged-on-server save with further edits: %s",
+  async (hasFurtherEdits) => {
+    let attempts = 0;
+    const { api, reads, writes } = setup("owner", false, async (commit) => {
+      if (++attempts !== 1) return;
+      commit();
+      return Response.json(
+        { error: "Save response unavailable" },
+        { status: 503 },
+      );
+    });
+    const title = await screen.findByRole("textbox", { name: "Heading" });
+    const body = screen.getByRole("textbox", { name: "Document body" });
+    fireEvent.change(title, { target: { value: "  Updated title  " } });
+    fireEvent.change(body, { target: { value: "First draft" } });
+    const retry = await screen.findByRole("button", { name: "Retry save" });
+    if (hasFurtherEdits)
+      fireEvent.change(body, { target: { value: "Latest draft" } });
+    const notified = vi.fn();
+    const unsubscribe = subscribePageChanges(notified);
+    try {
+      fireEvent.click(retry);
+      await screen.findByText("Saved");
+      expect(notified).toHaveBeenCalledWith({
+        api,
+        page: expect.objectContaining({ id: "one", title: "Updated title" }),
+      });
+      expect(new PagesClient(api).cachedList()).toEqual([
+        expect.objectContaining({ id: "one", title: "Updated title" }),
+      ]);
+    } finally {
+      unsubscribe();
+    }
+
+    expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(2);
+    expect(writes.map(({ version }) => version)).toEqual(
+      hasFurtherEdits ? [1, 1, 2] : [1, 1],
+    );
+    expect(writes.at(-1)).toMatchObject({
+      content: [
+        {
+          type: "p",
+          children: [
+            { text: hasFurtherEdits ? "Latest draft" : "First draft" },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+it("keeps a draft when the server saved a different revision during a lost save response", async () => {
+  let attempts = 0;
+  const { reads, writes } = setup("owner", false, async (commit) => {
+    if (++attempts !== 1) return;
+    commit("Another editor's title");
+    return Response.json(
+      { error: "Save response unavailable" },
+      { status: 503 },
+    );
+  });
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  fireEvent.change(body, { target: { value: "Local changes" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry save" }));
+
+  await screen.findByText(/Changes could not be saved/);
+  expect(body).toHaveValue("Local changes");
+  expect(screen.getByRole("button", { name: "Download draft" })).toBeVisible();
+  expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(2);
+  expect(writes.map(({ version }) => version)).toEqual([1, 1]);
+});
+
+it("checks the saved revision without waiting for an older document read", async () => {
+  let holdRead = false;
+  let heldReadStarted = false;
+  let releaseRead!: () => void;
+  const heldRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let attempts = 0;
+  const { api, writes } = setup(
+    "owner",
+    false,
+    async (commit) => {
+      if (++attempts !== 1) return;
+      commit();
+      return Response.json(
+        { error: "Save response unavailable" },
+        { status: 503 },
+      );
+    },
+    undefined,
+    async (path) => {
+      if (!holdRead || path !== "/v1/pages/one") return;
+      holdRead = false;
+      heldReadStarted = true;
+      await heldRead;
+    },
+  );
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  holdRead = true;
+  const olderRead = new PagesClient(api).get("one", true);
+  try {
+    await waitFor(() => expect(heldReadStarted).toBe(true));
+    fireEvent.change(body, { target: { value: "Confirmed draft" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry save" }));
+
+    await screen.findByText("Saved");
+    expect(writes.map(({ version }) => version)).toEqual([1, 1]);
+  } finally {
+    releaseRead();
+    await olderRead;
+  }
+});
+
 it("keeps shared reader documents read-only", async () => {
   setup("reader");
   expect(
