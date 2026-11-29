@@ -63,6 +63,25 @@ test("ignores documentation and image-only changes", () => {
   );
 });
 
+test("selects JavaScript and TypeScript analysis for Admin browser styles", () => {
+  const stylesheet = "apps/admin/src/features/office/office.css";
+  assert.deepEqual(selectCodeqlLanguages([stylesheet]), [
+    "javascript-typescript",
+  ]);
+  assert.deepEqual(
+    selectCodeqlLanguages([
+      stylesheet,
+      "apps/admin/src/features/office/office-page.tsx",
+      "crates/core/src/lib.rs",
+    ]),
+    ["javascript-typescript", "rust"],
+  );
+  assert.deepEqual(
+    selectCodeqlLanguages(["infra/assets/proxy.css"]),
+    allLanguages,
+  );
+});
+
 test("ignores the Admin shard timing data while keeping scans for changed code and unknown data", () => {
   const timings = "scripts/admin-test-durations.json";
   assert.deepEqual(

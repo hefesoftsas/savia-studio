@@ -134,7 +134,9 @@ export function OfficeSuitePage({
   const [search, setSearch] = useState("");
   const [storageFilter, setStorageFilter] = useState("all");
   const [loading, setLoading] = useState(true);
-  const [connectedLoading, setConnectedLoading] = useState(true);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [connectedDocumentsLoading, setConnectedDocumentsLoading] =
+    useState(true);
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [createError, setCreateError] = useState("");
@@ -156,7 +158,8 @@ export function OfficeSuitePage({
   const creatingRef = useRef(false);
   const mounted = useRef(true);
   const loadGeneration = useRef(0);
-  const connectedLoadGeneration = useRef(0);
+  const providersGeneration = useRef(0);
+  const connectedDocumentsRequest = useRef<symbol | undefined>(undefined);
   const contextGeneration = useRef(0);
   const requestRef = useRef<{ signature: string; id: string } | undefined>(
     undefined,
@@ -201,24 +204,18 @@ export function OfficeSuitePage({
         setLoading(false);
     }
   }, [services.apiClient, t]);
-  const loadConnected = useCallback(async () => {
-    const generation = ++connectedLoadGeneration.current;
-    setConnectedLoading(true);
+  const loadProviders = useCallback(async () => {
+    const generation = ++providersGeneration.current;
+    const isCurrent = () =>
+      mounted.current && generation === providersGeneration.current;
+    setProvidersLoading(true);
     setProviderError("");
-    setConnectedDocumentsError("");
-    const [providerResult, documentsResult] = await Promise.allSettled([
-      services.apiClient.get<{ data: ConnectedOfficeProvider[] }>(
-        `${connectedBase}/providers`,
-      ),
-      services.apiClient.get<{ data: ConnectedOfficeDocument[] }>(
-        connectedBase,
-      ),
-    ]);
-    if (!mounted.current || generation !== connectedLoadGeneration.current)
-      return;
-    setConnectedLoading(false);
-    if (providerResult.status === "fulfilled") {
-      const nextProviders = providerResult.value.data.filter(
+    try {
+      const response = await services.apiClient.get<{
+        data: ConnectedOfficeProvider[];
+      }>(`${connectedBase}/providers`);
+      if (!isCurrent()) return;
+      const nextProviders = response.data.filter(
         (provider) =>
           isConnectedProviderId(provider.provider) &&
           typeof provider.label === "string" &&
@@ -236,19 +233,33 @@ export function OfficeSuitePage({
           ? "all"
           : current,
       );
-    } else {
-      if (isReadAccessDenied(providerResult.reason)) {
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (isReadAccessDenied(error)) {
         setConnectedProviders([]);
         setStorageFilter("all");
       }
       setProviderError(t("Could not load connected storage providers."));
+    } finally {
+      if (isCurrent()) setProvidersLoading(false);
     }
-    if (documentsResult.status === "fulfilled") {
-      setConnectedDocuments(
-        documentsResult.value.data.filter(isConnectedOfficeDocument),
-      );
-    } else {
-      if (isReadAccessDenied(documentsResult.reason)) {
+  }, [services.apiClient, t]);
+  const loadConnectedDocuments = useCallback(async () => {
+    const request = Symbol();
+    connectedDocumentsRequest.current = request;
+    const isCurrent = () =>
+      mounted.current && connectedDocumentsRequest.current === request;
+    setConnectedDocumentsLoading(true);
+    setConnectedDocumentsError("");
+    try {
+      const response = await services.apiClient.get<{
+        data: ConnectedOfficeDocument[];
+      }>(connectedBase);
+      if (isCurrent())
+        setConnectedDocuments(response.data.filter(isConnectedOfficeDocument));
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (isReadAccessDenied(error)) {
         setConnectedDocuments([]);
         setConnectedSaved(undefined);
         setDeleteTarget((current) =>
@@ -258,21 +269,28 @@ export function OfficeSuitePage({
       setConnectedDocumentsError(
         t("Could not load connected-drive documents."),
       );
+    } finally {
+      if (isCurrent()) {
+        connectedDocumentsRequest.current = undefined;
+        setConnectedDocumentsLoading(false);
+      }
     }
   }, [services.apiClient, t]);
+  const loadAll = useCallback(() => {
+    void load();
+    void loadProviders();
+    void loadConnectedDocuments();
+  }, [load, loadProviders, loadConnectedDocuments]);
   useEffect(() => {
     mounted.current = true;
-    void load();
+    loadAll();
     return () => {
       mounted.current = false;
     };
-  }, [load]);
+  }, [loadAll]);
   useEffect(() => {
     const refresh = () => {
-      if (!creatingRef.current && !deletingRef.current) {
-        void load();
-        void loadConnected();
-      }
+      if (!creatingRef.current && !deletingRef.current) loadAll();
     };
     window.addEventListener("focus", refresh);
     window.addEventListener("savia:personal-integrations-changed", refresh);
@@ -283,19 +301,13 @@ export function OfficeSuitePage({
         refresh,
       );
     };
-  }, [load, loadConnected]);
-  useEffect(() => {
-    mounted.current = true;
-    void loadConnected();
-    return () => {
-      mounted.current = false;
-    };
-  }, [loadConnected]);
+  }, [loadAll]);
   useEffect(() => {
     const contextChanged = () => {
       ++contextGeneration.current;
       ++loadGeneration.current;
-      ++connectedLoadGeneration.current;
+      ++providersGeneration.current;
+      connectedDocumentsRequest.current = undefined;
       setDocuments([]);
       setConnectedDocuments([]);
       setConnectedProviders([]);
@@ -309,8 +321,7 @@ export function OfficeSuitePage({
       setConnectedSaved(undefined);
       setCreateError("");
       requestRef.current = undefined;
-      void load();
-      void loadConnected();
+      loadAll();
     };
     const events = [
       "savia:active-tenant-changed",
@@ -322,7 +333,7 @@ export function OfficeSuitePage({
       for (const event of events)
         window.removeEventListener(event, contextChanged);
     };
-  }, [load, loadConnected]);
+  }, [loadAll]);
   const hasGoogleDrive = connectedProviders.some(
     (entry) => entry.provider === "google_drive",
   );
@@ -334,7 +345,7 @@ export function OfficeSuitePage({
     !connectedProviders.some((entry) => entry.provider === storage);
   const canSaveToStorage =
     storage === "savia" ||
-    (!connectedLoading && !providerError && !storageUnavailable);
+    (!providersLoading && !providerError && !storageUnavailable);
   async function removeDocument() {
     if (!deleteTarget || deletingRef.current) return;
     const target = deleteTarget;
@@ -348,8 +359,8 @@ export function OfficeSuitePage({
       ++loadGeneration.current;
       setLoading(false);
     } else {
-      ++connectedLoadGeneration.current;
-      setConnectedLoading(false);
+      connectedDocumentsRequest.current = undefined;
+      setConnectedDocumentsLoading(false);
     }
     try {
       await services.apiClient.delete(
@@ -382,7 +393,7 @@ export function OfficeSuitePage({
             : t("Could not delete the document. Try again."),
         );
         // A version conflict needs the current summary before retrying.
-        await (isLocal ? load() : loadConnected());
+        await (isLocal ? load() : loadConnectedDocuments());
       }
     } finally {
       deletingRef.current = false;
@@ -476,7 +487,10 @@ export function OfficeSuitePage({
           }
         }
         if (!mounted.current) return;
-        ++connectedLoadGeneration.current;
+        const reloadPendingList =
+          connectedDocumentsRequest.current !== undefined;
+        connectedDocumentsRequest.current = undefined;
+        setConnectedDocumentsLoading(false);
         setConnectedDocumentsError("");
         setConnectedDocuments((current) => [
           cloudDocument,
@@ -485,6 +499,7 @@ export function OfficeSuitePage({
         requestRef.current = undefined;
         setConnectedSaved(cloudDocument);
         setSearch("");
+        if (reloadPendingList) void loadConnectedDocuments();
       }
     } catch (error) {
       try {
@@ -625,17 +640,17 @@ export function OfficeSuitePage({
                 "Savia stores the document content. Connected-drive entries save a reference in Savia.",
               )}
             </p>
-            {storage !== "savia" && connectedLoading && (
+            {storage !== "savia" && providersLoading && (
               <p role="status" className="text-xs text-muted-foreground">
                 {t("Checking connected storage…")}
               </p>
             )}
-            {storageUnavailable && !connectedLoading && !providerError && (
+            {storageUnavailable && !providersLoading && !providerError && (
               <p role="alert" className="text-sm text-destructive">
                 {t("Choose an available storage location before saving.")}
               </p>
             )}
-            {!connectedLoading &&
+            {!providersLoading &&
             !providerError &&
             storage === "savia" &&
             !connectedProviders.length ? (
@@ -658,7 +673,7 @@ export function OfficeSuitePage({
                   type="button"
                   variant="outline"
                   disabled={creating}
-                  onClick={() => void loadConnected()}
+                  onClick={() => void loadProviders()}
                 >
                   <RefreshCw className="size-4" aria-hidden="true" />
                   {t("Retry")}
@@ -780,7 +795,10 @@ export function OfficeSuitePage({
             <p className="text-sm text-destructive">
               {connectedDocumentsError}
             </p>
-            <Button variant="outline" onClick={() => void loadConnected()}>
+            <Button
+              variant="outline"
+              onClick={() => void loadConnectedDocuments()}
+            >
               <RefreshCw className="size-4" aria-hidden="true" />
               {t("Retry")}
             </Button>
@@ -795,14 +813,14 @@ export function OfficeSuitePage({
             </Button>
           </div>
         ) : null}
-        {(loading || connectedLoading) &&
+        {(loading || connectedDocumentsLoading) &&
         !filtered.length &&
         !filteredConnected.length ? (
           <p role="status" className="py-8 text-sm text-muted-foreground">
             {t("Loading documents…")}
           </p>
         ) : !loading &&
-          !connectedLoading &&
+          !connectedDocumentsLoading &&
           !loadError &&
           !connectedDocumentsError &&
           !filtered.length &&
@@ -1102,7 +1120,7 @@ export function OfficeSuitePage({
               disabled={
                 deleting ||
                 (deleteTarget?.kind === "connected"
-                  ? connectedLoading
+                  ? connectedDocumentsLoading
                   : loading)
               }
               onClick={() => void removeDocument()}

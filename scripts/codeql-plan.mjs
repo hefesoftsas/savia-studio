@@ -69,6 +69,7 @@ function languageForPath(path) {
   const extension = dot >= 0 ? name.slice(dot) : "";
   if (
     JAVASCRIPT_EXTENSIONS.has(extension) ||
+    (extension === ".css" && path.startsWith("apps/admin/src/")) ||
     name === "package.json" ||
     name === "package-lock.json" ||
     name === "npm-shrinkwrap.json" ||
