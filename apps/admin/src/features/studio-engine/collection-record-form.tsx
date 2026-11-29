@@ -469,9 +469,6 @@ function ManualRelationsForm(props: DynamicFormProps) {
     }
   }
   const error = definitions.error ?? existing.error;
-  const bundleCreationKey = bundled
-    ? snapshot.current?.idempotencyKey
-    : undefined;
   const uploadTemporary = props.onUploadTemporaryAttachment;
   async function confirmPendingReceipt(allowUnconfirmedRetry = false) {
     const pending = pendingReceipt.current;
@@ -866,16 +863,20 @@ function ManualRelationsForm(props: DynamicFormProps) {
             object={formObject}
             values={initialValues}
             relationEditingLocked={relationEditingLocked}
+            hasPendingBundleReceipt={() => Boolean(pendingReceipt.current)}
             onSave={save}
             onUploadTemporaryAttachment={
-              bundleCreationKey && uploadTemporary
-                ? (field, file, recordId) =>
-                    uploadTemporary(
+              bundled && uploadTemporary
+                ? (field, file, recordId) => {
+                    const current = snapshot.current;
+                    const targetId = recordId ?? current?.previous?.id;
+                    return uploadTemporary(
                       field,
                       file,
-                      recordId,
-                      recordId ? undefined : bundleCreationKey,
-                    )
+                      targetId,
+                      targetId ? undefined : current?.idempotencyKey,
+                    );
+                  }
                 : uploadTemporary
             }
             onValuesChange={observeValues}

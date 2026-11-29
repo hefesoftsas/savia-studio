@@ -182,7 +182,8 @@ If the online save response is lost, Studio looks up its receipt using the
 original request. While the form remains open and the save is unconfirmed,
 draft discard is disabled and only the exact original request can be retried.
 Once confirmed, any later edits use the receipt's IDs and versions with a new
-request key. An expired attachment is renewed against the confirmed record.
+request key. If an attachment expires while a save is unconfirmed, Studio checks
+the original receipt first and uses the confirmed record for the new upload.
 Studio keeps temporary files that were submitted with a save when the editor
 closes. On reopening the record, the uploader can associate or discard the
 pending files before they expire. A new editor can also show pending files from

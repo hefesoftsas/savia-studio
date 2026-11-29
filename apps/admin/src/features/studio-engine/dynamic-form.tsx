@@ -298,6 +298,7 @@ export type DynamicFormProps = {
   renderFieldActions?: (field: string) => React.ReactNode;
   onValuesChange?: (values: Record<string, unknown>) => void;
   relationEditingLocked?: boolean;
+  hasPendingBundleReceipt?: () => boolean;
 };
 export type PendingAttachment = { field: string; files: File[] };
 export type AttachmentUploadStatus = {
@@ -336,6 +337,7 @@ function StepForm({
   renderFieldActions,
   onValuesChange,
   relationEditingLocked,
+  hasPendingBundleReceipt,
 }: DynamicFormProps) {
   const t = useMessages(recordsMessages);
   const validationLocale = useAppLocale();
@@ -976,7 +978,7 @@ function StepForm({
                     }
                     if (
                       !confirmedWrite.current &&
-                      !relationEditingLocked &&
+                      !(hasPendingBundleReceipt?.() ?? relationEditingLocked) &&
                       restartTemporaryUploads(expiredAttachmentIds(temporary))
                     )
                       return;
