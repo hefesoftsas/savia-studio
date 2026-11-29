@@ -17052,6 +17052,7 @@ export interface paths {
             /** @enum {boolean} */
             confirmed: true;
             connectionId: string;
+            connectionUpdatedAt?: string;
           };
         };
       };

@@ -698,6 +698,7 @@ const deleteCalendarEventRoute = createRoute({
           schema: z.object({
             confirmed: z.literal(true),
             connectionId: z.string().trim().min(1).max(255),
+            connectionUpdatedAt: z.string().min(1).max(255).optional(),
           }),
         },
       },
@@ -1519,7 +1520,10 @@ export function registerPersonalIntegrationRoutes(
       );
     try {
       const { provider, eventId } = context.req.valid("param");
-      const { connectionId: expectedConnectionId } = context.req.valid("json");
+      const {
+        connectionId: expectedConnectionId,
+        connectionUpdatedAt: expectedConnectionUpdatedAt,
+      } = context.req.valid("json");
       const connection = await activeConnectionFor(
         repository,
         actor.principal.id,
@@ -1528,7 +1532,9 @@ export function registerPersonalIntegrationRoutes(
       if (
         !connection ||
         connection.status !== "connected" ||
-        connection.id !== expectedConnectionId
+        connection.id !== expectedConnectionId ||
+        (expectedConnectionUpdatedAt !== undefined &&
+          connection.updatedAt !== expectedConnectionUpdatedAt)
       )
         throw new PersonalIntegrationUnavailableError(
           "The personal integration connection changed; refresh the calendar and try again",
@@ -1578,6 +1584,9 @@ export function registerPersonalIntegrationRoutes(
         provider,
         eventId,
         expectedConnectionId,
+        ...(expectedConnectionUpdatedAt !== undefined
+          ? { expectedConnectionUpdatedAt }
+          : {}),
       });
       return context.json({ data: { deleted: true as const } }, 200);
     } catch (exception) {

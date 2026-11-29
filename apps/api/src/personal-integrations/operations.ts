@@ -2257,6 +2257,7 @@ export class PersonalIntegrationOperations {
     provider: "google_calendar" | "outlook";
     eventId: string;
     expectedConnectionId?: string;
+    expectedConnectionUpdatedAt?: string;
   }): Promise<void> {
     if (
       !input.eventId ||
@@ -2270,8 +2271,10 @@ export class PersonalIntegrationOperations {
       input.provider,
     );
     if (
-      input.expectedConnectionId &&
-      connection.id !== input.expectedConnectionId
+      (input.expectedConnectionId &&
+        connection.id !== input.expectedConnectionId) ||
+      (input.expectedConnectionUpdatedAt !== undefined &&
+        connection.updatedAt !== input.expectedConnectionUpdatedAt)
     )
       throw new PersonalIntegrationUnavailableError(
         "The personal integration connection changed; refresh the calendar and try again",
@@ -2339,6 +2342,22 @@ export class PersonalIntegrationOperations {
       return invalidAction(
         "Savia booking events must be cancelled from bookings",
       );
+
+    if (input.expectedConnectionUpdatedAt !== undefined) {
+      const currentConnection = await this.repository.findActiveConnection(
+        input.principalId,
+        input.provider,
+      );
+      if (
+        !currentConnection ||
+        currentConnection.status !== "connected" ||
+        currentConnection.id !== connection.id ||
+        currentConnection.updatedAt !== input.expectedConnectionUpdatedAt
+      )
+        throw new PersonalIntegrationUnavailableError(
+          "The personal integration connection changed; refresh the calendar and try again",
+        );
+    }
 
     await this.zoomMeetings?.cancelCalendarEvent({
       principalId: input.principalId,

@@ -18,6 +18,9 @@ When a connection is disconnected or replaced, the next successful connection
 read clears that calendar's old events across all cached ranges and refreshes
 the ranges currently on screen. A pending read from the previous connection
 cannot put them back.
+Changing a connection also closes its open event details and deletion
+confirmation, even if the replacement calendar returns the same event ID. The
+API verifies the connection revision sent by Admin before deleting the event.
 An explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.

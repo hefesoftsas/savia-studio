@@ -422,6 +422,7 @@ export class PersonalIntegrationsClient {
     provider: PersonalCalendarProvider;
     eventId: string;
     connectionId: string;
+    connectionUpdatedAt?: string;
   }): Promise<void> {
     await this.api.delete(
       `/v1/personal-integrations/events/${encodeURIComponent(input.provider)}/${encodeURIComponent(input.eventId)}`,
@@ -430,6 +431,7 @@ export class PersonalIntegrationsClient {
         body: JSON.stringify({
           confirmed: true,
           connectionId: input.connectionId,
+          connectionUpdatedAt: input.connectionUpdatedAt,
         }),
       },
     );

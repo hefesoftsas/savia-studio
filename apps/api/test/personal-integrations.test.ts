@@ -1765,6 +1765,7 @@ describe("personal integration providers", () => {
         body: JSON.stringify({
           confirmed: true,
           connectionId: "personal-calendar-delete-connection",
+          connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
         }),
       },
     );
@@ -1783,6 +1784,100 @@ describe("personal integration providers", () => {
         method: "DELETE",
         path: "/calendar/v3/calendars/primary/events/event%3Fpart%26other",
       }),
+    );
+  });
+
+  it("rejects deletion when the same calendar connection has a stale revision", async () => {
+    const nango = fakeNango();
+    const connectionId = "personal-calendar-stale-revision-connection";
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "google_calendar",
+        "nango-calendar-stale-revision-connection",
+        "google-calendar-savia",
+        "connected",
+        "[]",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      `https://savia.test/v1/personal-integrations/events/google_calendar/event-1`,
+      {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          confirmed: true,
+          connectionId,
+          connectionUpdatedAt: "2025-12-31T23:59:59.000Z",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(503);
+    expect(nango.proxy).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a versioned connection after provider lookup before deleting", async () => {
+    const connectionId = "personal-calendar-raced-revision-connection";
+    const nango = fakeNango();
+    nango.proxy.mockImplementation(async (request) => {
+      if (request.method === "GET") {
+        await env.DB.prepare(
+          "UPDATE personal_integration_connections SET updated_at = ? WHERE id = ?",
+        )
+          .bind("2026-01-02T00:00:00.000Z", connectionId)
+          .run();
+        return Response.json({ id: "event-1" });
+      }
+      return new Response(null, { status: 204 });
+    });
+    await env.DB.prepare(
+      `INSERT INTO personal_integration_connections (
+        id, principal_id, provider, nango_connection_id, nango_integration_id,
+        status, scopes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        connectionId,
+        "test-agency-member",
+        "google_calendar",
+        "nango-calendar-raced-revision-connection",
+        "google-calendar-savia",
+        "connected",
+        "[]",
+        "2026-01-01T00:00:00.000Z",
+        "2026-01-01T00:00:00.000Z",
+      )
+      .run();
+    const app = configuredApp(nango);
+
+    const response = await app.request(
+      "https://savia.test/v1/personal-integrations/events/google_calendar/event-1",
+      {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          confirmed: true,
+          connectionId,
+          connectionUpdatedAt: "2026-01-01T00:00:00.000Z",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(503);
+    expect(nango.proxy).toHaveBeenCalledTimes(1);
+    expect(nango.proxy).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "GET" }),
     );
   });
 

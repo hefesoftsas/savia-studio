@@ -69,7 +69,21 @@ export type CalendarProvider = "google_calendar" | "outlook";
 export type CalendarEvent = PersonalCalendarEvent & {
   provider: CalendarProvider;
   connectionId?: string;
+  connectionUpdatedAt?: string;
+  accessRevision?: number;
 };
+
+export function samePersonalCalendarEvent(
+  left: CalendarEvent,
+  right: CalendarEvent,
+): boolean {
+  return (
+    left.provider === right.provider &&
+    left.id === right.id &&
+    left.connectionId === right.connectionId &&
+    left.accessRevision === right.accessRevision
+  );
+}
 export type CalendarEventGroup = {
   id: string;
   title: string;
@@ -120,6 +134,7 @@ export type PersonalIntegrationsLike = {
     provider: CalendarProvider;
     eventId: string;
     connectionId: string;
+    connectionUpdatedAt?: string;
   }) => Promise<void>;
 } & BookingAgendaClient;
 
@@ -737,6 +752,8 @@ export function useMyDayAgenda(
                   ...event,
                   provider,
                   connectionId: connection.id,
+                  connectionUpdatedAt: connection.updatedAt,
+                  accessRevision: providerAccess[provider],
                 })),
                 ...addedWhilePending,
               ];
@@ -935,6 +952,19 @@ export function useMyDayAgenda(
     personalIntegrations,
     events,
     setEvents,
+    isCalendarConnectionCurrent: (event: CalendarEvent) => {
+      const cache =
+        personalIntegrations && agendaCache.get(personalIntegrations);
+      const connection = cache?.inventory.calendars.get(event.provider);
+      return (
+        snapshotSession === agendaSessionGeneration &&
+        cache !== undefined &&
+        !!connection &&
+        connection.id === event.connectionId &&
+        connection.updatedAt === event.connectionUpdatedAt &&
+        cache.providerAccessRevision[event.provider] === event.accessRevision
+      );
+    },
     eventGroups,
     calendarProviders,
     zoomConnected: snapshot.zoomConnected,
@@ -1407,8 +1437,19 @@ export function QuickTaskWidgetBody({
         pendingTask.hasOriginalAccess(provider),
       );
       const changedConnections = currentResults.length !== results.length;
-      const created = currentResults.flatMap((result) =>
-        result.event ? [{ ...result.event, provider: result.provider }] : [],
+      const cache = agendaCache.get(personalIntegrations);
+      const created = currentResults.flatMap(({ event, provider }) =>
+        event
+          ? [
+              {
+                ...event,
+                provider,
+                connectionUpdatedAt:
+                  cache?.inventory.calendars.get(provider)?.updatedAt,
+                accessRevision: cache?.providerAccessRevision[provider],
+              },
+            ]
+          : [],
       );
       const failedProviders = currentResults.flatMap((result) =>
         result.event ? [] : [calendarProviderLabel(result.provider)],
