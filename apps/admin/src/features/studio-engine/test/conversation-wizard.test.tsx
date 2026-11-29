@@ -229,8 +229,10 @@ it.each([
   { conversation: true, completed: "saved" },
   { conversation: true, completed: "closed" },
   { conversation: false, completed: "closed" },
+  { conversation: true, completed: "editing again" },
+  { conversation: true, completed: "back on review" },
 ])(
-  "ignores a delayed validation when the form was already $completed (conversation: $conversation)",
+  "ignores a delayed validation when the form is $completed (conversation: $conversation)",
   async ({ conversation, completed }) => {
     let delay = false;
     let finishSubmit: (() => void | Promise<void>) | undefined;
@@ -283,7 +285,24 @@ it.each([
     if (completed === "saved") {
       fireEvent.click(submit());
       await screen.findByText("Listo, tus respuestas se guardaron.");
-    } else view.unmount();
+    } else if (completed === "closed") view.unmount();
+    else {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Cambiar Tu nombre" }),
+      );
+      fireEvent.input(
+        await screen.findByRole("textbox", { name: "Tu nombre" }),
+        {
+          target: { value: "Beatriz" },
+        },
+      );
+      if (completed === "back on review") {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Volver a la revisión" }),
+        );
+        await screen.findByRole("heading", { name: "¿Todo está bien?" });
+      }
+    }
 
     await act(async () => {
       await finishSubmit?.();
@@ -291,6 +310,21 @@ it.each([
 
     expect(save).toHaveBeenCalledTimes(completed === "saved" ? 1 : 0);
     expect(onSaved).toHaveBeenCalledTimes(completed === "saved" ? 1 : 0);
+    if (completed === "editing again") {
+      expect(screen.getByRole("textbox", { name: "Tu nombre" })).toHaveValue(
+        "Beatriz",
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Volver a la revisión" }),
+      );
+      await screen.findByRole("heading", { name: "¿Todo está bien?" });
+    }
+    if (completed === "editing again" || completed === "back on review") {
+      expect(screen.getByText("Beatriz")).toBeVisible();
+      fireEvent.click(submit());
+      await screen.findByText("Listo, tus respuestas se guardaron.");
+      expect(save).toHaveBeenCalledExactlyOnceWith({ name: "Beatriz" });
+    }
   },
 );
 it("keeps remote relations and computed values on edits even if they are not the focused question", async () => {

@@ -9,6 +9,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -568,7 +569,19 @@ export default function ConversationWizard({
   const index = Math.min(position, Math.max(0, questions.length - 1));
   const question = questions[index],
     isReview = review || !question;
+  const lastQuestion = index === questions.length - 1;
   const [name, field] = question ?? ["", undefined];
+  const validationScreen = useMemo(
+    () => ({ editorKey, isReview, name, index, editingReview, lastQuestion }),
+    [editorKey, isReview, name, index, editingReview, lastQuestion],
+  );
+  const activeValidationScreen = useRef<typeof validationScreen | null>(null);
+  useLayoutEffect(() => {
+    activeValidationScreen.current = validationScreen;
+    return () => {
+      activeValidationScreen.current = null;
+    };
+  }, [validationScreen]);
   const step = steps.find((s) => s.id === field?.config?.step) ?? steps[0];
   const stepIndex = steps.findIndex((s) => s.id === step?.id);
   const required =
@@ -616,9 +629,14 @@ export default function ConversationWizard({
     if (control && (!touch || focusRequest > 0)) control.focus();
     else heading.current?.focus();
   }, [name, isReview, ready, focusRequest]);
-  function goTo(index: number) {
+  function openQuestion(index: number, editing = false) {
+    activeValidationScreen.current = null;
     setPosition(index);
     setReview(false);
+    setEditingReview(editing);
+  }
+  function goTo(index: number, editing = false) {
+    openQuestion(index, editing);
     setErrors({});
     setError("");
     setFocusRequest((n) => n + 1);
@@ -644,7 +662,12 @@ export default function ConversationWizard({
     continueButton.current?.click();
   }
   async function submit(data: Record<string, unknown>) {
-    if (cancelledRef.current || submitLocked.current) return;
+    if (
+      cancelledRef.current ||
+      submitLocked.current ||
+      activeValidationScreen.current !== validationScreen
+    )
+      return;
     setError("");
     setErrors({});
     const validated = validateRecord(object, data, validationLocale);
@@ -659,11 +682,7 @@ export default function ConversationWizard({
       setErrors(applicable);
       if (isReview) {
         const first = questions.findIndex(([key]) => !!applicable[key]);
-        if (first >= 0) {
-          setPosition(first);
-          setReview(false);
-          setEditingReview(true);
-        }
+        if (first >= 0) openQuestion(first, true);
         setError(t("Hay una respuesta que necesita tu atención."));
       } else if (applicable._form) setError(applicable._form);
       setFocusRequest((n) => n + 1);
@@ -683,18 +702,17 @@ export default function ConversationWizard({
           );
           return;
         }
-        setPosition(question);
-        setReview(false);
-        setEditingReview(true);
+        openQuestion(question, true);
       }
       setFocusRequest((current) => current + 1);
       return;
     }
     if (!isReview) {
-      if (editingReview || index === questions.length - 1) {
+      if (editingReview || lastQuestion) {
+        activeValidationScreen.current = null;
         setReview(true);
         setEditingReview(false);
-      } else setPosition(index + 1);
+      } else openQuestion(index + 1);
       return;
     }
     if (hasPendingAttachmentUpload) {
@@ -945,8 +963,8 @@ export default function ConversationWizard({
                                           questions.findIndex(
                                             ([k]) => k === key,
                                           ),
+                                          true,
                                         );
-                                        setEditingReview(true);
                                       }}
                                     >
                                       <Pencil size={16} />
@@ -1029,7 +1047,7 @@ export default function ConversationWizard({
                               </>
                             ) : editingReview ? (
                               t("Volver a la revisión")
-                            ) : index === questions.length - 1 ? (
+                            ) : lastQuestion ? (
                               t("Revisar respuestas")
                             ) : (
                               <>
@@ -1067,10 +1085,9 @@ export default function ConversationWizard({
                             !questions.length ||
                             (!isReview && index === 0)
                           }
-                          onClick={() => {
-                            setEditingReview(false);
-                            goTo(isReview ? questions.length - 1 : index - 1);
-                          }}
+                          onClick={() =>
+                            goTo(isReview ? questions.length - 1 : index - 1)
+                          }
                         >
                           <ArrowLeft size={16} />
                           {t("Atrás")}
