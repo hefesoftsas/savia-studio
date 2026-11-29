@@ -1503,34 +1503,48 @@ export function QuickTaskWidgetBody({
             ]
           : [],
       );
-      const failedProviders = currentResults.flatMap((result) =>
-        result.event ? [] : [calendarProviderLabel(result.provider)],
+      const failedProviderIds = currentResults.flatMap((result) =>
+        result.event ? [] : [result.provider],
       );
+      const failedProviders = failedProviderIds.map(calendarProviderLabel);
+      const canRetryCurrentFailures =
+        !pendingTask.videoCall && failedProviderIds.length > 0;
       if (created.length === 0) {
         closeConfirmation =
-          changedConnections ||
+          (changedConnections && !canRetryCurrentFailures) ||
           (pendingTask.videoCall && pendingTask.conferenceProvider !== "zoom");
+        if (canRetryCurrentFailures)
+          setPendingTask({ ...pendingTask, providers: failedProviderIds });
         setFeedback(
-          changedConnections
-            ? failedProviders.length > 0
-              ? message(
-                  "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
-                  { failed: failedProviders },
-                )
-              : calendarConnectionChanged
-            : pendingTask.createdProviders.length > 0
-              ? message(
-                  "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
-                  {
-                    providers: pendingTask.createdProviders.map(
-                      calendarProviderLabel,
-                    ),
-                    failed: failedProviders,
-                  },
-                )
-              : message(
-                  "No pudimos crear la tarea en tus calendarios conectados.",
-                ),
+          changedConnections && pendingTask.createdProviders.length > 0
+            ? message(
+                "La tarea quedó creada en %{providers}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+                {
+                  providers: pendingTask.createdProviders.map(
+                    calendarProviderLabel,
+                  ),
+                },
+              )
+            : changedConnections
+              ? failedProviders.length > 0
+                ? message(
+                    "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+                    { failed: failedProviders },
+                  )
+                : calendarConnectionChanged
+              : pendingTask.createdProviders.length > 0
+                ? message(
+                    "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
+                    {
+                      providers: pendingTask.createdProviders.map(
+                        calendarProviderLabel,
+                      ),
+                      failed: failedProviders,
+                    },
+                  )
+                : message(
+                    "No pudimos crear la tarea en tus calendarios conectados.",
+                  ),
         );
         return;
       }
@@ -1570,13 +1584,11 @@ export function QuickTaskWidgetBody({
                 providers: allSuccessfulNames,
               }),
       );
-      if (failedProviders.length > 0 && !changedConnections) {
+      if (canRetryCurrentFailures) {
         closeConfirmation = false;
         setPendingTask({
           ...pendingTask,
-          providers: currentResults.flatMap((result) =>
-            result.event ? [] : [result.provider],
-          ),
+          providers: failedProviderIds,
           createdProviders: allSuccessfulProviders,
         });
       }

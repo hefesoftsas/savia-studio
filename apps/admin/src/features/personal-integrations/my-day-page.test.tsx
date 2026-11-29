@@ -11,6 +11,7 @@ import {
   vi,
 } from "vitest";
 import type { AppServices } from "@/app-services";
+import { ApiClientError } from "@/api/api-client";
 import { MyDayPage } from "./my-day-page";
 
 beforeEach(() => vi.setSystemTime(new Date("2026-01-03T12:00:00Z")));
@@ -653,6 +654,94 @@ describe("MyDayPage", () => {
     expect(createCalendarEvent.mock.calls[1][0].requestId).toBe(
       createCalendarEvent.mock.calls[0][0].requestId,
     );
+  });
+
+  it("keeps an unaffected failed destination retryable after another connection changes", async () => {
+    const user = userEvent.setup();
+    const services = createServices(["google_calendar", "outlook"]);
+    const client = services.personalIntegrations as unknown as {
+      listConnections: Mock;
+      createCalendarEvent: Mock;
+    };
+    const originalConnections = [
+      {
+        id: "google_calendar-connection",
+        provider: "google_calendar",
+        status: "connected",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        id: "outlook-connection",
+        provider: "outlook",
+        status: "connected",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      },
+    ];
+    let currentConnections = originalConnections;
+    client.listConnections.mockImplementation(() =>
+      Promise.resolve(currentConnections),
+    );
+    let outlookCalls = 0;
+    client.createCalendarEvent.mockImplementation(
+      ({ provider }: { provider: "google_calendar" | "outlook" }) => {
+        if (provider === "google_calendar") {
+          currentConnections = [
+            {
+              ...originalConnections[0],
+              updatedAt: "2026-01-03T01:00:00.000Z",
+            },
+            originalConnections[1],
+          ];
+          throw new ApiClientError(
+            409,
+            "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+            "The calendar connection changed",
+          );
+        }
+        outlookCalls += 1;
+        if (outlookCalls === 1) throw new Error("Connection lost after save");
+        return Promise.resolve({
+          id: "outlook-event-2",
+          title: "Preparar propuesta",
+          startsAt: "2026-01-03T15:00:00.000Z",
+          endsAt: "2026-01-03T15:30:00.000Z",
+          webLink: "https://outlook.office.com/calendar/item/outlook-event-2",
+        });
+      },
+    );
+
+    render(<MyDayPage services={services} />);
+    await screen.findByText("Revisar renovación en Google");
+    await user.type(screen.getByLabelText("Tarea"), "Preparar propuesta");
+    await user.clear(screen.getByLabelText("Hora"));
+    await user.type(screen.getByLabelText("Hora"), "10:00");
+    await user.click(screen.getByRole("button", { name: "Crear tarea" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirmar creación" }),
+    );
+
+    const retryDialog = await screen.findByRole("dialog");
+    expect(within(retryDialog).getByRole("alert")).toHaveTextContent(
+      "No se pudo crear la tarea en Outlook. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+    );
+    expect(retryDialog).toHaveTextContent("Outlook");
+    expect(retryDialog).not.toHaveTextContent(/Google Calendar y Outlook/);
+
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar creación" }),
+    );
+    await waitFor(() =>
+      expect(client.createCalendarEvent).toHaveBeenCalledTimes(3),
+    );
+    expect(
+      client.createCalendarEvent.mock.calls.map(([input]) => input.provider),
+    ).toEqual(["google_calendar", "outlook", "outlook"]);
+    expect(client.createCalendarEvent.mock.calls[2][0].requestId).toBe(
+      client.createCalendarEvent.mock.calls[0][0].requestId,
+    );
+    expect(
+      await screen.findByText("La tarea quedó creada en Outlook."),
+    ).toBeVisible();
   });
 
   it("adds a task after the user confirms it in Savia", async () => {

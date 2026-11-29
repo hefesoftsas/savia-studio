@@ -163,6 +163,8 @@ when the agenda is displaying another period.
 If a quick task succeeds in only some calendars, the confirmation lists the
 remaining destinations for a retry. Retries reuse the original request in those
 calendars so they can recover an event whose creation response was lost.
+If a connection changes during creation, the retry includes only failed
+calendars that still match the original confirmation.
 
 ### Video calls from quick tasks
 
