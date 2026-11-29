@@ -108,9 +108,15 @@ Studio clears the displayed rows and collection total when its list endpoint
 reports that the collection was not found or is gone. **Retry** reads the current
 list and displays rows and a total once they are available again. If the list
 serves no total, Studio requests a fresh summary before displaying the count.
+While a HubSpot search is active, the collection count refreshes from the
+unfiltered summary. Temporary failures keep the last verified count visible.
+If the summary reports that access or the connection was lost, Studio clears
+the count until it can verify a fresh result.
 Lists, counts and grouped summaries share the retry deadline for the current
 tenant and collection. Studio waits 15 seconds when the server provides no
 usable deadline and keeps the available page cursors through the wait.
+If the current HubSpot total invalidates a saved page cursor, Studio retries
+the same search and page using a fresh scan.
 Pipeline columns also clear unavailable cards and counts after an access denial
 or a missing collection response. Use **Retry** on the column to load its
 current page again. Temporary failures keep the last loaded cards visible.

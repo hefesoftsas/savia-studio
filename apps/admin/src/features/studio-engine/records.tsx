@@ -405,7 +405,7 @@ export default function Records({
   object: StudioObject;
   onOpen: (record: StudioRecord) => void;
   initialConfigTab?: ConfigTab;
-  onCollectionTotal?: (result: RecordListTotal) => void;
+  onCollectionTotal?: (result: RecordListTotal, unfiltered: boolean) => void;
 }) {
   const labelLocale = useAppLocale();
   const uiLocale = intlLocale(labelLocale);
@@ -592,11 +592,7 @@ export default function Records({
       (!stage && s.filters?.conditions?.length === 0));
   const reportListTotal = useCallback(
     (result: RecordListTotal) => {
-      onCollectionTotal?.(
-        result.status === "verified" && !unfiltered
-          ? { status: "unavailable", minimumTotal: result.minimumTotal }
-          : result,
-      );
+      onCollectionTotal?.(result, unfiltered);
     },
     [onCollectionTotal, unfiltered],
   );

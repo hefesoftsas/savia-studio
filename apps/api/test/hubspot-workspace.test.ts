@@ -685,6 +685,50 @@ describe("HubSpot record pagination", () => {
     expect(proxy).toHaveBeenCalledTimes(2);
   });
 
+  it("expires a saved HubSpot page when the matching records shrink", async () => {
+    let recordsChanged = false;
+    const proxy = vi.fn(async ({ body }: { body: { after?: number } }) => {
+      if (body.after !== undefined)
+        return Response.json({ results: [], total: 1 });
+      return recordsChanged
+        ? Response.json({ results: [{ id: "1" }], total: 1 })
+        : Response.json({
+            results: [{ id: "1" }, { id: "2" }],
+            total: 3,
+            paging: { next: { after: 2 } },
+          });
+    });
+    const app = createHubspotWorkspaceApp({
+      ...pageContext,
+      crm: { nango: { proxy } },
+    });
+    const path = "/api/records/hubspot_contacts?perPage=2&q=Ana";
+    const first = await app.request(path);
+    expect(first.status).toBe(200);
+    const { nextCursor } = await first.json<{ nextCursor: string }>();
+    expect(nextCursor).toEqual(expect.any(String));
+
+    recordsChanged = true;
+    const stale = await app.request(
+      `${path}&page=2&cursor=${encodeURIComponent(nextCursor)}`,
+    );
+    expect(stale.status).toBe(422);
+    expect(proxy.mock.calls[1]?.[0].body).toMatchObject({
+      query: "Ana",
+      after: 2,
+    });
+
+    const current = await app.request(`${path}&page=2`);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({
+      data: [],
+      total: 1,
+      meta: { recordOffset: 1 },
+      pageInfo: { hasNextPage: false },
+    });
+    expect(proxy).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     { failure: "rate limit", providerStatus: 429, status: 429 },
     { failure: "cancellation", status: 499 },

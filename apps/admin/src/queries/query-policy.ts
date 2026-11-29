@@ -13,9 +13,11 @@ export function shouldRetryAdminRead(failureCount: number, error: unknown) {
 export function createProtectedReadCache(): QueryCache {
   return new QueryCache({
     onError: (error, query) => {
+      const discardOnError = query.meta?.discardOnError;
       if (
         isReadAccessDenied(error) ||
-        (query.meta?.discardOnNotFound === true && isReadMissing(error))
+        (query.meta?.discardOnNotFound === true && isReadMissing(error)) ||
+        (typeof discardOnError === "function" && discardOnError(error) === true)
       ) {
         // Keep the error visible without retaining invalidated data.
         query.setState({ data: undefined, dataUpdatedAt: 0 });

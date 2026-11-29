@@ -13,7 +13,7 @@ import {
   STUDIO_NAVIGATION_MESSAGE,
   studioCollectionCount,
 } from "@/features/studio/studio-navigation";
-import { isReadAccessDenied } from "@/queries/read-state";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import {
   canDuplicateRecord,
   duplicateRecordValues,
@@ -30,7 +30,10 @@ import {
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
 import { collectionCapabilities } from "./collection-capabilities";
-import { isHubspotArchive } from "./crm-provider";
+import {
+  isHubspotArchive,
+  isHubspotConnectionUnavailable,
+} from "./crm-provider";
 import React, {
   Fragment,
   Suspense,
@@ -621,13 +624,20 @@ function App({
   );
   const [listTotal, setListTotal] = useState<{
     scope: string;
+    unfiltered: boolean;
     total: number | undefined;
     minimumTotal: number;
     status: RecordListTotal["status"];
   }>();
   const reportListTotal = useCallback(
-    (result: RecordListTotal) => {
-      if (result.status === "revoked") {
+    (result: RecordListTotal, unfiltered: boolean) => {
+      const verifiesCollectionTotal =
+        unfiltered && result.status === "verified";
+      if (
+        result.status === "revoked" ||
+        (verifiesCollectionTotal && result.total !== undefined)
+      ) {
+        // A complete list supersedes any summary cached before the next search.
         activeQueryClient.removeQueries({
           queryKey: hubspotSummaryKey,
           exact: true,
@@ -639,21 +649,27 @@ function App({
           result.status === "revoked"
             ? 0
             : (result.minimumTotal ?? current?.minimumTotal ?? 0);
-        const candidate =
-          result.status === "verified"
-            ? result.total
-            : result.status === "revoked"
-              ? undefined
-              : current?.total;
+        const candidate = verifiesCollectionTotal
+          ? result.total
+          : result.status === "revoked"
+            ? undefined
+            : current?.total;
         const total =
           candidate !== undefined && candidate >= minimumTotal
             ? candidate
             : undefined;
         return current?.status === result.status &&
+          current.unfiltered === unfiltered &&
           current.total === total &&
           current.minimumTotal === minimumTotal
           ? current
-          : { scope: totalScope, total, minimumTotal, status: result.status };
+          : {
+              scope: totalScope,
+              unfiltered,
+              total,
+              minimumTotal,
+              status: result.status,
+            };
       });
     },
     [activeQueryClient, hubspotSummaryKey, totalScope],
@@ -662,29 +678,54 @@ function App({
     rendersRecordsTable && listTotal?.scope === totalScope
       ? listTotal
       : undefined;
+  const isFiltered = observedList?.unfiltered === false;
   const needsHubspotSummary =
     !rendersRecordsTable ||
     (!!observedList &&
-      observedList.total === undefined &&
+      (isFiltered || observedList.total === undefined) &&
       observedList.status !== "rate-limited" &&
       observedList.status !== "revoked");
   const hubspotSummary = useQuery({
     queryKey: hubspotSummaryKey,
     queryFn: ({ signal }) => readCollectionSummary(resolvedObjectName, signal),
     enabled: canReadHubspotTotal && view === "records" && needsHubspotSummary,
+    meta: {
+      discardOnNotFound: true,
+      discardOnError: isHubspotConnectionUnavailable,
+    },
   });
+  const summaryUnavailable =
+    isReadAccessDenied(hubspotSummary.error) ||
+    isReadMissing(hubspotSummary.error) ||
+    isHubspotConnectionUnavailable(hubspotSummary.error);
+  useEffect(() => {
+    if (!isFiltered || !summaryUnavailable) return;
+    setListTotal((current) =>
+      current?.scope === totalScope &&
+      !current.unfiltered &&
+      current.total !== undefined
+        ? { ...current, total: undefined }
+        : current,
+    );
+  }, [isFiltered, summaryUnavailable, totalScope]);
   const remoteTotal = hubspotSummary.data?.total;
   const summaryTotal =
     (!rendersRecordsTable || observedList !== undefined) &&
-    !hubspotSummary.isError &&
+    !summaryUnavailable &&
+    (isFiltered || !hubspotSummary.isError) &&
     typeof remoteTotal === "number" &&
     Number.isSafeInteger(remoteTotal) &&
     remoteTotal >= (observedList?.minimumTotal ?? 0)
       ? remoteTotal
       : undefined;
+  const listFallback =
+    isFiltered && summaryUnavailable ? undefined : observedList?.total;
+  const total = isFiltered
+    ? (summaryTotal ?? listFallback)
+    : (listFallback ?? summaryTotal);
   const hubspotTotal =
     canReadHubspotTotal && observedList?.status !== "revoked"
-      ? (observedList?.total ?? summaryTotal)
+      ? total
       : undefined;
   const objectCount = studioCollectionCount(
     object?.config.studio,

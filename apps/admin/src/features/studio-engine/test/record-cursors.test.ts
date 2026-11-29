@@ -28,18 +28,40 @@ it("uses the server cursor for a subsequent page and isolates filters", async ()
     ).searchParams.has("cursor"),
   ).toBe(false);
 });
-it("falls back to a numbered page if the server rejects an obsolete cursor", async () => {
-  const transport = vi.fn(async (path: string) =>
-    path.includes("cursor=")
-      ? Response.json({ error: "expired" }, { status: 422 })
-      : Response.json({ data: [], total: 100, nextCursor: "old-position" }),
-  );
+it("retries a filtered stale checkpoint on the same page when results shrink", async () => {
+  const requests: URL[] = [];
+  const transport = vi.fn(async (path: string) => {
+    const url = new URL(path, "http://localhost");
+    requests.push(url);
+    if (url.searchParams.has("cursor"))
+      return Response.json(
+        { error: "The page checkpoint is stale" },
+        { status: 422 },
+      );
+    return url.searchParams.get("page") === "1"
+      ? Response.json({
+          data: [{ id: "1" }],
+          total: 100,
+          nextCursor: "old-position",
+        })
+      : Response.json({ data: [], total: 10 });
+  });
   setStudioRuntime({ embedded: true, tenantId: 6, transport });
-  await dataProvider.getList("items", params(1));
-  await expect(dataProvider.getList("items", params(2))).resolves.toMatchObject(
-    { total: 100 },
-  );
-  expect(transport).toHaveBeenCalledTimes(3);
+  await dataProvider.getList("items", params(1, "Ana"));
+  await expect(
+    dataProvider.getList("items", params(2, "Ana")),
+  ).resolves.toMatchObject({ data: [], total: 10 });
+  expect(
+    requests.map((url) => ({
+      page: url.searchParams.get("page"),
+      q: url.searchParams.get("q"),
+      cursor: url.searchParams.get("cursor"),
+    })),
+  ).toEqual([
+    { page: "1", q: "Ana", cursor: null },
+    { page: "2", q: "Ana", cursor: "old-position" },
+    { page: "2", q: "Ana", cursor: null },
+  ]);
 });
 
 it.each(["savia:session-cleared", "savia:principal-changed"])(
