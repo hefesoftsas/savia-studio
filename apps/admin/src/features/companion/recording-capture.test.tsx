@@ -1,9 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { RecordingCapture } from "./recording-capture";
 import type { CompanionRecordingsClient } from "./client";
+import { encodeWavMono16 } from "./wav-encoder";
 
 beforeEach(() => {
   URL.createObjectURL = vi.fn().mockReturnValue("blob:take-audio");
@@ -52,7 +53,9 @@ it("requires consent and reports a denied microphone", async () => {
 it("records, previews, names and saves the take as wav", async () => {
   const user = userEvent.setup();
   const take = {
-    blob: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }),
+    blob: new Blob([encodeWavMono16([new Float32Array([0.25])], 16_000)], {
+      type: "audio/wav",
+    }),
     durationSeconds: 61,
   };
   const stop = vi.fn().mockResolvedValue(take);
@@ -83,4 +86,83 @@ it("records, previews, names and saves the take as wav", async () => {
   expect(file).toBeInstanceOf(File);
   expect(file.name).toBe("Charla.wav");
   expect(onSaved).toHaveBeenCalledWith(saved);
+});
+
+it("rejects an empty manual take and lets the user record again", async () => {
+  const user = userEvent.setup();
+  const emptyTake = {
+    blob: new Blob([encodeWavMono16([], 16_000)], { type: "audio/wav" }),
+    durationSeconds: 0.1,
+  };
+  const validTake = {
+    blob: new Blob([encodeWavMono16([new Float32Array([0.25])], 16_000)], {
+      type: "audio/wav",
+    }),
+    durationSeconds: 1,
+  };
+  const stop = vi
+    .fn()
+    .mockResolvedValueOnce(emptyTake)
+    .mockResolvedValueOnce(validTake);
+  const startCapture = vi.fn().mockImplementation(async () => ({
+    stop,
+    cancel: vi.fn(),
+    maximumSeconds: 600,
+  }));
+  const upload = vi.fn().mockResolvedValue({ id: "fresh" });
+  show({
+    startCapture,
+    client: { upload } as unknown as CompanionRecordingsClient,
+  });
+  await user.click(screen.getByText("I have permission to record this audio."));
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No audio was captured. Check your microphone and try again.",
+  );
+  expect(screen.queryByLabelText("Recording name")).not.toBeInTheDocument();
+  expect(upload).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Start recording" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+  expect(await screen.findByLabelText("Recording name")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Save recording" }));
+  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  expect(startCapture).toHaveBeenCalledTimes(2);
+});
+
+it("rejects an empty automatically stopped take", async () => {
+  const user = userEvent.setup();
+  const emptyTake = {
+    blob: new Blob([encodeWavMono16([], 16_000)], { type: "audio/wav" }),
+    durationSeconds: 0.1,
+  };
+  let onAutoStop:
+    ((take: { blob: Blob; durationSeconds: number }) => void) | undefined;
+  const startCapture = vi.fn().mockImplementation(async (options) => {
+    onAutoStop = options.onAutoStop;
+    return {
+      stop: vi.fn(),
+      cancel: vi.fn(),
+      maximumSeconds: 600,
+    };
+  });
+  show({ startCapture });
+  await user.click(screen.getByText("I have permission to record this audio."));
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await screen.findByRole("button", { name: "Stop recording" });
+
+  await act(async () => onAutoStop?.(emptyTake));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No audio was captured. Check your microphone and try again.",
+  );
+  expect(screen.queryByLabelText("Recording name")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start recording" })).toBeEnabled();
 });

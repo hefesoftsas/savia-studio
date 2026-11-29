@@ -20,8 +20,9 @@ manifest must be identical apart from its version, and store declarations,
 dependencies, build settings, permissions and schema must remain unchanged.
 Unknown paths or metadata select a complete platform release. Tests-only changes
 are checked without publishing another artifact. The self-hosted account email
-and Keycloak smoke scripts count as test inputs, too. Documentation does not
-change the running platform.
+and Keycloak smoke scripts count as test inputs, too. Changes limited to
+documentation, the root `README.md` and `AGENTS.md`, or `.prettierignore`
+keep the verified Preview runtime current.
 
 CI executes the classifier from the trusted base revision, not the proposed PR
 code. Missing trusted code falls back to full checks. The existing **Contract
@@ -294,6 +295,8 @@ The frontend lane also covers edits to the shared browser query helpers
 `apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
 The Office browser message catalog at
 `apps/admin/src/features/office-suite/messages.ts` can use the frontend lane.
+The Companion browser WAV encoder at
+`apps/admin/src/features/companion/wav-encoder.ts` can use the same lane.
 Mixed frontend and eligible API or MCP edits publish the selected backend
 Workers with the frontend pair through the code-only route. When the backend
 files fit the existing assistant API profile, CI runs the complete Admin and

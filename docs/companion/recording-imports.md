@@ -13,6 +13,7 @@ file do not synchronize with the saved recording.
    preview, optionally rename (dated by default), and **Save recording**. Takes
    are encoded as WAV/PCM16 in the browser and uploaded through the same import
    route; recording stops automatically after 10 minutes.
+   If capture stops before collecting audio, Savia prompts you to record again.
 4. Listen to the saved recording or download the original audio.
 5. To generate a transcript and meeting notes, grant processing consent and choose
    **Generate summary**. Uploading alone does not send audio to the AI provider.

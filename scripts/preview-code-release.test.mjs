@@ -241,6 +241,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/queries/query-policy.ts",
     "apps/admin/src/queries/read-state.ts",
     "apps/admin/src/features/office-suite/messages.ts",
+    "apps/admin/src/features/companion/wav-encoder.ts",
   ]) {
     assert.deepEqual(classifyPreviewCodeChanges([file(path)]), [
       "pluginEditor",

@@ -63,6 +63,8 @@ const ADMIN_QUERY_TYPESCRIPT = new Set([
 ]);
 const OFFICE_SUITE_MESSAGES_TYPESCRIPT =
   "apps/admin/src/features/office-suite/messages.ts";
+const COMPANION_WAV_ENCODER =
+  "apps/admin/src/features/companion/wav-encoder.ts";
 
 /** True only for admin UI source that can use the focused frontend CI lane. */
 export function isFrontendSourcePath(path) {
@@ -82,7 +84,8 @@ export function isFrontendSourcePath(path) {
     MY_DAY_WIDGET_TYPESCRIPT.test(path) ||
     ADMIN_API_TYPESCRIPT.has(path) ||
     ADMIN_QUERY_TYPESCRIPT.has(path) ||
-    path === OFFICE_SUITE_MESSAGES_TYPESCRIPT
+    path === OFFICE_SUITE_MESSAGES_TYPESCRIPT ||
+    path === COMPANION_WAV_ENCODER
   );
 }
 

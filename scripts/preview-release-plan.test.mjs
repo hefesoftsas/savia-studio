@@ -557,6 +557,20 @@ test("updating the manual branch command alone does not redeploy shared Preview"
   }
 });
 
+test("root documentation and formatting metadata keep the deployed runtime current", () => {
+  const paths = ["README.md", "AGENTS.md", ".prettierignore"];
+  for (const path of paths) {
+    assert.equal(releaseRuntimeChanged([path]), false, path);
+  }
+  for (const path of [
+    "apps/admin/src/main.tsx",
+    "packages/db/migrations/0001_example.sql",
+    "apps/admin/README.md",
+  ]) {
+    assert.equal(releaseRuntimeChanged([...paths, path]), true, path);
+  }
+});
+
 test("self-hosted smoke scripts publish no Preview runtime unless hosted code also changes", () => {
   const smokePaths = [
     "apps/self-hosted/scripts/account-email-smoke.ts",

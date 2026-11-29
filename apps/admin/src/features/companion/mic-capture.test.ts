@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { MAX_RECORDING_BYTES } from "./client";
 import { startMicCapture } from "./mic-capture";
+import { WAV_HEADER_BYTES } from "./wav-encoder";
 
 function captureHarness(
   createMediaStreamSource: () => {
@@ -49,6 +50,20 @@ it("limits PCM capture to the WAV upload byte cap at the actual sample rate", as
 
   capture.cancel();
   await vi.waitFor(() => expect(harness.close).toHaveBeenCalledOnce());
+});
+
+it("releases microphone resources when stopped before the first audio frame", async () => {
+  const harness = captureHarness(() => ({
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  }));
+  const capture = await startMicCapture(harness);
+
+  const take = await capture.stop();
+
+  expect(take.blob.size).toBe(WAV_HEADER_BYTES);
+  expect(harness.stop).toHaveBeenCalledOnce();
+  expect(harness.close).toHaveBeenCalledOnce();
 });
 
 it("stops tracks and closes the context when audio graph setup throws", async () => {

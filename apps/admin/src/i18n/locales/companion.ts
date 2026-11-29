@@ -420,6 +420,11 @@ export const companionMessages = {
     "Unable to save the recording. Try again.",
     "Não foi possível salvar a gravação. Tente novamente.",
   ],
+  "No audio was captured. Check your microphone and try again.": [
+    "No se capturó audio. Revisa el micrófono e inténtalo de nuevo.",
+    "No audio was captured. Check your microphone and try again.",
+    "Nenhum áudio foi capturado. Verifique o microfone e tente novamente.",
+  ],
   "Session name": ["Nombre de la sesión", "Session name", "Nome da sessão"],
   "Rename session": ["Renombrar sesión", "Rename session", "Renomear sessão"],
   Rename: ["Renombrar", "Rename", "Renomear"],

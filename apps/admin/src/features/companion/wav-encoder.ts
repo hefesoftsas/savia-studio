@@ -3,6 +3,8 @@
  * The Companion recordings API validates WAV strictly (RIFF/WAVE, PCM format
  * tag, 16-bit samples, consistent sizes), so the header must be exact.
  */
+export const WAV_HEADER_BYTES = 44;
+
 export function encodeWavMono16(
   chunks: Float32Array[],
   sampleRate: number,
@@ -12,7 +14,7 @@ export function encodeWavMono16(
   let frames = 0;
   for (const chunk of chunks) frames += chunk.length;
   const dataBytes = frames * 2;
-  const buffer = new ArrayBuffer(44 + dataBytes);
+  const buffer = new ArrayBuffer(WAV_HEADER_BYTES + dataBytes);
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const writeTag = (offset: number, tag: string) => {
@@ -31,7 +33,7 @@ export function encodeWavMono16(
   view.setUint16(34, 16, true);
   writeTag(36, "data");
   view.setUint32(40, dataBytes, true);
-  let offset = 44;
+  let offset = WAV_HEADER_BYTES;
   for (const chunk of chunks) {
     for (let i = 0; i < chunk.length; i++) {
       const clamped = Math.max(-1, Math.min(1, chunk[i]));
