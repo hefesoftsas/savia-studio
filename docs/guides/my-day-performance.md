@@ -21,6 +21,10 @@ cannot put them back.
 An explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.
+If a calendar connection changes before confirmation, the draft stays available
+for a new confirmation. If the change is detected during creation, the agenda
+shows results only for calendars that kept the same connection and asks the
+user to review the agenda before retrying.
 
 The server remains authoritative for both widget layout and calendar data. The
 in-memory copy is only a display aid between route mounts, and older in-flight

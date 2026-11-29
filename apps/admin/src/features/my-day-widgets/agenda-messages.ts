@@ -151,6 +151,18 @@ export const agendaMessages = {
     "The task was created in %{providers}. It could not be created in %{failed}.",
     "A tarefa foi criada em %{providers}. Não foi possível criá-la em %{failed}.",
   ],
+  "La tarea quedó creada en %{providers}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.":
+    [
+      "La tarea quedó creada en %{providers}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+      "The task was created in %{providers}. A calendar connection changed. Review your calendar before trying again.",
+      "A tarefa foi criada em %{providers}. Uma conexão do calendário mudou. Revise sua agenda antes de tentar novamente.",
+    ],
+  "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.":
+    [
+      "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+      "The task could not be created in %{failed}. A calendar connection changed. Review your calendar before trying again.",
+      "Não foi possível criar a tarefa em %{failed}. Uma conexão do calendário mudou. Revise sua agenda antes de tentar novamente.",
+    ],
   "Crear para hoy:": [
     "Crear para hoy:",
     "Create for today:",
@@ -231,11 +243,12 @@ export const agendaMessages = {
     "Meeting link is unavailable.",
     "O link da reunião não está disponível.",
   ],
-  "El calendario seleccionado ya no está conectado.": [
-    "El calendario seleccionado ya no está conectado.",
-    "The selected calendar is no longer connected.",
-    "O calendário selecionado não está mais conectado.",
-  ],
+  "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.":
+    [
+      "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+      "A calendar connection changed. Review your calendar before trying again.",
+      "Uma conexão do calendário mudou. Revise sua agenda antes de tentar novamente.",
+    ],
   "Conecta Google Calendar u Outlook desde Mi cuenta → Mis conexiones.": [
     "Conecta Google Calendar u Outlook desde Mi cuenta → Mis conexiones.",
     "Connect Google Calendar or Outlook from My account → My connections.",

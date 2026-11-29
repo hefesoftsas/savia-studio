@@ -84,10 +84,11 @@ type PendingCalendarTask = {
   endsAt: string;
   minutes: number;
   videoCall: boolean;
+  providers: CalendarProvider[];
+  hasOriginalAccess: (provider: CalendarProvider) => boolean;
   conferenceProvider?: "jitsi" | "zoom";
   requestId?: string;
   attendees?: string[];
-  destination?: CalendarProvider;
 };
 
 type CalendarConnection = {
@@ -1243,10 +1244,18 @@ export function QuickTaskWidgetBody({
     null,
   );
   const [creating, setCreating] = useState(false);
+  const creationGeneration = useRef(0);
   const { day, calendarProviders, setEvents, setFeedback } = agenda;
+  const pendingCallCalendar = pendingTask?.videoCall
+    ? pendingTask.providers[0]
+    : undefined;
+  const connectionChanged = message(
+    "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+  );
 
   useEffect(() => {
     const reset = () => {
+      creationGeneration.current += 1;
       setPendingTask(null);
       setTitle("");
       setCreating(false);
@@ -1260,6 +1269,7 @@ export function QuickTaskWidgetBody({
     window.addEventListener("savia:principal-changed", reset);
     window.addEventListener("savia:session-cleared", reset);
     return () => {
+      creationGeneration.current += 1;
       window.removeEventListener("savia:principal-changed", reset);
       window.removeEventListener("savia:session-cleared", reset);
     };
@@ -1267,6 +1277,7 @@ export function QuickTaskWidgetBody({
 
   function prepareEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!personalIntegrations) return;
     const startsAt = eventStart(
       videoCall ? (localDateFromInput(callDate) ?? new Date(Number.NaN)) : day,
       time,
@@ -1309,12 +1320,23 @@ export function QuickTaskWidgetBody({
       return;
     }
     const endsAt = new Date(startsAt.getTime() + minutes * 60_000);
+    const destination =
+      selectedDestination && calendarProviders.includes(selectedDestination)
+        ? selectedDestination
+        : calendarProviders[0];
+    const cache = agendaCache.get(personalIntegrations);
+    const providerAccess = { ...cache?.providerAccessRevision };
     setPendingTask({
       title: title.trim(),
       startsAt: startsAt.toISOString(),
       endsAt: endsAt.toISOString(),
       minutes,
       videoCall,
+      providers: videoCall ? [destination] : calendarProviders,
+      hasOriginalAccess: (provider) =>
+        cache !== undefined &&
+        cache === agendaCache.get(personalIntegrations) &&
+        providerAccess[provider] === cache.providerAccessRevision[provider],
       ...(videoCall
         ? {
             ...(conferencePlatform === "jitsi"
@@ -1326,11 +1348,6 @@ export function QuickTaskWidgetBody({
                   }
                 : {}),
             ...(attendees.length ? { attendees } : {}),
-            destination:
-              selectedDestination &&
-              calendarProviders.includes(selectedDestination)
-                ? selectedDestination
-                : calendarProviders[0],
           }
         : {}),
     });
@@ -1339,25 +1356,23 @@ export function QuickTaskWidgetBody({
   async function createEvent() {
     if (!pendingTask || !personalIntegrations) return;
     if (
-      pendingTask.videoCall &&
-      (!pendingTask.destination ||
-        !calendarProviders.includes(pendingTask.destination))
+      pendingTask.providers.some(
+        (provider) =>
+          !calendarProviders.includes(provider) ||
+          !pendingTask.hasOriginalAccess(provider),
+      )
     ) {
-      setFeedback(message("El calendario seleccionado ya no está conectado."));
+      setFeedback(connectionChanged);
       setPendingTask(null);
       return;
     }
     setCreating(true);
     setFeedback(null);
     let closeConfirmation = true;
+    const generation = creationGeneration.current;
     try {
-      const targetProviders = pendingTask.videoCall
-        ? pendingTask.destination
-          ? [pendingTask.destination]
-          : []
-        : calendarProviders;
       const results = await Promise.all(
-        targetProviders.map(async (provider) => {
+        pendingTask.providers.map(async (provider) => {
           try {
             return {
               provider,
@@ -1387,16 +1402,31 @@ export function QuickTaskWidgetBody({
           }
         }),
       );
-      const created = results.flatMap((result) =>
+      if (generation !== creationGeneration.current) return;
+      const currentResults = results.filter(({ provider }) =>
+        pendingTask.hasOriginalAccess(provider),
+      );
+      const changedConnections = currentResults.length !== results.length;
+      const created = currentResults.flatMap((result) =>
         result.event ? [{ ...result.event, provider: result.provider }] : [],
       );
-      const failedProviders = results.flatMap((result) =>
-        result.event ? [] : [result.provider],
+      const failedProviders = currentResults.flatMap((result) =>
+        result.event ? [] : [calendarProviderLabel(result.provider)],
       );
       if (created.length === 0) {
-        closeConfirmation = pendingTask.conferenceProvider !== "zoom";
+        closeConfirmation =
+          changedConnections || pendingTask.conferenceProvider !== "zoom";
         setFeedback(
-          message("No pudimos crear la tarea en tus calendarios conectados."),
+          changedConnections
+            ? failedProviders.length > 0
+              ? message(
+                  "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+                  { failed: failedProviders },
+                )
+              : connectionChanged
+            : message(
+                "No pudimos crear la tarea en tus calendarios conectados.",
+              ),
         );
         return;
       }
@@ -1411,21 +1441,28 @@ export function QuickTaskWidgetBody({
         calendarProviderLabel(provider),
       );
       setFeedback(
-        failedProviders.length > 0
+        changedConnections
           ? message(
-              "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
-              {
-                providers: successfulNames,
-                failed: failedProviders.map(calendarProviderLabel),
-              },
+              "La tarea quedó creada en %{providers}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+              { providers: successfulNames },
             )
-          : message("La tarea quedó creada en %{providers}.", {
-              providers: successfulNames,
-            }),
+          : failedProviders.length > 0
+            ? message(
+                "La tarea quedó creada en %{providers}. No se pudo crear en %{failed}.",
+                {
+                  providers: successfulNames,
+                  failed: failedProviders,
+                },
+              )
+            : message("La tarea quedó creada en %{providers}.", {
+                providers: successfulNames,
+              }),
       );
     } finally {
-      setCreating(false);
-      if (closeConfirmation) setPendingTask(null);
+      if (generation === creationGeneration.current) {
+        setCreating(false);
+        if (closeConfirmation) setPendingTask(null);
+      }
     }
   }
 
@@ -1613,13 +1650,10 @@ export function QuickTaskWidgetBody({
                   start: formatTime(pendingTask?.startsAt ?? null, locale),
                   end: formatTime(pendingTask?.endsAt ?? null, locale),
                   minutes: pendingTask?.minutes ?? 0,
-                  providers:
-                    pendingTask?.videoCall && pendingTask.destination
-                      ? list([pendingTask.destination])
-                      : list(calendarProviders),
+                  providers: list(pendingTask?.providers ?? []),
                 },
               )}
-              {pendingTask?.videoCall && pendingTask.destination ? (
+              {pendingTask && pendingCallCalendar ? (
                 <span className="mt-1 block">
                   {t("Fecha: %{date}", {
                     date: formatDay(new Date(pendingTask.startsAt), locale),
@@ -1627,13 +1661,13 @@ export function QuickTaskWidgetBody({
                   {t(
                     "Crearás esta videollamada en %{calendar} con %{provider}.",
                     {
-                      calendar: calendarProviderLabel(pendingTask.destination),
+                      calendar: calendarProviderLabel(pendingCallCalendar),
                       provider: t(
                         pendingTask.conferenceProvider === "jitsi"
                           ? "Jitsi"
                           : pendingTask.conferenceProvider === "zoom"
                             ? "Zoom"
-                            : pendingTask.destination === "google_calendar"
+                            : pendingCallCalendar === "google_calendar"
                               ? "Google Meet"
                               : "Microsoft Teams",
                       ),
