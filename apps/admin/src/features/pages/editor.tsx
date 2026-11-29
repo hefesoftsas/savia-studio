@@ -46,6 +46,7 @@ import type { TicketSummaryConfig } from "@savia/studio-shared/ticket-summary";
 import { richBlockPlugins, richBlockTemplate } from "./rich-blocks";
 import { RichBlockNormalizationPlugin } from "./rich-block-normalization";
 import { PagesClient } from "./client";
+import { pagesReadCache } from "./read-cache";
 import type { IssueProvider } from "./use-issue-providers";
 import {
   Code,
@@ -90,6 +91,7 @@ const EditorContext = createContext<{
   api: ApiClient;
   pages: PagesClient;
   pageId: string;
+  sessionSignal: AbortSignal;
   issueProviders: IssueProvider[];
 } | null>(null);
 function useEditorContext() {
@@ -212,7 +214,7 @@ function TicketSummaryElement(props: PlateElementProps) {
   );
 }
 function AttachmentElement(props: PlateElementProps) {
-  const { pages, pageId } = useEditorContext(),
+  const { pages, pageId, sessionSignal } = useEditorContext(),
     t = useMessages(pagesMessages);
   const [source, setSource] = useState<string>(),
     [failed, setFailed] = useState(false);
@@ -221,24 +223,37 @@ function AttachmentElement(props: PlateElementProps) {
     mime = String(props.element.mimeType ?? "");
   useEffect(() => {
     const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, sessionSignal]);
     let objectUrl: string | undefined;
+    const revokePreview = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = undefined;
+    };
+    const clearPreview = () => {
+      revokePreview();
+      setSource(undefined);
+      setFailed(true);
+    };
     setSource(undefined);
-    setFailed(false);
+    setFailed(signal.aborted);
+    if (signal.aborted) return;
+    sessionSignal.addEventListener("abort", clearPreview, { once: true });
     void pages
-      .file(pageId, fileId, controller.signal)
+      .file(pageId, fileId, signal)
       .then((blob) => {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setSource(objectUrl);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!signal.aborted) setFailed(true);
       });
     return () => {
+      sessionSignal.removeEventListener("abort", clearPreview);
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      revokePreview();
     };
-  }, [pages, pageId, fileId, attempt]);
+  }, [pages, pageId, sessionSignal, fileId, attempt]);
   return (
     <PlateElement {...props}>
       <div contentEditable={false} className="my-4">
@@ -260,14 +275,16 @@ function AttachmentElement(props: PlateElementProps) {
         ) : failed ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert">{t("Attachment unavailable")}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setAttempt((value) => value + 1)}
-            >
-              {t("Retry")}
-            </Button>
+            {!sessionSignal.aborted && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAttempt((value) => value + 1)}
+              >
+                {t("Retry")}
+              </Button>
+            )}
           </div>
         ) : (
           <p role="status">{t("Loading attachment")}</p>
@@ -340,9 +357,10 @@ export const PageEditor = memo(function PageEditor({
   onPendingUpload?(pending: boolean): void;
   issueProviders?: Array<"jira" | "linear" | "github">;
 }) {
+  const [sessionSignal] = useState(() => pagesReadCache(pages.api).signal);
   const context = useMemo(
-    () => ({ api, pages, pageId, issueProviders }),
-    [api, pages, pageId, issueProviders],
+    () => ({ api, pages, pageId, sessionSignal, issueProviders }),
+    [api, pages, pageId, sessionSignal, issueProviders],
   );
   const t = useMessages(pagesMessages);
   const te = useMessages(editorMessages);
@@ -457,7 +475,8 @@ export const PageEditor = memo(function PageEditor({
   const returnFocusToEditor = useRef(true);
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
+  const uploadRequest = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => () => uploadRequest.current?.abort(), []);
   const [selectionTools, setSelectionTools] = useState<{
     x: number;
     y: number;
@@ -741,6 +760,7 @@ export const PageEditor = memo(function PageEditor({
       icon: Paperclip,
       action: () => {
         setSlashMenu(false);
+        if (sessionSignal.aborted || uploadRequest.current) return;
         returnFocusToEditor.current = false;
         fileInput.current?.click();
       },
@@ -1262,13 +1282,22 @@ export const PageEditor = memo(function PageEditor({
                 type="file"
                 hidden
                 onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  setUploading(true);
+                  const input = event.currentTarget;
+                  const file = input.files?.[0];
+                  input.value = "";
+                  if (!file || sessionSignal.aborted || uploadRequest.current)
+                    return;
+                  const controller = new AbortController();
+                  uploadRequest.current = controller;
+                  const signal = AbortSignal.any([
+                    controller.signal,
+                    sessionSignal,
+                  ]);
                   onPendingUpload?.(true);
                   setError("");
                   try {
-                    const saved = await pages.upload(pageId, file);
+                    const saved = await pages.upload(pageId, file, signal);
+                    if (signal.aborted) return;
                     append({
                       type: "attachment",
                       fileId: saved.id,
@@ -1276,11 +1305,10 @@ export const PageEditor = memo(function PageEditor({
                       mimeType: saved.mimeType,
                     });
                   } catch {
-                    setError(t("Unavailable"));
+                    if (!signal.aborted) setError(t("Unavailable"));
                   } finally {
-                    setUploading(false);
+                    uploadRequest.current = undefined;
                     onPendingUpload?.(false);
-                    event.target.value = "";
                   }
                 }}
               />
