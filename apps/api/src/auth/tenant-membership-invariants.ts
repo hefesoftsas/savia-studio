@@ -209,6 +209,7 @@ export async function assignOrTransferMembership(
   tenantId: number,
   role: AgencyRole,
   options?: MembershipDestinationOptions & { revokePlatformRole?: boolean },
+  transactionalStatements: D1PreparedStatement[] = [],
 ): Promise<AgencyMembership> {
   await ensureCommercialTenant(d1, tenantId, options);
   const current = await d1
@@ -296,6 +297,9 @@ export async function assignOrTransferMembership(
         .bind(...values),
     );
   }
+  // Durable receipts belong in this same guarded batch. Callers must make
+  // follow-up writes conditional on the membership this batch establishes.
+  statements.push(...transactionalStatements);
   const saved = await writeWithMembershipGuard<MembershipRow>(
     d1,
     ...statements,

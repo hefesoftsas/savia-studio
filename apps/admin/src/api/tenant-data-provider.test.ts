@@ -192,6 +192,61 @@ describe("tenant data provider", () => {
     });
   });
 
+  it("sends a transfer idempotency key as a header, outside the JSON body", async () => {
+    const { client, provider } = setup();
+    client.post.mockResolvedValue({ data: tenant });
+    const key = crypto.randomUUID();
+
+    await provider.create("tenants", {
+      data: {
+        name: tenant.name,
+        memberMode: "existing",
+        existingUserId: "principal-one",
+        existingRole: "operator",
+        __tenantTransferIdempotencyKey: key,
+      },
+    });
+
+    expect(client.post).toHaveBeenCalledWith(
+      "/v1/tenants",
+      {
+        name: tenant.name,
+        isActive: undefined,
+        existingMember: { principalId: "principal-one", role: "operator" },
+      },
+      { headers: { "Idempotency-Key": key } },
+    );
+  });
+
+  it("never sends a transfer idempotency key when creating a new account", async () => {
+    const { client, provider } = setup();
+    client.post.mockResolvedValue({ data: tenant });
+
+    await provider.create("tenants", {
+      data: {
+        name: tenant.name,
+        memberMode: "new",
+        __tenantTransferIdempotencyKey: crypto.randomUUID(),
+        initialUser: {
+          email: "admin@comunidad.test",
+          firstName: "Ana",
+          lastName: "Administradora",
+        },
+      },
+    });
+
+    expect(client.post).toHaveBeenCalledWith("/v1/tenants", {
+      name: tenant.name,
+      isActive: undefined,
+      initialUser: {
+        email: "admin@comunidad.test",
+        firstName: "Ana",
+        lastName: "Administradora",
+        role: "tenant_admin",
+      },
+    });
+  });
+
   it.each([
     null,
     { data: null },

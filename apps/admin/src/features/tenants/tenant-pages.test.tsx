@@ -1056,11 +1056,20 @@ describe("generic tenant pages", () => {
     vi.mocked(appServices.dataProvider.create).mockResolvedValue({
       data: createdTenant,
     });
-    vi.mocked(appServices.dataProvider.create).mockRejectedValueOnce(
-      new ApiClientError(409, "TENANT_CONFLICT", "Transfer rejected", {
-        error: { code: "TENANT_CONFLICT", reason: "LAST_ACTIVE_MEMBER" },
-      }),
-    );
+    vi.mocked(appServices.dataProvider.create)
+      .mockRejectedValueOnce(
+        new ApiClientError(
+          409,
+          "IDENTITY_ACCESS_CHANGE_IN_PROGRESS",
+          "Access change in progress",
+        ),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError(503, "HTTP_503", "Service unavailable"),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError(503, "HTTP_503", "Service unavailable"),
+      );
     vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
       data: createdTenant,
     });
@@ -1125,9 +1134,36 @@ describe("generic tenant pages", () => {
     );
     await user.click(screen.getByRole("button", { name: /Guardar/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "El usuario es el último miembro activo de su organización",
+      "Hay otro cambio de acceso en curso para este usuario",
     );
     expect(nameInput).toHaveValue("Nueva comunidad");
+    await user.click(screen.getByRole("button", { name: /Guardar/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No se pudo confirmar la creación del tenant.",
+    );
+
+    const transferKeyAfterRetry = vi.mocked(appServices.dataProvider.create)
+      .mock.calls[0][1].data.__tenantTransferIdempotencyKey;
+    expect(transferKeyAfterRetry).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(
+      vi.mocked(appServices.dataProvider.create).mock.calls[1][1].data
+        .__tenantTransferIdempotencyKey,
+    ).toBe(transferKeyAfterRetry);
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Comunidad actualizada");
+    await user.click(screen.getByRole("button", { name: /Guardar/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No se pudo confirmar la creación del tenant.",
+    );
+    const changedPayloadKey = vi.mocked(appServices.dataProvider.create).mock
+      .calls[2][1].data.__tenantTransferIdempotencyKey;
+    expect(changedPayloadKey).not.toBe(transferKeyAfterRetry);
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Nueva comunidad");
     await user.click(screen.getByRole("button", { name: /Guardar/ }));
     await waitFor(() =>
       expect(appServices.dataProvider.create).toHaveBeenCalledWith(
@@ -1142,6 +1178,14 @@ describe("generic tenant pages", () => {
         }),
       ),
     );
+    expect(
+      vi.mocked(appServices.dataProvider.create).mock.calls[2][1].data
+        .__tenantTransferIdempotencyKey,
+    ).not.toBe(transferKeyAfterRetry);
+    expect(
+      vi.mocked(appServices.dataProvider.create).mock.calls[3][1].data
+        .__tenantTransferIdempotencyKey,
+    ).toBe(transferKeyAfterRetry);
     await user.click(await screen.findByRole("tab", { name: "Acceso" }));
     const url = "https://nueva-comunidad-2.savia-preview.hefesoft.com";
     expect(
@@ -1151,6 +1195,94 @@ describe("generic tenant pages", () => {
     await user.click(screen.getByRole("button", { name: "Copiar enlace" }));
     expect(await navigator.clipboard.readText()).toBe(url);
     expect(await screen.findByText("Enlace copiado.")).toBeVisible();
+
+    open("/tenants/create");
+    expect(await screen.findByText("Nuevo tenant")).toBeVisible();
+    const newFormName = document.querySelector(
+      'input[name="name"]',
+    ) as HTMLInputElement;
+    await user.type(newFormName, "Nueva comunidad");
+    await user.click(
+      await screen.findByRole("radio", {
+        name: "Transferir usuario existente",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("combobox", { name: "Usuario existente" }),
+    );
+    await user.type(screen.getByRole("combobox", { name: "" }), "person@");
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Persona Uno person@example.test",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: /Guardar/ }));
+    await waitFor(() =>
+      expect(appServices.dataProvider.create).toHaveBeenCalledTimes(5),
+    );
+    expect(
+      vi.mocked(appServices.dataProvider.create).mock.calls[4][1].data
+        .__tenantTransferIdempotencyKey,
+    ).not.toBe(transferKeyAfterRetry);
+  });
+
+  it("directs admins to refresh after a completed transfer result is unavailable", async () => {
+    open("/tenants/create");
+    const appServices = services();
+    const user = userEvent.setup();
+    const person = {
+      id: "principal-one",
+      displayName: "Persona Uno",
+      firstName: "Persona",
+      lastName: "Uno",
+      email: "person@example.test",
+      platformAdmin: false,
+      isActive: true,
+      isBanned: false,
+      twoFactorEnabled: false,
+      memberships: [],
+    };
+    vi.mocked(appServices.dataProvider.getList).mockImplementation((resource) =>
+      Promise.resolve({
+        data: resource === "users" ? [person] : [],
+        total: resource === "users" ? 1 : 0,
+      }),
+    );
+    vi.mocked(appServices.dataProvider.create).mockRejectedValue(
+      new ApiClientError(
+        409,
+        "TENANT_TRANSFER_RESULT_UNAVAILABLE",
+        "The completed transfer tenant is no longer available.",
+      ),
+    );
+    await renderApp(appServices);
+
+    const nameInput = document.querySelector(
+      'input[name="name"]',
+    ) as HTMLInputElement;
+    await user.type(nameInput, "Nueva comunidad");
+    await user.click(
+      await screen.findByRole("radio", {
+        name: "Transferir usuario existente",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("combobox", { name: "Usuario existente" }),
+    );
+    await user.type(screen.getByRole("combobox", { name: "" }), "person@");
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Persona Uno person@example.test",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: /Guardar/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Esta transferencia ya se completó, pero su tenant no está disponible.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Ver tenants en otra pestaña" }),
+    ).toBeVisible();
   });
 
   it("edits the tenant state and explains the effect on member access", async () => {

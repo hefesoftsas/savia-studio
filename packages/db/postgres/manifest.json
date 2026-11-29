@@ -325,6 +325,10 @@
     {
       "filename": "0077_assistant_action_studio_tenant.sql",
       "sha256": "ca65bcdc093847999e367e011afb5b6edb0e3d00b7e7c1a238c1ffce6121c45b"
+    },
+    {
+      "filename": "0078_tenant_transfer_creation_receipts.sql",
+      "sha256": "a2326ad6b8bb2b2a4e2fee7a9634e6e08bc5be422ff9975b0114a7aa00f81148"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -829,6 +833,11 @@
       "type": "table",
       "name": "studio_plugin_monitor_cursor",
       "table": "studio_plugin_monitor_cursor"
+    },
+    {
+      "type": "table",
+      "name": "tenant_transfer_creation_receipts",
+      "table": "tenant_transfer_creation_receipts"
     },
     {
       "type": "table",
@@ -7632,6 +7641,54 @@
         {
           "columns": [
             "id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "tenant_transfer_creation_receipts",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "actor_principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "request_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "request_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_tenant_id",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "uniqueKeys": [
+        {
+          "columns": [
+            "actor_principal_id",
+            "request_key"
           ],
           "origin": "pk"
         }
