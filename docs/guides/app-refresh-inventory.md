@@ -167,6 +167,11 @@ without replaying the write or changing its versions.
 The bundled save advances the refresh versions of affected collections in the
 same database transaction. Retrying a committed save with the same request key
 and data returns its receipt without advancing those versions again.
+If the online save response is lost, Studio looks up its receipt using the
+original request. While the form remains open and the save is unconfirmed,
+draft discard is disabled and only the exact original request can be retried.
+Once confirmed, any later edits use the receipt's IDs and versions with a new
+request key. An expired attachment is renewed against the confirmed record.
 
 ## Controlled browser evidence
 

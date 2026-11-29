@@ -1398,6 +1398,12 @@ export const recordsMessages = {
     "Load saved links",
     "Carregar vínculos salvos",
   ],
+  "El primer guardado sigue sin confirmarse. Reintenta con los mismos datos o vuelve a comprobar el guardado.":
+    [
+      "El primer guardado sigue sin confirmarse. Reintenta con los mismos datos o vuelve a comprobar el guardado.",
+      "The first save is still unconfirmed. Retry with the same details or check the save again.",
+      "O primeiro salvamento ainda não foi confirmado. Tente novamente com os mesmos dados ou verifique o salvamento.",
+    ],
   "El formulario admite hasta 10 relaciones y 100 registros relacionados en total.":
     [
       "El formulario admite hasta 10 relaciones y 100 registros relacionados en total.",
