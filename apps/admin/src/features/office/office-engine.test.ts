@@ -8,6 +8,7 @@ vi.mock("@savia/studio-shared/office", () => ({
 }));
 const events = { onDirty: vi.fn(), onError: vi.fn() };
 afterEach(() => {
+  vi.useRealTimers();
   delete window.Module;
   delete window.PThread;
   document
@@ -70,6 +71,61 @@ it("terminates workers when startup fails before an engine is returned", async (
   await rejected;
   expect(terminate).toHaveBeenCalled();
   expect(document.querySelector('script[src*="/office/runtime/"]')).toBeNull();
+});
+
+it("ignores late errors for timed-out commands while newer requests remain usable", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("crossOriginIsolated", true);
+  const port = {
+    close: vi.fn(),
+    postMessage: vi.fn(),
+    onmessage: null as
+      | ((event: {
+          data: { cmd: string; id?: number; message?: string };
+        }) => void)
+      | null,
+  };
+  vi.stubGlobal("FS", { readFile: () => new Uint8Array([1, 2]) });
+  const loaded = loadOfficeEngine(document.createElement("canvas"), events);
+  const module = window.Module!;
+  module.uno_main = Promise.resolve(port as unknown as MessagePort);
+  document
+    .querySelector('script[src*="/office/runtime/"]')!
+    .dispatchEvent(new Event("load"));
+  await Promise.resolve();
+  port.onmessage!({ data: { cmd: "ready" } });
+  const engine = await loaded;
+
+  const firstSave = engine.save();
+  const firstError = expect(firstSave).rejects.toThrow("tardó demasiado");
+  const firstRequest = port.postMessage.mock.calls[0]![0] as {
+    cmd: string;
+    id: number;
+  };
+  await vi.advanceTimersByTimeAsync(45_000);
+  await firstError;
+
+  const secondSave = engine.save();
+  const secondRequest = port.postMessage.mock.calls[1]![0] as {
+    cmd: string;
+    id: number;
+  };
+  port.onmessage!({
+    data: {
+      cmd: "error",
+      id: firstRequest.id,
+      message: "The first save failed late",
+    },
+  });
+  port.onmessage!({ data: { cmd: "saved", id: secondRequest.id } });
+
+  await expect(secondSave).resolves.toEqual(new Uint8Array([1, 2]));
+  expect(events.onError).not.toHaveBeenCalled();
+  expect(port.close).not.toHaveBeenCalled();
+
+  port.onmessage!({ data: { cmd: "error", message: "Runtime failed" } });
+  expect(events.onError).toHaveBeenCalledWith(new Error("Runtime failed"));
+  expect(port.close).toHaveBeenCalled();
 });
 
 it("passes read-only mode to the worker open request", async () => {

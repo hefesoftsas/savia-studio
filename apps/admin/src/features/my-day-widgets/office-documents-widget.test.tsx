@@ -115,6 +115,20 @@ it("does not request documents while the office suite is disabled", async () => 
   expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
 
+it("reports unreadable settings without treating Office as disabled", async () => {
+  const apiClient = { get: vi.fn(async () => ({ data: {} })) };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not load recent documents.",
+  );
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByText("Office suite is disabled for this workspace."),
+  ).not.toBeInTheDocument();
+});
+
 it.each([
   {
     available: "/v1/office-documents",
@@ -241,6 +255,69 @@ it("reports total failure instead of rendering an empty success state", async ()
     screen.queryByText("No recent documents yet."),
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+it("does not report an empty list after a partial read and a failed refresh", async () => {
+  let savedUnavailable = false;
+  const apiClient = {
+    get: vi.fn(async (path: string) => {
+      if (path === "/v1/office-settings") return { data: { enabled: true } };
+      if (path === "/v1/office-documents" && !savedUnavailable)
+        return { data: [] };
+      throw new Error("Document source unavailable");
+    }),
+  };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "One document source could not be loaded. The list may be incomplete.",
+  );
+
+  savedUnavailable = true;
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText(/Refresh failed:/)).toHaveTextContent(
+    "Could not load recent documents.",
+  );
+  expect(
+    screen.queryByText("No recent documents yet."),
+  ).not.toBeInTheDocument();
+});
+
+it("retains the previously read documents when a source returns an invalid list", async () => {
+  let connectedData: unknown = [
+    {
+      id: "drive-1",
+      name: "Keep this Drive document",
+      provider: "google_drive",
+      url: "https://drive.google.com/file/d/1",
+      createdAt: "2026-10-03T12:00:00Z",
+    },
+  ];
+  const apiClient = {
+    get: vi.fn(async (path: string) => {
+      if (path === "/v1/office-settings") return { data: { enabled: true } };
+      if (path === "/v1/office-documents") return { data: [] };
+      if (path === "/v1/connected-office-documents")
+        return { data: connectedData };
+      throw new Error(`Unexpected API path: ${path}`);
+    }),
+  };
+
+  render(<OfficeDocumentsWidgetBody apiClient={apiClient as never} />);
+  const link = { name: /Keep this Drive document/ };
+  expect(await screen.findByRole("link", link)).toBeVisible();
+
+  connectedData = null;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "One document source could not be loaded. Showing available documents.",
+  );
+  expect(screen.getByRole("link", link)).toBeVisible();
+
+  connectedData = [];
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("No recent documents yet.")).toBeVisible();
+  expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
 });
 
 it("retains the same document row during a failed same-scope refresh", async () => {

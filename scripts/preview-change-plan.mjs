@@ -62,8 +62,10 @@ const ADMIN_QUERY_TYPESCRIPT = new Set([
   "apps/admin/src/queries/query-policy.ts",
   "apps/admin/src/queries/read-state.ts",
 ]);
-const OFFICE_SUITE_MESSAGES_TYPESCRIPT =
-  "apps/admin/src/features/office-suite/messages.ts";
+const OFFICE_FRONTEND_TYPESCRIPT = new Set([
+  "apps/admin/src/features/office-suite/messages.ts",
+  "apps/admin/src/features/office/office-engine.ts",
+]);
 const COMPANION_WAV_ENCODER =
   "apps/admin/src/features/companion/wav-encoder.ts";
 
@@ -85,7 +87,7 @@ export function isFrontendSourcePath(path) {
     MY_DAY_WIDGET_TYPESCRIPT.test(path) ||
     ADMIN_API_TYPESCRIPT.has(path) ||
     ADMIN_QUERY_TYPESCRIPT.has(path) ||
-    path === OFFICE_SUITE_MESSAGES_TYPESCRIPT ||
+    OFFICE_FRONTEND_TYPESCRIPT.has(path) ||
     path === COMPANION_WAV_ENCODER
   );
 }
