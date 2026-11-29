@@ -23,6 +23,9 @@ confirmation, even if the replacement calendar returns the same event ID. The
 API verifies the connection revision sent by Admin before deleting the event.
 If the API detects the change first, the agenda closes the stale confirmation
 and reloads the calendar. The user can open the updated event to confirm again.
+For a linked Zoom meeting, the API rechecks the calendar after Zoom cancellation.
+A connection change stops the calendar deletion. A completed Zoom cancellation
+stays in effect.
 An explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.

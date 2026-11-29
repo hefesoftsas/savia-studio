@@ -3,7 +3,10 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createZoomMeetingService } from "../src/personal-integrations/zoom";
 import { PersonalIntegrationOperations } from "../src/personal-integrations/operations";
 import { createPersonalIntegrationRepository } from "../src/personal-integrations/repository";
-import type { PersonalIntegrationNangoClient } from "../src/personal-integrations/contracts";
+import {
+  PersonalIntegrationConnectionChangedError,
+  type PersonalIntegrationNangoClient,
+} from "../src/personal-integrations/contracts";
 
 const migrationSqls = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -649,4 +652,82 @@ describe("Zoom personal meeting service", () => {
       ],
     ]);
   });
+
+  it.each([false, true])(
+    "checks the calendar after cancelling the linked Zoom meeting (changed: %s)",
+    async (connectionChanged) => {
+      const principalId = crypto.randomUUID();
+      const zoomConnectionId = crypto.randomUUID();
+      const calendarConnectionId = crypto.randomUUID();
+      const resourceKey = "my-day:calendar-delete-request";
+      const eventId = "calendar-event-1";
+      await connectedZoomConnection(principalId, zoomConnectionId);
+      await connectedCalendar(principalId, calendarConnectionId);
+      const nango = fakeNango(async ({ method, path }) => {
+        if (method === "POST") {
+          return Response.json({
+            id: "9001",
+            join_url: "https://zoom.us/j/9001",
+          });
+        }
+        if (method === "GET") return Response.json({ id: eventId });
+        if (path === "/v2/meetings/9001" && connectionChanged) {
+          await env.DB.prepare(
+            "UPDATE personal_integration_connections SET updated_at = 'changed' WHERE id = ?",
+          )
+            .bind(calendarConnectionId)
+            .run();
+        }
+        return new Response(null, { status: 204 });
+      });
+      const zoom = createZoomMeetingService(env.DB, nango);
+      await zoom.sync({
+        principalId,
+        connectionId: zoomConnectionId,
+        resourceKey,
+        title: "Planning",
+        startsAt: "2026-11-02T10:00:00.000Z",
+        endsAt: "2026-11-02T10:30:00.000Z",
+        cancelled: false,
+      });
+      await zoom.associateCalendarEvent({
+        principalId,
+        resourceKey,
+        provider: "google_calendar",
+        calendarConnectionId,
+        calendarNangoConnectionId: "nango-calendar-account",
+        calendarNangoIntegrationId: "google-calendar-app",
+        eventId,
+      });
+      const proxy = vi.mocked(nango.proxy);
+      proxy.mockClear();
+      const operations = new PersonalIntegrationOperations(
+        createPersonalIntegrationRepository(env.DB),
+        nango,
+        env.DB,
+      );
+
+      const deletion = operations.deleteCalendarEvent({
+        principalId,
+        provider: "google_calendar",
+        eventId,
+        expectedConnectionId: calendarConnectionId,
+        expectedConnectionUpdatedAt: "now",
+      });
+      if (connectionChanged)
+        await expect(deletion).rejects.toBeInstanceOf(
+          PersonalIntegrationConnectionChangedError,
+        );
+      else await expect(deletion).resolves.toBeUndefined();
+
+      const eventPath = `/calendar/v3/calendars/primary/events/${eventId}`;
+      expect(
+        proxy.mock.calls.map(([{ method, path }]) => [method, path]),
+      ).toEqual([
+        ["GET", eventPath],
+        ["DELETE", "/v2/meetings/9001"],
+        ...(connectionChanged ? [] : [["DELETE", eventPath]]),
+      ]);
+    },
+  );
 });

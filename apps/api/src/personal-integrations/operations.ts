@@ -2355,28 +2355,29 @@ export class PersonalIntegrationOperations {
         "Savia booking events must be cancelled from bookings",
       );
 
-    if (input.expectedConnectionUpdatedAt !== undefined) {
-      const currentConnection = await this.repository.findActiveConnection(
+    if (isVersioned)
+      await this.assertVersionedCalendarConnection(
         input.principalId,
         input.provider,
+        connection,
       );
-      if (
-        !currentConnection ||
-        currentConnection.status !== "connected" ||
-        currentConnection.id !== connection.id ||
-        currentConnection.updatedAt !== input.expectedConnectionUpdatedAt
-      )
-        throw new PersonalIntegrationConnectionChangedError();
-    }
 
-    await this.zoomMeetings?.cancelCalendarEvent({
-      principalId: input.principalId,
-      provider: input.provider,
-      calendarConnectionId: connection.id,
-      calendarNangoConnectionId: connection.nangoConnectionId,
-      calendarNangoIntegrationId: connection.nangoIntegrationId,
-      eventId: input.eventId,
-    });
+    if (this.zoomMeetings) {
+      await this.zoomMeetings.cancelCalendarEvent({
+        principalId: input.principalId,
+        provider: input.provider,
+        calendarConnectionId: connection.id,
+        calendarNangoConnectionId: connection.nangoConnectionId,
+        calendarNangoIntegrationId: connection.nangoIntegrationId,
+        eventId: input.eventId,
+      });
+      if (isVersioned)
+        await this.assertVersionedCalendarConnection(
+          input.principalId,
+          input.provider,
+          connection,
+        );
+    }
 
     await this.write(connection, "delete-event", {
       method: "DELETE",
