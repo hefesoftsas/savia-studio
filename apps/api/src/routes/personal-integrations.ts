@@ -719,6 +719,9 @@ const deleteCalendarEventRoute = createRoute({
     },
     400: { description: "Confirmation, event id, or event type is invalid" },
     403: { description: "Connection belongs to a different user" },
+    409: {
+      description: "Calendar connection changed; refresh before retrying",
+    },
     502: { description: "Provider request failed" },
     503: { description: "Connection unavailable" },
   },
@@ -1544,10 +1547,13 @@ export function registerPersonalIntegrationRoutes(
         connection.id !== expectedConnectionId ||
         (expectedConnectionUpdatedAt !== undefined &&
           connection.updatedAt !== expectedConnectionUpdatedAt)
-      )
+      ) {
+        if (expectedConnectionUpdatedAt !== undefined)
+          throw new PersonalIntegrationConnectionChangedError();
         throw new PersonalIntegrationUnavailableError(
           "The personal integration connection changed; refresh the calendar and try again",
         );
+      }
       if (connection?.status === "connected") {
         let bookings: { id: string; external_id: string | null }[];
         try {

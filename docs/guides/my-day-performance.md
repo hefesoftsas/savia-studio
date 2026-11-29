@@ -21,6 +21,8 @@ cannot put them back.
 Changing a connection also closes its open event details and deletion
 confirmation, even if the replacement calendar returns the same event ID. The
 API verifies the connection revision sent by Admin before deleting the event.
+If the API detects the change first, the agenda closes the stale confirmation
+and reloads the calendar. The user can open the updated event to confirm again.
 An explicit refresh checks connections and events again, and events created from
 the quick task form are added immediately so a later provider response cannot
 hide a newly created task.

@@ -2267,19 +2267,30 @@ export class PersonalIntegrationOperations {
       /[\u0000-\u001f\u007f]/.test(input.eventId)
     )
       return invalidAction("The calendar event id is invalid");
-    const connection = await this.connectedConnection(
-      input.principalId,
-      input.provider,
-    );
+    const isVersioned = input.expectedConnectionUpdatedAt !== undefined;
+    const connection = isVersioned
+      ? await this.repository.findActiveConnection(
+          input.principalId,
+          input.provider,
+        )
+      : await this.connectedConnection(input.principalId, input.provider);
+    if (!connection || connection.status !== "connected") {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
+      throw new PersonalIntegrationUnavailableError(
+        "The personal integration connection is not ready",
+      );
+    }
     if (
       (input.expectedConnectionId &&
         connection.id !== input.expectedConnectionId) ||
       (input.expectedConnectionUpdatedAt !== undefined &&
         connection.updatedAt !== input.expectedConnectionUpdatedAt)
-    )
+    ) {
+      if (isVersioned) throw new PersonalIntegrationConnectionChangedError();
       throw new PersonalIntegrationUnavailableError(
         "The personal integration connection changed; refresh the calendar and try again",
       );
+    }
     const outlookParameters = new URLSearchParams({
       $select: "id,type,singleValueExtendedProperties",
       $expand: `singleValueExtendedProperties($filter=id eq '${outlookBookingPropertyId}')`,
@@ -2355,9 +2366,7 @@ export class PersonalIntegrationOperations {
         currentConnection.id !== connection.id ||
         currentConnection.updatedAt !== input.expectedConnectionUpdatedAt
       )
-        throw new PersonalIntegrationUnavailableError(
-          "The personal integration connection changed; refresh the calendar and try again",
-        );
+        throw new PersonalIntegrationConnectionChangedError();
     }
 
     await this.zoomMeetings?.cancelCalendarEvent({

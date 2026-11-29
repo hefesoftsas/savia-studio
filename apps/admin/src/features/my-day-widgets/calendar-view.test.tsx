@@ -82,7 +82,12 @@ function Harness({
 }) {
   const agenda = useMyDayAgenda(client);
   useEffect(() => agenda.setSelectedDay(new Date(2026, 9, 3)), []);
-  return <AgendaWidgetBody agenda={agenda} />;
+  return (
+    <>
+      <AgendaWidgetBody agenda={agenda} />
+      <p data-testid="agenda-feedback">{agenda.feedback}</p>
+    </>
+  );
 }
 beforeEach(() => {
   // The fixture selects October 3; keep "today" independent of the CI clock.
@@ -249,6 +254,62 @@ describe("My Day calendar views", () => {
     );
     expect(screen.getByRole("dialog", { name: "Planning" })).toBeVisible();
     expect(client.listEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the calendar and closes stale details after a delete conflict", async () => {
+    const user = userEvent.setup();
+    const client = { ...service(0), clearCache: vi.fn() };
+    const previous = {
+      id: "calendar-connection-1",
+      status: "connected",
+      provider: "google_calendar",
+      updatedAt: "2026-10-03T10:00:00.000Z",
+    };
+    const original = {
+      id: "google-event-1",
+      title: "Previous account event",
+      startsAt: "2026-10-03T14:00:00.000Z",
+      endsAt: "2026-10-03T14:30:00.000Z",
+      webLink: null,
+    };
+    vi.mocked(client.listConnections).mockResolvedValue([previous]);
+    vi.mocked(client.listEvents).mockResolvedValue([original]);
+    vi.mocked(client.deleteCalendarEvent!).mockImplementationOnce(async () => {
+      vi.mocked(client.listConnections).mockResolvedValue([
+        { ...previous, updatedAt: "2026-10-03T11:00:00.000Z" },
+      ]);
+      vi.mocked(client.listEvents).mockResolvedValue([
+        { ...original, title: "Current account event" },
+      ]);
+      throw new ApiClientError(
+        409,
+        "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+        "The calendar connection changed",
+      );
+    });
+    render(<Harness client={client} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /^Previous account event,/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Eliminar evento" }));
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar eliminación" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /^Current account event,/ }),
+    ).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Previous account event"),
+    ).not.toBeInTheDocument();
+    expect(client.deleteCalendarEvent).toHaveBeenCalledTimes(1);
+    expect(client.clearCache).toHaveBeenCalledTimes(1);
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("agenda-feedback")).toHaveTextContent(
+      "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+    );
   });
 
   it("does not offer deletion for imported calendar events", async () => {

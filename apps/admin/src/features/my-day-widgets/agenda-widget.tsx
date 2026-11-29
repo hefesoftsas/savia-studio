@@ -116,6 +116,7 @@ type CalendarConnection = {
 
 export type PersonalIntegrationsLike = {
   listConnections: (refresh?: boolean) => Promise<CalendarConnection[]>;
+  clearCache?: () => void;
   listEvents: (args: {
     provider: CalendarProvider;
     from: string;
@@ -207,6 +208,16 @@ const message = (
   key: keyof typeof agendaMessages,
   params?: AgendaParams,
 ): AgendaMessage => ({ key, params });
+const calendarConnectionChanged = message(
+  "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
+);
+
+export function isCalendarConnectionChanged(error: unknown): boolean {
+  return (
+    error instanceof ApiClientError &&
+    error.code === "PERSONAL_INTEGRATION_CONNECTION_CHANGED"
+  );
+}
 
 type AgendaSnapshot = {
   events: CalendarEvent[];
@@ -986,6 +997,20 @@ export function useMyDayAgenda(
       snapshot.feedback?.key === CALENDAR_CONNECT_MESSAGE,
     setFeedback,
     dismissConnectNotice,
+    reloadChangedCalendars: async (providers: CalendarProvider[]) => {
+      if (!personalIntegrations || snapshotSession !== agendaSessionGeneration)
+        return;
+      const cache = agendaCache.get(personalIntegrations);
+      if (!cache) return;
+      personalIntegrations.clearCache?.();
+      for (const provider of providers)
+        clearCalendarEvents(cache, calendarConnectionChanged, provider);
+      try {
+        await refresh();
+      } finally {
+        setFeedback(calendarConnectionChanged);
+      }
+    },
     refresh: async () => {
       await Promise.all([refresh(), sources.refresh(), bookings.refresh()]);
     },
@@ -1283,9 +1308,6 @@ export function QuickTaskWidgetBody({
   const pendingCallCalendar = pendingTask?.videoCall
     ? pendingTask.providers[0]
     : undefined;
-  const connectionChanged = message(
-    "Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
-  );
 
   useEffect(() => {
     const reset = () => {
@@ -1397,7 +1419,7 @@ export function QuickTaskWidgetBody({
           !pendingTask.hasOriginalAccess(provider),
       )
     ) {
-      setFeedback(connectionChanged);
+      setFeedback(calendarConnectionChanged);
       setPendingTask(null);
       return;
     }
@@ -1442,9 +1464,7 @@ export function QuickTaskWidgetBody({
           } catch (error) {
             return {
               provider,
-              staleConnection:
-                error instanceof ApiClientError &&
-                error.code === "PERSONAL_INTEGRATION_CONNECTION_CHANGED",
+              staleConnection: isCalendarConnectionChanged(error),
             };
           }
         }),
@@ -1455,12 +1475,10 @@ export function QuickTaskWidgetBody({
         ({ provider, staleConnection }) =>
           staleConnection && pendingTask.hasOriginalAccess(provider),
       );
-      if (cache && changedProviders.length > 0) {
-        for (const { provider } of changedProviders)
-          clearCalendarEvents(cache, connectionChanged, provider);
-        await agenda.refresh().catch(() => {
-          // Keep the connection change notice if refreshing the agenda also fails.
-        });
+      if (changedProviders.length > 0) {
+        await agenda.reloadChangedCalendars(
+          changedProviders.map(({ provider }) => provider),
+        );
         if (generation !== creationGeneration.current) return;
       }
       const currentResults = results.filter(
@@ -1494,7 +1512,7 @@ export function QuickTaskWidgetBody({
                   "No se pudo crear la tarea en %{failed}. Cambió una conexión del calendario. Revisa tu agenda antes de volver a intentar.",
                   { failed: failedProviders },
                 )
-              : connectionChanged
+              : calendarConnectionChanged
             : message(
                 "No pudimos crear la tarea en tus calendarios conectados.",
               ),

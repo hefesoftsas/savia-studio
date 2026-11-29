@@ -17094,6 +17094,13 @@ export interface paths {
           };
           content?: never;
         };
+        /** @description Calendar connection changed; refresh before retrying */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
         /** @description Provider request failed */
         502: {
           headers: {
