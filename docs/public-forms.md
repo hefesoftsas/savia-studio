@@ -34,6 +34,11 @@ from the quote link manager; opening one never starts provider or model work.
 The report read has a 15-second deadline, including its response body. If it
 times out, the visitor can retry the same link.
 
+The management list refreshes when reopened. If a refresh fails temporarily,
+previously loaded links and confirmed revocations remain visible while an
+administrator retries. The list clears if the workspace is no longer available
+or the administrator loses access.
+
 Savia keeps an internal random short code as a fallback. When Shlink is configured,
 it also creates a short URL on the self-hosted `go.cloud.hefesoft.com` domain and
 caches it with the published form. Until an external URL is saved, the stored

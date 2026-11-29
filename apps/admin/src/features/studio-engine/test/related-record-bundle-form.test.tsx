@@ -665,3 +665,98 @@ it("blocks parent save for an invalid inline child and includes edits without an
     },
   ]);
 });
+
+it("closes a saved inline draft and reopens it as an ID-backed edit", async () => {
+  const child = {
+    id: "c1",
+    name: "Hijo guardado",
+    _version: 1,
+    created_at: "2026-09-09T00:00:00Z",
+    updated_at: "2026-09-09T00:00:00Z",
+  };
+  vi.mocked(api).mockImplementation(async (path) => ({
+    data:
+      path === "/collection-relations"
+        ? [relation]
+        : path === "/objects/children"
+          ? {
+              name: "children",
+              label: "Hijos",
+              description: "",
+              config: makeConfig({
+                name: {
+                  type: "Textbox",
+                  label: "Nombre del hijo",
+                  required: true,
+                },
+              }),
+            }
+          : path === "/records/children/c1"
+            ? child
+            : [],
+  }));
+  const saved = { id: "p1", _version: 1 };
+  const receipt = (record: StudioRecord): RelatedRecordBundleReceipt => ({
+    data: record,
+    related: [{ relationId: "r1", records: [child] }],
+  });
+  const save = vi
+    .fn<DynamicFormProps["onSave"]>()
+    .mockImplementation(async (_data, _previous, _groups, options) => {
+      options?.bundleCommit?.receive(receipt(saved));
+      return saved;
+    });
+  const inline = {
+    ...object,
+    config: {
+      ...object.config,
+      fields: {
+        ...object.config.fields,
+        children: {
+          ...object.config.fields.children,
+          config: {
+            ...object.config.fields.children.config,
+            relationPresentation: "subform" as const,
+          },
+        },
+      },
+    },
+  };
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <CollectionRecordForm object={inline} onSave={save} />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText(/Nombre principal/), {
+    target: { value: "Principal" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Mostrar registros/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Crear relacionado" }),
+  );
+  fireEvent.change(await screen.findByLabelText(/Nombre del hijo/), {
+    target: { value: "Hijo guardado" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+  expect(screen.queryByLabelText(/Nombre del hijo/)).not.toBeInTheDocument();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Editar Hijo guardado" }),
+  );
+  const input = await screen.findByLabelText(/Nombre del hijo/);
+  fireEvent.change(input, { target: { value: "Hijo editado" } });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1][2]).toEqual([
+    {
+      relationId: "r1",
+      previousIds: ["c1"],
+      rows: [{ id: "c1", version: 1, data: { name: "Hijo editado" } }],
+    },
+  ]);
+});
