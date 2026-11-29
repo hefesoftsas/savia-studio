@@ -91,7 +91,8 @@ export class PagesClient {
     );
   }
   async readForSaveRecovery(id: string) {
-    return pagesReadCache(this.api).readCurrent(
+    const cache = pagesReadCache(this.api);
+    const page = await cache.readCurrent(
       async (signal) =>
         (
           await this.api.get<{ data: PageDocument }>(this.path(id), {
@@ -100,6 +101,7 @@ export class PagesClient {
           })
         ).data,
     );
+    return { page, confirm: () => this.confirmSave(cache, page) };
   }
   async create(input: {
     title: string;
@@ -154,9 +156,15 @@ export class PagesClient {
           throw error;
         })
     ).data;
+    this.confirmSave(cache, page);
+    return page;
+  }
+  private confirmSave(
+    cache: ReturnType<typeof pagesReadCache>,
+    page: PageDocument,
+  ) {
     cache.changed(page);
     publishPageChange({ api: this.api, page });
-    return page;
   }
   async remove(id: string, version: number) {
     const cache = pagesReadCache(this.api);

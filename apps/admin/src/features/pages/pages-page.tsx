@@ -873,16 +873,16 @@ function DocumentPane({
         readCurrent: async () => {
           if (!accessStillCurrent())
             throw new Error("Page access scope changed");
-          const saved = await client.readForSaveRecovery(document.id);
+          const confirmation = await client.readForSaveRecovery(document.id);
           if (!accessStillCurrent())
             throw new Error("Page access scope changed");
-          if (saved.role === "reader")
+          if (confirmation.page.role === "reader")
             throw new ApiClientError(
               403,
               "PAGE_READ_ONLY",
               "Page cannot be edited.",
             );
-          return saved;
+          return confirmation;
         },
       },
     ),

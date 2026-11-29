@@ -74,10 +74,11 @@ describe("page autosave", () => {
       .mockRejectedValueOnce(conflict)
       .mockRejectedValueOnce(conflict)
       .mockResolvedValueOnce(latest);
+    const confirm = vi.fn();
     const readCurrent = vi
       .fn()
       .mockRejectedValueOnce(new Error("Read unavailable"))
-      .mockResolvedValueOnce(first);
+      .mockResolvedValueOnce({ page: first, confirm });
     const queue = new PageSaveQueue(3, write, {
       readCurrent,
       fingerprint: async (draft) =>
@@ -88,6 +89,7 @@ describe("page autosave", () => {
     await expect(queue.retry(latest.text)).rejects.toBe(responseLost);
     await expect(queue.retry(latest.text)).rejects.toBe(responseLost);
     await expect(queue.retry(latest.text)).resolves.toBe(latest);
+    expect(confirm).toHaveBeenCalledOnce();
     expect(write.mock.calls).toEqual([
       [first.text, 3],
       [latest.text, 3],

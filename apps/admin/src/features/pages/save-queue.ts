@@ -10,8 +10,10 @@ export function isRetryablePageSaveError(error: unknown): boolean {
   );
 }
 
+type PageSaveConfirmation<R> = { page: R; confirm(): void };
+
 type PageSaveRecovery<T, R> = {
-  readCurrent(): Promise<R>;
+  readCurrent(): Promise<PageSaveConfirmation<R>>;
   fingerprint(draft: T | R): Promise<string>;
 };
 
@@ -90,8 +92,10 @@ export class PageSaveQueue<T, R extends { version: number }> {
 
       let savedFingerprint: string;
       let latestFingerprint: string;
+      let confirmation: PageSaveConfirmation<R>;
       try {
-        saved = await recovery.readCurrent();
+        confirmation = await recovery.readCurrent();
+        saved = confirmation.page;
         savedFingerprint = await recovery.fingerprint(saved);
         latestFingerprint = await recovery.fingerprint(draft);
       } catch (cause) {
@@ -108,6 +112,12 @@ export class PageSaveQueue<T, R extends { version: number }> {
       )
         throw error;
       alreadySaved = latestFingerprint === savedFingerprint;
+      try {
+        confirmation.confirm();
+      } catch (cause) {
+        this.failure = cause;
+        throw cause;
+      }
       this.acknowledge(saved);
     }
     return alreadySaved ? saved : this.writeDraft(draft);

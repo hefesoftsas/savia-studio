@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiClient, ApiClientError } from "@/api/api-client";
 import { PagesPage } from "./pages-page";
 import { PagesClient, type PageDocument } from "./client";
-import { publishPageChange } from "./page-events";
+import { publishPageChange, subscribePageChanges } from "./page-events";
 vi.mock("./editor", () => ({
   PageEditor: ({ initialValue, onChange, readOnly, onPendingUpload }: any) => (
     <>
@@ -471,7 +471,7 @@ it.each([false, true])(
   "recovers an acknowledged-on-server save with further edits: %s",
   async (hasFurtherEdits) => {
     let attempts = 0;
-    const { reads, writes } = setup("owner", false, async (commit) => {
+    const { api, reads, writes } = setup("owner", false, async (commit) => {
       if (++attempts !== 1) return;
       commit();
       return Response.json(
@@ -486,8 +486,21 @@ it.each([false, true])(
     const retry = await screen.findByRole("button", { name: "Retry save" });
     if (hasFurtherEdits)
       fireEvent.change(body, { target: { value: "Latest draft" } });
-    fireEvent.click(retry);
-    await screen.findByText("Saved");
+    const notified = vi.fn();
+    const unsubscribe = subscribePageChanges(notified);
+    try {
+      fireEvent.click(retry);
+      await screen.findByText("Saved");
+      expect(notified).toHaveBeenCalledWith({
+        api,
+        page: expect.objectContaining({ id: "one", title: "Updated title" }),
+      });
+      expect(new PagesClient(api).cachedList()).toEqual([
+        expect.objectContaining({ id: "one", title: "Updated title" }),
+      ]);
+    } finally {
+      unsubscribe();
+    }
 
     expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(2);
     expect(writes.map(({ version }) => version)).toEqual(
