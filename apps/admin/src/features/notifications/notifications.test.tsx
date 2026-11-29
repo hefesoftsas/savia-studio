@@ -12,6 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotificationBell } from "./notification-bell";
 import { NotificationInbox } from "./notification-inbox";
+import { CollectionFollow } from "./collection-follow";
 import {
   notificationClient,
   type InboxFilter,
@@ -345,6 +346,127 @@ function setup(client: Partial<NotificationClient>) {
   );
   return full;
 }
+
+it.each([false, true])(
+  "keeps a confirmed follow change when the list refresh fails (was following: %s)",
+  async (wasFollowing) => {
+    const before = wasFollowing ? ["requests", "other"] : ["other"];
+    const after = wasFollowing ? ["other"] : ["other", "requests"];
+    const follows = vi
+      .fn<NotificationClient["follows"]>()
+      .mockResolvedValueOnce(before)
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockResolvedValue(after);
+    const change = vi.fn(async () => {});
+    const client = {
+      ...notificationClient,
+      follows,
+      ...(wasFollowing ? { unfollow: change } : { follow: change }),
+    };
+    const cache = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={cache}>
+        <CollectionFollow collection="requests" client={client} />
+      </QueryClientProvider>,
+    );
+    const action = wasFollowing ? "unfollow" : "follow";
+    const nextAction = wasFollowing ? "follow" : "unfollow";
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: `savia.notificationInbox.${action}`,
+      }),
+    );
+
+    expect(
+      await screen.findByRole("button", {
+        name: `savia.notificationInbox.${nextAction}`,
+        pressed: !wasFollowing,
+      }),
+    ).toBeVisible();
+    expect(change).toHaveBeenCalledExactlyOnceWith("requests");
+    expect(
+      await screen.findByText("savia.notificationInbox.followLoadError"),
+    ).toBeVisible();
+    expect(
+      cache.getQueryData(
+        notificationReadKey(getSessionGeneration(), "follows"),
+      ),
+    ).toEqual(after);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "savia.notificationInbox.retry" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("savia.notificationInbox.followLoadError"),
+      ).toBeNull(),
+    );
+  },
+);
+
+it.each(["collection", "session"] as const)(
+  "keeps a pending follow error in the original %s",
+  async (scope) => {
+    let rejectFollow!: (error: Error) => void;
+    const follow = vi.fn(
+      () => new Promise<void>((_, reject) => (rejectFollow = reject)),
+    );
+    const client = { ...notificationClient, follows: async () => [], follow };
+    const cache = new QueryClient();
+    const viewFor = (collection: string) => (
+      <QueryClientProvider client={cache}>
+        <CollectionFollow collection={collection} client={client} />
+      </QueryClientProvider>
+    );
+    const view = render(viewFor("first"));
+    const button = () =>
+      screen.getByRole("button", { name: "savia.notificationInbox.follow" });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "savia.notificationInbox.follow",
+      }),
+    );
+    await waitFor(() => expect(button()).toBeDisabled());
+    expect(follow).toHaveBeenCalledExactlyOnceWith("first");
+
+    if (scope === "collection") view.rerender(viewFor("second"));
+    else act(() => rotateSessionScope("principal-change"));
+    await waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => rejectFollow(new Error("Connection interrupted")));
+
+    expect(
+      screen.queryByText("savia.notificationInbox.actionError"),
+    ).toBeNull();
+    expect(button()).toBeEnabled();
+    expect(follow).toHaveBeenCalledExactlyOnceWith("first");
+  },
+);
+
+it("pauses a queued follow action when sign-out starts", async () => {
+  const follow = vi.fn(async () => {});
+  const client = { ...notificationClient, follows: async () => [], follow };
+  render(
+    <QueryClientProvider client={createAdminQueryClient()}>
+      <CollectionFollow collection="requests" client={client} />
+    </QueryClientProvider>,
+  );
+  const button = await screen.findByRole("button", {
+    name: "savia.notificationInbox.follow",
+  });
+  let finishLogout!: () => void;
+  try {
+    await act(async () => {
+      fireEvent.click(button);
+      finishLogout = beginLogout();
+    });
+    expect(button).toBeDisabled();
+    expect(follow).not.toHaveBeenCalled();
+  } finally {
+    act(() => finishLogout?.());
+  }
+});
 
 it("shows the unread badge and opens the inbox dialog", async () => {
   setup({ unreadCount: async () => 3 });

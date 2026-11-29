@@ -100,9 +100,10 @@ export const notificationClient = {
       method: "POST",
     });
   },
-  async follows(): Promise<string[]> {
+  async follows(signal?: AbortSignal): Promise<string[]> {
     const { data } = await request<{ data: string[] }>(
       "/notifications/follows",
+      { signal },
     );
     return data;
   },
