@@ -183,12 +183,19 @@ export function OfficeSuitePage({
         );
       }
     } catch (error) {
-      if (mounted.current && generation === loadGeneration.current)
-        setLoadError(
-          error instanceof Error
-            ? error.message
-            : t("Could not load documents."),
+      if (!mounted.current || generation !== loadGeneration.current) return;
+      if (isReadAccessDenied(error)) {
+        setDocuments([]);
+        setShareTarget(undefined);
+        setShareNotice(false);
+        setSaved(false);
+        setDeleteTarget((current) =>
+          current?.kind === "local" ? undefined : current,
         );
+      }
+      setLoadError(
+        error instanceof Error ? error.message : t("Could not load documents."),
+      );
     } finally {
       if (mounted.current && generation === loadGeneration.current)
         setLoading(false);
@@ -241,6 +248,13 @@ export function OfficeSuitePage({
         documentsResult.value.data.filter(isConnectedOfficeDocument),
       );
     } else {
+      if (isReadAccessDenied(documentsResult.reason)) {
+        setConnectedDocuments([]);
+        setConnectedSaved(undefined);
+        setDeleteTarget((current) =>
+          current?.kind === "connected" ? undefined : current,
+        );
+      }
       setConnectedDocumentsError(
         t("Could not load connected-drive documents."),
       );
@@ -1083,7 +1097,12 @@ export function OfficeSuitePage({
             </Button>
             <Button
               variant="destructive"
-              disabled={deleting || loading}
+              disabled={
+                deleting ||
+                (deleteTarget?.kind === "connected"
+                  ? connectedLoading
+                  : loading)
+              }
               onClick={() => void removeDocument()}
             >
               {t(

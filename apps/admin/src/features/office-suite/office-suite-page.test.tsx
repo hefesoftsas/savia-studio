@@ -23,6 +23,8 @@ function setup(
     failConnectedOnce?: boolean;
     failConnectedList?: boolean;
     failDelete?: boolean;
+    localListErrorStatus?: number;
+    connectedListErrorStatus?: number;
     providerErrorStatus?: number;
     initialLocal?: unknown;
     providers?: {
@@ -113,12 +115,12 @@ function setup(
           connectedFiles.push(saved);
           return Response.json({ data: saved }, { status: 201 });
         }
-        if (options.failConnectedList)
+        if (options.failConnectedList || options.connectedListErrorStatus)
           return Response.json(
             {
               error: { code: "FAILED", message: "Connected list unavailable" },
             },
-            { status: 503 },
+            { status: options.connectedListErrorStatus ?? 503 },
           );
         return Response.json({ data: connectedFiles });
       }
@@ -142,6 +144,15 @@ function setup(
         files.push(saved);
         return Response.json({ data: saved });
       }
+      if (pathname === "/v1/office-documents" && options.localListErrorStatus)
+        return Response.json(
+          { error: { code: "FAILED", message: "Savia list unavailable" } },
+          { status: options.localListErrorStatus },
+        );
+      if (pathname.endsWith("/shares"))
+        return Response.json({ data: { version: 1, shares: [] } });
+      if (pathname === "/v1/office-documents/members")
+        return Response.json({ data: [] });
       return Response.json({ data: files });
     },
   });
@@ -414,6 +425,58 @@ const localDocument = {
   version: 2,
   updatedAt: "2026-10-02T10:00:00Z",
 };
+
+it.each([
+  { source: "savia", status: 403, dialog: "Share document" },
+  { source: "savia", status: 401, dialog: "Delete document" },
+  { source: "connected", status: 403, dialog: "Remove reference" },
+  { source: "connected", status: 503, dialog: "Remove reference" },
+])(
+  "refreshes $source Office documents with HTTP $status while $dialog is open",
+  async ({ source, status, dialog }) => {
+    const cloudName = "Cloud fixture.docx";
+    const view = setup(false, { initialLocal: localDocument });
+    await screen.findByRole("link", { name: localDocument.name });
+    view.connectedFiles.push({
+      id: "cloud-1",
+      name: cloudName,
+      format: "docx",
+      provider: "google_drive",
+      url: "https://drive.example.test/cloud-1",
+      createdAt: "2026-10-02T10:00:00Z",
+    });
+    fireEvent(window, new Event("focus"));
+    await screen.findByRole("link", { name: cloudName });
+
+    const local = source === "savia";
+    const affectedName = local ? localDocument.name : cloudName;
+    const otherName = local ? cloudName : localDocument.name;
+    fireEvent.click(
+      screen.getByRole("button", { name: `${dialog}: ${affectedName}` }),
+    );
+    expect(screen.getByRole("dialog", { name: dialog })).toBeVisible();
+    if (local) view.options.localListErrorStatus = status;
+    else view.options.connectedListErrorStatus = status;
+    fireEvent(window, new Event("focus"));
+    expect(
+      await screen.findByText(
+        local
+          ? "Savia list unavailable"
+          : "Could not load connected-drive documents.",
+      ),
+    ).toBeInTheDocument();
+
+    if (status === 503) {
+      expect(screen.getByRole("dialog", { name: dialog })).toBeVisible();
+      expect(screen.getAllByText(affectedName).length).toBeGreaterThan(1);
+    } else {
+      expect(screen.queryByRole("dialog", { name: dialog })).toBeNull();
+      expect(screen.queryByText(affectedName)).toBeNull();
+    }
+    expect(screen.getByText(otherName)).toBeInTheDocument();
+  },
+);
+
 it("hides disconnected storage filters and resets the filter on disconnect", async () => {
   const view = setup(false, { initialLocal: localDocument });
   await screen.findByRole("link", { name: localDocument.name });
