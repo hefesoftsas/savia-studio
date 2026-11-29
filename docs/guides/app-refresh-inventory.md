@@ -159,7 +159,9 @@ record independently. A deleted or inaccessible record shows as unavailable
 until its read succeeds again. Temporary failures keep its last verified label
 or unavailable state. The draft keeps the selected IDs until the user edits them.
 Record forms discard validation that finishes after the editor closes. The
-guided form also discards it after the save completes.
+guided form also discards it after the save completes or the user leaves the
+question or review where validation started. Returning to the review requires a
+fresh confirmation to save.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.
