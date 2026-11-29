@@ -10,7 +10,11 @@ import {
 } from "@savia/studio-server/document-delivery";
 import { z } from "@hono/zod-openapi";
 import { databaseSourceInputSchema } from "@savia/studio-shared/database-sources";
-import type { StudioObject } from "@savia/studio-shared/metadata";
+import {
+  R2_ATTACHMENT_TYPE,
+  usesNativeRecordStorage,
+  type StudioObject,
+} from "@savia/studio-shared/metadata";
 import { disabledSolutionObjects } from "@savia/studio-server/solution-state";
 import { parseObject } from "@savia/studio-server/services";
 import { workflowDraftSchema } from "@savia/studio-shared/workflows";
@@ -813,6 +817,51 @@ export async function dynamicOpenApi(
             ),
           ],
         },
+      };
+    if (
+      !binding &&
+      usesNativeRecordStorage(object) &&
+      Object.values(object.config.fields).some(
+        ({ type }) => type === R2_ATTACHMENT_TYPE,
+      )
+    )
+      paths[`/file-drafts/${name}`] = {
+        get: operation(
+          `${name}_pending_attachment_drafts`,
+          object.label,
+          "List pending attachments for saved records",
+          envelope({
+            type: "array",
+            items: {
+              type: "object",
+              required: [
+                "id",
+                "recordId",
+                "name",
+                "mime",
+                "size",
+                "field",
+                "version",
+                "expiresAt",
+              ],
+              properties: {
+                id: { type: "string" },
+                recordId: idSchema,
+                name: { type: "string" },
+                mime: { type: "string" },
+                size: { type: "integer", minimum: 0 },
+                field: { type: "string" },
+                version: { type: "integer", minimum: 1 },
+                expiresAt: { type: "string", format: "date-time" },
+              },
+            },
+          }),
+          {
+            parameters: [parameter("recordId", "query", idSchema)],
+            description:
+              "Lists the current uploader's unexpired drafts for the saved record. Omitting recordId lists drafts associated with confirmed creates in this collection.",
+          },
+        ),
       };
     const record = envelope(ref(`${name}_Record`));
     paths[`/published/${name}`] = {

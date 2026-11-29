@@ -77,13 +77,18 @@ export async function requireAttachmentRecord(
 const receiptRecord = z.object({
   id: z.string(),
   _version: z.literal(1),
-  created_by: z.string(),
+  created_by: z.string().nullable(),
   created_at: z.string(),
 });
 const creationReceipt = z.union([
   receiptRecord,
   z.object({ result: z.object({ data: receiptRecord }) }),
 ]);
+
+export function parseAttachmentCreationReceipt(value: unknown) {
+  return creationReceipt.safeParse(value);
+}
+export type AttachmentCreationReceipt = z.infer<typeof receiptRecord>;
 
 export async function authorizeAttachmentAssociation(
   db: D1Database,
@@ -131,5 +136,53 @@ export async function authorizeAttachmentAssociation(
   )
     return record;
   if (!allowsAttachmentField(policy, file, record, "update")) accessDenied();
+  return record;
+}
+
+export async function authorizeAttachmentDraftRead(
+  db: D1Database,
+  tenant: string,
+  file: AttachmentField & AttachmentIntent,
+  recordId: string,
+  principalId: string,
+  hasDirectTarget: boolean,
+  created?: AttachmentCreationReceipt,
+) {
+  requireAttachmentCreator(db, file.created_by, principalId);
+  const policy = policyFor(db);
+  const record = await requireAttachmentRecord(
+    db,
+    tenant,
+    file,
+    recordId,
+    "read",
+  );
+
+  if (!file.create_request_key) {
+    if (!hasDirectTarget) accessDenied();
+    await requireAttachmentRecord(db, tenant, file, recordId, "update");
+    return record;
+  }
+  if (!created) accessDenied();
+  if (
+    created.id !== recordId ||
+    (policy
+      ? created.created_by !== (policy.principalId ?? null) ||
+        file.created_by !== policy.principalId
+      : file.created_by !== principalId) ||
+    (record.created_by ?? null) !== created.created_by ||
+    record.created_at !== created.created_at
+  )
+    accessDenied();
+
+  if (
+    policy &&
+    !(
+      (record._version === created._version &&
+        allowsAttachmentField(policy, file, record, "create")) ||
+      allowsAttachmentField(policy, file, record, "update")
+    )
+  )
+    accessDenied();
   return record;
 }

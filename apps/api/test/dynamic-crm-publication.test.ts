@@ -37,7 +37,10 @@ const app = () =>
     agencyAdministratorAuthenticator(),
   );
 const headers = { "content-type": "application/json" };
-async function object(name: string) {
+async function object(
+  name: string,
+  fields: Parameters<typeof makeConfig>[0] = {},
+) {
   const definition = {
     name,
     label: "Clientes de prueba",
@@ -59,6 +62,7 @@ async function object(name: string) {
         label: "Estado",
         options: [{ value: "new", label: "Nuevo" }],
       },
+      ...fields,
     }),
   };
   expect(
@@ -72,6 +76,93 @@ async function object(name: string) {
   ).toBe(201);
   return definition;
 }
+
+it("documents pending uploads for collections with R2 attachment fields", async () => {
+  await object("resumable_files", {
+    evidence: { type: "R2Attachment", label: "Evidencia" },
+  });
+  await object("without_files");
+  const response = await app().request(prefix + "/openapi.json");
+  expect(response.status).toBe(200);
+  const spec: any = await response.json();
+  expect(spec.paths["/file-drafts/without_files"]).toBeUndefined();
+  expect(
+    spec.paths["/file-drafts/resumable_files"]?.get?.parameters,
+  ).toContainEqual(
+    expect.objectContaining({ name: "recordId", in: "query", required: false }),
+  );
+});
+
+it("lets the uploader resume a pending attachment on the record created by its bundle", async () => {
+  const name = "resumable_bundle_files";
+  await object(name, {
+    evidence: { type: "R2Attachment", label: "Evidencia" },
+  });
+  const crm = app();
+  const drafts = `${prefix}/file-drafts/${name}`;
+  const key = "pending-bundle-upload";
+  const upload = new FormData();
+  upload.set("field", "evidence");
+  upload.set("createRequestKey", key);
+  upload.set(
+    "file",
+    new File(["proof"], "proof.pdf", { type: "application/pdf" }),
+  );
+  const staged = await crm.request(drafts, { method: "POST", body: upload });
+  expect(staged.status, await staged.clone().text()).toBe(201);
+  const { data: file } = (await staged.json()) as {
+    data: { id: string; version: number };
+  };
+  const list = async (recordId?: string) => {
+    const url = recordId ? `${drafts}?recordId=${recordId}` : drafts;
+    const response = await crm.request(url);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json()) as { data: Array<Record<string, unknown>> };
+  };
+  expect(await list()).toEqual({ data: [] });
+
+  const saved = await crm.request(`${prefix}/record-bundles/${name}`, {
+    method: "POST",
+    headers: { ...headers, "Idempotency-Key": key },
+    body: JSON.stringify({
+      record: { data: { name: "Confirmed" } },
+      relations: [],
+    }),
+  });
+  expect(saved.status, await saved.clone().text()).toBe(200);
+  const { data: record } = (await saved.json()) as {
+    data: { id: string; created_by: string | null };
+  };
+  const uploader = await env.DB.prepare(
+    "SELECT created_by FROM studio_file_drafts WHERE id=?",
+  )
+    .bind(file.id)
+    .first<string>("created_by");
+  expect(uploader).toEqual(expect.any(String));
+  expect(record.created_by).toBe(uploader);
+  const available = await list();
+  expect(available.data).toEqual([
+    expect.objectContaining({
+      id: file.id,
+      recordId: record.id,
+      name: "proof.pdf",
+      field: "evidence",
+    }),
+  ]);
+  expect(await list(record.id)).toEqual(available);
+
+  const associated = await crm.request(
+    `${prefix}/file-drafts/${file.id}/attach`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ recordId: record.id, version: file.version }),
+    },
+  );
+  expect(associated.status, await associated.clone().text()).toBe(200);
+  expect(await list()).toEqual({ data: [] });
+  expect(await list(record.id)).toEqual({ data: [] });
+});
 
 it("publishes individual typed paths from current agency metadata and refreshes after schema edits", async () => {
   const definition = await object("published_clients");

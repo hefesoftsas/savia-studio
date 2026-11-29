@@ -48,6 +48,22 @@ function scopedApp(principalId: string, action: "create" | "update") {
   return { request, json, upload };
 }
 
+function scopedReadWriteApp(principalId: string) {
+  const grants: AccessGrant[] = ["read", "create", "update"].map((action) => ({
+    id: `${action}-grant`,
+    roleId: "attachment-editor",
+    resource: `collection:${object}`,
+    action: action as AccessGrant["action"],
+    predicate: { field: "region", op: "eq", value: { literal: "north" } },
+    fields: ["name", "region", "contract"],
+  }));
+  const app = createStudioApp(tenant, {
+    principalId,
+    accessPolicy: { principalId, scope: tenant, revision: 1, grants },
+  });
+  return (path: string) => app.request(`/api${path}`, {}, platform.env);
+}
+
 async function result(response: Response, status: number) {
   const body = await response.text();
   expect(response.status, body).toBe(status);
@@ -144,6 +160,379 @@ it("allows a creator to attach their own draft only to the record created by the
     saved,
   );
   expect((await alice.request(download)).status).toBe(403);
+});
+
+it("lists only the creator's live drafts associated with a readable record", async () => {
+  const alice = scopedReadWriteApp("alice");
+  const bob = scopedReadWriteApp("bob");
+  const targeted = await (async () => {
+    const form = new FormData();
+    form.set("field", "contract");
+    form.set("recordId", "older");
+    form.set(
+      "file",
+      new File(["target"], "target.pdf", { type: "application/pdf" }),
+    );
+    const response = await createStudioApp(tenant, {
+      principalId: "alice",
+      accessPolicy: {
+        principalId: "alice",
+        scope: tenant,
+        revision: 1,
+        grants: [
+          ...(["read", "create", "update"] as const).map((action) => ({
+            id: `${action}-grant`,
+            roleId: "attachment-editor",
+            resource: `collection:${object}`,
+            action,
+            predicate: {
+              field: "region",
+              op: "eq",
+              value: { literal: "north" },
+            },
+            fields: ["name", "region", "contract"],
+          })),
+        ],
+      },
+    }).request(
+      `/api/file-drafts/${object}`,
+      { method: "POST", body: form },
+      platform.env,
+    );
+    expect(response.status).toBe(201);
+    return ((await response.json()) as { data: { id: string } }).data;
+  })();
+  const createRequestKey = "resumable-create-record";
+  const receiptRecord = {
+    id: "resumable-record",
+    _version: 1,
+    created_by: "alice",
+    created_at: "2026-04-10T10:00:00.000Z",
+  };
+  const form = new FormData();
+  form.set("field", "contract");
+  form.set("createRequestKey", createRequestKey);
+  form.set(
+    "file",
+    new File(["intent"], "intent.pdf", { type: "application/pdf" }),
+  );
+  const upload = await createStudioApp(tenant, {
+    principalId: "alice",
+    accessPolicy: {
+      principalId: "alice",
+      scope: tenant,
+      revision: 1,
+      grants: ["read", "create", "update"].map((action) => ({
+        id: `${action}-grant`,
+        roleId: "attachment-editor",
+        resource: `collection:${object}`,
+        action: action as AccessGrant["action"],
+        predicate: { field: "region", op: "eq", value: { literal: "north" } },
+        fields: ["name", "region", "contract"],
+      })),
+    },
+  }).request(
+    `/api/file-drafts/${object}`,
+    { method: "POST", body: form },
+    platform.env,
+  );
+  expect(upload.status).toBe(201);
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_records(tenant_id,id,object_name,data,created_by,created_at) VALUES(?,?,?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      receiptRecord.id,
+      object,
+      JSON.stringify({ region: "north" }),
+      "alice",
+      receiptRecord.created_at,
+    )
+    .run();
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES(?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      createRequestKey,
+      "fingerprint",
+      JSON.stringify({ result: { data: receiptRecord } }),
+    )
+    .run();
+  const missingReceiptDrafts = Array.from({ length: 105 }, () => {
+    const id = crypto.randomUUID();
+    return platform.env.DB.prepare(
+      "INSERT INTO studio_file_drafts(id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,create_request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    ).bind(
+      id,
+      tenant,
+      object,
+      "contract",
+      "pending.pdf",
+      "application/pdf",
+      7,
+      `${tenant}/temporary/${id}`,
+      new Date(Date.now() + 60_000).toISOString(),
+      "alice",
+      `missing-receipt-${id}`,
+    );
+  });
+  await platform.env.DB.batch(missingReceiptDrafts);
+
+  const targetedResponse = await alice(`/file-drafts/${object}?recordId=older`);
+  expect(targetedResponse.status).toBe(200);
+  const targetedBody = (await targetedResponse.json()) as {
+    data: Array<Record<string, unknown>>;
+  };
+  expect(targetedBody.data).toHaveLength(1);
+  expect(targetedBody.data[0]).toMatchObject({
+    id: targeted.id,
+    field: "contract",
+    recordId: "older",
+  });
+  expect(targetedBody.data[0]).not.toHaveProperty("storage_key");
+
+  const intentResponse = await alice(`/file-drafts/${object}`);
+  expect(intentResponse.status).toBe(200);
+  const intentBody = (await intentResponse.json()) as {
+    data: Array<Record<string, unknown>>;
+  };
+  expect(intentBody.data).toHaveLength(1);
+  expect(intentBody.data[0]).toMatchObject({
+    field: "contract",
+    recordId: receiptRecord.id,
+  });
+  expect(Object.keys(intentBody.data[0]).sort()).toEqual(
+    [
+      "expiresAt",
+      "field",
+      "id",
+      "mime",
+      "name",
+      "recordId",
+      "size",
+      "version",
+    ].sort(),
+  );
+  expect((await bob(`/file-drafts/${object}`)).status).toBe(200);
+  expect(
+    (
+      (await (await bob(`/file-drafts/${object}`)).json()) as {
+        data: unknown[];
+      }
+    ).data,
+  ).toEqual([]);
+
+  const pendingForm = new FormData();
+  pendingForm.set("field", "contract");
+  pendingForm.set("createRequestKey", "uncommitted-create-record");
+  pendingForm.set(
+    "file",
+    new File(["pending"], "pending.pdf", { type: "application/pdf" }),
+  );
+  const pendingUpload = await createStudioApp(tenant, {
+    principalId: "alice",
+    accessPolicy: {
+      principalId: "alice",
+      scope: tenant,
+      revision: 1,
+      grants: ["read", "create", "update"].map((action) => ({
+        id: `${action}-grant`,
+        roleId: "attachment-editor",
+        resource: `collection:${object}`,
+        action: action as AccessGrant["action"],
+        predicate: { field: "region", op: "eq", value: { literal: "north" } },
+        fields: ["name", "region", "contract"],
+      })),
+    },
+  }).request(
+    `/api/file-drafts/${object}`,
+    { method: "POST", body: pendingForm },
+    platform.env,
+  );
+  expect(pendingUpload.status).toBe(201);
+  const afterPendingUpload = await alice(`/file-drafts/${object}`);
+  expect(
+    ((await afterPendingUpload.json()) as { data: unknown[] }).data,
+  ).toHaveLength(1);
+
+  const keysetRecord = {
+    id: "keyset-target-record",
+    _version: 1,
+    created_by: "alice",
+    created_at: "2026-04-12T10:00:00.000Z",
+  };
+  const keysetKey = "keyset-target-create";
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_records(tenant_id,id,object_name,data,created_by,created_at) VALUES(?,?,?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      keysetRecord.id,
+      object,
+      JSON.stringify({ region: "north" }),
+      "alice",
+      keysetRecord.created_at,
+    )
+    .run();
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES(?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      keysetKey,
+      "fingerprint",
+      JSON.stringify({ result: { data: keysetRecord } }),
+    )
+    .run();
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_file_drafts(id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,create_request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  )
+    .bind(
+      "zzzz-keyset-target-draft",
+      tenant,
+      object,
+      "contract",
+      "target.pdf",
+      "application/pdf",
+      6,
+      `${tenant}/temporary/zzzz-keyset-target-draft`,
+      new Date(Date.now() + 60 * 60_000).toISOString(),
+      "alice",
+      keysetKey,
+    )
+    .run();
+  const unrelatedReceiptStatements = Array.from({ length: 105 }, (_, index) => {
+    const sequence = String(index).padStart(12, "0");
+    const id = `00000000-0000-4000-8000-${sequence}`;
+    const requestKey = `keyset-unrelated-${sequence}`;
+    const receipt = {
+      id: `unrelated-record-${sequence}`,
+      _version: 1,
+      created_by: "alice",
+      created_at: "2026-04-12T09:00:00.000Z",
+    };
+    return [
+      platform.env.DB.prepare(
+        "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES(?,?,?,?)",
+      ).bind(
+        tenant,
+        requestKey,
+        "fingerprint",
+        JSON.stringify({ result: { data: receipt } }),
+      ),
+      platform.env.DB.prepare(
+        "INSERT INTO studio_file_drafts(id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,create_request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      ).bind(
+        id,
+        tenant,
+        object,
+        "contract",
+        "unrelated.pdf",
+        "application/pdf",
+        6,
+        `${tenant}/temporary/${id}`,
+        new Date(Date.now() + 60_000).toISOString(),
+        "alice",
+        requestKey,
+      ),
+    ];
+  }).flat();
+  for (
+    let offset = 0;
+    offset < unrelatedReceiptStatements.length;
+    offset += 100
+  ) {
+    await platform.env.DB.batch(
+      unrelatedReceiptStatements.slice(offset, offset + 100),
+    );
+  }
+  const keysetResponse = await alice(
+    `/file-drafts/${object}?recordId=${keysetRecord.id}`,
+  );
+  expect(keysetResponse.status).toBe(200);
+  expect(
+    ((await keysetResponse.json()) as { data: Array<{ id: string }> }).data,
+  ).toEqual([expect.objectContaining({ id: "zzzz-keyset-target-draft" })]);
+
+  const expiredId = crypto.randomUUID();
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_file_drafts(id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)",
+  )
+    .bind(
+      expiredId,
+      tenant,
+      object,
+      "contract",
+      "expired.pdf",
+      "application/pdf",
+      4,
+      `${tenant}/temporary/${expiredId}`,
+      "2000-01-01T00:00:00.000Z",
+      "alice",
+    )
+    .run();
+  await alice(`/file-drafts/${object}`);
+  const retainedExpired = await platform.env.DB.prepare(
+    "SELECT id FROM studio_file_drafts WHERE tenant_id=? AND id=?",
+  )
+    .bind(tenant, expiredId)
+    .first();
+  expect(retainedExpired).not.toBeNull();
+});
+
+it("allows a trusted unscoped draft to resume from a legacy null-creator receipt", async () => {
+  const app = createStudioApp(tenant, { principalId: "legacy-actor" });
+  const key = "legacy-null-creator-receipt";
+  const form = new FormData();
+  form.set("field", "contract");
+  form.set("createRequestKey", key);
+  form.set(
+    "file",
+    new File(["legacy"], "legacy.pdf", { type: "application/pdf" }),
+  );
+  const uploaded = await app.request(
+    `/api/file-drafts/${object}`,
+    { method: "POST", body: form },
+    platform.env,
+  );
+  expect(uploaded.status).toBe(201);
+  const created = {
+    id: "legacy-null-creator-record",
+    _version: 1,
+    created_by: null,
+    created_at: "2026-04-11T10:00:00.000Z",
+  };
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_records(tenant_id,id,object_name,data,created_at) VALUES(?,?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      created.id,
+      object,
+      JSON.stringify({ region: "north" }),
+      created.created_at,
+    )
+    .run();
+  await platform.env.DB.prepare(
+    "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES(?,?,?,?)",
+  )
+    .bind(
+      tenant,
+      key,
+      "fingerprint",
+      JSON.stringify({ result: { data: created } }),
+    )
+    .run();
+  const response = await app.request(
+    `/api/file-drafts/${object}`,
+    {},
+    platform.env,
+  );
+  expect(response.status).toBe(200);
+  expect(
+    ((await response.json()) as { data: Array<{ recordId: string }> }).data,
+  ).toEqual([expect.objectContaining({ recordId: created.id })]);
 });
 
 it("limits update drafts to their authorized record and lets the owner discard them", async () => {

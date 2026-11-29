@@ -587,6 +587,73 @@ it.each([false, true])(
   },
 );
 
+it.each([false, true])(
+  "keeps the submitted uploads after closing the editor when association fails (conversation: %s)",
+  async (conversation) => {
+    const file = new File(["contract"], "contract.pdf");
+    const draft = {
+      id: "pending-contract",
+      name: file.name,
+      field: "contract",
+      mime: file.type,
+      size: file.size,
+      version: 1,
+      expiresAt: futureAttachmentExpiry(),
+    };
+    const config = makeConfig({
+      contract: { type: "R2Attachment", label: "Contrato" },
+    });
+    if (conversation)
+      config.studio = {
+        wizard: { enabled: true, steps: [{ id: "files", title: "Adjuntos" }] },
+      };
+    const discard = vi.fn().mockResolvedValue(undefined);
+    const persist = vi
+      .fn()
+      .mockRejectedValue(new Error("Association interrupted"));
+    const onCancel = vi.fn();
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DynamicForm
+          object={{
+            name: "contracts",
+            label: "Contratos",
+            description: "",
+            config,
+          }}
+          onSave={vi.fn().mockResolvedValue({ id: "record-1" })}
+          onCancel={onCancel}
+          onUploadTemporaryAttachment={vi.fn().mockResolvedValue(draft)}
+          onPersistTemporaryAttachments={persist}
+          onDiscardTemporaryAttachments={discard}
+          retainSubmittedTemporaryAttachments
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByTestId("file-picker-input"), {
+      target: { files: [file] },
+    });
+    await screen.findByText("Archivo cargado");
+    if (conversation)
+      fireEvent.click(
+        screen.getByRole("button", { name: "Revisar respuestas" }),
+      );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Guardar registro" }),
+    );
+    await screen.findByText("Association interrupted");
+    expect(persist).toHaveBeenCalledExactlyOnceWith({ id: "record-1" }, [
+      draft,
+    ]);
+    if (!conversation) {
+      fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+      expect(onCancel).toHaveBeenCalledOnce();
+    }
+    view.unmount();
+    expect(discard).not.toHaveBeenCalled();
+  },
+);
+
 it("closes the record form while temporary attachment cleanup is pending", async () => {
   const file = new File(["contract"], "contract.pdf", {
     type: "application/pdf",
@@ -627,6 +694,7 @@ it("closes the record form while temporary attachment cleanup is pending", async
         onDiscardTemporaryAttachments={discardTemporary}
         onSave={vi.fn().mockResolvedValue(undefined)}
         onUploadTemporaryAttachment={vi.fn().mockResolvedValue(temporary)}
+        retainSubmittedTemporaryAttachments
       />
     </QueryClientProvider>,
   );

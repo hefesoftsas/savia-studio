@@ -50,6 +50,19 @@ export function releaseUnavailableAttachmentUploads(
   return retained.length === uploads.length ? uploads : retained;
 }
 
+export function temporaryAttachmentsToDiscardOnClose(
+  uploads: { attachment: TemporaryR2Attachment }[],
+  retainedIds: ReadonlySet<string>,
+  submitting?: TemporaryR2Attachment[],
+) {
+  return uploads
+    .map(({ attachment }) => attachment)
+    .filter(
+      (attachment) =>
+        !retainedIds.has(attachment.id) && !submitting?.includes(attachment),
+    );
+}
+
 export function AttachmentQueueProvider({
   children,
   value,
