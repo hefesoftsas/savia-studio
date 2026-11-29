@@ -146,8 +146,11 @@ unreferenced blobs for operational cleanup.
 
 Autosave waits briefly after an edit and sends sequential versioned updates.
 After a temporary connection or server failure, **Retry save** sends the latest
-open draft with the last confirmed version. If the server reports a version
-conflict, the editor preserves the draft and offers **Download draft** and
+open draft with the last confirmed version. If the response was lost after a
+save, the editor checks the current version before continuing. When it finds
+the exact saved draft, it acknowledges that save and sends any further edits
+with the confirmed version. If another edit changed the page, the editor
+preserves the draft and offers **Download draft** and
 **Reopen**. Download a failed draft before closing the browser or reopening the
 page to keep a copy of the edits. The open editor holds the draft in memory,
 and **Download draft** exports it to a file.
@@ -209,7 +212,9 @@ session-only reuse, not a persistent offline replica: refreshing the browser
 clears these snapshots, and saving, uncached documents, attachments, history and
 uncached search still require a connection. Logout or identity changes clear the
 cache, discard pending archive responses before download, and keep late link
-capture results from updating the new session. A temporary refresh failure
+capture results from updating the new session. An account change or sign-out
+cancels pending reads and stops queued autosaves from using the new session.
+A temporary refresh failure
 leaves the previously loaded links visible in the sidebar. **Retry page list**
 refreshes the index with the editor and its draft still open. An authorization
 failure on the index clears the cached reads, closes an open document, and

@@ -7,7 +7,7 @@ const READ_TIMEOUT_MS = 15_000;
 const MAX_ENTRIES = 64;
 type Entry = { value: unknown; savedAt: number };
 let caches = new WeakMap<ApiClient, PagesReadCache>();
-let session = 0;
+let sessionController = new AbortController();
 const indexDenialListeners = new Set<(api: ApiClient) => void>();
 
 export function subscribePageIndexDenials(listener: (api: ApiClient) => void) {
@@ -19,8 +19,10 @@ export function subscribePageIndexDenials(listener: (api: ApiClient) => void) {
 
 if (typeof window !== "undefined") {
   const clear = () => {
-    session++;
+    const previous = sessionController;
+    sessionController = new AbortController();
     caches = new WeakMap();
+    previous.abort();
   };
   window.addEventListener("savia:session-cleared", clear);
   window.addEventListener("savia:principal-changed", clear);
@@ -31,12 +33,15 @@ class PagesReadCache {
   private entries = new Map<string, Entry>();
   private pending = new Map<string, Promise<unknown>>();
   private revision = 0;
-  private readonly session = session;
-  private retired = false;
+  private readonly scopeController = new AbortController();
+  readonly signal = AbortSignal.any([
+    sessionController.signal,
+    this.scopeController.signal,
+  ]);
   constructor(private readonly api: ApiClient) {}
 
   private isCurrent() {
-    return !this.retired && this.session === session;
+    return !this.signal.aborted;
   }
 
   assertCurrentSession() {
@@ -85,7 +90,8 @@ class PagesReadCache {
         reject(new Error("Page read timed out"));
       }, READ_TIMEOUT_MS);
     });
-    const request = Promise.race([load(controller.signal), timeout])
+    const signal = AbortSignal.any([controller.signal, this.signal]);
+    const request = Promise.race([load(signal), timeout])
       .then(async (value) => {
         this.assertCurrentSession();
         // A save/delete must win over a read started before that mutation.
@@ -94,16 +100,16 @@ class PagesReadCache {
         return value;
       })
       .catch((error: unknown) => {
+        this.assertCurrentSession();
         const denied = isReadAccessDenied(error);
         if (
-          this.isCurrent() &&
           this.pending.get(key) === request &&
           (denied || isReadNotFound(error))
         ) {
           this.invalidate();
           if (denied && key.startsWith("list:")) {
             // Late write responses must not repopulate the denied scope.
-            this.retired = true;
+            this.scopeController.abort();
             caches.delete(this.api);
             for (const listener of indexDenialListeners) listener(this.api);
           }

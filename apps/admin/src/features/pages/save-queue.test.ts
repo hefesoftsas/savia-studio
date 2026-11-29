@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/api/api-client";
 import { PageSaveQueue } from "./save-queue";
 
@@ -59,6 +59,41 @@ describe("page autosave", () => {
       ["confirmed", 3],
       ["offline", 4],
       ["latest draft", 4],
+    ]);
+  });
+
+  it("keeps uncertain writes across further failures until the saved version can be checked", async () => {
+    const responseLost = new TypeError("Response lost");
+    const conflict = new ApiClientError(409, "VERSION_CONFLICT", "New version");
+    const first = { version: 4, text: "first draft" };
+    const latest = { version: 5, text: "latest draft" };
+    const write = vi
+      .fn<(text: string, version: number) => Promise<typeof first>>()
+      .mockRejectedValueOnce(responseLost)
+      .mockRejectedValueOnce(responseLost)
+      .mockRejectedValueOnce(conflict)
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValueOnce(latest);
+    const readCurrent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Read unavailable"))
+      .mockResolvedValueOnce(first);
+    const queue = new PageSaveQueue(3, write, {
+      readCurrent,
+      fingerprint: async (draft) =>
+        typeof draft === "string" ? draft : draft.text,
+    });
+
+    await expect(queue.save(first.text)).rejects.toBe(responseLost);
+    await expect(queue.retry(latest.text)).rejects.toBe(responseLost);
+    await expect(queue.retry(latest.text)).rejects.toBe(responseLost);
+    await expect(queue.retry(latest.text)).resolves.toBe(latest);
+    expect(write.mock.calls).toEqual([
+      [first.text, 3],
+      [latest.text, 3],
+      [latest.text, 3],
+      [latest.text, 3],
+      [latest.text, 4],
     ]);
   });
 });

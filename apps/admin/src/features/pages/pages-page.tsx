@@ -32,6 +32,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useMessages } from "@/i18n/core";
+import { canonicalJson } from "@savia/studio-shared/solution-package";
+import { ticketSummaryConfigSchema } from "@savia/studio-shared/ticket-summary";
 import {
   Folder,
   MoreHorizontal,
@@ -62,7 +64,7 @@ import { HistoryWorkspace } from "./history-workspace";
 import { RecordProperties } from "./record-properties";
 import type { Value } from "platejs";
 import { publishPageChange } from "./page-events";
-import { subscribePageIndexDenials } from "./read-cache";
+import { pagesReadCache, subscribePageIndexDenials } from "./read-cache";
 import { usePagesIndex } from "./use-pages-index";
 import { exportPageMarkdown } from "./markdown-export";
 import { useIssueProviders, type IssueProvider } from "./use-issue-providers";
@@ -78,6 +80,41 @@ import {
 import "./pages.css";
 
 const MAX_PAGES_ARCHIVE_BYTES = 50 * 1024 * 1024;
+
+async function fingerprintPageDraft({
+  title,
+  content,
+}: Pick<PageDocument, "title" | "content">) {
+  // Compare the wire value after the same normalization the page save accepts.
+  const normalizedContent = JSON.parse(
+    JSON.stringify(content, (_key, node) => {
+      if (node?.type !== "ticket_summary") return node;
+      const config = ticketSummaryConfigSchema.safeParse(
+        node.ticketSummaryConfig ?? {},
+      );
+      if (!config.success) return node;
+      return {
+        ...node,
+        children: [{ text: "" }],
+        ...(node.ticketSummaryConfig !== undefined && {
+          ticketSummaryConfig: config.data,
+        }),
+      };
+    }),
+  );
+  const canonical = canonicalJson({
+    title: title.trim(),
+    content: normalizedContent,
+  });
+  if (!globalThis.crypto?.subtle) return canonical;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonical),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 
 function isPagesArchive(value: unknown): value is PagesArchive {
   if (!value || typeof value !== "object") return false;
@@ -787,9 +824,12 @@ function DocumentPane({
     [leaveWarning, setLeaveWarning] = useState(false);
   const [canRetrySave, setCanRetrySave] = useState(false);
   const accessEpochAtMount = useRef(documentAccessEpoch.current);
+  const [sessionSignal] = useState(() => pagesReadCache(client.api).signal);
   const accessStillCurrent = useCallback(
-    () => documentAccessEpoch.current === accessEpochAtMount.current,
-    [documentAccessEpoch],
+    () =>
+      !sessionSignal.aborted &&
+      documentAccessEpoch.current === accessEpochAtMount.current,
+    [documentAccessEpoch, sessionSignal],
   );
   const [uploading, setUploading] = useState(false);
   const pendingUpload = useRef(false);
@@ -821,11 +861,31 @@ function DocumentPane({
   const savedCallback = useRef(onSaved);
   savedCallback.current = onSaved;
   const queue = useRef(
-    new PageSaveQueue(document.version, (next: typeof draft, expected) => {
-      if (!accessStillCurrent())
-        return Promise.reject(new Error("Page access scope changed"));
-      return client.save(document.id, { ...next, version: expected });
-    }),
+    new PageSaveQueue(
+      document.version,
+      (next: typeof draft, expected) => {
+        if (!accessStillCurrent())
+          return Promise.reject(new Error("Page access scope changed"));
+        return client.save(document.id, { ...next, version: expected });
+      },
+      {
+        fingerprint: fingerprintPageDraft,
+        readCurrent: async () => {
+          if (!accessStillCurrent())
+            throw new Error("Page access scope changed");
+          const saved = await client.get(document.id, true);
+          if (!accessStillCurrent())
+            throw new Error("Page access scope changed");
+          if (saved.role === "reader")
+            throw new ApiClientError(
+              403,
+              "PAGE_READ_ONLY",
+              "Page cannot be edited.",
+            );
+          return saved;
+        },
+      },
+    ),
   );
   const submit = useCallback(
     (retry = false) => {

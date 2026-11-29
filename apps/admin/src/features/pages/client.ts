@@ -134,7 +134,14 @@ export class PagesClient {
   ) {
     const cache = pagesReadCache(this.api);
     const page = (
-      await this.api.put<{ data: PageDocument }>(this.path(id), input)
+      await this.api
+        .put<{ data: PageDocument }>(this.path(id), input, {
+          signal: cache.signal,
+        })
+        .catch((error: unknown) => {
+          cache.assertCurrentSession();
+          throw error;
+        })
     ).data;
     cache.changed(page);
     publishPageChange({ api: this.api, page });
