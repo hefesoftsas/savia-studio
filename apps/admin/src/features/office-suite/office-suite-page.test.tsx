@@ -23,6 +23,7 @@ function setup(
     failConnectedOnce?: boolean;
     failConnectedList?: boolean;
     failDelete?: boolean;
+    providerErrorStatus?: number;
     initialLocal?: unknown;
     providers?: {
       provider: string;
@@ -65,7 +66,12 @@ function setup(
         if (index >= 0) target.splice(index, 1);
         return new Response(null, { status: 204 });
       }
-      if (pathname === "/v1/connected-office-documents/providers")
+      if (pathname === "/v1/connected-office-documents/providers") {
+        if (options.providerErrorStatus)
+          return Response.json(
+            { error: { code: "FAILED", message: "Providers unavailable" } },
+            { status: options.providerErrorStatus },
+          );
         return Response.json({
           data: options.providers ?? [
             {
@@ -80,6 +86,7 @@ function setup(
             },
           ],
         });
+      }
       if (pathname === "/v1/connected-office-documents") {
         if (init?.method === "POST") {
           const body = init.body as FormData;
@@ -429,6 +436,58 @@ it("hides disconnected storage filters and resets the filter on disconnect", asy
     screen.getByRole("link", { name: localDocument.name }),
   ).toBeInTheDocument();
 });
+
+it.each([503, 403, undefined])(
+  "preserves the chosen Office destination and prevents fallback on provider status %s",
+  async (providerErrorStatus) => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    const view = setup();
+    await screen.findByRole("option", { name: /Google Drive/ });
+    const storage = screen.getByLabelText("Save document in");
+    const name = screen.getByLabelText("Document name");
+    const save = screen.getByRole("button", { name: "Create and save" });
+    fireEvent.change(storage, { target: { value: "google_drive" } });
+    fireEvent.change(name, { target: { value: "Draft budget" } });
+    expect(save).toBeEnabled();
+
+    view.options.providerErrorStatus = providerErrorStatus;
+    if (providerErrorStatus === undefined) view.options.providers = [];
+    fireEvent(window, new Event("focus"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      providerErrorStatus === undefined
+        ? "Choose an available storage location before saving."
+        : "Could not load connected storage providers.",
+    );
+    expect(storage).toHaveValue("google_drive");
+    expect(name).toHaveValue("Draft budget");
+    expect(save).toBeDisabled();
+    if (providerErrorStatus === 403)
+      expect(
+        screen.queryByRole("option", { name: /casa@example\.test/ }),
+      ).toBeNull();
+    fireEvent.submit(save.closest("form")!);
+    expect(createBlankOfficeFile).not.toHaveBeenCalled();
+    expect(view.connectedPosts).toHaveLength(0);
+    expect(view.files).toHaveLength(0);
+
+    view.options.providerErrorStatus = undefined;
+    view.options.providers = undefined;
+    if (providerErrorStatus === undefined)
+      fireEvent(window, new Event("savia:personal-integrations-changed"));
+    else fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(storage).toHaveValue("google_drive");
+    fireEvent.click(save);
+    expect(
+      await screen.findByRole("link", { name: "Draft budget.docx" }),
+    ).toBeVisible();
+    expect(view.connectedPosts).toHaveLength(1);
+    expect(view.connectedPosts[0].get("provider")).toBe("google_drive");
+    expect(view.files).toHaveLength(0);
+  },
+);
+
 it("only shows the connected cloud filter", async () => {
   setup(false, {
     providers: [

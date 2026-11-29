@@ -24,6 +24,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useMessages, useAppLocale } from "@/i18n/core";
+import { isReadAccessDenied } from "@/queries/read-state";
 import { OfficeSharePanel } from "./office-share-panel";
 import { officeSuiteMessages } from "./messages";
 import { StorageProviderIcon } from "./storage-provider-icon";
@@ -228,13 +229,11 @@ export function OfficeSuitePage({
           ? "all"
           : current,
       );
-      setStorage((current) =>
-        current === "savia" || available.has(current) ? current : "savia",
-      );
     } else {
-      setConnectedProviders([]);
-      setStorage("savia");
-      setStorageFilter("all");
+      if (isReadAccessDenied(providerResult.reason)) {
+        setConnectedProviders([]);
+        setStorageFilter("all");
+      }
       setProviderError(t("Could not load connected storage providers."));
     }
     if (documentsResult.status === "fulfilled") {
@@ -316,6 +315,12 @@ export function OfficeSuitePage({
   const hasOneDrive = connectedProviders.some((entry) =>
     entry.provider.startsWith("onedrive_"),
   );
+  const storageUnavailable =
+    storage !== "savia" &&
+    !connectedProviders.some((entry) => entry.provider === storage);
+  const canSaveToStorage =
+    storage === "savia" ||
+    (!connectedLoading && !providerError && !storageUnavailable);
   async function removeDocument() {
     if (!deleteTarget || deletingRef.current) return;
     const target = deleteTarget;
@@ -370,7 +375,7 @@ export function OfficeSuitePage({
   }
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (creatingRef.current || !name.trim()) return;
+    if (creatingRef.current || !name.trim() || !canSaveToStorage) return;
     const context = contextGeneration.current;
     creatingRef.current = true;
     setCreating(true);
@@ -584,6 +589,13 @@ export function OfficeSuitePage({
                 className="h-11 w-full rounded-md border border-input bg-background pl-10 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10"
               >
                 <option value="savia">{t("Savia (default)")}</option>
+                {storage !== "savia" && storageUnavailable && (
+                  <option value={storage} disabled>
+                    {t("%{provider} (unavailable)", {
+                      provider: cloudProviderLabel(storage),
+                    })}
+                  </option>
+                )}
                 {connectedProviders.map((provider) => (
                   <option key={provider.provider} value={provider.provider}>
                     {cloudProviderLabel(provider.provider)}
@@ -597,8 +609,19 @@ export function OfficeSuitePage({
                 "Savia stores the document content. Connected-drive entries save a reference in Savia.",
               )}
             </p>
+            {storage !== "savia" && connectedLoading && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("Checking connected storage…")}
+              </p>
+            )}
+            {storageUnavailable && !connectedLoading && !providerError && (
+              <p role="alert" className="text-sm text-destructive">
+                {t("Choose an available storage location before saving.")}
+              </p>
+            )}
             {!connectedLoading &&
             !providerError &&
+            storage === "savia" &&
             !connectedProviders.length ? (
               <p className="text-xs text-muted-foreground">
                 {t(
@@ -648,7 +671,7 @@ export function OfficeSuitePage({
             <Button
               type="submit"
               className="max-sm:h-11"
-              disabled={creating || !name.trim()}
+              disabled={creating || !name.trim() || !canSaveToStorage}
             >
               <Plus className="size-4" aria-hidden="true" />
               {t(creating ? "Creating…" : "Create and save")}

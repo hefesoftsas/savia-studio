@@ -138,6 +138,21 @@ export const officeSuiteMessages = {
     "Savia (default)",
     "Savia (padrão)",
   ],
+  "%{provider} (unavailable)": [
+    "%{provider} (no disponible)",
+    "%{provider} (unavailable)",
+    "%{provider} (indisponível)",
+  ],
+  "Checking connected storage…": [
+    "Comprobando el almacenamiento conectado…",
+    "Checking connected storage…",
+    "Verificando o armazenamento conectado…",
+  ],
+  "Choose an available storage location before saving.": [
+    "Elige un destino de almacenamiento disponible para guardar.",
+    "Choose an available storage location before saving.",
+    "Escolha um local de armazenamento disponível antes de salvar.",
+  ],
   "Savia stores the document content. Connected-drive entries save a reference in Savia.":
     [
       "Savia guarda el contenido del documento. Los documentos de unidades conectadas guardan una referencia en Savia.",

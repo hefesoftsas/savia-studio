@@ -77,6 +77,9 @@ server-side Nango connection belonging to the caller. OAuth tokens and Nango
 connection identifiers are never exposed to the frontend.
 The connection is checked again immediately before creation; changing the
 connected account cancels that attempt before sending a provider request.
+If Office cannot confirm the selected storage, the form keeps the draft and its
+destination. Retry the storage lookup or explicitly choose an available location
+before saving.
 OneDrive file identifiers are retained as opaque values, while editor links
 are validated separately.
 
