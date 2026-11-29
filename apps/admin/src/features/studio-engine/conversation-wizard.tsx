@@ -70,6 +70,7 @@ import "./conversation-wizard.css";
 import { useDependentOptions } from "./dependent-options";
 import {
   AttachmentQueueProvider,
+  attachmentSaveMayHaveCommitted,
   releaseUnavailableAttachmentUploads,
   temporaryAttachmentsToDiscardOnClose,
   updateUploadingFiles,
@@ -322,6 +323,7 @@ export default function ConversationWizard({
   const [savedRecordId, setSavedRecordId] = useState(() =>
     String(values.id ?? ""),
   );
+  const unconfirmedAttachmentCreate = useRef(false);
   const confirmedWrite = useRef<
     | {
         record: StudioRecord;
@@ -370,6 +372,7 @@ export default function ConversationWizard({
     setTemporaryAttachments([]);
     setAttachmentVersion(0);
     setSavedRecordId(String(values.id ?? ""));
+    unconfirmedAttachmentCreate.current = false;
     confirmedWrite.current = undefined;
   }, [editorKey, values.id]);
   const replaceTemporaryAttachments = (
@@ -394,7 +397,7 @@ export default function ConversationWizard({
     return true;
   };
   const setAttachmentFiles = (field: string, files: File[]) => {
-    if (saving.current) return;
+    if (submitLocked.current) return;
     for (const previous of queuedAttachmentsRef.current[field] ?? [])
       if (!files.includes(previous))
         handledAttachmentsRef.current.delete(previous);
@@ -409,7 +412,7 @@ export default function ConversationWizard({
   };
   const retryAttachment = (field: string, file: File) => {
     if (
-      saving.current ||
+      submitLocked.current ||
       !failedAttachments.some(
         (failure) => failure.field === field && failure.file === file,
       )
@@ -449,7 +452,7 @@ export default function ConversationWizard({
         void onUploadTemporaryAttachment(
           field,
           file,
-          savedRecordId || undefined,
+          confirmedWrite.current?.record.id || savedRecordId || undefined,
         )
           .then((attachment) => {
             if (
@@ -528,7 +531,7 @@ export default function ConversationWizard({
   const root = useRef<HTMLDivElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     continueButton = useRef<HTMLButtonElement>(null),
-    saving = useRef(false);
+    submitLocked = useRef(false);
   const steps = object.config.studio!.wizard!.steps;
   const onValues = useCallback((data: Record<string, unknown>) => {
     setLive((previous) =>
@@ -641,7 +644,7 @@ export default function ConversationWizard({
     continueButton.current?.click();
   }
   async function submit(data: Record<string, unknown>) {
-    if (saving.current || saved) return;
+    if (cancelledRef.current || submitLocked.current) return;
     setError("");
     setErrors({});
     const validated = validateRecord(object, data, validationLocale);
@@ -715,6 +718,7 @@ export default function ConversationWizard({
     }
     if (
       !confirmedWrite.current &&
+      !unconfirmedAttachmentCreate.current &&
       restartTemporaryUploads(expiredAttachmentIds(temporary))
     )
       return;
@@ -722,7 +726,7 @@ export default function ConversationWizard({
     if (retainSubmittedTemporaryAttachments)
       for (const attachment of temporary)
         retainedAttachmentIds.current.add(attachment.id);
-    saving.current = true;
+    submitLocked.current = true;
     setBusy(true);
     try {
       const attachments = fieldEntries(object).flatMap(([field, definition]) =>
@@ -747,6 +751,7 @@ export default function ConversationWizard({
             : await onSave(validated.data);
       }
       if (savedResult) {
+        unconfirmedAttachmentCreate.current = false;
         confirmedWrite.current = {
           record: savedResult,
           payload,
@@ -784,6 +789,14 @@ export default function ConversationWizard({
       onSaved?.(savedResult);
       setSaved(true);
     } catch (e) {
+      submitLocked.current = false;
+      if (
+        !values.id &&
+        !confirmedWrite.current &&
+        temporary.length &&
+        attachmentSaveMayHaveCommitted(e)
+      )
+        unconfirmedAttachmentCreate.current = true;
       if (!(
         !cancelledRef.current &&
         e instanceof TemporaryAttachmentUnavailableError &&
@@ -792,7 +805,6 @@ export default function ConversationWizard({
         setError((e as Error).message);
     } finally {
       submittedAttachments.current = [];
-      saving.current = false;
       setBusy(false);
       setUploadingAttachments({});
     }

@@ -22,6 +22,7 @@ const futureAttachmentExpiry = () =>
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 it("keeps email and calendar date after another field changes and submits them", async () => {
@@ -385,13 +386,15 @@ it.each([false, true])(
 );
 
 it.each([
-  { conversation: false, beforeSave: true },
-  { conversation: true, beforeSave: true },
-  { conversation: false, beforeSave: false },
-  { conversation: true, beforeSave: false },
+  { conversation: false, beforeSave: true, lostSave: false },
+  { conversation: true, beforeSave: true, lostSave: false },
+  { conversation: false, beforeSave: false, lostSave: false },
+  { conversation: true, beforeSave: false, lostSave: false },
+  { conversation: false, beforeSave: false, lostSave: true },
+  { conversation: true, beforeSave: false, lostSave: true },
 ])(
-  "reloads only the unavailable attachment (conversation: $conversation, before saving: $beforeSave)",
-  async ({ conversation, beforeSave }) => {
+  "reloads only the unavailable attachment (conversation: $conversation, before saving: $beforeSave, lost save response: $lostSave)",
+  async ({ conversation, beforeSave, lostSave }) => {
     const files = ["contract.pdf", "appendix.pdf"].map(
       (name) => new File(["test"], name, { type: "application/pdf" }),
     );
@@ -408,9 +411,11 @@ it.each([
       version: 1,
       expiresAt,
     });
+    const now = Date.now();
+    const laterExpiry = new Date(now + 180_000).toISOString();
     const upload = vi
       .fn()
-      .mockResolvedValueOnce(draft("kept", files[1]))
+      .mockResolvedValueOnce(draft("kept", files[1], laterExpiry))
       .mockResolvedValueOnce(
         draft(
           "original",
@@ -418,7 +423,7 @@ it.each([
           beforeSave ? "2000-01-01T00:00:00Z" : undefined,
         ),
       )
-      .mockResolvedValueOnce(draft("refreshed", files[0]));
+      .mockResolvedValueOnce(draft("refreshed", files[0], laterExpiry));
     const fetcher = vi.fn(async (path: string) => {
       if (!path.endsWith("/attach")) return Response.json({ data: [] });
       const id = path.split("/").at(-2);
@@ -431,6 +436,10 @@ it.each([
     });
     vi.stubGlobal("fetch", fetcher);
     const save = vi.fn(async () => ({ id: "record-1" }));
+    const interruptedSave = conversation
+      ? new DOMException("The save response was aborted", "AbortError")
+      : new TypeError("Failed to fetch");
+    if (lostSave) save.mockRejectedValueOnce(interruptedSave);
     const done = vi.fn();
     const config = makeConfig({
       contract: {
@@ -481,6 +490,11 @@ it.each([
     fireEvent.click(
       await screen.findByRole("button", { name: "Guardar registro" }),
     );
+    if (lostSave) {
+      await screen.findByText(interruptedSave.message);
+      vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
+      fireEvent.click(saveButton());
+    }
     await waitFor(() =>
       expect(upload).toHaveBeenNthCalledWith(
         3,
@@ -489,11 +503,12 @@ it.each([
         beforeSave ? undefined : "record-1",
       ),
     );
-    expect(save).toHaveBeenCalledTimes(beforeSave ? 0 : 1);
+    expect(save).toHaveBeenCalledTimes(beforeSave ? 0 : lostSave ? 2 : 1);
     await waitFor(() => expect(saveButton().disabled).toBe(false));
     fireEvent.click(saveButton());
     await waitFor(() => expect(done).toHaveBeenCalledOnce());
-    expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(lostSave ? 2 : 1);
+    if (lostSave) expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
     expect(upload).toHaveBeenCalledTimes(3);
     const associations = fetcher.mock.calls
       .map(([path]) => path)
