@@ -301,6 +301,135 @@ it("edits a saved boolean condition as a boolean", () => {
   });
 });
 
+const threshold: AccessPredicate = {
+  field: "score",
+  op: "gte",
+  value: { literal: 5 },
+};
+const creator: AccessPredicate = {
+  field: "$createdBy",
+  op: "eq",
+  value: { variable: "principalId" },
+};
+const incompleteCondition: AccessPredicate = {
+  field: "",
+  op: "eq",
+  value: { literal: "" },
+};
+
+it.each<{
+  description: string;
+  value: AccessPredicate;
+  mode: "and" | "or" | "condition";
+  expected: AccessPredicate;
+}>([
+  {
+    description: "combining an existing single filter",
+    value: threshold,
+    mode: "and",
+    expected: { and: [threshold] },
+  },
+  {
+    description: "combining the creator filter",
+    value: creator,
+    mode: "or",
+    expected: { or: [creator] },
+  },
+  {
+    description: "switching a group to any conditions",
+    value: { and: [threshold, creator] },
+    mode: "or",
+    expected: { or: [threshold, creator] },
+  },
+  {
+    description: "switching a group to all conditions",
+    value: { or: [threshold, creator] },
+    mode: "and",
+    expected: { and: [threshold, creator] },
+  },
+  {
+    description: "starting a group from all records",
+    value: { all: true },
+    mode: "or",
+    expected: { or: [incompleteCondition] },
+  },
+  {
+    description: "unwrapping a group with one field filter",
+    value: { and: [{ or: [threshold] }] },
+    mode: "condition",
+    expected: threshold,
+  },
+  {
+    description: "replacing a group with multiple filters",
+    value: { and: [threshold, creator] },
+    mode: "condition",
+    expected: incompleteCondition,
+  },
+  {
+    description: "replacing a creator preset with a field filter",
+    value: { and: [creator] },
+    mode: "condition",
+    expected: incompleteCondition,
+  },
+])(
+  "preserves saved conditions while $description",
+  ({ value, mode, expected }) => {
+    const changed = vi.fn();
+    render(
+      <PredicateEditor
+        value={value}
+        onChange={changed}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: true,
+          restricted: false,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getAllByLabelText("Record scope")[0]!, {
+      target: { value: mode },
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(expected);
+  },
+);
+
+it.each([
+  { comparison: "eq", expected: { literal: null } },
+  { comparison: "gt", expected: { literal: Number.NaN } },
+] as const)(
+  "switches a single-value membership to $comparison safely",
+  ({ comparison, expected }) => {
+    const changed = vi.fn();
+    render(
+      <PredicateEditor
+        value={{ field: "score", op: "in", values: [{ literal: null }] }}
+        onChange={changed}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Comparison"), {
+      target: { value: comparison },
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      field: "score",
+      op: comparison,
+      value: expected,
+    });
+  },
+);
+
 it("submits a new role from the header action and normalizes its identifier", async () => {
   const onSave = vi.fn().mockResolvedValue({ id: "new-role" });
   render(

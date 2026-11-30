@@ -27,6 +27,23 @@ const emptyCondition = (): AccessPredicate => ({
 const selectClass =
   "h-11 rounded-md border bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring sm:h-9";
 
+function isCreatorPreset(condition: Condition) {
+  return (
+    condition.field === "$createdBy" &&
+    condition.op === "eq" &&
+    "variable" in condition.value &&
+    condition.value.variable === "principalId"
+  );
+}
+
+function singleFieldCondition(value: AccessPredicate): Condition | undefined {
+  if ("field" in value) return isCreatorPreset(value) ? undefined : value;
+  if ("all" in value) return;
+  const conditions = "and" in value ? value.and : value.or;
+  const first = conditions[0];
+  if (conditions.length === 1 && first) return singleFieldCondition(first);
+}
+
 function changeComparison(
   condition: Condition,
   op: Condition["op"],
@@ -39,7 +56,11 @@ function changeComparison(
       op,
       values: condition.op === "in" ? condition.values : [condition.value],
     };
-  const value = condition.op === "in" ? incompleteOperand() : condition.value;
+  const value =
+    condition.op === "in"
+      ? ((condition.values.length === 1 ? condition.values[0] : undefined) ??
+        incompleteOperand())
+      : condition.value;
   const invalidForOrder =
     "literal" in value &&
     (value.literal === null || typeof value.literal === "boolean");
@@ -158,10 +179,7 @@ export function PredicateEditor({
         ? "and"
         : "or" in value
           ? "or"
-          : value.field === "$createdBy" &&
-              value.op === "eq" &&
-              "variable" in value.value &&
-              value.value.variable === "principalId"
+          : isCreatorPreset(value)
             ? "own"
             : "condition";
   return (
@@ -172,6 +190,15 @@ export function PredicateEditor({
         value={mode}
         onChange={(e) => {
           const m = e.target.value;
+          if (m === "and" || m === "or") {
+            const savedConditions =
+              "and" in value ? value.and : "or" in value ? value.or : undefined;
+            const conditions =
+              savedConditions ??
+              ("field" in value ? [value] : [emptyCondition()]);
+            onChange(m === "and" ? { and: conditions } : { or: conditions });
+            return;
+          }
           onChange(
             m === "all"
               ? { all: true }
@@ -181,15 +208,7 @@ export function PredicateEditor({
                     op: "eq",
                     value: { variable: "principalId" },
                   }
-                : m === "and"
-                  ? { and: [emptyCondition()] }
-                  : m === "or"
-                    ? { or: [emptyCondition()] }
-                    : {
-                        field: "",
-                        op: "eq",
-                        value: { literal: "" },
-                      },
+                : (singleFieldCondition(value) ?? emptyCondition()),
           );
         }}
       >
