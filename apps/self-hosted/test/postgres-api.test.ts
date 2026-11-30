@@ -190,6 +190,49 @@ it.skipIf(!postgresTestUrl)(
             },
             201,
           );
+        const catalog = await json(base + "/objects");
+        const menu = {
+          version: 1,
+          blocks: [
+            {
+              kind: "section",
+              id: "items",
+              label: "Items",
+              screens: ["target_items", "source_items"],
+            },
+          ],
+        };
+        const updatedMenu = await json(base + "/objects/reorder", "PUT", {
+          layout: menu,
+          expectedRevision: catalog.menuLayoutRevision,
+        });
+        expect(updatedMenu).toMatchObject({
+          data: menu,
+          revision: expect.any(String),
+        });
+        await json(
+          base + "/objects/reorder",
+          "PUT",
+          {
+            layout: catalog.menuLayout,
+            expectedRevision: catalog.menuLayoutRevision,
+          },
+          409,
+        );
+        expect(await json(base + "/objects")).toMatchObject({
+          menuLayout: updatedMenu.data,
+          menuLayoutRevision: updatedMenu.revision,
+          data: [
+            {
+              name: "target_items",
+              config: { studio: { screen: { order: 0 } } },
+            },
+            {
+              name: "source_items",
+              config: { studio: { screen: { order: 1 } } },
+            },
+          ],
+        });
         const definition = {
           sourceObject: "source_items",
           targetObject: "target_items",

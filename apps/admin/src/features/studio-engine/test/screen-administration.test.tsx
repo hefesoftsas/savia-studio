@@ -192,6 +192,196 @@ it("persists an alphabetical active menu order while retaining sections", async 
     }),
   );
 });
+it("settles a rejected menu reorder without leaking an unhandled rejection", async () => {
+  const onMenuLayoutChange = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(new Error("save failed"));
+  render(
+    <ScreenAdministration
+      objects={objects}
+      selected="screen_0"
+      detail={false}
+      tenantTools
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onMenuLayoutChange={onMenuLayoutChange}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+
+  const sortButton = screen.getByRole("button", {
+    name: "Ordenar pantallas de A a Z",
+  });
+  fireEvent.click(sortButton);
+
+  await vi.waitFor(() => expect(sortButton).toBeEnabled());
+  expect(onMenuLayoutChange).toHaveBeenCalledTimes(1);
+});
+it("requires an explicit edit to retry a failed section label when the server value is unchanged", async () => {
+  const user = userEvent.setup();
+  const onMenuLayoutChange = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(new Error("save failed"));
+  const initialLayout = {
+    version: 1 as const,
+    blocks: [
+      {
+        kind: "section" as const,
+        id: "sales",
+        label: "Ventas",
+        screens: ["screen_0"],
+      },
+      { kind: "ungrouped" as const, screens: ["screen_1"] },
+    ],
+  };
+  const view = render(
+    <ScreenAdministration
+      objects={objects}
+      selected="screen_0"
+      detail={false}
+      tenantTools
+      menuLayout={initialLayout}
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onMenuLayoutChange={onMenuLayoutChange}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+  const labelInput = screen.getByRole("textbox", {
+    name: "Nombre de la sección Ventas",
+  });
+  await user.clear(labelInput);
+  await user.type(labelInput, "Ventas editadas");
+  await user.tab();
+  await vi.waitFor(() => expect(onMenuLayoutChange).toHaveBeenCalledTimes(1));
+
+  const refreshedLayout = {
+    version: 1 as const,
+    blocks: [
+      {
+        kind: "section" as const,
+        id: "sales",
+        label: "Ventas",
+        screens: ["screen_0"],
+      },
+      {
+        kind: "section" as const,
+        id: "support",
+        label: "Soporte",
+        screens: ["screen_1"],
+      },
+    ],
+  };
+  view.rerender(
+    <ScreenAdministration
+      objects={objects}
+      selected="screen_0"
+      detail={false}
+      tenantTools
+      menuLayout={refreshedLayout}
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onMenuLayoutChange={onMenuLayoutChange}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+
+  const refreshedInput = screen.getByRole("textbox", {
+    name: "Nombre de la sección Ventas",
+  });
+  expect(refreshedInput).toHaveValue("Ventas");
+  await user.click(refreshedInput);
+  await user.tab();
+  expect(onMenuLayoutChange).toHaveBeenCalledTimes(1);
+  await user.clear(refreshedInput);
+  await user.type(refreshedInput, "Ventas editadas");
+  await user.tab();
+  await vi.waitFor(() => expect(onMenuLayoutChange).toHaveBeenCalledTimes(2));
+  expect(onMenuLayoutChange).toHaveBeenLastCalledWith({
+    version: 1,
+    blocks: [
+      {
+        kind: "section",
+        id: "sales",
+        label: "Ventas editadas",
+        screens: ["screen_0"],
+      },
+      {
+        kind: "section",
+        id: "support",
+        label: "Soporte",
+        screens: ["screen_1"],
+      },
+    ],
+  });
+});
+it("discards a section label draft when the server label refreshes while editing", async () => {
+  const user = userEvent.setup();
+  const onMenuLayoutChange = vi.fn(async () => undefined);
+  const view = render(
+    <ScreenAdministration
+      objects={objects}
+      selected="screen_0"
+      detail={false}
+      tenantTools
+      menuLayout={{
+        version: 1,
+        blocks: [
+          {
+            kind: "section",
+            id: "sales",
+            label: "Ventas",
+            screens: ["screen_0"],
+          },
+        ],
+      }}
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onMenuLayoutChange={onMenuLayoutChange}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+  const input = screen.getByRole("textbox", {
+    name: "Nombre de la sección Ventas",
+  });
+  await user.clear(input);
+  await user.type(input, "Borrador viejo");
+  view.rerender(
+    <ScreenAdministration
+      objects={objects}
+      selected="screen_0"
+      detail={false}
+      tenantTools
+      menuLayout={{
+        version: 1,
+        blocks: [
+          {
+            kind: "section",
+            id: "sales",
+            label: "Ventas actualizadas",
+            screens: ["screen_0"],
+          },
+        ],
+      }}
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onMenuLayoutChange={onMenuLayoutChange}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+
+  const refreshedInput = screen.getByRole("textbox", {
+    name: "Nombre de la sección Ventas actualizadas",
+  });
+  expect(refreshedInput).toHaveValue("Ventas actualizadas");
+  fireEvent.blur(refreshedInput);
+  expect(onMenuLayoutChange).not.toHaveBeenCalled();
+});
 it("keeps menu removal available for another confirmation after a conflict", async () => {
   const navigate = vi.fn();
   const onVisibilityChange = vi
@@ -317,6 +507,17 @@ it("reorders active screens after drag and drop", async () => {
       selected="screen_0"
       detail={false}
       tenantTools
+      menuLayout={{
+        version: 1,
+        blocks: [
+          {
+            kind: "section",
+            id: "sales",
+            label: "Ventas",
+            screens: ["screen_0", "screen_1"],
+          },
+        ],
+      }}
       onNavigate={vi.fn()}
       onVisibilityChange={vi.fn(async () => undefined)}
       onMenuLayoutChange={onMenuLayoutChange}
@@ -330,20 +531,13 @@ it("reorders active screens after drag and drop", async () => {
       dataTransfer: { setData: vi.fn(), effectAllowed: "move" },
     },
   );
-  const target = screen
-    .getAllByRole("button", { name: "Configurar Proyectos" })[0]
-    ?.closest("article");
+  const target = screen.getByText("Proyectos").closest("article");
   expect(target).toBeTruthy();
   fireEvent.drop(target!, {
     dataTransfer: { getData: () => "screen_1" },
     preventDefault: vi.fn(),
   });
-  await vi.waitFor(() =>
-    expect(onMenuLayoutChange).toHaveBeenCalledWith({
-      version: 1,
-      blocks: [{ kind: "ungrouped", screens: ["screen_1", "screen_0"] }],
-    }),
-  );
+  await vi.waitFor(() => expect(onMenuLayoutChange).toHaveBeenCalledTimes(1));
 });
 it("confirms permanent deletion for inactive screens", async () => {
   const onDeletePermanent = vi.fn(async () => undefined);

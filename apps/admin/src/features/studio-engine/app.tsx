@@ -169,6 +169,7 @@ import {
 import {
   getMenuBlocks,
   reconcileMenuLayout,
+  screenNamesFromLayout,
   type ScreenMenuLayout,
 } from "@savia/studio-shared/screen-menu-layout";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
@@ -196,6 +197,12 @@ import { CustomPluginFrame } from "./custom-plugin-frame";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 import "./screen-manager.css";
 const studioAppMessages = { ...automationMessages, ...studioMessages };
+
+type ScreenCatalog = {
+  data: StudioObject[];
+  menuLayout?: ScreenMenuLayout | null;
+  menuLayoutRevision?: string;
+};
 const workspaceStudioViews = new Set([
   "audit",
   "collection-sources",
@@ -481,10 +488,8 @@ function App({
     query: { enabled: ready, staleTime: 5 * 60_000 },
   });
   const objectAccessDenied = isReadAccessDenied(objectsQuery.error);
-  const objectsResponse = objectsQuery.data as unknown as {
-    data?: StudioObject[];
-    menuLayout?: ScreenMenuLayout | null;
-  };
+  const objectsResponse = objectsQuery.data as unknown as
+    ScreenCatalog | undefined;
   const objects = objectsResponse?.data ?? [];
   const menuLayout = objectsResponse?.menuLayout ?? null;
   const [{ location, editor }, setNavigation] = useState(() => ({
@@ -1103,14 +1108,92 @@ function App({
     }
   };
   const saveMenuLayout = async (layout: ScreenMenuLayout) => {
-    try {
-      await api("/objects/reorder", "PUT", { layout });
-      await refresh();
-      toast.success(t("Menú de pantallas actualizado"));
-    } catch (error) {
-      toast.error((error as Error).message);
-      throw error;
+    if (!sameWorkspace()) return;
+    const request = createStudioRequest(runtime);
+    const expectedRevision = objectsResponse?.menuLayoutRevision;
+    const catalogKey = getListObjectsQueryKey();
+    type MenuLayoutReceipt = { data: ScreenMenuLayout; revision: string };
+    let receipt: MenuLayoutReceipt | undefined;
+    let conflict = false;
+    if (expectedRevision) {
+      try {
+        const result = await request<MenuLayoutReceipt>(
+          "/objects/reorder",
+          "PUT",
+          {
+            layout,
+            expectedRevision,
+          },
+        );
+        if (result?.data && result.revision) receipt = result;
+      } catch (error) {
+        if (!sameWorkspace()) return;
+        conflict = (error as { status?: unknown } | null)?.status === 409;
+        if (!conflict && !writeMayHaveCommitted(error)) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : t("No se pudo guardar el menú de pantallas."),
+          );
+          throw error;
+        }
+      }
     }
+    if (!sameWorkspace()) return;
+    const latest = await request<ScreenCatalog>("/objects", "GET", undefined, {
+      cache: "no-store",
+    }).catch(() => undefined);
+    if (!sameWorkspace()) return;
+    const freshCatalog =
+      latest?.menuLayoutRevision && Array.isArray(latest.data)
+        ? latest
+        : undefined;
+    if (freshCatalog || receipt) {
+      await activeQueryClient.cancelQueries({
+        queryKey: catalogKey,
+        exact: true,
+      });
+      if (!sameWorkspace()) return;
+      if (freshCatalog)
+        activeQueryClient.setQueryData(catalogKey, freshCatalog);
+      else if (receipt) {
+        const { data: menuLayout, revision: menuLayoutRevision } = receipt;
+        activeQueryClient.setQueryData<ScreenCatalog>(
+          catalogKey,
+          (previous) =>
+            previous && { ...previous, menuLayout, menuLayoutRevision },
+        );
+      }
+    }
+
+    const storedLayout = freshCatalog?.menuLayout;
+    // The server may append active screens that the editor does not display.
+    const activeNames = storedLayout ? screenNamesFromLayout(storedLayout) : [];
+    const matchesStored =
+      storedLayout &&
+      screenNamesFromLayout(layout).every((name) =>
+        activeNames.includes(name),
+      ) &&
+      JSON.stringify(reconcileMenuLayout(layout, activeNames)) ===
+        JSON.stringify(storedLayout);
+    if (receipt || (expectedRevision && !conflict && matchesStored)) {
+      toast.success(t("Menú de pantallas actualizado"));
+      return;
+    }
+
+    const message = freshCatalog
+      ? conflict
+        ? t(
+            "El menú cambió mientras lo editabas. Revisa la versión actual y vuelve a aplicar tu cambio.",
+          )
+        : t(
+            "El cambio no se confirmó. Revisa el menú actualizado e inténtalo de nuevo.",
+          )
+      : t(
+          "No se pudo verificar el menú. Recarga la lista antes de volver a intentarlo.",
+        );
+    toast.error(message);
+    throw new Error(message);
   };
   const loadScreenDeletionPreview = useCallback(
     async (target: StudioObject) => {
@@ -1138,10 +1221,6 @@ function App({
     const request = createStudioRequest(runtime);
     const path = `/objects/${encodeURIComponent(target.name)}`;
     const catalogKey = getListObjectsQueryKey();
-    type ScreenCatalog = {
-      data: StudioObject[];
-      menuLayout?: ScreenMenuLayout | null;
-    };
     type DeleteReceipt = {
       deleted: true;
       deletedRecords: number;

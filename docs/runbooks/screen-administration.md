@@ -67,6 +67,12 @@ No todas las pantallas necesitan mostrarse en la barra lateral izquierda del CRM
 Studio retrieves the current screen version from the backend before each
 visibility change. After a conflict, another attempt starts with a fresh version.
 
+Menu edits use the revision of the menu Studio displayed. If another
+administrator saves first, Studio loads the latest layout. Review that layout
+and apply your change again. Studio saves section layout and screen order in
+one transaction. If the response is interrupted, Studio reads the current
+menu from the backend before confirming the result.
+
 ## Creación desde archivo Excel o CSV (Spreadsheet Generator)
 
 Desde la barra de administración de pantallas o el diálogo de nueva pantalla se puede invocar «Desde Excel o CSV» para generar de forma asistida una colección y su pantalla:

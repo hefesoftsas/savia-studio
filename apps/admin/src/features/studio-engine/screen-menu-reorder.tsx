@@ -101,6 +101,8 @@ export default function ScreenMenuReorder({
     setPending(true);
     try {
       await onMenuLayoutChange(next);
+    } catch {
+      // The owning app reports the failure and refreshes the authoritative layout.
     } finally {
       setPending(false);
       finishDrag();
@@ -206,6 +208,7 @@ export default function ScreenMenuReorder({
           event.preventDefault();
           const sourceName = event.dataTransfer.getData(screenDragType);
           if (!sourceName) return;
+          event.stopPropagation();
           if (sectionId) {
             void handleScreenDrop(sourceName, {
               kind: "section",
@@ -247,6 +250,7 @@ export default function ScreenMenuReorder({
             event.preventDefault();
             const sourceName = event.dataTransfer.getData(screenDragType);
             if (!sourceName) return;
+            event.stopPropagation();
             if (sectionId) {
               void handleScreenDrop(sourceName, {
                 kind: "section",
@@ -390,6 +394,7 @@ export default function ScreenMenuReorder({
                   <GripVertical aria-hidden="true" />
                 </button>
                 <Input
+                  key={`${block.id}:${block.label}`}
                   className="screen-admin-menu-section-label"
                   aria-label={t("Nombre de la sección %{v1}", {
                     v1: block.label,
@@ -397,11 +402,17 @@ export default function ScreenMenuReorder({
                   defaultValue={block.label}
                   disabled={pending}
                   onBlur={(event) => {
+                    const input = event.currentTarget;
                     const label = event.target.value.trim();
-                    if (!label || label === block.label) return;
+                    if (!label || label === block.label) {
+                      input.value = input.defaultValue;
+                      return;
+                    }
                     void persistMenuLayout(
                       renameMenuSection(activeLayout, block.id, label),
-                    );
+                    ).then(() => {
+                      input.value = input.defaultValue;
+                    });
                   }}
                 />
                 <Tooltip>

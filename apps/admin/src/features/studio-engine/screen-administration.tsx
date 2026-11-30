@@ -310,6 +310,8 @@ export default function ScreenAdministration({
     setPendingScreen("__menu__");
     try {
       await onMenuLayoutChange(next);
+    } catch {
+      // The owning app reports the failure and refreshes the authoritative layout.
     } finally {
       setPendingScreen(null);
       finishScreenDrag();
@@ -491,6 +493,7 @@ export default function ScreenAdministration({
             event.preventDefault();
             const sourceName = event.dataTransfer.getData(screenDragType);
             if (!sourceName) return;
+            event.stopPropagation();
             if (sectionId) {
               void handleScreenDrop(sourceName, {
                 kind: "section",
@@ -1121,6 +1124,7 @@ export default function ScreenAdministration({
                                 <GripVertical aria-hidden="true" />
                               </button>
                               <Input
+                                key={`${block.id}:${block.label}`}
                                 className="screen-admin-menu-section-label"
                                 aria-label={t("Nombre de la sección %{v1}", {
                                   v1: block.label,
@@ -1128,15 +1132,21 @@ export default function ScreenAdministration({
                                 defaultValue={block.label}
                                 disabled={pendingScreen === "__menu__"}
                                 onBlur={(event) => {
+                                  const input = event.currentTarget;
                                   const label = event.target.value.trim();
-                                  if (!label || label === block.label) return;
+                                  if (!label || label === block.label) {
+                                    input.value = input.defaultValue;
+                                    return;
+                                  }
                                   void persistMenuLayout(
                                     renameMenuSection(
                                       activeLayout,
                                       block.id,
                                       label,
                                     ),
-                                  );
+                                  ).then(() => {
+                                    input.value = input.defaultValue;
+                                  });
                                 }}
                               />
                               <Tooltip>

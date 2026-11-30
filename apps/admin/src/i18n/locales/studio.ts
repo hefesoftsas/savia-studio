@@ -1617,6 +1617,29 @@ export const studioMessages = {
     "Could not update screen visibility.",
     "Não foi possível atualizar a visibilidade da tela.",
   ],
+  "No se pudo guardar el menú de pantallas.": [
+    "No se pudo guardar el menú de pantallas.",
+    "Could not save the screen menu.",
+    "Não foi possível salvar o menu de telas.",
+  ],
+  "El menú cambió mientras lo editabas. Revisa la versión actual y vuelve a aplicar tu cambio.":
+    [
+      "El menú cambió mientras lo editabas. Revisa la versión actual y vuelve a aplicar tu cambio.",
+      "The menu changed while you were editing it. Review the current menu and apply your change again.",
+      "O menu mudou durante a edição. Revise a versão atual e aplique a alteração novamente.",
+    ],
+  "El cambio no se confirmó. Revisa el menú actualizado e inténtalo de nuevo.":
+    [
+      "El cambio no se confirmó. Revisa el menú actualizado e inténtalo de nuevo.",
+      "The change could not be confirmed. Review the updated menu and try again.",
+      "A alteração não foi confirmada. Revise o menu atualizado e tente novamente.",
+    ],
+  "No se pudo verificar el menú. Recarga la lista antes de volver a intentarlo.":
+    [
+      "No se pudo verificar el menú. Recarga la lista antes de volver a intentarlo.",
+      "Could not verify the menu. Reload the list before trying again.",
+      "Não foi possível verificar o menu. Recarregue a lista antes de tentar novamente.",
+    ],
   "Se eliminaron %{value0} registros de la pantalla «%{value1}»": [
     "Se eliminaron %{value0} registros de la pantalla «%{value1}»",
     "Deleted %{value0} records from the screen “%{value1}”",
