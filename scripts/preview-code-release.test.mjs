@@ -149,6 +149,32 @@ test("modified plugin project session selects only the frontend release pair", a
   });
 });
 
+test("member lookup changes select the frontend pair and the affected API", async (t) => {
+  const { cwd, commit } = releaseRepo(t);
+  const client = "apps/admin/src/api/access-control-client.ts";
+  const api = "apps/api/src/routes/access-control.ts";
+  commit(client, "export const client = 'base';\n");
+  const base = commit(api, "export const endpoint = 'base';\n");
+  const frontend = commit(client, "export const client = 'search';\n");
+  const combined = commit(api, "export const endpoint = 'search';\n");
+  assert.deepEqual(
+    await derivePreviewCodeScope({ base, head: frontend, cwd }),
+    {
+      base,
+      head: frontend,
+      targets: ["pluginEditor", "gateway"],
+    },
+  );
+  assert.deepEqual(
+    await derivePreviewCodeScope({ base, head: combined, cwd }),
+    {
+      base,
+      head: combined,
+      targets: ["api", "pluginEditor", "gateway"],
+    },
+  );
+});
+
 test("other additions, symlinks, binary content and removals keep the full release", async (t) => {
   const { cwd, git, commit } = releaseRepo(t);
   let base = commit("apps/admin/src/app.tsx", "export const view = null;\n");

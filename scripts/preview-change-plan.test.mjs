@@ -930,6 +930,7 @@ test("frontend source eligibility excludes tests and unrestricted TypeScript", (
     "apps/admin/src/page.tsx",
     "apps/admin/src/styles/page.css",
     "apps/admin/src/i18n/en.ts",
+    "apps/admin/src/api/access-control-client.ts",
     "apps/admin/src/components/admin/sidebar-navigation-layout.ts",
   ]) {
     assert.equal(
