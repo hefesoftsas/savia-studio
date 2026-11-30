@@ -58,6 +58,7 @@ const MY_DAY_WIDGET_TYPESCRIPT =
   /^apps\/admin\/src\/features\/my-day-widgets\/(?:agenda-messages|data|types|widget-messages|use-calendar-sources|use-my-day-bookings|use-my-day-mail|use-my-day-widgets)\.ts$/;
 const ADMIN_API_TYPESCRIPT = new Set([
   "apps/admin/src/api/personal-integrations-client.ts",
+  "apps/admin/src/api/user-preferences-client.ts",
   "apps/admin/src/features/notifications/client.ts",
   "apps/admin/src/features/studio-engine/api.ts",
   "apps/admin/src/features/companion/client.ts",

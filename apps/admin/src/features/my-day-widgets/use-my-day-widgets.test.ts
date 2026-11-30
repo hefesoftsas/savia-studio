@@ -248,6 +248,59 @@ describe("useMyDayWidgets", () => {
     );
   });
 
+  it("recovers an added widget when the server saved it but the response was lost", async () => {
+    const existing = { id: "saved", kind: "agenda" } as const;
+    const added = { id: "new", kind: "quick_task" } as const;
+    const preferences = createPreferences([existing]);
+    const { result } = renderHook(() => useMyDayWidgets(preferences as never));
+    await waitFor(() => expect(result.current.canEdit).toBe(true));
+    preferences.saveMyDayWidgets.mockImplementationOnce(async (next) => {
+      preferences.getMyDayWidgets.mockResolvedValue(next);
+      throw new TypeError("Failed to fetch");
+    });
+
+    await act(async () => {
+      expect(await result.current.add(added)).toBe(true);
+    });
+    expect(result.current.widgets.map(({ id }) => id)).toEqual([
+      "saved",
+      "new",
+    ]);
+    expect(preferences.saveMyDayWidgets).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      expect(await result.current.remove("saved")).toBe(true);
+    });
+    expect(result.current.widgets.map(({ id }) => id)).toEqual(["new"]);
+  });
+
+  it("blocks layout changes until the current layout can be read after an interrupted save", async () => {
+    const existing = { id: "saved", kind: "agenda" } as const;
+    const added = { id: "new", kind: "quick_task" } as const;
+    const preferences = createPreferences([existing]);
+    const { result } = renderHook(() => useMyDayWidgets(preferences as never));
+    await waitFor(() => expect(result.current.canEdit).toBe(true));
+    preferences.saveMyDayWidgets.mockRejectedValueOnce(
+      new TypeError("offline"),
+    );
+    preferences.getMyDayWidgets.mockRejectedValueOnce(new TypeError("offline"));
+
+    await act(async () => {
+      expect(await result.current.add(added)).toBe(false);
+    });
+    expect(result.current.widgets.map(({ id }) => id)).toEqual(["saved"]);
+    expect(result.current.readError).toBeDefined();
+    expect(result.current.canEdit).toBe(false);
+    await act(async () => {
+      expect(await result.current.remove("saved")).toBe(false);
+    });
+    expect(preferences.saveMyDayWidgets).toHaveBeenCalledOnce();
+
+    await act(async () => result.current.reload());
+    expect(result.current.canEdit).toBe(true);
+    expect(result.current.readError).toBeUndefined();
+  });
+
   it("persists widgets added to the layout", async () => {
     const preferences = createPreferences([]);
     const { result } = renderHook(() => useMyDayWidgets(preferences as never));
