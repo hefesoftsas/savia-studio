@@ -175,7 +175,13 @@ it("uploads an attachment immediately, then associates it when the record is sav
     target: { files: [file] },
   });
   await waitFor(() =>
-    expect(uploadTemporary).toHaveBeenCalledWith("contract", file, undefined),
+    expect(uploadTemporary).toHaveBeenCalledWith(
+      "contract",
+      file,
+      undefined,
+      undefined,
+      expect.any(String),
+    ),
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
@@ -332,6 +338,7 @@ it.each([false, true])(
             description: "",
             config,
           }}
+          temporaryUploadCreateRequestKey="create-scope-1"
           onSave={save}
           onUploadTemporaryAttachment={upload}
           onPersistTemporaryAttachments={persist}
@@ -368,6 +375,12 @@ it.each([false, true])(
       failed,
       failed,
     ]);
+    expect(upload.mock.calls[0][4]).toEqual(expect.any(String));
+    expect(upload.mock.calls[1][4]).toEqual(expect.any(String));
+    expect(upload.mock.calls[1][4]).not.toBe(upload.mock.calls[0][4]);
+    expect(upload.mock.calls[2][4]).toBe(upload.mock.calls[1][4]);
+    expect(upload.mock.calls[1][3]).toBe("create-scope-1");
+    expect(upload.mock.calls[2][3]).toBe("create-scope-1");
     if (conversation)
       fireEvent.click(
         screen.getByRole("button", { name: "Revisar respuestas" }),
@@ -382,6 +395,75 @@ it.each([false, true])(
       ]),
     );
     expect(save).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([false, true])(
+  "uses a fresh upload key after a draft is confirmed unavailable (conversation: %s)",
+  async (conversation) => {
+    const file = new File(["contract"], "contract.pdf");
+    const attachment = {
+      id: "draft-1",
+      name: file.name,
+      field: "contract",
+      mime: file.type,
+      size: file.size,
+      version: 1,
+      expiresAt: futureAttachmentExpiry(),
+    };
+    const unavailable = Object.assign(new Error("Draft unavailable"), {
+      code: "ATTACHMENT_DRAFT_UNAVAILABLE",
+      status: 404,
+    });
+    const upload = vi
+      .fn()
+      .mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce(attachment);
+    const config = makeConfig({
+      contract: {
+        type: "R2Attachment",
+        label: "Contrato",
+        config: { maxFiles: 1 },
+      },
+    });
+    if (conversation)
+      config.studio = {
+        wizard: {
+          enabled: true,
+          steps: [{ id: "attachment", title: "Adjuntos" }],
+        },
+      };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DynamicForm
+          object={{
+            name: "contracts",
+            label: "Contratos",
+            description: "",
+            config,
+          }}
+          onSave={vi.fn().mockResolvedValue({ id: "record-1" })}
+          onUploadTemporaryAttachment={upload}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(await screen.findByTestId("file-picker-input"), {
+      target: { files: [file] },
+    });
+    const retry = await screen.findByRole("button", {
+      name: "Reintentar carga de contract.pdf",
+    });
+    const originalKey = upload.mock.calls[0][4];
+    expect(originalKey).toEqual(expect.any(String));
+    fireEvent.click(retry);
+
+    await waitFor(() =>
+      expect(screen.getByText("Archivo cargado")).toBeVisible(),
+    );
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[1][4]).toEqual(expect.any(String));
+    expect(upload.mock.calls[1][4]).not.toBe(originalKey);
   },
 );
 
@@ -501,6 +583,8 @@ it.each([
         "contract",
         files[0],
         beforeSave ? undefined : "record-1",
+        undefined,
+        expect.any(String),
       ),
     );
     expect(save).toHaveBeenCalledTimes(beforeSave ? 0 : lostSave ? 2 : 1);
@@ -510,6 +594,7 @@ it.each([
     expect(save).toHaveBeenCalledTimes(lostSave ? 2 : 1);
     if (lostSave) expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
     expect(upload).toHaveBeenCalledTimes(3);
+    expect(upload.mock.calls[1][4]).not.toBe(upload.mock.calls[2][4]);
     const associations = fetcher.mock.calls
       .map(([path]) => path)
       .filter((path) => path.endsWith("/attach"))

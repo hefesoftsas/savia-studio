@@ -7,7 +7,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { createStudioApp } from "../src/index";
 import { registerOperations, runAutomations } from "../src/operations";
-import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
+import {
+  cleanDeletedAttachmentObjects,
+  purgeExpiredTemporaryAttachments,
+} from "../src/attachment-deletions";
 import {
   createRecord,
   updateRecord,
@@ -72,6 +75,21 @@ async function uploadFile(field: string, file: File) {
   const body = (await response.json()) as { data?: unknown };
   expect(response.status, JSON.stringify(body)).toBe(201);
   return body;
+}
+function uploadDraft(
+  key: string,
+  file: File,
+  options: { recordId?: string; env?: Env["Bindings"] } = {},
+) {
+  const form = new FormData();
+  form.set("field", "contract");
+  form.set("file", file);
+  if (options.recordId) form.set("recordId", options.recordId);
+  return app.request(
+    `http://localhost/api/file-drafts/${object.name}`,
+    { method: "POST", headers: { "Idempotency-Key": key }, body: form },
+    options.env ?? platform.env,
+  );
 }
 const object: StudioObject = {
   name: "operations_contact",
@@ -826,9 +844,14 @@ describe("Operations with real D1 and R2", () => {
         "file",
         new File(["stored bytes"], filename, { type: "application/pdf" }),
       );
+      const key = crypto.randomUUID();
       const response = await app.request(
         `http://localhost/api${path}`,
-        { method: "POST", body: form },
+        {
+          method: "POST",
+          headers: kind === "draft" ? { "Idempotency-Key": key } : undefined,
+          body: form,
+        },
         environment,
       );
 
@@ -843,9 +866,19 @@ describe("Operations with real D1 and R2", () => {
         await (await platform.env.FILES.get(stored!.storage_key))?.text(),
       ).toBe("stored bytes");
       expect(response.status, await response.clone().text()).toBe(201);
-      expect(await response.json()).toMatchObject({
+      const confirmation = await response.json();
+      expect(confirmation).toMatchObject({
         data: { id: stored!.id, version: 1 },
       });
+      if (kind === "draft") {
+        const retry = await app.request(
+          `http://localhost/api${path}`,
+          { method: "POST", headers: { "Idempotency-Key": key }, body: form },
+          platform.env,
+        );
+        expect(retry.status).toBe(201);
+        expect(await retry.json()).toEqual(confirmation);
+      }
       expect(commitAndDisconnect).toHaveBeenCalledOnce();
       await json(`/file/${stored!.id}`, "DELETE", { version: 1 });
     },
@@ -1124,6 +1157,165 @@ describe("Operations with real D1 and R2", () => {
       .bind("demo", target.id)
       .run();
   });
+  it("reuses one temporary attachment when an upload response is lost", async () => {
+    const key = crypto.randomUUID();
+    const file = new File(["upload replay"], "replay.pdf", {
+      type: "application/pdf",
+    });
+    const discardedResponse = await uploadDraft(key, file);
+    expect(discardedResponse.status).toBe(201);
+    const replay = await uploadDraft(key, file);
+    expect(replay.ok).toBe(true);
+    const [initial, repeated] = await Promise.all([
+      discardedResponse.json(),
+      replay.json(),
+    ]);
+    expect(repeated).toEqual(initial);
+    const replacement = new File(["replay upload"], file.name, {
+      type: file.type,
+    });
+    expect((await uploadDraft(key, replacement)).status).toBe(409);
+    expect((await uploadDraft(key, file, { recordId: record.id })).status).toBe(
+      409,
+    );
+
+    const { results } = await platform.env.DB.prepare(
+      "SELECT id,storage_key FROM studio_file_drafts WHERE tenant_id=? AND name=?",
+    )
+      .bind("demo", "replay.pdf")
+      .all<{ id: string; storage_key: string }>();
+    expect(results).toEqual([
+      { id: initial.data.id, storage_key: expect.any(String) },
+    ]);
+    expect(
+      await (await platform.env.FILES.get(results[0].storage_key))?.text(),
+    ).toBe("upload replay");
+    await json(`/file-drafts/${initial.data.id}/attach`, "POST", {
+      version: 1,
+      recordId: record.id,
+    });
+    const appliedReplay = await uploadDraft(key, file);
+    expect(appliedReplay.status).toBe(201);
+    expect(await appliedReplay.json()).toEqual(initial);
+
+    await json(`/file/${initial.data.id}`, "DELETE", { version: 2 });
+    const removed = await uploadDraft(key, file);
+    expect(removed.status).toBe(404);
+    expect(await removed.json()).toHaveProperty(
+      "code",
+      "ATTACHMENT_DRAFT_UNAVAILABLE",
+    );
+    const fresh = await uploadDraft(crypto.randomUUID(), file);
+    expect(fresh.status).toBe(201);
+    const freshBody = await fresh.json();
+    expect(freshBody.data.id).not.toBe(initial.data.id);
+    await json(`/file/${freshBody.data.id}`, "DELETE", { version: 1 });
+
+    const db = platform.env.DB;
+    await db
+      .prepare(
+        "UPDATE studio_file_upload_receipts SET expires_at=? WHERE file_id=?",
+      )
+      .bind("2000-01-01T00:00:00.000Z", initial.data.id)
+      .run();
+    await purgeExpiredTemporaryAttachments(db, platform.env.FILES);
+    const receipts = await db
+      .prepare(
+        "SELECT file_id FROM studio_file_upload_receipts WHERE file_id IN (?,?)",
+      )
+      .bind(initial.data.id, freshBody.data.id)
+      .all();
+    expect(receipts.results).toEqual([{ file_id: freshBody.data.id }]);
+  });
+
+  it("commits one draft and retains one R2 object for concurrent same-key uploads", async () => {
+    const key = crypto.randomUUID();
+    const file = new File(["concurrent bytes"], "concurrent-replay.pdf", {
+      type: "application/pdf",
+    });
+    const files = platform.env.FILES;
+    const uploads: string[] = [];
+    let releaseUploads!: () => void;
+    const bothUploading = new Promise<void>((resolve) => {
+      releaseUploads = resolve;
+    });
+    const bucket = new Proxy(files, {
+      get(target, property, receiver) {
+        if (property !== "put") return Reflect.get(target, property, receiver);
+        return async (
+          key: string,
+          bytes: ArrayBuffer,
+          options: R2PutOptions,
+        ) => {
+          uploads.push(key);
+          if (uploads.length === 2) releaseUploads();
+          await bothUploading;
+          return target.put(key, bytes, options);
+        };
+      },
+    });
+    const env = { ...platform.env, FILES: bucket };
+    const [first, second] = await Promise.all([
+      uploadDraft(key, file, { env }),
+      uploadDraft(key, file, { env }),
+    ]);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    const [winner, retry] = await Promise.all([first.json(), second.json()]);
+    expect(retry).toEqual(winner);
+
+    const { results } = await platform.env.DB.prepare(
+      "SELECT id,storage_key FROM studio_file_drafts WHERE tenant_id=? AND name=?",
+    )
+      .bind("demo", file.name)
+      .all<{ id: string; storage_key: string }>();
+    expect(results).toEqual([
+      { id: winner.data.id, storage_key: expect.any(String) },
+    ]);
+    const stored = await Promise.all(uploads.map((path) => files.get(path)));
+    const surviving = stored.filter((value) => value !== null);
+    expect(surviving.map(({ key }) => key)).toEqual([results[0].storage_key]);
+    expect(await surviving[0].text()).toBe("concurrent bytes");
+    await json(`/file/${winner.data.id}`, "DELETE", { version: 1 });
+  });
+
+  it("retries the same upload key after a failed R2 write", async () => {
+    const key = crypto.randomUUID();
+    const file = new File(["R2 reply lost"], "r2-retry.pdf", {
+      type: "application/pdf",
+    });
+    const files = platform.env.FILES;
+    let failedObject: string | undefined;
+    const bucket = new Proxy(files, {
+      get(target, property, receiver) {
+        if (property !== "put") return Reflect.get(target, property, receiver);
+        return async (
+          path: string,
+          bytes: ArrayBuffer,
+          options: R2PutOptions,
+        ) => {
+          await target.put(path, bytes, options);
+          failedObject = path;
+          throw new Error("R2 reply lost after PUT");
+        };
+      },
+    });
+    const failed = await uploadDraft(key, file, {
+      env: { ...platform.env, FILES: bucket },
+    });
+    expect(failed.status).toBe(500);
+    expect(failedObject).toBeDefined();
+    expect(await files.head(failedObject!)).toBeNull();
+
+    const retry = await uploadDraft(key, file);
+    expect(retry.status).toBe(201);
+    const saved = await retry.json();
+    expect(
+      await (await request(`/file/${saved.data.id}/download`)).text(),
+    ).toBe("R2 reply lost");
+    await json(`/file/${saved.data.id}`, "DELETE", { version: 1 });
+  });
+
   it("accepts a new attachment if deleting an expired draft fails", async () => {
     const upload = (env = platform.env) => {
       const form = new FormData();

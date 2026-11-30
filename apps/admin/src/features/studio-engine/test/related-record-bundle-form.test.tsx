@@ -287,7 +287,9 @@ it.each([
         file,
         record.id,
         undefined,
+        expect.any(String),
       ]);
+      expect(upload.mock.calls[1][4]).not.toBe(upload.mock.calls[0][4]);
       await screen.findByText("Archivo cargado");
       fireEvent.click(submit());
       await waitFor(() => expect(persist).toHaveBeenCalledTimes(2));
@@ -303,6 +305,7 @@ it.each([
         file,
         undefined,
         original[1].headers["Idempotency-Key"],
+        expect.any(String),
       ]);
     expect(findReceipt).toHaveBeenCalledTimes(
       scenario === "edited before receipt" ? 3 : 2,

@@ -42,6 +42,12 @@ If the save response is interrupted, Studio checks the current record. When
 the newer version already contains your edited values, Studio confirms the
 existing save and associates any queued attachments.
 
+If Studio loses the response while uploading a temporary attachment, retry
+the file in the same form. A retry of that upload reuses the existing
+temporary attachment while its upload receipt is valid. Removing the file
+and selecting it again starts a new upload. Temporary attachments and their
+receipts expire after 24 hours.
+
 If a native record changes after you open its row deletion confirmation,
 Studio closes the confirmation and refreshes the table. Review the updated row
 and open a new confirmation to move it to Trash.

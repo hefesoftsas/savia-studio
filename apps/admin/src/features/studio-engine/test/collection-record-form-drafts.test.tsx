@@ -163,14 +163,47 @@ it("uses the same creation key for a bundled record and its temporary attachment
   );
   await screen.findByDisplayValue("New parent");
   const file = new File(["test"], "attachment.pdf");
-  await state.props.onUploadTemporaryAttachment("file", file);
+  const uploadKey = crypto.randomUUID();
+  await state.props.onUploadTemporaryAttachment(
+    "file",
+    file,
+    undefined,
+    state.props.temporaryUploadCreateRequestKey,
+    uploadKey,
+  );
   await act(async () => {
     await state.props.onSave({ name: "New parent" });
   });
   const key = upload.mock.calls[0][3];
   expect(key).toEqual(expect.any(String));
-  expect(upload).toHaveBeenCalledExactlyOnceWith("file", file, undefined, key);
+  expect(upload).toHaveBeenCalledExactlyOnceWith(
+    "file",
+    file,
+    undefined,
+    key,
+    uploadKey,
+  );
   expect(save.mock.calls[0][3]).toEqual({ idempotencyKey: key });
+});
+
+it("keeps the ordinary create receipt for a form without bundled relations", async () => {
+  state.scope = "";
+  const createKey = crypto.randomUUID();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CollectionRecordForm
+        object={{
+          ...object,
+          config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+        }}
+        values={{ name: "New parent" }}
+        onSave={vi.fn()}
+        temporaryUploadCreateRequestKey={createKey}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByDisplayValue("New parent");
+  expect(state.props.temporaryUploadCreateRequestKey).toBe(createKey);
 });
 
 it("restores the original parent, child and selection versions without rebasing and retains retry identity on failure", async () => {

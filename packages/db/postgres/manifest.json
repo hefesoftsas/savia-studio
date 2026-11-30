@@ -333,6 +333,10 @@
     {
       "filename": "0079_workspace_options.sql",
       "sha256": "e4d194da7ec2242b15ec75b430db43d85414cfa92e2f1c52630cd19331922b42"
+    },
+    {
+      "filename": "0080_studio_file_upload_receipts.sql",
+      "sha256": "6d61bb11e71d53dee7ae2120f806b9a9ebce847dd758bf07df134d33f07f36cd"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -682,6 +686,11 @@
       "type": "index",
       "name": "studio_file_drafts_expiry",
       "table": "studio_file_drafts"
+    },
+    {
+      "type": "index",
+      "name": "studio_file_upload_receipts_expiry",
+      "table": "studio_file_upload_receipts"
     },
     {
       "type": "index",
@@ -1317,6 +1326,11 @@
       "type": "table",
       "name": "studio_file_revisions",
       "table": "studio_file_revisions"
+    },
+    {
+      "type": "table",
+      "name": "studio_file_upload_receipts",
+      "table": "studio_file_upload_receipts"
     },
     {
       "type": "table",
@@ -9969,6 +9983,72 @@
         }
       ],
       "checkCount": 2
+    },
+    {
+      "name": "studio_file_upload_receipts",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "request_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "fingerprint",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "file_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "expires_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "principal_id",
+            "request_key"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
     },
     {
       "name": "studio_files",

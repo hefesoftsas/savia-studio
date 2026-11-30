@@ -862,12 +862,23 @@ function ManualRelationsForm(props: DynamicFormProps) {
             {...props}
             object={formObject}
             values={initialValues}
+            temporaryUploadCreateRequestKey={
+              bundled
+                ? snapshot.current?.idempotencyKey
+                : props.temporaryUploadCreateRequestKey
+            }
             relationEditingLocked={relationEditingLocked}
             hasPendingBundleReceipt={() => Boolean(pendingReceipt.current)}
             onSave={save}
             onUploadTemporaryAttachment={
               bundled && uploadTemporary
-                ? (field, file, recordId) => {
+                ? (
+                    field,
+                    file,
+                    recordId,
+                    _createRequestKey,
+                    idempotencyKey,
+                  ) => {
                     const current = snapshot.current;
                     const targetId = recordId ?? current?.previous?.id;
                     return uploadTemporary(
@@ -875,6 +886,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
                       file,
                       targetId,
                       targetId ? undefined : current?.idempotencyKey,
+                      idempotencyKey,
                     );
                   }
                 : uploadTemporary

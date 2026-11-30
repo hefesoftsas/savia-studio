@@ -1,6 +1,7 @@
 import { dialectFor } from "@savia/db/dialect";
 
 const batchSize = 25;
+const receiptBatchSize = 250;
 const retryDelayMs = 5 * 60 * 1000;
 
 export async function purgeExpiredTemporaryAttachments(
@@ -10,7 +11,8 @@ export async function purgeExpiredTemporaryAttachments(
 ) {
   const tenantFilter = tenant === undefined ? "" : "tenant_id=? AND ";
   const tenantParameters = tenant === undefined ? [] : [tenant];
-  const expiredFilter = `${tenantFilter}expires_at<=${dialectFor(db).utcNow()}`;
+  const expiryClock = dialectFor(db).utcNow();
+  const expiredFilter = `${tenantFilter}expires_at<=${expiryClock}`;
   try {
     const { results } = await db
       .prepare(
@@ -41,6 +43,25 @@ export async function purgeExpiredTemporaryAttachments(
     // Retain draft metadata for the next cleanup attempt.
     if (tenant === undefined)
       console.warn("STUDIO_EXPIRED_ATTACHMENT_CLEANUP_DEFERRED");
+  } finally {
+    // Scheduled maintenance prunes receipts, including those for promoted
+    // attachments. Tenant-scoped requests only handle pending drafts.
+    if (tenant === undefined) {
+      try {
+        await db
+          .prepare(
+            `DELETE FROM studio_file_upload_receipts
+             WHERE expires_at<=${expiryClock} AND (tenant_id, principal_id, request_key) IN (
+               SELECT tenant_id, principal_id, request_key FROM studio_file_upload_receipts
+                WHERE expires_at<=${expiryClock} ORDER BY expires_at LIMIT ?
+             )`,
+          )
+          .bind(receiptBatchSize)
+          .run();
+      } catch {
+        console.warn("STUDIO_ATTACHMENT_UPLOAD_RECEIPTS_CLEANUP_DEFERRED");
+      }
+    }
   }
 }
 
