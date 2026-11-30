@@ -25,9 +25,11 @@ type TenantCatalog =
 export function BookingWorkspacePicker({
   apiClient,
   hostname,
+  allowedTenantIds,
 }: {
   apiClient: Pick<ApiClient, "get">;
   hostname: string;
+  allowedTenantIds?: readonly number[];
 }) {
   const t = useMessages(bookingMessages);
   const headingId = useId();
@@ -54,7 +56,8 @@ export function BookingWorkspacePicker({
         tenant.kind !== "commercial" ||
         !tenant.isActive ||
         !Number.isSafeInteger(tenant.id) ||
-        tenant.id < 1
+        tenant.id < 1 ||
+        (allowedTenantIds && !allowedTenantIds.includes(tenant.id))
       )
         return [];
       const slug = normalizeTenantSlug(tenant.idSlug);

@@ -1,0 +1,324 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { AccessControlError, denyAccess } from "../auth/access-registry";
+import { actorFromContext } from "../auth/middleware";
+import type { AppActor } from "../auth/types";
+
+const optionIds = ["bookings", "pages", "companion-recordings"] as const;
+const optionIdSchema = z.enum(optionIds);
+const tenantIdSchema = z.coerce
+  .number()
+  .int()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER);
+const ruleSchema = z
+  .object({
+    enabled: z.boolean(),
+    roleIds: z.array(z.string().min(1)).nullable(),
+  })
+  .strict();
+const rulesSchema = z.object({
+  bookings: ruleSchema,
+  pages: ruleSchema,
+  "companion-recordings": ruleSchema,
+});
+const roleSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  systemRole: z.string().nullable(),
+});
+const settingsSchema = z.object({
+  rules: rulesSchema,
+  roles: z.array(roleSchema),
+});
+const availabilitySchema = z.object({
+  bookingTenantIds: z.array(z.number().int()),
+  pages: z.boolean(),
+  "companion-recordings": z.boolean(),
+});
+
+type OptionId = z.infer<typeof optionIdSchema>;
+type Rule = z.infer<typeof ruleSchema>;
+type Role = z.infer<typeof roleSchema>;
+type StoredRule = {
+  option_id: OptionId;
+  enabled: number;
+  role_ids: string | null;
+};
+const defaultRule: Rule = { enabled: true, roleIds: null };
+const readRule = (row: StoredRule): Rule => ({
+  enabled: row.enabled === 1,
+  roleIds: row.role_ids === null ? null : JSON.parse(row.role_ids),
+});
+const roleScope = (id: number) => `tenant:${id}`;
+const platformRoleId = (id: number) => `builtin:tenant:${id}:platform_admin`;
+
+const managementScope = `FROM tenants t
+  JOIN identity_principal p ON p.id=? AND p.is_active=1
+  WHERE t.id=? AND t.kind='commercial' AND t.is_active=1
+    AND ((?=1 AND EXISTS (
+      SELECT 1 FROM identity_global_role g WHERE g.principal_id=p.id AND g.role='platform_admin'
+    )) OR EXISTS (
+      SELECT 1 FROM identity_tenant_membership m
+      WHERE m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
+        AND m.role IN ('tenant_admin', 'agency_admin')
+    ))`;
+
+function managementParameters(actor: AppActor, tenantId: number) {
+  return [
+    actor.principal.id,
+    tenantId,
+    Number(actor.globalRoles.includes("platform_admin")),
+  ] as const;
+}
+
+async function configurableRoles(
+  db: D1Database,
+  tenantId: number,
+): Promise<Role[]> {
+  const { results } = await db
+    .prepare(
+      'SELECT id,label,legacy_role AS "systemRole" FROM access_roles WHERE scope=? AND enabled=1 ORDER BY protected DESC,label,id',
+    )
+    .bind(roleScope(tenantId))
+    .all<Role>();
+  return [
+    {
+      id: platformRoleId(tenantId),
+      label: "Platform administrator",
+      systemRole: "platform_admin",
+    },
+    ...results,
+  ];
+}
+
+async function readSettings(db: D1Database, actor: AppActor, tenantId: number) {
+  const access = await db
+    .prepare(`SELECT t.id ${managementScope}`)
+    .bind(...managementParameters(actor, tenantId))
+    .first();
+  if (!access) return denyAccess();
+  const [roles, stored] = await Promise.all([
+    configurableRoles(db, tenantId),
+    db
+      .prepare(
+        "SELECT option_id,enabled,role_ids FROM workspace_options WHERE tenant_id=?",
+      )
+      .bind(tenantId)
+      .all<StoredRule>(),
+  ]);
+  const rules: z.infer<typeof rulesSchema> = {
+    bookings: defaultRule,
+    pages: defaultRule,
+    "companion-recordings": defaultRule,
+  };
+  for (const row of stored.results) rules[row.option_id] = readRule(row);
+  return { roles, rules };
+}
+
+async function saveRule(
+  db: D1Database,
+  actor: AppActor,
+  tenantId: number,
+  optionId: OptionId,
+  rule: Rule,
+): Promise<Rule> {
+  const access = await db
+    .prepare(`SELECT t.id ${managementScope}`)
+    .bind(...managementParameters(actor, tenantId))
+    .first();
+  if (!access) return denyAccess();
+  const roleIds = rule.roleIds === null ? null : [...new Set(rule.roleIds)];
+  if (roleIds) {
+    const available = new Set(
+      (await configurableRoles(db, tenantId)).map(({ id }) => id),
+    );
+    if (roleIds.some((id) => !available.has(id)))
+      throw new AccessControlError(
+        422,
+        "INVALID_WORKSPACE_OPTION_ROLE",
+        "Select active roles in this tenant.",
+      );
+  }
+  const row = await db
+    .prepare(
+      `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
+     SELECT t.id,?,?,? ${managementScope}
+     ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
+     RETURNING option_id,enabled,role_ids`,
+    )
+    .bind(
+      optionId,
+      Number(rule.enabled),
+      roleIds === null ? null : JSON.stringify(roleIds),
+      ...managementParameters(actor, tenantId),
+    )
+    .first<StoredRule>();
+  if (!row) return denyAccess();
+  return readRule(row);
+}
+
+async function readAvailability(
+  db: D1Database,
+  actor: AppActor,
+  tenantId?: number,
+) {
+  const principalId = actor.principal.id;
+  const platform = actor.globalRoles.includes("platform_admin");
+  type TenantOptionRow = {
+    tenant_id: number;
+    is_member: number;
+    option_id: OptionId | null;
+    enabled: number | null;
+    role_ids: string | null;
+  };
+  type AssignedRoleRow = { tenant_id: number; role_id: string };
+  const [options, assigned] = await db.batch<TenantOptionRow | AssignedRoleRow>(
+    [
+      db
+        .prepare(
+          `SELECT t.id AS tenant_id, CASE WHEN m.principal_id IS NULL THEN 0 ELSE 1 END AS is_member,
+              o.option_id,o.enabled,o.role_ids
+       FROM tenants t
+       JOIN identity_principal p ON p.id=? AND p.is_active=1
+       LEFT JOIN identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
+       LEFT JOIN workspace_options o ON o.tenant_id=t.id
+       WHERE t.kind='commercial' AND t.is_active=1 AND (?=0 OR t.id=?)
+         AND (m.principal_id IS NOT NULL OR ?=1)
+       ORDER BY t.id`,
+        )
+        .bind(principalId, tenantId ?? 0, tenantId ?? 0, Number(platform)),
+      db
+        .prepare(
+          `SELECT m.tenant_id,r.id AS role_id
+       FROM identity_tenant_membership m
+       JOIN access_assignments a ON a.scope='tenant:'||m.tenant_id AND a.principal_id=m.principal_id
+       JOIN access_roles r ON r.scope=a.scope AND r.id=a.role_id AND r.enabled=1
+       WHERE m.principal_id=? AND m.is_active=1
+         AND (r.protected=0 OR r.legacy_role=m.role)`,
+        )
+        .bind(principalId),
+    ],
+  );
+  const tenants = new Map<
+    number,
+    { member: boolean; rules: Map<OptionId, Rule> }
+  >();
+  for (const row of options.results as TenantOptionRow[]) {
+    const id = Number(row.tenant_id);
+    const tenant = tenants.get(id) ?? {
+      member: row.is_member === 1,
+      rules: new Map<OptionId, Rule>(),
+    };
+    if (row.option_id !== null && row.enabled !== null)
+      tenant.rules.set(
+        row.option_id,
+        readRule({ ...row, option_id: row.option_id, enabled: row.enabled }),
+      );
+    tenants.set(id, tenant);
+  }
+  const allowed = (id: number, optionId: OptionId) => {
+    const tenant = tenants.get(id);
+    if (!tenant) return false;
+    const { enabled, roleIds } = tenant.rules.get(optionId) ?? defaultRule;
+    if (!enabled || roleIds === null) return enabled;
+    return (
+      (platform && roleIds.includes(platformRoleId(id))) ||
+      (assigned.results as AssignedRoleRow[]).some(
+        (row) => Number(row.tenant_id) === id && roleIds.includes(row.role_id),
+      )
+    );
+  };
+  const memberTenantId = [...tenants].find(([, tenant]) => tenant.member)?.[0];
+  const current = tenantId ?? memberTenantId;
+  return {
+    bookingTenantIds: [...tenants.keys()].filter((id) =>
+      allowed(id, "bookings"),
+    ),
+    pages: current === undefined || allowed(current, "pages"),
+    "companion-recordings":
+      current === undefined
+        ? platform
+        : allowed(current, "companion-recordings"),
+  };
+}
+
+const json = <T extends z.ZodType>(schema: T) => ({
+  "application/json": { schema },
+});
+const response = <T extends z.ZodType>(schema: T) => ({
+  200: {
+    description: "Workspace options",
+    content: json(z.object({ data: schema })),
+  },
+  400: { description: "Invalid request" },
+  403: { description: "Access denied" },
+  422: { description: "Invalid role selection" },
+});
+const currentRoute = createRoute({
+  method: "get",
+  path: "/v1/workspace-options",
+  tags: ["Workspace options"],
+  summary: "Get available options for the signed-in workspace",
+  security: [{ oauth2: ["savia.api.read"] }],
+  request: { query: z.object({ tenantId: tenantIdSchema.optional() }) },
+  responses: response(availabilitySchema),
+});
+const getRoute = createRoute({
+  method: "get",
+  path: "/v1/tenants/{tenantId}/workspace-options",
+  tags: ["Workspace options"],
+  summary: "Get a tenant’s option rules",
+  security: [{ oauth2: ["savia.api.read"] }],
+  request: { params: z.object({ tenantId: tenantIdSchema }) },
+  responses: response(settingsSchema),
+});
+const putRoute = createRoute({
+  method: "put",
+  path: "/v1/tenants/{tenantId}/workspace-options/{optionId}",
+  tags: ["Workspace options"],
+  summary: "Replace the tenant and role rule for one workspace option",
+  security: [{ oauth2: ["savia.api.write"] }],
+  request: {
+    params: z.object({ tenantId: tenantIdSchema, optionId: optionIdSchema }),
+    body: { required: true, content: json(ruleSchema) },
+  },
+  responses: response(ruleSchema),
+});
+
+export function registerWorkspaceOptionRoutes(
+  app: OpenAPIHono,
+  db: D1Database,
+) {
+  app.openapi(currentRoute, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { tenantId } = c.req.valid("query");
+    return c.json(
+      { data: await readAvailability(db, actorFromContext(c), tenantId) },
+      200,
+    );
+  });
+  app.openapi(getRoute, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { tenantId } = c.req.valid("param");
+    return c.json(
+      { data: await readSettings(db, actorFromContext(c), tenantId) },
+      200,
+    );
+  });
+  app.openapi(putRoute, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { tenantId, optionId } = c.req.valid("param");
+    return c.json(
+      {
+        data: await saveRule(
+          db,
+          actorFromContext(c),
+          tenantId,
+          optionId,
+          c.req.valid("json"),
+        ),
+      },
+      200,
+    );
+  });
+}

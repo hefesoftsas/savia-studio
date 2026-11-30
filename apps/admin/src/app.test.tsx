@@ -110,6 +110,15 @@ function createServices(
         if (path.split("?", 1)[0] === "/api/assistant/threads") {
           return Promise.resolve({ threads: [...assistantThreads.values()] });
         }
+        if (path.startsWith("/v1/workspace-options")) {
+          return Promise.resolve({
+            data: {
+              bookingTenantIds: [42],
+              pages: true,
+              "companion-recordings": true,
+            },
+          });
+        }
         return Promise.resolve({ data: [] });
       }),
       put: vi.fn(
@@ -761,6 +770,36 @@ describe("App", () => {
     expect(window.location.pathname).toBe("/");
     expect(window.location.hash).toBe("#/my-day");
   });
+
+  it.each([
+    "/pages/example",
+    "/save-link",
+    "/companion-recordings",
+    "/bookings?tenantId=42",
+  ])(
+    "does not open %s when the workspace option is disabled",
+    async (route) => {
+      const services = createServices();
+      const get = vi.mocked(services.apiClient.get);
+      const fallback = get.getMockImplementation()!;
+      get.mockImplementation((path, options) =>
+        path === "/v1/workspace-options"
+          ? (Promise.resolve({
+              data: {
+                bookingTenantIds: [],
+                pages: false,
+                "companion-recordings": false,
+              },
+            }) as ReturnType<typeof get>)
+          : fallback(path, options),
+      );
+      window.location.hash = "#" + route;
+
+      render(<App services={services} />);
+
+      await waitFor(() => expect(window.location.hash).toBe("#/my-day"));
+    },
+  );
 
   it("resumes the local organization, tab and date in Bookings after the OAuth callback", async () => {
     const services = createServices();

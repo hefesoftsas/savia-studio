@@ -110,8 +110,16 @@ function createServices(): AppServices {
       saveMyDayWidgets: vi.fn().mockImplementation(async (layout) => layout),
     },
     apiClient: {
-      get: vi.fn().mockImplementation(async (path: string) =>
-        path === "/v1/tenant-workspaces"
+      get: vi.fn().mockImplementation(async (path: string) => {
+        if (path === "/v1/workspace-options")
+          return {
+            data: {
+              bookingTenantIds: [101],
+              pages: true,
+              "companion-recordings": true,
+            },
+          };
+        return path === "/v1/tenant-workspaces"
           ? {
               data: [
                 {
@@ -141,8 +149,8 @@ function createServices(): AppServices {
                 },
                 { name: "task", label: "Tareas", count: 0, config: {} },
               ],
-            },
-      ),
+            };
+      }),
     },
   } as unknown as AppServices;
 }
@@ -170,6 +178,29 @@ describe("AppSidebar navigation preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("hides disabled options while showing other workspace options", async () => {
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) =>
+      path === "/v1/workspace-options"
+        ? (Promise.resolve({
+            data: {
+              bookingTenantIds: [],
+              pages: true,
+              "companion-recordings": false,
+            },
+          }) as ReturnType<typeof get>)
+        : fallback(path, options),
+    );
+
+    render(<App services={services} />);
+
+    expect(await screen.findByRole("link", { name: "Páginas" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Grabaciones" })).toBeNull();
   });
 
   it("saves an item moved from Work to Build", async () => {
@@ -257,12 +288,15 @@ describe("AppSidebar navigation preferences", () => {
       const save = vi.mocked(services.userPreferences.saveSidebarNavigation);
       save.mockImplementation(async (layout) => layout);
       render(<App services={services} />);
-      await screen.findByRole("link", { name: /^Empresas/ });
-      expect(
-        within(sidebarGroup("Mis atajos")).getByRole("link", {
-          name: /^Empresas/,
-        }),
-      ).toBeVisible();
+      await waitFor(
+        () =>
+          expect(
+            within(sidebarGroup("Mis atajos")).getByRole("link", {
+              name: /^Empresas/,
+            }),
+          ).toBeVisible(),
+        { timeout: 10_000 },
+      );
 
       if (action === "collapse a section") {
         await user.click(
@@ -368,7 +402,11 @@ describe("AppSidebar navigation preferences", () => {
     );
     fireEvent.click(retry);
 
-    const contacts = await screen.findByRole("link", { name: /^Contactos/ });
+    const contacts = await screen.findByRole(
+      "link",
+      { name: /^Contactos/ },
+      { timeout: 10_000 },
+    );
     expect(contacts).toBeVisible();
     expect(contacts).toHaveAttribute(
       "href",

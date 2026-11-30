@@ -329,6 +329,10 @@
     {
       "filename": "0078_tenant_transfer_creation_receipts.sql",
       "sha256": "a2326ad6b8bb2b2a4e2fee7a9634e6e08bc5be422ff9975b0114a7aa00f81148"
+    },
+    {
+      "filename": "0079_workspace_options.sql",
+      "sha256": "e4d194da7ec2242b15ec75b430db43d85414cfa92e2f1c52630cd19331922b42"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2234,6 +2238,11 @@
       "type": "trigger",
       "name": "request_page_runs_realtime_status",
       "table": "request_page_runs"
+    },
+    {
+      "type": "table",
+      "name": "workspace_options",
+      "table": "workspace_options"
     }
   ],
   "tables": [
@@ -19161,6 +19170,66 @@
         }
       ],
       "checkCount": 0
+    },
+    {
+      "name": "workspace_options",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "option_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "enabled",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "role_ids",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "tenants",
+          "from": "tenant_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "option_id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 3
     }
   ],
   "mappingNotes": [

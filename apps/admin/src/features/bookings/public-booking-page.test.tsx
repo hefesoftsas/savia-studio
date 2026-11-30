@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PublicBookingPage } from "./public-booking-page";
+import * as captchaLoader from "../public-forms/public-form-submission";
 
 afterEach(() => {
   cleanup();
@@ -826,11 +827,13 @@ it.each(["review", "calendar"])(
   },
 );
 
-it("renews verification for the original request when retrying from a calendar with no slots", async () => {
+it("renews verification for the original request when retrying from a calendar with no slots", async ({
+  onTestFinished,
+}) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
   const proofs: Array<(proof: string) => void> = [];
-  window.turnstile = {
+  const turnstile: NonNullable<Window["turnstile"]> = {
     render: vi.fn((_element, options) => {
       proofs.push(options.callback);
       return `widget-${proofs.length}`;
@@ -840,6 +843,20 @@ it("renews verification for the original request when retrying from a calendar w
   };
   const posts: Array<{ key: string | null; body: Record<string, unknown> }> =
     [];
+  let allowFreshWidget!: () => void;
+  const freshWidgetReady = new Promise<void>((resolve) => {
+    allowFreshWidget = resolve;
+  });
+  const loadCaptcha = vi
+    .spyOn(captchaLoader, "loadCaptcha")
+    .mockImplementation(async () => {
+      if (posts.length === 2) await freshWidgetReady;
+      return turnstile;
+    });
+  onTestFinished(() => {
+    allowFreshWidget();
+    loadCaptcha.mockRestore();
+  });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -883,23 +900,26 @@ it("renews verification for the original request when retrying from a calendar w
   await waitFor(() => expect(proofs).toHaveLength(1));
   act(() => proofs[0]("first-proof"));
   fireEvent.click(screen.getByRole("button", { name: "Book appointment" }));
-  await screen.findByRole("alert");
+  await screen.findByText(
+    "Your booking could not be confirmed. Retry with the same request.",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   await screen.findByText("No availability in this month.");
+  const previousWidgetCount = proofs.length;
   fireEvent.click(
     screen.getByRole("button", { name: "Retry previous booking" }),
   );
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Complete verification again to retry your booking.",
-  );
+  await screen.findByText("Complete verification again to retry your booking.");
   const retry = screen.getByRole("button", { name: "Retry previous booking" });
   expect(retry).toBeDisabled();
-  const previousWidgetCount = proofs.length;
-  expect(previousWidgetCount).toBeGreaterThan(1);
   fireEvent.click(retry);
   expect(posts).toHaveLength(2);
-  act(() => proofs.at(-1)!("fresh-proof"));
+
+  await act(async () => allowFreshWidget());
+  expect(proofs).toHaveLength(previousWidgetCount + 1);
+  act(() => proofs[previousWidgetCount]("fresh-proof"));
+  expect(retry).toBeEnabled();
   fireEvent.click(retry);
 
   expect(await screen.findByText("Appointment confirmed")).toBeVisible();
