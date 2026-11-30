@@ -184,7 +184,11 @@ describe("CRM inside Savia", () => {
     );
     const result = await other.request("/v1/dynamic-crm/202/api/objects");
     expect(result.status).toBe(200);
-    expect(await result.json()).toEqual({ data: [], menuLayout: null });
+    expect(await result.json()).toEqual({
+      data: [],
+      menuLayout: null,
+      menuLayoutRevision: expect.any(String),
+    });
   });
   it("serves agency workspaces on the canonical /v1/studio prefix", async () => {
     const app = admin();
