@@ -16,10 +16,25 @@ import {
   useSessionGeneration,
 } from "@/auth/session-scope";
 import { MAX_CUSTOM_ROLES_PER_USER } from "@savia/studio-shared/user-access-limits";
+import { ApiClientError } from "@/api/api-client";
 import type {
   AccessControlClient,
   AccessRole,
 } from "@/api/access-control-client";
+
+type AssignmentSnapshot = Awaited<
+  ReturnType<AccessControlClient["getAssignments"]>
+>;
+
+function sameRoleIds(before: string[], after: string[]) {
+  const beforeIds = new Set(before);
+  const afterIds = new Set(after);
+  return (
+    beforeIds.size === afterIds.size &&
+    [...beforeIds].every((id) => afterIds.has(id))
+  );
+}
+
 export function AssignmentEditor({
   client,
   scope,
@@ -37,22 +52,35 @@ export function AssignmentEditor({
     >([]),
     [principal, setPrincipal] = useState("");
   const [selection, setSelection] = useState<string[]>([]),
-    [revision, setRevision] = useState<number>(),
+    [snapshot, setSnapshot] = useState<AssignmentSnapshot>(),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
+    [operation, setOperation] = useState<"save" | "review">(),
+    [conflict, setConflict] = useState(false),
     [message, setMessage] = useState("");
+  const busy = operation !== undefined;
   const online = useOnlineStatus();
   const generation = useSessionGeneration();
   const selectionVersion = useRef(0);
   const isCurrentSession = () =>
     generation === getSessionGeneration() && !getSessionReadsPaused();
+  const isCurrentSelection = (version: number) =>
+    isCurrentSession() && selectionVersion.current === version;
   const atRoleLimit = selection.length >= MAX_CUSTOM_ROLES_PER_USER;
+  const customRoles = roles.filter((role) => !role.protected);
+  const enabledRoleIds = new Set(
+    customRoles.filter((role) => role.enabled).map((role) => role.id),
+  );
+  const unavailableRoleIds = new Set(
+    selection.filter((id) => !enabledRoleIds.has(id)),
+  );
+  const hasUnavailableRoles = unavailableRoleIds.size > 0;
   const [dirty, setDirty] = useState(false);
   const [remoteVersion, setRemoteVersion] = useState(0);
   const remote = useRealtimeRefresh({
     topics: ["access-control"],
     tenantId: Number(scope.slice(7)),
     blocked: dirty || busy,
+    refreshScope: `${principal}:${snapshot?.revision ?? "pending"}`,
     refresh: () => {
       setDirty(false);
       setRemoteVersion((value) => value + 1);
@@ -74,8 +102,9 @@ export function AssignmentEditor({
   }, [scope, client, remoteVersion]);
   useEffect(() => {
     let active = true;
-    setRevision(undefined);
+    setSnapshot(undefined);
     setSelection([]);
+    setConflict(false);
     setMessage("");
     if (principal)
       client
@@ -83,7 +112,7 @@ export function AssignmentEditor({
         .then((a) => {
           if (active) {
             setSelection(a.roleIds);
-            setRevision(a.revision);
+            setSnapshot(a);
           }
         })
         .catch((e) => {
@@ -93,9 +122,61 @@ export function AssignmentEditor({
       active = false;
     };
   }, [scope, principal, client, remoteVersion]);
+  async function reviewUnavailableRoles() {
+    if (
+      !snapshot ||
+      !hasUnavailableRoles ||
+      conflict ||
+      busy ||
+      !isCurrentSession()
+    )
+      return;
+    const originSelection = selectionVersion.current;
+    const withoutUnavailable = (roleIds: string[]) =>
+      roleIds.filter((id) => !unavailableRoleIds.has(id));
+    const obsoleteAssignments = new Set(
+      snapshot.roleIds.filter((id) => unavailableRoleIds.has(id)),
+    );
+    const withoutObsoleteAssignments = (roleIds: string[]) =>
+      roleIds.filter((id) => !obsoleteAssignments.has(id));
+    setOperation("review");
+    setError("");
+    try {
+      const latest = await client.getAssignments(scope, principal);
+      if (!isCurrentSelection(originSelection)) return;
+      if (
+        !sameRoleIds(
+          withoutObsoleteAssignments(snapshot.roleIds),
+          withoutObsoleteAssignments(latest.roleIds),
+        )
+      ) {
+        setConflict(true);
+        return;
+      }
+      const revised = withoutUnavailable(selection);
+      setSnapshot(latest);
+      setSelection(revised);
+      setDirty(!sameRoleIds(revised, latest.roleIds));
+      setMessage(
+        "Some selected roles are no longer available and were removed.",
+      );
+    } catch (e) {
+      if (isCurrentSelection(originSelection)) {
+        setError(
+          e instanceof Error ? e.message : t("Unable to load tenant roles."),
+        );
+      }
+    } finally {
+      setOperation(undefined);
+    }
+  }
   return (
     <section className="space-y-5">
-      <RemoteChangesNotice {...remote} />
+      <RemoteChangesNotice
+        {...remote}
+        changed={remote.changed || conflict}
+        disabled={busy}
+      />
       <div>
         <h2 className="text-lg font-semibold">{t("Members")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -126,8 +207,9 @@ export function AssignmentEditor({
           onChange={(e) => {
             selectionVersion.current += 1;
             setDirty(false);
-            setRevision(undefined);
+            setSnapshot(undefined);
             setSelection([]);
+            setConflict(false);
             setMessage("");
             setError("");
             setPrincipal(e.target.value);
@@ -166,10 +248,7 @@ export function AssignmentEditor({
         </section>
       )}
       {principal && (
-        <fieldset
-          disabled={!online || busy || revision === undefined}
-          className="space-y-4"
-        >
+        <fieldset disabled={!online || busy || !snapshot} className="space-y-4">
           <legend className="mb-3 text-sm font-medium">
             {t("Custom roles")}
           </legend>
@@ -181,69 +260,105 @@ export function AssignmentEditor({
               )}
             </p>
           )}
-          {roles
-            .filter((r) => !r.protected)
-            .map((r) => (
-              <label key={r.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  disabled={
-                    (!r.enabled || atRoleLimit) && !selection.includes(r.id)
-                  }
-                  checked={selection.includes(r.id)}
-                  onChange={(e) => {
-                    setDirty(true);
-                    setSelection(
-                      e.target.checked
-                        ? [...selection, r.id]
-                        : selection.filter((id) => id !== r.id),
-                    );
-                  }}
-                />
-                {r.label}
-                {!r.enabled && t(" (disabled)")}
-              </label>
-            ))}
+          {customRoles.map((r) => (
+            <label key={r.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                disabled={
+                  (!r.enabled || atRoleLimit) && !selection.includes(r.id)
+                }
+                checked={selection.includes(r.id)}
+                onChange={(e) => {
+                  setDirty(true);
+                  setSelection(
+                    e.target.checked
+                      ? [...selection, r.id]
+                      : selection.filter((id) => id !== r.id),
+                  );
+                }}
+              />
+              {r.label}
+              {!r.enabled && t(" (disabled)")}
+            </label>
+          ))}
+          {hasUnavailableRoles && !conflict && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-sm">
+                {t("Some selected roles are no longer available.")}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={reviewUnavailableRoles}
+              >
+                {t(
+                  operation === "review"
+                    ? "Reloading…"
+                    : "Remove unavailable roles",
+                )}
+              </Button>
+            </div>
+          )}
           <Button
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            disabled={selection.length > MAX_CUSTOM_ROLES_PER_USER}
+            disabled={
+              conflict ||
+              hasUnavailableRoles ||
+              selection.length > MAX_CUSTOM_ROLES_PER_USER
+            }
             onClick={async () => {
-              if (revision === undefined || busy || !isCurrentSession()) return;
+              if (
+                !snapshot ||
+                busy ||
+                conflict ||
+                hasUnavailableRoles ||
+                !isCurrentSession()
+              )
+                return;
               const originSelection = selectionVersion.current;
-              const isCurrentSelection = () =>
-                isCurrentSession() &&
-                selectionVersion.current === originSelection;
-              setBusy(true);
+              setOperation("save");
               setError("");
               try {
                 const result = await client.replaceAssignments({
                   scope,
                   principalId: principal,
                   roleIds: selection,
-                  expectedRevision: revision,
+                  expectedRevision: snapshot.revision,
                 });
-                if (isCurrentSelection()) {
+                if (isCurrentSelection(originSelection)) {
                   setDirty(false);
-                  setRevision(result.revision);
+                  setSnapshot({
+                    roleIds: selection,
+                    revision: result.revision,
+                  });
                   setMessage("Roles saved.");
                 }
                 if (isCurrentSession()) onSaved();
               } catch (e) {
-                if (isCurrentSelection()) {
-                  setError(
-                    e instanceof Error
-                      ? e.message
-                      : t("Unable to assign roles"),
-                  );
+                if (isCurrentSelection(originSelection)) {
+                  if (
+                    e instanceof ApiClientError &&
+                    e.status === 409 &&
+                    e.code === "ACCESS_CHANGED"
+                  ) {
+                    setConflict(true);
+                  } else {
+                    setError(
+                      e instanceof Error
+                        ? e.message
+                        : t("Unable to assign roles"),
+                    );
+                  }
                 }
               } finally {
-                setBusy(false);
+                setOperation(undefined);
               }
             }}
           >
             <Save aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">
-              {busy ? t("Saving…") : t("Save assignments")}
+              {operation === "save" ? t("Saving…") : t("Save assignments")}
             </span>
           </Button>
         </fieldset>
@@ -253,7 +368,7 @@ export function AssignmentEditor({
           client={client}
           scope={scope}
           principalId={principal}
-          revision={revision}
+          revision={snapshot?.revision}
         />
       )}
     </section>

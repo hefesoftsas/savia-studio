@@ -146,6 +146,105 @@ it.each(["success", "failure"] as const)(
   },
 );
 
+it.each([
+  { change: "deleted role", savedAfterChange: [], canKeepDraft: true },
+  {
+    change: "disabled role",
+    savedAfterChange: ["removed"],
+    canKeepDraft: true,
+  },
+  {
+    change: "new assignment not in the displayed role catalog",
+    savedAfterChange: ["external"],
+    canKeepDraft: false,
+  },
+])("reviews an unavailable selection after a $change", async (scenario) => {
+  const reader = {
+    id: "reader",
+    label: "Reader",
+    enabled: true,
+    protected: false,
+  } as AccessRole;
+  const removed = { ...reader, id: "removed", label: "Removed role" };
+  const replaceAssignments = vi.fn().mockResolvedValue({ revision: 6 });
+  const getAssignments = vi
+    .fn()
+    .mockResolvedValueOnce({ revision: 2, roleIds: [removed.id] })
+    .mockResolvedValue({ revision: 5, roleIds: scenario.savedAfterChange });
+  const client = {
+    getMembers: async () => [
+      { id: "member", displayName: "Ada", email: "ada@example.test" },
+    ],
+    getAssignments,
+    getEffective: async () => ({ grants: [] }),
+    replaceAssignments,
+  } as unknown as AccessControlClient;
+  const queryClient = new QueryClient();
+  const editor = (roles: AccessRole[]) => (
+    <QueryClientProvider client={queryClient}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={roles}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(editor([reader, removed]));
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  fireEvent.change(screen.getByLabelText("User"), {
+    target: { value: "member" },
+  });
+  const readerChoice = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(readerChoice).toBeEnabled());
+  fireEvent.click(readerChoice);
+  rerender(
+    editor(
+      scenario.change === "disabled role"
+        ? [reader, { ...removed, enabled: false }]
+        : [reader],
+    ),
+  );
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Some selected roles are no longer available.",
+  );
+  const save = screen.getByRole("button", { name: "Save assignments" });
+  expect(save).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove unavailable roles" }),
+  );
+  await vi.waitFor(() => expect(getAssignments).toHaveBeenCalledTimes(2));
+  expect(readerChoice).toBeChecked();
+  expect(replaceAssignments).not.toHaveBeenCalled();
+
+  if (scenario.canKeepDraft) {
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await screen.findByText("Roles saved.");
+    expect(replaceAssignments).toHaveBeenCalledExactlyOnceWith({
+      scope: "tenant:101",
+      principalId: "member",
+      roleIds: [reader.id],
+      expectedRevision: 5,
+    });
+  } else {
+    const reload = await screen.findByRole("button", {
+      name: "Reload and discard draft",
+    });
+    expect(save).toBeDisabled();
+    expect(readerChoice).toBeChecked();
+    rerender(
+      editor([reader, { ...reader, id: "external", label: "External" }]),
+    );
+    fireEvent.click(reload);
+    const external = await screen.findByRole("checkbox", { name: "External" });
+    await vi.waitFor(() => expect(external).toBeChecked());
+    expect(readerChoice).not.toBeChecked();
+    expect(replaceAssignments).not.toHaveBeenCalled();
+  }
+});
+
 it("allows changing a full role selection without sending more than 100 roles", async () => {
   const roles = Array.from({ length: 101 }, (_, index) => ({
     id: `role-${index}`,
