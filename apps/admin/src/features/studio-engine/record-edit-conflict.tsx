@@ -15,6 +15,20 @@ function sameFieldValue(left: unknown, right: unknown) {
   return canonicalJson([left]) === canonicalJson([right]);
 }
 
+export function recordMatchesDraftPatch(
+  record: StudioRecord,
+  patch: Record<string, unknown>,
+): boolean {
+  const fields = Object.entries(patch);
+  return (
+    fields.length > 0 &&
+    fields.every(
+      ([name, value]) =>
+        Object.hasOwn(record, name) && sameFieldValue(record[name], value),
+    )
+  );
+}
+
 export function recordDraftPatch(
   object: StudioObject,
   original: StudioRecord,

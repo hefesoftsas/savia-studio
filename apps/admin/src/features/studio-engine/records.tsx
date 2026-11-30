@@ -2270,6 +2270,12 @@ function RecordRowAction({
       close();
       await refetch();
     } catch (error) {
+      const staleNativeDelete =
+        pending === "delete" &&
+        !permanent &&
+        validRecordVersion(record._version) &&
+        (error as { status?: number })?.status === 409;
+      if (staleNativeDelete) close();
       toast.error(
         (error as { code?: string })?.code === "LOCAL_RECORD_CHANGES_PENDING"
           ? t(
@@ -2277,6 +2283,13 @@ function RecordRowAction({
             )
           : (error as Error).message,
       );
+      if (staleNativeDelete) {
+        try {
+          await refetch();
+        } catch {
+          // Keep the conflict message visible if refreshing also fails.
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -2312,6 +2325,7 @@ function RecordRowAction({
               size="icon"
               className="records-table-row-delete"
               aria-label={t("Eliminar %{p0}", { p0: label })}
+              disabled={busy}
               onClick={() => setPending("delete")}
             >
               <Trash2 size={15} />
