@@ -193,6 +193,10 @@ The tenant and user lists remove deleted rows when they receive a realtime
 event. Paginated results fetch fresh rows and totals, including when a
 deletion shifts rows from another page. Tenant names with numeric suffixes
 sort in numeric order, so `Demo 2` appears before `Demo 10`.
+On phones, the Tenants list stacks each tenant's name, identifier, type, and
+status in one row. Tap the name to open the tenant's users. Use the sort button
+next to New tenant to change the order, and the pencil to edit a commercial
+tenant when you have permission.
 
 The users list resolves tenant names through the authorized tenant data provider.
 Its scope heading and access column show the tenant name, never an internal ID.

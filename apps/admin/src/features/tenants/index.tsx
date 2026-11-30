@@ -20,6 +20,7 @@ import {
   useRecordContext,
   useDelete,
   useEditContext,
+  useListContext,
   usePermissions,
   useRedirect,
   useRefresh,
@@ -63,6 +64,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SortButton } from "@/components/admin/sort-button";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { settingsMessages } from "@/i18n/locales/settings";
 import { applyRealtimeListEvent } from "@/realtime/realtime-list";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 import type { UserRecord } from "@/api/identity-user-data-provider";
@@ -434,7 +439,7 @@ function ExistingTenantMemberFields() {
   );
 }
 
-function TenantListActions() {
+function TenantListActions({ mobile }: { mobile: boolean }) {
   const translate = useTranslate();
   const queryClient = useQueryClient();
   useRealtimeTopics({
@@ -449,6 +454,7 @@ function TenantListActions() {
   });
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
+      {mobile && <SortButton fields={["name", "idSlug", "kind", "isActive"]} />}
       <CreateButton
         label={translate("savia.tenants.newTenant", { _: "Nuevo tenant" })}
       />
@@ -465,67 +471,145 @@ function tenantUsersPath(usersPath: string, tenantId: number) {
 
 function TenantList() {
   const translate = useTranslate();
+  const mobile = useIsMobile();
   const createPath = useCreatePath();
   const usersPath = createPath({ resource: "users", type: "list" });
 
   return (
-    <List
+    <List<TenantRecord>
       title={translate("savia.tenants.title", { _: "Tenants" })}
       sort={{ field: "name", order: "ASC" }}
-      actions={<TenantListActions />}
+      actions={<TenantListActions mobile={mobile} />}
     >
-      <DataTable<TenantRecord>
-        rowClick={(_id, _resource, record) =>
-          tenantUsersPath(usersPath, record.id)
-        }
-        bulkActionButtons={false}
-      >
-        <DataTable.Col
-          source="name"
-          label={translate("savia.tenants.table.tenant", { _: "Tenant" })}
-        />
-        <DataTable.Col
-          source="idSlug"
-          label={translate("savia.tenants.table.identifier", {
-            _: "Identificador",
-          })}
-        />
-        <DataTable.Col
-          source="kind"
-          label={translate("savia.tenants.table.type", { _: "Tipo" })}
-          render={(record) => (
-            <Badge
-              variant={record.kind === "platform" ? "outline" : "secondary"}
-            >
-              {record.kind === "platform"
-                ? translate("savia.tenants.table.internal", { _: "Interno" })
-                : translate("savia.tenants.table.commercial", {
-                    _: "Comercial",
-                  })}
-            </Badge>
-          )}
-        />
-        <DataTable.Col
-          source="isActive"
-          label={translate("savia.tenants.table.status", { _: "Estado" })}
-          render={(record) => (
-            <Badge variant={record.isActive ? "default" : "secondary"}>
-              {record.isActive
-                ? translate("savia.tenants.table.active", { _: "Activo" })
-                : translate("savia.tenants.table.inactive", {
-                    _: "Inactivo",
-                  })}
-            </Badge>
-          )}
-        />
-        <DataTable.Col
-          label={translate("savia.tenants.table.actions", { _: "Acciones" })}
-          render={(record) =>
-            record.kind === "commercial" ? <EditButton iconOnly /> : null
-          }
-        />
-      </DataTable>
+      {mobile ? (
+        <TenantMobileList usersPath={usersPath} />
+      ) : (
+        <TenantTable usersPath={usersPath} />
+      )}
     </List>
+  );
+}
+
+function TenantMobileList({ usersPath }: { usersPath: string }) {
+  const { data, isPending } = useListContext<TenantRecord>();
+  const translate = useTranslate();
+  const t = useMessages(settingsMessages);
+
+  if (isPending) {
+    return (
+      <div
+        role="status"
+        aria-label={t("Cargando datos…")}
+        className="rounded-md border p-4"
+      >
+        <Skeleton className="mb-3 h-4 w-2/5" />
+        <Skeleton className="h-4 w-3/5" />
+      </div>
+    );
+  }
+
+  if (!data?.length) {
+    return (
+      <Alert>
+        <AlertDescription>
+          {translate("ra.navigation.no_results", {
+            name: "resultados",
+            _: "No se encontraron resultados.",
+          })}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  return (
+    <ul role="list" className="divide-y rounded-md border">
+      {data.map((record) => (
+        <li key={record.id} className="flex items-start gap-3 p-3">
+          <div className="min-w-0 flex-1">
+            <LinkBase
+              to={tenantUsersPath(usersPath, record.id)}
+              className="flex min-h-11 flex-col justify-center rounded-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <span className="font-semibold">{record.name}</span>
+              <span className="text-sm text-muted-foreground">
+                {record.idSlug}
+              </span>
+            </LinkBase>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <TenantKindBadge record={record} />
+              <TenantStatusBadge record={record} />
+            </div>
+          </div>
+          {record.kind === "commercial" && (
+            <div className="shrink-0 [&_a]:size-11">
+              <EditButton record={record} iconOnly />
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TenantTable({ usersPath }: { usersPath: string }) {
+  const translate = useTranslate();
+
+  return (
+    <DataTable<TenantRecord>
+      rowClick={(_id, _resource, record) =>
+        tenantUsersPath(usersPath, record.id)
+      }
+      bulkActionButtons={false}
+    >
+      <DataTable.Col
+        source="name"
+        label={translate("savia.tenants.table.tenant", { _: "Tenant" })}
+      />
+      <DataTable.Col
+        source="idSlug"
+        label={translate("savia.tenants.table.identifier", {
+          _: "Identificador",
+        })}
+      />
+      <DataTable.Col<TenantRecord>
+        source="kind"
+        label={translate("savia.tenants.table.type", { _: "Tipo" })}
+        render={(record) => <TenantKindBadge record={record} />}
+      />
+      <DataTable.Col<TenantRecord>
+        source="isActive"
+        label={translate("savia.tenants.table.status", { _: "Estado" })}
+        render={(record) => <TenantStatusBadge record={record} />}
+      />
+      <DataTable.Col
+        label={translate("savia.tenants.table.actions", { _: "Acciones" })}
+        render={(record) =>
+          record.kind === "commercial" ? <EditButton iconOnly /> : null
+        }
+      />
+    </DataTable>
+  );
+}
+
+function TenantKindBadge({ record }: { record: TenantRecord }) {
+  const translate = useTranslate();
+  return (
+    <Badge variant={record.kind === "platform" ? "outline" : "secondary"}>
+      {record.kind === "platform"
+        ? translate("savia.tenants.table.internal", { _: "Interno" })
+        : translate("savia.tenants.table.commercial", { _: "Comercial" })}
+    </Badge>
+  );
+}
+
+function TenantStatusBadge({ record }: { record: TenantRecord }) {
+  const translate = useTranslate();
+  return (
+    <Badge variant={record.isActive ? "default" : "secondary"}>
+      {record.isActive
+        ? translate("savia.tenants.table.active", { _: "Activo" })
+        : translate("savia.tenants.table.inactive", { _: "Inactivo" })}
+    </Badge>
   );
 }
 
