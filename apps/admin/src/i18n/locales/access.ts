@@ -148,6 +148,12 @@ export const accessMessages = {
       "Atribua vários papéis ao mesmo usuário. Sua associação e seu papel protegido são mantidos.",
     ],
   User: ["Usuario", "User", "Usuário"],
+  "Search members": ["Buscar miembros", "Search members", "Buscar membros"],
+  "No members match your search.": [
+    "No hay miembros que coincidan con tu búsqueda.",
+    "No members match your search.",
+    "Nenhum membro corresponde à sua busca.",
+  ],
   "Select a user": [
     "Selecciona un usuario",
     "Select a user",

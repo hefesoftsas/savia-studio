@@ -183,6 +183,59 @@ it("keeps the selected member until refreshed assignments confirm removal", asyn
   expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second");
 });
 
+it("finds members outside the opening list through workspace search", async () => {
+  const first = { id: "first", displayName: "Ada", email: "ada@example.test" };
+  const second = {
+    id: "second",
+    displayName: "Sam",
+    email: "sam@example.test",
+  };
+  const getMembers = vi.fn(async (_scope: string, q?: string) =>
+    q === second.email ? [second] : [first],
+  );
+  const getAssignments = vi
+    .fn()
+    .mockResolvedValue({ revision: 2, roleIds: ["reader"] });
+  const client = {
+    getMembers,
+    getAssignments,
+    getEffective: async () => ({ grants: [] }),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={
+          [
+            { id: "reader", label: "Reader", enabled: true, protected: false },
+          ] as AccessRole[]
+        }
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  const selector = screen.getByLabelText("User");
+  fireEvent.change(selector, { target: { value: "first" } });
+  const reader = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader).toBeChecked());
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search members" }), {
+    target: { value: ` ${second.email} ` },
+  });
+  await screen.findByRole("option", { name: "Sam — sam@example.test" });
+  expect(getMembers).toHaveBeenLastCalledWith("tenant:101", second.email);
+  expect(selector).toHaveValue("first");
+  expect(reader).toBeChecked();
+  expect(getAssignments).toHaveBeenCalledOnce();
+
+  fireEvent.change(selector, { target: { value: "second" } });
+  await vi.waitFor(() =>
+    expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second"),
+  );
+});
+
 it.each(["members", "assignments"] as const)(
   "retries a failed %s read independently",
   async (failedRead) => {

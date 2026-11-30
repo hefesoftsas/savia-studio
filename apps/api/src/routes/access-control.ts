@@ -6,6 +6,7 @@ import {
   getAccessAudit,
 } from "../auth/access-audit";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { dialectFor } from "@savia/db/dialect";
 import { actorFromContext } from "../auth/middleware";
 import { accessAuthority } from "../auth/access-context";
 import { AccessControlError, accessCatalog } from "../auth/access-registry";
@@ -558,16 +559,21 @@ export function registerAccessControlRoutes(
       const q = c.req.valid("query"),
         s = scope(q.scope);
       await accessAuthority(db, actorFromContext(c), s, true);
+      const tenantId =
+        s === "platform" ? null : Number(s.slice("tenant:".length));
+      const pattern = "%" + (q.q ?? "").replace(/[\\%_]/g, "\\$&") + "%";
+      const dialect = dialectFor(db);
       const rows = await db
         .prepare(
-          'SELECT p.id,p.display_name AS "displayName",p.email FROM identity_principal p WHERE p.is_active=1 AND (CAST(? AS TEXT) IS NULL OR EXISTS(SELECT 1 FROM identity_tenant_membership m WHERE m.principal_id=p.id AND m.tenant_id=? AND m.is_active=1)) AND (p.display_name LIKE ? OR p.email LIKE ?) ORDER BY p.display_name,p.id LIMIT 200',
+          `SELECT p.id,p.display_name AS "displayName",p.email
+          FROM identity_principal p
+          WHERE p.is_active=1 AND (CAST(? AS TEXT) IS NULL OR EXISTS (
+            SELECT 1 FROM identity_tenant_membership m
+            WHERE m.principal_id=p.id AND m.tenant_id=? AND m.is_active=1
+          )) AND (${dialect.textLike("p.display_name")} OR ${dialect.textLike("p.email")})
+          ORDER BY p.display_name,p.id LIMIT 200`,
         )
-        .bind(
-          s.startsWith("tenant:") ? Number(s.slice(7)) : null,
-          s.startsWith("tenant:") ? Number(s.slice(7)) : null,
-          "%" + (q.q ?? "") + "%",
-          "%" + (q.q ?? "") + "%",
-        )
+        .bind(tenantId, tenantId, pattern, pattern)
         .all<{ id: string; displayName: string; email: string }>();
       return c.json({ members: rows.results }, 200);
     },

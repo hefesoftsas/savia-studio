@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useOnlineStatus } from "@/offline/use-online-status";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import {
@@ -19,6 +20,7 @@ import {
 import { MAX_CUSTOM_ROLES_PER_USER } from "@savia/studio-shared/user-access-limits";
 import { ApiClientError } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useDebouncedSearch } from "@/features/studio-engine/use-debounced-search";
 import type {
   AccessControlClient,
   AccessRole,
@@ -50,7 +52,10 @@ export function AssignmentEditor({
   onSaved: () => void;
 }) {
   const t = useMessages(accessMessages);
-  const [members, setMembers] = useState<Member[]>();
+  const [search, setSearch] = useState("");
+  const querySearch = useDebouncedSearch(search.trim());
+  const [roster, setRoster] = useState<{ search: string; members: Member[] }>();
+  const members = roster?.search === querySearch ? roster.members : undefined;
   const [membersError, setMembersError] = useState(false);
   const [membersRetry, setMembersRetry] = useState(0);
   const [member, setMember] = useState<Member>();
@@ -101,7 +106,7 @@ export function AssignmentEditor({
   }, []);
   const denyRoster = useCallback(() => {
     rosterVersion.current += 1;
-    setMembers(undefined);
+    setRoster(undefined);
     setMembersError(true);
     selectMember();
   }, [selectMember]);
@@ -117,7 +122,15 @@ export function AssignmentEditor({
         error.code === "PRINCIPAL_NOT_FOUND"
       ) {
         rosterVersion.current += 1;
-        setMembers((list) => list?.filter((item) => item.id !== principalId));
+        setRoster(
+          (current) =>
+            current && {
+              ...current,
+              members: current.members.filter(
+                (item) => item.id !== principalId,
+              ),
+            },
+        );
         setMembersRetry((value) => value + 1);
         selectMember();
         setMessage("This user is no longer available in this workspace.");
@@ -144,9 +157,9 @@ export function AssignmentEditor({
       active && rosterVersion.current === version && isCurrentSession();
     setMembersError(false);
     client
-      .getMembers(scope)
+      .getMembers(scope, querySearch)
       .then((m) => {
-        if (isCurrentRead()) setMembers(m);
+        if (isCurrentRead()) setRoster({ search: querySearch, members: m });
       })
       .catch((error) => {
         if (!isCurrentRead()) return;
@@ -159,6 +172,7 @@ export function AssignmentEditor({
   }, [
     scope,
     client,
+    querySearch,
     remoteVersion,
     membersRetry,
     denyRoster,
@@ -283,25 +297,41 @@ export function AssignmentEditor({
             : message}
         </p>
       )}
-      <label className="grid max-w-md gap-2 text-sm">
-        {t("User")}
-        <select
-          className="h-10 rounded-md border bg-background px-3"
-          value={principal}
-          onChange={(e) =>
-            selectMember(
-              selectableMembers?.find((item) => item.id === e.target.value),
-            )
-          }
-        >
-          <option value="">{t("Select a user")}</option>
-          {selectableMembers?.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.displayName} — {m.email}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="grid max-w-md gap-3">
+        <label className="grid gap-2 text-sm">
+          {t("Search members")}
+          <Input
+            type="search"
+            value={search}
+            maxLength={100}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+        <label className="grid gap-2 text-sm">
+          {t("User")}
+          <select
+            className="h-10 rounded-md border bg-background px-3"
+            value={principal}
+            onChange={(e) =>
+              selectMember(
+                selectableMembers?.find((item) => item.id === e.target.value),
+              )
+            }
+          >
+            <option value="">{t("Select a user")}</option>
+            {selectableMembers?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName} — {m.email}
+              </option>
+            ))}
+          </select>
+        </label>
+        {querySearch && members?.length === 0 && !membersError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("No members match your search.")}
+          </p>
+        )}
+      </div>
       <ReadRefreshStatus
         refreshing={!members && !membersError}
         error={

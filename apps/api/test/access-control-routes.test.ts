@@ -247,6 +247,44 @@ it("returns not found for principals that cannot receive tenant assignments", as
   expect(await platformAssignment.json()).toMatchObject({ roleIds: [] });
 });
 
+it("searches workspace members by literal, case-insensitive name or email", async () => {
+  for (const [id, displayName] of [
+    ["acl-member-search-exact", "Literal_Name"],
+    ["acl-member-search-similar", "LiteralXName"],
+  ]) {
+    await f.db.batch([
+      f.db
+        .prepare(
+          "INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES (?,'test',?,?,?,1,'2026-01-01','2026-01-01')",
+        )
+        .bind(id, id, `${displayName}@acl.test`, displayName),
+      f.db
+        .prepare(
+          "INSERT INTO identity_tenant_membership(id,principal_id,tenant_id,role,is_active,created_at,updated_at) VALUES (?, ?,101,'viewer',1,'2026-01-01','2026-01-01')",
+        )
+        .bind(`${id}-membership`, id),
+    ]);
+  }
+  const actor = await f.actor("agency_admin");
+  const app = createApp(f.db, undefined, undefined, {
+    authenticate: async () => actor,
+  });
+  for (const q of ["literal_name", "literal_name@acl.test"]) {
+    const query = new URLSearchParams({ scope: "tenant:101", q });
+    const response = await app.request(`${prefix}/members?${query}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      members: [
+        {
+          id: "acl-member-search-exact",
+          displayName: "Literal_Name",
+          email: "Literal_Name@acl.test",
+        },
+      ],
+    });
+  }
+});
+
 it("retries the role catalog when a role changes during the read", async () => {
   const scope = "tenant:101";
   const roleId = "catalog-snapshot-role";
