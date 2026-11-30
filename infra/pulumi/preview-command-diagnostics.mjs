@@ -153,17 +153,15 @@ function summarizeWrangler(record) {
 
   const codes = [
     ...new Set(
-      [...providerNotes.matchAll(/\[code:\s*(\d{1,5})\s*\]/gi)]
+      [...providerNotes.matchAll(/\[code:[ \t]*(\d{1,5})[ \t]*\][ \t]*\r?$/gim)]
         .map((match) => Number(match[1]))
         .filter((code) => Number.isInteger(code) && code >= 1 && code <= 99999),
     ),
   ].slice(0, 8);
   const statusText = providerNotes.match(
-    /\bHTTP(?:\s+status)?\s+([1-5]\d{2})\b|\bstatus(?:\s+code)?\s*[:=]\s*([1-5]\d{2})\b/i,
+    /^[ \t]*(?:HTTP(?:[ \t]+status)?[ \t]+|status(?:[ \t]+code)?[ \t]*[:=][ \t]*)([1-5]\d{2})[ \t]*\r?$/im,
   );
-  const httpStatus = statusText
-    ? Number(statusText[1] ?? statusText[2])
-    : undefined;
+  const httpStatus = statusText ? Number(statusText[1]) : undefined;
   return {
     category: "CLOUDFLARE_API_REQUEST_FAILED",
     ...(workerRole ? { workerRole } : {}),

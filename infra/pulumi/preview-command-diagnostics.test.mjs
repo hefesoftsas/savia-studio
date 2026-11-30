@@ -39,7 +39,7 @@ test("reports only Cloudflare provider status and codes from Wrangler's API erro
       "Error: outer wrapper [code: 41001]",
       "A request to the Cloudflare API (/accounts/SECRET_ACCOUNT/workers/scripts/SECRET_WORKER/[code: 30000]) failed.",
       "",
-      "  provider rejected SECRET_TOKEN [code: 10000]",
+      "  provider rejected SECRET_TOKEN containing HTTP 418 and [code: 47123] [code: 10000]",
       "  HTTP 503",
       "    at throwFetchError (file:///private/SECRET_PATH/cli.js:1:2)",
       "Error: unrelated wrapper [code: 52000]",
