@@ -1294,6 +1294,86 @@ it("replays identical request keys and rejects changed payloads without duplicat
   ).toHaveLength(1);
 });
 
+it("replays a same-key request whose availability read follows the original commit", async () => {
+  let occupancyReads = 0;
+  let armed = false;
+  let originalAtAvailability!: () => void;
+  let retryAtAvailability!: () => void;
+  let releaseOriginalAvailability!: () => void;
+  let releaseRetryAvailability!: () => void;
+  const originalPaused = new Promise<void>(
+    (resolve) => (originalAtAvailability = resolve),
+  );
+  const retryPaused = new Promise<void>(
+    (resolve) => (retryAtAvailability = resolve),
+  );
+  const originalGate = new Promise<void>(
+    (resolve) => (releaseOriginalAvailability = resolve),
+  );
+  const retryGate = new Promise<void>(
+    (resolve) => (releaseRetryAvailability = resolve),
+  );
+  const database = new Proxy(env.DB, {
+    get(target, property) {
+      if (property === "prepare")
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (
+            !armed ||
+            !sql.includes(
+              "SELECT starts_at,ends_at,buffer_minutes FROM tenant_bookings",
+            )
+          )
+            return statement;
+          return {
+            bind(...values: unknown[]) {
+              const boundStatement = statement.bind(...values);
+              return {
+                async all(...args: unknown[]) {
+                  const read = ++occupancyReads;
+                  if (read === 1) {
+                    originalAtAvailability();
+                    await originalGate;
+                  } else if (read === 2) {
+                    retryAtAvailability();
+                    await retryGate;
+                  }
+                  return boundStatement.all(...args);
+                },
+              };
+            },
+          };
+        };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as D1Database;
+  const f = await fixture(undefined, database);
+  armed = true;
+  const key = crypto.randomUUID();
+  const originalRequest = f.reserve(key);
+  await originalPaused;
+  const retryRequest = f.reserve(key);
+  await retryPaused;
+
+  releaseOriginalAvailability();
+  const original = await originalRequest.finally(releaseRetryAvailability);
+  const retry = await retryRequest;
+  expect(original.status).toBe(201);
+  expect(retry.status).toBe(200);
+  expect(await retry.json()).toEqual(await original.json());
+  const saved = await env.DB.batch([
+    env.DB.prepare("SELECT id FROM tenant_bookings WHERE tenant_id=?").bind(
+      f.tenantId,
+    ),
+    env.DB.prepare(
+      "SELECT kind FROM tenant_booking_jobs WHERE tenant_id=? AND kind='confirmation'",
+    ).bind(f.tenantId),
+  ]);
+  expect(saved[0].results).toHaveLength(1);
+  expect(saved[1].results).toHaveLength(1);
+});
+
 it("rejects disabled membership after an availability read", async () => {
   const f = await fixture();
   await env.DB.prepare(

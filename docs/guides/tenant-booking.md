@@ -146,6 +146,8 @@ Refreshing availability also preserves the request key when the same start
 instant is returned with an equivalent offset.
 A successful retry shows the stored time and status, including changes or
 cancellation made after the initial request.
+A retry that overlaps the original save recovers the stored reservation when
+the original request claimed that time during the availability check.
 If you go back to the calendar after a request whose outcome is unknown,
 **Retry previous booking** uses the original details and request key even when
 the selected time now appears occupied. If that retry needs fresh verification,
