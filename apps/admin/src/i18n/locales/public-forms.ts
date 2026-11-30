@@ -92,6 +92,11 @@ export const publicFormsMessages = {
     "We could not confirm the submission. You can retry the same submission.",
     "Não foi possível confirmar o envio. Você pode tentar o mesmo envio novamente.",
   ],
+  "El envío sigue en proceso. Reintenta el mismo envío en un momento.": [
+    "El envío sigue en proceso. Reintenta el mismo envío en un momento.",
+    "The submission is still in progress. Retry the same submission in a moment.",
+    "O envio ainda está em andamento. Tente o mesmo envio novamente em instantes.",
+  ],
   "Solicitud recibida": [
     "Solicitud recibida",
     "Request received",

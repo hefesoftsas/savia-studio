@@ -65,6 +65,19 @@ const accessDenied = (error: unknown) =>
     [401, 403].includes(Number(error.status)),
   );
 
+function pruneCachedEvents(
+  client: CalendarSourcesClient,
+  keep: (event: CalendarOccurrence) => boolean,
+) {
+  const records = cache.get(client);
+  if (!records) return;
+  for (const [key, snapshot] of records) {
+    const events = snapshot.events.filter(keep);
+    if (events.length !== snapshot.events.length)
+      records.set(key, { ...snapshot, events });
+  }
+}
+
 export function useCalendarSources(
   client: CalendarSourcesClient | undefined,
   range: CalendarRange,
@@ -150,6 +163,9 @@ export function useCalendarSources(
               .filter((source) => source.visible)
               .map((source) => source.id),
           );
+          const visible = (event: CalendarOccurrence) =>
+            ids.has(event.sourceId);
+          pruneCachedEvents(client, visible);
           publish({
             ...current.current,
             sources,
@@ -157,9 +173,7 @@ export function useCalendarSources(
               preferencesResult.status === "fulfilled"
                 ? preferencesResult.value
                 : current.current.preferences,
-            events: current.current.events.filter((event) =>
-              ids.has(event.sourceId),
-            ),
+            events: current.current.events.filter(visible),
             errors:
               preferencesResult.status === "rejected"
                 ? {
@@ -208,12 +222,13 @@ export function useCalendarSources(
                     typeof error === "object" &&
                     "status" in error &&
                     [401, 403, 404].includes(Number(error.status));
+                  const otherSource = (event: CalendarOccurrence) =>
+                    event.sourceId !== source.id;
+                  if (denied) pruneCachedEvents(client, otherSource);
                   publish({
                     ...current.current,
                     events: denied
-                      ? current.current.events.filter(
-                          (event) => event.sourceId !== source.id,
-                        )
+                      ? current.current.events.filter(otherSource)
                       : current.current.events,
                     errors: {
                       ...current.current.errors,

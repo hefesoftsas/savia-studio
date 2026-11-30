@@ -193,6 +193,7 @@ export default function PluginStoreManager({
   const latestWorkspaceVersions = useRef(emptyInventory.items);
   const { items, bundled, canDeleteFromRegistry } = inventory;
   const [loading, setLoading] = useState(true);
+  const [inventoryReady, setInventoryReady] = useState(false);
   const [mutation, setMutation] = useState<
     "change" | "upload" | "refresh" | null
   >(null);
@@ -250,6 +251,7 @@ export default function PluginStoreManager({
       const response = await loadItems();
       if (generation === listGeneration.current) {
         updateInventory(response);
+        setInventoryReady(true);
         setError("");
         return true;
       }
@@ -257,6 +259,7 @@ export default function PluginStoreManager({
     } catch (reason) {
       if (generation === listGeneration.current && isReadAccessDenied(reason)) {
         updateInventory(emptyInventory);
+        setInventoryReady(false);
         setOpenPluginId(null);
         setDeleteTarget(null);
         setError(message(reason));
@@ -303,6 +306,7 @@ export default function PluginStoreManager({
       .then((response) => {
         if (active && generation === listGeneration.current) {
           updateInventory(response);
+          setInventoryReady(true);
         }
       })
       .catch((reason) => {
@@ -479,7 +483,7 @@ export default function PluginStoreManager({
         key={getStudioRuntime().tenantId}
         workspaceVersions={items}
         getLatestWorkspaceVersions={() => latestWorkspaceVersions.current}
-        mutationPending={writesBlocked}
+        mutationPending={writesBlocked || !inventoryReady}
         runMutation={runMutation}
         onImported={reconcileInventory}
       />

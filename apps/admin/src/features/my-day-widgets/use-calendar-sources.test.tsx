@@ -143,6 +143,62 @@ describe("shared calendar lifecycle", () => {
     expect(result.current.sources).toEqual([]);
     expect(result.current.events).toEqual([]);
   });
+  it.each(["access denied", "removed", "hidden"])(
+    "does not restore unavailable events when a source changes (%s)",
+    async (reason) => {
+      const service = client();
+      const other = { ...source, id: "personal" };
+      const otherEvent = { ...event, id: "reminder", sourceId: other.id };
+      vi.mocked(service.listCalendarSources).mockResolvedValue([source, other]);
+      vi.mocked(service.listCalendarSourceEvents).mockImplementation(
+        async (id, bounds) => {
+          if (
+            reason === "access denied" &&
+            id === source.id &&
+            bounds.from !== range.from
+          ) {
+            throw Object.assign(new Error("Access denied"), { status: 403 });
+          }
+          return {
+            data: [id === source.id ? event : otherEvent],
+            stale: false,
+            error: null,
+            lastSyncedAt: null,
+          };
+        },
+      );
+      const { result, rerender } = renderHook(
+        ({ bounds }) => useCalendarSources(service, bounds),
+        { initialProps: { bounds: range } },
+      );
+      await waitFor(() => expect(result.current.events).toHaveLength(2));
+
+      if (reason !== "access denied") {
+        vi.mocked(service.listCalendarSources).mockResolvedValue(
+          reason === "removed"
+            ? [other]
+            : [{ ...source, visible: false }, other],
+        );
+      }
+      rerender({
+        bounds: {
+          ...range,
+          from: "2026-11-01T00:00:00Z",
+          to: "2026-11-08T00:00:00Z",
+        },
+      });
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+        expect(result.current.events).toEqual([otherEvent]);
+      });
+
+      vi.mocked(service.listCalendarSources).mockImplementation(
+        () => new Promise(() => {}),
+      );
+      rerender({ bounds: range });
+      expect(result.current.events).toEqual([otherEvent]);
+    },
+  );
   it("retains successful events with a stale notice when a source refresh fails", async () => {
     const service = client();
     const { result } = renderHook(() => useCalendarSources(service, range));

@@ -362,6 +362,17 @@ export function usePublicFormSubmission({
       if (!result.ok) {
         if (
           result.status === 409 &&
+          result.code === "PUBLIC_SUBMISSION_PENDING"
+        ) {
+          setUncertain(true);
+          keepProof = true;
+          setError(
+            "El envío sigue en proceso. Reintenta el mismo envío en un momento.",
+          );
+          return;
+        }
+        if (
+          result.status === 409 &&
           (result.code === "PUBLIC_SUBMISSION_ALREADY_REGISTERED" ||
             result.message === "Submission identifier already used." ||
             result.message ===
