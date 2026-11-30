@@ -142,6 +142,7 @@ export class UserPreferencesClient {
     return (
       await this.api.get<{ data: MyDayWidgetsLayout }>(
         "/v1/user-preferences/my-day-widgets",
+        { cache: "no-store" },
       )
     ).data;
   }

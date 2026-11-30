@@ -301,6 +301,7 @@ export type DynamicFormProps = {
   formActions?: React.ReactNode;
   renderFieldActions?: (field: string) => React.ReactNode;
   onValuesChange?: (values: Record<string, unknown>) => void;
+  onSavingChange?: (saving: boolean) => void;
   relationEditingLocked?: boolean;
   hasPendingBundleReceipt?: () => boolean;
 };
@@ -341,6 +342,7 @@ function StepForm({
   formActions,
   renderFieldActions,
   onValuesChange,
+  onSavingChange,
   relationEditingLocked,
   hasPendingBundleReceipt,
 }: DynamicFormProps) {
@@ -1014,6 +1016,7 @@ function StepForm({
                       for (const attachment of temporary)
                         retainedAttachmentIds.current.add(attachment.id);
                     setBusy(true);
+                    onSavingChange?.(true);
                     const attachments = fieldEntries(object).flatMap(
                       ([field, definition]) =>
                         definition.type === R2_ATTACHMENT_TYPE &&
@@ -1142,6 +1145,7 @@ function StepForm({
                       setSaveAttempt((attempt) => attempt + 1);
                     submittedAttachments.current = undefined;
                     setBusy(false);
+                    onSavingChange?.(false);
                     setUploadingAttachments({});
                   }
                 }}

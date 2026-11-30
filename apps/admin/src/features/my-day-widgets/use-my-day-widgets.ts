@@ -6,6 +6,7 @@ import {
   type MessageParams,
 } from "@/i18n/core";
 import { myDayStateMessages } from "./my-day-state-messages";
+import { ApiClientError } from "@/api/api-client";
 import type { UserPreferencesClient } from "@/api/user-preferences-client";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
@@ -187,32 +188,60 @@ export function useMyDayWidgets(
         return true;
       }
       if (layoutWrites.has(client)) return false;
+      let expected: MyDayWidgetsLayout;
+      try {
+        expected = parseMyDayWidgets(next);
+      } catch {
+        setFeedback(message("Could not save widgets. Try again."));
+        return false;
+      }
       setWritingScope(scope);
       setFeedback(null);
       nextLayoutRevision(client);
       const operation = (async () => {
+        let stored: MyDayWidgetsLayout;
         try {
-          const parsed = parseMyDayWidgets(await client.saveMyDayWidgets(next));
+          stored = parseMyDayWidgets(await client.saveMyDayWidgets(next));
+        } catch (error) {
           if (generation !== sessionGeneration) return false;
-          const saved = retainUnchangedWidgets(layoutCache.get(client), parsed);
-          layoutCache.set(client, saved);
-          if (isCurrent()) {
-            setView({ scope, layout: saved, reading: false, failed: false });
-            if (successMessage) setFeedback(message(successMessage));
+          if (
+            error instanceof ApiClientError &&
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 408
+          ) {
+            if (isCurrent())
+              setFeedback(message("Could not save widgets. Try again."));
+            return false;
           }
-          return true;
-        } catch {
-          if (isCurrent()) {
-            setView({
-              scope,
-              layout: layoutCache.get(client),
-              reading: false,
-              failed: false,
-            });
-            setFeedback(message("Could not save widgets. Try again."));
+          try {
+            // A lost save response can leave a newer layout on the server.
+            stored = parseMyDayWidgets(await client.getMyDayWidgets());
+          } catch (readError) {
+            if (generation !== sessionGeneration) return false;
+            if (isReadAccessDenied(readError)) layoutCache.delete(client);
+            if (isCurrent()) {
+              setView({
+                scope,
+                layout: layoutCache.get(client),
+                reading: false,
+                failed: true,
+              });
+            }
+            return false;
           }
-          return false;
         }
+        if (generation !== sessionGeneration) return false;
+        const confirmed = replaceEqualDeep(expected, stored) === expected;
+        const saved = retainUnchangedWidgets(layoutCache.get(client), stored);
+        layoutCache.set(client, saved);
+        if (isCurrent()) {
+          setView({ scope, layout: saved, reading: false, failed: false });
+          if (!confirmed)
+            setFeedback(message("Could not save widgets. Try again."));
+          else if (successMessage) setFeedback(message(successMessage));
+        }
+        return confirmed;
       })();
       layoutWrites.set(client, operation);
       try {

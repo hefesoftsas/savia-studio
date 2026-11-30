@@ -8,6 +8,9 @@ save automatically to the backend and support drag, keyboard, and menu ordering.
 If the saved layout cannot be read, **Retry** reloads it before enabling layout
 changes. A temporary refresh failure keeps an already loaded layout visible.
 Returning to My Day during a save waits for it before rereading the layout.
+If a save is interrupted, My Day reads the layout from the server before allowing
+further edits. When that read also fails, use **Retry** to recover the current
+layout.
 
 ## Widget types
 

@@ -291,8 +291,9 @@ The browser modules `agenda-messages.ts`, `data.ts`, `types.ts`, `widget-message
 `use-calendar-sources.ts`, `use-my-day-bookings.ts`, `use-my-day-mail.ts`, and
 `use-my-day-widgets.ts` directly under `apps/admin/src/features/my-day-widgets/`
 are also eligible.
-The Admin client at `apps/admin/src/api/personal-integrations-client.ts` is
-eligible for the same lane.
+The browser clients `personal-integrations-client.ts` and
+`user-preferences-client.ts` under `apps/admin/src/api/` are eligible for the
+same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
 The frontend lane also covers edits to the shared browser query helpers
