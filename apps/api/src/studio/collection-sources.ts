@@ -1886,6 +1886,16 @@ export function createCollectionSourceApp(
         (method === "POST" && id === "preview")
       ) {
         const body = await c.req.json<any>();
+        const submittedVersion =
+          body && typeof body === "object" && !Array.isArray(body)
+            ? body.version
+            : undefined;
+        if (
+          method === "PUT" &&
+          Number.isSafeInteger(submittedVersion) &&
+          submittedVersion !== object.version
+        )
+          fail("El diseño cambió; recarga antes de guardar.", 409);
         const next = objectSchema.parse({
           ...(id === "preview" ? body.object : body),
           name,

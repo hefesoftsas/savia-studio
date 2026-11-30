@@ -1095,6 +1095,27 @@ export const recordsMessages = {
     "Form layout saved",
     "Layout do formulário salvo",
   ],
+  "La estructura cambió. Revisa la configuración actual antes de guardar.": [
+    "La estructura cambió. Revisa la configuración actual antes de guardar.",
+    "The schema changed. Review the current settings before saving.",
+    "A estrutura mudou. Revise as configurações atuais antes de salvar.",
+  ],
+  "La pantalla ya no está disponible. Recarga la lista para continuar.": [
+    "La pantalla ya no está disponible. Recarga la lista para continuar.",
+    "This screen is no longer available. Reload the list to continue.",
+    "Esta tela não está mais disponível. Atualize a lista para continuar.",
+  ],
+  "No se pudo confirmar la estructura actual.": [
+    "No se pudo confirmar la estructura actual.",
+    "The current schema could not be confirmed.",
+    "Não foi possível confirmar a estrutura atual.",
+  ],
+  "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar.":
+    [
+      "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
+      "The save could not be confirmed. Your changes remain on screen; review before saving again.",
+      "Não foi possível confirmar o salvamento. Suas alterações continuam na tela; revise antes de salvar novamente.",
+    ],
   "Define cómo se distribuyen los campos al crear y editar.": [
     "Define cómo se distribuyen los campos al crear y editar.",
     "Define the field layout for creating and editing.",
