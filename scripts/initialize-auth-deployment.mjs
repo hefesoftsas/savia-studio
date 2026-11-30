@@ -21,6 +21,7 @@ const failureCategories = new Set([
 ]);
 
 class AuthSessionExitedError extends Error {}
+class AuthRevisionNotReadyError extends Error {}
 
 async function reportInitializationFailure(response, report) {
   let body;
@@ -39,6 +40,11 @@ async function reportInitializationFailure(response, report) {
       ? `, upstream HTTP ${body.upstreamStatus}`
       : "";
   report(`Auth preparation: initialization failed (${category}${status}).`);
+  return (
+    response.status === 502 &&
+    category === "REVISION_MISMATCH" &&
+    body.upstreamStatus === 409
+  );
 }
 
 export function validateAuthDeployment(environment, config, env) {
@@ -93,6 +99,7 @@ export async function initializeAuthDeployment(
     start = spawn,
     request = fetch,
     report = console.log,
+    wait = delay,
   } = {},
 ) {
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -118,9 +125,15 @@ export async function initializeAuthDeployment(
   try {
     return await initializeAuthSession(session);
   } catch (error) {
-    if (!(error instanceof AuthSessionExitedError)) throw error;
+    if (error instanceof AuthRevisionNotReadyError) {
+      report(
+        "Auth preparation: waiting for the deployed revision before retrying.",
+      );
+      await wait(2_000);
+    } else if (error instanceof AuthSessionExitedError) {
+      report("Auth preparation: starting a new session after Wrangler exited.");
+    } else throw error;
   }
-  report("Auth preparation: starting a new session after Wrangler exited.");
   return initializeAuthSession(session);
 }
 
@@ -240,7 +253,11 @@ async function initializeAuthSession({
       throw new Error("Auth initialization transport failed");
     }
     if (!response.ok) {
-      await reportInitializationFailure(response, report);
+      // This conflict comes from the revision check before any Auth writes.
+      if (await reportInitializationFailure(response, report))
+        throw new AuthRevisionNotReadyError(
+          "Auth deployment revision is not ready",
+        );
       throw new Error("Auth preparation failed");
     }
     let result;

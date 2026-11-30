@@ -42,6 +42,7 @@ const RUNTIME_IGNORED_PATHS = new Set([
   "scripts/verify-local-stack.sh",
   "scripts/preview-update.mjs",
   "scripts/preview-ci-reuse.mjs",
+  "scripts/initialize-auth-deployment.mjs",
   "scripts/inspect-preview-backup-gate.mjs",
   "scripts/inspect-production-backup-gate.mjs",
   "scripts/preview-permit-cleanup/forwarder.mjs",

@@ -81,7 +81,14 @@ test("deployment initializes only its bound revision, validates readiness and re
   const configPath = join(directory, "auth.json");
   await writeFile(configPath, JSON.stringify(config));
   try {
-    for (const outcome of ["ready", "mismatch", "forged", "transport"]) {
+    for (const outcome of [
+      "ready",
+      "mismatch",
+      "forged",
+      "transport",
+      "forbidden",
+      "failed",
+    ]) {
       const valid = outcome === "ready";
       let probeConfig, probePath;
       const requests = [];
@@ -117,6 +124,13 @@ test("deployment initializes only its bound revision, validates readiness and re
               /^[a-f\d]{64}$/,
             );
             if (outcome === "transport") throw new TypeError("fetch failed");
+            if (outcome === "forbidden" || outcome === "failed")
+              return Response.json(
+                outcome === "forbidden"
+                  ? { error: "AUTH_BRIDGE_REJECTED", upstreamStatus: 403 }
+                  : { error: "INITIALIZATION_FAILED", upstreamStatus: 503 },
+                { status: 502 },
+              );
             return outcome === "forged"
               ? Response.json(
                   {
@@ -139,6 +153,9 @@ test("deployment initializes only its bound revision, validates readiness and re
       } else if (outcome === "transport") {
         await assert.rejects(result, /initialization transport failed/);
         assert.match(stages.join("\n"), /TRANSPORT_FAILED/);
+      } else if (outcome === "forbidden" || outcome === "failed") {
+        await assert.rejects(result, /Auth preparation failed/);
+        assert.match(stages.join("\n"), /upstream HTTP (403|503)/);
       } else {
         await assert.rejects(result, /Auth preparation failed/);
         assert.match(stages.join("\n"), /INITIALIZATION_FAILED/);
@@ -154,6 +171,63 @@ test("deployment initializes only its bound revision, validates readiness and re
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const catchesUp of [true, false]) {
+  test(`reopens the Preview Auth session once after an upstream revision conflict (ready on retry: ${catchesUp})`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "auth-revision-retry-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const configPath = join(directory, "auth.json");
+    await writeFile(configPath, JSON.stringify(config));
+    const probes = [];
+    const requests = [];
+    const pauses = [];
+    const stages = [];
+    const result = initializeAuthDeployment(
+      { environment: "preview", configPath },
+      {
+        env,
+        report: (stage) => stages.push(stage),
+        wait: async (milliseconds) => {
+          pauses.push(milliseconds);
+          await assert.rejects(access(probes[0].path), /ENOENT/);
+        },
+        start: (_binary, args) => {
+          const path = args[args.indexOf("--config") + 1];
+          const probe = JSON.parse(readFileSync(path, "utf8"));
+          assert.equal(probe.vars.AUTH_REVISION, revision);
+          assert.deepEqual(probe.services, [
+            { binding: "AUTH", service: "savia-auth-preview" },
+          ]);
+          probes.push({ path, nonce: probe.vars.PROBE_NONCE });
+          return new EventEmitter();
+        },
+        request: async (url, options) => {
+          const { nonce } = probes.at(-1);
+          if (url.endsWith("/ready")) return Response.json({ nonce });
+          assert.equal(options.headers["x-savia-probe-nonce"], nonce);
+          requests.push(options.headers["x-savia-bridge-key"]);
+          if (catchesUp && probes.length === 2)
+            return Response.json({ status: "ready", revision });
+          return Response.json(
+            { error: "REVISION_MISMATCH", upstreamStatus: 409 },
+            { status: 502 },
+          );
+        },
+      },
+    );
+
+    if (catchesUp)
+      assert.deepEqual(await result, { status: "ready", revision });
+    else await assert.rejects(result, /revision is not ready/);
+    assert.equal(probes.length, 2);
+    assert.notEqual(probes[0].nonce, probes[1].nonce);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0], requests[1]);
+    assert.deepEqual(pauses, [2_000]);
+    assert.match(stages.join("\n"), /REVISION_MISMATCH, upstream HTTP 409/);
+    for (const { path } of probes) await assert.rejects(access(path), /ENOENT/);
+  });
+}
 
 test("restarts a remote session that exits by signal before initializing the bound revision once", async () => {
   const directory = await mkdtemp(join(tmpdir(), "auth-session-retry-"));

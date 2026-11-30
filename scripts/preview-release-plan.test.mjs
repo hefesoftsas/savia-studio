@@ -501,6 +501,7 @@ test("workflow, tests, documentation, and known asset-only files do not require 
       "scripts/admin-test-durations.json",
       "scripts/contract-check-gate.mjs",
       "scripts/preview-release-plan.mjs",
+      "scripts/initialize-auth-deployment.mjs",
       "scripts/warm-preview-frontend.mjs",
       "scripts/dev-local.sh",
       "scripts/dev-local-lock.mjs",
@@ -535,6 +536,7 @@ test("workflow, tests, documentation, and known asset-only files do not require 
   );
   assert.equal(releaseRuntimeChanged(null), true);
   assert.equal(releaseRuntimeChanged(["infra/pulumi/worker-config.mjs"]), true);
+  assert.equal(releaseRuntimeChanged(["apps/auth/src/index.ts"]), true);
   assert.equal(
     releaseRuntimeChanged(["apps/flows/api/src/routes/savia-maintenance.ts"]),
     true,
