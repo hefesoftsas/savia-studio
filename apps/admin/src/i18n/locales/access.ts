@@ -302,12 +302,27 @@ export const accessMessages = {
   ],
   "Previous page": ["Página anterior", "Previous page", "Página anterior"],
   "Next page": ["Página siguiente", "Next page", "Próxima página"],
+  "This page is no longer available.": [
+    "Esta página ya no está disponible.",
+    "This page is no longer available.",
+    "Esta página não está mais disponível.",
+  ],
+  "Show first page": [
+    "Volver a la primera página",
+    "Show first page",
+    "Voltar à primeira página",
+  ],
   "Change details": [
     "Detalles del cambio",
     "Change details",
     "Detalhes da alteração",
   ],
   "Close details": ["Cerrar detalles", "Close details", "Fechar detalhes"],
+  "This change is no longer available.": [
+    "Este cambio ya no está disponible.",
+    "This change is no longer available.",
+    "Esta alteração não está mais disponível.",
+  ],
   "Retry details": [
     "Reintentar detalles",
     "Retry details",

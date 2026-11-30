@@ -13,12 +13,15 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ApiClientError } from "@/api/api-client";
 import type {
   AccessControlClient,
   AuditFilters,
   AccessAuditDetail,
 } from "@/api/access-control-client";
-import { isReadAccessDenied } from "@/queries/read-state";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
+import { useSessionReadsPaused } from "@/auth/logout-progress";
+import { useSessionGeneration } from "@/auth/session-scope";
 
 type Client = Pick<AccessControlClient, "listAudit" | "getAudit">;
 const actionLabels = {
@@ -151,9 +154,20 @@ function AuditDetail({ entry }: { entry: AccessAuditDetail }) {
     </div>
   );
 }
-function AuditView({ scope, client }: { scope: string; client: Client }) {
+function AuditView({
+  scope,
+  client,
+  generation,
+}: {
+  scope: string;
+  client: Client;
+  generation: number;
+}) {
   const t = useMessages(accessMessages);
   const locale = intlLocale(useAppLocale());
+  const meta = {
+    discardGroupOnAccessDenied: `permission-history:${scope}:${generation}`,
+  };
   const [draft, setDraft] = useState(initialFilters),
     [filters, setFilters] = useState<AuditFilters>({ limit: 25 });
   const [pages, setPages] = useState<Array<string | undefined>>([undefined]);
@@ -163,24 +177,30 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
     detailHeading = useRef<HTMLHeadingElement>(null);
   const cursor = pages[pages.length - 1];
   const query = useQuery({
-    queryKey: ["access-control", "audit", scope, filters, cursor],
+    queryKey: ["access-control", "audit", scope, filters, cursor, generation],
     queryFn: () =>
       client.listAudit(scope, { ...filters, ...(cursor ? { cursor } : {}) }),
     retry: false,
     gcTime: 0,
+    meta,
   });
   const detail = useQuery({
-    queryKey: ["access-control", "audit-detail", scope, selected],
+    queryKey: ["access-control", "audit-detail", scope, selected, generation],
     queryFn: () => client.getAudit(scope, selected!),
     enabled: Boolean(selected) && !query.isError,
     retry: false,
     gcTime: 0,
+    meta: { ...meta, discardOnNotFound: true },
   });
-  const status = (detail.error as { status?: number } | null)?.status;
-  const historyError =
-    query.error ?? ([401, 403].includes(status ?? 0) ? detail.error : null);
-  const historyDenied =
-    isReadAccessDenied(query.error) || isReadAccessDenied(detail.error);
+  const detailError = selected ? detail.error : null;
+  const deniedDetail = isReadAccessDenied(detailError);
+  const missingDetail = isReadMissing(detailError);
+  const historyError = query.error ?? (deniedDetail ? detailError : null);
+  const historyDenied = isReadAccessDenied(query.error) || deniedDetail;
+  const rejectedCursor =
+    Boolean(cursor) &&
+    query.error instanceof ApiClientError &&
+    query.error.code === "INVALID_AUDIT_CURSOR";
   useEffect(() => {
     if (selected) detailHeading.current?.focus();
   }, [selected]);
@@ -318,14 +338,25 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
       )}
       {historyError ? (
         <div role="alert" className="space-y-2">
-          <p className="text-sm text-destructive">{historyError.message}</p>
+          <p className="text-sm text-destructive">
+            {rejectedCursor
+              ? t("This page is no longer available.")
+              : historyError.message}
+          </p>
           <Button
             variant="outline"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            onClick={refresh}
+            disabled={query.isFetching}
+            onClick={() => {
+              if (rejectedCursor) return refresh();
+              if (historyDenied) setSelected(undefined);
+              void query.refetch();
+            }}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Retry history")}</span>
+            <span className="sr-only sm:not-sr-only">
+              {t(rejectedCursor ? "Show first page" : "Retry history")}
+            </span>
           </Button>
         </div>
       ) : null}
@@ -485,23 +516,28 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
               {detail.isError ? (
                 <div role="alert" className="space-y-2">
                   <p className="text-sm text-destructive">
-                    {detail.error.message}
+                    {missingDetail
+                      ? t("This change is no longer available.")
+                      : detail.error.message}
                   </p>
-                  <Button
-                    variant="outline"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-                    onClick={() => void detail.refetch()}
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Retry details")}
-                    </span>
-                  </Button>
+                  {!missingDetail && (
+                    <Button
+                      variant="outline"
+                      className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                      disabled={detail.isFetching}
+                      onClick={() => void detail.refetch()}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      <span className="sr-only sm:not-sr-only">
+                        {t("Retry details")}
+                      </span>
+                    </Button>
+                  )}
                 </div>
               ) : null}
               {detail.isPending || (!detail.data && !detail.isError) ? (
                 <p role="status">{t("Loading changes…")}</p>
-              ) : detail.data && !isReadAccessDenied(detail.error) ? (
+              ) : detail.data && !missingDetail ? (
                 <AuditDetail entry={detail.data} />
               ) : null}
             </section>
@@ -511,7 +547,14 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
     </section>
   );
 }
-/** Remount query and selection state at scope boundaries; never reuse another scope's data. */
 export default function AuditBrowser(props: { scope: string; client: Client }) {
-  return <AuditView key={props.scope} {...props} />;
+  const generation = useSessionGeneration();
+  if (useSessionReadsPaused()) return null;
+  return (
+    <AuditView
+      key={`${props.scope}:${generation}`}
+      {...props}
+      generation={generation}
+    />
+  );
 }

@@ -1,12 +1,17 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { ApiClientError } from "@/api/api-client";
+import { beginLogout } from "@/auth/logout-progress";
+import { rotateSessionScope } from "@/auth/session-scope";
+import { createAdminQueryClient } from "@/queries/query-policy";
 import AuditBrowser from "./audit-browser";
 
 const entry = {
@@ -26,9 +31,7 @@ const makeClient = () => ({
   }),
 });
 function mount(client = makeClient(), scope = "tenant:101") {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = createAdminQueryClient();
   const ui = (value: string) => (
     <QueryClientProvider client={queryClient}>
       <AuditBrowser scope={value} client={client} />
@@ -84,6 +87,78 @@ it("pages by cursor and resets pagination and detail selection when filters chan
   );
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
 });
+
+it("retries the failed history page with the same cursor and filters", async () => {
+  const client = makeClient();
+  const firstPage = { data: [entry], nextCursor: "older-page" };
+  client.listAudit.mockResolvedValue(firstPage);
+  mount(client);
+  await screen.findByText("Ada");
+  fireEvent.change(screen.getByLabelText("Action"), {
+    target: { value: "role.saved" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await screen.findByText("Ada");
+  client.listAudit.mockRejectedValueOnce(new Error("History unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "History unavailable",
+  );
+  client.listAudit.mockResolvedValueOnce({
+    data: [
+      {
+        ...entry,
+        id: "event-older",
+        actor: { id: "actor-2", displayName: "Sam" },
+      },
+    ],
+    nextCursor: null,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+  expect(await screen.findByText("Sam")).toBeInTheDocument();
+  expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+    action: "role.saved",
+    cursor: "older-page",
+    limit: 25,
+  });
+  expect(screen.getByText(/Page 2/)).toBeInTheDocument();
+});
+
+it("returns to the first filtered history page when the API rejects an old cursor", async () => {
+  const client = makeClient();
+  client.listAudit.mockResolvedValue({
+    data: [entry],
+    nextCursor: "old-cursor",
+  });
+  mount(client);
+  await screen.findByText("Ada");
+  fireEvent.change(screen.getByLabelText("Action"), {
+    target: { value: "role.saved" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await screen.findByText("Ada");
+  client.listAudit.mockRejectedValueOnce(
+    new ApiClientError(
+      422,
+      "INVALID_AUDIT_CURSOR",
+      "Invalid audit cursor for this scope and filters.",
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show first page" }),
+  );
+
+  await screen.findByText(/Page 1/);
+  expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+    action: "role.saved",
+    limit: 25,
+  });
+  expect(
+    client.listAudit.mock.calls.filter(([, options]) => options.cursor),
+  ).toHaveLength(1);
+});
 it("does not display cached summaries or snapshots after an authorization failure", async () => {
   const { client } = mount();
   await screen.findByText("Ada");
@@ -112,6 +187,72 @@ it("clears old scope data while the new scope loads", async () => {
   expect(screen.queryByText("Ada")).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("Loading history");
   expect(client.getAudit).not.toHaveBeenCalled();
+});
+
+it("starts fresh after a session change in the same workspace", async () => {
+  const { client } = mount();
+  await screen.findByText("Ada");
+  fireEvent.change(screen.getByLabelText("Actor ID"), {
+    target: { value: "actor-1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await screen.findByText("Ada");
+  let rejectEarlierDetail!: () => void;
+  client.getAudit.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectEarlierDetail = () =>
+          reject(
+            Object.assign(new Error("Earlier session denied"), { status: 403 }),
+          );
+      }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "View changes to reviewer" }),
+  );
+  await waitFor(() => expect(client.getAudit).toHaveBeenCalledOnce());
+
+  client.listAudit.mockResolvedValueOnce({
+    data: [
+      {
+        ...entry,
+        id: "new-event",
+        actor: { id: "actor-2", displayName: "Sam" },
+      },
+    ],
+    nextCursor: null,
+  });
+  act(() => rotateSessionScope("principal-change"));
+  expect(screen.getByLabelText("Actor ID")).toHaveValue("");
+  expect(await screen.findByText("Sam")).toBeVisible();
+  expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+    limit: 25,
+  });
+  expect(client.getAudit).toHaveBeenCalledOnce();
+
+  await act(async () => rejectEarlierDetail());
+  expect(screen.getByText("Sam")).toBeVisible();
+  expect(screen.queryByText("Earlier session denied")).toBeNull();
+});
+
+it("hides the audit view and stops requesting history while logout is pending", async () => {
+  const { client, queryClient } = mount();
+  await screen.findByText("Ada");
+  let finishLogout!: () => void;
+  act(() => {
+    finishLogout = beginLogout();
+  });
+  try {
+    expect(
+      screen.queryByRole("region", { name: "Permission history" }),
+    ).toBeNull();
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["access-control", "audit"] }),
+    );
+    expect(client.listAudit).toHaveBeenCalledOnce();
+  } finally {
+    act(() => finishLogout());
+  }
 });
 it("keeps loaded history visible while a same-scope refresh is pending", async () => {
   const { client } = mount();
@@ -158,6 +299,47 @@ it("keeps selected audit detail visible while it is revalidated", async () => {
   });
   expect(await screen.findByText("New label")).toBeInTheDocument();
 });
+
+it("keeps details through a transient failure and stops showing them after the event disappears", async () => {
+  const { client, queryClient } = mount();
+  await screen.findByText("Ada");
+  fireEvent.click(
+    screen.getByRole("button", { name: "View changes to reviewer" }),
+  );
+  await screen.findByText("Old label");
+  client.getAudit.mockRejectedValueOnce(
+    new Error("Detail temporarily unavailable"),
+  );
+  await act(() =>
+    queryClient.invalidateQueries({
+      queryKey: ["access-control", "audit-detail"],
+    }),
+  );
+  const retry = await screen.findByRole("button", { name: "Retry details" });
+  expect(screen.getByText("Old label")).toBeVisible();
+
+  let finishRetry!: () => void;
+  client.getAudit.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        finishRetry = () =>
+          reject(
+            Object.assign(new Error("Audit entry not found."), { status: 404 }),
+          );
+      }),
+  );
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).toBeDisabled());
+  await act(async () => finishRetry());
+
+  expect(
+    await screen.findByText("This change is no longer available."),
+  ).toBeVisible();
+  expect(screen.queryByText("Old label")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry details" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Close details" })).toBeEnabled();
+  expect(screen.getByText("Ada")).toBeVisible();
+});
 it("rejects reversed date filters before requesting history", async () => {
   const { client } = mount();
   await screen.findByText("Ada");
@@ -174,7 +356,7 @@ it("rejects reversed date filters before requesting history", async () => {
   expect(client.listAudit).toHaveBeenCalledTimes(1);
 });
 
-it("hides the entire audit surface when a detail request detects revoked access", async () => {
+it("keeps cached summaries hidden while retrying after detail access was revoked", async () => {
   const client = makeClient();
   client.getAudit.mockRejectedValue(
     Object.assign(new Error("Permissions revoked"), { status: 403 }),
@@ -188,4 +370,18 @@ it("hides the entire audit surface when a detail request detects revoked access"
     "Permissions revoked",
   );
   expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+  let finishRetry!: () => void;
+  client.listAudit.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRetry = () => resolve({ data: [], nextCursor: null });
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+  await waitFor(() => expect(client.listAudit).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+  await act(async () => finishRetry());
+  expect(
+    await screen.findByText("No permission changes match these filters."),
+  ).toBeInTheDocument();
 });
