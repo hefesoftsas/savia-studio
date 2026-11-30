@@ -103,10 +103,10 @@ Studio routes use `/v1/studio/<tenantId>/api/*`; navigation uses `tenantId`.
 Tenant `0` is reserved for platform administration. Its detail page is
 read-only and links to the platform users list. The platform console opens at
 **Tenants** and keeps tenant, user, role, account, and shared service settings
-available. In the hosted platform console, operational links such as
-Appointments, Pages, My Day, and Office return to tenant management. Local
-deployments and branch Previews without dedicated tenant domains still support
-[same-origin Bookings links](tenant-booking.md).
+available. In the hosted platform console, operational links such as Pages,
+My Day, and Office return to tenant management. Bookings links open the
+[organization picker](tenant-booking.md). Local deployments and branch Previews
+without dedicated tenant domains support selection on the same origin.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,
@@ -250,12 +250,16 @@ destination tenants so authorized subscribers can refresh membership data.
 The tenant administrator's users list uses these scoped updates to refresh
 its rows and active-user count. Suspending, reactivating, or deleting a user
 also publishes a scoped update to the user's tenant.
+After a user change finishes, an in-flight list request that started before
+the change finished uses a fresh result before showing the users.
 Profile and email-verification changes publish updates to the user's tenant
 and the platform list, including changes made by a tenant administrator.
 Tenant administrators also receive those updates in the user detail and
 editor. The editor preserves unsaved changes and offers to reload the record.
 Events for other users do not interrupt the current edit.
 Switching records clears the previous record's notice and any queued refresh.
+Leaving the user editor or switching records also cancels pending realtime
+reloads and transfer verification reads for the previous user.
 If the reload fails temporarily, the editor keeps the draft and the reload
 action. A successful reload discards the draft if the editor stayed untouched
 while it loaded. Edits made during the reload are preserved.

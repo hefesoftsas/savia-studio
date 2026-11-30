@@ -73,6 +73,7 @@ import {
 import { sharedLinkRouteAfterAuth } from "@/pwa/share-target";
 import { BookingWorkspacePicker } from "@/features/bookings/booking-workspace-picker";
 import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
+import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 
 const RolePages = lazy(async () => ({
   default: (await import("@/features/access-control/role-pages")).RolePages,
@@ -183,6 +184,8 @@ function BookingRoute({ services }: { services: AppServices }) {
   const availability = useWorkspaceOptionAvailability();
   if (readsPaused) return null;
   if (tenant.isLoading || availability?.loading) return <RouteLoading />;
+  if (availability?.requiresSignIn)
+    return <BookingSignInRecovery className="p-6" />;
   if (!availability?.data)
     return <WorkspaceOptionLoadError retry={availability?.retry} />;
   const { bookingTenantIds } = availability.data;
@@ -405,14 +408,12 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
   const { pathname, search } = useLocation();
   const platformConsole =
     !tenant.isDedicated && (isPending || tenant.isPlatformAdmin);
-  const sameOriginBookings =
-    platformConsole &&
-    !isBookingPlatformHost(window.location.hostname) &&
-    matchPath("/bookings", pathname) !== null;
+  const platformBookings =
+    platformConsole && matchPath("/bookings", pathname) !== null;
   let content = props.children;
   if (
     platformConsole &&
-    !sameOriginBookings &&
+    !platformBookings &&
     !isPlatformConsoleRoute(pathname, search)
   ) {
     content = isPending ? (
@@ -430,7 +431,7 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
       >
         <WorkspaceOptionAvailabilityProvider
           apiClient={apiClient}
-          enabled={!platformConsole || sameOriginBookings}
+          enabled={!platformConsole || platformBookings}
         >
           <Layout>{content}</Layout>
         </WorkspaceOptionAvailabilityProvider>

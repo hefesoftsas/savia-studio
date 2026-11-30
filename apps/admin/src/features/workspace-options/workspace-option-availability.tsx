@@ -5,6 +5,7 @@ import type { paths } from "@/api/generated/openapi";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import { isReadAuthenticationRequired } from "@/queries/read-state";
 
 type AvailabilityResponse =
   paths["/v1/workspace-options"]["get"]["responses"][200]["content"]["application/json"];
@@ -17,6 +18,7 @@ export const workspaceOptionAvailabilityKey = [
 type WorkspaceOptionAvailability = {
   data?: AvailabilityResponse["data"];
   loading: boolean;
+  requiresSignIn: boolean;
   retry?: () => void;
 };
 const AvailabilityContext = createContext<WorkspaceOptionAvailability | null>(
@@ -64,6 +66,7 @@ export function WorkspaceOptionAvailabilityProvider({
       value={{
         data: ready && !query.isError ? query.data : undefined,
         loading: paused || tenant.isLoading || (ready && query.isPending),
+        requiresSignIn: ready && isReadAuthenticationRequired(query.error),
         retry:
           ready && query.isError ? () => void query.refetch() : tenant.retry,
       }}

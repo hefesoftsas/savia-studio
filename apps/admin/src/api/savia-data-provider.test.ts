@@ -3,6 +3,50 @@ import { ApiClient } from "./api-client";
 import { createSaviaDataProvider } from "./savia-data-provider";
 
 describe("Savia data provider", () => {
+  it.each(["getOne", "getMany"] as const)(
+    "cancels the underlying identity requests for %s",
+    async (method) => {
+      let finishReads!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finishReads = resolve;
+      });
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+        await pending;
+        return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
+      });
+      const dataProvider = createSaviaDataProvider(
+        new ApiClient({
+          baseUrl: "https://api.example.test",
+          tokenSource: { getAccessToken: async () => null },
+          fetcher,
+        }),
+      );
+      const controller = new AbortController();
+      const signal = controller.signal;
+      const result =
+        method === "getOne"
+          ? dataProvider.getOne("users", { id: "principal-1", signal })
+          : dataProvider.getMany("users", {
+              ids: ["principal-1", "principal-2"],
+              signal,
+            });
+      const outcome = result.catch((error: unknown) => error);
+      try {
+        await vi.waitFor(() =>
+          expect(fetcher).toHaveBeenCalledTimes(method === "getOne" ? 1 : 2),
+        );
+        controller.abort();
+        expect(
+          fetcher.mock.calls.every(([, init]) => init?.signal?.aborted),
+        ).toBe(true);
+        expect(await outcome).toBe(signal.reason);
+      } finally {
+        finishReads();
+        await outcome;
+      }
+    },
+  );
+
   it("maps a public document page to flattened React Admin records", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(

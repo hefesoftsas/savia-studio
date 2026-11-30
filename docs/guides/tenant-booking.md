@@ -8,6 +8,8 @@ Booking is a native, optional tenant capability. It starts disabled and unpublis
 
 Open **Bookings** from the commercial tenant's workspace. Platform
 administrators can find the tenant workspace link under **Tenants → Access**.
+Opening a Bookings link from the hosted platform console shows the organization
+picker. Each choice opens Bookings on the organization's dedicated hostname.
 When the organization picker appears, it lists active commercial organizations
 you can access. If the list is empty, ask an administrator for access.
 If a background refresh fails temporarily, the selector keeps the last
@@ -51,12 +53,13 @@ from the previous workspace applies only to the request that sent it.
 When sign-out starts, Bookings hides the organization picker and agenda,
 cancels pending reads including the lookup on a dedicated workspace hostname,
 and pauses new reads until the session is available.
-If the organization list, workspace lookup, booking settings or reservations
-require a new session, **Sign in again** returns to the same Bookings view with
-its workspace, tab and date preserved. This also applies if the session expires
-while saving booking settings, availability, calendar preferences, or My Day
-access, or while cancelling a reservation or requesting a video link. After
-signing in, review the current state before submitting the change again.
+If the workspace options check, organization list, workspace lookup, booking
+settings or reservations require a new session, **Sign in again** returns to the
+same Bookings view with its workspace, tab and date preserved. This also
+applies if the session expires while saving booking settings, availability,
+calendar preferences, or My Day access, or while cancelling a reservation or
+requesting a video link. After signing in, review the current state before
+submitting the change again.
 On a dedicated hostname, Bookings waits for a valid workspace. If the server
 reports that the workspace is missing or inaccessible, **Retry** resolves it
 again from the current tab and date. A missing workspace stays unavailable

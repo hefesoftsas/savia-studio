@@ -120,34 +120,50 @@ export class IdentityClient {
     if (this.listPromise) {
       return this.listPromise;
     }
-    this.listPromise = this.client
+    const request: Promise<ManagedIdentityUser[]> = this.client
       .get<IdentityUsersResponse>("/v1/identity/users")
       .then((res) => {
+        // An initial query may still be waiting on this request after a write.
+        if (this.listPromise !== request) return this.list();
         this.listCache = { data: res.data, timestamp: Date.now() };
-        this.listPromise = null;
         return res.data;
       })
-      .catch((err) => {
-        this.listPromise = null;
-        throw err;
+      .finally(() => {
+        if (this.listPromise === request) this.listPromise = null;
       });
-    return this.listPromise;
+    this.listPromise = request;
+    return request;
   }
 
-  async get(principalId: string): Promise<ManagedIdentityUser> {
+  async get(
+    principalId: string,
+    signal?: AbortSignal,
+  ): Promise<ManagedIdentityUser> {
     return (
       await this.client.get<{ data: ManagedIdentityUser }>(
         `/v1/identity/users/${encodeURIComponent(principalId)}`,
+        { signal },
       )
     ).data;
   }
 
-  async provision(input: UserProvisionInput): Promise<ManagedIdentityUser> {
+  private async writeUser<T>(write: () => Promise<T>): Promise<T> {
     this.invalidateList();
+    try {
+      return await write();
+    } finally {
+      // A list read started during the write may have observed the old user.
+      this.invalidateList();
+    }
+  }
+
+  async provision(input: UserProvisionInput): Promise<ManagedIdentityUser> {
     return (
-      await this.client.post<{ data: ManagedIdentityUser }>(
-        "/v1/identity/users",
-        input,
+      await this.writeUser(() =>
+        this.client.post<{ data: ManagedIdentityUser }>(
+          "/v1/identity/users",
+          input,
+        ),
       )
     ).data;
   }
@@ -156,11 +172,12 @@ export class IdentityClient {
     principalId: string,
     input: UserUpdateInput,
   ): Promise<ManagedIdentityUser> {
-    this.invalidateList();
     return (
-      await this.client.patch<{ data: ManagedIdentityUser }>(
-        `/v1/identity/users/${encodeURIComponent(principalId)}`,
-        input,
+      await this.writeUser(() =>
+        this.client.patch<{ data: ManagedIdentityUser }>(
+          `/v1/identity/users/${encodeURIComponent(principalId)}`,
+          input,
+        ),
       )
     ).data;
   }
@@ -169,12 +186,13 @@ export class IdentityClient {
     principalId: string,
     input: { tenantId?: number; agencyId?: number; role: AgencyAccessRole },
   ): Promise<ManagedIdentityUser> {
-    this.invalidateList();
-    const response = await this.client.post<{ data: ManagedIdentityUser }>(
-      `/v1/identity/users/${encodeURIComponent(principalId)}/memberships`,
-      input,
-      undefined,
-      { expectedSuccessStatus: 201 },
+    const response = await this.writeUser(() =>
+      this.client.post<{ data: ManagedIdentityUser }>(
+        `/v1/identity/users/${encodeURIComponent(principalId)}/memberships`,
+        input,
+        undefined,
+        { expectedSuccessStatus: 201 },
+      ),
     );
     if (!membershipGrantReceiptSchema.safeParse(response).success) {
       throw new ApiClientError(
@@ -187,23 +205,26 @@ export class IdentityClient {
   }
 
   removeMembership(principalId: string, agencyId: number): Promise<void> {
-    this.invalidateList();
-    return this.client.delete(
-      `/v1/identity/users/${encodeURIComponent(principalId)}/memberships/${agencyId}`,
+    return this.writeUser(() =>
+      this.client.delete(
+        `/v1/identity/users/${encodeURIComponent(principalId)}/memberships/${agencyId}`,
+      ),
     );
   }
 
   suspend(principalId: string): Promise<void> {
-    this.invalidateList();
-    return this.client.post(
-      `/v1/identity/users/${encodeURIComponent(principalId)}/suspension`,
+    return this.writeUser(() =>
+      this.client.post(
+        `/v1/identity/users/${encodeURIComponent(principalId)}/suspension`,
+      ),
     );
   }
 
   reactivate(principalId: string): Promise<void> {
-    this.invalidateList();
-    return this.client.delete(
-      `/v1/identity/users/${encodeURIComponent(principalId)}/suspension`,
+    return this.writeUser(() =>
+      this.client.delete(
+        `/v1/identity/users/${encodeURIComponent(principalId)}/suspension`,
+      ),
     );
   }
 
@@ -220,9 +241,10 @@ export class IdentityClient {
   }
 
   remove(principalId: string): Promise<void> {
-    this.invalidateList();
-    return this.client.delete(
-      `/v1/identity/users/${encodeURIComponent(principalId)}`,
+    return this.writeUser(() =>
+      this.client.delete(
+        `/v1/identity/users/${encodeURIComponent(principalId)}`,
+      ),
     );
   }
 }
