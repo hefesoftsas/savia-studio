@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   I18nContextProvider,
   StoreContextProvider,
@@ -13,8 +13,8 @@ import {
   useSetLocale,
 } from "ra-core";
 import { PredicateEditor } from "./grant-editor";
-function context() {
-  let locale = "en";
+function context(initialLocale = "en") {
+  let locale = initialLocale;
   return {
     translate: (key: string) => key,
     changeLocale: async (next: string) => {
@@ -68,3 +68,44 @@ it("switches permission controls between English, Spanish and Portuguese", async
     ).toBeTruthy(),
   );
 });
+
+it.each([
+  ["es", "-7,25", -7.25],
+  ["pt", "1,5", 1.5],
+  ["es", "1.234", 1.234],
+  ["es", "1.234,5", Number.NaN],
+  ["en", "1,234", Number.NaN],
+  ["es", "1,", Number.NaN],
+  ["pt", "-1,", Number.NaN],
+  ["en", "1.", Number.NaN],
+] as const)(
+  "reads a numeric condition in %s from %s",
+  (locale, input, literal) => {
+    const changed = vi.fn();
+    render(
+      <StoreContextProvider value={memoryStore()}>
+        <I18nContextProvider value={context(locale)}>
+          <PredicateEditor
+            value={{ field: "score", op: "gte", value: { literal: 0 } }}
+            onChange={changed}
+            entry={{
+              resource: "collection:reviews",
+              label: "Reviews",
+              fields: ["score"],
+              actions: ["read"],
+              creatorSupported: false,
+              fieldTypes: { score: "Number" },
+              restricted: false,
+            }}
+          />
+        </I18nContextProvider>
+      </StoreContextProvider>,
+    );
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: input } });
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      field: "score",
+      op: "gte",
+      value: { literal },
+    });
+  },
+);

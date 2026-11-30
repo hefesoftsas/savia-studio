@@ -171,6 +171,8 @@ it("keeps an incomplete numeric condition editable and blocks saving it", async 
   expect(remaining).toHaveValue("-");
   fireEvent.change(remaining, { target: { value: "-12." } });
   expect(remaining).toHaveValue("-12.");
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
   fireEvent.change(remaining, { target: { value: "-12.5" } });
   fireEvent.click(save);
   await vi.waitFor(() =>

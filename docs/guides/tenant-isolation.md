@@ -136,7 +136,9 @@ opens the saved role before you can save or delete it. When creating a role,
 Both **Save role** buttons are disabled during a save or while your draft needs
 an updated revision.
 Complete numeric condition values before saving a role. Clearing a numeric
-value leaves the condition incomplete.
+value leaves the condition incomplete. Enter decimals without thousands
+separators. Use a dot in any language, or a decimal comma in Spanish and
+Portuguese.
 Use **is one of** to compare a field with a list of values. Editing one value
 keeps the rest of the list. Boolean fields use **True** and **False**. Saved
 empty values and references to the current user or workspace stay visible and
