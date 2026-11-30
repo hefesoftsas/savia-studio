@@ -65,6 +65,12 @@ function mount(
   );
 }
 
+function listenerFor(topic: "account" | "settings") {
+  return [...vi.mocked(useRealtimeRefresh).mock.calls]
+    .reverse()
+    .find(([listener]) => listener.topics.includes(topic))?.[0];
+}
+
 it.each([
   {
     scope: "dedicated workspace",
@@ -97,7 +103,7 @@ it.each([
     mount(get, { dedicated, platform });
     expect(await screen.findByText("[42]")).toBeVisible();
 
-    const listener = vi.mocked(useRealtimeRefresh).mock.lastCall?.[0];
+    const listener = listenerFor("settings");
     expect(listener).toMatchObject({
       enabled: true,
       tenantId: room,
@@ -130,29 +136,65 @@ it.each([
   },
 );
 
-it("replaces an initial read that started before the workspace option change", async () => {
-  let finishOldRead!: (result: typeof available) => void;
+it("rechecks the options when the signed-in account's roles change", async () => {
   const get = vi
     .fn()
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishOldRead = resolve;
-        }),
-    )
+    .mockResolvedValueOnce(available)
     .mockResolvedValue(disabled);
   mount(get);
-  await waitFor(() => expect(get).toHaveBeenCalledOnce());
-  const signal = get.mock.calls[0][1].signal as AbortSignal;
-  const listener = vi.mocked(useRealtimeRefresh).mock.lastCall?.[0];
-  expect(listener).toBeDefined();
+  expect(await screen.findByText("[42]")).toBeVisible();
 
+  const listener = listenerFor("account");
+  expect(listener).toMatchObject({ enabled: true, topics: ["account"] });
+  expect(listener?.tenantId).toBeUndefined();
+  expect(
+    listener?.accepts?.({
+      topic: "account",
+      type: "updated",
+      collection: "preferences",
+    }),
+  ).toBe(false);
+  expect(
+    listener?.accepts?.({
+      topic: "account",
+      type: "updated",
+      collection: "security",
+    }),
+  ).toBe(true);
   await act(async () => {
     await listener?.refresh();
   });
-  expect(signal.aborted).toBe(true);
+
   expect(await screen.findByText("[]")).toBeVisible();
-  await act(async () => finishOldRead(available));
-  expect(screen.queryByText("[42]")).toBeNull();
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+it.each(["settings", "account"] as const)(
+  "replaces an initial read when a newer %s update arrives",
+  async (topic) => {
+    let finishOldRead!: (result: typeof available) => void;
+    const get = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOldRead = resolve;
+          }),
+      )
+      .mockResolvedValue(disabled);
+    mount(get);
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    const signal = get.mock.calls[0][1].signal as AbortSignal;
+    const listener = listenerFor(topic);
+    expect(listener).toBeDefined();
+
+    await act(async () => {
+      await listener?.refresh();
+    });
+    expect(signal.aborted).toBe(true);
+    expect(await screen.findByText("[]")).toBeVisible();
+    await act(async () => finishOldRead(available));
+    expect(screen.queryByText("[42]")).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
+  },
+);

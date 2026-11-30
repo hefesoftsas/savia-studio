@@ -94,6 +94,12 @@ export function WorkspaceOptionAvailabilityProvider({
   const realtimeTenantId = tenant.isDedicated
     ? (tenantId ?? undefined)
     : defaultTenantId;
+  const refreshAvailability = async () => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    if (generation !== getSessionGeneration() || getSessionReadsPaused())
+      return;
+    await queryClient.invalidateQueries({ queryKey, exact: true });
+  };
   useRealtimeRefresh({
     topics: ["settings"],
     tenantId: realtimeTenantId,
@@ -106,12 +112,14 @@ export function WorkspaceOptionAvailabilityProvider({
     refreshScope: String(tenantId),
     refreshOnInitialConnect: true,
     accepts: (event) => event.collection === "workspace-options",
-    refresh: async () => {
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      if (generation !== getSessionGeneration() || getSessionReadsPaused())
-        return;
-      await queryClient.invalidateQueries({ queryKey, exact: true });
-    },
+    refresh: refreshAvailability,
+  });
+  useRealtimeRefresh({
+    topics: ["account"],
+    enabled: ready,
+    refreshScope: String(tenantId),
+    accepts: (event) => event.collection === "security",
+    refresh: refreshAvailability,
   });
   return (
     <AvailabilityContext.Provider
