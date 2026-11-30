@@ -220,6 +220,47 @@ it("retries the role catalog when a role changes during the read", async () => {
   });
 });
 
+it("returns the access recovery response when an assignment transaction loses a serialization race", async () => {
+  const scope = "tenant:101";
+  const actor = await f.actor("agency_admin");
+  const revision = await f.db
+    .prepare("SELECT revision FROM access_revisions WHERE scope=?")
+    .bind(scope)
+    .first<{ revision: number }>();
+  const db = new Proxy(f.db, {
+    get(target, property) {
+      if (property === "batch") {
+        return async () => {
+          throw Object.assign(new Error("serialization failure"), {
+            code: "40001",
+          });
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const app = createApp(db, undefined, undefined, {
+    authenticate: async () => actor,
+  });
+  const response = await app.request(
+    `${prefix}/assignments/${f.principalId("viewer")}`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scope,
+        roleIds: [],
+        expectedRevision: revision?.revision ?? 0,
+      }),
+    },
+  );
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    error: { code: "ACCESS_CHANGED" },
+  });
+});
+
 it("lets agency administrators create and assign business roles", async () => {
   const listed = await f.request(
     "agency_admin",

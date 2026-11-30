@@ -1,4 +1,5 @@
 import { dialectFor } from "@savia/db/dialect";
+import { databaseConflict } from "@savia/db/errors";
 import { z } from "@hono/zod-openapi";
 import {
   accessGrantSchema,
@@ -375,7 +376,10 @@ async function commitPolicy(
         .bind(guard, revisionGuard),
     ]);
   } catch (error) {
-    if (/constraint|studio_write_guards/i.test(String(error)))
+    if (
+      databaseConflict(error) ||
+      /constraint|studio_write_guards/i.test(String(error))
+    )
       throw new AccessControlError(
         409,
         "ACCESS_CHANGED",
