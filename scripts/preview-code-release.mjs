@@ -17,6 +17,7 @@ const schema =
   /\b(?:CREATE\s+(?:(?:UNIQUE|TEMP|TEMPORARY|VIRTUAL)\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)|getMigrations|betterAuth|createBetterAuth|oauthProvider)\b/i;
 const rawChangeHeader = /^:(\d{6}) (\d{6}) [a-f\d]{40} [a-f\d]{40} ([A-Z])$/;
 const regularFileMode = /^100(?:644|755)$/;
+const unreadableSource = /[\0\ufffd]/;
 
 function onlyGeneratedApiDescriptionsChanged(before, after) {
   const description =
@@ -116,7 +117,8 @@ async function inspectPreviewCodeScope({ base, head, cwd, run = execute }) {
         : (await run("git", ["show", `${base}:${path}`], { cwd })).stdout;
       const after = (await run("git", ["show", `${head}:${path}`], { cwd }))
         .stdout;
-      if (addedFrontend && /[\0\ufffd]/.test(after)) return null;
+      if (unreadableSource.test(before) || unreadableSource.test(after))
+        return null;
       files.push({ path, before, after });
     }
     if (!files.length) return { base, head, targets: [] };

@@ -164,6 +164,19 @@ test("other additions, symlinks, binary content and removals keep the full relea
   assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
 });
 
+test("unreadable modified source keeps the full release", async (t) => {
+  const { cwd, commit } = releaseRepo(t);
+  const path = "apps/admin/src/View.tsx";
+  const valid = commit(path, "export const view = null;\n");
+  const invalid = commit(path, Buffer.from([0xff]));
+  const restored = commit(path, "export const view = true;\n");
+  for (const [base, head] of [
+    [valid, invalid],
+    [invalid, restored],
+  ])
+    assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
+});
+
 const file = (
   path,
   before = "export const x = 1",
