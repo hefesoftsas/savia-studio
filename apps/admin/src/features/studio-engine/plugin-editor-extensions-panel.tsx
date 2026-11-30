@@ -180,6 +180,8 @@ export function PluginEditorExtensionsPanel({
   const uploadInput = useRef<HTMLInputElement>(null);
   const tabButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const id = useId().replaceAll(":", "");
+  const uploadDisabled =
+    disabled || (busy !== null && !busy.startsWith("inspect:"));
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredBundled = useMemo(() => {
@@ -428,7 +430,7 @@ export function PluginEditorExtensionsPanel({
   }
 
   async function inspectUpload(file: File | undefined) {
-    if (!client || !file) return;
+    if (!client || !file || uploadDisabled) return;
     cancelMarketplaceSearch();
     const generation = ++inspectionGeneration.current;
     setInspection(null);
@@ -674,7 +676,7 @@ export function PluginEditorExtensionsPanel({
               tabIndex={-1}
               accept=".vsix,application/zip,application/octet-stream"
               aria-label={t("upload")}
-              disabled={disabled || busy === "upload"}
+              disabled={uploadDisabled}
               onChange={(event) => {
                 void inspectUpload(event.currentTarget.files?.[0]);
                 event.currentTarget.value = "";
@@ -685,7 +687,7 @@ export function PluginEditorExtensionsPanel({
               size="sm"
               variant="outline"
               className="plugin-editor-extensions-upload"
-              disabled={disabled || busy === "upload"}
+              disabled={uploadDisabled}
               onClick={() => uploadInput.current?.click()}
             >
               <Upload aria-hidden="true" />
