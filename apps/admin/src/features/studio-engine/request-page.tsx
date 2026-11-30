@@ -28,6 +28,7 @@ import { getStudioRuntime } from "./runtime";
 import { jsonPointer } from "@savia/studio-shared/collection-operations";
 import { canonicalJson } from "@savia/studio-shared/solution-package";
 import DynamicForm from "./dynamic-form";
+import { useFormValidationScope } from "./use-form-validation-scope";
 import { LookupActions } from "./lookup-actions";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useSessionGeneration } from "@/auth/session-scope";
@@ -180,6 +181,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   currentConfig.current = config;
   const isWizard = !!object.config.studio?.wizard?.enabled;
   const [surface, setSurface] = useState<"form" | "results">("form");
+  const formVisible = !isWizard || surface === "form";
   const tenantId = String(getStudioRuntime().tenantId ?? 0);
   const sessionGeneration = useSessionGeneration();
   const scopeKey = `${sessionGeneration}:${tenantId}:${object.name}`;
@@ -197,6 +199,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const error = accessError || executionError || resultsError;
   const [values, setValues] = useState<Record<string, unknown>>({}),
     [formVersion, setFormVersion] = useState(0);
+  const validation = useFormValidationScope(scopeKey, formVersion, formVisible);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const submissions = useRef(new Map<string, Map<string, string>>());
@@ -450,7 +453,10 @@ export default function RequestPage({ object }: { object: StudioObject }) {
             type="button"
             className={surface === "results" ? "selected" : ""}
             aria-pressed={surface === "results"}
-            onClick={() => setSurface("results")}
+            onClick={() => {
+              if (formVisible) validation.invalidate();
+              setSurface("results");
+            }}
           >
             {t("Resultados")}
             {scopedRuns.length ? ` (${scopedRuns.length})` : ""}
@@ -463,7 +469,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
         </p>
       )}
       <div
-        hidden={isWizard && surface !== "form"}
+        hidden={!formVisible}
         className="request-capture rounded-xl border bg-card p-6"
       >
         <details className="request-products">
@@ -522,7 +528,12 @@ export default function RequestPage({ object }: { object: StudioObject }) {
             ) : null;
           }}
           onSave={async (data) => {
-            if (currentScope.current !== scopeKey) return;
+            if (
+              currentScope.current !== scopeKey ||
+              !formVisible ||
+              !validation.isCurrent()
+            )
+              return;
             if (submitting.current) return;
             const submitActions = config.actions.filter(
               (a) => selected.includes(a.id) && a.kind === "submit",
