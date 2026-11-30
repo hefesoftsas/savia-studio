@@ -1,6 +1,9 @@
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { createStudioApp } from "@savia/studio-server";
 import { cleanDeletedAttachmentObjects } from "@savia/studio-server/attachment-deletions";
+import { OFFICE_FORMATS } from "../../../packages/studio-shared/src/office";
+import { makeConfig } from "../../../packages/studio-shared/src/metadata";
 import { describe, expect, it, vi } from "vitest";
 import { migratePostgres } from "../src/postgres/migrations";
 import { postgresTestUrl, withPostgresFixture } from "./postgres-fixture";
@@ -8,6 +11,189 @@ import { postgresTestUrl, withPostgresFixture } from "./postgres-fixture";
 const live = postgresTestUrl ? describe : describe.skip;
 
 live("Studio attachments on native PostgreSQL", () => {
+  it("queues and cleans every attachment key when a screen is permanently removed", async () => {
+    await withPostgresFixture(async (db, connectionString) => {
+      await migratePostgres({
+        connectionString,
+        schema: "savia_core",
+        directory: resolve(
+          import.meta.dirname,
+          "../../../packages/db/postgres",
+        ),
+        seed: false,
+      });
+
+      const storeKeys = new Set<string>();
+      const store = {
+        put: vi.fn(async (key: string) => {
+          storeKeys.add(key);
+        }),
+        delete: vi.fn(async (keys: string | string[]) => {
+          for (const key of [keys].flat()) storeKeys.delete(key);
+        }),
+      };
+      const env = {
+        DB: db as unknown as D1Database,
+        FILES: store as unknown as R2Bucket,
+      };
+      const tenant = "tenant:1";
+      const app = createStudioApp(tenant);
+      const objectConfig = makeConfig({
+        document: {
+          type: "R2Attachment",
+          label: "Document",
+        },
+      });
+      const createScreen = async (name: string) => {
+        const response = await app.request(
+          "/api/objects",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name,
+              label: name,
+              description: "",
+              config: objectConfig,
+            }),
+          },
+          env,
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+      };
+      const createRecord = async (object: string) => {
+        const response = await app.request(
+          `/api/records/${object}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          },
+          env,
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+        return ((await response.json()) as { data: { id: string } }).data.id;
+      };
+      const upload = async (path: string, revision?: number) => {
+        const form = new FormData();
+        form.set("field", "document");
+        form.set(
+          "file",
+          new File(
+            [
+              readFileSync(
+                new URL(
+                  "../../../packages/studio-server/test/fixtures/office.docx",
+                  import.meta.url,
+                ),
+              ),
+            ],
+            "example.docx",
+            { type: OFFICE_FORMATS.docx.mime },
+          ),
+        );
+        if (revision) form.set("version", String(revision));
+        const response = await app.request(
+          path,
+          { method: "POST", body: form },
+          env,
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+        return (await response.json()) as {
+          data: { id: string; version?: number };
+        };
+      };
+
+      const selected = "screen_remove_attachments";
+      const unrelated = "screen_keep_attachments";
+      await createScreen(selected);
+      await createScreen(unrelated);
+      const selectedRecord = await createRecord(selected);
+      const unrelatedRecord = await createRecord(unrelated);
+      const pending = await upload(`/api/file-drafts/${selected}`);
+      const current = await upload(`/api/files/${selected}/${selectedRecord}`);
+      await upload(`/api/file/${current.data.id}/revisions`, 1);
+      const unrelatedCurrent = await upload(
+        `/api/files/${unrelated}/${unrelatedRecord}`,
+      );
+
+      const selectedRows = await db
+        .prepare(
+          `SELECT storage_key FROM studio_file_drafts WHERE tenant_id=? AND id=?
+           UNION SELECT storage_key FROM studio_files WHERE tenant_id=? AND id=?
+           UNION SELECT storage_key FROM studio_file_revisions WHERE tenant_id=? AND file_id=?`,
+        )
+        .bind(
+          tenant,
+          pending.data.id,
+          tenant,
+          current.data.id,
+          tenant,
+          current.data.id,
+        )
+        .all<{ storage_key: string }>();
+      const selectedKeys = selectedRows.results
+        .map(({ storage_key }) => storage_key)
+        .sort();
+      expect(selectedKeys).toHaveLength(3);
+      const unrelatedKey = (await db
+        .prepare(
+          "SELECT storage_key FROM studio_files WHERE tenant_id=? AND id=?",
+        )
+        .bind(tenant, unrelatedCurrent.data.id)
+        .first<{ storage_key: string }>())!.storage_key;
+      expect(storeKeys).toEqual(new Set([...selectedKeys, unrelatedKey]));
+
+      const preview = await app.request(
+        `/api/objects/${selected}/deletion-preview`,
+        {},
+        env,
+      );
+      expect(preview.status).toBe(200);
+      const previewData = (await preview.json()) as {
+        data: { token: string };
+      };
+      const deleted = await app.request(
+        `/api/objects/${selected}`,
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            deleteRecords: true,
+            deletionToken: previewData.data.token,
+          }),
+        },
+        env,
+      );
+      expect(deleted.status, await deleted.clone().text()).toBe(200);
+
+      const queued = await db
+        .prepare(
+          "SELECT storage_key FROM studio_file_deletions WHERE tenant_id=? ORDER BY storage_key",
+        )
+        .bind(tenant)
+        .all<{ storage_key: string }>();
+      expect(queued.results.map(({ storage_key }) => storage_key)).toEqual(
+        selectedKeys,
+      );
+
+      await cleanDeletedAttachmentObjects(env.DB, env.FILES);
+
+      const remaining = await db
+        .prepare(
+          "SELECT storage_key FROM studio_file_deletions WHERE tenant_id=?",
+        )
+        .bind(tenant)
+        .all<{ storage_key: string }>();
+      expect(remaining.results).toEqual([]);
+      expect(storeKeys).toEqual(new Set([unrelatedKey]));
+      expect(store.delete).toHaveBeenCalledOnce();
+      expect(new Set(store.delete.mock.calls[0][0])).toEqual(
+        new Set(selectedKeys),
+      );
+    });
+  });
+
   it.each([2, 1])(
     "resolves concurrent attachments with %i available slots",
     async (maxFiles) => {

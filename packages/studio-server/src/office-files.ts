@@ -3,7 +3,8 @@ import { z } from "zod";
 import { dialectFor } from "@savia/db/dialect";
 import type { Env } from "./context";
 import { fail } from "./context";
-import { getObject, guard, transaction, audit } from "./services";
+import { getObject, guard, audit } from "./services";
+import { uploadAttachment } from "./attachment-storage";
 import {
   allowsAttachmentField,
   requireAttachmentRecord,
@@ -212,9 +213,9 @@ export function registerOfficeFiles(app: Hono<Env>) {
       )
     )
       return fail("El campo ya no admite este tipo de archivo.", 422);
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = await file.arrayBuffer();
     try {
-      await validateOfficePackage(bytes, format);
+      await validateOfficePackage(new Uint8Array(bytes), format);
     } catch {
       return fail(
         "El archivo Office está dañado o contiene elementos no admitidos.",
@@ -229,7 +230,6 @@ export function registerOfficeFiles(app: Hono<Env>) {
       row.id +
       "/revisions/" +
       crypto.randomUUID();
-    await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
     const gate = guard(
       db,
       `SELECT f.version=? AND r.version=? AND r.deleted_at IS NULL AND o.version=?
@@ -237,8 +237,11 @@ export function registerOfficeFiles(app: Hono<Env>) {
        JOIN studio_objects o ON o.tenant_id=f.tenant_id AND o.name=f.object_name WHERE f.tenant_id=? AND f.id=?`,
       [version, record._version, objectVersion, tenant, row.id],
     );
-    try {
-      await transaction(db, [
+    await uploadAttachment(
+      db,
+      c.env.FILES,
+      { tenant, fileId: row.id, storageKey: key, bytes, mime },
+      [
         gate.start,
         db
           .prepare(
@@ -276,16 +279,8 @@ export function registerOfficeFiles(app: Hono<Env>) {
           size: file.size,
         }),
         gate.end,
-      ]);
-    } catch (error) {
-      // A transport failure may hide a committed batch. Never delete referenced bytes.
-      const committed = await db
-        .prepare("SELECT 1 FROM studio_file_revisions WHERE storage_key=?")
-        .bind(key)
-        .first();
-      if (!committed) await c.env.FILES.delete(key);
-      throw error;
-    }
+      ],
+    );
     return c.json(
       {
         data: {

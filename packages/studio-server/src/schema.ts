@@ -932,12 +932,38 @@ async function deleteObjectDataStatements(
     "studio_notes",
     "studio_tasks",
   ] as const) {
-    if (await tableExists(db, table))
+    if (!(await tableExists(db, table))) continue;
+    // Keep the storage keys in the retry queue before removing their metadata.
+    if (table === "studio_file_drafts" || table === "studio_files")
       statements.push(
         db
-          .prepare(`DELETE FROM ${table} WHERE tenant_id=? AND object_name=?`)
+          .prepare(
+            `INSERT INTO studio_file_deletions (storage_key,tenant_id,file_id)
+             SELECT storage_key,tenant_id,id FROM ${table} WHERE tenant_id=? AND object_name=?
+             ON CONFLICT(storage_key) DO NOTHING`,
+          )
           .bind(tenant, name),
       );
+    if (
+      table === "studio_files" &&
+      (await tableExists(db, "studio_file_revisions"))
+    )
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO studio_file_deletions (storage_key,tenant_id,file_id)
+             SELECT r.storage_key,r.tenant_id,r.file_id FROM studio_file_revisions r
+             JOIN studio_files f ON f.tenant_id=r.tenant_id AND f.id=r.file_id
+             WHERE f.tenant_id=? AND f.object_name=?
+             ON CONFLICT(storage_key) DO NOTHING`,
+          )
+          .bind(tenant, name),
+      );
+    statements.push(
+      db
+        .prepare(`DELETE FROM ${table} WHERE tenant_id=? AND object_name=?`)
+        .bind(tenant, name),
+    );
   }
   statements.push(
     db

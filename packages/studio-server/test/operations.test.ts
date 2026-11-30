@@ -17,7 +17,11 @@ import {
   deleteRecord,
   getRecord,
 } from "../src/services";
-import { createObject } from "../src/schema";
+import {
+  createObject,
+  deleteObject,
+  previewScreenDeletion,
+} from "../src/schema";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 import { inferSpreadsheetSchema } from "@savia/studio-shared/spreadsheet-inference";
 import {
@@ -79,14 +83,18 @@ async function uploadFile(field: string, file: File) {
 function uploadDraft(
   key: string,
   file: File,
-  options: { recordId?: string; env?: Env["Bindings"] } = {},
+  options: {
+    recordId?: string;
+    env?: Env["Bindings"];
+    objectName?: string;
+  } = {},
 ) {
   const form = new FormData();
   form.set("field", "contract");
   form.set("file", file);
   if (options.recordId) form.set("recordId", options.recordId);
   return app.request(
-    `http://localhost/api/file-drafts/${object.name}`,
+    `http://localhost/api/file-drafts/${options.objectName ?? object.name}`,
     { method: "POST", headers: { "Idempotency-Key": key }, body: form },
     options.env ?? platform.env,
   );
@@ -1277,6 +1285,86 @@ describe("Operations with real D1 and R2", () => {
     expect(surviving.map(({ key }) => key)).toEqual([results[0].storage_key]);
     expect(await surviving[0].text()).toBe("concurrent bytes");
     await json(`/file/${winner.data.id}`, "DELETE", { version: 1 });
+  });
+
+  it("rejects a temporary upload if its screen is deleted after R2 put", async () => {
+    const objectName = `upload_race_${crypto.randomUUID().replaceAll("-", "")}`;
+    await platform.env.DB.prepare(
+      "INSERT INTO studio_objects(tenant_id,name,label,description,config) VALUES (?,?,?,?,?)",
+    )
+      .bind(
+        "demo",
+        objectName,
+        "Upload race",
+        "",
+        JSON.stringify(object.config),
+      )
+      .run();
+
+    const files = platform.env.FILES;
+    let uploadedKey: string | undefined;
+    let deletionStatus: number | undefined;
+    const bucket = new Proxy(files, {
+      get(target, property, receiver) {
+        if (property !== "put") return Reflect.get(target, property, receiver);
+        return async (
+          key: string,
+          bytes: ArrayBuffer,
+          options: R2PutOptions,
+        ) => {
+          uploadedKey = key;
+          await target.put(key, bytes, options);
+          const preview = await previewScreenDeletion(
+            platform.env.DB,
+            "demo",
+            objectName,
+          );
+          await deleteObject(platform.env.DB, "demo", objectName, {
+            deletionToken: preview.token,
+          });
+          await platform.env.DB.prepare(
+            "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
+          )
+            .bind(
+              "demo",
+              objectName,
+              "Recreated upload race",
+              "",
+              JSON.stringify(object.config),
+              "2099-01-01T00:00:00.000Z",
+            )
+            .run();
+          deletionStatus = 200;
+        };
+      },
+    });
+
+    const response = await uploadDraft(
+      crypto.randomUUID(),
+      new File(["in-flight bytes"], "in-flight.pdf", {
+        type: "application/pdf",
+      }),
+      { objectName, env: { ...platform.env, FILES: bucket } },
+    );
+
+    expect(deletionStatus).toBe(200);
+    expect(response.status).toBe(409);
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT created_at,version FROM studio_objects WHERE tenant_id=? AND name=?",
+      )
+        .bind("demo", objectName)
+        .first(),
+    ).toEqual({ created_at: "2099-01-01T00:00:00.000Z", version: 1 });
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT id FROM studio_file_drafts WHERE tenant_id=? AND object_name=?",
+      )
+        .bind("demo", objectName)
+        .all(),
+    ).toMatchObject({ results: [] });
+    expect(uploadedKey).toBeDefined();
+    expect(await files.head(uploadedKey!)).toBeNull();
   });
 
   it("retries the same upload key after a failed R2 write", async () => {
