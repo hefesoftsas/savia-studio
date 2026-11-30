@@ -1044,18 +1044,37 @@ function App({
     target: StudioObject,
     hidden: boolean,
   ) => {
+    if (!sameWorkspace()) return;
+    const request = createStudioRequest(runtime);
     try {
-      const list = await api<{ data: StudioObject[] }>("/objects");
-      const latest =
-        list.data.find((item) => item.name === target.name) ?? target;
-      const result = await api<{ data: StudioObject }>(
-        `/objects/${target.name}/screen`,
+      const list = await request<{ data: StudioObject[] }>(
+        "/objects",
+        "GET",
+        undefined,
+        { cache: "no-store" },
+      );
+      if (!sameWorkspace()) return;
+      const latest = list.data.find((item) => item.name === target.name);
+      if (!latest) {
+        activeQueryClient.setQueryData(getListObjectsQueryKey(), list);
+        await refresh().catch(() => undefined);
+        if (!sameWorkspace()) return;
+        toast.error(
+          t(
+            "La pantalla ya no está disponible. Recarga la lista para continuar.",
+          ),
+        );
+        return;
+      }
+      const result = await request<{ data: StudioObject }>(
+        `/objects/${encodeURIComponent(target.name)}/screen`,
         "PATCH",
         {
           hidden,
           version: latest.version ?? 1,
         },
       );
+      if (!sameWorkspace()) return;
       activeQueryClient.setQueryData(
         getListObjectsQueryKey(),
         (previous: { data: StudioObject[] } | undefined) =>
@@ -1069,11 +1088,17 @@ function App({
             : previous,
       );
       await refresh();
+      if (!sameWorkspace()) return;
       toast.success(
         hidden ? t("Pantalla eliminada del menú") : t("Pantalla recuperada"),
       );
     } catch (error) {
-      toast.error((error as Error).message);
+      if (!sameWorkspace()) return;
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("No se pudo actualizar la visibilidad de la pantalla."),
+      );
       throw error;
     }
   };

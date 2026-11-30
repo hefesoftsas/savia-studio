@@ -192,9 +192,13 @@ it("persists an alphabetical active menu order while retaining sections", async 
     }),
   );
 });
-it("confirms before removing an active screen from the menu", async () => {
+it("keeps menu removal available for another confirmation after a conflict", async () => {
   const navigate = vi.fn();
-  const onVisibilityChange = vi.fn(async () => undefined);
+  const onVisibilityChange = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Screen changed"), { status: 409 }),
+    );
   render(
     <ScreenAdministration
       objects={objects}
@@ -223,6 +227,12 @@ it("confirms before removing an active screen from the menu", async () => {
       true,
     ),
   );
+  const confirm = screen.getByRole("button", { name: "Eliminar del menú" });
+  await vi.waitFor(() => expect(confirm).toBeEnabled());
+  expect(onVisibilityChange).toHaveBeenCalledTimes(1);
+  fireEvent.click(confirm);
+  await vi.waitFor(() => expect(confirm).not.toBeInTheDocument());
+  expect(onVisibilityChange).toHaveBeenCalledTimes(2);
 });
 it("recovers an inactive screen from the list", async () => {
   const onVisibilityChange = vi.fn(async () => undefined);

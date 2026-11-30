@@ -1607,6 +1607,16 @@ export const studioMessages = {
     "Could not delete the screen.",
     "Não foi possível excluir a tela.",
   ],
+  "La pantalla ya no está disponible. Recarga la lista para continuar.": [
+    "La pantalla ya no está disponible. Recarga la lista para continuar.",
+    "This screen is no longer available. Reload the list to continue.",
+    "Esta tela não está mais disponível. Recarregue a lista para continuar.",
+  ],
+  "No se pudo actualizar la visibilidad de la pantalla.": [
+    "No se pudo actualizar la visibilidad de la pantalla.",
+    "Could not update screen visibility.",
+    "Não foi possível atualizar a visibilidade da tela.",
+  ],
   "Se eliminaron %{value0} registros de la pantalla «%{value1}»": [
     "Se eliminaron %{value0} registros de la pantalla «%{value1}»",
     "Deleted %{value0} records from the screen “%{value1}”",

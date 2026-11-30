@@ -271,6 +271,8 @@ export default function ScreenAdministration({
     try {
       await onVisibilityChange(target, !visible);
       if (!visible) setRemovingScreen(null);
+    } catch {
+      // The visibility handler reports failures. Keep the confirmation available.
     } finally {
       setPendingScreen(null);
     }

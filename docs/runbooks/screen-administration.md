@@ -64,6 +64,9 @@ No todas las pantallas necesitan mostrarse en la barra lateral izquierda del CRM
 - **Screen administration** groups screens into “Pantallas disponibles” and “Pantallas fuera del menú”. The domain visibility switch controls eligibility for the menu. Personal hidden-menu preferences and access permissions are separate; an eligible screen is not necessarily shown to every member.
 - **En la configuración de la pantalla (`admin-screen`)**: La sección «Visibilidad en la barra lateral» incluye un interruptor directo para mostrar u ocultar la pantalla del menú sin alterar sus datos, campos ni configuraciones.
 
+Studio retrieves the current screen version from the backend before each
+visibility change. After a conflict, another attempt starts with a fresh version.
+
 ## Creación desde archivo Excel o CSV (Spreadsheet Generator)
 
 Desde la barra de administración de pantallas o el diálogo de nueva pantalla se puede invocar «Desde Excel o CSV» para generar de forma asistida una colección y su pantalla:
