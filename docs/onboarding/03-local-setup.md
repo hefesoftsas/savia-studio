@@ -208,8 +208,9 @@ ADMIN_URL=http://127.0.0.1:5173 sh scripts/verify-local-stack.sh
 ```
 
 Set `API_URL` if the API is using a different port. The verifier uses Node.js
-to check both JSON responses and reports any endpoint that serves unexpected
-content.
+to check both JSON responses. It retries transient connection failures and a
+`/health` response with `status: maintenance`. It reports unexpected content,
+such as the Admin HTML shell returned for an API endpoint, immediately.
 
 After editing the checked-in Wrangler configurations, regenerate the Worker
 declarations from a checkout without local variable files. Use `--strict-vars=false`
