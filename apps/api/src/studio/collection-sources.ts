@@ -77,6 +77,7 @@ import {
   transaction,
 } from "@savia/studio-server/services";
 import {
+  collectionBindingMetadataSchema,
   objectSchema,
   validateRecord,
   type StudioObject,
@@ -1615,17 +1616,20 @@ export function createCollectionSourceApp(
         )
       )
         fail(`Campo reservado: ${key}.`);
-    const definition = objectSchema.parse({
-      name: input.name,
-      label: input.label,
-      description: "",
-      config: {
-        version: 2,
-        fields,
-        fieldOrder: Object.keys(fields),
-        studio: { collection: config, capabilities: config.capabilities },
-      },
-    }) as StudioObject;
+    const definition = {
+      ...objectSchema.parse({
+        name: input.name,
+        label: input.label,
+        description: "",
+        config: {
+          version: 2,
+          fields,
+          fieldOrder: Object.keys(fields),
+          studio: { collection: config, capabilities: config.capabilities },
+        },
+      }),
+      created_at: new Date().toISOString(),
+    } as StudioObject;
     for (const [key, field] of Object.entries(definition.config.fields)) {
       if (
         field.config?.relation ||
@@ -1661,7 +1665,7 @@ export function createCollectionSourceApp(
       ...(sourceGuard ? [sourceGuard.start] : []),
       db
         .prepare(
-          "INSERT INTO studio_objects(tenant_id,name,label,description,config,version) VALUES (?,?,?,?,?,1)",
+          "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
         )
         .bind(
           tenant,
@@ -1669,6 +1673,7 @@ export function createCollectionSourceApp(
           input.label,
           definition.description,
           JSON.stringify(definition.config),
+          definition.created_at,
         ),
       db
         .prepare(
@@ -1886,23 +1891,34 @@ export function createCollectionSourceApp(
         (method === "POST" && id === "preview")
       ) {
         const body = await c.req.json<any>();
-        const submittedVersion =
-          body && typeof body === "object" && !Array.isArray(body)
-            ? body.version
+        const submittedObject = id === "preview" ? body?.object : body;
+        const submitted =
+          submittedObject &&
+          typeof submittedObject === "object" &&
+          !Array.isArray(submittedObject)
+            ? submittedObject
             : undefined;
+        const objectCreatedAt = object.created_at;
         if (
-          method === "PUT" &&
-          Number.isSafeInteger(submittedVersion) &&
-          submittedVersion !== object.version
+          (submitted?.created_at !== undefined &&
+            submitted.created_at !== objectCreatedAt) ||
+          (method === "PUT" &&
+            Number.isSafeInteger(submitted?.version) &&
+            submitted.version !== object.version)
         )
           fail("El diseño cambió; recarga antes de guardar.", 409);
         const next = objectSchema.parse({
-          ...(id === "preview" ? body.object : body),
+          ...submittedObject,
           name,
         }) as StudioObject;
+        const editableCurrentBinding = object.config.studio?.collection
+          ? collectionBindingMetadataSchema.parse(
+              object.config.studio.collection,
+            )
+          : undefined;
         if (
           JSON.stringify(canonical(next.config.studio?.collection)) !==
-            JSON.stringify(canonical(object.config.studio?.collection)) ||
+            JSON.stringify(canonical(editableCurrentBinding)) ||
           (next.config.studio?.capabilities !== undefined &&
             JSON.stringify(canonical(next.config.studio.capabilities)) !==
               JSON.stringify(canonical(config.capabilities)))
@@ -1942,8 +1958,8 @@ export function createCollectionSourceApp(
         const definition = { ...next, version: (object.version ?? 1) + 1 };
         const g = guard(
           db,
-          "SELECT version=? FROM studio_objects WHERE tenant_id=? AND name=?",
-          [object.version, tenant, name],
+          "SELECT version=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
+          [object.version, objectCreatedAt, tenant, name],
         );
         await transaction(db, [
           g.start,
@@ -1966,7 +1982,7 @@ export function createCollectionSourceApp(
             .bind(tenant, name, definition.version, JSON.stringify(definition)),
           g.end,
         ]);
-        return c.json({ data: definition });
+        return c.json({ data: { ...definition, created_at: objectCreatedAt } });
       }
       fail(
         "La colección no admite cambios de esquema ni restauraciones locales.",

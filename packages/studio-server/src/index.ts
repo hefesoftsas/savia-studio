@@ -72,6 +72,7 @@ import {
   patchScreenMeta,
   previewSchema,
   publishSchema,
+  assertSchemaIdentity,
   SchemaVersionConflict,
   screenMetaPatchSchema,
 } from "./schema";
@@ -488,8 +489,15 @@ export function createStudioApp(
       .object({
         version: z.number().int().positive(),
         targetVersion: z.number().int().positive(),
+        created_at: z.string().optional(),
       })
       .parse(await c.req.json());
+    const current = await getObject(
+      c.env.DB,
+      c.get("tenant"),
+      c.req.param("name"),
+    );
+    assertSchemaIdentity(current, body);
     const row = await c.env.DB.prepare(
       "SELECT definition FROM studio_schema_versions WHERE tenant_id=? AND object_name=? AND version=?",
     )
@@ -501,7 +509,11 @@ export function createStudioApp(
         c.env.DB,
         c.get("tenant"),
         c.req.param("name"),
-        { ...JSON.parse(row.definition), version: body.version },
+        {
+          ...JSON.parse(row.definition),
+          version: body.version,
+          created_at: current.created_at,
+        },
         {},
         body.targetVersion,
       ),

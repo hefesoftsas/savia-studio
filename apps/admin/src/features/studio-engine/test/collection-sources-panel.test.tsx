@@ -393,7 +393,11 @@ it("offers layout editing without mutating collection schema", async () => {
   });
 });
 it("uses each successful linked-layout receipt as the next save baseline", async () => {
-  const initial = { ...object, version: 4 };
+  const initial = {
+    ...object,
+    version: 4,
+    created_at: "2026-01-01T00:00:00.000Z",
+  };
   let server = initial;
   const submitted: StudioObject[] = [];
   let finishFirstSave: (() => void) | undefined;
@@ -401,13 +405,18 @@ it("uses each successful linked-layout receipt as the next save baseline", async
     if (path === `/api/objects/${object.name}` && init?.method === "PUT") {
       const body = JSON.parse(String(init.body)) as StudioObject;
       submitted.push(body);
-      if (body.version !== server.version)
+      if (
+        body.version !== server.version ||
+        body.created_at !== server.created_at
+      )
         return Response.json({ error: "El diseño cambió." }, { status: 409 });
       if (submitted.length === 1)
         return await new Promise<Response>((resolve) => {
           finishFirstSave = () => {
             server = { ...body, version: server.version! + 1 };
-            resolve(Response.json({ data: server }));
+            resolve(
+              Response.json({ data: { ...server, created_at: undefined } }),
+            );
           };
         });
       server = { ...body, version: server.version! + 1 };
@@ -440,6 +449,10 @@ it("uses each successful linked-layout receipt as the next save baseline", async
   await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
 
   expect(submitted.map(({ version }) => version)).toEqual([4, 5]);
+  expect(submitted.map(({ created_at }) => created_at)).toEqual([
+    initial.created_at,
+    initial.created_at,
+  ]);
   expect(submitted[1].config.fields).toEqual({
     ...object.config.fields,
     name: { ...object.config.fields.name, label: "Nombre completo" },

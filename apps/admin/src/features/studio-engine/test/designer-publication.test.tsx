@@ -12,6 +12,7 @@ const object: StudioObject = {
   label: "Estimaciones",
   description: "",
   version: 1,
+  created_at: "2026-01-01T00:00:00.000Z",
   config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
 };
 const versionConflict = () =>
@@ -30,6 +31,10 @@ afterEach(() => {
 
 function mountDesigner(initial = object, firstPublication?: Promise<void>) {
   let stored = initial;
+  const stale = (candidate: StudioObject) =>
+    candidate.version !== stored.version ||
+    (candidate.created_at !== undefined &&
+      candidate.created_at !== stored.created_at);
   const catalogReload = vi.fn(async () => Response.json({ data: [stored] }));
   const previewVersions: number[] = [];
   const publications: (StudioObject & {
@@ -39,7 +44,7 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
     if (path === "/api/objects/estimates/preview") {
       const { migration, object: candidate } = JSON.parse(String(init?.body));
       previewVersions.push(candidate.version);
-      if (candidate.version !== stored.version) return versionConflict();
+      if (stale(candidate)) return versionConflict();
       if (
         Object.keys(migration.rename).some(
           (field) => !stored.config.fields[field],
@@ -56,7 +61,7 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
       const { migration, ...body } = JSON.parse(String(init.body));
       publications.push({ ...body, migration });
       if (publications.length === 1) await firstPublication;
-      if (body.version !== stored.version) return versionConflict();
+      if (stale(body)) return versionConflict();
       stored = { ...body, version: (stored.version ?? 1) + 1 };
       return Response.json({ data: stored });
     }
@@ -70,9 +75,7 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
     }
     if (path === "/api/objects/estimates/restore") {
       const body = JSON.parse(String(init?.body));
-      if (body.version !== stored.version || body.targetVersion !== 1) {
-        return Response.json({ error: "Version conflict" }, { status: 409 });
-      }
+      if (stale(body) || body.targetVersion !== 1) return versionConflict();
       stored = { ...object, version: body.version + 1 };
       return Response.json({ data: stored });
     }
@@ -83,7 +86,7 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
   });
   const saved = vi.fn();
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   const editor = (value: StudioObject) => (
     <QueryClientProvider client={client}>
@@ -246,4 +249,37 @@ it("opens the restored configuration and uses its committed version for the next
     "quantity",
   ]);
   await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
+});
+
+it("keeps a restore tied to the original screen and reloads replacement history on request", async () => {
+  const initial = { ...object, label: "Diseño original", version: 2 };
+  const { saved, changeOnServer } = mountDesigner(initial);
+  fireEvent.click(screen.getByRole("button", { name: "Versiones" }));
+  await screen.findByText("Versión 2 · Diseño original");
+
+  changeOnServer({
+    ...initial,
+    label: "Diseño de reemplazo",
+    created_at: "2026-02-01T00:00:00.000Z",
+  });
+  fireEvent.click(screen.getAllByRole("button", { name: "Restaurar" })[1]);
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Recargar y descartar borrador",
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Diseñar" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Versiones" }));
+  expect(
+    await screen.findByText("Versión 2 · Diseño de reemplazo"),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText("Versión 2 · Diseño original"),
+  ).not.toBeInTheDocument();
+  expect(saved).not.toHaveBeenCalled();
 });

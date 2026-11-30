@@ -298,6 +298,116 @@ it("reports stale schema previews and writes before validating obsolete field mi
     ),
   ).toEqual([2, 1]);
 });
+it("rejects native form writes and restores from a deleted screen identity", async () => {
+  const name = `schema_identity_${crypto.randomUUID().replaceAll("-", "")}`;
+  const config = makeConfig({
+    name: { type: "Textbox", label: "Name" },
+  });
+  const originalReceipt = (
+    await json("/objects", "POST", {
+      name,
+      label: "Original",
+      config,
+      created_at: "1900-01-01T00:00:00.000Z",
+    })
+  ).data;
+  expect(originalReceipt.created_at).not.toBe("1900-01-01T00:00:00.000Z");
+  expect(
+    (await json("/objects")).data.find((object: any) => object.name === name)
+      .created_at,
+  ).toBe(originalReceipt.created_at);
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+  )
+    .bind("2020-01-01T00:00:00.000Z", "demo", name)
+    .run();
+  const original = (await json("/objects")).data.find(
+    (object: any) => object.name === name,
+  );
+
+  const deletion = (await json(`/objects/${name}/deletion-preview`)).data;
+  expect(
+    (
+      await request(`/objects/${name}`, "DELETE", {
+        deletionToken: deletion.token,
+      })
+    ).status,
+  ).toBe(200);
+  const replacementReceipt = (
+    await json("/objects", "POST", { name, label: "Replacement", config })
+  ).data;
+  expect(
+    (await json("/objects")).data.find((object: any) => object.name === name)
+      .created_at,
+  ).toBe(replacementReceipt.created_at);
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+  )
+    .bind("2099-01-01T00:00:00.000Z", "demo", name)
+    .run();
+  const current = (await json("/objects")).data.find(
+    (object: any) => object.name === name,
+  );
+  expect(current.version).toBe(original.version);
+  expect(current.created_at).not.toBe(original.created_at);
+
+  const stalePreview = await request(`/objects/${name}/preview`, "POST", {
+    object: { ...original, label: "Stale draft" },
+    migration: {},
+  });
+  const previewError: any = await stalePreview.json();
+  expect(stalePreview.status, JSON.stringify(previewError)).toBe(409);
+  expect(previewError).toMatchObject({
+    code: "SCHEMA_VERSION_CONFLICT",
+    error: expect.any(String),
+  });
+
+  const staleRestore = await request(`/objects/${name}/restore`, "POST", {
+    version: current.version,
+    targetVersion: current.version,
+    created_at: original.created_at,
+  });
+  const restoreError: any = await staleRestore.json();
+  expect(staleRestore.status, JSON.stringify(restoreError)).toBe(409);
+  expect(restoreError.code).toBe("SCHEMA_VERSION_CONFLICT");
+
+  const stalePut = await request(`/objects/${name}`, "PUT", {
+    ...original,
+    label: "Stale draft",
+    migration: {},
+  });
+  const putError: any = await stalePut.json();
+  expect(stalePut.status, JSON.stringify(putError)).toBe(409);
+  expect(putError.code).toBe("SCHEMA_VERSION_CONFLICT");
+
+  const unchanged = (await json("/objects")).data.find(
+    (object: any) => object.name === name,
+  );
+  expect(unchanged).toMatchObject({
+    label: "Replacement",
+    version: current.version,
+    created_at: current.created_at,
+  });
+  const published = await json(`/objects/${name}`, "PUT", {
+    ...current,
+    label: "Replacement updated",
+    migration: {},
+  });
+  expect(published.data).toMatchObject({
+    label: "Replacement updated",
+    version: current.version + 1,
+    created_at: current.created_at,
+  });
+  const restored = await json(`/objects/${name}/restore`, "POST", {
+    version: published.data.version,
+    targetVersion: current.version,
+    created_at: current.created_at,
+  });
+  expect(restored.data).toMatchObject({
+    version: published.data.version + 1,
+    created_at: current.created_at,
+  });
+});
 it("combines numeric filters and groups across 1000 records with complete pagination", async () => {
   await json("/objects", "POST", {
     name: "volume",

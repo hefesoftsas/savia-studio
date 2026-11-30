@@ -142,6 +142,8 @@ export type StudioObject = {
   };
   count?: number;
   version?: number;
+  /** Database-backed screen identity, preserved across schema versions. */
+  created_at?: string;
   /** Exportable fields for the current principal. An empty list denies CSV. */
   exportFields?: string[];
 };
