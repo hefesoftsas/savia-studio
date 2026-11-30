@@ -371,6 +371,26 @@ describe("tenant data provider", () => {
       "/v1/tenants/101?cascade=true&confirmation=Comunidad+del+Norte",
       { method: "DELETE" },
       120_000,
+      { expectedSuccessStatus: 204 },
     );
   });
+
+  it.each([200, 202, 205])(
+    "does not confirm a permanent deletion from HTTP %i",
+    async (status) => {
+      const client = new ApiClient({
+        baseUrl: "https://api.example.test",
+        tokenSource: { getAccessToken: async () => null },
+        fetcher: async () => new Response(null, { status }),
+      });
+
+      await expect(
+        createTenantDataProvider(client).delete("tenants", {
+          id: tenant.id,
+          previousData: tenant,
+          meta: { cascade: true, confirmation: tenant.name },
+        }),
+      ).rejects.toMatchObject({ status, code: "UNEXPECTED_SUCCESS_RESPONSE" });
+    },
+  );
 });

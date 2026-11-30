@@ -77,6 +77,7 @@ export function createTenantDataProvider(
           `${path}?${query}`,
           { method: "DELETE" },
           TENANT_PURGE_TIMEOUT_MS,
+          { expectedSuccessStatus: 204 },
         );
       } else {
         await client.delete(path);

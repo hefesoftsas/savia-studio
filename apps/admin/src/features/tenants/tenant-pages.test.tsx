@@ -14,6 +14,7 @@ import { App } from "@/app";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { invalidateTenantWorkspaces } from "@/api/tenant-workspaces-client";
+import { createAdminQueryClient } from "@/queries/query-policy";
 
 const originalElementScrollTo = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -420,6 +421,118 @@ describe("generic tenant pages", () => {
     await user.click(screen.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(window.location.hash).toBe("#/users"));
     expect(appServices.dataProvider.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps persisted platform administrators on the platform access assignment flow", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: {
+        id: "principal-one",
+        displayName: "Persona Uno",
+        firstName: "Persona",
+        lastName: "Uno",
+        email: "person@example.test",
+        platformAdmin: true,
+        isActive: true,
+        memberships: [
+          {
+            id: "membership-one",
+            tenantId: 0,
+            agencyId: 0,
+            role: "viewer",
+            isActive: true,
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+
+    expect(await screen.findByText("Organización #0")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Tenant" })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /transferir usuario|asignar tenant/i,
+      }),
+    ).toBeNull();
+    expect(
+      vi
+        .mocked(appServices.dataProvider.getList)
+        .mock.calls.filter(([resource]) => resource === "tenants"),
+    ).toHaveLength(0);
+  });
+
+  it("explains a concurrent platform-role conflict and clears it when the saved role changes", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    const queryClient = createAdminQueryClient();
+    appServices.queryClient = queryClient;
+    const member = {
+      id: "principal-one",
+      displayName: "Persona Uno",
+      firstName: "Persona",
+      lastName: "Uno",
+      email: "person@example.test",
+      platformAdmin: false,
+      isActive: true,
+      memberships: [],
+    };
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: member,
+    });
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [tenant],
+      total: 1,
+    });
+    const grantMembership = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiClientError(
+          409,
+          "PLATFORM_ADMIN_REQUIRES_REVOCATION",
+          "Revoke platform administration before assigning this user.",
+        ),
+      );
+    Object.assign(appServices.dataProvider, { grantMembership });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    await user.click(screen.getByRole("button", { name: "Asignar tenant" }));
+
+    expect(grantMembership).toHaveBeenCalledWith("principal-one", {
+      tenantId: 101,
+      role: "viewer",
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+    );
+
+    const reflectPlatformRole = async (platformAdmin: boolean) => {
+      vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+        data: { ...member, platformAdmin },
+      });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["users", "getOne"] });
+      });
+    };
+    await reflectPlatformRole(true);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "Asignar tenant" }),
+      ).not.toBeInTheDocument();
+    });
+    await reflectPlatformRole(false);
+    expect(
+      await screen.findByRole("button", { name: "Asignar tenant" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -1594,6 +1707,15 @@ describe("generic tenant pages", () => {
     },
     {
       error: new ApiClientError(
+        202,
+        "UNEXPECTED_SUCCESS_RESPONSE",
+        "The API returned an unexpected success response.",
+      ),
+      message:
+        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+    },
+    {
+      error: new ApiClientError(
         503,
         "TENANT_AUTH_CLEANUP_UNAVAILABLE",
         "Auth unavailable.",
@@ -1645,14 +1767,162 @@ describe("generic tenant pages", () => {
           name: "Escribe Comunidad para confirmar",
         }),
       ).toHaveValue("Comunidad");
-      await waitFor(() =>
-        expect(appServices.dataProvider.getOne).toHaveBeenCalledWith(
-          "tenants",
-          expect.objectContaining({ id: "101" }),
-        ),
-      );
+      await waitFor(() => {
+        const reads = vi.mocked(appServices.dataProvider.getOne).mock.calls;
+        expect(
+          reads.map(([resource, { id }]) => [resource, String(id)]),
+        ).toContainEqual(["tenants", "101"]);
+      });
     },
   );
+
+  it.each([
+    [503, "HTTP_503"],
+    [404, "HTTP_404"],
+  ] as const)(
+    "keeps unknown deletion result visible when verification returns %i without a trusted not-found code",
+    async (status, code) => {
+      open("/tenants/101");
+      const appServices = services(),
+        user = userEvent.setup();
+      vi.mocked(appServices.dataProvider.delete).mockRejectedValue(
+        new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+      );
+      await renderApp(appServices);
+      await screen.findByDisplayValue("Comunidad");
+      vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
+        new ApiClientError(status, code, "Read failed."),
+      );
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Eliminar tenant y todos sus datos",
+        }),
+      );
+      await user.type(
+        await screen.findByRole("textbox", {
+          name: "Escribe Comunidad para confirmar",
+        }),
+        "Comunidad",
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Eliminar definitivamente" }),
+      );
+
+      const dialog = screen.getByRole("dialog");
+      const alert = await within(dialog).findByRole("alert");
+      await waitFor(() =>
+        expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(2),
+      );
+      expect(alert).toHaveTextContent(
+        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+      );
+      const viewTenantsLink = within(alert).getByRole("link", {
+        name: "Ver tenants en otra pestaña",
+      });
+      expect(viewTenantsLink).toHaveAttribute("target", "_blank");
+      expect(viewTenantsLink).toHaveAttribute("rel", "noopener");
+      expect(dialog).toBeInTheDocument();
+      expect(window.location.hash).toBe("#/tenants/101");
+    },
+  );
+
+  it("returns to a freshly loaded tenant list when outcome verification confirms deletion", async () => {
+    open("/tenants/101");
+    const appServices = services(),
+      user = userEvent.setup();
+    vi.mocked(appServices.dataProvider.delete).mockRejectedValue(
+      new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+    );
+    await renderApp(appServices);
+    await screen.findByDisplayValue("Comunidad");
+    vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
+      new ApiClientError(404, "TENANT_NOT_FOUND", "Tenant not found."),
+    );
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [],
+      total: 0,
+    });
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Eliminar tenant y todos sus datos",
+      }),
+    );
+    await user.type(
+      await screen.findByRole("textbox", {
+        name: "Escribe Comunidad para confirmar",
+      }),
+      "Comunidad",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Eliminar definitivamente" }),
+    );
+
+    await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(appServices.dataProvider.getList).toHaveBeenCalledWith(
+        "tenants",
+        expect.any(Object),
+      ),
+    );
+    expect(screen.queryByDisplayValue("Comunidad")).not.toBeInTheDocument();
+  });
+
+  it("refreshes tenant details without unlocking deletion after an unknown result", async () => {
+    open("/tenants/101");
+    const appServices = services(),
+      user = userEvent.setup();
+    vi.mocked(appServices.dataProvider.delete).mockRejectedValue(
+      new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+    );
+    await renderApp(appServices);
+    await screen.findByDisplayValue("Comunidad");
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValueOnce({
+      data: { ...tenant, name: "Comunidad actualizada" },
+    });
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Eliminar tenant y todos sus datos",
+      }),
+    );
+    await user.type(
+      await screen.findByRole("textbox", {
+        name: "Escribe Comunidad para confirmar",
+      }),
+      "Comunidad",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Eliminar definitivamente" }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(
+        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+      ),
+    ).toBeVisible();
+    const updatedConfirmation = await within(dialog).findByRole("textbox", {
+      name: "Escribe Comunidad actualizada para confirmar",
+    });
+    expect(updatedConfirmation).toHaveValue("Comunidad");
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Eliminar definitivamente",
+      }),
+    ).toBeDisabled();
+    expect(dialog).toBeInTheDocument();
+    expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(2);
+    expect(appServices.dataProvider.getOne).toHaveBeenLastCalledWith(
+      "tenants",
+      expect.objectContaining({
+        id: 101,
+        meta: { purpose: "cascade-delete-outcome" },
+      }),
+    );
+  });
 
   it("explains when the tenant name confirmation is stale", async () => {
     open("/tenants/101");
