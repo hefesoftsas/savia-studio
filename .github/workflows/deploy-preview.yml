@@ -145,22 +145,6 @@ jobs:
           NANGO_MICROSOFT_TEAMS_INTEGRATION_ID: ${{ vars.NANGO_MICROSOFT_TEAMS_INTEGRATION_ID }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
 
-      - name: Inspect rendered frontend Preview configurations
-        if: ${{ success() && !cancelled() }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          for (const [app, expected] of [['admin', 'savia-preview'], ['plugin-editor-runtime', 'savia-plugin-editor-preview']]) {
-            const path = `apps/${app}/wrangler.preview.jsonc`;
-            const config = JSON.parse(readFileSync(path, 'utf8'));
-            if (config.name !== expected) throw new Error(`Unexpected Preview frontend target in ${path}`);
-            for (const section of [config, ...Object.values(config.env ?? {})]) {
-              if (section.ai || section.ai_search || section.triggers?.crons?.length) throw new Error(`Forbidden inference binding or schedule in ${path}`);
-            }
-            console.log(JSON.stringify({ path, name: config.name, main: config.main, assets: config.assets?.directory, nativeAI: false, schedules: 0 }));
-          }
-          NODE
-
       - name: Validate planned Flows settings and stable keys before mutation
         if: ${{ success() && !cancelled() }}
         run: node infra/pulumi/flows-preflight.mjs
@@ -339,6 +323,30 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           overwrite: true
+
+      - name: Inspect prepared Preview Worker configurations
+        if: ${{ success() && !cancelled() }}
+        run: |
+          node --input-type=module - "$RUNNER_TEMP/savia-release" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const artifact = process.argv[2];
+          const manifest = JSON.parse(readFileSync(join(artifact, 'release-manifest.json'), 'utf8'));
+          const withoutSchedules = new Set(['savia-agencies-preview', 'savia-preview', 'savia-plugin-editor-preview']);
+          for (const path of manifest.configs) {
+            const config = JSON.parse(readFileSync(join(artifact, path), 'utf8'));
+            for (const section of [config, ...Object.values(config.env ?? {})]) {
+              const unsafe = section.unsafe?.bindings ?? [];
+              if (section.ai || section.ai_search || unsafe.some(({ type }) => type === 'ai' || type === 'ai_search')) {
+                throw new Error(`Forbidden inference binding in ${path}`);
+              }
+              if (withoutSchedules.has(config.name) && section.triggers?.crons?.length) {
+                throw new Error(`Unexpected Preview schedule in ${path}`);
+              }
+            }
+            console.log(JSON.stringify({ path, name: config.name, nativeAI: false }));
+          }
+          NODE
 
       - name: Review the saved managed runtime plan
         if: ${{ success() && !cancelled() }}
