@@ -57,6 +57,13 @@ Review the updated record before confirming again. If the restore response
 is interrupted, Studio checks the server for an active, newer version of the
 record before confirming the restoration.
 
+## Default table settings
+
+When you save the default columns, order, or names, Studio checks the version
+used by the displayed table. If someone else saved first, review the current
+settings before applying your change again. If the save response is
+interrupted, Studio checks the saved settings before confirming the result.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls

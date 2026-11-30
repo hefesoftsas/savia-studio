@@ -995,6 +995,7 @@ describe("HubSpot record pagination", () => {
     expect(await response.json()).toMatchObject({
       data: [{ name: "CRM view", config }],
       default: { config },
+      defaultRevision: expect.any(String),
     });
   });
 

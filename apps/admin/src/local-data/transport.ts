@@ -334,6 +334,10 @@ export function createLocalTransport(
     const key = `${store.scope}:metadata:${path}`;
     const useCachedMetadata = cacheable && init.cache !== "no-store";
     const objectCatalog = segments[1] === "objects" && segments.length === 2;
+    const emptyViews =
+      useCachedMetadata && segments[1] === "views" && segments.length === 3
+        ? { data: [], default: null }
+        : undefined;
     const beginMetadataRead = () => {
       const read = { checkedAt: Date.now() };
       revalidatedMetadata.set(key, read);
@@ -366,14 +370,8 @@ export function createLocalTransport(
         cached = await readWorkspaceMetadata<unknown>(`${store.scope}:objects`);
       }
     }
-    if (
-      useCachedMetadata &&
-      cached === undefined &&
-      segments[1] === "views" &&
-      segments.length === 3
-    ) {
-      cached = { data: [], default: null };
-    }
+    if (emptyViews && cached === undefined && navigator.onLine === false)
+      cached = emptyViews;
     if (cached !== undefined) {
       const lastRevalidated = revalidatedMetadata.get(key)?.checkedAt ?? 0;
       if (navigator.onLine !== false && Date.now() - lastRevalidated > 60_000) {
@@ -392,7 +390,8 @@ export function createLocalTransport(
       result = await network(path, init);
     } catch (error) {
       if (isOfflineError(error)) {
-        if (cached !== undefined) return Response.json(cached);
+        const fallback = cached ?? emptyViews;
+        if (fallback !== undefined) return Response.json(fallback);
         if (
           method === "POST" &&
           bootstrapRoute &&
@@ -403,8 +402,10 @@ export function createLocalTransport(
       throw error;
     }
     if (read && result.ok) await saveMetadata(result.clone(), read);
-    if (!result.ok && result.status >= 500 && cached !== undefined)
-      return Response.json(cached);
+    if (!result.ok && result.status >= 500) {
+      const fallback = cached ?? emptyViews;
+      if (fallback !== undefined) return Response.json(fallback);
+    }
     if (
       result.status >= 500 &&
       method === "POST" &&
@@ -420,6 +421,11 @@ export function createLocalTransport(
     const extensionCatalogMutation =
       segments[1] === "extensions" || segments[1] === "plugin-store";
     if (method !== "GET" && result.ok) {
+      if (segments[1] === "views" && segments[2]) {
+        const viewKey = `${store.scope}:metadata:/api/views/${encodeURIComponent(segments[2])}`;
+        revalidatedMetadata.delete(viewKey);
+        await removeWorkspaceMetadata(viewKey).catch(() => undefined);
+      }
       if (
         bootstrapRoute ||
         segments[1] === "records" ||

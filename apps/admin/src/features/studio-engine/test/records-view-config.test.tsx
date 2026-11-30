@@ -14,6 +14,7 @@ import {
 import { render } from "./locale-test-render";
 import Root from "../app";
 import { getStudioRuntime, setStudioRuntime } from "../runtime";
+import { getSessionGeneration } from "@/auth/session-scope";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { getListObjectsQueryKey } from "../generated/studio";
 import { makeConfig } from "@savia/studio-shared/metadata";
@@ -764,6 +765,7 @@ it("shows CRM as the first icon-only records column", async () => {
 });
 
 it("lets CRM users hide the integration column from the table designer", async () => {
+  let revision = 1;
   let savedConfig: Record<string, unknown> | null = {
     columns: [
       "__crm_integration",
@@ -788,13 +790,16 @@ it("lets CRM users hide the integration column from the table designer", async (
       return Response.json({
         data: [],
         default: savedConfig ? { config: savedConfig } : null,
+        defaultRevision: String(revision),
       });
     if (
       path === "/api/views/agency_profiles/default" &&
       init?.method === "PUT"
     ) {
       savedConfig = JSON.parse(String(init.body)).config;
-      return Response.json({ data: { config: savedConfig } });
+      return Response.json({
+        data: { config: savedConfig, revision: String(++revision) },
+      });
     }
     if (path.startsWith("/api/records/agency_profiles"))
       return Response.json({
@@ -1394,6 +1399,7 @@ it("does not publish an empty navigation snapshot for a temporary object read fa
 });
 
 it("uses an unfiltered HubSpot list total when the summary is unavailable", async () => {
+  const sessionGeneration = getSessionGeneration();
   const postMessage = vi.spyOn(window, "postMessage");
   const queryClient = createStudioQueryClient();
   const summaryRequest = vi.fn(() =>
@@ -1412,7 +1418,7 @@ it("uses an unfiltered HubSpot list total when the summary is unavailable", asyn
     setStudioRuntime({
       embedded: true,
       tenantId: 24,
-      sessionGeneration: 19,
+      sessionGeneration,
       transport: async (path) => {
         const url = new URL(path, "https://savia.test");
         if (url.pathname === "/api/objects")
@@ -1482,7 +1488,7 @@ it("uses an unfiltered HubSpot list total when the summary is unavailable", asyn
         expect.objectContaining({
           type: "savia-studio-navigation",
           tenantId: 24,
-          sessionGeneration: 19,
+          sessionGeneration,
           hubspotCount: { name: "hubspot_contacts", total: 6 },
         }),
         window.location.origin,
@@ -3333,6 +3339,7 @@ it("applies aliases, visibility and drag order to the current table only", async
 });
 
 it("saves table aliases and restores them after reopening the records view", async () => {
+  let revision = 0;
   let defaultConfig: Record<string, unknown> | null = null;
   const transport = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/objects")
@@ -3341,13 +3348,16 @@ it("saves table aliases and restores them after reopening the records view", asy
       return Response.json({
         data: [],
         default: defaultConfig ? { config: defaultConfig } : null,
+        defaultRevision: String(revision),
       });
     if (
       path === "/api/views/agency_profiles/default" &&
       init?.method === "PUT"
     ) {
       defaultConfig = JSON.parse(String(init.body)).config;
-      return Response.json({ data: { config: defaultConfig } });
+      return Response.json({
+        data: { config: defaultConfig, revision: String(++revision) },
+      });
     }
     if (path.startsWith("/api/records/agency_profiles"))
       return Response.json({
@@ -3407,6 +3417,181 @@ it("saves table aliases and restores them after reopening the records view", asy
     ).toBeVisible(),
   );
 });
+
+it.each(["conflict", "committed", "unchanged", "legacy"] as const)(
+  "reconciles a default table save with outcome %s",
+  async (outcome) => {
+    const object = agencyProfiles.name;
+    const viewsPath = `/api/views/${object}`;
+    let current = {
+      data: [],
+      default: { config: { columnAliases: { displayName: "Inicial" } } },
+      defaultRevision: "v1",
+    };
+    const submitted: Array<{
+      expectedRevision: string;
+      config: typeof current.default.config;
+    }> = [];
+    const client = createStudioQueryClient();
+    const success = vi.spyOn(toast, "success");
+    const failure = vi.spyOn(toast, "error");
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/objects")
+        return Response.json({ data: [agencyProfiles] });
+      if (path === viewsPath) {
+        if (outcome === "legacy" && init?.cache !== "no-store")
+          return Response.json({
+            data: current.data,
+            default: current.default,
+          });
+        return Response.json(current);
+      }
+      if (path === `${viewsPath}/default` && init?.method === "PUT") {
+        const body = JSON.parse(
+          String(init.body),
+        ) as (typeof submitted)[number];
+        submitted.push(body);
+        if (body.expectedRevision !== current.defaultRevision) {
+          return Response.json(
+            { error: "Otro administrador guardó primero." },
+            { status: 409 },
+          );
+        }
+        if (
+          outcome === "committed" ||
+          outcome === "legacy" ||
+          submitted.length > 1
+        ) {
+          current = {
+            ...current,
+            default: { config: body.config },
+            defaultRevision: "v3",
+          };
+        }
+        if (outcome !== "legacy" && submitted.length < 2) {
+          return Response.json(
+            { error: "Se interrumpió la respuesta." },
+            { status: 408 },
+          );
+        }
+        return Response.json({
+          data: {
+            config: current.default.config,
+            revision: current.defaultRevision,
+          },
+        });
+      }
+      return Response.json({ data: [], total: 0 });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 155,
+      businessSetupEnabled: false,
+      transport,
+    });
+
+    try {
+      render(
+        <Root
+          embedded
+          search={`tenantId=155&object=${object}&view=records`}
+          queryClient={client}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Configurar vista" }),
+      );
+      const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+      const alias = within(panel).getByRole("textbox", {
+        name: "Alias de organization · displayName",
+      });
+      const save = within(panel).getByRole("button", {
+        name: "Guardar cambios",
+      });
+      await waitFor(() => expect(alias).toHaveValue("Inicial"));
+      fireEvent.change(alias, { target: { value: "Mi edición" } });
+      if (outcome === "conflict") {
+        current = {
+          ...current,
+          default: { config: { columnAliases: { displayName: "Del equipo" } } },
+          defaultRevision: "v2",
+        };
+        // A background refresh must not change the revision of the visible draft.
+        await act(async () => {
+          client.setQueryData(["views", object], current);
+        });
+        expect(alias).toHaveValue("Mi edición");
+      }
+      fireEvent.click(save);
+
+      if (outcome === "legacy") {
+        await waitFor(() => expect(alias).toHaveValue("Inicial"));
+        expect(submitted).toHaveLength(0);
+        expect(
+          transport.mock.calls.some(
+            ([path, init]) => path === viewsPath && init?.cache === "no-store",
+          ),
+        ).toBe(true);
+        fireEvent.change(alias, { target: { value: "Edición revisada" } });
+        fireEvent.click(save);
+        await waitFor(() =>
+          expect(submitted[0]).toMatchObject({
+            expectedRevision: "v1",
+            config: { columnAliases: { displayName: "Edición revisada" } },
+          }),
+        );
+        await waitFor(() =>
+          expect(success).toHaveBeenCalledWith("Cambios de tabla guardados"),
+        );
+        return;
+      }
+
+      await waitFor(() =>
+        expect(submitted[0]).toMatchObject({
+          expectedRevision: "v1",
+          config: { columnAliases: { displayName: "Mi edición" } },
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          transport.mock.calls.some(
+            ([path, init]) => path === viewsPath && init?.cache === "no-store",
+          ),
+        ).toBe(true),
+      );
+      if (outcome === "committed") {
+        await waitFor(() =>
+          expect(success).toHaveBeenCalledWith("Cambios de tabla guardados"),
+        );
+        expect(failure).not.toHaveBeenCalled();
+        expect(submitted).toHaveLength(1);
+        return;
+      }
+      await waitFor(() => expect(failure).toHaveBeenCalled());
+      expect(success).not.toHaveBeenCalled();
+      expect(submitted).toHaveLength(1);
+
+      if (outcome === "conflict") {
+        await waitFor(() => expect(alias).toHaveValue("Del equipo"));
+        expect(save).toBeDisabled();
+        fireEvent.change(alias, { target: { value: "Edición revisada" } });
+        fireEvent.click(save);
+        await waitFor(() =>
+          expect(submitted[1]).toMatchObject({
+            expectedRevision: "v2",
+            config: { columnAliases: { displayName: "Edición revisada" } },
+          }),
+        );
+        await waitFor(() =>
+          expect(success).toHaveBeenCalledWith("Cambios de tabla guardados"),
+        );
+      }
+    } finally {
+      failure.mockRestore();
+      success.mockRestore();
+    }
+  },
+);
 
 it("shows a per-row delete action for collections that allow deletion", async () => {
   const transport = vi.fn(async (path: string) => {

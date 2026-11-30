@@ -83,7 +83,7 @@ it.skipIf(!postgresTestUrl)(
         path: string,
         method = "GET",
         body?: unknown,
-        status = 200,
+        status: number | number[] = 200,
         extra: Record<string, string> = {},
       ) {
         const headers = new Headers({ origin, ...extra });
@@ -105,9 +105,9 @@ it.skipIf(!postgresTestUrl)(
           cookies.set(pair.slice(0, i), pair.slice(i + 1));
         }
         expect(
-          response.status,
+          Array.isArray(status) ? status : [status],
           path + ": " + (await response.clone().text()),
-        ).toBe(status);
+        ).toContain(response.status);
         return response.json() as Promise<any>;
       }
       try {
@@ -233,6 +233,40 @@ it.skipIf(!postgresTestUrl)(
             },
           ],
         });
+        const viewsPath = base + "/views/source_items";
+        const emptyViews = await json(viewsPath);
+        expect(emptyViews).toMatchObject({
+          default: null,
+          defaultRevision: expect.any(String),
+        });
+        const attempts = await Promise.all(
+          ["Name A", "Name B"].map((alias) =>
+            json(
+              viewsPath + "/default",
+              "PUT",
+              {
+                config: { columnAliases: { name: alias } },
+                expectedRevision: emptyViews.defaultRevision,
+              },
+              [200, 409],
+            ),
+          ),
+        );
+        expect(attempts.filter((attempt) => attempt.error)).toHaveLength(1);
+        const savedDefault = attempts.find((attempt) => attempt.data)?.data;
+        expect(savedDefault).toMatchObject({
+          config: { columnAliases: { name: expect.any(String) } },
+          revision: expect.any(String),
+        });
+        expect(await json(viewsPath)).toMatchObject({
+          default: { config: savedDefault.config },
+          defaultRevision: savedDefault.revision,
+        });
+        const defaultRows = await db
+          .prepare("SELECT id FROM studio_views WHERE object_name=? AND name=?")
+          .bind("source_items", "__table_default__")
+          .all();
+        expect(defaultRows.results).toHaveLength(1);
         const definition = {
           sourceObject: "source_items",
           targetObject: "target_items",

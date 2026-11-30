@@ -61,6 +61,8 @@ import {
   parseObject,
   parseRecord,
   audit,
+  guard,
+  transaction,
 } from "./services";
 import {
   createObject,
@@ -999,6 +1001,22 @@ export function createStudioApp(
     return c.json({ data: outcomes });
   });
   const DEFAULT_TABLE_VIEW_NAME = "__table_default__";
+  const defaultTableViewRevision = async (
+    tenant: string,
+    objectName: string,
+    id: string | null,
+    config: string | null,
+  ) => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(
+        JSON.stringify([tenant, objectName, id, config]),
+      ),
+    );
+    return Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+  };
   const tablePreferencesSchema = z.object({
     columns: z.array(z.string()).max(100).optional(),
     columnOrder: z.array(z.string()).max(100).optional(),
@@ -1038,20 +1056,30 @@ export function createStudioApp(
     );
   app.get("/api/views/:object", async (c) => {
     const { results } = await c.env.DB.prepare(
-      "SELECT * FROM studio_views WHERE tenant_id=? AND object_name=? ORDER BY name",
+      "SELECT * FROM studio_views WHERE tenant_id=? AND object_name=? ORDER BY name,id",
     )
       .bind(c.get("tenant"), c.req.param("object"))
       .all<any>();
+    const defaultRow = results.find(
+      (row) => row.name === DEFAULT_TABLE_VIEW_NAME,
+    );
     const parsed = results.map((row) => ({
       ...row,
       config: JSON.parse(row.config),
     }));
-    const defaultView = parsed.find(
-      (row) => row.name === DEFAULT_TABLE_VIEW_NAME,
+    const defaultView = defaultRow
+      ? parsed.find((row) => row.id === defaultRow.id)
+      : undefined;
+    const defaultRevision = await defaultTableViewRevision(
+      c.get("tenant"),
+      c.req.param("object"),
+      defaultRow?.id ?? null,
+      defaultRow?.config ?? null,
     );
     return c.json({
       data: parsed.filter((row) => row.name !== DEFAULT_TABLE_VIEW_NAME),
       default: defaultView ? { config: defaultView.config } : null,
+      defaultRevision,
     });
   });
   app.post("/api/views/:object", async (c) => {
@@ -1098,7 +1126,10 @@ export function createStudioApp(
   });
   app.put("/api/views/:object/default", async (c) => {
     const input = z
-        .object({ config: tablePreferencesSchema })
+        .object({
+          config: tablePreferencesSchema,
+          expectedRevision: z.string().min(1).optional(),
+        })
         .parse(await c.req.json()),
       object = await getObject(
         c.env.DB,
@@ -1107,29 +1138,73 @@ export function createStudioApp(
       );
     if (hasUnknownTableColumn(input.config, object))
       return fail("La vista incluye un campo inexistente.", 422);
+    const tenant = c.get("tenant");
     const existing = await c.env.DB.prepare(
-      "SELECT id FROM studio_views WHERE tenant_id=? AND object_name=? AND name=? LIMIT 1",
+      "SELECT id,config FROM studio_views WHERE tenant_id=? AND object_name=? AND name=? ORDER BY id ASC LIMIT 1",
     )
-      .bind(c.get("tenant"), object.name, DEFAULT_TABLE_VIEW_NAME)
-      .first<{ id: string }>();
+      .bind(tenant, object.name, DEFAULT_TABLE_VIEW_NAME)
+      .first<{ id: string; config: string }>();
+    const revision = await defaultTableViewRevision(
+      tenant,
+      object.name,
+      existing?.id ?? null,
+      existing?.config ?? null,
+    );
+    if (
+      input.expectedRevision !== undefined &&
+      input.expectedRevision !== revision
+    )
+      return fail(
+        "La configuración de tabla cambió. Recarga antes de guardar.",
+        409,
+      );
     const config = JSON.stringify(input.config);
-    if (existing)
-      await c.env.DB.prepare("UPDATE studio_views SET config=? WHERE id=?")
-        .bind(config, existing.id)
-        .run();
-    else
-      await c.env.DB.prepare(
-        "INSERT INTO studio_views(id,tenant_id,object_name,name,config) VALUES (?,?,?,?,?)",
-      )
-        .bind(
-          crypto.randomUUID(),
-          c.get("tenant"),
+    const snapshotGuard = existing
+      ? guard(
+          c.env.DB,
+          "SELECT (SELECT id=? AND config=? FROM studio_views WHERE tenant_id=? AND object_name=? AND name=? ORDER BY id ASC LIMIT 1)",
+          [
+            existing.id,
+            existing.config,
+            tenant,
+            object.name,
+            DEFAULT_TABLE_VIEW_NAME,
+          ],
+        )
+      : guard(
+          c.env.DB,
+          "SELECT NOT EXISTS (SELECT 1 FROM studio_views WHERE tenant_id=? AND object_name=? AND name=?)",
+          [tenant, object.name, DEFAULT_TABLE_VIEW_NAME],
+        );
+    const id = existing?.id ?? crypto.randomUUID();
+    const write = existing
+      ? c.env.DB.prepare(
+          "UPDATE studio_views SET config=? WHERE tenant_id=? AND object_name=? AND name=? AND id=? AND config=?",
+        ).bind(
+          config,
+          tenant,
           object.name,
           DEFAULT_TABLE_VIEW_NAME,
-          config,
+          existing.id,
+          existing.config,
         )
-        .run();
-    return c.json({ data: { config: input.config } });
+      : c.env.DB.prepare(
+          "INSERT INTO studio_views(id,tenant_id,object_name,name,config) VALUES (?,?,?,?,?)",
+        ).bind(id, tenant, object.name, DEFAULT_TABLE_VIEW_NAME, config);
+    await transaction(c.env.DB, [
+      snapshotGuard.start,
+      write,
+      snapshotGuard.end,
+    ]);
+    const nextRevision = await defaultTableViewRevision(
+      tenant,
+      object.name,
+      id,
+      config,
+    );
+    return c.json({
+      data: { config: input.config, revision: nextRevision },
+    });
   });
   app.delete("/api/views/:object/:id", async (c) => {
     await c.env.DB.prepare(
