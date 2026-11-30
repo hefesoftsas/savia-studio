@@ -2,11 +2,224 @@ import { beforeAll, it, expect } from "vitest";
 import { createAccessFixture } from "./access-control-fixtures";
 import { createTestApp } from "./test-app";
 import type { RealtimeHubClient } from "../src/realtime/hub-client";
+import { createApp } from "../src/app";
 let f: Awaited<ReturnType<typeof createAccessFixture>>;
 beforeAll(async () => {
   f = await createAccessFixture();
 });
 const prefix = "/v1/access-control";
+
+function afterFirstMatchingRead(
+  db: D1Database,
+  queryPart: string,
+  commit: () => Promise<unknown>,
+) {
+  let committed = false;
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get(target, property) {
+        if (property === "bind")
+          return (...values: unknown[]) => wrap(target.bind(...values));
+        if (property === "all")
+          return async () => {
+            const result = await target.all();
+            if (!committed) {
+              committed = true;
+              await commit();
+            }
+            return result;
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === "prepare") {
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          return sql.includes(queryPart) ? wrap(statement) : statement;
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+it("returns assignment IDs and revision from one database snapshot", async () => {
+  const scope = "tenant:101";
+  const viewer = f.principalId("viewer");
+  const operator = f.principalId("operator");
+  const tenantAdmin = f.principalId("tenant_admin");
+  const firstRole = "snapshot-first";
+  const secondRole = "snapshot-second";
+  const disabledRole = "snapshot-disabled";
+  const protectedRole = "snapshot-protected";
+  await f.db.batch([
+    f.db
+      .prepare(
+        "INSERT OR IGNORE INTO access_revisions(scope,revision) VALUES(?,0)",
+      )
+      .bind(scope),
+    f.db
+      .prepare(
+        "INSERT INTO access_roles(id,scope,name,label,description,enabled,protected) VALUES(?,?,?,?,'',1,0)",
+      )
+      .bind(firstRole, scope, firstRole, firstRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_roles(id,scope,name,label,description,enabled,protected) VALUES(?,?,?,?,'',1,0)",
+      )
+      .bind(secondRole, scope, secondRole, secondRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_roles(id,scope,name,label,description,enabled,protected) VALUES(?,?,?,?,'',0,0)",
+      )
+      .bind(disabledRole, scope, disabledRole, disabledRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_roles(id,scope,name,label,description,enabled,protected) VALUES(?,?,?,?,'',1,1)",
+      )
+      .bind(protectedRole, scope, protectedRole, protectedRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_assignments(scope,principal_id,role_id) VALUES(?,?,?)",
+      )
+      .bind(scope, viewer, firstRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_assignments(scope,principal_id,role_id) VALUES(?,?,?)",
+      )
+      .bind(scope, operator, disabledRole),
+    f.db
+      .prepare(
+        "INSERT INTO access_assignments(scope,principal_id,role_id) VALUES(?,?,?)",
+      )
+      .bind(scope, tenantAdmin, protectedRole),
+  ]);
+  const before = await f.db
+    .prepare("SELECT revision FROM access_revisions WHERE scope=?")
+    .bind(scope)
+    .first<{ revision: number }>();
+  const actor = await f.actor("agency_admin");
+  const interposedDb = afterFirstMatchingRead(
+    f.db,
+    "FROM access_assignments",
+    () =>
+      f.db.batch([
+        f.db
+          .prepare(
+            "DELETE FROM access_assignments WHERE scope=? AND principal_id=?",
+          )
+          .bind(scope, viewer),
+        f.db
+          .prepare(
+            "INSERT INTO access_assignments(scope,principal_id,role_id) VALUES(?,?,?)",
+          )
+          .bind(scope, viewer, secondRole),
+        f.db
+          .prepare(
+            "UPDATE access_revisions SET revision=revision+1 WHERE scope=?",
+          )
+          .bind(scope),
+      ]),
+  );
+  const app = createApp(interposedDb, undefined, undefined, {
+    authenticate: async () => actor,
+  });
+
+  const response = await app.request(
+    `${prefix}/assignments/${viewer}?scope=${scope}`,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    revision: before!.revision,
+    roleIds: [firstRole],
+  });
+  const committedRevision = await f.db
+    .prepare("SELECT revision FROM access_revisions WHERE scope=?")
+    .bind(scope)
+    .first<{ revision: number }>();
+  expect(committedRevision?.revision).toBe(before!.revision + 1);
+  const staleWrite = await app.request(`${prefix}/assignments/${viewer}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      scope,
+      roleIds: [],
+      expectedRevision: before!.revision,
+    }),
+  });
+  expect(staleWrite.status).toBe(409);
+
+  const empty = await app.request(
+    `${prefix}/assignments/${operator}?scope=${scope}`,
+  );
+  expect(await empty.json()).toEqual({
+    revision: committedRevision!.revision,
+    roleIds: [disabledRole],
+  });
+  const protectedOnly = await app.request(
+    `${prefix}/assignments/${tenantAdmin}?scope=${scope}`,
+  );
+  expect(await protectedOnly.json()).toEqual({
+    revision: committedRevision!.revision,
+    roleIds: [],
+  });
+});
+
+it("retries the role catalog when a role changes during the read", async () => {
+  const scope = "tenant:101";
+  const roleId = "catalog-snapshot-role";
+  await f.db.batch([
+    f.db
+      .prepare(
+        "INSERT OR IGNORE INTO access_revisions(scope,revision) VALUES(?,0)",
+      )
+      .bind(scope),
+    f.db
+      .prepare(
+        "INSERT INTO access_roles(id,scope,name,label,description,enabled,protected) VALUES(?,?,?,?,'',1,0)",
+      )
+      .bind(roleId, scope, roleId, "Previous label"),
+  ]);
+  const before = await f.db
+    .prepare("SELECT revision FROM access_revisions WHERE scope=?")
+    .bind(scope)
+    .first<{ revision: number }>();
+  const actor = await f.actor("agency_admin");
+  const interposedDb = afterFirstMatchingRead(
+    f.db,
+    "SELECT * FROM access_roles WHERE scope=? ORDER BY",
+    () =>
+      f.db.batch([
+        f.db
+          .prepare("UPDATE access_roles SET label=? WHERE scope=? AND id=?")
+          .bind("Current label", scope, roleId),
+        f.db
+          .prepare(
+            "UPDATE access_revisions SET revision=revision+1 WHERE scope=?",
+          )
+          .bind(scope),
+      ]),
+  );
+  const app = createApp(interposedDb, undefined, undefined, {
+    authenticate: async () => actor,
+  });
+  const response = await app.request(`${prefix}/roles?scope=${scope}`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    revision: before!.revision + 1,
+    roles: expect.arrayContaining([
+      expect.objectContaining({
+        id: roleId,
+        label: "Current label",
+      }),
+    ]),
+  });
+});
+
 it("lets agency administrators create and assign business roles", async () => {
   const listed = await f.request(
     "agency_admin",

@@ -126,11 +126,17 @@ conversations created in the workspace use the selected tenant.
 **Roles and permissions** opens the first authorized workspace on initial load.
 If the selected workspace becomes unavailable, select another workspace to
 continue. If the list is empty, **Reload permissions** checks it again.
+The API retries the role list when the policy changes during the read so the
+editor receives roles and a matching policy version.
 A role save or deletion refreshes the workspace where it started. If you select
 another role or workspace while it finishes, your current draft stays open.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
+If a selected custom role disappears or is disabled, **Remove unavailable
+roles** checks the saved assignments before clearing that selection. The draft
+keeps the other selections when the saved assignments still match. If they
+changed, **Reload and discard draft** opens the latest assignments for review.
 
 The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started

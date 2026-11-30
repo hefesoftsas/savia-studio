@@ -360,15 +360,26 @@ export function registerAccessControlRoutes(
       await accessAuthority(db, actor, s, true);
       const rows = await db
         .prepare(
-          "SELECT a.role_id FROM access_assignments a JOIN access_roles r ON r.scope=a.scope AND r.id=a.role_id WHERE a.scope=? AND a.principal_id=? AND r.protected=0",
+          `SELECT snapshot.revision, assignments.role_id
+          FROM (
+            SELECT COALESCE((SELECT revision FROM access_revisions WHERE scope=?),0) AS revision
+          ) snapshot
+          LEFT JOIN (
+            SELECT a.role_id
+            FROM access_assignments a
+            JOIN access_roles r ON r.scope=a.scope AND r.id=a.role_id AND r.protected=0
+            WHERE a.scope=? AND a.principal_id=?
+          ) assignments ON 1=1`,
         )
-        .bind(s, c.req.valid("param").principalId)
-        .all<{ role_id: string }>();
-      const policy = await loadAccessPolicy(db, actor, s);
+        .bind(s, s, c.req.valid("param").principalId)
+        .all<{ revision: number; role_id: string | null }>();
+      const snapshot = rows.results[0]!;
       return c.json(
         {
-          revision: policy.revision,
-          roleIds: rows.results.map((r) => r.role_id),
+          revision: snapshot.revision,
+          roleIds: rows.results.flatMap((r) =>
+            r.role_id === null ? [] : [r.role_id],
+          ),
         },
         200,
       );
