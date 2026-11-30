@@ -12,6 +12,16 @@ export const workspaceOptionMessages = {
   ],
   "All roles": ["Todos los roles", "All roles", "Todas as funções"],
   "Allowed roles": ["Roles permitidos", "Allowed roles", "Funções permitidas"],
+  "Some selected roles are no longer available.": [
+    "Algunos roles seleccionados ya no están disponibles.",
+    "Some selected roles are no longer available.",
+    "Algumas funções selecionadas não estão mais disponíveis.",
+  ],
+  "Remove unavailable roles": [
+    "Quitar roles no disponibles",
+    "Remove unavailable roles",
+    "Remover funções indisponíveis",
+  ],
   "Platform administrator": [
     "Administrador de plataforma",
     "Platform administrator",

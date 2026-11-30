@@ -131,6 +131,9 @@ confirming it. You can continue editing other options while a save is in progres
 Save those edits once the current save finishes. If the result cannot be
 confirmed, the editor keeps your selection for review. A temporary settings read
 failure pauses editing until a successful retry.
+If a selected role becomes unavailable, use **Remove unavailable roles** to
+remove it from the draft and keep the other selections. Review the role list
+before saving the option again.
 An open workspace rechecks available options when a saved rule or the signed-in
 user's role assignments change. It also rechecks when the realtime connection
 starts or recovers. The platform Bookings picker refreshes its organization

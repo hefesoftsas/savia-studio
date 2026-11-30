@@ -33,14 +33,17 @@ afterEach(() => {
 const path = "/v1/tenants/101/workspace-options";
 const defaultRule = { enabled: true, roleIds: null };
 const requestedRule = { ...defaultRule, enabled: false };
+const reviewerRole = { id: "reviewers", label: "Reviewers", systemRole: null };
+const operatorRole = { id: "operators", label: "Operators", systemRole: null };
 
 function workspaceSettings(
   pages: { enabled: boolean; roleIds: string[] | null } = defaultRule,
   bookings: { enabled: boolean; roleIds: string[] | null } = defaultRule,
+  roles = [reviewerRole],
 ) {
   return {
     data: {
-      roles: [{ id: "reviewers", label: "Reviewers", systemRole: null }],
+      roles,
       rules: {
         bookings,
         pages,
@@ -49,6 +52,105 @@ function workspaceSettings(
     },
   };
 }
+
+it("requires explicit removal of an unavailable role from an open draft", async () => {
+  const saved = { enabled: true, roleIds: [operatorRole.id] };
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(
+      workspaceSettings(defaultRule, defaultRule, [reviewerRole, operatorRole]),
+    )
+    .mockResolvedValueOnce(
+      workspaceSettings(defaultRule, defaultRule, [operatorRole]),
+    )
+    .mockResolvedValue(workspaceSettings(saved, defaultRule, [operatorRole]));
+  const put = vi.fn().mockResolvedValue({ data: saved });
+  renderPanel(get, put);
+
+  const pages = within(await screen.findByRole("group", { name: /pages/i }));
+  const user = userEvent.setup();
+  await user.click(pages.getByRole("checkbox", { name: "All roles" }));
+  await user.click(pages.getByRole("checkbox", { name: reviewerRole.label }));
+  const operator = pages.getByRole("checkbox", { name: operatorRole.label });
+  await user.click(operator);
+
+  await act(async () => {
+    await vi.mocked(useRealtimeRefresh).mock.lastCall?.[0].refresh();
+  });
+
+  expect(await pages.findByRole("alert")).toHaveTextContent(
+    "Some selected roles are no longer available.",
+  );
+  const save = pages.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  expect(operator).toBeChecked();
+  expect(put).not.toHaveBeenCalled();
+
+  await user.click(
+    pages.getByRole("button", { name: "Remove unavailable roles" }),
+  );
+  expect(pages.queryByRole("alert")).toBeNull();
+  expect(operator).toBeChecked();
+  await user.click(save);
+  expect(await pages.findByRole("status")).toHaveTextContent("Option saved.");
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    `${path}/pages`,
+    { ...saved, expectedRule: defaultRule },
+    undefined,
+    { expectedSuccessStatus: 200 },
+  );
+});
+
+it("refreshes role choices when the API rejects a role that was available in the draft", async () => {
+  const original = { enabled: true, roleIds: [reviewerRole.id] };
+  const revised = { enabled: false, roleIds: [] };
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(workspaceSettings(original))
+    .mockResolvedValueOnce(workspaceSettings(original, defaultRule, []))
+    .mockResolvedValue(workspaceSettings(revised, defaultRule, []));
+  const put = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiClientError(422, "INVALID_WORKSPACE_OPTION_ROLE", "Unavailable"),
+    )
+    .mockResolvedValue({ data: revised });
+  renderPanel(get, put);
+
+  const pages = within(await screen.findByRole("group", { name: /pages/i }));
+  const enabled = pages.getByRole("checkbox", {
+    name: "Enabled for this workspace",
+  });
+  const user = userEvent.setup();
+  await user.click(enabled);
+  const save = pages.getByRole("button", { name: "Save" });
+  await user.click(save);
+
+  const remove = await pages.findByRole("button", {
+    name: "Remove unavailable roles",
+  });
+  expect(remove).toBeEnabled();
+  expect(save).toBeDisabled();
+  expect(enabled).not.toBeChecked();
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    `${path}/pages`,
+    { ...original, enabled: false, expectedRule: original },
+    undefined,
+    { expectedSuccessStatus: 200 },
+  );
+  expect(get).toHaveBeenCalledTimes(2);
+
+  await user.click(remove);
+  expect(put).toHaveBeenCalledOnce();
+  await user.click(save);
+  expect(await pages.findByRole("status")).toHaveTextContent("Option saved.");
+  expect(put).toHaveBeenLastCalledWith(
+    `${path}/pages`,
+    { ...revised, expectedRule: original },
+    undefined,
+    { expectedSuccessStatus: 200 },
+  );
+});
 
 it("lets the first save finish verifying before saving a second option", async () => {
   const get = vi
@@ -326,7 +428,7 @@ it.each([422, 429])(
       .mockRejectedValue(
         new ApiClientError(
           status,
-          status === 422 ? "INVALID_WORKSPACE_OPTION_ROLE" : "RATE_LIMITED",
+          status === 422 ? "INVALID_REQUEST" : "RATE_LIMITED",
           "Rejected before saving",
         ),
       );
