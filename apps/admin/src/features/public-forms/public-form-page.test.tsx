@@ -179,6 +179,42 @@ it.each(["network failure", "request timeout"])(
     );
   },
 );
+it("keeps an exact pending replay recoverable until the receipt is committed", async () => {
+  render(<PublicFormPage token="public-token" />);
+  await fill();
+  await solve();
+  fetchMock.mockRejectedValueOnce(
+    new Error("Connection closed during submission"),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("confirmar");
+  const retry = screen.getByRole("button", {
+    name: /Reintentar el mismo envío/,
+  });
+  expect(retry).toBeEnabled();
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { error: { code: "PUBLIC_SUBMISSION_PENDING" } },
+      { status: 409 },
+    ),
+  );
+  fireEvent.click(retry);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "sigue en proceso",
+  );
+  expect(screen.queryByText(/ya fue recibido/)).not.toBeInTheDocument();
+  expect(retry).toBeEnabled();
+  expect(screen.getByLabelText(/Nombre/)).toBeDisabled();
+
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ok: true, reference: "recovered-reference" }),
+  );
+  fireEvent.click(retry);
+  expect(await screen.findByText("recovered-reference")).toBeInTheDocument();
+  expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[2][1].body);
+  expect(fetchMock.mock.calls[2][1].body).toBe(fetchMock.mock.calls[3][1].body);
+});
 it("keeps the solved Turnstile proof through an uncertain retry", async () => {
   render(<PublicFormPage token="public-token" />);
   await fill();

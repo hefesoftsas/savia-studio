@@ -792,6 +792,55 @@ it("labels a replay conflict separately from other public form conflicts", async
   });
 });
 
+it("recovers a completed record receipt after an exact replay while the reservation is pending", async () => {
+  const instance = app();
+  const name = await object();
+  const link = await publish(instance, name);
+  const id = crypto.randomUUID();
+  const proof = "captcha-" + crypto.randomUUID();
+  const first = await submit(instance, link, { name: "One" }, id, proof);
+  expect(first.status).toBe(200);
+  const receipt = await first.json();
+
+  await env.DB.prepare(
+    "UPDATE public_form_submissions SET state='reserved',response=NULL WHERE form_id=? AND submission_id=?",
+  )
+    .bind(link.id, id)
+    .run();
+  const pending = await submit(instance, link, { name: "One" }, id, proof);
+  expect(pending.status).toBe(409);
+  expect(await pending.json()).toMatchObject({
+    error: { code: "PUBLIC_SUBMISSION_PENDING" },
+  });
+
+  await env.DB.prepare(
+    "UPDATE public_form_submissions SET state='complete',response=? WHERE form_id=? AND submission_id=?",
+  )
+    .bind(JSON.stringify(receipt), link.id, id)
+    .run();
+  const recovered = await submit(instance, link, { name: "One" }, id, proof);
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toEqual(receipt);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) n FROM studio_records WHERE tenant_id=? AND object_name=?",
+    )
+      .bind("tenant:880011", name)
+      .first("n"),
+  ).toBe(1);
+
+  await env.DB.prepare(
+    "UPDATE public_form_submissions SET state='failed',response=NULL WHERE form_id=? AND submission_id=?",
+  )
+    .bind(link.id, id)
+    .run();
+  const failed = await submit(instance, link, { name: "One" }, id, proof);
+  expect(failed.status).toBe(409);
+  expect(await failed.json()).toMatchObject({
+    error: { code: "PUBLIC_SUBMISSION_ALREADY_REGISTERED" },
+  });
+});
+
 it("fails closed for missing captcha configuration and incorrect challenge binding", async () => {
   const instance = app();
   const name = await object();
@@ -1052,6 +1101,17 @@ it("returns only opted-in safe quote results and coalesces simultaneous duplicat
     ok: true,
     reference: id,
     result: { status: "quoted", amount: 123 },
+  });
+  expect(execute).toHaveBeenCalledTimes(1);
+  await env.DB.prepare(
+    "UPDATE public_form_submissions SET state='reserved',response=NULL WHERE form_id=? AND submission_id=?",
+  )
+    .bind(link.id, id)
+    .run();
+  const quotePending = await submit(instance, link, { name: "One" }, id, proof);
+  expect(quotePending.status).toBe(409);
+  expect(await quotePending.json()).toMatchObject({
+    error: { code: "PUBLIC_SUBMISSION_ALREADY_REGISTERED" },
   });
   expect(execute).toHaveBeenCalledTimes(1);
   const reusedProof = await submit(

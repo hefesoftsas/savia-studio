@@ -238,12 +238,15 @@ consume budget because provider calls may already have occurred. Request bodies 
 limited to 32 KiB; only declared primitive field values are accepted.
 
 Repeated submission identifiers never re-execute side effects. An exact replay with
-the original captcha proof can return its saved acknowledgement; a changed proof or
-incomplete attempt returns a conflict. Failed submissions keep their safe server
-status (validation, provider, or policy messages) instead of a generic error;
-only unexpected failures stay a sanitized 503 with no provider details. After
-an uncertain response, the open form keeps the submitted values, identifier,
-and original verification for the visitor to retry and recover the receipt.
+the original captcha proof returns its saved acknowledgement once complete. If the
+same record submission is still reserved, the API returns a pending conflict and
+the open form lets the visitor manually retry with the same values, identifier,
+and original verification; that retry can recover the saved receipt after completion.
+Changed proofs or values, failed attempts, and pending quote submissions remain
+conflicts. Failed submissions keep their safe server status (validation, provider,
+or policy messages) instead of a generic error; only unexpected failures stay a
+sanitized 503 with no provider details. After an uncertain response, the open form
+keeps the submitted values, identifier, and original verification for recovery.
 A definite validation rejection makes the fields editable again and requires a
 new verification before sending the corrected values.
 Revocation blocks new reservations; it cannot undo provider calls already started.

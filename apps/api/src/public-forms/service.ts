@@ -586,6 +586,17 @@ export class PublicSubmissionReplayConflict extends HTTPException {
   }
 }
 
+export class PublicSubmissionPendingConflict extends HTTPException {
+  readonly code = "PUBLIC_SUBMISSION_PENDING";
+
+  constructor() {
+    super(409, {
+      message:
+        "Submission is still being processed. Retry the same submission.",
+    });
+  }
+}
+
 export class PublicSubmissionDailyLimitError extends HTTPException {
   readonly code = "PUBLIC_SUBMISSION_DAILY_LIMIT";
   readonly retryAfter: string;
@@ -602,6 +613,7 @@ function replay(
   existing: SubmissionRow,
   fingerprint: string,
   captchaHash: string,
+  recoverPendingRecord: boolean,
   legacyLocalHash?: string,
 ) {
   if (
@@ -612,6 +624,8 @@ function replay(
     throw new PublicSubmissionReplayConflict(
       "Submission identifier already used.",
     );
+  if (existing.state === "reserved" && recoverPendingRecord)
+    throw new PublicSubmissionPendingConflict();
   if (existing.state !== "complete" || !existing.response)
     throw new PublicSubmissionReplayConflict(
       "Submission already accepted. Do not send it again.",
@@ -672,7 +686,13 @@ export async function submitPublicForm(
     .bind(link.id, input.submissionId)
     .first<SubmissionRow>();
   if (existing)
-    return replay(existing, fingerprint, captchaHash, legacyLocalHash);
+    return replay(
+      existing,
+      fingerprint,
+      captchaHash,
+      link.kind === "record",
+      legacyLocalHash,
+    );
   try {
     await verifyCaptcha(options, {
       token: input.token,
@@ -737,7 +757,13 @@ export async function submitPublicForm(
       .bind(link.id, input.submissionId)
       .first<SubmissionRow>();
     if (repeated)
-      return replay(repeated, fingerprint, captchaHash, legacyLocalHash);
+      return replay(
+        repeated,
+        fingerprint,
+        captchaHash,
+        link.kind === "record",
+        legacyLocalHash,
+      );
     await activePublicForm(db, link.token);
     if (
       configuration.provider !== "disabled" &&
