@@ -135,6 +135,12 @@ opens the saved role before you can save or delete it. When creating a role,
 **Reload permissions** updates the permissions revision and keeps your draft.
 Both **Save role** buttons are disabled during a save or while your draft needs
 an updated revision.
+Complete numeric condition values before saving a role. Clearing a numeric
+value leaves the condition incomplete.
+Use **is one of** to compare a field with a list of values. Editing one value
+keeps the rest of the list. Boolean fields use **True** and **False**. Saved
+empty values and references to the current user or workspace stay visible and
+can be replaced explicitly.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.

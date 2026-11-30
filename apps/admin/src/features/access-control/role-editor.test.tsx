@@ -1,5 +1,11 @@
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { expect, it, vi, afterEach } from "vitest";
+import { useState } from "react";
+import {
+  accessPredicateSchema,
+  type AccessPredicate,
+} from "@savia/studio-shared/access-control";
+import { PredicateEditor } from "./grant-editor";
 import { RoleEditor } from "./role-editor";
 afterEach(cleanup);
 it("keeps the draft after a revision conflict", async () => {
@@ -63,9 +69,13 @@ it("does not save an incomplete OR condition as unrestricted access", async () =
   expect(onSave).not.toHaveBeenCalled();
 });
 
-it.each(["Percentage", "Rating", "Currency"])(
+it.each([
+  ["Percentage", "4", 4],
+  ["Rating", "0", 0],
+  ["Currency", "3.75", 3.75],
+] as const)(
   "sends numeric permission literals for %s",
-  async (fieldType) => {
+  async (fieldType, input, literal) => {
     const { GrantEditor } = await import("./grant-editor");
     const change = vi.fn();
     render(
@@ -91,15 +101,205 @@ it.each(["Percentage", "Rating", "Currency"])(
       />,
     );
     fireEvent.change(screen.getByLabelText("Condition value"), {
-      target: { value: "4" },
+      target: { value: input },
     });
     expect(change).toHaveBeenCalledWith([
       expect.objectContaining({
-        predicate: { field: "score", op: "gte", value: { literal: 4 } },
+        predicate: { field: "score", op: "gte", value: { literal } },
       }),
     ]);
   },
 );
+
+it("keeps an incomplete numeric condition editable and blocks saving it", async () => {
+  const onSave = vi.fn().mockResolvedValue({ id: "new-role" });
+  render(
+    <RoleEditor
+      scope="tenant:101"
+      revision={1}
+      catalog={[
+        {
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        },
+      ]}
+      onSave={onSave}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Role name"), {
+    target: { value: "reviewer" },
+  });
+  fireEvent.change(screen.getByLabelText("Display name"), {
+    target: { value: "Reviewer" },
+  });
+  fireEvent.click(screen.getByLabelText("Read"));
+  fireEvent.change(screen.getByLabelText("Record scope"), {
+    target: { value: "and" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+  for (const field of screen.getAllByLabelText("Condition field")) {
+    fireEvent.change(field, { target: { value: "score" } });
+  }
+  const values = screen.getAllByLabelText("Condition value");
+  const value = values[1]!;
+  fireEvent.change(values[0]!, { target: { value: "0" } });
+  const save = screen.getByRole("button", { name: "Save role" });
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.change(value, { target: { value: "7" } });
+  fireEvent.change(value, { target: { value: "" } });
+  expect(value).toHaveValue("");
+  fireEvent.click(save);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Complete every record condition",
+  );
+  expect(onSave).not.toHaveBeenCalled();
+
+  fireEvent.change(value, { target: { value: "-" } });
+  expect(value).toHaveValue("-");
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Remove condition" })[0]!,
+  );
+  const remaining = screen.getByLabelText("Condition value");
+  expect(remaining).toHaveValue("-");
+  fireEvent.change(remaining, { target: { value: "-12." } });
+  expect(remaining).toHaveValue("-12.");
+  fireEvent.change(remaining, { target: { value: "-12.5" } });
+  fireEvent.click(save);
+  await vi.waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grants: [
+          expect.objectContaining({
+            predicate: {
+              and: [{ field: "score", op: "eq", value: { literal: -12.5 } }],
+            },
+          }),
+        ],
+      }),
+      undefined,
+    ),
+  );
+});
+
+it("edits one operand of a saved list without changing its comparison or other operands", () => {
+  const initial: AccessPredicate = {
+    field: "score",
+    op: "in",
+    values: [
+      { literal: 3 },
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+    ],
+  };
+  const changed = vi.fn();
+  function Editor() {
+    const [predicate, setPredicate] = useState<AccessPredicate>(initial);
+    return (
+      <PredicateEditor
+        value={predicate}
+        onChange={(next) => {
+          setPredicate(next);
+          changed(next);
+        }}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        }}
+      />
+    );
+  }
+  render(<Editor />);
+  expect(screen.getByLabelText("Comparison")).toHaveValue("in");
+  expect(screen.getByText("Current workspace ID")).toBeVisible();
+  expect(screen.getByText("Empty value")).toBeVisible();
+  expect(screen.getByLabelText("Value 1")).toHaveValue("3");
+  expect(screen.getByLabelText("Value 3")).toHaveValue("0");
+
+  fireEvent.change(screen.getByLabelText("Value 1"), {
+    target: { value: "-7.5" },
+  });
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initial,
+    values: [
+      { literal: -7.5 },
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+    ],
+  });
+  expect(screen.getByLabelText("Comparison")).toHaveValue("in");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+  expect(screen.getByLabelText("Value 5")).toHaveValue("");
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(false);
+  fireEvent.change(screen.getByLabelText("Value 5"), {
+    target: { value: "12" },
+  });
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove value" })[0]!);
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initial,
+    values: [
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+      { literal: 12 },
+    ],
+  });
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(true);
+
+  fireEvent.change(screen.getByLabelText("Comparison"), {
+    target: { value: "eq" },
+  });
+  expect(screen.getByLabelText("Condition value")).toHaveValue("");
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(false);
+});
+
+it("edits a saved boolean condition as a boolean", () => {
+  const changed = vi.fn();
+  render(
+    <PredicateEditor
+      value={{ field: "active", op: "eq", value: { literal: true } }}
+      onChange={changed}
+      entry={{
+        resource: "collection:reviews",
+        label: "Reviews",
+        fields: ["active"],
+        fieldTypes: { active: "Checkbox" },
+        actions: ["read"],
+        creatorSupported: false,
+        restricted: false,
+      }}
+    />,
+  );
+  const field = screen.getByRole("combobox", { name: "Condition value" });
+  expect(field).toHaveValue("true");
+  fireEvent.change(field, { target: { value: "false" } });
+  expect(changed).toHaveBeenCalledWith({
+    field: "active",
+    op: "eq",
+    value: { literal: false },
+  });
+});
 
 it("submits a new role from the header action and normalizes its identifier", async () => {
   const onSave = vi.fn().mockResolvedValue({ id: "new-role" });

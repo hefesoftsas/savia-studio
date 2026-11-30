@@ -410,6 +410,7 @@ export const accessMessages = {
   ],
   Comparison: ["Comparación", "Comparison", "Comparação"],
   equals: ["igual a", "equals", "igual a"],
+  "is one of": ["es uno de", "is one of", "é um de"],
   "less than": ["menor que", "less than", "menor que"],
   "at most": ["como máximo", "at most", "no máximo"],
   "greater than": ["mayor que", "greater than", "maior que"],
@@ -419,6 +420,42 @@ export const accessMessages = {
     "Condition value",
     "Valor da condição",
   ],
+  "Condition values": [
+    "Valores de la condición",
+    "Condition values",
+    "Valores da condição",
+  ],
+  "Value %{position}": [
+    "Valor %{position}",
+    "Value %{position}",
+    "Valor %{position}",
+  ],
+  "Add value": ["Añadir valor", "Add value", "Adicionar valor"],
+  "Remove value": ["Quitar valor", "Remove value", "Remover valor"],
+  "Replace value": ["Reemplazar valor", "Replace value", "Substituir valor"],
+  "Choose a value": [
+    "Selecciona un valor",
+    "Choose a value",
+    "Selecione um valor",
+  ],
+  "Current user ID": [
+    "ID del usuario actual",
+    "Current user ID",
+    "ID do usuário atual",
+  ],
+  "Current workspace ID": [
+    "ID del espacio actual",
+    "Current workspace ID",
+    "ID do espaço atual",
+  ],
+  "Empty value": ["Sin valor", "Empty value", "Sem valor"],
+  "Record creator": [
+    "Creador del registro",
+    "Record creator",
+    "Criador do registro",
+  ],
+  True: ["Verdadero", "True", "Verdadeiro"],
+  False: ["Falso", "False", "Falso"],
   "This source does not support configurable permissions. Its existing access rules remain in effect.":
     [
       "Esta fuente no admite permisos configurables. Sus reglas de acceso actuales siguen vigentes.",
