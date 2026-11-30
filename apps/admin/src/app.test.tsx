@@ -13,6 +13,8 @@ import { BetterAuthOAuthSession } from "./auth/better-auth-oauth-session";
 import { OAuthCallbackError } from "./auth/auth-session";
 import { clearSharedLink, updateSharedLink } from "./pwa/share-target";
 import { ApiClientError } from "./api/api-client";
+import { createAdminQueryClient } from "./queries/query-policy";
+import { workspaceOptionAvailabilityKey } from "./features/workspace-options/workspace-option-availability";
 
 type AgencyListResult = {
   data: Array<{ id: number; name: string }>;
@@ -1022,6 +1024,96 @@ describe("App", () => {
         { timeout: 5000 },
       ),
     ).toBeVisible();
+  });
+
+  it("keeps a Bookings draft through a temporary options failure and clears it when access is denied", async () => {
+    const services = createServices();
+    const queryClient = createAdminQueryClient();
+    queryClient.setQueryDefaults(workspaceOptionAvailabilityKey, {
+      retry: false,
+    });
+    services.queryClient = queryClient;
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    let optionsError: ApiClientError | undefined;
+    get.mockImplementation((path, options) => {
+      if (path === "/v1/workspace-options" && optionsError)
+        return Promise.reject(optionsError);
+      if (path === "/v1/tenants/42/booking")
+        return Promise.resolve({
+          data: {
+            settings: {
+              version: 1,
+              title: "Clinic appointments",
+              description: "",
+              timeZone: "UTC",
+              leadMinutes: 60,
+              horizonDays: 30,
+              cancellationMinutes: 240,
+              reminderMinutes: 60,
+              enabled: true,
+              published: false,
+              professionals: [],
+              services: [],
+            },
+            candidates: [],
+            canManage: true,
+            principalId: "principal-1",
+            publicUrl: null,
+            calendar: { provider: null, status: "not_connected" },
+          },
+        }) as ReturnType<typeof get>;
+      return fallback(path, options);
+    });
+    window.location.hash = "#/bookings?tenantId=42";
+    render(<App services={services} />);
+
+    const title = await screen.findByLabelText("Título público", undefined, {
+      timeout: 5000,
+    });
+    const user = userEvent.setup();
+    await user.clear(title);
+    await user.type(title, "Unsaved booking title");
+
+    const refreshOptions = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey: workspaceOptionAvailabilityKey,
+        });
+      });
+    optionsError = new ApiClientError(503, "UNAVAILABLE", "Private diagnostic");
+    await refreshOptions();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Tus cambios en Citas se conservan",
+    );
+    expect(title).toBeInTheDocument();
+    expect(title).not.toBeVisible();
+    expect(title.closest("[inert]")).toBeTruthy();
+    expect(title).toHaveValue("Unsaved booking title");
+    expect(screen.queryByText(/Private diagnostic/)).toBeNull();
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    optionsError = undefined;
+    await user.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Título público")).toBe(title);
+    expect(title).toBeVisible();
+    expect(title).toHaveValue("Unsaved booking title");
+    expect(
+      get.mock.calls.filter(([path]) => path === "/v1/tenants/42/booking"),
+    ).toHaveLength(1);
+
+    optionsError = new ApiClientError(403, "FORBIDDEN", "Denied");
+    await refreshOptions();
+    await waitFor(() => expect(title).not.toBeInTheDocument());
+    expect(
+      queryClient.getQueriesData({ queryKey: workspaceOptionAvailabilityKey }),
+    ).toEqual([[expect.any(Array), undefined]]);
+
+    optionsError = new ApiClientError(503, "UNAVAILABLE", "Try again later");
+    await refreshOptions();
+    expect(title).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tus cambios en Citas se conservan/)).toBeNull();
   });
 
   it("resumes a Studio collection view after the OAuth callback", async () => {

@@ -82,6 +82,7 @@ it("saves a role selection for only the selected workspace option", async () => 
   accessClient.getCatalog.mockResolvedValue([]);
   const queryClient = new QueryClient();
   const allowedForAll = { enabled: true, roleIds: null };
+  let pagesRule: { enabled: boolean; roleIds: string[] | null } = allowedForAll;
   const apiClient = {
     get: vi.fn(async (path: string) => ({
       data:
@@ -100,14 +101,15 @@ it("saves a role selection for only the selected workspace option", async () => 
               ],
               rules: {
                 bookings: allowedForAll,
-                pages: allowedForAll,
+                pages: pagesRule,
                 "companion-recordings": allowedForAll,
               },
             },
     })),
-    put: vi
-      .fn()
-      .mockResolvedValue({ data: { enabled: true, roleIds: ["reviewers"] } }),
+    put: vi.fn(async (_path: string, rule: typeof pagesRule) => {
+      pagesRule = rule;
+      return { data: rule };
+    }),
   };
   const user = userEvent.setup();
   render(
@@ -128,5 +130,7 @@ it("saves a role selection for only the selected workspace option", async () => 
   expect(apiClient.put).toHaveBeenCalledExactlyOnceWith(
     "/v1/tenants/101/workspace-options/pages",
     { enabled: true, roleIds: ["reviewers"] },
+    undefined,
+    { expectedSuccessStatus: 200 },
   );
 });
