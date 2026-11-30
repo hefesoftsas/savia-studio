@@ -158,11 +158,12 @@ Selected links and the final review of a guided form resolve the label of each
 record independently. A deleted or inaccessible record shows as unavailable
 until its read succeeds again. Temporary failures keep its last verified label
 or unavailable state. The draft keeps the selected IDs until the user edits them.
-Record forms discard validation that finishes after the editor closes.
+Record forms discard validation that finishes after the editor closes or
+another validation from the same attempt starts saving. When the form still
+offers the save action, submitting again starts a new attempt.
 Step-by-step and conversational forms also discard it when the user leaves the
 step, question, or review where it started. Returning to the final step or
-review requires a fresh confirmation to save. The conversational form also
-ignores validation that finishes after its save completes.
+review requires a fresh confirmation to save.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.

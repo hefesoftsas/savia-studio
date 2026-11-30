@@ -261,11 +261,17 @@ it.each([
     if (withExpiredAttachment)
       vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
     if (edited) fireEvent.change(input, { target: { value: "Updated" } });
-    if (withDelayedValidation)
+    if (withDelayedValidation) {
       await act(async () => {
         await completeValidation?.();
       });
-    else fireEvent.click(submit());
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(findReceipt).toHaveBeenCalledTimes(1);
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(persist).not.toHaveBeenCalled();
+      expect(screen.getByText("Failed to fetch")).toBeVisible();
+    }
+    fireEvent.click(submit());
     if (scenario === "edited before receipt") {
       await screen.findByText(/El primer guardado sigue sin confirmarse/);
       expect(writes).toHaveBeenCalledOnce();
