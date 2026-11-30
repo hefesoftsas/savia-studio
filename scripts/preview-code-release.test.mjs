@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import {
   derivePreviewCodeScope,
 } from "./preview-code-release.mjs";
 
-test("the frontend warmup plans exact main pushes before requiring build inputs", (t) => {
+function releaseRepo(t) {
   const cwd = mkdtempSync(join(tmpdir(), "savia-frontend-warmup-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) =>
@@ -37,6 +38,11 @@ test("the frontend warmup plans exact main pushes before requiring build inputs"
     git("commit", "-m", "Fixture update");
     return git("rev-parse", "HEAD");
   };
+  return { cwd, git, commit };
+}
+
+test("the frontend warmup plans exact main pushes before requiring build inputs", (t) => {
+  const { cwd, git, commit } = releaseRepo(t);
   const plan = (base, hostedFrontendRevision = "") => {
     const output = join(cwd, "workflow-output");
     writeFileSync(output, "");
@@ -98,11 +104,73 @@ test("the frontend warmup plans exact main pushes before requiring build inputs"
   assert.equal(plan(backend, hostedRevision), "needed=true\n");
 });
 
+test("new regular Admin TSX and CSS files select the frontend pair", async (t) => {
+  const { cwd, commit } = releaseRepo(t);
+  commit("apps/admin/src/app.tsx", "export const view = null;\n");
+  const base = commit("apps/api/src/service.ts", "export const value = 1;\n");
+  const component = commit(
+    "apps/admin/src/features/studio-engine/form-scope.tsx",
+    "export const scope = 'current';\n",
+  );
+  const style = commit("apps/admin/src/components/Form.css", ".form {}\n");
+  const combined = commit(
+    "apps/api/src/service.ts",
+    "export const value = 2;\n",
+  );
+  for (const head of [component, style]) {
+    assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+      base,
+      head,
+      targets: ["pluginEditor", "gateway"],
+    });
+  }
+  assert.deepEqual(
+    await derivePreviewCodeScope({ base, head: combined, cwd }),
+    { base, head: combined, targets: ["api", "pluginEditor", "gateway"] },
+  );
+});
+
+test("other additions, symlinks, binary content and removals keep the full release", async (t) => {
+  const { cwd, git, commit } = releaseRepo(t);
+  let base = commit("apps/admin/src/app.tsx", "export const view = null;\n");
+  for (const [path, content] of [
+    [
+      "apps/admin/src/features/studio-engine/unknown.ts",
+      "export const x = 1;\n",
+    ],
+    ["apps/admin/src/features/pages/known.ts", "export const x = 1;\n"],
+    [
+      "apps/admin/src/components/Schema.tsx",
+      "const sql = 'CREATE TABLE sample';\n",
+    ],
+    ["apps/admin/src/components/Bundle.tsx", Buffer.from([0])],
+    ["apps/api/src/new-worker-source.ts", "export const x = 1;\n"],
+    ["apps/admin/wrangler.preview.jsonc", "{}\n"],
+  ]) {
+    const head = commit(path, content);
+    assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null, path);
+    base = head;
+  }
+  const link = "apps/admin/src/Alias.tsx";
+  symlinkSync("app.tsx", join(cwd, link));
+  git("add", link);
+  git("commit", "-m", "Add fixture symlink");
+  let head = git("rev-parse", "HEAD");
+  assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
+  base = head;
+  git("rm", "apps/admin/src/app.tsx");
+  git("commit", "-m", "Remove fixture component");
+  head = git("rev-parse", "HEAD");
+  assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
+});
+
 const file = (
   path,
   before = "export const x = 1",
   after = "export const x = 2",
 ) => ({ path, before, after });
+const rawModified = (path) =>
+  `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} M\0${path}\0`;
 test("isolated source targets and conservative shared coordinator fallback", () => {
   assert.deepEqual(
     classifyPreviewCodeChanges([file("apps/api/src/auth/admin-oauth.ts")]),
@@ -331,7 +399,7 @@ test("scope requires a verified ancestor and exact source reads; errors fail clo
     return {
       stdout:
         args[0] === "diff"
-          ? "apps/api/src/auth/admin-oauth.ts\0"
+          ? rawModified("apps/api/src/auth/admin-oauth.ts")
           : args[0] === "show"
             ? "export const x = 1"
             : "",
@@ -354,6 +422,20 @@ test("scope requires a verified ancestor and exact source reads; errors fail clo
     null,
   );
   assert.equal(await derivePreviewCodeScope({ head, run }), null);
+  assert.equal(
+    await derivePreviewCodeScope({
+      base,
+      head,
+      run: async (_, args) => {
+        if (args[0] === "show") throw new Error("missing source");
+        return {
+          stdout:
+            args[0] === "diff" ? rawModified("apps/admin/src/View.tsx") : "",
+        };
+      },
+    }),
+    null,
+  );
 });
 
 test("pending compatible code stays scoped across unrelated deployment tooling changes", () => {
@@ -391,7 +473,9 @@ test("derivation skips non-runtime paths before reading files absent from the ba
     run: async (_, args) => {
       if (args[0] === "diff")
         return {
-          stdout: "apps/auth/src/lib/utils.ts\0docs/new-release-guide.md\0",
+          stdout:
+            rawModified("apps/auth/src/lib/utils.ts") +
+            `:000000 100644 ${"0".repeat(40)} ${"b".repeat(40)} A\0docs/new-release-guide.md\0`,
         };
       if (args[0] === "show" && args[1].includes("docs/"))
         throw Error("new guide missing from baseline");

@@ -313,8 +313,11 @@ assistant API/MCP gates together. Other backend files can require full CI.
 Mixed frontend changes involving other backend Workers require full publication.
 The generated Admin OpenAPI types are eligible for code-only publication when
 the diff changes only single-line descriptions. Full CI covers these changes.
-Unknown previous file contents and additions or deletions also require full
-publication even when focused frontend tests are appropriate.
+New regular, non-executable `.tsx` and `.css` files under the eligible Admin UI
+paths can use code-only publication. Git must confirm the addition against the
+verified live ancestor and the exact new text must pass the existing schema
+checks. Other additions, deletions, non-regular files and unreadable history
+require full publication even when focused frontend tests are appropriate.
 
 Changes limited to the release publisher or the temporary maintenance relay run
 through CI. Preview keeps serving its current Workers and skips the data backup.
