@@ -11,6 +11,7 @@ import {
   objectNameSchema,
   publishPublicForm,
   publishSchema,
+  PublicSubmissionPendingConflict,
   PublicSubmissionReplayConflict,
   PublicSubmissionDailyLimitError,
   submissionSchema,
@@ -593,7 +594,11 @@ export function registerPublicFormRoutes(
             429,
             { "Retry-After": error.retryAfter },
           );
-        if (!(error instanceof PublicSubmissionReplayConflict)) throw error;
+        if (
+          !(error instanceof PublicSubmissionReplayConflict) &&
+          !(error instanceof PublicSubmissionPendingConflict)
+        )
+          throw error;
         return c.json(
           { error: { code: error.code, message: error.message } },
           409,
