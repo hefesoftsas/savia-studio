@@ -71,20 +71,32 @@ export function ResourceEditSync({
     refresh: async () => {
       const signal = recordRead.current?.signal;
       if (recordId === undefined || !signal || signal.aborted) return;
+      const findRecordQuery = () =>
+        cache.getQueryCache().find({ queryKey: recordQueryKey, exact: true });
+      const originalQuery = findRecordQuery();
+      const originalState = originalQuery?.state;
+      // A later edit read may finish while this separate request is pending.
+      const isCurrentRead = () =>
+        !signal.aborted &&
+        findRecordQuery() === originalQuery &&
+        originalQuery?.state.dataUpdateCount ===
+          originalState?.dataUpdateCount &&
+        originalQuery?.state.errorUpdateCount ===
+          originalState?.errorUpdateCount;
       try {
         // A failed read must not replace the active edit query with an error.
         const { data } = await dataProvider.getOne(resource, {
           id: recordId,
           signal,
         });
-        if (signal.aborted) return;
+        if (!isCurrentRead()) return;
         void cache.invalidateQueries({
           queryKey: [resource],
           refetchType: "none",
         });
         cache.setQueryData(recordQueryKey, data);
       } catch (error) {
-        if (signal.aborted) return;
+        if (!isCurrentRead()) return;
         if (
           isReadAccessDenied(error) ||
           (typeof error === "object" &&

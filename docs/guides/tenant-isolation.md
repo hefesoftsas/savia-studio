@@ -259,6 +259,8 @@ Switching records clears the previous record's notice and any queued refresh.
 If the reload fails temporarily, the editor keeps the draft and the reload
 action. A successful reload discards the draft if the editor stayed untouched
 while it loaded. Edits made during the reload are preserved.
+A pending realtime read yields when another read of the same editor has
+already saved a newer result.
 The reload button pauses while the editor is saving or a reload is in progress.
 The user editor waits for the server to confirm changes. A rejected change
 keeps the editor open with its selections and shows the error there.

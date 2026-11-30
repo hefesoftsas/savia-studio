@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
+import { createAdminQueryClient } from "@/queries/query-policy";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 
 vi.mock("@/realtime/use-realtime", async (importOriginal) => ({
@@ -106,6 +107,89 @@ afterEach(() => {
 });
 
 describe("tenant-admin user pages", () => {
+  it.each([
+    ["an older record", undefined],
+    [
+      "an older missing response",
+      new ApiClientError(404, "USER_NOT_FOUND", "User not found"),
+    ],
+    [
+      "an older denied response",
+      new ApiClientError(403, "AUTHORIZATION_FORBIDDEN", "Access denied"),
+    ],
+  ] as const)(
+    "keeps the newer user record when a realtime read returns %s",
+    async (_, oldError) => {
+      open("/users/user-1");
+      const appServices = services();
+      const queryClient = createAdminQueryClient();
+      appServices.queryClient = queryClient;
+      const member = {
+        id: "user-1",
+        displayName: "Ari Rios",
+        firstName: "Ari",
+        lastName: "Rios",
+        email: "ari@example.test",
+        platformAdmin: false,
+        isActive: true,
+        memberships: [{ tenantId: 101, role: "viewer", isActive: true }],
+      };
+      const getOne = vi.mocked(appServices.dataProvider.getOne);
+      getOne.mockResolvedValue({ data: member });
+      await renderApp(appServices);
+      await screen.findByDisplayValue("Ari");
+
+      type ReadResponse = { data: typeof member };
+      let finishOlderRead!: (
+        value: ReadResponse | Promise<ReadResponse>,
+      ) => void;
+      getOne.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOlderRead = resolve;
+          }),
+      );
+      const subscription = vi
+        .mocked(useRealtimeTopics)
+        .mock.calls.map(([options]) => options)
+        .filter(
+          (options) =>
+            options.enabled && options.topics.includes("access-control"),
+        )
+        .at(-1);
+      expect(subscription).toBeDefined();
+      await act(async () => {
+        subscription?.onEvent?.({
+          topic: "access-control",
+          type: "updated",
+          collection: "memberships",
+          id: member.id,
+        });
+      });
+      await waitFor(() => expect(finishOlderRead).toBeTypeOf("function"));
+
+      const newer = {
+        ...member,
+        displayName: "Nora Rios",
+        firstName: "Nora",
+        memberships: [{ tenantId: 101, role: "operator", isActive: true }],
+      };
+      const key = ["users", "getOne", { id: member.id }];
+      getOne.mockResolvedValueOnce({ data: newer });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: key });
+      });
+      await screen.findByDisplayValue("Nora");
+
+      await act(async () => {
+        finishOlderRead(oldError ? Promise.reject(oldError) : { data: member });
+      });
+      expect(queryClient.getQueryData(key)).toEqual(newer);
+      expect(screen.getByDisplayValue("Nora")).toBeVisible();
+      expect(window.location.hash).toBe("#/users/user-1");
+    },
+  );
+
   it("shows a retry action and hides account changes for a pending deletion", async () => {
     open("/users/user-1/show");
     const appServices = services();
