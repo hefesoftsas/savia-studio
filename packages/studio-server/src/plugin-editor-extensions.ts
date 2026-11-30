@@ -19,6 +19,7 @@ import {
   readOwnedEditorExtensionPackage,
   stageEditorExtensionInspection,
   uninstallOwnedEditorExtension,
+  uninstallOwnedEditorExtensionFromProject,
 } from "./plugin-editor-extension-artifacts";
 import { PLUGIN_EDITOR_VSCODE_VERSION } from "@savia/studio-shared/plugin-editor-extensions";
 import { EditorVsixError } from "@savia/studio-shared/plugin-editor-vsix";
@@ -311,12 +312,60 @@ export function registerPluginEditorExtensions(
     "/api/plugin-editor-extensions/installed/:installationId",
     async (c) => {
       const scope = await requireManager(c, options);
-      const result = await uninstallOwnedEditorExtension(
-        c.env.DB,
-        c.env.FILES,
-        { ...scope, installationId: c.req.param("installationId") },
-      );
-      if (!result.removed && result.projectIds)
+      const projectId = c.req.query("projectId");
+      const projectVersionText = c.req.query("projectVersion");
+      if ((projectId === undefined) !== (projectVersionText === undefined))
+        return fail(
+          "projectId and projectVersion must be provided together.",
+          400,
+        );
+
+      let result;
+      if (projectId === undefined) {
+        result = await uninstallOwnedEditorExtension(c.env.DB, c.env.FILES, {
+          ...scope,
+          installationId: c.req.param("installationId"),
+        });
+      } else {
+        const parsedProjectId = z.uuid().safeParse(projectId);
+        const parsedVersion = /^(0|[1-9]\d*)$/.test(projectVersionText!)
+          ? Number(projectVersionText)
+          : NaN;
+        if (
+          !parsedProjectId.success ||
+          !Number.isSafeInteger(parsedVersion) ||
+          parsedVersion < 1 ||
+          parsedVersion >= Number.MAX_SAFE_INTEGER
+        )
+          return fail(
+            "A valid projectId and positive projectVersion are required.",
+            400,
+          );
+        let allowed = false;
+        try {
+          allowed = await options.canManageExtension!({
+            tenantId: scope.tenantId,
+            principalId: scope.principalId,
+            extensionId: parsedProjectId.data,
+          });
+        } catch {
+          allowed = false;
+        }
+        if (!allowed) return fail("Extension administration is required.", 403);
+        result = await uninstallOwnedEditorExtensionFromProject(
+          c.env.DB,
+          c.env.FILES,
+          {
+            ...scope,
+            installationId: c.req.param("installationId"),
+            projectId: parsedProjectId.data,
+            projectVersion: parsedVersion,
+          },
+        );
+        if (result.removed)
+          return c.json({ projectVersion: result.projectVersion });
+      }
+      if (!result.removed && "projectIds" in result)
         return c.json(
           {
             error: "Extension is referenced by projects.",
@@ -324,7 +373,15 @@ export function registerPluginEditorExtensions(
           },
           409,
         );
-      if (!result.removed) return fail("Installed extension not found.", 404);
+      if (!result.removed) {
+        if ("reason" in result && result.reason === "project")
+          return fail("Plugin project not found.", 404);
+        if ("reason" in result && result.reason === "reference")
+          return fail("Project does not reference this extension.", 409);
+        if ("reason" in result && result.reason === "version")
+          return fail("Plugin project version conflict.", 409);
+        return fail("Installed extension not found.", 404);
+      }
       return c.body(null, 204);
     },
   );

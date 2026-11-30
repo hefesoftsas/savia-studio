@@ -7,21 +7,20 @@ import type { Env } from "../src/context";
 
 describe("PostgreSQL project reference guards", () => {
   it.each([0, 1])(
-    "renders a single bound JSON input for version %s",
+    "batches one write with a single bound JSON input for version %s",
     async (version) => {
       const writes: Array<{ sql: string; parameters: unknown[] }> = [];
       const db = {
         prepare(sql: string) {
           return {
             bind(...parameters: unknown[]) {
-              return {
-                async run() {
-                  writes.push({ sql, parameters });
-                  return { meta: { changes: 1 } };
-                },
-              };
+              return { sql, parameters };
             },
           };
+        },
+        async batch(statements: typeof writes) {
+          writes.push(...statements);
+          return statements.map(() => ({ meta: { changes: 1 } }));
         },
       } as unknown as D1Database;
       registerDialect(db, postgresDialect);

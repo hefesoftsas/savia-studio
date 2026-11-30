@@ -24,6 +24,29 @@ const installed = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("PluginEditorExtensionClient", () => {
+  it("uses the project version only for a removal from the current project", async () => {
+    const fetcher = vi
+      .fn<(path: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ projectVersion: 8 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = new PluginEditorExtensionClient(fetcher);
+    const projectId = "d67c9667-4df6-48be-a94a-c2e28c88ea6b";
+    const path = `/api/plugin-editor-extensions/installed/${installed.installationId}`;
+    await expect(
+      client.uninstall(installed.installationId, {
+        projectId,
+        projectVersion: 7,
+      }),
+    ).resolves.toBe(8);
+    await expect(
+      client.uninstall(installed.installationId),
+    ).resolves.toBeUndefined();
+    expect(fetcher.mock.calls).toEqual([
+      [`${path}?projectId=${projectId}&projectVersion=7`, { method: "DELETE" }],
+      [path, { method: "DELETE" }],
+    ]);
+  });
+
   it("preserves actionable gateway errors for incompatible marketplace packages", async () => {
     const client = new PluginEditorExtensionClient(async () =>
       Response.json(

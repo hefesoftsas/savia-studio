@@ -220,3 +220,250 @@ it("keeps the conflict when newer server settings differ from the unconfirmed sa
     session.dispose();
   }
 });
+
+const extensionDraft = (
+  code: string,
+  installationIds = ["remove-me", "keep"],
+): RecoveryDraft => ({
+  ...draft(code),
+  version: 1,
+  installedEditorExtensions: installationIds.map((installationId) => ({
+    installationId,
+    sha256: installationId.padEnd(64, "a").slice(0, 64),
+  })),
+});
+
+it("removes an extension after a delayed DELETE while preserving edits made during it", async () => {
+  vi.useFakeTimers();
+  const initial = extensionDraft("initial");
+  let finishRemoval!: (version: number) => void;
+  const remove = vi.fn(
+    () =>
+      new Promise<number>((resolve) => {
+        finishRemoval = resolve;
+      }),
+  );
+  const save = vi.fn().mockResolvedValue({ version: 3 });
+  const recover = vi.fn();
+  const onRemoved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    save,
+    recover,
+    vi.fn(),
+  );
+
+  const removing = session.removeEditorExtension(
+    "remove-me",
+    remove,
+    onRemoved,
+  );
+  await Promise.resolve();
+  expect(remove).toHaveBeenCalledWith(1);
+  session.update({
+    ...initial,
+    files: { ...initial.files, "entry.tsx": "typed during delete" },
+  });
+  await vi.advanceTimersByTimeAsync(700);
+  expect(save).not.toHaveBeenCalled();
+  finishRemoval(2);
+  await removing;
+
+  expect(onRemoved).toHaveBeenCalledOnce();
+  expect(recover).toHaveBeenCalledWith({
+    ...initial,
+    files: { ...initial.files, "entry.tsx": "typed during delete" },
+    installedEditorExtensions: [initial.installedEditorExtensions![1]],
+    version: 2,
+  });
+  expect(save).toHaveBeenLastCalledWith({
+    ...initial,
+    files: { ...initial.files, "entry.tsx": "typed during delete" },
+    installedEditorExtensions: [initial.installedEditorExtensions![1]],
+    version: 2,
+  });
+  expect(session.savedVersion).toBe(3);
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+  vi.useRealTimers();
+});
+
+it("leaves the draft and references unchanged after an explicit removal conflict", async () => {
+  const initial = extensionDraft("initial");
+  const save = vi.fn();
+  const recover = vi.fn();
+  const onRemoved = vi.fn();
+  const conflict = Object.assign(new Error("Conflict"), { status: 409 });
+  const remove = vi.fn().mockRejectedValue(conflict);
+  const readSaved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    save,
+    recover,
+    vi.fn(),
+    readSaved,
+  );
+
+  await expect(
+    session.removeEditorExtension("remove-me", remove, onRemoved),
+  ).rejects.toBe(conflict);
+
+  expect(session.savedVersion).toBe(1);
+  expect(session.isSaved).toBe(true);
+  expect(recover).not.toHaveBeenCalled();
+  expect(onRemoved).not.toHaveBeenCalled();
+  expect(readSaved).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  session.dispose();
+});
+
+it("clears a known no-write removal failure so the user can retry", async () => {
+  const initial = extensionDraft("initial");
+  const failure = Object.assign(new Error("Invalid request"), { status: 422 });
+  const remove = vi
+    .fn<(version: number) => Promise<number>>()
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValueOnce(2);
+  const notify = vi.fn();
+  const onRemoved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    vi.fn(),
+    vi.fn(),
+    notify,
+  );
+
+  await expect(
+    session.removeEditorExtension("remove-me", remove, onRemoved),
+  ).rejects.toBe(failure);
+  expect(session.isSaved).toBe(true);
+  expect(notify).toHaveBeenLastCalledWith({ state: "saved" });
+  expect(onRemoved).not.toHaveBeenCalled();
+
+  await session.removeEditorExtension("remove-me", remove, onRemoved);
+  expect(remove).toHaveBeenNthCalledWith(2, 1);
+  expect(onRemoved).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("does not report a removal when the project no longer references the installation", async () => {
+  const initial = extensionDraft("initial", ["keep"]);
+  const remove = vi.fn().mockResolvedValue(2);
+  const onRemoved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+  );
+
+  await expect(
+    session.removeEditorExtension("remove-me", remove, onRemoved),
+  ).rejects.toThrow(/no longer references/i);
+
+  expect(remove).not.toHaveBeenCalled();
+  expect(onRemoved).not.toHaveBeenCalled();
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+});
+
+it("retries a not-found removal only after confirming the original project is unchanged", async () => {
+  const initial = extensionDraft("initial");
+  const removed: RecoveryDraft = {
+    ...initial,
+    version: 2,
+    installedEditorExtensions: [initial.installedEditorExtensions![1]],
+  };
+  let server = initial;
+  const remove = vi
+    .fn<(version: number) => Promise<number>>()
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Not found"), { status: 404 }),
+    )
+    .mockImplementationOnce(async (version) => {
+      expect(version).toBe(1);
+      server = removed;
+      return 2;
+    });
+  const readSaved = vi.fn(async () => server);
+  const onRemoved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    readSaved,
+  );
+
+  await session.removeEditorExtension("remove-me", remove, onRemoved);
+
+  expect(remove).toHaveBeenNthCalledWith(1, 1);
+  expect(remove).toHaveBeenNthCalledWith(2, 1);
+  expect(readSaved).toHaveBeenCalledOnce();
+  expect(onRemoved).toHaveBeenCalledOnce();
+  expect(session.savedVersion).toBe(2);
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+});
+
+it("confirms a lost removal response later before autosaving newer edits", async () => {
+  const initial = extensionDraft("initial");
+  const removed: RecoveryDraft = {
+    ...initial,
+    version: 2,
+    installedEditorExtensions: [initial.installedEditorExtensions![1]],
+  };
+  let server = initial;
+  const remove = vi.fn(async (version: number) => {
+    expect(version).toBe(1);
+    server = removed;
+    throw new Error("Lost response");
+  });
+  const readSaved = vi
+    .fn<() => Promise<RecoveryDraft>>()
+    .mockRejectedValueOnce(new Error("Read unavailable"))
+    .mockImplementation(async () => server);
+  const save = vi.fn(async (input: RecoveryDraft) => ({
+    version: (input.version ?? 0) + 1,
+  }));
+  const recover = vi.fn();
+  const onRemoved = vi.fn();
+  const session = new PluginProjectSession(
+    initial.version,
+    initial,
+    save,
+    recover,
+    vi.fn(),
+    readSaved,
+  );
+
+  await expect(
+    session.removeEditorExtension("remove-me", remove, onRemoved),
+  ).rejects.toThrow("Lost response");
+  expect(onRemoved).not.toHaveBeenCalled();
+  expect(session.savedVersion).toBe(1);
+
+  session.update({
+    ...initial,
+    files: { ...initial.files, "entry.tsx": "typed after lost response" },
+  });
+  await session.flush();
+
+  expect(readSaved).toHaveBeenCalledTimes(2);
+  expect(onRemoved).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledWith({
+    ...initial,
+    files: { ...initial.files, "entry.tsx": "typed after lost response" },
+    installedEditorExtensions: [initial.installedEditorExtensions![1]],
+    version: 2,
+  });
+  expect(session.savedVersion).toBe(3);
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+});

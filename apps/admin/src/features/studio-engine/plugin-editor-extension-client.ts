@@ -186,20 +186,31 @@ export class PluginEditorExtensionClient {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  async uninstall(installationId: string): Promise<void> {
+  async uninstall(installationId: string): Promise<void>;
+  async uninstall(
+    installationId: string,
+    project: { projectId: string; projectVersion: number },
+  ): Promise<number>;
+  async uninstall(
+    installationId: string,
+    project?: { projectId: string; projectVersion: number },
+  ): Promise<number | void> {
+    const query = project
+      ? `?${new URLSearchParams({
+          projectId: project.projectId,
+          projectVersion: String(project.projectVersion),
+        })}`
+      : "";
     const response = await this.fetcher(
-      `${apiPath}/installed/${encodeURIComponent(installationId)}`,
+      `${apiPath}/installed/${encodeURIComponent(installationId)}${query}`,
       { method: "DELETE" },
     );
-    if (response.ok) return;
-    const body = await response.json().catch(() => null);
-    throw new PluginEditorExtensionClientError(
-      typeof body?.error === "string"
-        ? body.error
-        : `Editor extension request failed (${response.status}).`,
-      response.status,
-      body,
-    );
+    if (!project && response.ok) return;
+    const result = await readJson<{ projectVersion: number } | null>(response);
+    const version = result?.projectVersion;
+    if (typeof version !== "number" || !Number.isSafeInteger(version))
+      throw new Error("The extension removal result could not be confirmed.");
+    return version;
   }
 }
 

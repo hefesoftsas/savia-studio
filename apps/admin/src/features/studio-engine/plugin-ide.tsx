@@ -115,6 +115,7 @@ export default function PluginIde({
   projectId = "draft",
   initialInstalledEditorExtensions = [],
   onInstalledExtensionsChange,
+  onRemoveInstalledEditorExtension,
   onClose,
   onPublished,
   initialFiles,
@@ -129,6 +130,10 @@ export default function PluginIde({
   projectId?: string;
   initialInstalledEditorExtensions?: ProjectEditorExtensionReference[];
   onInstalledExtensionsChange?: (draft: ProjectDraft) => Promise<void>;
+  onRemoveInstalledEditorExtension?: (
+    installationId: string,
+    onRemoved: () => void,
+  ) => Promise<void>;
   saveStatus?: ReactNode;
   backLabel?: string;
   initialFiles?: IdeFiles;
@@ -1337,6 +1342,19 @@ export default function PluginIde({
                   runtimeAvailable={runtimeAvailable}
                   installedReferences={installedEditorExtensions}
                   onInstalledChange={(next) => changeInstalledExtensions(next)}
+                  onRemoveFromProject={
+                    onRemoveInstalledEditorExtension &&
+                    ((installationId, onRemoved) =>
+                      onRemoveInstalledEditorExtension(installationId, () => {
+                        if (!extensionSessionActive.current) return;
+                        setInstalledEditorExtensions((current) =>
+                          current.filter(
+                            (ref) => ref.installationId !== installationId,
+                          ),
+                        );
+                        onRemoved();
+                      }))
+                  }
                   activationErrors={activationErrors}
                   enabled={editorExtensions}
                   disabled={locked}

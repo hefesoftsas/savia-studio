@@ -134,6 +134,7 @@ export function PluginEditorExtensionsPanel({
   client,
   installedReferences = [],
   onInstalledChange,
+  onRemoveFromProject,
   activationErrors = {},
   runtimeAvailable = false,
 }: {
@@ -145,6 +146,10 @@ export function PluginEditorExtensionsPanel({
   installedReferences?: ProjectEditorExtensionReference[];
   onInstalledChange?: (
     next: ProjectEditorExtensionReference[],
+  ) => Promise<void>;
+  onRemoveFromProject?: (
+    installationId: string,
+    onRemoved: () => void,
   ) => Promise<void>;
   activationErrors?: Record<string, string>;
   runtimeAvailable?: boolean;
@@ -180,6 +185,7 @@ export function PluginEditorExtensionsPanel({
   const uploadInput = useRef<HTMLInputElement>(null);
   const tabButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const id = useId().replaceAll(":", "");
+  const actionsDisabled = disabled || busy !== null;
   const uploadDisabled =
     disabled || (busy !== null && !busy.startsWith("inspect:"));
 
@@ -413,7 +419,7 @@ export function PluginEditorExtensionsPanel({
   }
 
   async function inspectMarketplace(item: MarketplaceExtension) {
-    if (!client) return;
+    if (!client || actionsDisabled) return;
     cancelMarketplaceSearch();
     const generation = ++inspectionGeneration.current;
     setBusy(`inspect:${item.publisher}.${item.name}`);
@@ -474,7 +480,12 @@ export function PluginEditorExtensionsPanel({
   }
 
   async function installInspection() {
-    if (!client || !inspection || !inspection.metadata.compatibility.supported)
+    if (
+      !client ||
+      actionsDisabled ||
+      !inspection ||
+      !inspection.metadata.compatibility.supported
+    )
       return;
     if (!runtimeAvailable) {
       setOperationError(t("runtimeUnavailable"));
@@ -530,7 +541,7 @@ export function PluginEditorExtensionsPanel({
   async function changeInstalledReference(
     installation: InstalledEditorExtension,
   ) {
-    if (!onInstalledChange) return;
+    if (!onInstalledChange || actionsDisabled) return;
     const enabled = installedReferences.some(
       (reference) => reference.installationId === installation.installationId,
     );
@@ -565,29 +576,34 @@ export function PluginEditorExtensionsPanel({
   }
 
   async function removeInstallation(installation: InstalledEditorExtension) {
-    if (!client) return;
+    if (!client || actionsDisabled) return;
     const isReferenced = installedReferences.some(
       (reference) => reference.installationId === installation.installationId,
     );
+    if (isReferenced && !onRemoveFromProject) return;
     installedListGeneration.current += 1;
     setLoadingInstalled(false);
     setBusy(`remove:${installation.installationId}`);
     setOperationError("");
-    try {
-      if (isReferenced && onInstalledChange) {
-        await onInstalledChange(
-          installedReferences.filter(
-            (reference) =>
-              reference.installationId !== installation.installationId,
-          ),
-        );
-      }
-      await client.uninstall(installation.installationId);
+    let removalError: string | undefined;
+    const confirmRemoval = () => {
       setInstalled((current) =>
         current.filter(
           (item) => item.installationId !== installation.installationId,
         ),
       );
+      if (removalError)
+        setOperationError((current) =>
+          current === removalError ? "" : current,
+        );
+    };
+    try {
+      if (isReferenced && onRemoveFromProject) {
+        await onRemoveFromProject(installation.installationId, confirmRemoval);
+      } else {
+        await client.uninstall(installation.installationId);
+        confirmRemoval();
+      }
     } catch (reason) {
       const errorText = errorMessage(reason, t("removeError"));
       const details =
@@ -598,7 +614,8 @@ export function PluginEditorExtensionsPanel({
         Array.isArray(reason.details.projectIds)
           ? ` ${reason.details.projectIds.join(", ")}`
           : "";
-      setOperationError(`${errorText}${details}`);
+      removalError = `${errorText}${details}`;
+      setOperationError(removalError);
     } finally {
       setBusy(null);
     }
@@ -802,7 +819,7 @@ export function PluginEditorExtensionsPanel({
                 inspection={inspection}
                 update={Boolean(updateTarget)}
                 busy={busy === "install"}
-                disabled={disabled || !runtimeAvailable || busy !== null}
+                disabled={actionsDisabled || !runtimeAvailable}
                 onInstall={() => void installInspection()}
                 accessNotice={t("projectAccessNotice")}
                 t={t}
@@ -856,7 +873,7 @@ export function PluginEditorExtensionsPanel({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={disabled || busy !== null}
+                    disabled={actionsDisabled}
                     onClick={() => void inspectMarketplace(item)}
                   >
                     {busy === `inspect:${item.publisher}.${item.name}`
@@ -870,7 +887,7 @@ export function PluginEditorExtensionsPanel({
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={disabled || searching || busy !== null}
+                    disabled={actionsDisabled || searching}
                     onClick={() => void searchMarketplace(nextOffset)}
                   >
                     {t("pageMore")}
@@ -925,9 +942,6 @@ export function PluginEditorExtensionsPanel({
                       activationErrors[installation.installationId];
                     const referencePending =
                       busy === `reference:${installation.installationId}`;
-                    const operationBusy =
-                      referencePending ||
-                      busy === `remove:${installation.installationId}`;
                     return (
                       <article
                         className="plugin-editor-extension-row"
@@ -966,10 +980,9 @@ export function PluginEditorExtensionsPanel({
                             size="sm"
                             variant={reference ? "outline" : "default"}
                             disabled={
-                              disabled ||
+                              actionsDisabled ||
                               !runtimeAvailable ||
-                              !onInstalledChange ||
-                              operationBusy
+                              !onInstalledChange
                             }
                             onClick={() =>
                               void changeInstalledReference(installation)
@@ -982,9 +995,8 @@ export function PluginEditorExtensionsPanel({
                             size="sm"
                             variant="outline"
                             disabled={
-                              disabled ||
-                              operationBusy ||
-                              (Boolean(reference) && !onInstalledChange)
+                              actionsDisabled ||
+                              (Boolean(reference) && !onRemoveFromProject)
                             }
                             onClick={() =>
                               void removeInstallation(installation)

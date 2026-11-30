@@ -12,6 +12,16 @@ export type SaveState = {
   error?: unknown;
 };
 
+type PendingExtensionRemoval = {
+  installationId: string;
+  version: number;
+  baseSnapshot: string;
+  expectedSnapshot: string;
+  remove: (projectVersion: number) => Promise<number>;
+  onRemoved: () => void;
+  error: unknown;
+};
+
 export function serializeDraft(draft: ProjectDraft) {
   return JSON.stringify({
     files: Object.fromEntries(
@@ -64,6 +74,8 @@ export class PluginProjectSession {
   private unconfirmed = new Set<string>();
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: Promise<void>;
+  private pendingRemoval?: PendingExtensionRemoval;
+  private reportedRemovalNoWrite?: unknown;
   constructor(
     private version: number,
     initial: ProjectDraft,
@@ -98,10 +110,87 @@ export class PluginProjectSession {
   flush(): Promise<void> {
     clearTimeout(this.timer);
     if (this.pending) return this.pending;
-    this.pending = this.drain().finally(() => {
-      this.pending = undefined;
+    return this.enqueue(() => this.drain());
+  }
+  removeEditorExtension(
+    installationId: string,
+    remove: (projectVersion: number) => Promise<number>,
+    onRemoved: () => void,
+  ): Promise<void> {
+    clearTimeout(this.timer);
+    if (this.stopped) return Promise.resolve();
+    return this.enqueue(async () => {
+      await this.drain();
+      if (this.stopped) return;
+      const base = this.latest;
+      const baseSnapshot = serializeDraft(base);
+      const references = base.installedEditorExtensions ?? [];
+      if (
+        !references.some(
+          (reference) => reference.installationId === installationId,
+        )
+      )
+        throw new Error("The project no longer references this installation.");
+
+      const nextDraft: ProjectDraft = {
+        ...base,
+        installedEditorExtensions: references.filter(
+          (reference) => reference.installationId !== installationId,
+        ),
+      };
+      const removal: PendingExtensionRemoval = {
+        installationId,
+        version: this.version,
+        baseSnapshot,
+        expectedSnapshot: serializeDraft(nextDraft),
+        remove,
+        onRemoved,
+        error: new Error("The extension removal could not be confirmed."),
+      };
+      this.notify({ state: "saving" });
+      this.pendingRemoval = removal;
+      let version: number;
+      try {
+        version = await remove(removal.version);
+      } catch (error) {
+        if (this.isKnownNoWrite(error)) {
+          this.pendingRemoval = undefined;
+          this.notify({ state: this.isSaved ? "saved" : "dirty" });
+          throw error;
+        }
+        removal.error = error;
+        this.pendingRemoval = removal;
+        try {
+          await this.reconcileRemoval(removal);
+        } catch (reconcileError) {
+          if (this.pendingRemoval) {
+            this.deferRemovalConfirmation();
+            this.notify({ state: "error", error });
+          } else if (this.reportedRemovalNoWrite === reconcileError) {
+            this.reportedRemovalNoWrite = undefined;
+            this.notify({ state: this.isSaved ? "saved" : "dirty" });
+          }
+          throw reconcileError;
+        }
+        if (!this.stopped && !this.isSaved) await this.drain();
+        return;
+      }
+      if (version !== removal.version + 1) {
+        const error = new Error(
+          "The extension removal returned an unexpected version.",
+        );
+        removal.error = error;
+        try {
+          await this.reconcileRemoval(removal);
+        } catch {
+          if (this.pendingRemoval) this.deferRemovalConfirmation();
+          throw error;
+        }
+      } else {
+        this.confirmRemoval(removal, version);
+      }
+      if (!this.stopped && !this.isSaved) await this.drain();
     });
-    return this.pending;
   }
   private acknowledge(snapshot: string, version: number) {
     this.version = version;
@@ -126,6 +215,7 @@ export class PluginProjectSession {
   }
   private async drain() {
     try {
+      if (this.pendingRemoval) await this.reconcileRemoval(this.pendingRemoval);
       if (this.unconfirmed.size) {
         this.notify({ state: "saving" });
         await this.confirmUnacknowledgedSave();
@@ -147,9 +237,127 @@ export class PluginProjectSession {
       }
       this.notify({ state: "saved" });
     } catch (error) {
-      this.notify({ state: "error", error });
+      if (this.reportedRemovalNoWrite === error) {
+        this.reportedRemovalNoWrite = undefined;
+        this.notify({ state: this.isSaved ? "saved" : "dirty" });
+      } else {
+        this.notify({ state: "error", error });
+      }
       throw error;
     }
+  }
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    const previous = this.pending;
+    const operation = (async () => {
+      if (previous) await previous;
+      if (!this.stopped) await work();
+    })();
+    let pending: Promise<void>;
+    pending = operation.finally(() => {
+      if (this.pending === pending) this.pending = undefined;
+    });
+    this.pending = pending;
+    return pending;
+  }
+  private isKnownNoWrite(error: unknown) {
+    return (
+      error !== null &&
+      typeof error === "object" &&
+      "status" in error &&
+      [400, 401, 403, 409, 422].includes(
+        (error as { status?: number }).status ?? 0,
+      )
+    );
+  }
+  private isExpectedRemoval(
+    saved: RecoveryDraft,
+    removal: PendingExtensionRemoval,
+  ) {
+    return (
+      saved.version === removal.version + 1 &&
+      serializeDraft(saved) === removal.expectedSnapshot
+    );
+  }
+  private async reconcileRemoval(removal: PendingExtensionRemoval) {
+    const beforeRetry = await this.readRemovalState(removal);
+    if (beforeRetry === "committed" || this.stopped) return;
+    if (beforeRetry !== "base") throw removal.error;
+
+    let version: number;
+    try {
+      version = await removal.remove(removal.version);
+    } catch (error) {
+      removal.error = error;
+      const afterRetry = await this.readRemovalState(removal);
+      if (afterRetry === "committed" || this.stopped) return;
+      if (this.isKnownNoWrite(error)) {
+        this.pendingRemoval = undefined;
+        this.notify({ state: this.isSaved ? "saved" : "dirty" });
+        if (afterRetry === "base") {
+          this.reportedRemovalNoWrite = error;
+          throw error;
+        }
+      }
+      throw error;
+    }
+    if (version === removal.version + 1) {
+      this.confirmRemoval(removal, version);
+      return;
+    }
+    const error = new Error(
+      "The extension removal returned an unexpected version.",
+    );
+    removal.error = error;
+    const afterRetry = await this.readRemovalState(removal);
+    if (afterRetry === "committed" || this.stopped) return;
+    throw error;
+  }
+  private async readRemovalState(removal: PendingExtensionRemoval) {
+    if (!this.readSaved) throw removal.error;
+    let saved: RecoveryDraft;
+    try {
+      saved = await this.readSaved();
+    } catch {
+      throw removal.error;
+    }
+    if (this.stopped) return "other" as const;
+    if (this.isExpectedRemoval(saved, removal)) {
+      this.confirmRemoval(removal, saved.version);
+      return "committed" as const;
+    }
+    return saved.version === removal.version &&
+      serializeDraft(saved) === removal.baseSnapshot
+      ? ("base" as const)
+      : ("other" as const);
+  }
+  private confirmRemoval(removal: PendingExtensionRemoval, version: number) {
+    if (this.stopped || this.pendingRemoval !== removal) return;
+    this.version = version;
+    this.acknowledged = removal.expectedSnapshot;
+    this.needsConfirmation = false;
+    this.unconfirmed.clear();
+    const currentReferences = this.latest.installedEditorExtensions;
+    this.latest = {
+      ...this.latest,
+      ...(currentReferences
+        ? {
+            installedEditorExtensions: currentReferences.filter(
+              (reference) =>
+                reference.installationId !== removal.installationId,
+            ),
+          }
+        : {}),
+    };
+    this.pendingRemoval = undefined;
+    this.recover(this.isSaved ? null : { ...this.latest, version });
+    removal.onRemoved();
+    this.notify({ state: this.isSaved ? "saved" : "dirty" });
+  }
+  private deferRemovalConfirmation() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      void this.flush().catch(() => {});
+    }, 600);
   }
   cancel() {
     this.stopped = true;

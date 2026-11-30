@@ -5,11 +5,15 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "./locale-test-render";
 import { PluginEditorExtensionsPanel } from "../plugin-editor-extensions-panel";
-import type { PluginEditorExtensionClient } from "../plugin-editor-extension-client";
+import {
+  PluginEditorExtensionClientError,
+  type PluginEditorExtensionClient,
+} from "../plugin-editor-extension-client";
 
 afterEach(cleanup);
 
@@ -433,38 +437,136 @@ it("shows incompatibility reasons, blocks installation without the isolated runt
   expect(client.inspectUpload).toHaveBeenCalledTimes(1);
 });
 
-it("disables a persisted project reference before removing its package", async () => {
+it.each(["confirmed", "blocked", "interrupted"] as const)(
+  "removes an enabled extension in one operation (%s)",
+  async (outcome) => {
+    const onInstalledChange = vi.fn().mockResolvedValue(undefined);
+    const uninstall = vi.fn().mockResolvedValue(undefined);
+    let confirmAfterRefresh: (() => void) | undefined;
+    const onRemoveFromProject = vi.fn(
+      async (_installationId: string, confirmed: () => void) => {
+        if (outcome === "blocked")
+          throw new PluginEditorExtensionClientError(
+            "Extension is referenced by projects.",
+            409,
+            { projectIds: ["other-project"] },
+          );
+        if (outcome === "interrupted") {
+          confirmAfterRefresh = confirmed;
+          throw new Error("Lost removal response.");
+        }
+        confirmed();
+      },
+    );
+    const client = {
+      list: vi.fn().mockResolvedValue([installedExample]),
+      search: vi.fn().mockResolvedValue({ results: [], nextOffset: null }),
+      uninstall,
+    } as unknown as PluginEditorExtensionClient;
+    render(
+      <PluginEditorExtensionsPanel
+        enabled={[]}
+        onChange={vi.fn()}
+        client={client}
+        installedReferences={[
+          {
+            installationId: installedExample.installationId,
+            sha256: installedExample.sha256,
+          },
+        ]}
+        onInstalledChange={onInstalledChange}
+        onRemoveFromProject={onRemoveFromProject}
+        runtimeAvailable
+      />,
+      { locale: "en" },
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(onRemoveFromProject).toHaveBeenCalledWith(
+        installedExample.installationId,
+        expect.any(Function),
+      ),
+    );
+    expect(onInstalledChange).not.toHaveBeenCalled();
+    expect(uninstall).not.toHaveBeenCalled();
+    if (outcome === "blocked") {
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Extension is referenced by projects. other-project",
+      );
+      expect(screen.getByRole("button", { name: "Disable" })).toBeEnabled();
+    } else {
+      if (outcome === "interrupted") {
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "Lost removal response.",
+        );
+        expect(screen.getByRole("button", { name: "Disable" })).toBeEnabled();
+        act(() => confirmAfterRefresh?.());
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      }
+      await waitFor(() =>
+        expect(screen.queryByText("example")).not.toBeInTheDocument(),
+      );
+    }
+  },
+);
+
+it("serializes changes across the installed extension list", async () => {
+  const other = {
+    ...installedExample,
+    id: "Acme.other",
+    name: "other",
+    installationId: "e75c6685-539b-4b5e-8a41-d6cb5f8778bf",
+  };
+  let finishRemoval!: () => void;
+  const uninstall = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRemoval = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(undefined);
   const onInstalledChange = vi.fn().mockResolvedValue(undefined);
-  const calls: string[] = [];
   const client = {
-    list: vi.fn().mockResolvedValue([installedExample]),
+    list: vi.fn().mockResolvedValue([installedExample, other]),
     search: vi.fn().mockResolvedValue({ results: [], nextOffset: null }),
-    uninstall: vi.fn(async () => {
-      calls.push("uninstall");
-    }),
+    uninstall,
   } as unknown as PluginEditorExtensionClient;
-  onInstalledChange.mockImplementation(async () => {
-    calls.push("disable");
-  });
   render(
     <PluginEditorExtensionsPanel
       enabled={[]}
       onChange={vi.fn()}
       client={client}
-      installedReferences={[
-        {
-          installationId: installedExample.installationId,
-          sha256: installedExample.sha256,
-        },
-      ]}
       onInstalledChange={onInstalledChange}
       runtimeAvailable
     />,
     { locale: "en" },
   );
   fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(calls).toEqual(["disable", "uninstall"]));
+  const installedList = await screen.findByRole("region", {
+    name: "Installed",
+  });
+  const [firstRow, secondRow] =
+    await within(installedList).findAllByRole("article");
+  const otherActions = within(secondRow);
+  fireEvent.click(within(firstRow).getByRole("button", { name: "Remove" }));
+  expect(uninstall).toHaveBeenCalledWith(installedExample.installationId);
+  expect(otherActions.getByRole("button", { name: "Remove" })).toBeDisabled();
+  expect(otherActions.getByRole("button", { name: "Enable" })).toBeDisabled();
+  fireEvent.click(otherActions.getByRole("button", { name: "Remove" }));
+  fireEvent.click(otherActions.getByRole("button", { name: "Enable" }));
+  expect(uninstall).toHaveBeenCalledTimes(1);
+  expect(onInstalledChange).not.toHaveBeenCalled();
+
+  await act(async () => finishRemoval());
+  expect(screen.queryByText("example")).not.toBeInTheDocument();
+  fireEvent.click(otherActions.getByRole("button", { name: "Remove" }));
+  await waitFor(() =>
+    expect(screen.queryByText("other")).not.toBeInTheDocument(),
+  );
+  expect(uninstall).toHaveBeenNthCalledWith(2, other.installationId);
 });
 
 it.each([false, true])(

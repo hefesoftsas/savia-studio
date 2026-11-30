@@ -177,33 +177,34 @@ export function registerPluginProjects(
     const filesJson = JSON.stringify(parsed.data.files);
     const label = projectLabel(filesJson);
     const storedFiles = await encodePluginFilesJson(filesJson);
+    // The Postgres adapter runs batches at serializable isolation. Project
+    // reference writes must share that boundary with extension removal.
     if (parsed.data.version === 0) {
       let inserted: { meta: { changes: number } };
       try {
-        inserted = await c.env.DB.prepare(
+        const statement = c.env.DB.prepare(
           `INSERT INTO plugin_authoring_projects(tenant_id,principal_id,id,label,files,history,editor_extensions,installed_editor_extensions,version,updated_at)
            SELECT ?,?,?,?,?,?,?,?,1,? WHERE
              (SELECT count(*) FROM plugin_authoring_projects WHERE tenant_id=? AND principal_id=?) < ? AND ${validReferences}`,
-        )
-          .bind(
-            tenant,
-            principalId,
-            id.data,
-            label,
-            storedFiles,
-            JSON.stringify(parsed.data.history),
-            JSON.stringify(parsed.data.editorExtensions),
-            referencesJson,
-            now,
-            tenant,
-            principalId,
-            MAX_PROJECTS_PER_SCOPE,
-            referencesJson,
-            tenant,
-            principalId,
-            references.length,
-          )
-          .run();
+        ).bind(
+          tenant,
+          principalId,
+          id.data,
+          label,
+          storedFiles,
+          JSON.stringify(parsed.data.history),
+          JSON.stringify(parsed.data.editorExtensions),
+          referencesJson,
+          now,
+          tenant,
+          principalId,
+          MAX_PROJECTS_PER_SCOPE,
+          referencesJson,
+          tenant,
+          principalId,
+          references.length,
+        );
+        [inserted] = await c.env.DB.batch([statement]);
       } catch {
         return fail("Project ID already exists or the save conflicted.", 409);
       }
@@ -213,27 +214,37 @@ export function registerPluginProjects(
           409,
         );
     } else {
-      const updated = await c.env.DB.prepare(
+      const statement = c.env.DB.prepare(
         `UPDATE plugin_authoring_projects SET label=?,files=?,history=?,editor_extensions=?,installed_editor_extensions=?,version=version+1,
              updated_at=? WHERE tenant_id=? AND principal_id=? AND id=? AND version=? AND ${validReferences}`,
-      )
-        .bind(
-          label,
-          storedFiles,
-          JSON.stringify(parsed.data.history),
-          JSON.stringify(parsed.data.editorExtensions),
-          referencesJson,
-          now,
-          tenant,
-          principalId,
-          id.data,
-          parsed.data.version,
-          referencesJson,
-          tenant,
-          principalId,
-          references.length,
-        )
-        .run();
+      ).bind(
+        label,
+        storedFiles,
+        JSON.stringify(parsed.data.history),
+        JSON.stringify(parsed.data.editorExtensions),
+        referencesJson,
+        now,
+        tenant,
+        principalId,
+        id.data,
+        parsed.data.version,
+        referencesJson,
+        tenant,
+        principalId,
+        references.length,
+      );
+      const [updated] = await c.env.DB.batch([statement]).catch(
+        (error: unknown) => {
+          if (
+            error &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "40001"
+          )
+            return fail("Plugin project version conflict.", 409);
+          throw error;
+        },
+      );
       if (updated.meta.changes !== 1)
         return fail("Plugin project version conflict.", 409);
     }

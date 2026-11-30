@@ -24,7 +24,9 @@ vi.mock("@/features/assistant/assistant-context", () => ({
 vi.mock("../plugin-ide", () => ({
   default: ({
     initialFiles,
+    initialInstalledEditorExtensions,
     onDraftChange,
+    onRemoveInstalledEditorExtension,
     onClose,
     onPublished,
     saveStatus,
@@ -32,6 +34,9 @@ vi.mock("../plugin-ide", () => ({
   }: any) => {
     const [publishedCallbackComplete, setPublishedCallbackComplete] =
       React.useState(false);
+    const [references, setReferences] = React.useState(
+      initialInstalledEditorExtensions,
+    );
     return (
       <div>
         <p data-testid="save-status">{saveStatus}</p>
@@ -42,9 +47,25 @@ vi.mock("../plugin-ide", () => ({
             onDraftChange({
               files: { ...initialFiles, "entry.tsx": event.target.value },
               history: [],
+              ...(initialInstalledEditorExtensions?.length
+                ? { installedEditorExtensions: references }
+                : {}),
             })
           }
         />
+        {references?.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              void onRemoveInstalledEditorExtension(
+                references[0].installationId,
+                () => setReferences([]),
+              )
+            }
+          >
+            Remove enabled extension
+          </button>
+        )}
         <button type="button" aria-label={backLabel} onClick={onClose}>
           Close editor
         </button>
@@ -73,6 +94,103 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.clearAllMocks();
+});
+
+it("removes an enabled extension at the saved version and keeps edits made during removal", async () => {
+  const installationId = "f3286d10-a0b8-48c8-ad88-c6adbe54fa01";
+  const references = [{ installationId, sha256: "a".repeat(64) }];
+  let server = {
+    id,
+    updatedAt: "today",
+    version: 1,
+    files,
+    history: [],
+    installedEditorExtensions: references,
+  };
+  let finishRemoval!: () => void;
+  const deletePaths: string[] = [];
+  const writes: Array<{
+    version: number;
+    files: typeof files;
+    installedEditorExtensions: typeof references;
+  }> = [];
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 1,
+    pluginTransport: async (path, init) => {
+      if (path === "/api/plugin-projects")
+        return Response.json({
+          data: [
+            { id, label: "Draft", updatedAt: "today", version: server.version },
+          ],
+        });
+      if (path === `/api/plugin-projects/${id}`) {
+        if (init?.method === "PUT") {
+          const draft = JSON.parse(String(init.body));
+          writes.push(draft);
+          if (draft.version !== server.version)
+            return Response.json({ error: "Conflict" }, { status: 409 });
+          server = { ...server, ...draft, version: server.version + 1 };
+        }
+        return Response.json({ data: server });
+      }
+      if (
+        path.startsWith(
+          `/api/plugin-editor-extensions/installed/${installationId}?`,
+        )
+      ) {
+        deletePaths.push(path);
+        expect(init?.method).toBe("DELETE");
+        return new Promise((resolve) => {
+          finishRemoval = () => {
+            server = {
+              ...server,
+              installedEditorExtensions: [],
+              version: server.version + 1,
+            };
+            resolve(Response.json({ projectVersion: server.version }));
+          };
+        });
+      }
+      if (path === "/api/plugin-store") return Response.json({ data: [] });
+      if (path.endsWith("/registry"))
+        return Response.json({ canPublish: false });
+      throw new Error(`Unexpected request: ${path}`);
+    },
+  });
+  render(<Workspace tenantId={1} onClose={() => {}} onPublished={() => {}} />);
+  fireEvent.click(await screen.findByText("Draft"));
+  const editor = await screen.findByRole("textbox", { name: "source" });
+  fireEvent.change(editor, { target: { value: "before removal" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove enabled extension" }),
+  );
+  await waitFor(() => expect(finishRemoval).toBeTypeOf("function"));
+  expect(deletePaths).toEqual([
+    `/api/plugin-editor-extensions/installed/${installationId}?projectId=${id}&projectVersion=2`,
+  ]);
+  expect(writes).toMatchObject([
+    {
+      version: 1,
+      files: { "entry.tsx": "before removal" },
+      installedEditorExtensions: references,
+    },
+  ]);
+  fireEvent.change(editor, { target: { value: "during removal" } });
+  await act(async () => finishRemoval());
+  await waitFor(
+    () =>
+      expect(writes[1]).toMatchObject({
+        version: 3,
+        files: { "entry.tsx": "during removal" },
+        installedEditorExtensions: [],
+      }),
+    { timeout: 2_000 },
+  );
+  expect(
+    screen.queryByRole("button", { name: "Remove enabled extension" }),
+  ).toBeNull();
+  expect(server.version).toBe(4);
 });
 
 it.each([false, true])(
