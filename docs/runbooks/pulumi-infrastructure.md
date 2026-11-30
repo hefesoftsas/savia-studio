@@ -28,6 +28,10 @@ protected, even for preview, and is excluded from application teardown.
 Secrets in checkpoint/configuration are encrypted with the stack passphrase.
 Do not pass `--show-secrets`, commit checkpoints, or expose the state bucket.
 
+The R2 inventory used by infrastructure planning retries transient failures
+on the same page. It still requires a complete, valid inventory before the
+operation proceeds. An authorization error stops the inventory immediately.
+
 Failed lifecycle subprocesses retain their stdout/stderr only in private files
 under `SAVIA_RUNTIME_OPERATION_DIRECTORY/command-errors`. Public errors remain
 generic. The Preview workflow encrypts only this diagnostics directory with its
@@ -36,6 +40,11 @@ not include environment variables, stdin, command arguments, checkpoints or
 database recovery archives. Treat captured output as sensitive: download and
 decrypt it only into private operational custody; never paste it into CI logs or
 issues. Missing diagnostics are not evidence of a successful release.
+
+The public operation timings identify known Worker secret uploads by role, for
+example `worker-secrets:auth` or `worker-secrets:mcp`. Each row reports the
+duration and outcome. The command, configuration path, and secret values stay
+out of the summary.
 
 ## Environment ownership migration
 

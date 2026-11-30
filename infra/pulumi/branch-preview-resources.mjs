@@ -8,6 +8,67 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const MAX_R2_LIST_RETRIES = 3;
+const MAX_R2_RETRY_AFTER_MS = 30_000;
+const R2_LIST_REQUEST_TIMEOUT_MS = 15_000;
+const RETRYABLE_R2_LIST_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function retryAfterMilliseconds(response, now) {
+  const value = response.headers?.get?.("retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - now) : undefined;
+}
+
+async function readR2BucketPage(url, { token, fetchImpl, sleep, now }) {
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    const delay = 1000 * 2 ** attempt;
+    try {
+      response = await fetchImpl(url, {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(R2_LIST_REQUEST_TIMEOUT_MS),
+      });
+      if (response.ok === true) {
+        const payload = await response.json();
+        if (payload?.success === true) return payload;
+      }
+    } catch (error) {
+      if (response?.ok && error instanceof SyntaxError)
+        throw new Error("Cloudflare R2 bucket list returned invalid JSON");
+      const transient =
+        error instanceof TypeError ||
+        error?.name === "AbortError" ||
+        error?.name === "TimeoutError";
+      if (!transient || attempt >= MAX_R2_LIST_RETRIES)
+        throw new Error(
+          `Cloudflare R2 bucket list ${response ? "response" : "request"} failed`,
+        );
+      await sleep(delay);
+      continue;
+    }
+
+    const statusError = `Cloudflare R2 bucket list failed (${response.status})`;
+    const retryAfter = retryAfterMilliseconds(response, now());
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Cleanup cannot change the result of the inventory request.
+    }
+    if (
+      !RETRYABLE_R2_LIST_STATUSES.has(response.status) ||
+      attempt >= MAX_R2_LIST_RETRIES
+    )
+      throw new Error(statusError);
+    if (retryAfter > MAX_R2_RETRY_AFTER_MS)
+      throw new Error(
+        `${statusError}; retry-after exceeds the inventory wait limit`,
+      );
+    await sleep(retryAfter ?? delay);
+  }
+}
+
 export function branchStackName(slug) {
   const validated = slugifyBranch(slug);
   if (validated !== slug) {
@@ -66,7 +127,14 @@ export function parseR2BucketList(value) {
   return rows;
 }
 
-export async function listR2Buckets({ accountId, token, fetchImpl = fetch }) {
+export async function listR2Buckets({
+  accountId,
+  token,
+  fetchImpl = fetch,
+  sleep = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  now = Date.now,
+}) {
   assertAccountId(accountId);
   if (!token) throw new Error("CLOUDFLARE_API_TOKEN is required");
   const buckets = [],
@@ -79,17 +147,12 @@ export async function listR2Buckets({ accountId, token, fetchImpl = fetch }) {
     );
     url.searchParams.set("per_page", "1000");
     if (cursor) url.searchParams.set("cursor", cursor);
-    const response = await fetchImpl(url.toString(), {
-      headers: { authorization: `Bearer ${token}` },
+    const payload = await readR2BucketPage(url.toString(), {
+      token,
+      fetchImpl,
+      sleep,
+      now,
     });
-    let payload;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new Error("Cloudflare R2 bucket list returned invalid JSON");
-    }
-    if (response.ok !== true || payload?.success !== true)
-      throw new Error(`Cloudflare R2 bucket list failed (${response.status})`);
     for (const bucket of parseR2BucketList(payload)) {
       if (seenNames.has(bucket.name))
         throw new Error("Repeated R2 bucket inventory identity");
