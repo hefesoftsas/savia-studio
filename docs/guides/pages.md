@@ -145,7 +145,7 @@ on Cloudflare. Process termination or storage-cleanup failures may leave
 unreferenced blobs for operational cleanup.
 
 Autosave waits briefly after an edit and sends sequential versioned updates.
-After a temporary connection or server failure, **Retry save** sends the latest
+After a timeout or another temporary failure, **Retry save** sends the latest
 open draft with the last confirmed version. If the response was lost after a
 save, the editor checks the current version before continuing. When it finds
 the exact saved draft, it acknowledges that save and sends any further edits
