@@ -37,9 +37,11 @@ vi.mock("../plugin-ide", () => ({
     const [references, setReferences] = React.useState(
       initialInstalledEditorExtensions,
     );
+    const [removalError, setRemovalError] = React.useState("");
     return (
       <div>
         <p data-testid="save-status">{saveStatus}</p>
+        {removalError && <p role="alert">{removalError}</p>}
         <textarea
           aria-label="source"
           defaultValue={initialFiles["entry.tsx"]}
@@ -60,7 +62,7 @@ vi.mock("../plugin-ide", () => ({
               void onRemoveInstalledEditorExtension(
                 references[0].installationId,
                 () => setReferences([]),
-              )
+              ).catch((error: unknown) => setRemovalError(String(error)))
             }
           >
             Remove enabled extension
@@ -96,7 +98,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("removes an enabled extension at the saved version and keeps edits made during removal", async () => {
+async function verifyProjectRemoval(blocked: boolean) {
   const installationId = "f3286d10-a0b8-48c8-ad88-c6adbe54fa01";
   const references = [{ installationId, sha256: "a".repeat(64) }];
   let server = {
@@ -121,7 +123,12 @@ it("removes an enabled extension at the saved version and keeps edits made durin
       if (path === "/api/plugin-projects")
         return Response.json({
           data: [
-            { id, label: "Draft", updatedAt: "today", version: server.version },
+            {
+              id,
+              label: "Draft",
+              updatedAt: "today",
+              version: server.version,
+            },
           ],
         });
       if (path === `/api/plugin-projects/${id}`) {
@@ -143,6 +150,15 @@ it("removes an enabled extension at the saved version and keeps edits made durin
         expect(init?.method).toBe("DELETE");
         return new Promise((resolve) => {
           finishRemoval = () => {
+            if (blocked) {
+              resolve(
+                Response.json(
+                  { error: "Extension is referenced by projects." },
+                  { status: 409 },
+                ),
+              );
+              return;
+            }
             server = {
               ...server,
               installedEditorExtensions: [],
@@ -177,21 +193,33 @@ it("removes an enabled extension at the saved version and keeps edits made durin
     },
   ]);
   fireEvent.change(editor, { target: { value: "during removal" } });
+  if (blocked)
+    fireEvent.click(screen.getByRole("button", { name: "Volver a proyectos" }));
   await act(async () => finishRemoval());
   await waitFor(
     () =>
       expect(writes[1]).toMatchObject({
-        version: 3,
+        version: blocked ? 2 : 3,
         files: { "entry.tsx": "during removal" },
-        installedEditorExtensions: [],
+        installedEditorExtensions: blocked ? references : [],
       }),
     { timeout: 2_000 },
   );
+  if (blocked) {
+    expect(await screen.findByText("Draft")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "source" })).toBeNull();
+    expect(server.installedEditorExtensions).toEqual(references);
+  }
   expect(
     screen.queryByRole("button", { name: "Remove enabled extension" }),
   ).toBeNull();
-  expect(server.version).toBe(4);
-});
+  expect(server.version).toBe(blocked ? 3 : 4);
+}
+
+it.each([false, true])(
+  "keeps edits made during removal (leave after a blocked removal: %s)",
+  verifyProjectRemoval,
+);
 
 it.each([false, true])(
   "saves edits delivered while returning to projects and refreshes the list version (auto-saved: %s)",

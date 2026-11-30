@@ -119,78 +119,91 @@ export class PluginProjectSession {
   ): Promise<void> {
     clearTimeout(this.timer);
     if (this.stopped) return Promise.resolve();
-    return this.enqueue(async () => {
+    let outcome: "removed" | { error: unknown } | undefined;
+    const saved = this.enqueue(async () => {
       await this.drain();
       if (this.stopped) return;
-      const base = this.latest;
-      const baseSnapshot = serializeDraft(base);
-      const references = base.installedEditorExtensions ?? [];
-      if (
-        !references.some(
-          (reference) => reference.installationId === installationId,
-        )
-      )
-        throw new Error("The project no longer references this installation.");
+      outcome =
+        (await this.removeSavedEditorExtension(
+          installationId,
+          remove,
+          onRemoved,
+        )) ?? "removed";
+      if (!this.stopped) await this.drain();
+    });
+    // Flush callers await the draft save through the queue. The panel receives
+    // its own operation outcome after the queued work has settled.
+    return saved
+      .catch((error: unknown) => {
+        if (outcome === undefined) throw error;
+      })
+      .then(() => {
+        if (outcome && outcome !== "removed") throw outcome.error;
+      });
+  }
 
-      const nextDraft: ProjectDraft = {
-        ...base,
-        installedEditorExtensions: references.filter(
-          (reference) => reference.installationId !== installationId,
-        ),
+  private async removeSavedEditorExtension(
+    installationId: string,
+    remove: (projectVersion: number) => Promise<number>,
+    onRemoved: () => void,
+  ): Promise<{ error: unknown } | undefined> {
+    const base = this.latest;
+    const references = base.installedEditorExtensions ?? [];
+    if (
+      !references.some(
+        (reference) => reference.installationId === installationId,
+      )
+    )
+      return {
+        error: new Error("The project no longer references this installation."),
       };
-      const removal: PendingExtensionRemoval = {
-        installationId,
-        version: this.version,
-        baseSnapshot,
-        expectedSnapshot: serializeDraft(nextDraft),
-        remove,
-        onRemoved,
-        error: new Error("The extension removal could not be confirmed."),
-      };
-      this.notify({ state: "saving" });
-      this.pendingRemoval = removal;
-      let version: number;
-      try {
-        version = await remove(removal.version);
-      } catch (error) {
-        if (this.isKnownNoWrite(error)) {
-          this.pendingRemoval = undefined;
-          this.notify({ state: this.isSaved ? "saved" : "dirty" });
-          throw error;
-        }
-        removal.error = error;
-        this.pendingRemoval = removal;
-        try {
-          await this.reconcileRemoval(removal);
-        } catch (reconcileError) {
-          if (this.pendingRemoval) {
-            this.deferRemovalConfirmation();
-            this.notify({ state: "error", error });
-          } else if (this.reportedRemovalNoWrite === reconcileError) {
-            this.reportedRemovalNoWrite = undefined;
-            this.notify({ state: this.isSaved ? "saved" : "dirty" });
-          }
-          throw reconcileError;
-        }
-        if (!this.stopped && !this.isSaved) await this.drain();
-        return;
-      }
-      if (version !== removal.version + 1) {
-        const error = new Error(
+
+    const nextDraft: ProjectDraft = {
+      ...base,
+      installedEditorExtensions: references.filter(
+        (reference) => reference.installationId !== installationId,
+      ),
+    };
+    const removal: PendingExtensionRemoval = {
+      installationId,
+      version: this.version,
+      baseSnapshot: serializeDraft(base),
+      expectedSnapshot: serializeDraft(nextDraft),
+      remove,
+      onRemoved,
+      error: new Error("The extension removal could not be confirmed."),
+    };
+    this.notify({ state: "saving" });
+    this.pendingRemoval = removal;
+    let version: number;
+    try {
+      version = await remove(removal.version);
+      if (version !== removal.version + 1)
+        throw new Error(
           "The extension removal returned an unexpected version.",
         );
-        removal.error = error;
-        try {
-          await this.reconcileRemoval(removal);
-        } catch {
-          if (this.pendingRemoval) this.deferRemovalConfirmation();
-          throw error;
-        }
-      } else {
-        this.confirmRemoval(removal, version);
+    } catch (error) {
+      if (this.isKnownNoWrite(error)) {
+        this.pendingRemoval = undefined;
+        return { error };
       }
-      if (!this.stopped && !this.isSaved) await this.drain();
-    });
+      removal.error = error;
+      try {
+        await this.reconcileRemoval(removal);
+      } catch (reconcileError) {
+        if (this.pendingRemoval) {
+          this.deferRemovalConfirmation();
+          this.notify({ state: "error", error });
+        } else if (this.reportedRemovalNoWrite === reconcileError) {
+          this.reportedRemovalNoWrite = undefined;
+          return { error: reconcileError };
+        }
+        throw reconcileError;
+      }
+      if (this.stopped) throw error;
+      return;
+    }
+    this.confirmRemoval(removal, version);
   }
   private acknowledge(snapshot: string, version: number) {
     this.version = version;
@@ -215,7 +228,20 @@ export class PluginProjectSession {
   }
   private async drain() {
     try {
-      if (this.pendingRemoval) await this.reconcileRemoval(this.pendingRemoval);
+      if (this.pendingRemoval) {
+        try {
+          await this.reconcileRemoval(this.pendingRemoval);
+        } catch (error) {
+          // The retry was rejected and the server still has the same project.
+          // The removal can end without cancelling this queued draft save.
+          if (
+            this.reportedRemovalNoWrite === undefined ||
+            this.reportedRemovalNoWrite !== error
+          )
+            throw error;
+          this.reportedRemovalNoWrite = undefined;
+        }
+      }
       if (this.unconfirmed.size) {
         this.notify({ state: "saving" });
         await this.confirmUnacknowledgedSave();
@@ -237,12 +263,7 @@ export class PluginProjectSession {
       }
       this.notify({ state: "saved" });
     } catch (error) {
-      if (this.reportedRemovalNoWrite === error) {
-        this.reportedRemovalNoWrite = undefined;
-        this.notify({ state: this.isSaved ? "saved" : "dirty" });
-      } else {
-        this.notify({ state: "error", error });
-      }
+      this.notify({ state: "error", error });
       throw error;
     }
   }

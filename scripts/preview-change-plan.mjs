@@ -74,6 +74,7 @@ const OFFICE_FRONTEND_TYPESCRIPT = new Set([
 ]);
 const ADMIN_BROWSER_TYPESCRIPT = new Set([
   "apps/admin/src/components/admin/sidebar-navigation-layout.ts",
+  "apps/admin/src/features/studio-engine/plugin-project-session.ts",
 ]);
 const COMPANION_WAV_ENCODER =
   "apps/admin/src/features/companion/wav-encoder.ts";

@@ -404,7 +404,11 @@ an enabled extension, Savia updates the current project and retires the package
 in one operation. If another project still references the package or the current
 project version changed, the removal leaves both the project and package intact.
 The editor checks the saved project after an interrupted removal response. It
-keeps source edits made while the request was in flight.
+keeps source edits made while the request was in flight and resumes autosave
+after the removal succeeds or the server rejects it. If saving those edits
+fails, retry the save from the editor.
+Returning to the project list waits for the pending draft save, including when
+the server rejects the removal.
 Project extension references are saved in the backend and restored when
 reopening the project.
 Source edits made during an extension change keep the requested references in
