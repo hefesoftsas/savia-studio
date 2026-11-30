@@ -140,6 +140,11 @@ type TablePreferences = Pick<
 >;
 type ConfigTab = "table" | "form";
 type SavedView = { id: string; name: string; config: Partial<Settings> };
+type ViewsResponse = {
+  data: SavedView[];
+  default: { config?: Partial<TablePreferences> } | null;
+  defaultRevision?: string;
+};
 const CRM_INTEGRATION_COLUMN_LABEL = "CRM";
 const EMPTY_RECORDS: StudioRecord[] = [];
 function recordLabel(record: StudioRecord) {
@@ -338,6 +343,27 @@ function tablePreferences(settings: Settings): TablePreferences {
     columnAliases: { ...settings.columnAliases },
   };
 }
+function isTablePreferences(
+  value: unknown,
+): value is Partial<TablePreferences> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { columns, columnOrder, columnAliases } =
+    value as Partial<TablePreferences>;
+  const isColumnList = (list: unknown) =>
+    list === undefined ||
+    (Array.isArray(list) && list.every((key) => typeof key === "string"));
+  return (
+    isColumnList(columns) &&
+    isColumnList(columnOrder) &&
+    (columnAliases === undefined ||
+      (columnAliases !== null &&
+        typeof columnAliases === "object" &&
+        !Array.isArray(columnAliases) &&
+        Object.values(columnAliases).every(
+          (alias) => typeof alias === "string",
+        )))
+  );
+}
 function normalizeTablePreferences(
   preferences: Partial<TablePreferences> | undefined,
   defaults: Settings,
@@ -498,7 +524,25 @@ export default function Records({
       object.config.studio?.columns ?? 1,
     ),
     [savingFormColumns, setSavingFormColumns] = useState(false);
-  const appliedDefaultFor = useRef<string | null>(null);
+  const appliedDefaultFor = useRef<{
+    objectName: string;
+    revision?: string;
+  } | null>(null);
+  const workspace = useRef(getStudioRuntime()).current;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const isCurrentWorkspace = () =>
+    mounted.current &&
+    workspace === getStudioRuntime() &&
+    !getSessionReadsPaused() &&
+    (workspace.sessionGeneration === undefined ||
+      workspace.sessionGeneration === getSessionGeneration());
+  const request = createStudioRequest(workspace);
   const [exportingCsv, setExportingCsv] = useState(false);
   const exportInProgress = useRef(false);
   const exportRetry = useRetryDeadline();
@@ -508,14 +552,15 @@ export default function Records({
   const stage = isLinkedCollection ? "" : s.stage;
   const views = useQuery({
     queryKey: ["views", object.name],
-    queryFn: () => api(`/views/${object.name}`),
+    queryFn: () => request<ViewsResponse>(`/views/${object.name}`),
     staleTime: 60_000,
   });
   const savedViews = Array.isArray(views.data?.data)
     ? (views.data.data as SavedView[])
     : [];
   useEffect(() => {
-    if (!views.data || appliedDefaultFor.current === object.name) return;
+    if (!views.data || appliedDefaultFor.current?.objectName === object.name)
+      return;
     const preferences = normalizeTablePreferences(
       views.data.default?.config,
       defaults,
@@ -523,7 +568,13 @@ export default function Records({
     );
     setS((previous) => ({ ...previous, ...preferences }));
     setSavedTablePreferences(preferences);
-    appliedDefaultFor.current = object.name;
+    appliedDefaultFor.current = {
+      objectName: object.name,
+      revision:
+        typeof views.data.defaultRevision === "string"
+          ? views.data.defaultRevision
+          : undefined,
+    };
   }, [availableColumnKeys, defaults, object.name, views.data]);
   useEffect(() => {
     if (initialConfigTab !== "form" || !canConfigureSourceForm) return;
@@ -546,6 +597,13 @@ export default function Records({
     );
     setS({ ...defaults, ...preferences });
     setSavedTablePreferences(preferences);
+    appliedDefaultFor.current = {
+      objectName: object.name,
+      revision:
+        typeof views.data?.defaultRevision === "string"
+          ? views.data.defaultRevision
+          : undefined,
+    };
     setTrash(false);
     setViewId("");
   };
@@ -755,28 +813,151 @@ export default function Records({
     }
   };
   const saveTablePreferences = async () => {
+    if (savingTablePreferences || !isCurrentWorkspace()) return;
     const preferences = tablePreferences(s);
+    const baseline = appliedDefaultFor.current;
+    const queryKey = ["views", object.name] as const;
+    const refreshViews = async () => {
+      const current = await request<
+        ViewsResponse & { defaultRevision: string }
+      >(`/views/${encodeURIComponent(object.name)}`, "GET", undefined, {
+        cache: "no-store",
+      });
+      if (
+        !isCurrentWorkspace() ||
+        !current ||
+        !Array.isArray(current.data) ||
+        (current.default !== null &&
+          !isTablePreferences(current.default?.config)) ||
+        typeof current.defaultRevision !== "string" ||
+        current.defaultRevision.length === 0
+      )
+        throw new Error(t("No se pudo confirmar el estado de la vista."));
+      return current;
+    };
+    const showSavedPreferences = async (
+      saved: TablePreferences,
+      revision: string,
+      options: { preserveDraft?: boolean; catalog?: ViewsResponse } = {},
+    ) => {
+      await client.cancelQueries({ queryKey, exact: true });
+      if (!isCurrentWorkspace()) return false;
+      appliedDefaultFor.current = { objectName: object.name, revision };
+      setS((previous) =>
+        options.preserveDraft &&
+        !hasSameTablePreferences(tablePreferences(previous), preferences)
+          ? previous
+          : { ...previous, ...saved },
+      );
+      setSavedTablePreferences(saved);
+      client.setQueryData<ViewsResponse>(
+        queryKey,
+        (previous) =>
+          options.catalog ?? {
+            data: previous?.data ?? [],
+            default: { config: saved },
+            defaultRevision: revision,
+          },
+      );
+      return true;
+    };
     setSavingTablePreferences(true);
     try {
-      const result = await api<{ data: { config: TablePreferences } }>(
-        `/views/${object.name}/default`,
-        "PUT",
-        { config: preferences },
-      );
-      const saved = normalizeTablePreferences(
-        result.data.config,
-        defaults,
-        availableColumnKeys,
-      );
-      setS((previous) => ({ ...previous, ...saved }));
-      setSavedTablePreferences(saved);
-      client.setQueryData(["views", object.name], (previous: any) => ({
-        ...(previous ?? { data: [] }),
-        default: { config: saved },
-      }));
-      toast.success(t("Cambios de tabla guardados"));
+      if (baseline?.objectName !== object.name || !baseline.revision) {
+        const current = await refreshViews();
+        const saved = normalizeTablePreferences(
+          current.default?.config,
+          defaults,
+          availableColumnKeys,
+        );
+        if (
+          !(await showSavedPreferences(saved, current.defaultRevision, {
+            catalog: current,
+          }))
+        )
+          return;
+        toast.message(
+          t(
+            "Revisa las preferencias actuales y realiza un cambio antes de guardar.",
+          ),
+        );
+        return;
+      }
+
+      try {
+        const result = await request<{
+          data?: { config?: Partial<TablePreferences>; revision?: string };
+        }>(`/views/${encodeURIComponent(object.name)}/default`, "PUT", {
+          config: preferences,
+          expectedRevision: baseline.revision,
+        });
+        if (
+          !result?.data ||
+          !isTablePreferences(result.data.config) ||
+          typeof result.data.revision !== "string" ||
+          !result.data.revision
+        )
+          throw new Error(t("No se pudo confirmar el estado de la vista."));
+        const saved = normalizeTablePreferences(
+          result.data.config,
+          defaults,
+          availableColumnKeys,
+        );
+        if (
+          await showSavedPreferences(saved, result.data.revision, {
+            preserveDraft: true,
+          })
+        )
+          toast.success(t("Cambios de tabla guardados"));
+        return;
+      } catch (error) {
+        if (!isCurrentWorkspace()) return;
+        const conflict = (error as { status?: unknown })?.status === 409;
+        if (!conflict && !writeMayHaveCommitted(error)) throw error;
+        let current: Awaited<ReturnType<typeof refreshViews>>;
+        try {
+          current = await refreshViews();
+        } catch {
+          if (isCurrentWorkspace())
+            toast.error(
+              t(
+                "No se pudo confirmar el guardado ni cargar las preferencias actuales. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
+              ),
+            );
+          return;
+        }
+        if (!isCurrentWorkspace()) return;
+        const authoritative = normalizeTablePreferences(
+          current.default?.config,
+          defaults,
+          availableColumnKeys,
+        );
+        const confirmed =
+          !conflict &&
+          current.default !== null &&
+          hasSameTablePreferences(authoritative, preferences);
+        if (
+          !(await showSavedPreferences(authoritative, current.defaultRevision, {
+            catalog: current,
+            preserveDraft: confirmed,
+          }))
+        )
+          return;
+        if (confirmed) {
+          toast.success(t("Cambios de tabla guardados"));
+          return;
+        }
+        toast.error(
+          t(
+            conflict
+              ? "La configuración de tabla cambió en el servidor. Revisa las preferencias actuales antes de guardar."
+              : "No se pudo confirmar el guardado. Se muestran las preferencias actuales del servidor; revisa y vuelve a aplicar tus cambios.",
+          ),
+        );
+        return;
+      }
     } catch (error) {
-      toast.error((error as Error).message);
+      if (isCurrentWorkspace()) toast.error((error as Error).message);
     } finally {
       setSavingTablePreferences(false);
     }

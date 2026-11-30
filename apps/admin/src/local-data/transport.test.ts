@@ -694,6 +694,62 @@ it("keeps the verified catalog when an older background read finishes later", as
   }
 });
 
+it("loads saved views on the first online read and invalidates them after a save", async () => {
+  const local = { ...store(), scope: crypto.randomUUID() };
+  const path = "/api/views/contacts";
+  const initial = { data: [], default: null, defaultRevision: "v1" };
+  const config = { columns: ["name"] };
+  const saved = {
+    data: [],
+    default: { config },
+    defaultRevision: "v2",
+  };
+  let current = initial as typeof initial | typeof saved;
+  const network = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === `${path}/default` && init?.method === "PUT") {
+      current = saved;
+      return Response.json({
+        data: { config, revision: saved.defaultRevision },
+      });
+    }
+    return Response.json(current);
+  });
+  const transport = createLocalTransport(
+    local as never,
+    network,
+    async () => {},
+  );
+  expect(await (await transport(path)).json()).toEqual(initial);
+  expect(await (await transport(path)).json()).toEqual(initial);
+  expect(network).toHaveBeenCalledTimes(1);
+
+  expect((await transport(`${path}/default`, { method: "PUT" })).status).toBe(
+    200,
+  );
+  expect(await (await transport(path)).json()).toEqual(saved);
+  expect(network).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the empty offline views fallback out of explicit server verification", async () => {
+  const local = { ...store(), scope: crypto.randomUUID() };
+  const network = vi.fn(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const transport = createLocalTransport(
+    local as never,
+    network,
+    async () => {},
+  );
+  const path = "/api/views/contacts";
+  expect(await (await transport(path)).json()).toEqual({
+    data: [],
+    default: null,
+  });
+  await expect(transport(path, { cache: "no-store" })).rejects.toThrow(
+    "Failed to fetch",
+  );
+});
+
 it("preserves an explicit delete version for server conflict detection", async () => {
   const local = store();
   const transport = createLocalTransport(

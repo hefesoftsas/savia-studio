@@ -20,6 +20,7 @@ const request = (
   method = "GET",
   data?: unknown,
   headers?: Record<string, string>,
+  bindings = platform.env,
 ) =>
   app.request(
     "http://localhost/api" + path,
@@ -28,7 +29,7 @@ const request = (
       headers: { "Content-Type": "application/json", ...headers },
       ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
     },
-    platform.env,
+    bindings,
   );
 async function json(path: string, method = "GET", data?: unknown) {
   const res = await request(path, method, data);
@@ -188,24 +189,135 @@ describe("Hono + real isolated D1", () => {
     },
   );
   it("persists the default table configuration separately from named views", async () => {
-    await json("/views/opportunity/default", "PUT", {
-      config: {
-        columns: ["name", "stage"],
-        columnOrder: ["stage", "name"],
-        columnAliases: { name: "Oportunidad" },
-      },
+    const objectName = `view_revision_${crypto.randomUUID().replaceAll("-", "")}`;
+    await json("/objects", "POST", {
+      name: objectName,
+      label: "View revision",
+      config: makeConfig({
+        name: { type: "Textbox", label: "Name" },
+        stage: { type: "Textbox", label: "Stage" },
+      }),
     });
+    const initial = await json(`/views/${objectName}`);
+    expect(initial.defaultRevision).toEqual(expect.any(String));
+    const savedConfig = {
+      columns: ["name", "stage"],
+      columnOrder: ["stage", "name"],
+      columnAliases: { name: "Oportunidad" },
+    };
+    const saved = await request(`/views/${objectName}/default`, "PUT", {
+      config: savedConfig,
+      expectedRevision: initial.defaultRevision,
+    });
+    expect(saved.status).toBe(200);
+    const receipt = (await saved.json()) as any;
+    expect(receipt.data).toEqual({
+      config: savedConfig,
+      revision: expect.any(String),
+    });
+    const stale = await request(`/views/${objectName}/default`, "PUT", {
+      config: {
+        columns: ["name"],
+        columnOrder: ["name"],
+        columnAliases: {},
+      },
+      expectedRevision: initial.defaultRevision,
+    });
+    expect(stale.status).toBe(409);
     const views = await json("/views/opportunity");
     expect(views.data.map((view: any) => view.name)).not.toContain(
       "Configuración predeterminada",
     );
-    expect(views.default).toEqual({
-      config: {
-        columns: ["name", "stage"],
-        columnOrder: ["stage", "name"],
-        columnAliases: { name: "Oportunidad" },
+    const updatedViews = await json(`/views/${objectName}`);
+    expect(updatedViews.default).toEqual({ config: savedConfig });
+    expect(updatedViews.defaultRevision).toBe(receipt.data.revision);
+    await json(`/objects/${objectName}`, "DELETE");
+  });
+  it("prevents overlapping first writes from creating duplicate default views", async () => {
+    const objectName = `view_race_${crypto.randomUUID().replaceAll("-", "")}`;
+    await json("/objects", "POST", {
+      name: objectName,
+      label: "View race",
+      config: makeConfig({
+        name: { type: "Textbox", label: "Name" },
+        stage: { type: "Textbox", label: "Stage" },
+      }),
+    });
+
+    let snapshotReads = 0;
+    let releaseSnapshot!: () => void;
+    const bothSnapshotsRead = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve;
+    });
+    const wrapStatement = (
+      statement: D1PreparedStatement,
+    ): D1PreparedStatement =>
+      new Proxy(statement, {
+        get(target, property, receiver) {
+          const method = Reflect.get(target, property, receiver);
+          if (property === "bind")
+            return (...args: unknown[]) =>
+              wrapStatement(method.apply(target, args));
+          if (property === "first")
+            return async (...args: unknown[]) => {
+              const result = await method.apply(target, args);
+              snapshotReads += 1;
+              if (snapshotReads === 2) releaseSnapshot();
+              await bothSnapshotsRead;
+              return result;
+            };
+          return typeof method === "function" ? method.bind(target) : method;
+        },
+      });
+    const db = new Proxy(platform.env.DB, {
+      get(target, property, receiver) {
+        if (property === "prepare")
+          return (sql: string) =>
+            /FROM studio_views/i.test(sql) && /name\s*=\s*\?/i.test(sql)
+              ? wrapStatement(target.prepare(sql))
+              : target.prepare(sql);
+        const method = Reflect.get(target, property, receiver);
+        return typeof method === "function" ? method.bind(target) : method;
       },
     });
+    const bindings = { ...platform.env, DB: db };
+    const writes = await Promise.all([
+      request(
+        `/views/${objectName}/default`,
+        "PUT",
+        {
+          config: {
+            columns: ["name"],
+            columnOrder: ["name"],
+            columnAliases: {},
+          },
+        },
+        undefined,
+        bindings,
+      ),
+      request(
+        `/views/${objectName}/default`,
+        "PUT",
+        {
+          config: {
+            columns: ["stage"],
+            columnOrder: ["stage"],
+            columnAliases: {},
+          },
+        },
+        undefined,
+        bindings,
+      ),
+    ]);
+    expect(writes.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT COUNT(*) AS total FROM studio_views WHERE tenant_id=? AND object_name=? AND name='__table_default__'",
+      )
+        .bind("demo", objectName)
+        .first(),
+    ).toEqual({ total: 1 });
+    await json(`/objects/${objectName}`, "DELETE");
   });
   it("imports OpenAPI into a new dynamic resource and executes local HTTP action", async () => {
     const integration = (

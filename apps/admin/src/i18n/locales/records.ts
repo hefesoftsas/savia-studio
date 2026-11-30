@@ -1062,6 +1062,34 @@ export const recordsMessages = {
     "Table changes saved",
     "Alterações da tabela salvas",
   ],
+  "Revisa las preferencias actuales y realiza un cambio antes de guardar.": [
+    "Revisa las preferencias actuales y realiza un cambio antes de guardar.",
+    "Review the current preferences and make a change before saving.",
+    "Revise as preferências atuais e faça uma alteração antes de salvar.",
+  ],
+  "La configuración de tabla cambió en el servidor. Revisa las preferencias actuales antes de guardar.":
+    [
+      "La configuración de tabla cambió en el servidor. Revisa las preferencias actuales antes de guardar.",
+      "The table configuration changed on the server. Review the current preferences before saving.",
+      "A configuração da tabela mudou no servidor. Revise as preferências atuais antes de salvar.",
+    ],
+  "No se pudo confirmar el guardado. Se muestran las preferencias actuales del servidor; revisa y vuelve a aplicar tus cambios.":
+    [
+      "No se pudo confirmar el guardado. Se muestran las preferencias actuales del servidor; revisa y vuelve a aplicar tus cambios.",
+      "The save could not be confirmed. The current server preferences are shown; review and reapply your changes.",
+      "Não foi possível confirmar o salvamento. As preferências atuais do servidor estão visíveis; revise e reaplique suas alterações.",
+    ],
+  "No se pudo confirmar el guardado ni cargar las preferencias actuales. Tus cambios siguen en pantalla; revisa antes de volver a guardar.":
+    [
+      "No se pudo confirmar el guardado ni cargar las preferencias actuales. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
+      "The save could not be confirmed and current preferences could not be loaded. Your changes remain on screen; review before saving again.",
+      "Não foi possível confirmar o salvamento nem carregar as preferências atuais. Suas alterações continuam na tela; revise antes de salvar novamente.",
+    ],
+  "No se pudo confirmar el estado de la vista.": [
+    "No se pudo confirmar el estado de la vista.",
+    "The view state could not be confirmed.",
+    "Não foi possível confirmar o estado da visualização.",
+  ],
   "Distribución del formulario guardada": [
     "Distribución del formulario guardada",
     "Form layout saved",
