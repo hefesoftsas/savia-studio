@@ -169,6 +169,84 @@ it("returns assignment IDs and revision from one database snapshot", async () =>
   });
 });
 
+it("returns not found for principals that cannot receive tenant assignments", async () => {
+  const scope = "tenant:101";
+  const inactiveMember = "acl-inactive-member";
+  const inactivePrincipal = "acl-inactive-principal";
+  const removedMember = "acl-removed-member";
+  await f.db.batch([
+    f.db
+      .prepare(
+        "INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES (?,'test',?,?,?,1,'2026-01-01','2026-01-01')",
+      )
+      .bind(
+        inactiveMember,
+        inactiveMember,
+        inactiveMember + "@acl.test",
+        inactiveMember,
+      ),
+    f.db
+      .prepare(
+        "INSERT INTO identity_tenant_membership(id,principal_id,tenant_id,role,is_active,created_at,updated_at) VALUES (?, ?,101,'viewer',0,'2026-01-01','2026-01-01')",
+      )
+      .bind("acl-inactive-membership", inactiveMember),
+    f.db
+      .prepare(
+        "INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES (?,'test',?,?,?,0,'2026-01-01','2026-01-01')",
+      )
+      .bind(
+        inactivePrincipal,
+        inactivePrincipal,
+        inactivePrincipal + "@acl.test",
+        inactivePrincipal,
+      ),
+    f.db
+      .prepare(
+        "INSERT INTO identity_tenant_membership(id,principal_id,tenant_id,role,is_active,created_at,updated_at) VALUES (?, ?,101,'viewer',1,'2026-01-01','2026-01-01')",
+      )
+      .bind("acl-inactive-principal-membership", inactivePrincipal),
+    f.db
+      .prepare(
+        "INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES (?,'test',?,?,?,1,'2026-01-01','2026-01-01')",
+      )
+      .bind(
+        removedMember,
+        removedMember,
+        removedMember + "@acl.test",
+        removedMember,
+      ),
+  ]);
+  const actor = await f.actor("agency_admin");
+  const app = createApp(f.db, undefined, undefined, {
+    authenticate: async () => actor,
+  });
+
+  for (const principalId of [
+    inactiveMember,
+    inactivePrincipal,
+    removedMember,
+    "acl-nonexistent-principal",
+  ]) {
+    const response = await app.request(
+      `${prefix}/assignments/${principalId}?scope=${scope}`,
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: { code: "PRINCIPAL_NOT_FOUND", message: "User not found." },
+    });
+  }
+
+  const platformActor = await f.actor("platform_admin");
+  const platformApp = createApp(f.db, undefined, undefined, {
+    authenticate: async () => platformActor,
+  });
+  const platformAssignment = await platformApp.request(
+    `${prefix}/assignments/${removedMember}?scope=platform`,
+  );
+  expect(platformAssignment.status).toBe(200);
+  expect(await platformAssignment.json()).toMatchObject({ roleIds: [] });
+});
+
 it("retries the role catalog when a role changes during the read", async () => {
   const scope = "tenant:101";
   const roleId = "catalog-snapshot-role";
@@ -489,7 +567,14 @@ it("publishes tenant-scoped hints after successful role and assignment changes",
     { method: "DELETE" },
   );
   expect(deleted.status).toBe(200);
-  expect(published.map(({ room, event }) => [room, event.topic, event.type, event.id])).toEqual([
+  expect(
+    published.map(({ room, event }) => [
+      room,
+      event.topic,
+      event.type,
+      event.id,
+    ]),
+  ).toEqual([
     ["tenant:101", "access-control", "created", role.id],
     ["tenant:101", "access-control", "updated", f.principalId("viewer")],
     ["principal:" + f.principalId("viewer"), "account", "updated", undefined],

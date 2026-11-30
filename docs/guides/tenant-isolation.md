@@ -136,6 +136,10 @@ only in the selection where it started.
 If the member list or the selected user's assignments fail to load, use
 **Retry** beside the error. Retrying the member list preserves the assignment
 draft.
+If the workspace denies the read, the member editor clears its selection and
+list. If the selected user has left the workspace or is inactive, the editor
+closes that user's assignments when it refreshes. Select another member to
+continue.
 If a selected custom role disappears or is disabled, **Remove unavailable
 roles** checks the saved assignments before clearing that selection. The draft
 keeps the other selections when the saved assignments still match. If they

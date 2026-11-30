@@ -9,12 +9,179 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { AssignmentEditor } from "./assignment-editor";
 import { ApiClientError } from "@/api/api-client";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import type {
   AccessControlClient,
   AccessRole,
 } from "@/api/access-control-client";
 
-afterEach(cleanup);
+vi.mock("@/realtime/use-realtime-refresh", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/realtime/use-realtime-refresh")>()),
+  useRealtimeRefresh: vi.fn(({ refresh }) => ({
+    changed: false,
+    status: "live",
+    reload: async () => {
+      await refresh();
+      return true;
+    },
+  })),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+async function refreshMemberships() {
+  await act(async () => {
+    const { refresh } = vi.mocked(useRealtimeRefresh).mock.lastCall![0];
+    await refresh();
+  });
+}
+
+it.each(["member list", "assignments"] as const)(
+  "clears the member editor after access is denied by the %s read",
+  async (deniedRead) => {
+    const roster = [
+      { id: "first", displayName: "Ada", email: "ada@example.test" },
+      { id: "second", displayName: "Sam", email: "sam@example.test" },
+    ];
+    const assignments = { revision: 2, roleIds: ["reader"] };
+    const getMembers = vi.fn().mockResolvedValue(roster);
+    const getAssignments = vi.fn().mockResolvedValue(assignments);
+    const client = {
+      getMembers,
+      getAssignments,
+      getEffective: async () => ({ grants: [] }),
+    } as unknown as AccessControlClient;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssignmentEditor
+          scope="tenant:101"
+          client={client}
+          roles={
+            [
+              {
+                id: "reader",
+                label: "Reader",
+                enabled: true,
+                protected: false,
+              },
+            ] as AccessRole[]
+          }
+          onSaved={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: "Ada — ada@example.test" });
+    const selector = screen.getByLabelText("User");
+    fireEvent.change(selector, { target: { value: "first" } });
+    const reader = await screen.findByRole("checkbox", { name: "Reader" });
+    await vi.waitFor(() => expect(reader).toBeChecked());
+
+    const denied = new ApiClientError(403, "ACCESS_DENIED", "Access denied");
+    let finishEarlierRead!: () => void;
+    if (deniedRead === "member list") {
+      getMembers.mockRejectedValueOnce(denied);
+      getAssignments.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishEarlierRead = () => resolve(assignments);
+          }),
+      );
+    } else {
+      getAssignments.mockRejectedValueOnce(denied);
+      getMembers.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishEarlierRead = () => resolve(roster);
+          }),
+      );
+    }
+    await refreshMemberships();
+    expect(getMembers).toHaveBeenCalledTimes(2);
+    expect(getAssignments).toHaveBeenCalledTimes(2);
+
+    await screen.findByText(/Could not load workspace members/);
+    await act(async () => finishEarlierRead());
+    expect(selector).toHaveValue("");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(
+      screen.queryByRole("heading", { name: "Effective permissions" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Save assignments" }),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("option", { name: "Sam — sam@example.test" });
+    expect(selector).toHaveValue("");
+    expect(getAssignments).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("keeps the selected member until refreshed assignments confirm removal", async () => {
+  const first = { id: "first", displayName: "Ada", email: "ada@example.test" };
+  const second = {
+    id: "second",
+    displayName: "Sam",
+    email: "sam@example.test",
+  };
+  const getMembers = vi
+    .fn()
+    .mockResolvedValueOnce([first, second])
+    .mockResolvedValue([second]);
+  const getAssignments = vi
+    .fn()
+    .mockResolvedValue({ revision: 2, roleIds: ["reader"] });
+  const client = {
+    getMembers,
+    getAssignments,
+    getEffective: async () => ({ grants: [] }),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={
+          [
+            { id: "reader", label: "Reader", enabled: true, protected: false },
+          ] as AccessRole[]
+        }
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  const selector = screen.getByLabelText("User");
+  fireEvent.change(selector, { target: { value: "first" } });
+  const reader = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader).toBeChecked());
+
+  // Absence from a capped roster does not confirm loss of membership.
+  await refreshMemberships();
+  expect(selector).toHaveValue("first");
+  expect(reader).toBeChecked();
+
+  getAssignments.mockRejectedValueOnce(
+    new ApiClientError(404, "PRINCIPAL_NOT_FOUND", "User not found."),
+  );
+  await refreshMemberships();
+
+  await screen.findByText(
+    "This user is no longer available in this workspace.",
+  );
+  expect(selector).toHaveValue("");
+  expect(
+    screen.queryByRole("option", { name: "Ada — ada@example.test" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save assignments" })).toBeNull();
+  fireEvent.change(selector, { target: { value: "second" } });
+  const nextReader = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(nextReader).toBeChecked());
+  expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second");
+});
 
 it.each(["members", "assignments"] as const)(
   "retries a failed %s read independently",

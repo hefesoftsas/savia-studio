@@ -163,6 +163,11 @@ export const accessMessages = {
     "Could not load assignments for this user.",
     "Não foi possível carregar as atribuições deste usuário.",
   ],
+  "This user is no longer available in this workspace.": [
+    "Este usuario ya no está disponible en este espacio.",
+    "This user is no longer available in this workspace.",
+    "Este usuário não está mais disponível neste espaço.",
+  ],
   "Custom roles": [
     "Roles personalizados",
     "Custom roles",
