@@ -60,20 +60,33 @@ live("Studio attachments on native PostgreSQL", () => {
           FILES: store as unknown as R2Bucket,
         };
         const app = createStudioApp(tenant);
-        const upload = (path: string) => {
+        const upload = (path: string, key?: string) => {
           const form = new FormData();
           form.set("field", "contract");
           form.set(
             "file",
             new File(["test"], "contract.pdf", { type: "application/pdf" }),
           );
-          return app.request(path, { method: "POST", body: form }, env);
+          return app.request(
+            path,
+            {
+              method: "POST",
+              headers: key ? { "Idempotency-Key": key } : undefined,
+              body: form,
+            },
+            env,
+          );
         };
-        const uploaded = await upload(`/api/file-drafts/${object}`);
+        const draftPath = `/api/file-drafts/${object}`;
+        const uploadKey = crypto.randomUUID();
+        const uploaded = await upload(draftPath, uploadKey);
         expect(uploaded.status).toBe(201);
         const { data: draft } = (await uploaded.json()) as {
           data: { id: string; version: number };
         };
+        const replay = await upload(draftPath, uploadKey);
+        expect(replay.status).toBe(201);
+        expect(await replay.json()).toEqual({ data: draft });
 
         // Let both transactions read capacity before either writes its attachment.
         let releaseChecks = () => {};

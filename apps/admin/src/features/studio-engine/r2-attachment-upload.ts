@@ -34,6 +34,7 @@ export async function uploadTemporaryR2Attachment(
   file: File,
   target?: { recordId: string } | { createRequestKey: string },
   request = createStudioRequest(),
+  idempotencyKey?: string,
 ): Promise<TemporaryR2Attachment> {
   const body = new FormData();
   body.set("field", field);
@@ -45,7 +46,12 @@ export async function uploadTemporaryR2Attachment(
   const result = await request<{
     data?: TemporaryR2Attachment;
     error?: string;
-  }>(`/file-drafts/${encodeURIComponent(object)}`, "POST", body);
+  }>(
+    `/file-drafts/${encodeURIComponent(object)}`,
+    "POST",
+    body,
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {},
+  );
   if (!result?.data?.id)
     throw new Error(result?.error ?? "No se pudo subir el archivo.");
   return result.data;

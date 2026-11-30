@@ -18,6 +18,31 @@ type AttachmentQueue = {
   saving: boolean;
 };
 
+export type TemporaryUploadIdempotencyKeys = Map<
+  File,
+  { scope: string; key: string }
+>;
+
+export function temporaryUploadIdempotencyKey(
+  keys: TemporaryUploadIdempotencyKeys,
+  object: string,
+  field: string,
+  file: File,
+  recordId?: string,
+  createRequestKey?: string,
+) {
+  const scope = JSON.stringify([
+    object,
+    field,
+    recordId ? ["record", recordId] : ["create", createRequestKey ?? ""],
+  ]);
+  const current = keys.get(file);
+  if (current?.scope === scope) return current.key;
+  const key = crypto.randomUUID();
+  keys.set(file, { scope, key });
+  return key;
+}
+
 const AttachmentQueueContext = createContext<AttachmentQueue | null>(null);
 
 export function attachmentSaveMayHaveCommitted(error: unknown): boolean {
@@ -50,12 +75,14 @@ export function releaseUnavailableAttachmentUploads(
   uploads: { field: string; file: File; attachment: TemporaryR2Attachment }[],
   ids: string[],
   handled: Set<File>,
+  idempotencyKeys?: TemporaryUploadIdempotencyKeys,
 ) {
   if (!ids.length) return uploads;
   const unavailable = new Set(ids);
   const retained = uploads.filter(({ file, attachment }) => {
     if (!unavailable.has(attachment.id)) return true;
     handled.delete(file);
+    idempotencyKeys?.delete(file);
     return false;
   });
   return retained.length === uploads.length ? uploads : retained;

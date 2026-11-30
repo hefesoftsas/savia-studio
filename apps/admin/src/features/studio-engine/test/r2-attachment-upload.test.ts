@@ -120,6 +120,42 @@ it("cancels an upload waiting for credentials when the account changes", async (
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it("sends the queued temporary upload idempotency key as a request header", async () => {
+  const key = crypto.randomUUID();
+  const draft = {
+    id: "draft-1",
+    name: "contract.pdf",
+    mime: "application/pdf",
+    size: 4,
+    field: "contract",
+    version: 1,
+    expiresAt: "2026-12-01T00:00:00.000Z",
+  };
+  const transport = vi.fn(async (_path: string, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(key);
+    return Response.json({ data: draft });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 1, transport });
+
+  await expect(
+    uploadTemporaryR2Attachment(
+      "contracts",
+      "contract",
+      new File(["test"], "contract.pdf", { type: "application/pdf" }),
+      { createRequestKey: "create-scope-1" },
+      undefined,
+      key,
+    ),
+  ).resolves.toEqual(draft);
+
+  expect(transport).toHaveBeenCalledOnce();
+  expect(transport.mock.calls[0][0]).toBe("/api/file-drafts/contracts");
+  const body = transport.mock.calls[0][1]?.body as FormData;
+  expect(body.get("field")).toBe("contract");
+  expect(body.get("createRequestKey")).toBe("create-scope-1");
+  expect((body.get("file") as File).name).toBe("contract.pdf");
+});
+
 it("retries a stalled association before continuing with pending attachments", async () => {
   vi.useFakeTimers();
   const cancel = vi.fn();

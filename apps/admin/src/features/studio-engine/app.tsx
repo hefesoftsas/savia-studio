@@ -1445,6 +1445,7 @@ function App({
         )}
         <DynamicForm
           key={writeKey}
+          temporaryUploadCreateRequestKey={writeKey}
           ephemeralDraft={copying}
           retainSubmittedTemporaryAttachments={canResumeAttachments}
           object={object}
@@ -1637,7 +1638,13 @@ function App({
               attachmentRequest,
             );
           }}
-          onUploadTemporaryAttachment={(field, file, recordId, creationKey) =>
+          onUploadTemporaryAttachment={(
+            field,
+            file,
+            recordId,
+            creationKey,
+            idempotencyKey,
+          ) =>
             uploadTemporaryR2Attachment(
               object.name,
               field,
@@ -1646,6 +1653,7 @@ function App({
                 ? { recordId }
                 : { createRequestKey: creationKey ?? writeKey },
               attachmentRequest,
+              idempotencyKey,
             )
           }
           onSaved={(saved) => {

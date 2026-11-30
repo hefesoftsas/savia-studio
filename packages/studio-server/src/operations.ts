@@ -150,6 +150,21 @@ const attachmentTarget = z
     createRequestKey: z.string().trim().min(1).max(200).optional(),
   })
   .refine(({ recordId, createRequestKey }) => !(recordId && createRequestKey));
+const attachmentUploadKey = z.uuid().optional();
+
+async function attachmentUploadFingerprint(
+  bytes: ArrayBuffer,
+  scope: readonly (string | number | null)[],
+) {
+  const contentHash = await crypto.subtle.digest("SHA-256", bytes);
+  const fingerprint = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(
+      JSON.stringify([...scope, ...new Uint8Array(contentHash)]),
+    ),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(fingerprint)));
+}
 
 function attachmentLimits(
   db: D1Database,
@@ -213,13 +228,12 @@ async function uploadAttachment(
     tenant: string;
     fileId: string;
     storageKey: string;
-    file: File;
+    bytes: ArrayBuffer;
     mime: string;
   },
   statements: D1PreparedStatement[],
 ) {
-  const { tenant, fileId, storageKey, file, mime } = upload;
-  const bytes = await file.arrayBuffer();
+  const { tenant, fileId, storageKey, bytes, mime } = upload;
   const cleanupAt = Date.now() + temporaryAttachmentLifetimeMs;
   await db
     .prepare(
@@ -781,6 +795,78 @@ export function registerOperations(app: Hono<Env>) {
     const name =
       file.name.replace(/[\x00-\x1f\x7f/\\\\]/g, "_").slice(0, 200) ||
       "adjunto";
+    const requestKey = attachmentUploadKey
+      .parse(c.req.header("Idempotency-Key"))
+      ?.toLowerCase();
+    const bytes = await file.arrayBuffer();
+    const receiptIdentity = [tenant, principalId ?? "", requestKey];
+    const fingerprint = requestKey
+      ? await attachmentUploadFingerprint(bytes, [
+          object,
+          field,
+          recordId ?? null,
+          createRequestKey ?? null,
+          name,
+          mime,
+          file.size,
+        ])
+      : undefined;
+    const confirmation = (id: string, expiresAt: string) =>
+      c.json(
+        {
+          data: {
+            id,
+            name,
+            mime,
+            size: file.size,
+            field,
+            version: 1,
+            expiresAt,
+          },
+        },
+        201,
+      );
+    const replay = async () => {
+      if (!requestKey) return;
+      const expiryClock = dialectFor(db).utcNow();
+      const receipt = await db
+        .prepare(
+          `SELECT r.file_id,r.fingerprint,r.expires_at,
+                  (r.expires_at>${expiryClock} AND (
+                    EXISTS (SELECT 1 FROM studio_file_drafts d
+                      WHERE d.tenant_id=r.tenant_id AND d.id=r.file_id AND d.expires_at>${expiryClock})
+                    OR EXISTS (SELECT 1 FROM studio_files f
+                      WHERE f.tenant_id=r.tenant_id AND f.id=r.file_id)
+                  )) AS available
+             FROM studio_file_upload_receipts r
+            WHERE r.tenant_id=? AND r.principal_id=? AND r.request_key=?`,
+        )
+        .bind(...receiptIdentity)
+        .first<{
+          file_id: string;
+          fingerprint: string;
+          expires_at: string;
+          available: boolean | number;
+        }>();
+      if (!receipt) return;
+      if (receipt.fingerprint !== fingerprint)
+        return fail(
+          "La clave de subida ya se usó para otro archivo o destino.",
+          409,
+        );
+      if (!receipt.available)
+        return c.json(
+          {
+            error: "El adjunto temporal no existe o expiró.",
+            code: "ATTACHMENT_DRAFT_UNAVAILABLE",
+          },
+          404,
+        );
+      return confirmation(receipt.file_id, receipt.expires_at);
+    };
+    const previousUpload = await replay();
+    if (previousUpload) return previousUpload;
+
     const id = crypto.randomUUID();
     const key = temporaryAttachmentKey(tenant, id);
     const expiresAt = temporaryExpiresAt();
@@ -791,53 +877,59 @@ export function registerOperations(app: Hono<Env>) {
         "SELECT NOT EXISTS (SELECT 1 FROM studio_requests WHERE tenant_id=? AND request_key=?)",
         [tenant, createRequestKey],
       );
-    await uploadAttachment(
-      db,
-      c.env.FILES,
-      { tenant, fileId: id, storageKey: key, file, mime },
-      [
-        ...(createGuard ? [createGuard.start] : []),
-        db
-          .prepare(
-            "INSERT INTO studio_file_drafts (id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,target_record_id,create_request_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-          )
-          .bind(
-            id,
-            tenant,
-            object,
-            field,
-            name,
-            mime,
-            file.size,
-            key,
-            expiresAt,
-            principalId,
-            recordId ?? null,
-            createRequestKey ?? null,
-          ),
-        audit(db, tenant, "file.temporary_uploaded", object, null, {
-          field,
-          name,
-          size: file.size,
-          expiresAt,
-        }),
-        ...(createGuard ? [createGuard.end] : []),
-      ],
-    );
-    return c.json(
-      {
-        data: {
+    const uploadStatements = [
+      ...(createGuard ? [createGuard.start] : []),
+      db
+        .prepare(
+          "INSERT INTO studio_file_drafts (id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,target_record_id,create_request_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(
           id,
+          tenant,
+          object,
+          field,
           name,
           mime,
-          size: file.size,
-          field,
-          version: 1,
+          file.size,
+          key,
           expiresAt,
-        },
-      },
-      201,
-    );
+          principalId,
+          recordId ?? null,
+          createRequestKey ?? null,
+        ),
+      audit(db, tenant, "file.temporary_uploaded", object, null, {
+        field,
+        name,
+        size: file.size,
+        expiresAt,
+      }),
+      ...(createGuard ? [createGuard.end] : []),
+    ];
+    if (requestKey) {
+      // Concurrent attempts write distinct R2 keys. The receipt and draft commit
+      // together, so the losing transaction leaves only its own bytes to clean up.
+      uploadStatements.push(
+        db
+          .prepare(
+            `INSERT INTO studio_file_upload_receipts
+             (tenant_id,principal_id,request_key,fingerprint,file_id,expires_at) VALUES (?,?,?,?,?,?)`,
+          )
+          .bind(...receiptIdentity, fingerprint, id, expiresAt),
+      );
+    }
+    try {
+      await uploadAttachment(
+        db,
+        c.env.FILES,
+        { tenant, fileId: id, storageKey: key, bytes, mime },
+        uploadStatements,
+      );
+    } catch (error) {
+      const committed = await replay();
+      if (committed) return committed;
+      throw error;
+    }
+    return confirmation(id, expiresAt);
   });
   app.post("/api/files/:object/:recordId", async (c) => {
     const db = c.env.DB,
@@ -901,7 +993,7 @@ export function registerOperations(app: Hono<Env>) {
           tenant,
           fileId: id,
           storageKey: key,
-          file,
+          bytes: await file.arrayBuffer(),
           mime,
         },
         [

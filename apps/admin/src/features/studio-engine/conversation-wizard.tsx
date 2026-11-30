@@ -73,9 +73,11 @@ import {
   AttachmentQueueProvider,
   attachmentSaveMayHaveCommitted,
   releaseUnavailableAttachmentUploads,
+  temporaryUploadIdempotencyKey,
   temporaryAttachmentsToDiscardOnClose,
   updateUploadingFiles,
   type AttachmentUploadFailure,
+  type TemporaryUploadIdempotencyKeys,
 } from "./attachment-queue";
 const EMPTY: Record<string, unknown> = {};
 const Context = createContext<{
@@ -243,6 +245,7 @@ export default function ConversationWizard({
   onSave,
   onPersistAttachments,
   onUploadTemporaryAttachment,
+  temporaryUploadCreateRequestKey,
   onPersistTemporaryAttachments,
   onDiscardTemporaryAttachments,
   retainSubmittedTemporaryAttachments,
@@ -261,6 +264,7 @@ export default function ConversationWizard({
     onStatus: (status: AttachmentUploadStatus) => void,
   ) => Promise<void>;
   onUploadTemporaryAttachment?: DynamicFormProps["onUploadTemporaryAttachment"];
+  temporaryUploadCreateRequestKey?: string;
   onPersistTemporaryAttachments?: (
     record: StudioRecord,
     attachments: TemporaryR2Attachment[],
@@ -344,6 +348,9 @@ export default function ConversationWizard({
   const submittedAttachments = useRef<TemporaryR2Attachment[]>([]);
   const retainedAttachmentIds = useRef(new Set<string>());
   const handledAttachmentsRef = useRef(new Set<File>());
+  const temporaryUploadKeysRef = useRef<TemporaryUploadIdempotencyKeys>(
+    new Map(),
+  );
   const cancelledRef = useRef(false);
   const discardTemporaryAttachmentsRef = useRef(onDiscardTemporaryAttachments);
   useEffect(() => {
@@ -370,6 +377,7 @@ export default function ConversationWizard({
     temporaryAttachmentsRef.current = [];
     retainedAttachmentIds.current.clear();
     handledAttachmentsRef.current.clear();
+    temporaryUploadKeysRef.current.clear();
     cancelledRef.current = false;
     setQueuedAttachments({});
     setUploadingAttachments({});
@@ -392,6 +400,7 @@ export default function ConversationWizard({
       previous,
       ids,
       handledAttachmentsRef.current,
+      temporaryUploadKeysRef.current,
     );
     if (retained === previous) return false;
     replaceTemporaryAttachments(retained);
@@ -404,8 +413,10 @@ export default function ConversationWizard({
   const setAttachmentFiles = (field: string, files: File[]) => {
     if (submitLocked.current) return;
     for (const previous of queuedAttachmentsRef.current[field] ?? [])
-      if (!files.includes(previous))
+      if (!files.includes(previous)) {
         handledAttachmentsRef.current.delete(previous);
+        temporaryUploadKeysRef.current.delete(previous);
+      }
     setFailedAttachments((previous) =>
       previous.filter(
         (failure) => failure.field !== field || files.includes(failure.file),
@@ -454,10 +465,22 @@ export default function ConversationWizard({
         setUploadingAttachments((previous) =>
           updateUploadingFiles(previous, field, file, true),
         );
+        const recordId =
+          confirmedWrite.current?.record.id || savedRecordId || undefined;
+        const idempotencyKey = temporaryUploadIdempotencyKey(
+          temporaryUploadKeysRef.current,
+          object.name,
+          field,
+          file,
+          recordId,
+          recordId ? undefined : temporaryUploadCreateRequestKey,
+        );
         void onUploadTemporaryAttachment(
           field,
           file,
-          confirmedWrite.current?.record.id || savedRecordId || undefined,
+          recordId,
+          recordId ? undefined : temporaryUploadCreateRequestKey,
+          idempotencyKey,
         )
           .then((attachment) => {
             if (
@@ -482,6 +505,11 @@ export default function ConversationWizard({
               !queuedAttachmentsRef.current[field]?.includes(file)
             )
               return;
+            if (
+              (cause as { code?: string })?.code ===
+              "ATTACHMENT_DRAFT_UNAVAILABLE"
+            )
+              temporaryUploadKeysRef.current.delete(file);
             setFailedAttachments((previous) => [
               ...previous,
               {
@@ -500,8 +528,10 @@ export default function ConversationWizard({
   }, [
     onDiscardTemporaryAttachments,
     onUploadTemporaryAttachment,
+    object.name,
     queuedAttachments,
     savedRecordId,
+    temporaryUploadCreateRequestKey,
   ]);
   const uploadedAttachmentFiles = useMemo(
     () =>
