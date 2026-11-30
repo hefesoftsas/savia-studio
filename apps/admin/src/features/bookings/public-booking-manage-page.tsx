@@ -158,17 +158,13 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       : undefined;
 
   useEffect(() => {
-    if (
-      changeDeadline === undefined ||
-      !Number.isFinite(changeDeadline) ||
-      changeDeadline < Date.now()
-    )
+    if (changeDeadline === undefined || !Number.isFinite(changeDeadline))
       return;
     let timer: number;
     function scheduleDeadline(deadline: number) {
       const remaining = deadline - Date.now() + 1;
       if (remaining <= 0) {
-        setClosedDeadline(deadline);
+        closeChangeWindow(deadline);
         return;
       }
       timer = window.setTimeout(
@@ -183,7 +179,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   function checkChangeDeadline() {
     if (changeDeadline === undefined) return false;
     if (Date.now() <= changeDeadline) return true;
-    setClosedDeadline(changeDeadline);
+    closeChangeWindow(changeDeadline);
     return false;
   }
 
@@ -198,6 +194,11 @@ function PublicBookingManagementLink({ token }: { token: string }) {
         return current;
       return next;
     });
+    setRescheduleConfirmation((current) =>
+      current && !isConfirmedAt(next.reservation, current.startsAt)
+        ? undefined
+        : current,
+    );
   }
   function updateReservation(nextReservation: Reservation) {
     setBootstrap((current) => {
@@ -234,6 +235,11 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     setReviewing(false);
     setRescheduling(false);
     setError(message);
+  }
+
+  function closeChangeWindow(deadline: number) {
+    setClosedDeadline(deadline);
+    closeRescheduleReview();
   }
 
   function showRescheduleConfirmation(confirmedTime: RescheduleTime) {

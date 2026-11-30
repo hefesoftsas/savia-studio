@@ -1640,12 +1640,89 @@ it.each(["conference ready", "rescheduled elsewhere", "cancelled elsewhere"])(
   },
 );
 
-it("closes the review and disables cancellation as soon as the booking deadline passes", async () => {
+it("does not restore an old confirmation when the appointment returns to the same time", async () => {
+  const pendingConference = {
+    provider: "google_meet",
+    joinUrl: null,
+    status: "pending",
+  };
+  const saved = confirmedReservation({
+    startsAt: "2026-10-06T15:00:00Z",
+    endsAt: "2026-10-06T15:30:00Z",
+    version: 8,
+    conference: pendingConference,
+  });
+  const elsewhere = {
+    ...saved,
+    startsAt: "2026-10-07T16:00:00Z",
+    endsAt: "2026-10-07T16:30:00Z",
+    version: 9,
+  };
+  const returned = {
+    ...saved,
+    version: 10,
+    conference: {
+      ...pendingConference,
+      joinUrl: "https://meet.google.com/abc-defg-hij",
+      status: "ready",
+    },
+  };
+  const snapshots = [confirmedReservation(), elsewhere, returned];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "https://savia.test").pathname;
+      if (path === managePath) {
+        const reservation = snapshots.shift();
+        if (!reservation) throw new Error("Unexpected appointment refresh");
+        return Response.json({ data: manageData(reservation) });
+      }
+      if (path === `${managePath}/availability`)
+        return Response.json({ data: availabilityData() });
+      if (path === `${managePath}/reschedule`)
+        return Response.json({ data: saved });
+      throw new Error(`Unexpected management path ${path}`);
+    }),
+  );
+  renderManagePage();
+  fireEvent.click(await screen.findByRole("button", { name: "Reschedule" }));
+  fireEvent.click(await screen.findByRole("button", { name: "10:00 AM" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm reschedule" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Updated appointment" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh appointment" }));
+  expect(
+    await screen.findByText(/This appointment was rescheduled/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Updated appointment" }),
+  ).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh appointment" }));
+  expect(
+    await screen.findByRole("link", { name: "Join Google Meet" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Updated appointment" }),
+  ).not.toBeInTheDocument();
+});
+
+it("discards a review when the booking deadline passes even if changes reopen later", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(new Date("2026-10-05T11:59:50Z"));
+  const reservation = confirmedReservation({
+    conference: { provider: "google_meet", joinUrl: null, status: "pending" },
+  });
+  let cancellationMinutes = 120;
   const fetchBooking = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "https://savia.test").pathname;
-    if (path === managePath) return Response.json({ data: manageData() });
+    if (path === managePath)
+      return Response.json({
+        data: manageData(reservation, { cancellationMinutes }),
+      });
     if (path === `${managePath}/availability`)
       return Response.json({ data: availabilityData() });
     throw new Error(`Unexpected management path ${path}`);
@@ -1679,6 +1756,21 @@ it("closes the review and disables cancellation as soon as the booking deadline 
     screen.getByText("The cancellation and rescheduling window has closed."),
   ).toBeInTheDocument();
   expect(fetchBooking).toHaveBeenCalledTimes(2);
+
+  cancellationMinutes = 0;
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh appointment" }),
+    );
+  });
+  expect(
+    screen.queryByRole("button", { name: "Confirm reschedule" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reschedule" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Cancel reservation" }),
+  ).toBeEnabled();
+  expect(fetchBooking).toHaveBeenCalledTimes(3);
 });
 
 it.each(["conference ready", "appointment moved", "rescheduling disabled"])(
