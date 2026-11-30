@@ -177,6 +177,9 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   }
 
   const config = requestPageSchema.parse(object.config.studio?.requestPage);
+  const submitActions = config.actions.filter(
+    (action) => action.kind === "submit",
+  );
   const currentConfig = useRef(config);
   currentConfig.current = config;
   const isWizard = !!object.config.studio?.wizard?.enabled;
@@ -188,6 +191,13 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const [selected, setSelected] = useState(() =>
     defaultSelectedActions(config.actions),
   );
+  const availableSelection = selected.filter((id) =>
+    submitActions.some((action) => action.id === id),
+  );
+  if (availableSelection.length !== selected.length) {
+    // Keep the draft and remove unavailable products from the selection.
+    setSelected(availableSelection);
+  }
   const [showHistory, setShowHistory] = useState(false);
   const [mode, setMode] = useState<"live" | "mock">("live");
   const [runs, setRuns] = useState<PageRun[]>([]),
@@ -199,11 +209,23 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const error = accessError || executionError || resultsError;
   const [values, setValues] = useState<Record<string, unknown>>({}),
     [formVersion, setFormVersion] = useState(0);
+  const validationSettings = canonicalJson([
+    config.actions.map(({ id, kind, operationId, input, output }) => [
+      id,
+      kind,
+      operationId,
+      input,
+      output,
+    ]),
+    object.config.fields,
+    object.config.studio?.wizard,
+  ]);
   const validation = useFormValidationScope(
     scopeKey,
     formVersion,
     formVisible,
     mode,
+    validationSettings,
     ...selected,
   );
   const [busy, setBusy] = useState(false);
@@ -505,27 +527,23 @@ export default function RequestPage({ object }: { object: StudioObject }) {
           <fieldset disabled={busy} className="request-products-fieldset">
             <legend className="sr-only">{t("Cotizar con")}</legend>
             <div className="request-products-options">
-              {config.actions
-                .filter((a) => a.kind === "submit")
-                .map((a) => (
-                  <label className="request-products-option" key={a.id}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(a.id)}
-                      onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        if (checked === selected.includes(a.id)) return;
-                        validation.invalidate();
-                        setSelected((v) =>
-                          checked
-                            ? [...v, a.id]
-                            : v.filter((id) => id !== a.id),
-                        );
-                      }}
-                    />
-                    <span>{a.label}</span>
-                  </label>
-                ))}
+              {submitActions.map((a) => (
+                <label className="request-products-option" key={a.id}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(a.id)}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      if (checked === selected.includes(a.id)) return;
+                      validation.invalidate();
+                      setSelected((v) =>
+                        checked ? [...v, a.id] : v.filter((id) => id !== a.id),
+                      );
+                    }}
+                  />
+                  <span>{a.label}</span>
+                </label>
+              ))}
             </div>
           </fieldset>
         </details>
@@ -549,20 +567,23 @@ export default function RequestPage({ object }: { object: StudioObject }) {
           }}
           onSave={async (data) => {
             if (!isSubmissionCurrent()) return;
-            const submitActions = config.actions.filter(
-              (a) => selected.includes(a.id) && a.kind === "submit",
+            const selectedActions = submitActions.filter((a) =>
+              selected.includes(a.id),
             );
-            if (!submitActions.length)
+            if (!selectedActions.length)
               throw new Error(t("Selecciona al menos una operación."));
             const fingerprint = canonicalJson([
               mode,
-              submitActions.map((action) => action.id),
+              selectedActions.map((action) => action.id),
               data,
             ]);
             const pendingActions =
               submissions.current.get(fingerprint) ??
               new Map(
-                submitActions.map((action) => [action.id, crypto.randomUUID()]),
+                selectedActions.map((action) => [
+                  action.id,
+                  crypto.randomUUID(),
+                ]),
               );
             submissions.current.set(fingerprint, pendingActions);
             latestSubmission.current = pendingActions;
@@ -572,7 +593,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
             setExecutionError("");
             try {
               await Promise.all(
-                submitActions.map(async (a) => {
+                selectedActions.map(async (a) => {
                   const id = pendingActions.get(a.id);
                   if (!id) return;
                   try {
@@ -747,6 +768,9 @@ export default function RequestPage({ object }: { object: StudioObject }) {
               </thead>
               <tbody>
                 {displayedRuns.map((run) => {
+                  const action = config.actions.find(
+                    (candidate) => candidate.id === run.actionId,
+                  );
                   const rawOffers =
                     (run.result as any)?.type === "quote" &&
                     Array.isArray((run.result as any)?.data?.offers) &&
@@ -811,40 +835,32 @@ export default function RequestPage({ object }: { object: StudioObject }) {
                             setSurface("form");
                             setValues(run.values);
                             setFormVersion((v) => v + 1);
-                            if (
-                              config.actions.some(
-                                (a) =>
-                                  a.id === run.actionId && a.kind === "submit",
-                              )
-                            )
+                            if (action?.kind === "submit")
                               setSelected([run.actionId]);
                             setMode(run.mode);
                           }}
                         >
                           {t("Cargar datos")}
                         </Button>
-                        {(run.status === "failed" ||
-                          run.result?.status === "error") && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={async () => {
-                              const action = config.actions.find(
-                                (a) => a.id === run.actionId,
-                              );
-                              if (!action) return;
-                              setSurface("form");
-                              setValues(run.values);
-                              if (action.kind === "submit")
-                                setSelected([action.id]);
-                              setMode(run.mode);
-                              setFormVersion((v) => v + 1);
-                            }}
-                          >
-                            {t("Preparar reintento")}
-                          </Button>
-                        )}
+                        {action &&
+                          (run.status === "failed" ||
+                            run.result?.status === "error") && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                setSurface("form");
+                                setValues(run.values);
+                                if (action.kind === "submit")
+                                  setSelected([action.id]);
+                                setMode(run.mode);
+                                setFormVersion((v) => v + 1);
+                              }}
+                            >
+                              {t("Preparar reintento")}
+                            </Button>
+                          )}
                       </td>
                     </tr>
                   ));
