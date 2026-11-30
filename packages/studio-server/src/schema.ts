@@ -18,6 +18,7 @@ import {
 } from "@savia/studio-shared/plugin-field-lookups";
 import {
   getObject,
+  parseObject,
   assertLocalCollection,
   guard,
   transaction,
@@ -25,6 +26,7 @@ import {
   uniqueStatements,
   checkRelations,
 } from "./services";
+import { disabledSolutionObjects } from "./solution-state";
 import { fail } from "./context";
 import type { ScreenDeletionPreview } from "@savia/studio-shared/screen-deletion";
 export const migrationSchema = z
@@ -521,6 +523,29 @@ export const screenMetaPatchSchema = screenMetaSchema.extend({
   version: z.number().int().positive().optional(),
 });
 
+function screenMetadataWriteStatements(
+  db: D1Database,
+  tenant: string,
+  object: StudioObject,
+  config: StudioObject["config"],
+  label: string,
+  version: number,
+  screen: z.infer<typeof screenMetaSchema>,
+  includeLabelAudit = false,
+) {
+  return [
+    db
+      .prepare(
+        "UPDATE studio_objects SET label=?, config=?, version=? WHERE tenant_id=? AND name=?",
+      )
+      .bind(label, JSON.stringify(config), version, tenant, object.name),
+    audit(db, tenant, "object.screen_updated", object.name, null, {
+      screen,
+      ...(includeLabelAudit ? { label } : {}),
+    }),
+  ];
+}
+
 export async function patchScreenMeta(
   db: D1Database,
   tenant: string,
@@ -577,21 +602,16 @@ export async function patchScreenMeta(
   );
   await transaction(db, [
     g.start,
-    db
-      .prepare(
-        "UPDATE studio_objects SET label=?, config=?, version=? WHERE tenant_id=? AND name=?",
-      )
-      .bind(
-        label ?? object.label,
-        JSON.stringify(nextConfig),
-        nextVersion,
-        tenant,
-        name,
-      ),
-    audit(db, tenant, "object.screen_updated", name, null, {
-      screen: parsedScreen,
-      ...(label !== undefined ? { label } : {}),
-    }),
+    ...screenMetadataWriteStatements(
+      db,
+      tenant,
+      object,
+      nextConfig,
+      label ?? object.label,
+      nextVersion,
+      parsedScreen,
+      label !== undefined,
+    ),
     g.end,
   ]);
   return {
@@ -602,12 +622,30 @@ export async function patchScreenMeta(
   } as StudioObject;
 }
 
+export type ReorderScreenRow = {
+  name: string;
+  label: string;
+  config: string;
+  version: number;
+  created_at: string;
+  description: string;
+  [key: string]: unknown;
+};
+
 export async function reorderScreens(
   db: D1Database,
   tenant: string,
   names: string[],
+  options: {
+    snapshot?: ReorderScreenRow[];
+    disabledNames?: Set<string>;
+    guards?: D1PreparedStatement[];
+    statements?: D1PreparedStatement[];
+    guardEnds?: D1PreparedStatement[];
+  } = {},
 ) {
-  if (!names.length) return [];
+  if (!names.length && !options.guards?.length && !options.statements?.length)
+    return [];
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const name of names) {
@@ -615,23 +653,89 @@ export async function reorderScreens(
     seen.add(name);
     unique.push(name);
   }
-  const { results } = await db
-    .prepare("SELECT name FROM studio_objects WHERE tenant_id=?")
-    .bind(tenant)
-    .all<{ name: string }>();
-  const known = new Set(results.map((row) => row.name));
-  const reorderable = unique.filter((name) => known.has(name));
+  const snapshot =
+    options.snapshot ??
+    (
+      await db
+        .prepare("SELECT * FROM studio_objects WHERE tenant_id=?")
+        .bind(tenant)
+        .all<ReorderScreenRow>()
+    ).results;
+  const byName = new Map(snapshot.map((row) => [row.name, row]));
+  const disabled =
+    options.disabledNames ?? (await disabledSolutionObjects(db, tenant));
+  for (const name of unique)
+    if (byName.has(name) && disabled.has(name))
+      return fail("El paquete de esta colección está desactivado.", 404);
+  const reorderable = unique.filter(
+    (name) => byName.has(name) && !disabled.has(name),
+  );
   const updated: StudioObject[] = [];
+  const changes: D1PreparedStatement[] = [];
+  const catalogCount = guard(
+    db,
+    "SELECT count(*)=? FROM studio_objects WHERE tenant_id=?",
+    [snapshot.length, tenant],
+  );
+  const catalogGuards = snapshot.map((row) =>
+    guard(
+      db,
+      "SELECT count(*)=1 FROM studio_objects WHERE tenant_id=? AND name=? AND label=? AND config=? AND version=? AND created_at=?",
+      [tenant, row.name, row.label, row.config, row.version, row.created_at],
+    ),
+  );
   for (let index = 0; index < reorderable.length; index++) {
-    try {
-      updated.push(
-        await patchScreenMeta(db, tenant, reorderable[index], { order: index }),
-      );
-    } catch (error) {
-      if (error instanceof HTTPException && error.status === 422) continue;
-      throw error;
+    const name = reorderable[index];
+    const object = parseObject(byName.get(name));
+    const config = object.config;
+    const currentOrder = config.studio?.screen?.order;
+    if (
+      config.studio?.collection ||
+      ["managed-agency", "managed-customer"].includes(
+        config.studio?.business ?? "",
+      )
+    )
+      continue;
+    if (currentOrder === index) {
+      updated.push(object);
+      continue;
     }
+    const nextConfig = {
+      ...config,
+      studio: {
+        ...config.studio,
+        screen: { ...config.studio?.screen, order: index },
+      },
+    };
+    const nextVersion = (object.version ?? 1) + 1;
+    changes.push(
+      ...screenMetadataWriteStatements(
+        db,
+        tenant,
+        object,
+        nextConfig,
+        object.label,
+        nextVersion,
+        { order: index },
+        false,
+      ),
+    );
+    updated.push({
+      ...object,
+      config: nextConfig,
+      version: nextVersion,
+    });
   }
+  await transaction(db, [
+    catalogCount.start,
+    ...catalogGuards.map(({ start }) => start),
+    ...(options.guards ?? []),
+    ...(options.statements ?? []),
+    ...changes,
+    ...(options.guardEnds ?? []),
+    ...catalogGuards.map(({ end }) => end),
+    catalogCount.end,
+  ]);
   return updated;
 }
 

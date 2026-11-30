@@ -1,7 +1,9 @@
 import { dialectFor } from "@savia/db/dialect";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { type Env } from "./context";
+import { fail, type Env } from "./context";
+import { guard } from "./services";
+import { disabledSolutionObjects } from "./solution-state";
 import {
   normalizeMenuLayout,
   reconcileMenuLayout,
@@ -9,56 +11,59 @@ import {
   screenNamesFromLayout,
   type ScreenMenuLayout,
 } from "@savia/studio-shared/screen-menu-layout";
-import { reorderScreens } from "./schema";
+import { reorderScreens, type ReorderScreenRow } from "./schema";
 
-export async function getMenuLayout(
-  db: D1Database,
-  tenant: string,
-): Promise<ScreenMenuLayout | null> {
-  const row = await db
-    .prepare("SELECT menu_layout FROM studio_settings WHERE tenant_id=?")
-    .bind(tenant)
-    .first<{ menu_layout: string | null }>();
-  if (!row?.menu_layout) return null;
+type StoredMenuState = {
+  menu_layout: string | null;
+};
+
+type MenuLayoutSnapshot = {
+  raw: string | null;
+  activeNames: string[];
+  objects: ReorderScreenRow[];
+  disabledNames: Set<string>;
+};
+
+function parseStoredMenuLayout(raw: string | null): ScreenMenuLayout | null {
+  if (!raw) return null;
   try {
-    return normalizeMenuLayout(
-      screenMenuLayoutSchema.parse(JSON.parse(row.menu_layout)),
-    );
+    return normalizeMenuLayout(JSON.parse(raw));
   } catch {
-    try {
-      return normalizeMenuLayout(JSON.parse(row.menu_layout));
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
-export async function saveMenuLayout(
-  db: D1Database,
-  tenant: string,
-  layout: ScreenMenuLayout,
-): Promise<ScreenMenuLayout> {
-  const parsed = screenMenuLayoutSchema.parse(layout);
-  await db
-    .prepare(
-      `INSERT INTO studio_settings (tenant_id, menu_layout, updated_at)
-       VALUES (?, ?, ${dialectFor(db).utcNow()})
-       ON CONFLICT(tenant_id) DO UPDATE SET
-         menu_layout=excluded.menu_layout,
-         updated_at=excluded.updated_at`,
-    )
-    .bind(tenant, JSON.stringify(parsed))
-    .run();
-  return parsed;
+async function menuRevision(raw: string | null, activeNames: string[]) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify({ raw, activeNames })),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
-export async function listActiveScreenNames(db: D1Database, tenant: string) {
-  const { results } = await db
-    .prepare("SELECT name, config FROM studio_objects WHERE tenant_id=?")
+async function readStoredMenuLayout(db: D1Database, tenant: string) {
+  const setting = await db
+    .prepare("SELECT menu_layout FROM studio_settings WHERE tenant_id=?")
     .bind(tenant)
-    .all<{ name: string; config: string }>();
-  return results
+    .first<StoredMenuState>();
+  return setting?.menu_layout ?? null;
+}
+
+async function readMenuLayoutSnapshot(
+  db: D1Database,
+  tenant: string,
+): Promise<MenuLayoutSnapshot> {
+  const raw = await readStoredMenuLayout(db, tenant);
+  const { results: objects } = await db
+    .prepare("SELECT * FROM studio_objects WHERE tenant_id=?")
+    .bind(tenant)
+    .all<ReorderScreenRow>();
+  const disabledNames = await disabledSolutionObjects(db, tenant);
+  const activeNames = objects
     .filter((row) => {
+      if (disabledNames.has(row.name)) return false;
       try {
         const config = JSON.parse(row.config) as {
           studio?: { screen?: { hidden?: boolean } };
@@ -68,55 +73,98 @@ export async function listActiveScreenNames(db: D1Database, tenant: string) {
         return true;
       }
     })
-    .map((row) => row.name);
+    .map((row) => row.name)
+    .sort();
+  return { raw, activeNames, objects, disabledNames };
 }
 
-export async function reconcileStoredMenuLayout(
+function menuStateGuard(db: D1Database, tenant: string, raw: string | null) {
+  return guard(
+    db,
+    "SELECT COALESCE((SELECT menu_layout FROM studio_settings WHERE tenant_id=?), '')=?",
+    [tenant, raw ?? ""],
+  );
+}
+
+function menuLayoutWrite(db: D1Database, tenant: string, raw: string) {
+  return db
+    .prepare(
+      `INSERT INTO studio_settings (tenant_id, menu_layout, updated_at)
+       VALUES (?, ?, ${dialectFor(db).utcNow()})
+       ON CONFLICT(tenant_id) DO UPDATE SET
+         menu_layout=excluded.menu_layout,
+         updated_at=excluded.updated_at`,
+    )
+    .bind(tenant, raw);
+}
+
+export async function getMenuLayoutSnapshot(
   db: D1Database,
   tenant: string,
-): Promise<ScreenMenuLayout | null> {
-  const activeNames = await listActiveScreenNames(db, tenant);
-  const stored = await getMenuLayout(db, tenant);
+  observedActiveNames?: string[],
+) {
+  const { raw, activeNames } = observedActiveNames
+    ? {
+        raw: await readStoredMenuLayout(db, tenant),
+        activeNames: [...observedActiveNames].sort(),
+      }
+    : await readMenuLayoutSnapshot(db, tenant);
+  const stored = parseStoredMenuLayout(raw);
   const reconciled = reconcileMenuLayout(stored, activeNames);
-  if (
-    stored &&
-    JSON.stringify(stored.blocks) === JSON.stringify(reconciled.blocks)
-  ) {
-    return stored;
-  }
-  if (!reconciled.blocks.length) return null;
-  await saveMenuLayout(db, tenant, reconciled);
-  return reconciled;
+  return {
+    data: reconciled.blocks.length || stored ? reconciled : null,
+    revision: await menuRevision(raw, activeNames),
+  };
 }
 
 const reorderBodySchema = z.union([
   z.object({ names: z.array(z.string().min(1)).min(1) }),
-  z.object({ layout: screenMenuLayoutSchema }),
+  z.object({
+    layout: screenMenuLayoutSchema,
+    expectedRevision: z.string().min(1).optional(),
+  }),
 ]);
 
-export async function applyMenuLayout(
+async function applyMenuLayout(
   db: D1Database,
   tenant: string,
   layout: ScreenMenuLayout,
+  expectedRevision?: string,
 ) {
-  const activeNames = await listActiveScreenNames(db, tenant);
-  const reconciled = reconcileMenuLayout(layout, activeNames);
-  await saveMenuLayout(db, tenant, reconciled);
+  const snapshot = await readMenuLayoutSnapshot(db, tenant);
+  if (
+    expectedRevision !== undefined &&
+    expectedRevision !==
+      (await menuRevision(snapshot.raw, snapshot.activeNames))
+  )
+    return fail("El menú cambió; recarga antes de guardar.", 409);
+  const reconciled = reconcileMenuLayout(layout, snapshot.activeNames);
+  const storedLayout = screenMenuLayoutSchema.parse(reconciled);
+  const raw = JSON.stringify(storedLayout);
+  const state = menuStateGuard(db, tenant, snapshot.raw);
   const names = screenNamesFromLayout(reconciled);
-  if (names.length) await reorderScreens(db, tenant, names);
-  return reconciled;
+  await reorderScreens(db, tenant, names, {
+    snapshot: snapshot.objects,
+    disabledNames: snapshot.disabledNames,
+    guards: [state.start],
+    statements: snapshot.raw === raw ? [] : [menuLayoutWrite(db, tenant, raw)],
+    guardEnds: [state.end],
+  });
+  return {
+    layout: storedLayout,
+    revision: await menuRevision(raw, snapshot.activeNames),
+  };
 }
 
 export function registerMenuLayout(app: Hono<Env>) {
   app.get("/api/studio/menu-layout", async (c) => {
-    const layout = await reconcileStoredMenuLayout(c.env.DB, c.get("tenant"));
-    return c.json({ data: layout });
+    return c.json(await getMenuLayoutSnapshot(c.env.DB, c.get("tenant")));
   });
 
   app.put("/api/studio/menu-layout", async (c) => {
     const body = screenMenuLayoutSchema.parse(await c.req.json());
-    const layout = await applyMenuLayout(c.env.DB, c.get("tenant"), body);
-    return c.json({ data: layout });
+    const saved = await applyMenuLayout(c.env.DB, c.get("tenant"), body);
+    return c.json({ data: saved.layout, revision: saved.revision });
   });
 
   app.put("/api/objects/reorder", async (c) => {
@@ -126,8 +174,9 @@ export function registerMenuLayout(app: Hono<Env>) {
         c.env.DB,
         c.get("tenant"),
         body.layout,
+        body.expectedRevision,
       );
-      return c.json({ data: layout });
+      return c.json({ data: layout.layout, revision: layout.revision });
     }
     const updated = await reorderScreens(c.env.DB, c.get("tenant"), body.names);
     return c.json({ data: updated });

@@ -390,6 +390,161 @@ it("persists menu layout with empty sections and skips stale screen names", asyn
   await json(`/objects/${created.name}`, "DELETE");
 });
 
+it("returns a read-only menu revision and rejects a stale menu save", async () => {
+  const names = ["menu_rev_a", "menu_rev_b"];
+  for (const name of names)
+    await json("/objects", "POST", {
+      name,
+      label: name,
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+    });
+  const originalSetting = await platform.env.DB.prepare(
+    "SELECT menu_layout,updated_at FROM studio_settings WHERE tenant_id=?",
+  )
+    .bind("demo")
+    .first<{ menu_layout: string | null; updated_at: string }>();
+  await platform.env.DB.prepare(
+    `INSERT INTO studio_settings(tenant_id,menu_layout,updated_at) VALUES ('demo',NULL,'menu-read-sentinel')
+     ON CONFLICT(tenant_id) DO UPDATE SET menu_layout=NULL,updated_at='menu-read-sentinel'`,
+  ).run();
+
+  const layoutRead = await json("/studio/menu-layout");
+  const catalogRead = await json("/objects");
+  expect(catalogRead.menuLayout).toEqual(layoutRead.data);
+  expect(catalogRead.menuLayoutRevision).toBe(layoutRead.revision);
+  expect(layoutRead.revision).toEqual(expect.any(String));
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT menu_layout,updated_at FROM studio_settings WHERE tenant_id=?",
+    )
+      .bind("demo")
+      .first(),
+  ).toEqual({ menu_layout: null, updated_at: "menu-read-sentinel" });
+
+  const baseLayout = layoutRead.data;
+  const firstLayout = {
+    ...baseLayout,
+    blocks: [
+      ...baseLayout.blocks,
+      {
+        kind: "section" as const,
+        id: "menu_rev_one",
+        label: "First",
+        screens: [],
+      },
+    ],
+  };
+  const secondLayout = {
+    ...baseLayout,
+    blocks: [
+      ...baseLayout.blocks,
+      {
+        kind: "section" as const,
+        id: "menu_rev_two",
+        label: "Second",
+        screens: [],
+      },
+    ],
+  };
+  const firstSave = await request("/objects/reorder", "PUT", {
+    layout: firstLayout,
+    expectedRevision: layoutRead.revision,
+  });
+  expect(firstSave.status).toBe(200);
+  const firstReceipt = (await firstSave.json()) as any;
+  expect(firstReceipt.revision).toEqual(expect.any(String));
+  const staleSave = await request("/objects/reorder", "PUT", {
+    layout: secondLayout,
+    expectedRevision: layoutRead.revision,
+  });
+  expect(staleSave.status).toBe(409);
+  expect((await json("/studio/menu-layout")).data).toEqual(firstReceipt.data);
+
+  for (const name of names) await json(`/objects/${name}`, "DELETE");
+  if (originalSetting)
+    await platform.env.DB.prepare(
+      "UPDATE studio_settings SET menu_layout=?,updated_at=? WHERE tenant_id=?",
+    )
+      .bind(originalSetting.menu_layout, originalSetting.updated_at, "demo")
+      .run();
+  else
+    await platform.env.DB.prepare(
+      "DELETE FROM studio_settings WHERE tenant_id=?",
+    )
+      .bind("demo")
+      .run();
+});
+
+it("rolls back menu layout and order metadata when an order write fails", async () => {
+  const firstName = "menu_atomic_a";
+  const secondName = "menu_atomic_b";
+  for (const name of [firstName, secondName])
+    await json("/objects", "POST", {
+      name,
+      label: name,
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+    });
+  const beforeLayout = await platform.env.DB.prepare(
+    "SELECT menu_layout,updated_at FROM studio_settings WHERE tenant_id=?",
+  )
+    .bind("demo")
+    .first();
+  const beforeObject = await platform.env.DB.prepare(
+    "SELECT config,version FROM studio_objects WHERE tenant_id=? AND name=?",
+  )
+    .bind("demo", secondName)
+    .first();
+  const beforeFirstObject = await platform.env.DB.prepare(
+    "SELECT config,version FROM studio_objects WHERE tenant_id=? AND name=?",
+  )
+    .bind("demo", firstName)
+    .first();
+  const initial = await json("/studio/menu-layout");
+  const layout = {
+    version: 1,
+    blocks: [
+      { kind: "ungrouped" as const, screens: [firstName, secondName] },
+      ...initial.data.blocks,
+    ],
+  };
+  await platform.env.DB.prepare(
+    `CREATE TRIGGER reject_menu_order BEFORE UPDATE ON studio_objects
+     WHEN NEW.name='${secondName}'
+     BEGIN SELECT RAISE(ABORT,'menu_order_test_failure'); END`,
+  ).run();
+  const failed = await request("/objects/reorder", "PUT", {
+    layout,
+    expectedRevision: initial.revision,
+  });
+  expect(failed.status).toBeGreaterThanOrEqual(500);
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT menu_layout,updated_at FROM studio_settings WHERE tenant_id=?",
+    )
+      .bind("demo")
+      .first(),
+  ).toEqual(beforeLayout);
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT config,version FROM studio_objects WHERE tenant_id=? AND name=?",
+    )
+      .bind("demo", secondName)
+      .first(),
+  ).toEqual(beforeObject);
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT config,version FROM studio_objects WHERE tenant_id=? AND name=?",
+    )
+      .bind("demo", firstName)
+      .first(),
+  ).toEqual(beforeFirstObject);
+  await platform.env.DB.prepare("DROP TRIGGER reject_menu_order").run();
+  await json(`/objects/${firstName}`, "DELETE");
+  await json(`/objects/${secondName}`, "DELETE");
+});
+
 it("reorders screens and deletes empty local screens permanently", async () => {
   const created = (
     await json("/objects", "POST", {

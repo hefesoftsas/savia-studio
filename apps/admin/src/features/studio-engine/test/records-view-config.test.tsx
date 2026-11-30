@@ -17,6 +17,7 @@ import { getStudioRuntime, setStudioRuntime } from "../runtime";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { getListObjectsQueryKey } from "../generated/studio";
 import { makeConfig } from "@savia/studio-shared/metadata";
+import type { ScreenMenuLayout } from "@savia/studio-shared/screen-menu-layout";
 import { toast } from "sonner";
 import { openLocalStore } from "@/local-data/store";
 import { createLocalTransport } from "@/local-data/transport";
@@ -4481,6 +4482,139 @@ it.each([true, false])(
       const location = new URLSearchParams(window.location.search);
       expect(location.get("object")).toBe(target.name);
       expect(deleteCalls).toBe(1);
+    }
+  },
+);
+
+it.each(["conflict", "committed", "unchanged"] as const)(
+  "reconciles the authoritative screen menu after a save with outcome %s",
+  async (outcome) => {
+    const object = {
+      name: "menu_screen",
+      label: "Pantalla del menú",
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+    };
+    const layout = (label: string): ScreenMenuLayout => ({
+      version: 1,
+      blocks: [
+        { kind: "section", id: "section", label, screens: [object.name] },
+      ],
+    });
+    let current = { menuLayout: layout("Inicial"), menuLayoutRevision: "v1" };
+    const submitted: Array<{
+      layout: ScreenMenuLayout;
+      expectedRevision: string;
+    }> = [];
+    const success = vi.spyOn(toast, "success");
+    const failure = vi.spyOn(toast, "error");
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/bootstrap") return Response.json({ ok: true });
+      if (path === "/api/objects")
+        return Response.json({ data: [object], ...current });
+      if (path === "/api/objects/reorder" && init?.method === "PUT") {
+        const body = JSON.parse(
+          String(init.body),
+        ) as (typeof submitted)[number];
+        submitted.push(body);
+        if (submitted.length === 1) {
+          if (outcome === "conflict") {
+            current = {
+              menuLayout: layout("Concurrente"),
+              menuLayoutRevision: "v2",
+            };
+            return Response.json({ error: "Conflict" }, { status: 409 });
+          }
+          if (outcome === "committed") {
+            current = { menuLayout: body.layout, menuLayoutRevision: "v2" };
+          }
+          return Response.json({ error: "Timed out" }, { status: 408 });
+        }
+        current = { menuLayout: body.layout, menuLayoutRevision: "v3" };
+        return Response.json({
+          data: current.menuLayout,
+          revision: current.menuLayoutRevision,
+        });
+      }
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 145,
+      businessSetupEnabled: false,
+      transport,
+    });
+
+    try {
+      render(
+        <Root
+          embedded
+          search="tenantId=145&object=menu_screen&view=admin&tab=screens"
+        />,
+      );
+
+      const renameSection = async (previous: string, next: string) => {
+        const input = await screen.findByRole("textbox", {
+          name: `Nombre de la sección ${previous}`,
+        });
+        fireEvent.change(input, { target: { value: next } });
+        fireEvent.blur(input);
+      };
+      await renameSection("Inicial", "Nuevo");
+
+      await waitFor(() =>
+        expect(submitted[0]).toEqual({
+          layout: layout("Nuevo"),
+          expectedRevision: "v1",
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          transport.mock.calls.some(
+            ([path, init]) =>
+              path === "/api/objects" && init?.cache === "no-store",
+          ),
+        ).toBe(true),
+      );
+      if (outcome === "committed") {
+        await waitFor(() =>
+          expect(success).toHaveBeenCalledWith("Menú de pantallas actualizado"),
+        );
+        expect(failure).not.toHaveBeenCalled();
+        expect(
+          await screen.findByRole("textbox", {
+            name: "Nombre de la sección Nuevo",
+          }),
+        ).toHaveValue("Nuevo");
+      } else {
+        await waitFor(() => expect(failure).toHaveBeenCalled());
+        expect(success).not.toHaveBeenCalled();
+        const serverLabel = outcome === "conflict" ? "Concurrente" : "Inicial";
+        expect(
+          await screen.findByRole("textbox", {
+            name: `Nombre de la sección ${serverLabel}`,
+          }),
+        ).toHaveValue(serverLabel);
+      }
+      expect(submitted).toHaveLength(1);
+
+      if (outcome === "conflict") {
+        await renameSection("Concurrente", "Revisado");
+        await waitFor(() =>
+          expect(submitted[1]).toEqual({
+            layout: layout("Revisado"),
+            expectedRevision: "v2",
+          }),
+        );
+        expect(
+          await screen.findByRole("textbox", {
+            name: "Nombre de la sección Revisado",
+          }),
+        ).toHaveValue("Revisado");
+      }
+    } finally {
+      success.mockRestore();
+      failure.mockRestore();
     }
   },
 );

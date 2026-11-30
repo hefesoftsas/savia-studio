@@ -72,7 +72,7 @@ import {
   publishSchema,
   screenMetaPatchSchema,
 } from "./schema";
-import { reconcileStoredMenuLayout } from "./menu-layout";
+import { getMenuLayoutSnapshot } from "./menu-layout";
 import { buildWhere, filterSchema } from "./query";
 import { seedObjects, seedRecords } from "@savia/studio-shared/seed";
 import {
@@ -347,8 +347,8 @@ export function createStudioApp(
     )
       .bind(c.get("tenant"))
       .all();
-    const data = results
-      .map(parseObject)
+    const objects = results.map(parseObject);
+    const data = objects
       .filter((object) => !disabled.has(object.name))
       .sort((left, right) => {
         const leftOrder = left.config.studio?.screen?.order;
@@ -360,11 +360,22 @@ export function createStudioApp(
         }
         return left.label.localeCompare(right.label, "es");
       });
-    const menuLayout = await reconcileStoredMenuLayout(
+    const menu = await getMenuLayoutSnapshot(
       c.env.DB,
       c.get("tenant"),
+      objects
+        .filter(
+          (object) =>
+            !disabled.has(object.name) && !object.config.studio?.screen?.hidden,
+        )
+        .map((object) => object.name)
+        .sort(),
     );
-    return c.json({ data, menuLayout });
+    return c.json({
+      data,
+      menuLayout: menu.data,
+      menuLayoutRevision: menu.revision,
+    });
   });
   app.post("/api/objects", async (c) =>
     c.json(
