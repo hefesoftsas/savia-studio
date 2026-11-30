@@ -376,7 +376,8 @@ shared code and unrelated mixed changes retain full validation.
 A push to `main` may reuse CI from a merged same-repository pull request for
 changes to application source and tests, Pulumi scripts and tests, the Auth
 initialization helper and its tests, the local development launcher and its
-contract tests, the README and docs, and the named Admin frontend build paths
+contract tests, the Preview release planner and its tests, the README and docs,
+and the named Admin frontend build paths
 in `scripts/preview-ci-reuse.mjs`. Changes to those build paths also require
 all six Admin test shards and the Core and Apps type check to pass in the PR.
 A hosted plugin revision change qualifies when both pinned manifests are
@@ -431,7 +432,8 @@ and supersession guards, and a successful managed apply. Successful Office uploa
 can be adopted independently. A failed or incomplete apply is never a baseline.
 
 When publication evidence is missing and the tested main commit changes only
-local tooling, release tooling, tests or documentation relative to its first
+local tooling, release tooling (including the manually dispatched Pulumi
+workflow), tests or documentation relative to its first
 parent, Preview defers components without a verified baseline. It still
 publishes any pending changes demonstrated by a verified component baseline.
 A deferred component blocks the complete-release receipt, so it remains
