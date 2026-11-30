@@ -106,7 +106,12 @@ describe("generated request page runtime", () => {
     },
   );
 
-  it("retries only the unresolved operation in a multi-operation quote", async () => {
+  it.each([
+    "same selection",
+    "remaining operation",
+    "changed values",
+    "changed mode",
+  ])("reconciles the unresolved operation with $0", async (scenario) => {
     const user = userEvent.setup();
     const page = structuredClone(object);
     const actions = page.config.studio!.requestPage!.actions;
@@ -117,8 +122,9 @@ describe("generated request page runtime", () => {
       label: "Segunda operación",
     });
     const executions = new Map<string, Record<string, unknown>>();
-    const posts: Array<{ actionId: string; id: string }> = [];
+    const posts: Array<{ actionId: string; id: string; mode: string }> = [];
     let historyOffline = false;
+    let firstResponseLost = false;
     const transport = vi.fn(async (_path: string, init?: RequestInit) => {
       if (init?.method !== "POST") {
         if (historyOffline) throw new Error("History is offline");
@@ -126,7 +132,7 @@ describe("generated request page runtime", () => {
       }
       const body = JSON.parse(String(init.body));
       const persisted = executions.get(body.id);
-      posts.push({ actionId: body.actionId, id: body.id });
+      posts.push({ actionId: body.actionId, id: body.id, mode: body.mode });
       if (persisted) {
         historyOffline = false;
         return Response.json(persisted);
@@ -143,10 +149,12 @@ describe("generated request page runtime", () => {
         createdAt: new Date().toISOString(),
       };
       executions.set(body.id, saved);
-      if (body.actionId === "second") {
+      if (body.actionId === "second" && !firstResponseLost) {
+        firstResponseLost = true;
         historyOffline = true;
         throw new Error("Second response was lost");
       }
+      historyOffline = false;
       return Response.json(saved);
     });
     setStudioRuntime({
@@ -154,11 +162,12 @@ describe("generated request page runtime", () => {
       tenantId: 0,
       requestTransport: transport,
     });
-    render(<RequestPage object={page} />);
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Modo de ejecución" }),
-      "mock",
-    );
+    const view = render(<RequestPage object={page} />);
+    if (scenario !== "changed mode")
+      await user.selectOptions(
+        screen.getByRole("combobox", { name: "Modo de ejecución" }),
+        "mock",
+      );
     await user.type(screen.getByRole("textbox", { name: /Placa/ }), "TESTCAR");
     await user.click(
       screen.getByText("Cotizar con", { selector: "summary span" }),
@@ -171,15 +180,48 @@ describe("generated request page runtime", () => {
     await screen.findByText("Second response was lost");
     await waitFor(() => expect(submit()).toBeEnabled());
 
+    if (scenario !== "same selection") {
+      const refreshedPage = structuredClone(page);
+      refreshedPage.config.studio!.requestPage!.actions.shift();
+      view.rerender(<RequestPage object={refreshedPage} />);
+    }
+    if (scenario === "changed values") {
+      const plate = screen.getByRole("textbox", { name: /Placa/ });
+      await user.clear(plate);
+      await user.type(plate, "NEWTEST");
+    }
+    if (scenario === "changed mode")
+      await user.selectOptions(
+        screen.getByRole("combobox", { name: "Modo de ejecución" }),
+        "mock",
+      );
+
     await user.click(submit());
-    await screen.findByText("Resultado de segunda operación");
+    await waitFor(() => expect(posts).toHaveLength(3));
     expect(posts.map(({ actionId }) => actionId)).toEqual([
       "quote",
       "second",
       "second",
     ]);
-    expect(posts[2].id).toBe(posts[1].id);
-    expect(executions.size).toBe(2);
+    expect(posts[2].mode).toBe("mock");
+    if (scenario === "changed mode") expect(posts[1].mode).toBe("live");
+    if (scenario === "changed values" || scenario === "changed mode") {
+      expect(posts[2].id).not.toBe(posts[1].id);
+      expect(executions.size).toBe(3);
+    } else {
+      expect(posts[2].id).toBe(posts[1].id);
+      expect(executions.size).toBe(2);
+    }
+    if (scenario === "remaining operation") {
+      await screen.findByText("Resultado de segunda operación");
+      await waitFor(() => expect(submit()).toBeEnabled());
+      view.rerender(<RequestPage object={page} />);
+      await user.click(screen.getByRole("checkbox", { name: "Proveedor" }));
+      await user.click(submit());
+      await waitFor(() => expect(posts).toHaveLength(5));
+      expect(posts[4].id).not.toBe(posts[1].id);
+      expect(executions.size).toBe(4);
+    }
   });
 
   it("executes the selected request with the form values and restores results without repeating it", async () => {
