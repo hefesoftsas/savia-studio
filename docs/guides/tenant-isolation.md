@@ -130,6 +130,11 @@ The API retries the role list when the policy changes during the read so the
 editor receives roles and a matching policy version.
 A role save or deletion refreshes the workspace where it started. If you select
 another role or workspace while it finishes, your current draft stays open.
+If permissions change while you edit a role, **Reload and discard draft**
+opens the saved role before you can save or delete it. When creating a role,
+**Reload permissions** updates the permissions revision and keeps your draft.
+Both **Save role** buttons are disabled during a save or while your draft needs
+an updated revision.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.

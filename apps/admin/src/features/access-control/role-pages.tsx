@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Plus, RotateCcw, Save, ShieldCheck } from "lucide-react";
+import { Plus, RotateCcw, ShieldCheck } from "lucide-react";
 import { createAccessControlClient } from "@/api/access-control-client";
 import {
   fetchTenantWorkspaces,
@@ -38,6 +38,8 @@ export function RolePages({ services }: { services: AppServices }) {
     [services.apiClient],
   );
   const [selectedScope, setSelectedScope] = useState("");
+  const [headerSaveTarget, setHeaderSaveTarget] =
+    useState<HTMLDivElement | null>(null);
   const [editor, setEditor] = useState<{
     roleId?: string;
     message?: keyof typeof accessMessages;
@@ -272,22 +274,21 @@ export function RolePages({ services }: { services: AppServices }) {
                       {roles.data.roles.length}
                     </span>
                   </div>
-                  <Button
-                    type={selected === "new" ? "submit" : "button"}
-                    form={selected === "new" ? "access-role-editor" : undefined}
-                    size="sm"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-                    onClick={() => {
-                      if (selected === "new") return;
-                      setEditor({ roleId: "new" });
-                    }}
-                  >
-                    {selected !== "new" && <Plus aria-hidden="true" />}
-                    {selected === "new" && <Save aria-hidden="true" />}
-                    <span className="sr-only sm:not-sr-only">
-                      {selected === "new" ? t("Save role") : t("Create role")}
-                    </span>
-                  </Button>
+                  {selected === "new" ? (
+                    <div ref={setHeaderSaveTarget} />
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                      onClick={() => setEditor({ roleId: "new" })}
+                    >
+                      <Plus aria-hidden="true" />
+                      <span className="sr-only sm:not-sr-only">
+                        {t("Create role")}
+                      </span>
+                    </Button>
+                  )}
                 </div>
                 {roles.data.roles.length > 0 ? (
                   <ul className="space-y-1 p-2">
@@ -332,6 +333,20 @@ export function RolePages({ services }: { services: AppServices }) {
                     }
                     role={roles.data.roles.find((r) => r.id === selected)}
                     catalog={catalog.data}
+                    headerSaveTarget={
+                      selected === "new" ? headerSaveTarget : null
+                    }
+                    onReload={async () => {
+                      if (!isCurrentSession()) return;
+                      const result = await roles.refetch({
+                        throwOnError: true,
+                      });
+                      if (!isCurrentSession() || !result.data) return;
+                      return {
+                        revision: result.data.revision,
+                        role: result.data.roles.find((r) => r.id === selected),
+                      };
+                    }}
                     onDelete={async (id, revision) => {
                       await client.deleteRole(scope, id, revision);
                       await completeRoleChange("Role deleted.");
