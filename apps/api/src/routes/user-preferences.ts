@@ -1,8 +1,8 @@
+import { appearanceColorThemeIds } from "@savia/tenant-host/color-theme";
 import { myDaySystemWidgetKinds } from "@savia/studio-shared/my-day-widgets";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { actorFromContext } from "../auth/middleware";
 import {
-  appearanceColorThemeIds,
   AppearancePreferencesError,
   defaultAppearancePreferences,
   defaultMyDayWidgets,
@@ -199,7 +199,11 @@ const getAppearanceRoute = createRoute({
   responses: {
     200: {
       content: {
-        "application/json": { schema: appearanceResponseSchema },
+        "application/json": {
+          schema: appearanceResponseSchema.extend({
+            hasSavedPreferences: z.boolean(),
+          }),
+        },
       },
       description: "Appearance preferences",
     },
@@ -326,10 +330,15 @@ export function registerUserPreferenceRoutes(
 
   app.openapi(getAppearanceRoute, async (context) => {
     const principalId = actorFromContext(context).principal.id;
-    const settings =
-      (await preferences.getAppearance(principalId)) ??
-      defaultAppearancePreferences();
-    return context.json({ data: settings }, 200);
+    const saved = await preferences.getAppearance(principalId);
+    context.header("Cache-Control", "no-store");
+    return context.json(
+      {
+        data: saved ?? defaultAppearancePreferences(),
+        hasSavedPreferences: saved !== undefined,
+      },
+      200,
+    );
   });
 
   app.openapi(saveAppearanceRoute, async (context) => {

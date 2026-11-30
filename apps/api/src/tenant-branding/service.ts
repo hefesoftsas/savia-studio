@@ -7,6 +7,7 @@ import {
   defaultTenantBranding,
   type TenantBrandingConfig,
 } from "@savia/tenant-host/branding";
+import { appearanceColorThemeIds } from "@savia/tenant-host/color-theme";
 export type { TenantBrandingConfig } from "@savia/tenant-host/branding";
 import { z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
@@ -38,9 +39,16 @@ export const brandingSchema = z
     loginAnimationUrl: assetUrl.default(null),
     // Records saved before the repeat preference existed keep the default loop.
     loginAnimationRepeat: z.boolean().default(true),
+    // Older branding JSON has no workspace appearance defaults.
+    defaultColorTheme: z.enum(appearanceColorThemeIds).default("emerald"),
+    defaultThemeMode: z.enum(["light", "dark"]).default("light"),
     version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   })
   .strict();
+export const brandingRequestSchema = brandingSchema.extend({
+  defaultColorTheme: z.enum(appearanceColorThemeIds).optional(),
+  defaultThemeMode: z.enum(["light", "dark"]).optional(),
+});
 type Tenant = { id: number; name: string };
 type TenantBrandingRow = { config: string; version: number };
 export async function activeTenant(db: D1Database, id: number) {
@@ -136,13 +144,28 @@ export async function saveTenantBranding(
   db: D1Database,
   id: number,
   actor: AppActor,
-  input: TenantBrandingConfig,
+  input: Omit<TenantBrandingConfig, "defaultColorTheme" | "defaultThemeMode"> &
+    Partial<
+      Pick<TenantBrandingConfig, "defaultColorTheme" | "defaultThemeMode">
+    >,
 ) {
-  await authorizeBranding(db, actor, id, true);
+  const { tenant } = await authorizeBranding(db, actor, id, true);
+  const defaults =
+    input.defaultColorTheme === undefined ||
+    input.defaultThemeMode === undefined
+      ? await readTenantBranding(db, tenant)
+      : null;
+  const branding: TenantBrandingConfig = {
+    ...input,
+    defaultColorTheme:
+      input.defaultColorTheme ?? defaults?.defaultColorTheme ?? "emerald",
+    defaultThemeMode:
+      input.defaultThemeMode ?? defaults?.defaultThemeMode ?? "light",
+  };
   for (const [kind, url] of [
-    ["logo", input.logoUrl],
-    ["cover", input.coverUrl],
-    ["login-animation", input.loginAnimationUrl ?? null],
+    ["logo", branding.logoUrl],
+    ["cover", branding.coverUrl],
+    ["login-animation", branding.loginAnimationUrl ?? null],
   ] as const) {
     if (url === null) continue;
     const prefix = "/api/public/tenant-branding/assets/" + id + "/";
@@ -159,8 +182,8 @@ export async function saveTenantBranding(
         message: "Select a file uploaded for this tenant.",
       });
   }
-  const { version, ...config } = input;
-  const loginAnimationUrl = input.loginAnimationUrl ?? null;
+  const { version, ...config } = branding;
+  const loginAnimationUrl = branding.loginAnimationUrl ?? null;
   const row = await db
     .prepare(
       "INSERT INTO tenant_branding(tenant_id,config,version,updated_by,updated_at) SELECT ?,?,1,?,? WHERE (?=0 OR EXISTS(SELECT 1 FROM tenant_branding WHERE tenant_id=?)) AND (CAST(? AS TEXT) IS NULL OR EXISTS(SELECT 1 FROM tenant_branding_assets WHERE state='live' AND tenant_id=? AND kind='logo' AND ?='/api/public/tenant-branding/assets/'||tenant_id||'/'||id)) AND (CAST(? AS TEXT) IS NULL OR EXISTS(SELECT 1 FROM tenant_branding_assets WHERE state='live' AND tenant_id=? AND kind='cover' AND ?='/api/public/tenant-branding/assets/'||tenant_id||'/'||id)) AND (CAST(? AS TEXT) IS NULL OR EXISTS(SELECT 1 FROM tenant_branding_assets WHERE state='live' AND tenant_id=? AND kind='login-animation' AND ?='/api/public/tenant-branding/assets/'||tenant_id||'/'||id)) ON CONFLICT(tenant_id) DO UPDATE SET config=excluded.config,version=tenant_branding.version+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at WHERE tenant_branding.version=? RETURNING version",
@@ -172,12 +195,12 @@ export async function saveTenantBranding(
       new Date().toISOString(),
       version,
       id,
-      input.logoUrl,
+      branding.logoUrl,
       id,
-      input.logoUrl,
-      input.coverUrl,
+      branding.logoUrl,
+      branding.coverUrl,
       id,
-      input.coverUrl,
+      branding.coverUrl,
       loginAnimationUrl,
       id,
       loginAnimationUrl,

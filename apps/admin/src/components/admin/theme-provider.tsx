@@ -1,59 +1,38 @@
-import { useEffect } from "react";
-import { useStore } from "ra-core";
+import { useEffect, type PropsWithChildren } from "react";
 import type { ColorTheme } from "@/color-theme";
+import { useTenantBranding } from "@/features/tenant-branding/tenant-branding-provider";
 
 import type { Theme } from "./theme-context";
 import { ThemeProviderContext } from "./theme-context";
-import { AppearancePreferencesSync } from "./appearance-preferences-sync";
-import { getCachedAppearance } from "./appearance-cache";
+import { useAppearancePreferences } from "./appearance-preferences-sync";
 
-type ThemeProviderProps = {
-  children: React.ReactNode;
-  defaultTheme?: Theme;
-  storageKey?: string;
-};
-
-/**
- * Theme provider that enables light, dark, and system theme modes.
- *
- * @internal
- */
-export function ThemeProvider({
-  children,
-  defaultTheme = "light",
-  storageKey = "theme",
-  ...props
-}: ThemeProviderProps) {
-  const cached = getCachedAppearance();
-  const [theme, setTheme] = useStore<Theme>(
-    storageKey,
-    cached.theme ?? defaultTheme,
-  );
-  const [colorTheme, setColorTheme] = useStore<ColorTheme>(
-    "color-theme",
-    cached.colorTheme ?? "emerald",
-  );
+/** Applies the tenant appearance and the user's saved override to the admin. */
+export function ThemeProvider({ children }: PropsWithChildren) {
+  const { branding } = useTenantBranding();
+  const {
+    appearance: { theme, colorTheme },
+    changeAppearance,
+  } = useAppearancePreferences({
+    theme: branding?.defaultThemeMode ?? "light",
+    colorTheme: branding?.defaultColorTheme ?? "emerald",
+  });
 
   useEffect(() => {
-    const root = window.document.documentElement;
+    const root = document.documentElement;
+    const mode =
+      theme === "system"
+        ? window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light"
+        : theme;
 
     root.classList.remove("light", "dark");
-
-    if (theme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-        .matches
-        ? "dark"
-        : "light";
-
-      root.classList.add(systemTheme);
-      return;
-    }
-
-    root.classList.add(theme);
+    root.classList.add(mode);
+    return () => root.classList.remove(mode);
   }, [theme]);
 
   useEffect(() => {
-    const root = window.document.documentElement;
+    const root = document.documentElement;
     root.dataset.colorTheme = colorTheme;
     return () => {
       delete root.dataset.colorTheme;
@@ -62,14 +41,13 @@ export function ThemeProvider({
 
   const value = {
     theme,
-    setTheme,
+    setTheme: (theme: Theme) => changeAppearance({ theme }),
     colorTheme,
-    setColorTheme,
+    setColorTheme: (colorTheme: ColorTheme) => changeAppearance({ colorTheme }),
   };
 
   return (
-    <ThemeProviderContext.Provider {...props} value={value}>
-      <AppearancePreferencesSync />
+    <ThemeProviderContext.Provider value={value}>
       {children}
     </ThemeProviderContext.Provider>
   );

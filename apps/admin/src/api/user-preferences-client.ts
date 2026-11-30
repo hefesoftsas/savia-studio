@@ -1,3 +1,4 @@
+import type { ColorTheme } from "@/color-theme";
 import type { ApiClient } from "./api-client";
 import type { MyDayWidgetsLayout } from "@savia/studio-shared/my-day-widgets";
 
@@ -73,23 +74,7 @@ export type SidebarNavigationLayout = {
 
 export type AppearanceThemeMode = "light" | "dark" | "system";
 
-export type AppearanceColorTheme =
-  | "emerald"
-  | "blue"
-  | "indigo"
-  | "violet"
-  | "rose"
-  | "teal"
-  | "sky"
-  | "orange"
-  | "amber"
-  | "neutral"
-  | "stone"
-  | "zinc"
-  | "mauve"
-  | "olive"
-  | "mist"
-  | "taupe";
+export type AppearanceColorTheme = ColorTheme;
 
 export type AppearancePreferences = {
   version: 1;
@@ -119,12 +104,12 @@ export class UserPreferencesClient {
     ).data;
   }
 
-  async getAppearance(): Promise<AppearancePreferences> {
-    return (
-      await this.api.get<{ data: AppearancePreferences }>(
-        "/v1/user-preferences/appearance",
-      )
-    ).data;
+  async getAppearance(): Promise<AppearancePreferences | null> {
+    const response = await this.api.get<{
+      data: AppearancePreferences;
+      hasSavedPreferences: boolean;
+    }>("/v1/user-preferences/appearance", { cache: "no-store" });
+    return response.hasSavedPreferences === false ? null : response.data;
   }
 
   async saveAppearance(

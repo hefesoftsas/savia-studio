@@ -1,3 +1,5 @@
+import { isColorTheme, type ColorTheme } from "./color-theme";
+
 /** Public tenant identity. Authentication and private tenant metadata never belong here. */
 export type TenantBranding = {
   displayName: string;
@@ -9,6 +11,8 @@ export type TenantBranding = {
   coverUrl: string | null;
   loginAnimationUrl: string | null;
   loginAnimationRepeat: boolean;
+  defaultColorTheme: ColorTheme;
+  defaultThemeMode: "light" | "dark";
   version: number;
 };
 export type TenantBrandingConfig = TenantBranding;
@@ -26,6 +30,8 @@ export function defaultTenantBranding(name: string): TenantBranding {
     coverUrl: null,
     loginAnimationUrl: null,
     loginAnimationRepeat: true,
+    defaultColorTheme: "emerald",
+    defaultThemeMode: "light",
     version: 0,
   };
 }
@@ -43,6 +49,8 @@ export function parseTenantBranding(value: unknown): TenantBranding | null {
       "coverUrl",
       "loginAnimationUrl",
       "loginAnimationRepeat",
+      "defaultColorTheme",
+      "defaultThemeMode",
       "version",
     ];
     if (Object.keys(raw).some((key) => !fields.includes(key))) return null;
@@ -54,6 +62,12 @@ export function parseTenantBranding(value: unknown): TenantBranding | null {
         : {}),
       ...(raw.loginAnimationRepeat === undefined
         ? { loginAnimationRepeat: true }
+        : {}),
+      ...(raw.defaultColorTheme === undefined
+        ? { defaultColorTheme: "emerald" }
+        : {}),
+      ...(raw.defaultThemeMode === undefined
+        ? { defaultThemeMode: "light" }
         : {}),
     };
     for (const [key, max] of [
@@ -82,6 +96,12 @@ export function parseTenantBranding(value: unknown): TenantBranding | null {
       )
         return null;
     if (typeof normalized.loginAnimationRepeat !== "boolean") return null;
+    if (!isColorTheme(normalized.defaultColorTheme)) return null;
+    if (
+      normalized.defaultThemeMode !== "light" &&
+      normalized.defaultThemeMode !== "dark"
+    )
+      return null;
     if (!Number.isSafeInteger(normalized.version) || normalized.version < 0)
       return null;
     return Object.fromEntries(

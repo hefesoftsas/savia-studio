@@ -305,6 +305,7 @@ describe("user sidebar navigation preferences", () => {
     expect(initial.status).toBe(200);
     await expect(initial.json()).resolves.toEqual({
       data: { version: 1, theme: "light", colorTheme: "emerald" },
+      hasSavedPreferences: false,
     });
 
     const savedSettings = {
@@ -323,11 +324,20 @@ describe("user sidebar navigation preferences", () => {
     expect(saved.status).toBe(200);
     await expect(saved.json()).resolves.toEqual({ data: savedSettings });
 
+    const reread = await principalA.request(
+      "https://savia.test/v1/user-preferences/appearance",
+    );
+    await expect(reread.json()).resolves.toEqual({
+      data: savedSettings,
+      hasSavedPreferences: true,
+    });
+
     const otherPrincipal = await principalB.request(
       "https://savia.test/v1/user-preferences/appearance",
     );
     await expect(otherPrincipal.json()).resolves.toEqual({
       data: { version: 1, theme: "light", colorTheme: "emerald" },
+      hasSavedPreferences: false,
     });
   });
 
@@ -600,9 +610,9 @@ it("migrates legacy workflows/reports/api ids to the consolidated operations ite
       },
     ],
   });
-  expect(
-    layout.blocks.flatMap((block) => block.items),
-  ).toEqual(["domain-operations"]);
+  expect(layout.blocks.flatMap((block) => block.items)).toEqual([
+    "domain-operations",
+  ]);
 });
 
 it("documents the persisted mail system widget in generated OpenAPI", () => {

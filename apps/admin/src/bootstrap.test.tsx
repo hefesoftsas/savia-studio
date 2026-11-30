@@ -8,7 +8,6 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => ({
   admin: vi.fn(),
-  appearance: vi.fn(),
   worker: vi.fn(),
   retire: vi.fn(),
 }));
@@ -16,9 +15,6 @@ vi.mock("./app", () => {
   calls.admin();
   return { App: () => <div>Private app</div> };
 });
-vi.mock("./components/admin/appearance-cache", () => ({
-  applyCachedAppearance: calls.appearance,
-}));
 vi.mock("./pwa/register-service-worker", () => ({
   registerPwaServiceWorker: calls.worker,
   retireAdministrativeWorkerForPublicRoute: calls.retire,
@@ -61,7 +57,6 @@ it("opens a public form without importing admin services or touching private per
   );
   expect(await screen.findByText(/Public form/)).toBeInTheDocument();
   expect(calls.admin).not.toHaveBeenCalled();
-  expect(calls.appearance).not.toHaveBeenCalled();
   expect(calls.worker).not.toHaveBeenCalled();
 });
 it("opens an anonymous public page route without importing the private application", async () => {
@@ -90,7 +85,6 @@ it("opens booking and booking management anonymously without importing private s
     await screen.findByText("Manage booking 0123456789abcdefghijkl"),
   ).toBeInTheDocument();
   expect(calls.admin.mock.calls.length).toBe(previous);
-  expect(calls.appearance).not.toHaveBeenCalled();
   expect(calls.worker).not.toHaveBeenCalled();
 });
 it("rejects malformed public paths without falling through to private login", () => {
@@ -180,7 +174,6 @@ it("opens quote result links anonymously and keeps malformed quote paths out of 
   document.documentElement.lang = "es";
   localStorage.setItem("savia.locale", "es");
   const previous = calls.admin.mock.calls.length;
-  const previousAppearance = calls.appearance.mock.calls.length;
   const previousWorker = calls.worker.mock.calls.length;
   const token = "a".repeat(64);
   render(<ApplicationRoot pathname={`/public/quotes/${token}`} />);
@@ -188,7 +181,6 @@ it("opens quote result links anonymously and keeps malformed quote paths out of 
   render(<ApplicationRoot pathname="/public/quotes/not-a-token" />);
   expect(screen.getByRole("alert")).toHaveTextContent("no es válido");
   expect(calls.admin.mock.calls.length).toBe(previous);
-  expect(calls.appearance.mock.calls.length).toBe(previousAppearance);
   expect(calls.worker.mock.calls.length).toBe(previousWorker);
 });
 

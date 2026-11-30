@@ -22562,6 +22562,7 @@ export interface paths {
                   | "mist"
                   | "taupe";
               };
+              hasSavedPreferences: boolean;
             };
           };
         };
@@ -23477,6 +23478,32 @@ export interface paths {
                 loginAnimationUrl: string | null;
                 /** @default true */
                 loginAnimationRepeat: boolean;
+                /**
+                 * @default emerald
+                 * @enum {string}
+                 */
+                defaultColorTheme:
+                  | "emerald"
+                  | "blue"
+                  | "indigo"
+                  | "violet"
+                  | "rose"
+                  | "teal"
+                  | "sky"
+                  | "orange"
+                  | "amber"
+                  | "neutral"
+                  | "stone"
+                  | "zinc"
+                  | "mauve"
+                  | "olive"
+                  | "mist"
+                  | "taupe";
+                /**
+                 * @default light
+                 * @enum {string}
+                 */
+                defaultThemeMode: "light" | "dark";
                 version: number;
               };
               canManage?: boolean;
@@ -23508,6 +23535,26 @@ export interface paths {
             loginAnimationUrl?: string | null;
             /** @default true */
             loginAnimationRepeat?: boolean;
+            /** @enum {string} */
+            defaultColorTheme?:
+              | "emerald"
+              | "blue"
+              | "indigo"
+              | "violet"
+              | "rose"
+              | "teal"
+              | "sky"
+              | "orange"
+              | "amber"
+              | "neutral"
+              | "stone"
+              | "zinc"
+              | "mauve"
+              | "olive"
+              | "mist"
+              | "taupe";
+            /** @enum {string} */
+            defaultThemeMode?: "light" | "dark";
             version: number;
           };
         };
@@ -23532,6 +23579,32 @@ export interface paths {
                 loginAnimationUrl: string | null;
                 /** @default true */
                 loginAnimationRepeat: boolean;
+                /**
+                 * @default emerald
+                 * @enum {string}
+                 */
+                defaultColorTheme:
+                  | "emerald"
+                  | "blue"
+                  | "indigo"
+                  | "violet"
+                  | "rose"
+                  | "teal"
+                  | "sky"
+                  | "orange"
+                  | "amber"
+                  | "neutral"
+                  | "stone"
+                  | "zinc"
+                  | "mauve"
+                  | "olive"
+                  | "mist"
+                  | "taupe";
+                /**
+                 * @default light
+                 * @enum {string}
+                 */
+                defaultThemeMode: "light" | "dark";
                 version: number;
               };
               canManage?: boolean;
@@ -23631,6 +23704,32 @@ export interface paths {
                 loginAnimationUrl: string | null;
                 /** @default true */
                 loginAnimationRepeat: boolean;
+                /**
+                 * @default emerald
+                 * @enum {string}
+                 */
+                defaultColorTheme:
+                  | "emerald"
+                  | "blue"
+                  | "indigo"
+                  | "violet"
+                  | "rose"
+                  | "teal"
+                  | "sky"
+                  | "orange"
+                  | "amber"
+                  | "neutral"
+                  | "stone"
+                  | "zinc"
+                  | "mauve"
+                  | "olive"
+                  | "mist"
+                  | "taupe";
+                /**
+                 * @default light
+                 * @enum {string}
+                 */
+                defaultThemeMode: "light" | "dark";
                 version: number;
               } | null;
             };

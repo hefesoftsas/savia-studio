@@ -2,7 +2,6 @@
 // static imports: optional studio panels and icon catalogs must remain on demand.
 const operationalRoutes = [
   "/src/app.tsx",
-  "/admin/appearance-cache.ts",
   "/pwa/register-service-worker.ts",
   "/studio/studio-page.tsx",
   "/studio-engine/app.tsx",

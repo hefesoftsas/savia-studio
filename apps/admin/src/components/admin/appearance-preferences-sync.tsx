@@ -1,97 +1,85 @@
-import { useEffect, useRef } from "react";
-import type { ColorTheme } from "@/color-theme";
-import { useAppServices } from "@/features/assistant/assistant-context";
-import { useTheme } from "@/components/admin/use-theme";
-import { setCachedAppearance } from "./appearance-cache";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppearancePreferences } from "@/api/user-preferences-client";
+import { getSessionGeneration } from "@/auth/session-scope";
+import { useOptionalAppServices } from "@/features/assistant/assistant-context";
 
-/**
- * Loads and persists palette and light/dark mode per authenticated principal.
- */
-export function AppearancePreferencesSync() {
-  const { theme, setTheme, colorTheme, setColorTheme } = useTheme();
-  const preferences = useAppServices().userPreferences;
-  const hydrated = useRef(false);
-  const applying = useRef(false);
-  const lastSaved = useRef("");
-  const current = useRef({ theme, colorTheme });
-  current.current = { theme, colorTheme };
+type Appearance = Pick<AppearancePreferences, "theme" | "colorTheme">;
+type AppearanceSnapshot = {
+  value: Appearance | null;
+  needsSave: boolean;
+};
 
-  useEffect(() => {
-    let active = true;
-    if (!preferences?.getAppearance) {
-      hydrated.current = true;
-      return;
-    }
-    void preferences.getAppearance().then(
-      (saved) => {
-        if (!active) return;
-        lastSaved.current = JSON.stringify({
-          theme: saved.theme,
-          colorTheme: saved.colorTheme,
-        });
-        applying.current = true;
-        if (saved.theme !== current.current.theme) setTheme(saved.theme);
-        if (saved.colorTheme !== current.current.colorTheme)
-          setColorTheme(saved.colorTheme as ColorTheme);
-        setCachedAppearance({
-          theme: saved.theme,
-          colorTheme: saved.colorTheme as ColorTheme,
-        });
-        applying.current = false;
-        hydrated.current = true;
-      },
-      () => {
-        if (active) hydrated.current = true;
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [preferences, setColorTheme, setTheme]);
+function sameAppearance(a: Appearance | null, b: Appearance | null) {
+  return a?.theme === b?.theme && a?.colorTheme === b?.colorTheme;
+}
+
+/** Inherits the workspace appearance until the user explicitly selects their own. */
+export function useAppearancePreferences(defaults: Appearance) {
+  const preferences = useOptionalAppServices()?.userPreferences;
+  const [personal, setPersonal] = useState<Appearance | null>(null);
+  const current = useRef<Appearance | null>(null);
+  const revision = useRef(0);
+  // Keep explicit choices in the queue even if a write needs to be retried.
+  const pending = useRef(
+    Promise.resolve<AppearanceSnapshot>({ value: null, needsSave: false }),
+  );
+
+  const apply = useCallback((settings: Appearance | null) => {
+    if (sameAppearance(current.current, settings)) return;
+    current.current = settings;
+    setPersonal(settings);
+  }, []);
 
   useEffect(() => {
+    if (!preferences?.getAppearance) return;
     let active = true;
-    const refresh = async () => {
-      const snapshot = JSON.stringify(current.current);
-      try {
-        const saved = await preferences?.getAppearance?.();
-        if (!active || !saved || JSON.stringify(current.current) !== snapshot)
-          return;
-        lastSaved.current = JSON.stringify({
-          theme: saved.theme,
-          colorTheme: saved.colorTheme,
-        });
-        if (saved.theme !== current.current.theme) setTheme(saved.theme);
-        if (saved.colorTheme !== current.current.colorTheme)
-          setColorTheme(saved.colorTheme as ColorTheme);
-      } catch {
-        /* Retain the current appearance until reconnection. */
-      }
+
+    const refresh = () => {
+      const request = ++revision.current;
+      const session = getSessionGeneration();
+      pending.current = pending.current.then(async (previous) => {
+        if (!active || session !== getSessionGeneration() || previous.needsSave)
+          return previous;
+        try {
+          const saved = await preferences.getAppearance();
+          if (!active || session !== getSessionGeneration()) return previous;
+          if (request === revision.current) apply(saved);
+          return { value: saved, needsSave: false };
+        } catch {
+          return previous;
+        }
+      });
     };
+
+    refresh();
     window.addEventListener("savia:account-changed", refresh);
     return () => {
       active = false;
       window.removeEventListener("savia:account-changed", refresh);
     };
-  }, [preferences, setTheme, setColorTheme]);
+  }, [apply, preferences]);
 
-  useEffect(() => {
-    if (!hydrated.current || applying.current) return;
-    setCachedAppearance({ theme, colorTheme });
+  function changeAppearance(choice: Partial<Appearance>) {
+    const request = ++revision.current;
+    const session = getSessionGeneration();
+    apply({ ...(current.current ?? defaults), ...choice });
+
     if (!preferences?.saveAppearance) return;
-    const fingerprint = JSON.stringify({ theme, colorTheme });
-    if (fingerprint === lastSaved.current) return;
-    const timer = window.setTimeout(() => {
-      const settings = { version: 1 as const, theme, colorTheme };
-      void preferences
-        .saveAppearance(settings)
-        .then(() => {
-          lastSaved.current = fingerprint;
-        })
-        .catch(() => undefined);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [colorTheme, preferences, theme]);
+    pending.current = pending.current.then(async (previous) => {
+      if (session !== getSessionGeneration()) return previous;
+      // A selection made during hydration changes only the selected field.
+      const next = { ...(previous.value ?? defaults), ...choice };
+      try {
+        if (previous.needsSave || !sameAppearance(previous.value, next))
+          await preferences.saveAppearance({ version: 1, ...next });
+        if (session !== getSessionGeneration()) return previous;
+        if (request === revision.current) apply(next);
+        return { value: next, needsSave: false };
+      } catch {
+        return { value: next, needsSave: true };
+      }
+    });
+  }
 
-  return null;
+  return { appearance: personal ?? defaults, changeAppearance };
 }

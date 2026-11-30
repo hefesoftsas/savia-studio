@@ -468,7 +468,11 @@ describe("tenant identity on OAuth surfaces", () => {
   it("decodes the internal header and rejects malformed or unsafe values", () => {
     expect(
       tenantBrandingFromHeader(encodeURIComponent(JSON.stringify(branding))),
-    ).toEqual(branding);
+    ).toEqual({
+      ...branding,
+      defaultColorTheme: "emerald",
+      defaultThemeMode: "light",
+    });
     for (const input of [
       null,
       "%zz",

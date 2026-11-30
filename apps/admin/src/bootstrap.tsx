@@ -18,11 +18,7 @@ import { getAdminAuthorizeUrl } from "./components/admin/loading-recovery";
 import { CookieConsentBanner } from "./consent/cookie-consent-banner";
 
 const PrivateApp = lazy(async () => {
-  const [{ App }, { applyCachedAppearance }] = await Promise.all([
-    import("./app"),
-    import("./components/admin/appearance-cache"),
-  ]);
-  applyCachedAppearance();
+  const { App } = await import("./app");
   return { default: App };
 });
 const PublicQuote = lazy(async () => {

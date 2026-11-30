@@ -16,6 +16,7 @@ import {
   type FormEvent,
 } from "react";
 import { parseTenantSlugFromHostname } from "@savia/tenant-host";
+import { colorThemes } from "@savia/tenant-host/color-theme";
 import { TenantAccessUrl } from "./tenant-access-url";
 import {
   Building2,
@@ -769,6 +770,49 @@ function BrandingEditor({
                     {t("Quitar logo")}
                   </BrandingActionButton>
                 )}
+              </div>
+              <div className="tenant-branding-field">
+                <h3>{tabT("Apariencia predeterminada")}</h3>
+                <p className="tenant-branding-help">
+                  {tabT(
+                    "Se aplica a las cuentas que no hayan guardado su propia apariencia.",
+                  )}
+                </p>
+                <label htmlFor="branding-default-color-theme">
+                  {tabT("Paleta predeterminada")}
+                </label>
+                <select
+                  id="branding-default-color-theme"
+                  value={draft.defaultColorTheme}
+                  onChange={(event) =>
+                    edit(
+                      "defaultColorTheme",
+                      event.target.value as TenantBranding["defaultColorTheme"],
+                    )
+                  }
+                >
+                  {colorThemes.map((theme) => (
+                    <option key={theme.id} value={theme.id}>
+                      {tabT(theme.label)}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="branding-default-theme-mode">
+                  {tabT("Modo de color predeterminado")}
+                </label>
+                <select
+                  id="branding-default-theme-mode"
+                  value={draft.defaultThemeMode}
+                  onChange={(event) =>
+                    edit(
+                      "defaultThemeMode",
+                      event.target.value as "light" | "dark",
+                    )
+                  }
+                >
+                  <option value="light">{tabT("Claro")}</option>
+                  <option value="dark">{tabT("Oscuro")}</option>
+                </select>
               </div>
             </fieldset>
           </TabsContent>
