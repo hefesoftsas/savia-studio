@@ -7,10 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { createStudioApp } from "../src/index";
 import { registerOperations, runAutomations } from "../src/operations";
-import {
-  cleanDeletedAttachmentObjects,
-  purgeExpiredTemporaryAttachments,
-} from "../src/attachment-deletions";
+import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
 import {
   createRecord,
   updateRecord,
@@ -1226,7 +1223,9 @@ describe("Operations with real D1 and R2", () => {
       )
       .bind("2000-01-01T00:00:00.000Z", initial.data.id)
       .run();
-    await purgeExpiredTemporaryAttachments(db, platform.env.FILES);
+    const cleanupTrigger = await uploadDraft(crypto.randomUUID(), file);
+    expect(cleanupTrigger.status).toBe(201);
+    const cleanupTriggerId = (await cleanupTrigger.json()).data.id;
     const receipts = await db
       .prepare(
         "SELECT file_id FROM studio_file_upload_receipts WHERE file_id IN (?,?)",
@@ -1234,6 +1233,7 @@ describe("Operations with real D1 and R2", () => {
       .bind(initial.data.id, freshBody.data.id)
       .all();
     expect(receipts.results).toEqual([{ file_id: freshBody.data.id }]);
+    await json(`/file/${cleanupTriggerId}`, "DELETE", { version: 1 });
   });
 
   it("commits one draft and retains one R2 object for concurrent same-key uploads", async () => {

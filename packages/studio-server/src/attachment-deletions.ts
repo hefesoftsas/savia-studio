@@ -44,24 +44,43 @@ export async function purgeExpiredTemporaryAttachments(
     if (tenant === undefined)
       console.warn("STUDIO_EXPIRED_ATTACHMENT_CLEANUP_DEFERRED");
   } finally {
-    // Scheduled maintenance prunes receipts, including those for promoted
-    // attachments. Tenant-scoped requests only handle pending drafts.
-    if (tenant === undefined) {
-      try {
-        await db
-          .prepare(
-            `DELETE FROM studio_file_upload_receipts
-             WHERE expires_at<=${expiryClock} AND (tenant_id, principal_id, request_key) IN (
-               SELECT tenant_id, principal_id, request_key FROM studio_file_upload_receipts
-                WHERE expires_at<=${expiryClock} ORDER BY expires_at LIMIT ?
-             )`,
-          )
-          .bind(receiptBatchSize)
-          .run();
-      } catch {
-        console.warn("STUDIO_ATTACHMENT_UPLOAD_RECEIPTS_CLEANUP_DEFERRED");
-      }
+    try {
+      await db
+        .prepare(
+          `DELETE FROM studio_file_upload_receipts
+           WHERE ${expiredFilter} AND (tenant_id, principal_id, request_key) IN (
+             SELECT tenant_id, principal_id, request_key FROM studio_file_upload_receipts
+              WHERE ${expiredFilter} ORDER BY expires_at LIMIT ?
+           )`,
+        )
+        .bind(...tenantParameters, ...tenantParameters, receiptBatchSize)
+        .run();
+    } catch {
+      console.warn("STUDIO_ATTACHMENT_UPLOAD_RECEIPTS_CLEANUP_DEFERRED");
     }
+  }
+}
+
+export async function maintainTenantAttachments(
+  db: D1Database,
+  files: R2Bucket,
+  tenant: string,
+) {
+  await Promise.all([
+    purgeExpiredTemporaryAttachments(db, files, tenant),
+    retryTenantAttachmentDeletions(db, files, tenant),
+  ]);
+}
+
+export async function retryTenantAttachmentDeletions(
+  db: D1Database,
+  files: R2Bucket,
+  tenant: string,
+) {
+  try {
+    await cleanDeletedAttachmentObjects(db, files, { tenant });
+  } catch {
+    console.warn("STUDIO_ATTACHMENT_CLEANUP_FAILED");
   }
 }
 
@@ -69,18 +88,22 @@ export async function purgeExpiredTemporaryAttachments(
 export async function cleanDeletedAttachmentObjects(
   db: D1Database,
   files: R2Bucket,
-  target?: { tenant: string; fileId: string },
+  target?: { tenant: string; fileId?: string },
 ) {
   const now = Date.now();
   const claimedUntil = now + retryDelayMs;
-  const targetFilter = target ? "AND tenant_id=? AND file_id=?" : "";
-  const targetParameters = target ? [target.tenant, target.fileId] : [];
+  const tenantFilter = target ? "AND tenant_id=?" : "";
+  const fileFilter = target?.fileId !== undefined ? "AND file_id=?" : "";
+  const targetParameters = [
+    ...(target ? [target.tenant] : []),
+    ...(target?.fileId !== undefined ? [target.fileId] : []),
+  ];
   const { results } = await db
     .prepare(
       `UPDATE studio_file_deletions SET next_attempt_at=?
        WHERE next_attempt_at<=? AND storage_key IN (
          SELECT storage_key FROM studio_file_deletions
-         WHERE next_attempt_at<=? ${targetFilter}
+         WHERE next_attempt_at<=? ${tenantFilter} ${fileFilter}
          ORDER BY next_attempt_at,storage_key LIMIT ?
        )
        RETURNING storage_key`,

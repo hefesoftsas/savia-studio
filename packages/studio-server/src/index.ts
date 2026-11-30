@@ -33,6 +33,7 @@ import {
   type DocumentDeliveryBridge,
 } from "./document-delivery";
 import { registerOfficeFiles } from "./office-files";
+import { retryTenantAttachmentDeletions } from "./attachment-deletions";
 import { Hono } from "hono";
 import { registerLocalSync } from "./local-sync";
 import type { AccessPolicy } from "@savia/studio-shared/access-control";
@@ -460,14 +461,11 @@ export function createStudioApp(
       })
       .safeParse(await c.req.json().catch(() => ({})));
     const body = parsed.success ? parsed.data : {};
-    return c.json({
-      data: await deleteObject(
-        c.env.DB,
-        c.get("tenant"),
-        c.req.param("name"),
-        body,
-      ),
-    });
+    const tenant = c.get("tenant");
+    const { DB: db, FILES: files } = c.env;
+    const data = await deleteObject(db, tenant, c.req.param("name"), body);
+    if (files) await retryTenantAttachmentDeletions(db, files, tenant);
+    return c.json({ data });
   });
   app.post("/api/objects/:name/restore", async (c) => {
     const body = z
