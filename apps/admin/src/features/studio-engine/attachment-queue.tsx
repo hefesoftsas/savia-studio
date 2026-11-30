@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { TemporaryR2Attachment } from "./r2-attachment-upload";
+export { writeMayHaveCommitted as attachmentSaveMayHaveCommitted } from "./write-outcome";
 
 export type AttachmentUploadFailure = {
   field: string;
@@ -44,17 +45,6 @@ export function temporaryUploadIdempotencyKey(
 }
 
 const AttachmentQueueContext = createContext<AttachmentQueue | null>(null);
-
-export function attachmentSaveMayHaveCommitted(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null | undefined)?.status;
-  // An interrupted response can follow a committed write.
-  return (
-    typeof status !== "number" ||
-    status < 400 ||
-    status >= 500 ||
-    status === 408
-  );
-}
 
 export function updateUploadingFiles(
   files: AttachmentQueue["uploading"],

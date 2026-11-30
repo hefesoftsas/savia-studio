@@ -452,6 +452,41 @@ it("deletes local screens with records when deleteRecords is true", async () => 
   ).toBe(false);
 });
 
+it("rejects a deletion preview issued for a removed screen identity", async () => {
+  const name = `delid_${crypto.randomUUID().replaceAll("-", "")}`;
+  const config = makeConfig({ name: { type: "Textbox", label: "Name" } });
+  await json("/objects", "POST", { name, label: "Identity", config });
+  const originalPreview = (await json(`/objects/${name}/deletion-preview`))
+    .data;
+  const firstDelete = await request(`/objects/${name}`, "DELETE", {
+    deletionToken: originalPreview.token,
+  });
+  expect(firstDelete.status).toBe(200);
+
+  await json("/objects", "POST", { name, label: "Identity", config });
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+  )
+    .bind("2099-01-01T00:00:00.000Z", "demo", name)
+    .run();
+  const recreatedPreview = (await json(`/objects/${name}/deletion-preview`))
+    .data;
+  expect(recreatedPreview.screens).toEqual(originalPreview.screens);
+  expect(recreatedPreview.token).not.toBe(originalPreview.token);
+
+  const staleDelete = await request(`/objects/${name}`, "DELETE", {
+    deletionToken: originalPreview.token,
+  });
+  expect(staleDelete.status).toBe(409);
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT created_at FROM studio_objects WHERE tenant_id=? AND name=?",
+    )
+      .bind("demo", name)
+      .first(),
+  ).toEqual({ created_at: "2099-01-01T00:00:00.000Z" });
+});
+
 it("retries deletion of a removed screen's draft, current file, and revisions", async () => {
   const name = "screen_file_cleanup";
   await json("/objects", "POST", {
