@@ -52,7 +52,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   );
 }
 
+export function createCollectionFollowClient(tenantId?: number) {
+  const query = tenantId === undefined ? "" : `?tenantId=${tenantId}`;
+  return {
+    async follows(signal?: AbortSignal): Promise<string[]> {
+      const { data } = await request<{ data: string[] }>(
+        `/notifications/follows${query}`,
+        { signal },
+      );
+      return data;
+    },
+    async follow(collection: string): Promise<void> {
+      await request(`/notifications/follow${query}`, {
+        method: "POST",
+        body: JSON.stringify({ collection }),
+      });
+    },
+    async unfollow(collection: string): Promise<void> {
+      await request(
+        `/notifications/follow/${encodeURIComponent(collection)}${query}`,
+        { method: "DELETE" },
+      );
+    },
+  };
+}
+
 export const notificationClient = {
+  ...createCollectionFollowClient(),
   async inbox(
     filter: InboxFilter,
     cursor?: string,
@@ -98,24 +124,6 @@ export const notificationClient = {
   async resolve(id: string): Promise<void> {
     await request(`/notifications/${encodeURIComponent(id)}/resolve`, {
       method: "POST",
-    });
-  },
-  async follows(signal?: AbortSignal): Promise<string[]> {
-    const { data } = await request<{ data: string[] }>(
-      "/notifications/follows",
-      { signal },
-    );
-    return data;
-  },
-  async follow(collection: string): Promise<void> {
-    await request("/notifications/follow", {
-      method: "POST",
-      body: JSON.stringify({ collection }),
-    });
-  },
-  async unfollow(collection: string): Promise<void> {
-    await request(`/notifications/follow/${encodeURIComponent(collection)}`, {
-      method: "DELETE",
     });
   },
   async sendAdminNotice(input: {

@@ -9,8 +9,9 @@ Employee discovery, detail, edits, deletion, file upload and removal, chat, and
 MCP invocation all resolve against the same tenant scope. A caller with one
 active commercial membership can use that tenant when no active tenant has been
 saved. A caller with multiple or no active memberships must select an authorized
-tenant. Platform administrators without a selected tenant operate on platform
-employees and platform collections.
+tenant from the Assistant tenant selector. If the selector cannot load the
+available tenants, use **Retry** to load them again. Platform administrators
+without a selected tenant operate on platform employees and platform collections.
 
 In a Savia chat turn, Studio queries use the organization resolved when the
 turn starts. An organization change applies to the next turn. Studio still

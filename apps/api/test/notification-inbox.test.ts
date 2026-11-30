@@ -2,7 +2,11 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NotificationRepository } from "@savia/studio-server/notifications/repository";
 import { createApp } from "../src/app";
-import { AuthenticationError, type Authenticator } from "../src/auth/types";
+import {
+  AuthenticationError,
+  type AppActor,
+  type Authenticator,
+} from "../src/auth/types";
 
 const migrationSqls = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -49,7 +53,11 @@ async function seedPrincipal(id: string) {
     .run();
 }
 
-function authenticator(principalId: string): Authenticator {
+function authenticator(
+  principalId: string,
+  tenantIds: number[] = [],
+  globalRoles: AppActor["globalRoles"] = [],
+): Authenticator {
   return {
     async authenticate() {
       return {
@@ -63,15 +71,33 @@ function authenticator(principalId: string): Authenticator {
           createdAt: "2026-09-05T00:00:00.000Z",
           updatedAt: "2026-09-05T00:00:00.000Z",
         },
-        globalRoles: [],
-        memberships: [],
+        globalRoles,
+        memberships: tenantIds.map((tenantId) => ({
+          id: `membership-${principalId}-${tenantId}`,
+          principalId,
+          agencyId: tenantId,
+          tenantId,
+          role: "operator",
+          isActive: true,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          updatedAt: "2026-09-05T00:00:00.000Z",
+        })),
       };
     },
   };
 }
 
-function appFor(principalId: string) {
-  return createApp(env.DB, undefined, undefined, authenticator(principalId));
+function appFor(
+  principalId: string,
+  tenantIds: number[] = [],
+  globalRoles: AppActor["globalRoles"] = [],
+) {
+  return createApp(
+    env.DB,
+    undefined,
+    undefined,
+    authenticator(principalId, tenantIds, globalRoles),
+  );
 }
 
 function request(
@@ -122,8 +148,24 @@ describe("notification inbox routes", () => {
     await env.DB.exec(`
       DELETE FROM notification_deliveries;
       DELETE FROM notification_events;
-      DELETE FROM identity_principal WHERE id IN ('principal-inbox', 'principal-other');
     `);
+    const fixturePrincipals = [
+      "principal-inbox",
+      "principal-other",
+      "principal-follow-multi",
+      "principal-follow-outside",
+      "principal-follow-platform",
+    ];
+    await env.DB.prepare(
+      `DELETE FROM notification_subscriptions WHERE principal_id IN (${fixturePrincipals.map(() => "?").join(",")})`,
+    )
+      .bind(...fixturePrincipals)
+      .run();
+    await env.DB.prepare(
+      `DELETE FROM identity_principal WHERE id IN (${fixturePrincipals.map(() => "?").join(",")})`,
+    )
+      .bind(...fixturePrincipals)
+      .run();
     await seedPrincipal("principal-inbox");
     await seedPrincipal("principal-other");
   });
@@ -178,6 +220,151 @@ describe("notification inbox routes", () => {
       "https://savia.test/api/notifications?filter=all",
     );
     expect(response.status).toBe(401);
+  });
+
+  it("scopes collection follows to an authorized explicit tenant", async () => {
+    const firstTenant = 880051;
+    const secondTenant = 880052;
+    const collection = "shared_follows";
+    const principal = "principal-follow-multi";
+    for (const [tenantId, slug] of [
+      [firstTenant, "follow-first"],
+      [secondTenant, "follow-second"],
+    ] as const) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO tenants(id,id_slug,name,kind,is_active,created_at,updated_at) VALUES(?,?,?,'commercial',1,?,?)",
+      )
+        .bind(
+          tenantId,
+          slug,
+          slug,
+          "2026-09-05T00:00:00.000Z",
+          "2026-09-05T00:00:00.000Z",
+        )
+        .run();
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO studio_objects(tenant_id,name,label,description,config) VALUES(?,?,?, '', '{}')",
+      )
+        .bind(`tenant:${tenantId}`, collection, collection)
+        .run();
+    }
+    await seedPrincipal(principal);
+    const multiTenantMember = appFor(principal, [firstTenant, secondTenant]);
+    const followSecond = await request(
+      multiTenantMember,
+      `https://follow-first.savia.hefesoft.com/api/notifications/follow?tenantId=${secondTenant}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ collection }),
+      },
+    );
+    expect(followSecond.status).toBe(200);
+    await expect(
+      (
+        await request(
+          multiTenantMember,
+          `https://savia.test/api/notifications/follows?tenantId=${firstTenant}`,
+        )
+      ).json(),
+    ).resolves.toEqual({ data: [] });
+    await expect(
+      (
+        await request(
+          multiTenantMember,
+          `https://savia.test/api/notifications/follows?tenantId=${secondTenant}`,
+        )
+      ).json(),
+    ).resolves.toEqual({ data: [collection] });
+
+    const followFirst = await request(
+      multiTenantMember,
+      `https://savia.test/api/notifications/follow?tenantId=${firstTenant}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ collection }),
+      },
+    );
+    expect(followFirst.status).toBe(200);
+    const unfollowFirst = await request(
+      multiTenantMember,
+      `https://savia.test/api/notifications/follow/${collection}?tenantId=${firstTenant}`,
+      { method: "DELETE" },
+    );
+    expect(unfollowFirst.status).toBe(200);
+    await expect(
+      (
+        await request(
+          multiTenantMember,
+          `https://savia.test/api/notifications/follows?tenantId=${firstTenant}`,
+        )
+      ).json(),
+    ).resolves.toEqual({ data: [] });
+    await expect(
+      (
+        await request(
+          multiTenantMember,
+          `https://savia.test/api/notifications/follows?tenantId=${secondTenant}`,
+        )
+      ).json(),
+    ).resolves.toEqual({ data: [collection] });
+
+    const unauthorized = appFor("principal-follow-outside", [firstTenant]);
+    await seedPrincipal("principal-follow-outside");
+    expect(
+      (
+        await request(
+          unauthorized,
+          `https://savia.test/api/notifications/follows?tenantId=${secondTenant}`,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          unauthorized,
+          `https://savia.test/api/notifications/follow?tenantId=${secondTenant}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ collection }),
+          },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) n FROM notification_subscriptions WHERE workspace_id=? AND principal_id=?",
+      )
+        .bind(`tenant:${secondTenant}`, "principal-follow-outside")
+        .first("n"),
+    ).toBe(0);
+
+    for (const tenantId of ["01", "1.0", "-1", "9007199254740992"]) {
+      expect(
+        (
+          await request(
+            multiTenantMember,
+            `https://savia.test/api/notifications/follows?tenantId=${tenantId}`,
+          )
+        ).status,
+      ).toBe(400);
+    }
+    const platformAdmin = appFor(
+      "principal-follow-platform",
+      [],
+      ["platform_admin"],
+    );
+    await seedPrincipal("principal-follow-platform");
+    expect(
+      (
+        await request(
+          platformAdmin,
+          `https://savia.test/api/notifications/follows?tenantId=${secondTenant}`,
+        )
+      ).status,
+    ).toBe(200);
   });
 
   it("returns account navigation for the owner of a security notice", async () => {

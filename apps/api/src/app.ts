@@ -124,6 +124,8 @@ import { registerPersonalCalendarRoutes } from "./personal-calendars/routes";
 import { registerNotifications } from "@savia/studio-server/notifications/routes";
 import { createNotificationPolicy } from "./notifications";
 import { actorFromContext, authenticationMiddleware } from "./auth/middleware";
+import { AuthenticationError } from "./auth/types";
+import { canAccessSharedCrm } from "./external-crm/hubspot-access";
 import { betterAuthAuthenticator } from "./auth/better-auth";
 
 import { createApiShell } from "./api-shell";
@@ -374,6 +376,70 @@ export function createApp(
   const notificationHostGuard = tenantHostGuard(db, canonicalHost);
   const notificationSession = async (context: Context, next: Next) => {
     const actor = actorFromContext(context);
+    const path = context.req.path;
+    const method = context.req.method.toUpperCase();
+    const supportsTenantSelection =
+      (method === "GET" && path === "/api/notifications/follows") ||
+      (method === "POST" && path === "/api/notifications/follow") ||
+      (method === "DELETE" &&
+        /^\/api\/notifications\/follow\/[^/]+$/.test(path));
+    const tenantIds = supportsTenantSelection
+      ? (context.req.queries("tenantId") ?? [])
+      : [];
+    let selectedTenantId: number | undefined;
+    if (tenantIds.length > 0) {
+      const rawTenantId = tenantIds[0];
+      if (
+        tenantIds.length !== 1 ||
+        !/^(0|[1-9]\d*)$/.test(rawTenantId) ||
+        !Number.isSafeInteger(Number(rawTenantId))
+      ) {
+        return context.json(
+          {
+            error: {
+              code: "INVALID_TENANT_SELECTION",
+              message: "Invalid tenantId.",
+            },
+          },
+          400,
+        );
+      }
+      selectedTenantId = Number(rawTenantId);
+      const isPlatformAdmin = actor.globalRoles.includes("platform_admin");
+      const credentialAllowsTenant =
+        actor.credential?.kind !== "personal-api-key" ||
+        actor.credential.tenantId === selectedTenantId;
+      if (
+        !canAccessSharedCrm(actor, `tenant:${selectedTenantId}`) ||
+        !credentialAllowsTenant
+      ) {
+        throw new AuthenticationError(
+          "AUTHORIZATION_FORBIDDEN",
+          "You are not authorized to access this tenant.",
+        );
+      }
+      const tenant = await db
+        .prepare(
+          "SELECT kind FROM tenants WHERE id = ? AND kind IN ('commercial', 'platform') AND is_active = 1",
+        )
+        .bind(selectedTenantId)
+        .first<{ kind: string }>();
+      if (!tenant) {
+        return context.json(
+          { error: { code: "TENANT_NOT_FOUND", message: "Tenant not found." } },
+          404,
+        );
+      }
+      if (
+        tenant.kind === "platform" &&
+        (selectedTenantId !== 0 || !isPlatformAdmin)
+      ) {
+        throw new AuthenticationError(
+          "AUTHORIZATION_FORBIDDEN",
+          "You are not authorized to access this tenant.",
+        );
+      }
+    }
     const membership = actor.memberships.find(
       (candidate) => candidate.isActive,
     );
@@ -383,7 +449,11 @@ export function createApp(
     session.set("principalId", actor.principal.id);
     session.set(
       "tenant",
-      membership ? `tenant:${membership.tenantId ?? membership.agencyId}` : "",
+      selectedTenantId !== undefined
+        ? `tenant:${selectedTenantId}`
+        : membership
+          ? `tenant:${membership.tenantId ?? membership.agencyId}`
+          : "",
     );
     await next();
   };

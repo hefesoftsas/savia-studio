@@ -2400,7 +2400,10 @@ function App({
                     ) && <p>{object.description}</p>}
                 </div>
                 <div className="heading-actions">
-                  <CollectionFollow collection={object.name} />
+                  <CollectionFollow
+                    collection={object.name}
+                    tenantId={runtime.tenantId}
+                  />
                   {capabilities.create && (
                     <Button onClick={() => editRecord("new")}>
                       <Plus size={17} />

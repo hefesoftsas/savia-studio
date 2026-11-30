@@ -107,6 +107,9 @@ worker is no longer part of the scheduler.
   visible during a temporary refresh failure. Follow actions pause during
   sign-out.
   Follow requests require an existing collection in the current workspace.
+  Studio uses its selected workspace for follow status and changes. Collections
+  with the same name in different workspaces have independent follow settings.
+  The selected workspace must be active and the user must have access to it.
   Deleting a collection removes its follows. Recreating a collection with the
   same name does not restore follows removed by the deletion.
 - Failed deliveries: inspect `GET /api/notifications/admin/:eventId/status`,
