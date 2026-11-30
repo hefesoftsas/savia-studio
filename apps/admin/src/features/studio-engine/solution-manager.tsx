@@ -102,6 +102,8 @@ export default function SolutionManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const changesBlocked = busy || pendingNotice !== null;
   const [candidate, setCandidate] = useState<unknown>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   // The preview response carries default labels only; resolve translations
@@ -123,15 +125,23 @@ export default function SolutionManager({
     const response = await api<{ data: Entry[] }>("/solutions");
     if (isCurrent()) setEntries(response.data);
   }
-  async function refreshAfterChange(nextNotice: string) {
+  async function reconcileSavedChange(nextNotice: string) {
     if (!sameWorkspace()) return;
     if (mounted.current) {
       setPreview(null);
       setCandidate(null);
     }
-    await onChanged();
-    await reload();
-    if (isCurrent()) setNotice(nextNotice);
+    try {
+      await onChanged();
+      await reload();
+    } catch {
+      if (isCurrent()) setPendingNotice(nextNotice);
+      return;
+    }
+    if (isCurrent()) {
+      setPendingNotice(null);
+      setNotice(nextNotice);
+    }
   }
   useEffect(() => {
     if (!isCurrent()) return;
@@ -214,6 +224,22 @@ export default function SolutionManager({
           {notice}
         </p>
       )}
+      {pendingNotice !== null && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3">
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("El cambio se guardó. No pudimos actualizar el catálogo.")}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void run(() => reconcileSavedChange(pendingNotice))}
+          >
+            {t("Actualizar catálogo")}
+          </Button>
+        </div>
+      )}
       <details>
         <summary className="cursor-pointer text-sm font-medium">
           {t("Opciones avanzadas")}
@@ -240,7 +266,7 @@ export default function SolutionManager({
             id="solution-file"
             type="file"
             accept=".json,application/json"
-            disabled={busy || loading}
+            disabled={changesBlocked || loading}
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
@@ -273,7 +299,7 @@ export default function SolutionManager({
       <section aria-label={t("Catálogo de paquetes")} className="space-y-2">
         <header className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold">{t("Disponibles")}</h2>
-          {!loading ? (
+          {!loading && pendingNotice === null ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -420,7 +446,7 @@ export default function SolutionManager({
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={busy}
+                                disabled={changesBlocked}
                                 onClick={() =>
                                   void run(() => inspect(manifest))
                                 }
@@ -439,7 +465,7 @@ export default function SolutionManager({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={busy}
+                            disabled={changesBlocked}
                             onClick={() => void run(() => inspect(manifest))}
                           >
                             {t("Actualizar")} {label}
@@ -449,7 +475,7 @@ export default function SolutionManager({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={busy}
+                            disabled={changesBlocked}
                             onClick={() =>
                               void run(async () => {
                                 if (!installed.enabled) {
@@ -461,7 +487,7 @@ export default function SolutionManager({
                                   "PATCH",
                                   { enabled: !installed.enabled },
                                 );
-                                await refreshAfterChange(
+                                await reconcileSavedChange(
                                   installed.enabled
                                     ? t(
                                         "Paquete desactivado. Sus datos se conservan.",
@@ -553,11 +579,13 @@ export default function SolutionManager({
           )}
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={busy || !(preview.canActivate ?? preview.canInstall)}
+              disabled={
+                changesBlocked || !(preview.canActivate ?? preview.canInstall)
+              }
               onClick={() =>
                 void run(async () => {
                   await api("/solutions/activate", "POST", candidate);
-                  await refreshAfterChange(
+                  await reconcileSavedChange(
                     isUpdating
                       ? t(
                           "Paquete actualizado. Las pantallas están disponibles en este espacio.",

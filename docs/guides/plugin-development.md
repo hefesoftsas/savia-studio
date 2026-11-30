@@ -285,6 +285,9 @@ Solution package reviews and exports belong to the workspace where they started.
 If you leave that workspace while a file is being read, Studio discards the
 unfinished review. An installation already sent to the server can finish in its
 original workspace. Studio reads its updated inventory when you return.
+If the server confirms a change and the catalog refresh fails, Studio reports
+that the change was saved. **Refresh catalog** retries the read and restores
+package actions once the current state loads.
 
 Projects are saved automatically on the server, scoped to the signed-in principal
 and workspace. **Create plugin** lists saved projects and offers a new project.

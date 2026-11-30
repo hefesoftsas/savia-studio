@@ -87,6 +87,80 @@ it("requires a preview and explicit installation, then refreshes objects", async
     "Paquete instalado",
   );
 });
+
+it.each([
+  {
+    operation: "installation",
+    before: "Habilitar Servicios",
+    after: "Desactivar Servicios",
+    write: "/solutions/activate",
+    installed: false,
+    success: "Paquete instalado",
+  },
+  {
+    operation: "deactivation",
+    before: "Desactivar Servicios",
+    after: "Activar Servicios",
+    write: "/solutions/service",
+    installed: true,
+    success: "Paquete desactivado",
+  },
+])(
+  "recovers the catalog without repeating a confirmed $operation",
+  async ({ before, after, write, installed, success }) => {
+    let committed = false;
+    let catalogAvailable = false;
+    let installation = installed ? { version: "1.0.0", enabled: true } : null;
+    vi.mocked(api).mockImplementation(async (url) => {
+      if (url === "/solutions") {
+        if (committed && !catalogAvailable)
+          throw new Error("Catalog unavailable");
+        return { data: [{ manifest, installed: installation }] };
+      }
+      if (url === "/solutions/activation-preview") return { data: preview };
+      if (url === write) {
+        committed = true;
+        installation = { version: "1.0.0", enabled: !installed };
+        return { data: {} };
+      }
+      throw new Error(`Unexpected API request: ${url}`);
+    });
+    const changed = vi.fn();
+    if (installed)
+      changed.mockRejectedValueOnce(new Error("Screens unavailable"));
+    render(<SolutionManager onChanged={changed} />);
+    fireEvent.click(await screen.findByRole("button", { name: before }));
+    if (!installed) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Confirmar habilitación" }),
+      );
+    }
+
+    const status = "El cambio se guardó. No pudimos actualizar el catálogo.";
+    expect(await screen.findByText(status)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: before })).toBeDisabled();
+    expect(screen.getByLabelText("Importar JSON")).toBeDisabled();
+
+    const refresh = screen.getByRole("button", { name: "Actualizar catálogo" });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(screen.getByText(status)).toBeVisible();
+    expect(screen.getByRole("button", { name: before })).toBeDisabled();
+
+    catalogAvailable = true;
+    fireEvent.click(refresh);
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(success),
+    );
+    expect(screen.queryByText(status)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: after })).toBeEnabled();
+    expect(screen.getByLabelText("Importar JSON")).toBeEnabled();
+    expect(
+      vi.mocked(api).mock.calls.filter(([url]) => url === write),
+    ).toHaveLength(1);
+  },
+);
 it("drops an imported manifest if the tenant changes while its file is being read", async () => {
   vi.mocked(api).mockImplementation(async (url) => {
     if (url === "/solutions") return { data: [{ manifest, installed: null }] };
