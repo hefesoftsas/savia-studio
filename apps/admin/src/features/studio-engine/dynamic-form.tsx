@@ -268,6 +268,8 @@ export type DynamicFormProps = {
   ephemeralDraft?: boolean;
   object: StudioObject;
   values?: Record<string, unknown>;
+  /** Let the host discard a validation before a save or step change begins. */
+  isSubmissionCurrent?: () => boolean;
   onSave: (
     data: Record<string, unknown>,
     previous?: StudioRecord,
@@ -326,6 +328,7 @@ export default function DynamicForm(props: DynamicFormProps) {
 function StepForm({
   object,
   values = EMPTY_VALUES,
+  isSubmissionCurrent,
   onSave,
   onPersistAttachments,
   onUploadTemporaryAttachment,
@@ -851,7 +854,8 @@ function StepForm({
                   if (
                     cancelledRef.current ||
                     submittedAttachments.current ||
-                    !validation.isCurrent()
+                    !validation.isCurrent() ||
+                    isSubmissionCurrent?.() === false
                   )
                     return;
                   setError("");
