@@ -1052,9 +1052,7 @@ export default function CollectionSourcesPanel({
                         value={sourceKind}
                         onChange={(e) => {
                           const kind = e.target.value as
-                            | "jsonapi"
-                            | "mcp"
-                            | DatabaseKind;
+                            "jsonapi" | "mcp" | DatabaseKind;
                           setSourceKind(kind);
                           if (isDatabaseKind(kind)) {
                             setPgPort(String(databaseKinds[kind].port));
@@ -1767,10 +1765,7 @@ export default function CollectionSourcesPanel({
                         onChange={(e) =>
                           setMode(
                             e.target.value as
-                              | "domain"
-                              | "jsonapi"
-                              | "mcp"
-                              | DatabaseKind,
+                              "domain" | "jsonapi" | "mcp" | DatabaseKind,
                           )
                         }
                       >
