@@ -141,6 +141,17 @@ export const settingsMessages = {
       "To assign an organization to this user, remove their administrator role in the Platform access tab.",
       "Para atribuir uma organização a este usuário, remova a função de administrador na aba Acesso de plataforma.",
     ],
+  "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.":
+    [
+      "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
+      "The saved assignment changed. Your selection is preserved. Reset it to review the current assignment before transferring.",
+      "A atribuição salva mudou. Sua seleção foi mantida. Redefina-a para revisar a atribuição atual antes de transferir.",
+    ],
+  "Restablecer selección": [
+    "Restablecer selección",
+    "Reset selection",
+    "Redefinir seleção",
+  ],
   "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.":
     [
       "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.",

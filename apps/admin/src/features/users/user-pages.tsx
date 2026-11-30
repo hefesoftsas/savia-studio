@@ -9,7 +9,7 @@ import {
 import { UserAccessRoles } from "./user-access-roles";
 import { useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Ban,
   CircleAlert,
@@ -1459,6 +1459,7 @@ function UserMembershipEditor() {
   const [role, setRole] = useState<AgencyAccessRole>("viewer");
   const [pending, setPending] = useState(false);
   const [transferError, setTransferError] = useState<UserSubmissionError>();
+  const [assignmentChanged, setAssignmentChanged] = useState(false);
   const { data: tenants = [] } = useGetList<TenantRecord>(
     "tenants",
     {
@@ -1471,7 +1472,16 @@ function UserMembershipEditor() {
   );
   const membership = record?.memberships[0];
   const assignedTenantId = membership ? String(membership.tenantId) : "";
-  const savedRole = membership?.role;
+  const savedRole =
+    membership?.role === "agency_admin"
+      ? "tenant_admin"
+      : (membership?.role ?? "viewer");
+  const latestAssignment = useRef<{
+    userId: string;
+    platformAdmin: boolean;
+    tenantId: string;
+    role: AgencyAccessRole;
+  } | null>(null);
   const onlyTenant = tenants.length === 1 ? tenants[0] : undefined;
   const fixedTenant =
     onlyTenant &&
@@ -1483,17 +1493,57 @@ function UserMembershipEditor() {
   const destinationId = Number(selectedTenant?.id);
   const canTransfer =
     !record?.platformAdmin &&
+    !assignmentChanged &&
     !pending &&
     Number.isSafeInteger(destinationId) &&
     destinationId > 0;
 
   useEffect(() => {
-    setRole(
-      savedRole === "agency_admin" ? "tenant_admin" : (savedRole ?? "viewer"),
-    );
-    setTenantId(assignedTenantId);
-    setTransferError(undefined);
-  }, [record?.id, record?.platformAdmin, savedRole, assignedTenantId]);
+    if (!record) return;
+    const nextAssignment = {
+      userId: String(record.id),
+      platformAdmin: record.platformAdmin,
+      tenantId: assignedTenantId,
+      role: savedRole,
+    };
+    const previousAssignment = latestAssignment.current;
+    latestAssignment.current = nextAssignment;
+    if (
+      !previousAssignment ||
+      previousAssignment.userId !== nextAssignment.userId ||
+      previousAssignment.platformAdmin !== nextAssignment.platformAdmin
+    ) {
+      setTenantId(nextAssignment.tenantId);
+      setRole(nextAssignment.role);
+      setAssignmentChanged(false);
+      setTransferError(undefined);
+      return;
+    }
+    if (
+      previousAssignment.tenantId !== nextAssignment.tenantId ||
+      previousAssignment.role !== nextAssignment.role
+    ) {
+      setTransferError(undefined);
+      if (
+        assignmentChanged ||
+        tenantId !== previousAssignment.tenantId ||
+        role !== previousAssignment.role
+      ) {
+        setAssignmentChanged(true);
+      } else {
+        setTenantId(nextAssignment.tenantId);
+        setRole(nextAssignment.role);
+      }
+    }
+  }, [
+    record?.id,
+    record?.platformAdmin,
+    assignedTenantId,
+    savedRole,
+    tenantId,
+    role,
+    assignmentChanged,
+  ]);
 
   if (!record) return null;
 
@@ -1506,6 +1556,13 @@ function UserMembershipEditor() {
         tenantId: destinationId,
         role,
       });
+      latestAssignment.current = {
+        userId: String(record.id),
+        platformAdmin: record.platformAdmin,
+        tenantId: String(destinationId),
+        role,
+      };
+      setAssignmentChanged(false);
       notify(
         translate("savia.users.notifications.tenantUpdated", {
           _: "Asignación de tenant actualizada.",
@@ -1525,6 +1582,11 @@ function UserMembershipEditor() {
 
   const roleChoices = getTenantRoleChoices(translate);
   const tenantLabel = translate("savia.users.fields.tenant", { _: "Tenant" });
+  const resetAssignmentDraft = () => {
+    setTenantId(assignedTenantId);
+    setRole(savedRole);
+    setAssignmentChanged(false);
+  };
 
   return (
     <UserSection
@@ -1566,65 +1628,86 @@ function UserMembershipEditor() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-3 rounded-lg border p-3 md:col-span-2 md:grid-cols-[1fr_220px_auto] md:items-end">
-          <label className="grid gap-2 text-sm font-medium">
-            {tenantLabel}
-            {fixedTenant ? (
-              <span className="rounded-md border px-3 py-2 font-normal">
-                {fixedTenant.name}
-              </span>
-            ) : (
-              <TenantTransferPicker
-                label={tenantLabel}
-                tenants={tenants}
-                selected={selectedTenant}
-                onSelect={setTenantId}
-                disabled={pending}
-              />
-            )}
-          </label>
-          <label className="grid gap-2 text-sm font-medium">
-            {translate("savia.users.fields.role", { _: "Rol" })}
-            <Select
-              value={role}
-              disabled={pending}
-              onValueChange={(value) => {
-                const choice = roleChoices.find(
-                  (candidate) => candidate.id === value,
-                );
-                if (choice) setRole(choice.id);
-              }}
+        <>
+          {assignmentChanged && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground md:col-span-2"
             >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {roleChoices.map((choice) => (
-                  <SelectItem key={choice.id} value={choice.id}>
-                    {choice.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          <Button
-            type="button"
-            disabled={!canTransfer}
-            onClick={() => void transferMembership()}
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-          >
-            <Plus className="size-4" />
-            <span className="sr-only sm:not-sr-only">
-              {record.memberships.length
-                ? translate("savia.users.actions.transfer", {
-                    _: "Transferir usuario",
-                  })
-                : translate("savia.users.actions.assignTenant", {
-                    _: "Asignar tenant",
-                  })}
-            </span>
-          </Button>
-        </div>
+              <p>
+                {t(
+                  "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={resetAssignmentDraft}
+              >
+                {t("Restablecer selección")}
+              </Button>
+            </div>
+          )}
+          <div className="grid gap-3 rounded-lg border p-3 md:col-span-2 md:grid-cols-[1fr_220px_auto] md:items-end">
+            <label className="grid gap-2 text-sm font-medium">
+              {tenantLabel}
+              {fixedTenant ? (
+                <span className="rounded-md border px-3 py-2 font-normal">
+                  {fixedTenant.name}
+                </span>
+              ) : (
+                <TenantTransferPicker
+                  label={tenantLabel}
+                  tenants={tenants}
+                  selected={selectedTenant}
+                  onSelect={setTenantId}
+                  disabled={pending}
+                />
+              )}
+            </label>
+            <label className="grid gap-2 text-sm font-medium">
+              {translate("savia.users.fields.role", { _: "Rol" })}
+              <Select
+                value={role}
+                disabled={pending}
+                onValueChange={(value) => {
+                  const choice = roleChoices.find(
+                    (candidate) => candidate.id === value,
+                  );
+                  if (choice) setRole(choice.id);
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {roleChoices.map((choice) => (
+                    <SelectItem key={choice.id} value={choice.id}>
+                      {choice.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+            <Button
+              type="button"
+              disabled={!canTransfer}
+              onClick={() => void transferMembership()}
+              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+            >
+              <Plus className="size-4" />
+              <span className="sr-only sm:not-sr-only">
+                {record.memberships.length
+                  ? translate("savia.users.actions.transfer", {
+                      _: "Transferir usuario",
+                    })
+                  : translate("savia.users.actions.assignTenant", {
+                      _: "Asignar tenant",
+                    })}
+              </span>
+            </Button>
+          </div>
+        </>
       )}
       {!record.platformAdmin && (
         <UserSubmissionAlert error={transferError} className="md:col-span-2" />
