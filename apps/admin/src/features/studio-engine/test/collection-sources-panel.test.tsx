@@ -446,6 +446,41 @@ it("uses each successful linked-layout receipt as the next save baseline", async
     email: { ...object.config.fields.email, label: "Correo electrónico" },
   });
 });
+it("signals linked-layout conflicts while preserving the failed draft", async () => {
+  const initial = { ...object, version: 4 };
+  const transport = vi.fn(async () =>
+    Response.json(
+      { error: "El diseño cambió; recarga antes de guardar." },
+      { status: 409 },
+    ),
+  );
+  const saved = vi.fn();
+  const conflict = vi.fn();
+  const busy: boolean[] = [];
+  setStudioRuntime({ embedded: true, tenantId: 0, transport });
+  mount(
+    <CollectionLayoutDesigner
+      object={initial}
+      onSaved={saved}
+      onConflict={conflict}
+      onBusyChange={(value) => busy.push(value)}
+    />,
+  );
+
+  const email = screen.getByRole("textbox", {
+    name: "Nombre visible de email",
+  });
+  fireEvent.change(email, { target: { value: "Correo de contacto" } });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar diseño" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "El diseño cambió; recarga antes de guardar.",
+  );
+  expect(email).toHaveValue("Correo de contacto");
+  expect(conflict).toHaveBeenCalledOnce();
+  expect(busy).toEqual([true, false]);
+  expect(saved).not.toHaveBeenCalled();
+});
 it("uses server capability metadata before legacy fallback", () => {
   const bound = {
     ...object,

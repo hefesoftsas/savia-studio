@@ -186,6 +186,118 @@ it("previews rename, preserves data on publish and restores archived fields", as
   expect(restored.legacy).toBe("Valor conservado");
   expect(restored.renamed).toBeUndefined();
 });
+it("reports stale schema previews and writes before validating obsolete field migrations", async () => {
+  const original = (
+    await json("/objects", "POST", {
+      name: "schema_conflict",
+      label: "Schema conflict",
+      config: makeConfig({
+        name: { type: "Textbox", label: "Name" },
+        legacy: { type: "Textbox", label: "Legacy" },
+      }),
+    })
+  ).data;
+  const record = (
+    await json("/records/schema_conflict", "POST", {
+      name: "Before",
+      legacy: "kept",
+    })
+  ).data;
+  const concurrent = await json("/objects/schema_conflict", "PUT", {
+    ...original,
+    config: makeConfig({
+      name: original.config.fields.name,
+      renamed: original.config.fields.legacy,
+    }),
+    migration: { rename: { legacy: "renamed" } },
+  });
+  expect(concurrent.data.version).toBe(2);
+
+  const staleDefinition = {
+    ...original,
+    config: makeConfig({ name: original.config.fields.name }),
+  };
+  const staleMigration = { rename: {}, drop: [] };
+  const preview = await request("/objects/schema_conflict/preview", "POST", {
+    object: staleDefinition,
+    migration: staleMigration,
+  });
+  const previewError: any = await preview.json();
+  expect(preview.status, JSON.stringify(previewError)).toBe(409);
+  expect(previewError).toMatchObject({
+    code: "SCHEMA_VERSION_CONFLICT",
+    error: expect.any(String),
+  });
+
+  const staleRename = await request(
+    "/objects/schema_conflict/preview",
+    "POST",
+    {
+      object: {
+        ...staleDefinition,
+        config: makeConfig({
+          name: original.config.fields.name,
+          custom: { type: "Textbox", label: "Custom" },
+        }),
+      },
+      migration: { rename: { legacy: "custom" }, drop: ["renamed"] },
+    },
+  );
+  const renameError: any = await staleRename.json();
+  expect(staleRename.status, JSON.stringify(renameError)).toBe(409);
+  expect(renameError.code).toBe("SCHEMA_VERSION_CONFLICT");
+
+  const stalePut = await request("/objects/schema_conflict", "PUT", {
+    ...staleDefinition,
+    migration: staleMigration,
+  });
+  const putError: any = await stalePut.json();
+  expect(stalePut.status, JSON.stringify(putError)).toBe(409);
+  expect(putError).toMatchObject({
+    code: "SCHEMA_VERSION_CONFLICT",
+    error: expect.any(String),
+  });
+
+  const staleRestore = await request(
+    "/objects/schema_conflict/restore",
+    "POST",
+    {
+      version: original.version,
+      targetVersion: original.version,
+    },
+  );
+  const restoreError: any = await staleRestore.json();
+  expect(staleRestore.status, JSON.stringify(restoreError)).toBe(409);
+  expect(restoreError).toMatchObject({
+    code: "SCHEMA_VERSION_CONFLICT",
+    error: expect.any(String),
+  });
+
+  const sameVersionInvalid = await request("/objects/schema_conflict", "PUT", {
+    ...concurrent.data,
+    config: makeConfig({ name: concurrent.data.config.fields.name }),
+    migration: {},
+  });
+  expect(sameVersionInvalid.status).toBe(422);
+
+  const versionlessPreview = await json(
+    "/objects/schema_conflict/preview",
+    "POST",
+    {
+      object: { ...concurrent.data, version: undefined },
+      migration: {},
+    },
+  );
+  expect(versionlessPreview.data.valid).toBe(true);
+  expect(
+    (await json(`/records/schema_conflict/${record.id}`)).data,
+  ).toMatchObject({ name: "Before", renamed: "kept" });
+  expect(
+    (await json("/objects/schema_conflict/versions")).data.map(
+      (version: any) => version.version,
+    ),
+  ).toEqual([2, 1]);
+});
 it("combines numeric filters and groups across 1000 records with complete pagination", async () => {
   await json("/objects", "POST", {
     name: "volume",

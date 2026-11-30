@@ -14,6 +14,14 @@ const object: StudioObject = {
   version: 1,
   config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
 };
+const versionConflict = () =>
+  Response.json(
+    {
+      code: "SCHEMA_VERSION_CONFLICT",
+      error: "Otra persona cambió la estructura. Recarga el diseñador.",
+    },
+    { status: 409 },
+  );
 
 afterEach(() => {
   cleanup();
@@ -22,12 +30,16 @@ afterEach(() => {
 
 function mountDesigner(initial = object, firstPublication?: Promise<void>) {
   let stored = initial;
+  const catalogReload = vi.fn(async () => Response.json({ data: [stored] }));
+  const previewVersions: number[] = [];
   const publications: (StudioObject & {
     migration: { rename: Record<string, string>; drop: string[] };
   })[] = [];
   const transport = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/objects/estimates/preview") {
-      const { migration } = JSON.parse(String(init?.body));
+      const { migration, object: candidate } = JSON.parse(String(init?.body));
+      previewVersions.push(candidate.version);
+      if (candidate.version !== stored.version) return versionConflict();
       if (
         Object.keys(migration.rename).some(
           (field) => !stored.config.fields[field],
@@ -44,12 +56,7 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
       const { migration, ...body } = JSON.parse(String(init.body));
       publications.push({ ...body, migration });
       if (publications.length === 1) await firstPublication;
-      if (body.version !== stored.version) {
-        return Response.json(
-          { error: "Otra persona cambió la estructura. Recarga el diseñador." },
-          { status: 409 },
-        );
-      }
+      if (body.version !== stored.version) return versionConflict();
       stored = { ...body, version: (stored.version ?? 1) + 1 };
       return Response.json({ data: stored });
     }
@@ -69,6 +76,9 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
       stored = { ...object, version: body.version + 1 };
       return Response.json({ data: stored });
     }
+    if (path === "/api/objects" && init?.cache === "no-store") {
+      return catalogReload();
+    }
     return Response.json({ data: [stored] });
   });
   const saved = vi.fn();
@@ -83,11 +93,13 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
   setStudioRuntime({ embedded: true, tenantId: 1, transport });
   const { rerender } = render(editor(initial));
   return {
+    catalogReload,
+    previewVersions,
     saved,
     publications,
-    updateFromCatalog(value: StudioObject) {
+    changeOnServer(value: StudioObject, syncCatalog = false) {
       stored = value;
-      rerender(editor(value));
+      if (syncCatalog) rerender(editor(value));
     },
   };
 }
@@ -146,17 +158,67 @@ it("does not replay a field migration after it has published", async () => {
 });
 
 it("keeps the draft on its own baseline when the catalog refreshes in the background", async () => {
-  const { saved, publications, updateFromCatalog } = mountDesigner();
+  const { saved, publications, previewVersions, changeOnServer } =
+    mountDesigner();
   addField("Número", "quantity");
-  updateFromCatalog({ ...object, version: 2 });
+  changeOnServer({ ...object, version: 2 }, true);
   publish();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Recarga el diseñador",
-  );
-  expect(publications[0].version).toBe(1);
+  await screen.findByRole("button", { name: "Recargar y descartar borrador" });
+  expect(previewVersions).toEqual([1]);
+  expect(publications).toHaveLength(0);
   expect(saved).not.toHaveBeenCalled();
   expect(screen.getByText("2 campos · v 1")).toBeInTheDocument();
+});
+
+it("reloads the current server design after a write conflict, preserving the draft when reload fails", async () => {
+  const firstPublication = Promise.withResolvers<void>();
+  const { publications, saved, catalogReload, changeOnServer } = mountDesigner(
+    object,
+    firstPublication.promise,
+  );
+  addField("Número", "quantity");
+  publish();
+  await waitFor(() => expect(publications).toHaveLength(1));
+  changeOnServer({
+    ...object,
+    version: 2,
+    config: makeConfig({
+      ...object.config.fields,
+      reference: { type: "Textbox", label: "Referencia publicada" },
+    }),
+  });
+  firstPublication.resolve();
+
+  const reload = await screen.findByRole("button", {
+    name: "Recargar y descartar borrador",
+  });
+  expect(screen.getByText("2 campos · v 1")).toBeInTheDocument();
+  catalogReload.mockResolvedValueOnce(
+    Response.json({ error: "Temporary failure" }, { status: 503 }),
+  );
+  fireEvent.click(reload);
+  await screen.findByText(
+    "No se pudo recargar el formulario. Tu borrador se conserva.",
+  );
+  expect(screen.getByText("2 campos · v 1")).toBeInTheDocument();
+
+  fireEvent.click(reload);
+  await screen.findByText("Referencia publicada");
+  expect(screen.getByText("2 campos · v 2")).toBeInTheDocument();
+  expect(publications).toHaveLength(1);
+  expect(saved).not.toHaveBeenCalled();
+  expect(catalogReload).toHaveBeenCalledTimes(2);
+
+  addField("Moneda", "price");
+  publish();
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(publications[1].version).toBe(2);
+  expect(Object.keys(publications[1].config.fields)).toEqual([
+    "name",
+    "reference",
+    "price",
+  ]);
 });
 
 it("opens the restored configuration and uses its committed version for the next edit", async () => {
