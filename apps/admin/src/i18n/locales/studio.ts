@@ -2348,6 +2348,11 @@ export const studioMessages = {
     "Form published",
     "Formulário publicado",
   ],
+  "No se pudo confirmar la nueva versión del formulario.": [
+    "No se pudo confirmar la nueva versión del formulario.",
+    "We couldn't confirm the new form version.",
+    "Não foi possível confirmar a nova versão do formulário.",
+  ],
   "Publicando…": ["Publicando…", "Publishing…", "Publicando…"],
   Publicar: ["Publicar", "Publish", "Publicar"],
   "Ajustes: pasos, columnas, secciones y resultados": [

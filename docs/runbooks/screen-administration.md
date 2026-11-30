@@ -25,6 +25,13 @@ The form designer inherits the active workspace theme, including the unused
 space below its canvas and panels. Its container uses the shared background
 token so it remains consistent in both light and dark mode.
 
+After you publish a form or save a linked collection layout, Studio uses the
+version confirmed by the server for your next save. Changes you make while a
+save is pending stay in the draft. Studio applies a published field migration
+once. Restoring from **Versions** opens the restored form as the new current
+version. A background refresh keeps the draft on the version it was opened
+with until you reload or successfully save it.
+
 Guided record forms use the active theme for question labels, hints, review,
 and save confirmation. Text and keyboard focus remain readable in both light
 and dark mode, including workspaces with custom branding.
