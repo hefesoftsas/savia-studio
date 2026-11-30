@@ -8,6 +8,7 @@ import { accessMessages } from "@/i18n/locales/access";
 import { EffectivePermissions } from "./effective-permissions";
 import { useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
+import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
 import { useOnlineStatus } from "@/offline/use-online-status";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
@@ -47,10 +48,13 @@ export function AssignmentEditor({
   onSaved: () => void;
 }) {
   const t = useMessages(accessMessages);
-  const [members, setMembers] = useState<
-      Awaited<ReturnType<AccessControlClient["getMembers"]>>
-    >([]),
-    [principal, setPrincipal] = useState("");
+  const [members, setMembers] =
+    useState<Awaited<ReturnType<AccessControlClient["getMembers"]>>>();
+  const [membersError, setMembersError] = useState(false);
+  const [membersRetry, setMembersRetry] = useState(0);
+  const [principal, setPrincipal] = useState("");
+  const [assignmentsError, setAssignmentsError] = useState(false);
+  const [assignmentsRetry, setAssignmentsRetry] = useState(0);
   const [selection, setSelection] = useState<string[]>([]),
     [snapshot, setSnapshot] = useState<AssignmentSnapshot>(),
     [error, setError] = useState(""),
@@ -88,24 +92,26 @@ export function AssignmentEditor({
   });
   useEffect(() => {
     let active = true;
+    setMembersError(false);
     client
       .getMembers(scope)
       .then((m) => {
         if (active) setMembers(m);
       })
-      .catch((e) => {
-        if (active) setError(String(e.message));
+      .catch(() => {
+        if (active) setMembersError(true);
       });
     return () => {
       active = false;
     };
-  }, [scope, client, remoteVersion]);
+  }, [scope, client, remoteVersion, membersRetry]);
   useEffect(() => {
     let active = true;
     setSnapshot(undefined);
     setSelection([]);
     setConflict(false);
     setMessage("");
+    setAssignmentsError(false);
     if (principal)
       client
         .getAssignments(scope, principal)
@@ -115,13 +121,13 @@ export function AssignmentEditor({
             setSnapshot(a);
           }
         })
-        .catch((e) => {
-          if (active) setError(String(e.message));
+        .catch(() => {
+          if (active) setAssignmentsError(true);
         });
     return () => {
       active = false;
     };
-  }, [scope, principal, client, remoteVersion]);
+  }, [scope, principal, client, remoteVersion, assignmentsRetry]);
   async function reviewUnavailableRoles() {
     if (
       !snapshot ||
@@ -212,17 +218,26 @@ export function AssignmentEditor({
             setConflict(false);
             setMessage("");
             setError("");
+            setAssignmentsError(false);
             setPrincipal(e.target.value);
           }}
         >
           <option value="">{t("Select a user")}</option>
-          {members.map((m) => (
+          {members?.map((m) => (
             <option key={m.id} value={m.id}>
               {m.displayName} — {m.email}
             </option>
           ))}
         </select>
       </label>
+      <ReadRefreshStatus
+        refreshing={!members && !membersError}
+        error={
+          membersError ? t("Could not load workspace members.") : undefined
+        }
+        onRetry={() => setMembersRetry((value) => value + 1)}
+        retryDisabled={!online}
+      />
       {principal && (
         <section className="space-y-2">
           <h3 className="text-sm font-medium">{t("System roles")}</h3>
@@ -246,6 +261,18 @@ export function AssignmentEditor({
             )}
           </p>
         </section>
+      )}
+      {principal && (
+        <ReadRefreshStatus
+          refreshing={!snapshot && !assignmentsError}
+          error={
+            assignmentsError
+              ? t("Could not load assignments for this user.")
+              : undefined
+          }
+          onRetry={() => setAssignmentsRetry((value) => value + 1)}
+          retryDisabled={!online}
+        />
       )}
       {principal && (
         <fieldset disabled={!online || busy || !snapshot} className="space-y-4">

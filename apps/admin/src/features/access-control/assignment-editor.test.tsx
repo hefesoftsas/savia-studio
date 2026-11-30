@@ -8,12 +8,77 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { AssignmentEditor } from "./assignment-editor";
+import { ApiClientError } from "@/api/api-client";
 import type {
   AccessControlClient,
   AccessRole,
 } from "@/api/access-control-client";
 
 afterEach(cleanup);
+
+it.each(["members", "assignments"] as const)(
+  "retries a failed %s read independently",
+  async (failedRead) => {
+    const getMembers = vi
+      .fn()
+      .mockResolvedValue([
+        { id: "member", displayName: "Ada", email: "ada@example.test" },
+      ]);
+    const getAssignments = vi
+      .fn()
+      .mockResolvedValue({ revision: 2, roleIds: ["reader"] });
+    const replaceAssignments = vi.fn();
+    const error = new Error("Network interrupted");
+    if (failedRead === "members") getMembers.mockRejectedValueOnce(error);
+    else getAssignments.mockRejectedValueOnce(error);
+    const client = {
+      getMembers,
+      getAssignments,
+      getEffective: async () => ({ grants: [] }),
+      replaceAssignments,
+    } as unknown as AccessControlClient;
+    const roles = [
+      { id: "reader", label: "Reader", enabled: true, protected: false },
+    ] as AccessRole[];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssignmentEditor
+          scope="tenant:101"
+          client={client}
+          roles={roles}
+          onSaved={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const selectMember = async () => {
+      await screen.findByRole("option", { name: "Ada — ada@example.test" });
+      fireEvent.change(screen.getByLabelText("User"), {
+        target: { value: "member" },
+      });
+    };
+    if (failedRead === "assignments") await selectMember();
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    if (failedRead === "assignments") {
+      const save = screen.getByRole("button", { name: "Save assignments" });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(replaceAssignments).not.toHaveBeenCalled();
+    }
+    fireEvent.click(retry);
+
+    if (failedRead === "members") await selectMember();
+    const reader = await screen.findByRole("checkbox", { name: "Reader" });
+    await vi.waitFor(() => expect(reader).toBeChecked());
+    expect(reader).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(getMembers).toHaveBeenCalledTimes(failedRead === "members" ? 2 : 1);
+    expect(getAssignments).toHaveBeenCalledTimes(
+      failedRead === "assignments" ? 2 : 1,
+    );
+  },
+);
+
 it("saves multiple custom roles without editing the protected role", async () => {
   const replaceAssignments = vi.fn().mockResolvedValue({ revision: 3 });
   const client = {
@@ -243,6 +308,61 @@ it.each([
     expect(readerChoice).not.toBeChecked();
     expect(replaceAssignments).not.toHaveBeenCalled();
   }
+});
+
+it("keeps the draft until an assignment conflict is explicitly reloaded", async () => {
+  const replaceAssignments = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiClientError(409, "ACCESS_CHANGED", "Reload before saving."),
+    );
+  const client = {
+    getMembers: async () => [
+      { id: "member", displayName: "Ada", email: "ada@example.test" },
+    ],
+    getAssignments: vi
+      .fn()
+      .mockResolvedValueOnce({ revision: 2, roleIds: ["reader"] })
+      .mockResolvedValue({ revision: 3, roleIds: ["editor"] }),
+    getEffective: async () => ({ grants: [] }),
+    replaceAssignments,
+  } as unknown as AccessControlClient;
+  const roles = [
+    { id: "reader", label: "Reader", enabled: true, protected: false },
+    { id: "editor", label: "Editor", enabled: true, protected: false },
+  ] as AccessRole[];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={roles}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  fireEvent.change(screen.getByLabelText("User"), {
+    target: { value: "member" },
+  });
+  const reader = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader).toBeChecked());
+  const editor = screen.getByRole("checkbox", { name: "Editor" });
+  fireEvent.click(editor);
+  const save = screen.getByRole("button", { name: "Save assignments" });
+  fireEvent.click(save);
+
+  const reload = await screen.findByRole("button", {
+    name: "Reload and discard draft",
+  });
+  expect(reader).toBeChecked();
+  expect(editor).toBeChecked();
+  expect(save).toBeDisabled();
+  fireEvent.click(reload);
+  await vi.waitFor(() => expect(save).toBeEnabled());
+  expect(reader).not.toBeChecked();
+  expect(editor).toBeChecked();
+  expect(replaceAssignments).toHaveBeenCalledOnce();
 });
 
 it("allows changing a full role selection without sending more than 100 roles", async () => {
