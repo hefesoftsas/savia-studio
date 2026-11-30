@@ -16,7 +16,7 @@ import {
   type FormEvent,
 } from "react";
 import { parseTenantSlugFromHostname } from "@savia/tenant-host";
-import { colorThemes } from "@savia/tenant-host/color-theme";
+import { colorThemes, isColorTheme } from "@savia/tenant-host/color-theme";
 import { TenantAccessUrl } from "./tenant-access-url";
 import {
   Building2,
@@ -40,6 +40,13 @@ import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useTenantBranding } from "./tenant-branding-provider";
 import "./tenant-branding.css";
@@ -57,6 +64,20 @@ type Tenant = {
   isActive?: boolean | number;
 };
 type Asset = "logo" | "cover" | "login-animation";
+
+function PaletteSwatches({ colors }: { colors: readonly string[] }) {
+  return (
+    <span aria-hidden="true" className="flex shrink-0 gap-0.5">
+      {colors.map((color) => (
+        <span
+          key={color}
+          className="size-3.5 rounded-full border border-foreground/20"
+          style={{ backgroundColor: color }}
+        />
+      ))}
+    </span>
+  );
+}
 
 function BrandingActionButton({
   children,
@@ -648,6 +669,9 @@ function BrandingEditor({
       </>
     );
   const disabled = !canManage || !!pending;
+  const defaultPalette =
+    colorThemes.find((theme) => theme.id === draft.defaultColorTheme) ??
+    colorThemes[0];
   const previewStyle = {
     "--brand-preview-primary": draft.primaryColor,
     "--brand-preview-foreground": brandingForeground(draft.primaryColor),
@@ -781,22 +805,39 @@ function BrandingEditor({
                 <label htmlFor="branding-default-color-theme">
                   {tabT("Paleta predeterminada")}
                 </label>
-                <select
-                  id="branding-default-color-theme"
+                <Select
                   value={draft.defaultColorTheme}
-                  onChange={(event) =>
-                    edit(
-                      "defaultColorTheme",
-                      event.target.value as TenantBranding["defaultColorTheme"],
-                    )
-                  }
+                  disabled={disabled}
+                  onValueChange={(value) => {
+                    if (isColorTheme(value)) edit("defaultColorTheme", value);
+                  }}
                 >
-                  {colorThemes.map((theme) => (
-                    <option key={theme.id} value={theme.id}>
-                      {tabT(theme.label)}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    id="branding-default-color-theme"
+                    className="min-h-11 w-full bg-background"
+                  >
+                    <SelectValue>
+                      <PaletteSwatches colors={defaultPalette.swatches} />
+                      {tabT(defaultPalette.label)}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent
+                    className="max-h-[min(24rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width)"
+                    collisionPadding={12}
+                  >
+                    {colorThemes.map((theme) => (
+                      <SelectItem
+                        key={theme.id}
+                        value={theme.id}
+                        textValue={tabT(theme.label)}
+                        className="min-h-11"
+                      >
+                        <PaletteSwatches colors={theme.swatches} />
+                        {tabT(theme.label)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <label htmlFor="branding-default-theme-mode">
                   {tabT("Modo de color predeterminado")}
                 </label>
