@@ -8,31 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOnlineStatus } from "@/offline/use-online-status";
+import { ApiClientError } from "@/api/api-client";
 import type {
   AccessRole,
   AccessCatalog,
   RoleInput,
 } from "@/api/access-control-client";
 import { GrantEditor } from "./grant-editor";
-export function RoleEditor({
-  scope,
-  revision,
-  role,
-  catalog,
-  onSave,
-  onDelete,
-  unavailable = false,
-}: {
-  unavailable?: boolean;
-  scope: string;
-  revision: number;
-  role?: AccessRole;
-  catalog: AccessCatalog;
-  onDelete?: (id: string, revision: number) => Promise<void>;
-  onSave: (input: RoleInput, id?: string) => Promise<unknown>;
-}) {
-  const t = useMessages(accessMessages);
-  const [draft, setDraft] = useState<RoleInput>({
+
+function makeRoleDraft(
+  scope: string,
+  revision: number,
+  role?: AccessRole,
+): RoleInput {
+  return {
     scope,
     expectedRevision: revision,
     name: role?.name ?? "",
@@ -46,11 +35,80 @@ export function RoleEditor({
         predicate,
         fields,
       })) ?? [],
-  });
+  };
+}
+
+export function RoleEditor({
+  scope,
+  revision,
+  role,
+  catalog,
+  onSave,
+  onDelete,
+  onReload,
+  unavailable = false,
+}: {
+  unavailable?: boolean;
+  scope: string;
+  revision: number;
+  role?: AccessRole;
+  catalog: AccessCatalog;
+  onDelete?: (id: string, revision: number) => Promise<void>;
+  onReload?: () => Promise<{ revision: number; role?: AccessRole } | undefined>;
+  onSave: (input: RoleInput, id?: string) => Promise<unknown>;
+}) {
+  const t = useMessages(accessMessages);
+  const [draft, setDraft] = useState(() =>
+    makeRoleDraft(scope, revision, role),
+  );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [reloading, setReloading] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const online = useOnlineStatus();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const stale = conflict || revision !== draft.expectedRevision;
+  const writeBlocked = busy || reloading || !online || unavailable || stale;
+  function reportWriteError(
+    error: unknown,
+    fallback: "Unable to save role" | "Unable to delete role",
+  ) {
+    if (
+      error instanceof ApiClientError &&
+      error.status === 409 &&
+      error.code === "ACCESS_CHANGED"
+    ) {
+      setConflict(true);
+      return;
+    }
+    setError(error instanceof Error ? error.message : t(fallback));
+  }
+  async function reloadDraft() {
+    setReloading(true);
+    setError("");
+    try {
+      const latest = onReload ? await onReload() : { revision, role };
+      if (!latest || (role && !latest.role)) return;
+      setDraft(
+        role
+          ? makeRoleDraft(scope, latest.revision, latest.role)
+          : {
+              ...draft,
+              expectedRevision: latest.revision,
+            },
+      );
+      setConflict(false);
+      setConfirmDelete(false);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : t("Unable to load tenant roles."),
+      );
+    } finally {
+      setReloading(false);
+    }
+  }
   if (role?.protected)
     return <SystemRoleDetails role={role} catalog={catalog} />;
   return (
@@ -59,7 +117,7 @@ export function RoleEditor({
       className="space-y-6"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (busy || !online || unavailable) return;
+        if (writeBlocked) return;
         setError("");
         if (
           draft.grants.some(
@@ -73,7 +131,7 @@ export function RoleEditor({
         try {
           await onSave(draft, role?.id);
         } catch (e) {
-          setError(e instanceof Error ? e.message : t("Unable to save role"));
+          reportWriteError(e, "Unable to save role");
         } finally {
           setBusy(false);
         }
@@ -86,12 +144,30 @@ export function RoleEditor({
           )}
         </p>
       )}
-      {revision !== draft.expectedRevision && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t(
-            "Permissions changed elsewhere. Your draft is preserved; reopen the role before saving.",
+      {stale && !unavailable && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+        >
+          <p>{t("Permissions changed elsewhere. Reload before saving.")}</p>
+          {(onReload || revision !== draft.expectedRevision) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || reloading || !online}
+              onClick={reloadDraft}
+            >
+              {t(
+                reloading
+                  ? "Reloading…"
+                  : role
+                    ? "Reload and discard draft"
+                    : "Reload permissions",
+              )}
+            </Button>
           )}
-        </p>
+        </div>
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -108,7 +184,9 @@ export function RoleEditor({
         </p>
       )}
       <fieldset
-        disabled={busy || role?.protected || !online || unavailable}
+        disabled={
+          busy || reloading || role?.protected || !online || unavailable
+        }
         className="space-y-6"
       >
         <div className="grid gap-4 sm:grid-cols-2">
@@ -198,6 +276,7 @@ export function RoleEditor({
         {!role?.protected && (
           <Button
             type="submit"
+            disabled={writeBlocked}
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           >
             <Save aria-hidden="true" />
@@ -220,19 +299,19 @@ export function RoleEditor({
             type="button"
             variant="destructive"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            disabled={busy || !online}
+            disabled={writeBlocked}
             onClick={async () => {
+              if (writeBlocked) return;
               if (!confirmDelete) {
                 setConfirmDelete(true);
                 return;
               }
+              setError("");
               setBusy(true);
               try {
                 await onDelete(role.id, draft.expectedRevision);
               } catch (e) {
-                setError(
-                  e instanceof Error ? e.message : t("Unable to delete role"),
-                );
+                reportWriteError(e, "Unable to delete role");
               } finally {
                 setBusy(false);
               }

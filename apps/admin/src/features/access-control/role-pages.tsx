@@ -332,6 +332,17 @@ export function RolePages({ services }: { services: AppServices }) {
                     }
                     role={roles.data.roles.find((r) => r.id === selected)}
                     catalog={catalog.data}
+                    onReload={async () => {
+                      if (!isCurrentSession()) return;
+                      const result = await roles.refetch({
+                        throwOnError: true,
+                      });
+                      if (!isCurrentSession() || !result.data) return;
+                      return {
+                        revision: result.data.revision,
+                        role: result.data.roles.find((r) => r.id === selected),
+                      };
+                    }}
                     onDelete={async (id, revision) => {
                       await client.deleteRole(scope, id, revision);
                       await completeRoleChange("Role deleted.");

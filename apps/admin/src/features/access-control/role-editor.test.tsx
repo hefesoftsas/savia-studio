@@ -125,11 +125,14 @@ it("submits a new role from the header action and normalizes its identifier", as
   );
 });
 
-it("preserves an unsaved draft and warns when a remote revision arrives", () => {
+it("blocks stale creation and keeps the draft when permissions are reloaded", () => {
   const onSave = vi.fn();
   const { rerender } = render(
     <RoleEditor scope="tenant:3" revision={1} catalog={[]} onSave={onSave} />,
   );
+  fireEvent.change(screen.getByLabelText("Role name"), {
+    target: { value: "draft" },
+  });
   fireEvent.change(screen.getByLabelText("Display name"), {
     target: { value: "Unsaved changes" },
   });
@@ -140,7 +143,22 @@ it("preserves an unsaved draft and warns when a remote revision arrives", () => 
   expect(screen.getByRole("status")).toHaveTextContent(
     "Permissions changed elsewhere",
   );
+  const save = screen.getByRole("button", { name: "Save role" });
+  expect(save).toBeDisabled();
+  fireEvent.submit(save.closest("form")!);
   expect(onSave).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reload permissions" }));
+  expect(screen.getByLabelText("Display name")).toHaveValue("Unsaved changes");
+  fireEvent.click(save);
+  expect(onSave).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "draft",
+      label: "Unsaved changes",
+      expectedRevision: 2,
+    }),
+    undefined,
+  );
 });
 
 it("does not recreate a role removed in another session", () => {

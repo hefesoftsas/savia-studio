@@ -20,12 +20,11 @@ export const accessMessages = {
     "This role was removed. Your draft is preserved but cannot be saved.",
     "Este papel foi excluído. Seu rascunho foi preservado, mas não pode ser salvo.",
   ],
-  "Permissions changed elsewhere. Your draft is preserved; reopen the role before saving.":
-    [
-      "Los permisos cambiaron en otra sesión. Tu borrador se conserva; vuelve a abrir el rol antes de guardar.",
-      "Permissions changed elsewhere. Your draft is preserved; reopen the role before saving.",
-      "As permissões mudaram em outra sessão. Seu rascunho foi preservado; reabra o papel antes de salvar.",
-    ],
+  "Permissions changed elsewhere. Reload before saving.": [
+    "Los permisos cambiaron en otra sesión. Recarga antes de guardar.",
+    "Permissions changed elsewhere. Reload before saving.",
+    "As permissões mudaram em outra sessão. Recarregue antes de salvar.",
+  ],
   "Tenant roles": ["Roles del tenant", "Tenant roles", "Papéis do tenant"],
   "Select roles created in Roles and permissions for this tenant. They add access to the base role.":
     [

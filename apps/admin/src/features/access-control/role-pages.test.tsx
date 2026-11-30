@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiClientError } from "@/api/api-client";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { RolePages } from "./role-pages";
@@ -77,6 +78,137 @@ it("keeps the same-scope role editor and draft mounted during a transient refres
   );
   expect(screen.getByLabelText("Display name")).toHaveValue("Reviewer draft");
   await waitFor(() => expect(accessClient.listRoles).toHaveBeenCalledTimes(2));
+});
+
+it.each(["save", "delete"] as const)(
+  "reloads the saved role after a %s conflict before accepting another edit",
+  async (operation) => {
+    const role = {
+      id: "reviewer",
+      name: "reviewer",
+      label: "Reviewer",
+      enabled: true,
+      protected: false,
+      grants: [],
+    };
+    accessClient.listRoles
+      .mockResolvedValueOnce({ roles: [role], revision: 1 })
+      .mockResolvedValue({
+        roles: [{ ...role, label: "Updated reviewer" }],
+        revision: 2,
+      });
+    accessClient.getCatalog.mockResolvedValue([]);
+    accessClient.saveRole.mockResolvedValue({ id: role.id, revision: 3 });
+    const write =
+      operation === "save" ? accessClient.saveRole : accessClient.deleteRole;
+    write.mockRejectedValueOnce(
+      new ApiClientError(409, "ACCESS_CHANGED", "Reload before saving."),
+    );
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({
+        data: [{ id: "workspace", tenantId: 101, label: "Workspace" }],
+      }),
+    };
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RolePages services={{ apiClient, queryClient } as never} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewer" }));
+    const label = screen.getByLabelText("Display name");
+    const save = screen.getByRole("button", { name: "Save role" });
+    fireEvent.change(label, { target: { value: "Unsaved name" } });
+    if (operation === "save") {
+      fireEvent.click(save);
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Delete role" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Confirm delete role" }),
+      );
+    }
+    const reload = await screen.findByRole("button", {
+      name: "Reload and discard draft",
+    });
+    expect(label).toHaveValue("Unsaved name");
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /^(Confirm delete|Delete) role$/ }),
+    ).toBeDisabled();
+    expect(write).toHaveBeenCalledOnce();
+
+    fireEvent.click(reload);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Display name")).toHaveValue(
+        "Updated reviewer",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Display name"), {
+      target: { value: "New edit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save role" }));
+    await waitFor(() =>
+      expect(accessClient.saveRole).toHaveBeenLastCalledWith(
+        expect.objectContaining({ label: "New edit", expectedRevision: 2 }),
+        role.id,
+      ),
+    );
+  },
+);
+
+it("keeps a new role draft after reloading from a conflict via the header action", async () => {
+  accessClient.listRoles
+    .mockResolvedValueOnce({ roles: [], revision: 1 })
+    .mockResolvedValue({ roles: [], revision: 2 });
+  accessClient.getCatalog.mockResolvedValue([]);
+  accessClient.saveRole
+    .mockRejectedValueOnce(
+      new ApiClientError(409, "ACCESS_CHANGED", "Reload before saving."),
+    )
+    .mockResolvedValue({ id: "new-role", revision: 3 });
+  const apiClient = {
+    get: vi.fn().mockResolvedValue({
+      data: [{ id: "workspace", tenantId: 101, label: "Workspace" }],
+    }),
+  };
+  const queryClient = new QueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RolePages services={{ apiClient, queryClient } as never} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Create role" }));
+  fireEvent.change(screen.getByLabelText("Role name"), {
+    target: { value: "new-role" },
+  });
+  fireEvent.change(screen.getByLabelText("Display name"), {
+    target: { value: "New draft" },
+  });
+  const headerSave = screen
+    .getAllByRole("button", { name: "Save role" })
+    .find((button) => button.getAttribute("form") === "access-role-editor")!;
+  fireEvent.click(headerSave);
+  const reload = await screen.findByRole("button", {
+    name: "Reload permissions",
+  });
+  fireEvent.click(headerSave);
+  expect(accessClient.saveRole).toHaveBeenCalledOnce();
+  fireEvent.click(reload);
+  await waitFor(() =>
+    expect(screen.queryByText(/Permissions changed elsewhere/)).toBeNull(),
+  );
+  expect(screen.getByLabelText("Display name")).toHaveValue("New draft");
+  fireEvent.click(headerSave);
+  await waitFor(() =>
+    expect(accessClient.saveRole).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        name: "new-role",
+        label: "New draft",
+        expectedRevision: 2,
+      }),
+      undefined,
+    ),
+  );
 });
 
 it.each(["save", "delete"] as const)(
