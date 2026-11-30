@@ -47,7 +47,13 @@ import {
   deleteTenantEmailSettings,
   registerTenantEmailRoutes,
 } from "./tenant-email/routes";
-import { canonicalHostForApi, tenantHostGuard } from "./auth/tenant-host-guard";
+import {
+  canonicalHostForApi,
+  RESOLVED_TENANT_HOST_ID,
+  tenantHostGuard,
+  tenantSlugFromApiRequest,
+} from "./auth/tenant-host-guard";
+import { resolveTenantSlug } from "./tenant-slugs";
 import { solutionOptions } from "./solutions/catalog";
 import { registerAccessControlRoutes } from "./routes/access-control";
 import {
@@ -440,20 +446,26 @@ export function createApp(
         );
       }
     }
-    const membership = actor.memberships.find(
-      (candidate) => candidate.isActive,
-    );
+    if (selectedTenantId === undefined) {
+      const hostSlug = tenantSlugFromApiRequest(context.req.raw, canonicalHost);
+      if (hostSlug) {
+        selectedTenantId =
+          context.get(RESOLVED_TENANT_HOST_ID) ??
+          (await resolveTenantSlug(db, hostSlug))?.id;
+      } else {
+        const membership = actor.memberships.find(
+          (candidate) => candidate.isActive,
+        );
+        selectedTenantId = membership?.tenantId ?? membership?.agencyId;
+      }
+    }
     const session = context as unknown as {
       set(key: "principalId" | "tenant", value: string): void;
     };
     session.set("principalId", actor.principal.id);
     session.set(
       "tenant",
-      selectedTenantId !== undefined
-        ? `tenant:${selectedTenantId}`
-        : membership
-          ? `tenant:${membership.tenantId ?? membership.agencyId}`
-          : "",
+      selectedTenantId === undefined ? "" : `tenant:${selectedTenantId}`,
     );
     await next();
   };

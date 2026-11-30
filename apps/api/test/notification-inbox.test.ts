@@ -1,12 +1,15 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NotificationRepository } from "@savia/studio-server/notifications/repository";
+import type { NoticeScope } from "@savia/studio-shared/notifications";
 import { createApp } from "../src/app";
+import { publicAuthUrls } from "../src/public-origin";
 import {
   AuthenticationError,
   type AppActor,
   type Authenticator,
 } from "../src/auth/types";
+import { createTestApp } from "./test-app";
 
 const migrationSqls = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -112,10 +115,11 @@ async function seedDelivery(
   principalId: string,
   title: string,
   kind: "admin-message" | "security-request" = "admin-message",
+  scope: NoticeScope = { kind: "account", id: principalId },
 ) {
   const repository = new NotificationRepository(env.DB);
   const { id: eventId } = await repository.accept({
-    scope: { kind: "account", id: principalId },
+    scope,
     key: `inbox-${principalId}-${title}`,
     actor: { kind: "user", id: "admin" },
     source: { kind, id: "m1" },
@@ -133,10 +137,24 @@ async function seedDelivery(
     .bind(
       `delivery-${principalId}-${title}`,
       eventId,
-      "account",
-      principalId,
+      scope.kind,
+      scope.id,
       principalId,
       Date.now(),
+    )
+    .run();
+}
+
+async function seedWorkspace(id: number, slug: string) {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO tenants(id,id_slug,name,kind,is_active,created_at,updated_at) VALUES(?,?,?,'commercial',1,?,?)",
+  )
+    .bind(
+      id,
+      slug,
+      slug,
+      "2026-09-05T00:00:00.000Z",
+      "2026-09-05T00:00:00.000Z",
     )
     .run();
 }
@@ -222,6 +240,109 @@ describe("notification inbox routes", () => {
     expect(response.status).toBe(401);
   });
 
+  it("scopes the inbox, count, and bulk read to the active tenant host", async () => {
+    const canonicalHost = "savia-preview.hefesoft.com";
+    const principal = "principal-inbox";
+    const first = 880041;
+    const second = 880042;
+    await seedWorkspace(first, "notice-first");
+    await seedWorkspace(second, "notice-second");
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO tenant_slug_aliases(slug,tenant_id) VALUES(?,?)",
+    )
+      .bind("legacy-notice-second", second)
+      .run();
+    await seedDelivery(principal, "Account notice");
+    await seedDelivery(principal, "First workspace notice", "admin-message", {
+      kind: "workspace",
+      id: `tenant:${first}`,
+    });
+    await seedDelivery(
+      principal,
+      "Another first workspace notice",
+      "admin-message",
+      {
+        kind: "workspace",
+        id: `tenant:${first}`,
+      },
+    );
+    await seedDelivery(principal, "Second workspace notice", "admin-message", {
+      kind: "workspace",
+      id: `tenant:${second}`,
+    });
+    const app = createTestApp({
+      auth: authenticator(principal, [first, second]),
+      oauthUrls: publicAuthUrls(`https://${canonicalHost}`),
+    });
+    const inbox = `https://legacy-notice-second.${canonicalHost}/api/notifications`;
+    const gateway = `https://${canonicalHost}/api/notifications`;
+    const tenantHeaders = { "x-savia-tenant-slug": "notice-second" };
+
+    const inboxResponse = await request(app, inbox);
+    expect(inboxResponse.status).toBe(200);
+    const { data } = (await inboxResponse.json()) as {
+      data: { items: Array<{ title: string }> };
+    };
+    expect(data.items.map(({ title }) => title).sort()).toEqual([
+      "Account notice",
+      "Second workspace notice",
+    ]);
+    await expect(
+      (
+        await request(app, `${gateway}/count?filter=unread`, {
+          headers: tenantHeaders,
+        })
+      ).json(),
+    ).resolves.toEqual({ data: { count: 2 } });
+    await expect(
+      (await request(app, `${gateway}/count?filter=unread`)).json(),
+    ).resolves.toEqual({ data: { count: 3 } });
+
+    await expect(
+      (
+        await request(app, `${gateway}/read-all`, {
+          method: "POST",
+          headers: tenantHeaders,
+        })
+      ).json(),
+    ).resolves.toEqual({ data: { updated: 2, nextCursor: null } });
+    await expect(
+      (await request(app, `${inbox}/count?filter=unread`)).json(),
+    ).resolves.toEqual({ data: { count: 0 } });
+    await expect(
+      (await request(app, `${gateway}/count?filter=unread`)).json(),
+    ).resolves.toEqual({ data: { count: 2 } });
+  });
+
+  it("uses a dedicated workspace URL for platform administrators without a membership", async () => {
+    const tenantId = 880043;
+    const principal = "principal-inbox";
+    const canonicalHost = "savia-preview.hefesoft.com";
+    await seedWorkspace(tenantId, "notice-platform-test");
+    await seedDelivery(principal, "Personal notice");
+    await seedDelivery(principal, "Workspace notice", "admin-message", {
+      kind: "workspace",
+      id: `tenant:${tenantId}`,
+    });
+    const app = createTestApp({
+      auth: authenticator(principal, [], ["platform_admin"]),
+      oauthUrls: publicAuthUrls(`https://${canonicalHost}`),
+    });
+
+    const used = await request(
+      app,
+      `https://notice-platform-test.${canonicalHost}/api/notifications/count?filter=unread`,
+    );
+    const unknown = await request(
+      app,
+      `https://unresolved-workspace.${canonicalHost}/api/notifications/count?filter=unread`,
+    );
+    expect(used.status).toBe(200);
+    expect(unknown.status).toBe(200);
+    await expect(used.json()).resolves.toEqual({ data: { count: 2 } });
+    await expect(unknown.json()).resolves.toEqual({ data: { count: 1 } });
+  });
+
   it("scopes collection follows to an authorized explicit tenant", async () => {
     const firstTenant = 880051;
     const secondTenant = 880052;
@@ -231,17 +352,7 @@ describe("notification inbox routes", () => {
       [firstTenant, "follow-first"],
       [secondTenant, "follow-second"],
     ] as const) {
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO tenants(id,id_slug,name,kind,is_active,created_at,updated_at) VALUES(?,?,?,'commercial',1,?,?)",
-      )
-        .bind(
-          tenantId,
-          slug,
-          slug,
-          "2026-09-05T00:00:00.000Z",
-          "2026-09-05T00:00:00.000Z",
-        )
-        .run();
+      await seedWorkspace(tenantId, slug);
       await env.DB.prepare(
         "INSERT OR IGNORE INTO studio_objects(tenant_id,name,label,description,config) VALUES(?,?,?, '', '{}')",
       )

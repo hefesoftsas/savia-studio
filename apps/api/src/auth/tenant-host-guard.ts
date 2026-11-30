@@ -12,6 +12,7 @@ import { actorFromContext } from "./middleware";
 import type { AppActor } from "./types";
 
 export const TENANT_HOST_MISMATCH = "TENANT_HOST_MISMATCH";
+export const RESOLVED_TENANT_HOST_ID = "resolvedTenantHostId";
 
 export function canonicalHostForApi(publicOrigin?: string): string {
   if (!publicOrigin) return DEFAULT_CANONICAL_HOST;
@@ -136,6 +137,7 @@ export function tenantHostGuard(
         if (!tenant || tenant.id !== actor.credential.tenantId)
           return mismatchResponse();
       }
+      context.set(RESOLVED_TENANT_HOST_ID, actor.credential.tenantId);
       await next();
       return;
     }
@@ -148,6 +150,7 @@ export function tenantHostGuard(
       resolveTenantSlug(db, slug),
     ]);
     if (requestedTenant && slugs.has(requestedTenant.id)) {
+      context.set(RESOLVED_TENANT_HOST_ID, requestedTenant.id);
       await next();
       return;
     }

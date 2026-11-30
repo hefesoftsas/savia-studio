@@ -64,6 +64,9 @@ worker is no longer part of the scheduler.
   The inbox follows Savia's workspace host checks. If a workspace URL does
   not match your membership, open your dedicated workspace URL or Savia's
   main site.
+- On a workspace URL, the inbox, unread count, and read actions include that
+  workspace and the signed-in account's personal notices. The main site uses
+  the account's first active membership for workspace notices.
 - **Mark all as read** follows every cursor and covers account notices and
   notices from the current workspace. While the inbox stays open, retrying
   after a partial failure resumes the failed batch from its saved cursor.
