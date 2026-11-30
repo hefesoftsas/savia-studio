@@ -100,6 +100,10 @@ plugin-only Preview publication alone does not authorize production promotion.
 
 ### Retrying a failed Preview deployment
 
+The workflow checks the prepared Worker configurations before applying the
+Preview plan, including environment-specific bindings. Native inference
+bindings fail the release.
+
 The workflow retains the frozen Preview runtime bundle as a seven-day encrypted
 Actions artifact. A rerun can reuse it only from the same workflow run, tested
 main SHA, Preview environment and Cloudflare account. The workflow requires one

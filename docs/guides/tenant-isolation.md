@@ -126,6 +126,10 @@ conversations created in the workspace use the selected tenant.
 The workspace options editor reads the saved rule before confirming a change.
 If the result cannot be confirmed, it keeps the selection for review. A
 temporary settings read failure pauses editing until a successful retry.
+An open workspace rechecks available options when a saved rule or the signed-in
+user's role assignments change. It also rechecks when the realtime connection
+starts or recovers. The platform Bookings picker refreshes its organization
+choices when a workspace rule changes.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,

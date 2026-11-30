@@ -1,12 +1,21 @@
 import { createContext, useContext, type PropsWithChildren } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePermissions } from "ra-core";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
 import type { paths } from "@/api/generated/openapi";
-import { useSessionReadsPaused } from "@/auth/logout-progress";
-import { useSessionGeneration } from "@/auth/session-scope";
+import type { AuthPermissions } from "@/auth/auth-session";
+import {
+  getSessionReadsPaused,
+  useSessionReadsPaused,
+} from "@/auth/logout-progress";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { isOfflineError } from "@/offline/offline-error";
 import { isReadAuthenticationRequired } from "@/queries/read-state";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 
 type AvailabilityResponse =
   paths["/v1/workspace-options"]["get"]["responses"][200]["content"]["application/json"];
@@ -41,19 +50,42 @@ export function isTemporaryOptionsError(error: unknown): boolean {
   );
 }
 
+function WorkspaceOptionSettingsSync({
+  tenantId,
+  queryTenantId,
+  refresh,
+}: {
+  tenantId: number;
+  queryTenantId: number | null;
+  refresh: () => Promise<void>;
+}) {
+  useRealtimeRefresh({
+    topics: ["settings"],
+    tenantId,
+    refreshScope: String(queryTenantId),
+    refreshOnInitialConnect: true,
+    accepts: (event) => event.collection === "workspace-options",
+    refresh,
+  });
+  return null;
+}
+
 export function WorkspaceOptionAvailabilityProvider({
   apiClient,
   enabled = true,
   children,
 }: PropsWithChildren<{ apiClient: ApiClient; enabled?: boolean }>) {
   const tenant = useCurrentTenant();
+  const { permissions } = usePermissions<AuthPermissions>();
+  const queryClient = useQueryClient();
   const generation = useSessionGeneration();
   const paused = useSessionReadsPaused();
   const tenantId = tenant.id;
   const ready =
     enabled && !paused && (!tenant.isDedicated || tenantId !== null);
+  const queryKey = [...workspaceOptionAvailabilityKey, generation, tenantId];
   const query = useQuery({
-    queryKey: [...workspaceOptionAvailabilityKey, generation, tenantId],
+    queryKey,
     enabled: ready,
     subscribed: enabled && !paused,
     refetchOnWindowFocus: "always",
@@ -76,6 +108,30 @@ export function WorkspaceOptionAvailabilityProvider({
       return data;
     },
   });
+  const memberTenantIds = (permissions?.memberships ?? [])
+    .map((membership) => membership.tenantId ?? membership.agencyId)
+    .filter(
+      (id): id is number =>
+        typeof id === "number" && Number.isSafeInteger(id) && id > 0,
+    );
+  const sharedHostTenantIds = tenant.isPlatformAdmin
+    ? [0]
+    : [...new Set(memberTenantIds)];
+  const settingsTenantIds =
+    tenantId === null ? sharedHostTenantIds : [tenantId];
+  const refreshAvailability = async () => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    if (generation !== getSessionGeneration() || getSessionReadsPaused())
+      return;
+    await queryClient.invalidateQueries({ queryKey, exact: true });
+  };
+  useRealtimeRefresh({
+    topics: ["account"],
+    enabled: ready,
+    refreshScope: String(tenantId),
+    accepts: (event) => event.collection === "security",
+    refresh: refreshAvailability,
+  });
   return (
     <AvailabilityContext.Provider
       value={{
@@ -90,6 +146,15 @@ export function WorkspaceOptionAvailabilityProvider({
           ready && query.isError ? () => void query.refetch() : tenant.retry,
       }}
     >
+      {ready &&
+        settingsTenantIds.map((id) => (
+          <WorkspaceOptionSettingsSync
+            key={id}
+            tenantId={id}
+            queryTenantId={tenantId}
+            refresh={refreshAvailability}
+          />
+        ))}
       {children}
     </AvailabilityContext.Provider>
   );

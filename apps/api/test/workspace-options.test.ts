@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppActor } from "../src/auth/types";
+import type { RealtimeHubClient } from "../src/realtime/hub-client";
 import { createApp } from "../src/app";
 
 const migrations = Object.entries(
@@ -47,7 +48,7 @@ beforeAll(async () => {
   ).run();
 });
 
-function appFor(id: string) {
+function appFor(id: string, realtime?: RealtimeHubClient) {
   const tenantId = id === "other" ? 9472 : 9471;
   const actor = {
     principal: { id, isActive: true },
@@ -60,9 +61,30 @@ function appFor(id: string) {
       },
     ],
   } as AppActor;
-  return createApp(env.DB, undefined, undefined, {
-    authenticate: async () => actor,
-  });
+  return createApp(
+    env.DB,
+    undefined,
+    undefined,
+    { authenticate: async () => actor },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    realtime,
+  );
 }
 
 const current = "/v1/workspace-options";
@@ -71,6 +93,58 @@ const patch = (enabled: boolean, roleIds: string[] | null) => ({
   method: "PUT",
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ enabled, roleIds }),
+});
+
+it("publishes safe settings hints to tenant and platform rooms only after a saved update", async () => {
+  const published: Array<{ room: string; event: Record<string, unknown> }> = [];
+  const realtime: RealtimeHubClient = {
+    publish(room, event) {
+      published.push({ room, event });
+    },
+    async issue() {
+      return { ticket: "ticket", expiresAt: new Date().toISOString() };
+    },
+    async forward() {
+      return new Response(null, { status: 204 });
+    },
+  };
+  const admin = appFor("admin", realtime);
+  const viewer = appFor("viewer", realtime);
+
+  expect(
+    (await viewer.request(config + "/pages", patch(false, null))).status,
+  ).toBe(403);
+  expect(
+    (
+      await admin.request(
+        config + "/pages",
+        patch(true, ["builtin:tenant:9472:viewer"]),
+      )
+    ).status,
+  ).toBe(422);
+  expect(published).toEqual([]);
+
+  expect(
+    (await admin.request(config + "/bookings", patch(false, null))).status,
+  ).toBe(200);
+  expect(published).toEqual([
+    {
+      room: "tenant:9471",
+      event: {
+        topic: "settings",
+        type: "updated",
+        collection: "workspace-options",
+      },
+    },
+    {
+      room: "tenant:0",
+      event: {
+        topic: "settings",
+        type: "updated",
+        collection: "workspace-options",
+      },
+    },
+  ]);
 });
 
 it("evaluates each option against its tenant and the member's enabled roles", async () => {

@@ -2,6 +2,11 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { AccessControlError, denyAccess } from "../auth/access-registry";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
+import {
+  publishRealtime,
+  type RealtimeHubClient,
+} from "../realtime/hub-client";
+import { tenantRoom } from "../realtime/protocol";
 
 const optionIds = ["bookings", "pages", "companion-recordings"] as const;
 const optionIdSchema = z.enum(optionIds);
@@ -288,6 +293,7 @@ const putRoute = createRoute({
 export function registerWorkspaceOptionRoutes(
   app: OpenAPIHono,
   db: D1Database,
+  realtime?: RealtimeHubClient,
 ) {
   app.openapi(currentRoute, async (c) => {
     c.header("Cache-Control", "no-store");
@@ -315,17 +321,20 @@ export function registerWorkspaceOptionRoutes(
   app.openapi(putRoute, async (c) => {
     c.header("Cache-Control", "no-store");
     const { tenantId, optionId } = c.req.valid("param");
-    return c.json(
-      {
-        data: await saveRule(
-          db,
-          actorFromContext(c),
-          tenantId,
-          optionId,
-          c.req.valid("json"),
-        ),
-      },
-      200,
+    const data = await saveRule(
+      db,
+      actorFromContext(c),
+      tenantId,
+      optionId,
+      c.req.valid("json"),
     );
+    const event = {
+      topic: "settings" as const,
+      type: "updated" as const,
+      collection: "workspace-options",
+    };
+    publishRealtime(realtime, tenantRoom(tenantId), event);
+    publishRealtime(realtime, tenantRoom(0), event);
+    return c.json({ data }, 200);
   });
 }
