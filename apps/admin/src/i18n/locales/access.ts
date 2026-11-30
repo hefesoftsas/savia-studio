@@ -464,6 +464,21 @@ export const accessMessages = {
       "Gerencie o acesso dentro de um espaço. As alterações se aplicam à próxima operação autorizada do servidor.",
     ],
   Workspace: ["Espacio de trabajo", "Workspace", "Espaço de trabalho"],
+  "Select a workspace": [
+    "Selecciona un espacio de trabajo",
+    "Select a workspace",
+    "Selecione um espaço de trabalho",
+  ],
+  "You don't have access to any workspaces yet.": [
+    "Todavía no tienes acceso a ningún espacio de trabajo.",
+    "You don't have access to any workspaces yet.",
+    "Você ainda não tem acesso a nenhum espaço de trabalho.",
+  ],
+  "Workspace access changed. Select a workspace to continue.": [
+    "El acceso a los espacios de trabajo cambió. Selecciona uno para continuar.",
+    "Workspace access changed. Select a workspace to continue.",
+    "O acesso aos espaços de trabalho mudou. Selecione um para continuar.",
+  ],
   "Reload permissions": [
     "Recargar permisos",
     "Reload permissions",

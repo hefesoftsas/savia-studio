@@ -123,6 +123,10 @@ the host. Actions continue to use the signed-in administrator's identity.
 Personal preferences and account connections use that identity. Assistant
 conversations created in the workspace use the selected tenant.
 
+**Roles and permissions** opens the first authorized workspace on initial load.
+If the selected workspace becomes unavailable, select another workspace to
+continue. If the list is empty, **Reload permissions** checks it again.
+
 The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started
 editing. If they differ, the editor keeps your draft and offers **Reload and
@@ -135,9 +139,9 @@ If a selected role becomes unavailable, use **Remove unavailable roles** to
 remove it from the draft and keep the other selections. Review the role list
 before saving the option again.
 An open workspace rechecks available options when a saved rule or the signed-in
-user's role assignments change. It also rechecks when the realtime connection
-starts or recovers. The platform Bookings picker refreshes its organization
-choices when a workspace rule changes.
+user's role assignments change. It also rechecks when the workspace or account
+realtime connection starts or recovers. The platform Bookings picker refreshes
+its organization choices when a workspace rule changes.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,
