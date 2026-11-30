@@ -521,6 +521,113 @@ it.each([false, true])(
   },
 );
 
+it("confirms an interrupted record save and associates its queued attachment without another write", async () => {
+  const object = {
+    ...agencyProfiles,
+    config: makeConfig({
+      ...agencyProfiles.config.fields,
+      evidence: { type: "R2Attachment", label: "Evidence" },
+    }),
+  };
+  let stored = {
+    id: "1",
+    displayName: "Original name",
+    email: "original@example.test",
+    _version: 1,
+  };
+  const patch = vi.fn();
+  const upload = vi.fn();
+  const attach = vi.fn();
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 24,
+    transport: async (path, init) => {
+      if (path === "/api/objects") return Response.json({ data: [object] });
+      if (path === "/api/views/agency_profiles")
+        return Response.json({ data: [], default: null });
+      if (
+        path === "/api/file-drafts/agency_profiles" &&
+        init?.method === "POST"
+      ) {
+        upload(init.body);
+        return Response.json({
+          data: {
+            id: "draft-1",
+            name: "evidence.pdf",
+            mime: "application/pdf",
+            size: 8,
+            field: "evidence",
+            version: 1,
+            expiresAt: "2099-01-01T00:00:00Z",
+          },
+        });
+      }
+      if (
+        path === "/api/file-drafts/draft-1/attach" &&
+        init?.method === "POST"
+      ) {
+        attach(JSON.parse(String(init.body)));
+        return Response.json({ data: { id: "draft-1" } });
+      }
+      if (
+        path.startsWith("/api/file-drafts/") ||
+        path.startsWith("/api/files/")
+      )
+        return Response.json({ data: [] });
+      if (path === "/api/records/agency_profiles/1") {
+        if (init?.method !== "PATCH") return Response.json({ data: stored });
+        const input = JSON.parse(String(init.body));
+        patch(input);
+        stored = {
+          ...stored,
+          displayName: input.displayName,
+          email: "saved-on-server@example.test",
+          _version: stored._version + 1,
+        };
+        return Response.json({ error: "Request timed out" }, { status: 408 });
+      }
+      if (path.startsWith("/api/records/agency_profiles?"))
+        return Response.json({ data: [stored], total: 1 });
+      return Response.json({ data: {} });
+    },
+  });
+
+  render(
+    <Root
+      embedded
+      search="object=agency_profiles&view=edit&record=1"
+      queryClient={createStudioQueryClient()}
+    />,
+  );
+  fireEvent.change(await screen.findByLabelText(/displayName/i), {
+    target: { value: "Saved draft" },
+  });
+  fireEvent.change(await screen.findByTestId("file-picker-input"), {
+    target: {
+      files: [
+        new File(["evidence"], "evidence.pdf", { type: "application/pdf" }),
+      ],
+    },
+  });
+  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Guardar registro" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patch).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledOnce();
+  expect(attach).toHaveBeenCalledExactlyOnceWith({ recordId: "1", version: 1 });
+  expect(stored).toMatchObject({
+    displayName: "Saved draft",
+    email: "saved-on-server@example.test",
+    _version: 2,
+  });
+});
+
 it("retains the loaded record table when a same-scope refresh fails transiently", async () => {
   let recordReads = 0;
   const transport = vi.fn(async (path: string) => {
@@ -3302,6 +3409,121 @@ it("deletes a record from the row action after confirmation", async () => {
   );
   await waitFor(() =>
     expect(within(recordsRegion).queryByText("Savia")).not.toBeInTheDocument(),
+  );
+});
+
+it("closes and refreshes a stale row-delete confirmation before allowing a retry", async () => {
+  let record:
+    | {
+        id: string;
+        displayName: string;
+        shortName: string;
+        email: string;
+        internalId: string;
+        _version: number;
+      }
+    | undefined = {
+    id: "agency-1",
+    displayName: "Savia",
+    shortName: "SV",
+    email: "hola@savia.test",
+    internalId: "profile-1",
+    _version: 1,
+  };
+  const deletes: string[] = [];
+  let recordListReads = 0;
+  let releaseRefresh: ((response: Response) => void) | undefined;
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({ data: [], default: null });
+    if (init?.method === "DELETE") {
+      deletes.push(path);
+      if (path.endsWith("?version=1")) {
+        record = { ...record, displayName: "Savia actualizada", _version: 2 };
+        return Response.json({ error: "El registro cambió" }, { status: 409 });
+      }
+      if (path.endsWith("?version=2")) {
+        const id = record?.id ?? "agency-1";
+        record = undefined;
+        return Response.json({ data: { id, deleted: true } });
+      }
+    }
+    if (path.startsWith("/api/records/agency_profiles?")) {
+      recordListReads += 1;
+      if (recordListReads === 2) {
+        return await new Promise<Response>((resolve) => {
+          releaseRefresh = resolve;
+        });
+      }
+      return Response.json({
+        data: record ? [record] : [],
+        total: record ? 1 : 0,
+      });
+    }
+    return Response.json({ data: record });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 0,
+    businessSetupEnabled: false,
+    transport,
+  });
+
+  render(<Root embedded search="object=agency_profiles&view=records" />);
+
+  const recordsRegion = await screen.findByRole("region", {
+    name: "Registros de Perfiles de agencia",
+  });
+  fireEvent.click(
+    within(recordsRegion).getByRole("button", { name: "Eliminar Savia" }),
+  );
+  const staleConfirmation = await screen.findByRole("dialog", {
+    name: "Eliminar Savia",
+  });
+  fireEvent.click(
+    within(staleConfirmation).getByRole("button", { name: "Mover a papelera" }),
+  );
+
+  await waitFor(() =>
+    expect(deletes).toEqual([
+      "/api/records/agency_profiles/agency-1?version=1",
+    ]),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+  await waitFor(() => expect(releaseRefresh).toBeTypeOf("function"));
+  expect(
+    within(recordsRegion).getByRole("button", { name: "Eliminar Savia" }),
+  ).toBeDisabled();
+  releaseRefresh?.(Response.json({ data: [record], total: 1 }));
+  expect(
+    await within(recordsRegion).findByText("Savia actualizada"),
+  ).toBeVisible();
+
+  fireEvent.click(
+    within(recordsRegion).getByRole("button", {
+      name: "Eliminar Savia actualizada",
+    }),
+  );
+  const freshConfirmation = await screen.findByRole("dialog", {
+    name: "Eliminar Savia actualizada",
+  });
+  fireEvent.click(
+    within(freshConfirmation).getByRole("button", { name: "Mover a papelera" }),
+  );
+  await waitFor(() =>
+    expect(deletes).toEqual([
+      "/api/records/agency_profiles/agency-1?version=1",
+      "/api/records/agency_profiles/agency-1?version=2",
+    ]),
+  );
+  await waitFor(() =>
+    expect(
+      within(recordsRegion).queryByText("Savia actualizada"),
+    ).not.toBeInTheDocument(),
   );
 });
 

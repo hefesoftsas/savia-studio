@@ -38,6 +38,14 @@ draft and shows the current server values. Review them before selecting **Save
 my changes**. That action applies only the fields you edited and checks the
 server version again.
 
+If the save response is interrupted, Studio checks the current record. When
+the newer version already contains your edited values, Studio confirms the
+existing save and associates any queued attachments.
+
+If a native record changes after you open its row deletion confirmation,
+Studio closes the confirmation and refreshes the table. Review the updated row
+and open a new confirmation to move it to Trash.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls
