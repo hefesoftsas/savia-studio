@@ -565,6 +565,7 @@ export const screenMetaSchema = z.object({
 
 export const screenMetaPatchSchema = screenMetaSchema.extend({
   version: z.number().int().positive().optional(),
+  created_at: z.string().optional(),
 });
 
 function screenMetadataWriteStatements(
@@ -596,8 +597,14 @@ export async function patchScreenMeta(
   name: string,
   screen: z.infer<typeof screenMetaSchema>,
   expectedVersion?: number,
+  expectedCreatedAt?: string,
 ) {
   const object = await getObject(db, tenant, name);
+  if (
+    expectedCreatedAt !== undefined &&
+    expectedCreatedAt !== object.created_at
+  )
+    return fail("La pantalla cambió; recarga antes de guardar.", 409);
   if (
     object.config.studio?.collection &&
     (screen.hidden !== undefined ||
@@ -641,8 +648,8 @@ export async function patchScreenMeta(
   const nextVersion = (object.version ?? 1) + 1;
   const g = guard(
     db,
-    "SELECT version=? FROM studio_objects WHERE tenant_id=? AND name=?",
-    [object.version ?? 1, tenant, name],
+    "SELECT version=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
+    [object.version ?? 1, object.created_at, tenant, name],
   );
   await transaction(db, [
     g.start,

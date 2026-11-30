@@ -46,6 +46,11 @@ edit. This check also applies to saved designs for linked collections.
 Saving a linked layout preserves the existing source, capabilities, and
 server-managed binding metadata.
 
+Visibility and presentation settings apply to the screen that was open when
+you made the change. If a replacement reuses its identifier, Studio refreshes
+the screen list so you can review the replacement before changing it. An
+unsaved name stays with the screen you began editing.
+
 Guided record forms use the active theme for question labels, hints, review,
 and save confirmation. Text and keyboard focus remain readable in both light
 and dark mode, including workspaces with custom branding.

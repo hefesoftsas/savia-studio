@@ -1617,6 +1617,17 @@ export const studioMessages = {
     "Could not update screen visibility.",
     "Não foi possível atualizar a visibilidade da tela.",
   ],
+  "La pantalla cambió; recarga antes de guardar.": [
+    "La pantalla cambió. Recarga antes de guardar.",
+    "The screen changed. Reload before saving.",
+    "A tela mudou. Recarregue antes de salvar.",
+  ],
+  "La pantalla fue reemplazada. Revisa la nueva pantalla antes de cambiar su visibilidad.":
+    [
+      "La pantalla fue reemplazada. Revisa la nueva pantalla antes de cambiar su visibilidad.",
+      "This screen was replaced. Review the new screen before changing its visibility.",
+      "Esta tela foi substituída. Revise a nova tela antes de alterar sua visibilidade.",
+    ],
   "No se pudo guardar el menú de pantallas.": [
     "No se pudo guardar el menú de pantallas.",
     "Could not save the screen menu.",

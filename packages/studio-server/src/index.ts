@@ -448,7 +448,7 @@ export function createStudioApp(
   );
   app.patch("/api/objects/:name/screen", async (c) => {
     const body = screenMetaPatchSchema.parse(await c.req.json());
-    const { version, ...screen } = body;
+    const { version, created_at, ...screen } = body;
     return c.json({
       data: await patchScreenMeta(
         c.env.DB,
@@ -456,6 +456,7 @@ export function createStudioApp(
         c.req.param("name"),
         screen,
         version,
+        created_at,
       ),
     });
   });

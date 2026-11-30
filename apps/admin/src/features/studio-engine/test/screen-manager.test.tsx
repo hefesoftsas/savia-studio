@@ -414,6 +414,68 @@ it("drops a screen-name draft when the displayed object version advances", async
   expect(saved).not.toHaveBeenCalled();
 });
 
+it("drops a screen-name draft when the same-name screen identity is replaced", async () => {
+  const saved = vi.fn().mockResolvedValue(undefined);
+  const original = {
+    ...object,
+    created_at: "2026-10-01T00:00:00.000Z",
+  } as StudioObject;
+  const view = render(
+    <ScreenManager variant="detail" objects={[original]} onSaved={saved} />,
+  );
+  const name = screen.getByRole("textbox", {
+    name: "Nombre de pantalla Contactos",
+  });
+  fireEvent.change(name, { target: { value: "Draft from replaced screen" } });
+  const replacement = {
+    ...original,
+    created_at: "2026-11-01T00:00:00.000Z",
+    label: "Contactos nuevos",
+  };
+  view.rerender(
+    <ScreenManager variant="detail" objects={[replacement]} onSaved={saved} />,
+  );
+
+  const replacementName = await screen.findByRole("textbox", {
+    name: "Nombre de pantalla Contactos nuevos",
+  });
+  expect(replacementName).toHaveValue("Contactos nuevos");
+  expect(
+    screen.getByRole("button", {
+      name: "Guardar nombre de Contactos nuevos",
+    }),
+  ).toBeDisabled();
+  expect(saved).not.toHaveBeenCalled();
+});
+
+it("pins screen settings PATCH to the displayed screen identity", async () => {
+  const saved = vi.fn().mockResolvedValue(undefined);
+  const identified = {
+    ...object,
+    created_at: "2026-10-01T00:00:00.000Z",
+  } as StudioObject;
+  mockApi(identified);
+  render(<ScreenManager objects={[identified]} onSaved={saved} />);
+
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "Abrir Nuevo registro de Contactos en",
+    }),
+    { target: { value: "page" } },
+  );
+
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(api).toHaveBeenCalledWith(
+    "/objects/contact/screen",
+    "PATCH",
+    expect.objectContaining({
+      version: identified.version,
+      created_at: identified.created_at,
+      createMode: "page",
+    }),
+  );
+});
+
 it("saves a Lucide-only navigation icon for a screen", async () => {
   const saved = vi.fn().mockResolvedValue(undefined);
   mockApi({

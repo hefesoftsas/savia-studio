@@ -171,7 +171,7 @@ export default function ScreenManager({
   const displayedRuntime = useRef(getStudioRuntime()).current;
   const [drafts, setDrafts] = useState(objects);
   const [labels, setLabels] = useState<
-    Record<string, { value: string; version: number }>
+    Record<string, { value: string; version: number; created_at?: string }>
   >({});
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(
@@ -182,7 +182,8 @@ export default function ScreenManager({
     setDrafts(objects);
   }, [objects]);
   const labelFor = (object: StudioObject) =>
-    labels[object.name]?.version === (object.version ?? 1)
+    labels[object.name]?.version === (object.version ?? 1) &&
+    labels[object.name]?.created_at === object.created_at
       ? labels[object.name].value
       : object.label;
   async function save(
@@ -225,9 +226,13 @@ export default function ScreenManager({
     };
     const completeSave = async (savedObject: StudioObject) => {
       if (!isCurrentWorkspace()) return;
+      const savedWithIdentity =
+        object.created_at && !savedObject.created_at
+          ? { ...savedObject, created_at: object.created_at }
+          : savedObject;
       setDrafts((prev) =>
         prev.map((item) =>
-          item.name === savedObject.name ? savedObject : item,
+          item.name === savedWithIdentity.name ? savedWithIdentity : item,
         ),
       );
       if (changes.label !== undefined) clearLabelDraft();
@@ -241,7 +246,7 @@ export default function ScreenManager({
             : t("Cambios guardados"),
       );
       try {
-        await onSaved(savedObject);
+        await onSaved(savedWithIdentity);
       } catch {
         // The settings are committed even if the parent refresh fails.
       }
@@ -256,11 +261,21 @@ export default function ScreenManager({
         {
           ...changes,
           version: object.version ?? 1,
+          ...(object.created_at ? { created_at: object.created_at } : {}),
         },
       );
       if (!isCurrentWorkspace()) return;
       if (result?.data?.name !== object.name)
         throw new Error(t("No se pudo completar la operación."));
+      if (
+        object.created_at &&
+        typeof result.data.created_at === "string" &&
+        result.data.created_at !== object.created_at
+      )
+        throw Object.assign(
+          new Error(t("La pantalla cambió; recarga antes de guardar.")),
+          { status: 409 },
+        );
       await completeSave(result.data);
     } catch (e) {
       if (!isCurrentWorkspace()) return;
@@ -294,12 +309,8 @@ export default function ScreenManager({
             prev.map((item) => (item.name === object.name ? latest : item)),
           );
           clearLabelDraft();
-          const originalCreatedAt = (
-            object as StudioObject & { created_at?: string }
-          ).created_at;
-          const latestCreatedAt = (
-            latest as StudioObject & { created_at?: string }
-          ).created_at;
+          const originalCreatedAt = object.created_at;
+          const latestCreatedAt = latest.created_at;
           if (
             ambiguousWrite &&
             typeof originalCreatedAt === "string" &&
@@ -390,6 +401,7 @@ export default function ScreenManager({
                     [object.name]: {
                       value: event.target.value,
                       version: object.version ?? 1,
+                      created_at: object.created_at,
                     },
                   }))
                 }
@@ -655,6 +667,7 @@ export default function ScreenManager({
                                 [object.name]: {
                                   value: event.target.value,
                                   version: object.version ?? 1,
+                                  created_at: object.created_at,
                                 },
                               }))
                             }

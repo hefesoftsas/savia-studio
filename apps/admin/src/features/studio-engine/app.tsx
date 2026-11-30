@@ -1058,21 +1058,23 @@ function App({
     if (!sameWorkspace()) return;
     const request = createStudioRequest(runtime);
     try {
-      const list = await request<{ data: StudioObject[] }>(
-        "/objects",
-        "GET",
-        undefined,
-        { cache: "no-store" },
-      );
+      const list = await request<ScreenCatalog>("/objects", "GET", undefined, {
+        cache: "no-store",
+      });
       if (!sameWorkspace()) return;
       const latest = list.data.find((item) => item.name === target.name);
-      if (!latest) {
-        activeQueryClient.setQueryData(getListObjectsQueryKey(), list);
-        await refresh().catch(() => undefined);
+      if (
+        !latest ||
+        (target.created_at !== undefined &&
+          latest.created_at !== target.created_at)
+      ) {
+        await replaceScreenCatalog(list);
         if (!sameWorkspace()) return;
         toast.error(
           t(
-            "La pantalla ya no está disponible. Recarga la lista para continuar.",
+            latest
+              ? "La pantalla fue reemplazada. Revisa la nueva pantalla antes de cambiar su visibilidad."
+              : "La pantalla ya no está disponible. Recarga la lista para continuar.",
           ),
         );
         return;
@@ -1083,9 +1085,23 @@ function App({
         {
           hidden,
           version: latest.version ?? 1,
+          created_at: latest.created_at,
         },
       );
       if (!sameWorkspace()) return;
+      const saved = { ...latest, ...result?.data };
+      if (result?.data?.name !== latest.name)
+        throw new Error(
+          t("No se pudo actualizar la visibilidad de la pantalla."),
+        );
+      if (
+        latest.created_at !== undefined &&
+        saved.created_at !== latest.created_at
+      )
+        throw Object.assign(
+          new Error(t("La pantalla cambió; recarga antes de guardar.")),
+          { status: 409 },
+        );
       activeQueryClient.setQueryData(
         getListObjectsQueryKey(),
         (previous: { data: StudioObject[] } | undefined) =>
@@ -1093,7 +1109,11 @@ function App({
             ? {
                 ...previous,
                 data: previous.data.map((item) =>
-                  item.name === result.data.name ? result.data : item,
+                  item.name === saved.name &&
+                  (item.created_at === undefined ||
+                    item.created_at === saved.created_at)
+                    ? saved
+                    : item,
                 ),
               }
             : previous,
@@ -1105,6 +1125,20 @@ function App({
       );
     } catch (error) {
       if (!sameWorkspace()) return;
+      const status = (error as { status?: number } | undefined)?.status;
+      if (status === 404 || status === 409) {
+        const catalog = await request<ScreenCatalog>(
+          "/objects",
+          "GET",
+          undefined,
+          {
+            cache: "no-store",
+          },
+        ).catch(() => undefined);
+        if (catalog && Array.isArray(catalog.data))
+          await replaceScreenCatalog(catalog);
+        if (!sameWorkspace()) return;
+      }
       toast.error(
         error instanceof Error
           ? error.message
