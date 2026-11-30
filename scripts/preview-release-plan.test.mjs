@@ -560,6 +560,7 @@ test("workflow, tests, documentation, and known asset-only files do not require 
       "scripts/flows-maintenance-transport.mjs",
       "scripts/flows-maintenance/worker.mjs",
       "infra/pulumi/prepare-release.mjs",
+      "infra/pulumi/preview-frontend-artifacts.mjs",
       "infra/pulumi/runtime-bindings.mjs",
       "infra/pulumi/runtime-publisher-code-only.mjs",
       "infra/pulumi/runtime-publisher-standard.mjs",

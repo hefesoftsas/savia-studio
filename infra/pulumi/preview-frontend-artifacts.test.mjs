@@ -53,6 +53,12 @@ async function fixture(t) {
   });
   await mkdir(join(root, "apps/admin/src"), { recursive: true });
   await writeFile(join(root, "apps/admin/src/index.ts"), "export {};\n");
+  await mkdir(join(root, "packages/release-catalog/src"), { recursive: true });
+  await writeFile(join(root, "packages/release-catalog/package.json"), "{}\n");
+  await writeFile(
+    join(root, ".gitignore"),
+    "dist/\napps/admin/dist-plugin-editor/\n",
+  );
   await writeFile(
     join(root, "apps/admin/dist/index.html"),
     "<main>Admin</main>\n",
@@ -71,7 +77,13 @@ async function fixture(t) {
   await git(root, "init", "--quiet");
   await git(root, "config", "user.name", "Savia tests");
   await git(root, "config", "user.email", "savia-tests@example.invalid");
-  await git(root, "add", "apps/admin/src/index.ts");
+  await git(
+    root,
+    "add",
+    ".gitignore",
+    "apps/admin/src",
+    "packages/release-catalog",
+  );
   await git(root, "commit", "--quiet", "-m", "fixture");
   const { stdout: revision } = await git(root, "rev-parse", "HEAD");
   const { stdout: tree } = await git(root, "rev-parse", "HEAD^{tree}");
@@ -203,6 +215,28 @@ test("rejects a mismatched release identity before installing outputs", async (t
     code: "ENOENT",
   });
 });
+
+for (const path of [
+  "packages/release-catalog/package.json",
+  "packages/release-catalog/src/hosted.ts",
+]) {
+  test(`rejects standalone assets when hosted assembly changes ${path}`, async (t) => {
+    const input = await fixture(t);
+    await stagePreviewFrontendArtifact({ ...input, env });
+    await clearGeneratedOutputs(input.root);
+
+    await writeFile(join(input.root, path), "hosted input\n");
+    const { stdout } = await git(input.root, "rev-parse", "HEAD^{tree}");
+    assert.equal(stdout.trim(), input.tree);
+    await assert.rejects(
+      restorePreviewFrontendArtifact({ ...input, env }),
+      /frontend build inputs differ/i,
+    );
+    await assert.rejects(lstat(join(input.root, "apps/admin/dist")), {
+      code: "ENOENT",
+    });
+  });
+}
 
 test("rejects changed public build inputs and altered artifact files", async (t) => {
   const input = await fixture(t);
