@@ -7,7 +7,7 @@ const workflow = (name) =>
     "utf8",
   );
 
-test("Preview migration diagnostics read only a verified encrypted artifact", async () => {
+test("Preview command diagnostics read only a verified encrypted artifact", async () => {
   const source = await workflow("inspect-preview-migration-failure");
   assert.match(source, /workflow_dispatch:/);
   assert.match(source, /github\.ref == 'refs\/heads\/main'/);
@@ -22,6 +22,10 @@ test("Preview migration diagnostics read only a verified encrypted artifact", as
     /artifact-ids: \$\{\{ steps\.source\.outputs\.artifact_id \}\}/,
   );
   assert.match(source, /secrets\.SAVIA_FLOWS_BACKUP_KEY/);
+  assert.match(
+    source,
+    /run: node infra\/pulumi\/preview-command-diagnostics\.mjs/,
+  );
   assert.doesNotMatch(
     source,
     /upload-artifact|\.apply|wrangler|CLOUDFLARE_API_TOKEN/,
