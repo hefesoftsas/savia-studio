@@ -778,8 +778,11 @@ type UserSubmissionError = {
   message: keyof typeof settingsMessages;
 };
 
+const userSaveUnconfirmed =
+  "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.";
+
 function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
-  const { code } = asApiErrorLike(error);
+  const { code, status } = asApiErrorLike(error);
   if (code === "TENANT_ACTIVE_USER_LIMIT_REACHED")
     return "El tenant seleccionado alcanzó su límite de usuarios activos.";
   if (
@@ -790,8 +793,13 @@ function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
     return "Selecciona un tenant comercial activo y un rol.";
   if (code === "PLATFORM_ADMIN_REQUIRES_REVOCATION")
     return "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.";
-  if (code === "REQUEST_TIMEOUT" || isOfflineError(error))
-    return "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.";
+  if (
+    code === "REQUEST_TIMEOUT" ||
+    code === "UNEXPECTED_HTML_RESPONSE" ||
+    status === 408 ||
+    isOfflineError(error)
+  )
+    return userSaveUnconfirmed;
   return "No fue posible guardar los cambios del usuario.";
 }
 
@@ -1454,12 +1462,20 @@ function UserMembershipEditor() {
   const dataProvider = useDataProvider() as IdentityUserDataProvider;
   const notify = useNotify();
   const refresh = useRefresh();
+  const queryClient = useQueryClient();
   const translate = useTranslate();
   const [tenantId, setTenantId] = useState("");
   const [role, setRole] = useState<AgencyAccessRole>("viewer");
   const [pending, setPending] = useState(false);
   const [transferError, setTransferError] = useState<UserSubmissionError>();
   const [assignmentChanged, setAssignmentChanged] = useState(false);
+  const transferScope = useRef<AbortController>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    transferScope.current = controller;
+    setPending(false);
+    return () => controller.abort();
+  }, [record?.id]);
   const { data: tenants = [] } = useGetList<TenantRecord>(
     "tenants",
     {
@@ -1547,8 +1563,70 @@ function UserMembershipEditor() {
 
   if (!record) return null;
 
+  const confirmTransfer = () => {
+    latestAssignment.current = {
+      userId: String(record.id),
+      platformAdmin: record.platformAdmin,
+      tenantId: String(destinationId),
+      role,
+    };
+    setAssignmentChanged(false);
+    notify(
+      translate("savia.users.notifications.tenantUpdated", {
+        _: "Asignación de tenant actualizada.",
+      }),
+      { type: "success" },
+    );
+  };
+
+  const verifyTransfer = async (signal: AbortSignal) => {
+    const queryKey = ["users", "getOne", { id: String(record.id) }];
+    const before = queryClient.getQueryState<UserRecord>(queryKey);
+    const result = await dataProvider
+      .getOne<UserRecord>("users", {
+        id: record.id,
+        signal,
+      })
+      .catch((error: unknown) => ({ error, data: undefined }));
+    if (signal.aborted) return false;
+    const current = queryClient.getQueryState<UserRecord>(queryKey);
+    const superseded =
+      current?.data !== before?.data ||
+      current?.dataUpdateCount !== before?.dataUpdateCount ||
+      current?.errorUpdateCount !== before?.errorUpdateCount;
+    if (!superseded && "error" in result) {
+      const { code, status } = asApiErrorLike(result.error);
+      if (
+        status === 401 ||
+        status === 403 ||
+        (status === 404 && code === "NOT_FOUND")
+      )
+        refresh();
+      return false;
+    }
+    const saved = superseded ? current?.data : result.data;
+    if ((superseded && current?.error) || saved?.id !== record.id) return false;
+    const confirmed =
+      !saved.platformAdmin &&
+      saved.memberships.some(
+        (membership) =>
+          membership.isActive &&
+          membership.tenantId === destinationId &&
+          (membership.role === "agency_admin"
+            ? "tenant_admin"
+            : membership.role) === role,
+      );
+    if (confirmed) {
+      confirmTransfer();
+      void queryClient.invalidateQueries({ queryKey: ["users", "getList"] });
+    }
+    if (!superseded) queryClient.setQueryData(queryKey, saved);
+    return confirmed;
+  };
+
   const transferMembership = async () => {
-    if (!canTransfer) return;
+    const signal = transferScope.current?.signal;
+    if (!canTransfer || !signal || signal.aborted) return;
     setTransferError(undefined);
     setPending(true);
     try {
@@ -1556,27 +1634,21 @@ function UserMembershipEditor() {
         tenantId: destinationId,
         role,
       });
-      latestAssignment.current = {
-        userId: String(record.id),
-        platformAdmin: record.platformAdmin,
-        tenantId: String(destinationId),
-        role,
-      };
-      setAssignmentChanged(false);
-      notify(
-        translate("savia.users.notifications.tenantUpdated", {
-          _: "Asignación de tenant actualizada.",
-        }),
-        { type: "success" },
-      );
+      if (signal.aborted) return;
+      confirmTransfer();
       refresh();
     } catch (error) {
+      if (signal.aborted) return;
+      const message = userUpdateErrorMessage(error);
+      if (message === userSaveUnconfirmed && (await verifyTransfer(signal)))
+        return;
+      if (signal.aborted) return;
       setTransferError({
         userId: record.id,
-        message: userUpdateErrorMessage(error),
+        message,
       });
     } finally {
-      setPending(false);
+      if (!signal.aborted) setPending(false);
     }
   };
 

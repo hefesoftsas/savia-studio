@@ -226,6 +226,122 @@ describe("generic tenant pages", () => {
     });
   });
 
+  it.each([
+    { outcome: "saved", observed: 102, visible: 102 },
+    { outcome: "unchanged", observed: 101, visible: 101 },
+    { outcome: "verification unavailable", observed: null, visible: 101 },
+    { outcome: "newer record already loaded", observed: 102, visible: 103 },
+  ])(
+    "checks the saved assignment after a transfer timeout ($outcome)",
+    async ({ observed, visible }) => {
+      open("/users/principal-one");
+      const appServices = services();
+      const queryClient = createAdminQueryClient();
+      appServices.queryClient = queryClient;
+      const member = {
+        id: "principal-one",
+        displayName: "Persona Uno",
+        firstName: "Persona",
+        lastName: "Uno",
+        email: "person@example.test",
+        platformAdmin: false,
+        isActive: true,
+        memberships: [
+          {
+            id: "membership-one",
+            tenantId: 101,
+            agencyId: 101,
+            role: "viewer",
+            isActive: true,
+          },
+        ],
+      };
+      const getOne = vi.mocked(appServices.dataProvider.getOne);
+      getOne.mockResolvedValue({ data: member });
+      vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+        data: [tenant, { ...tenant, id: 102, name: "Destino" }],
+        total: 2,
+      });
+      const grantMembership = vi
+        .fn()
+        .mockRejectedValue(
+          new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+        );
+      Object.assign(appServices.dataProvider, { grantMembership });
+      const user = userEvent.setup();
+      await renderApp(appServices);
+      await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+      const destination = screen.getByRole("combobox", { name: "Tenant" });
+      await user.click(destination);
+      await user.click(await screen.findByRole("option", { name: "Destino" }));
+
+      const savedAt = (tenantId: number) => ({
+        data: {
+          ...member,
+          memberships: [
+            { ...member.memberships[0], tenantId, agencyId: tenantId },
+          ],
+        },
+      });
+      type ReadResponse = ReturnType<typeof savedAt>;
+      let finishVerification!: (
+        result: ReadResponse | Promise<ReadResponse>,
+      ) => void;
+      getOne.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishVerification = resolve;
+          }),
+      );
+      const getUserReads = () =>
+        getOne.mock.calls.filter(([resource]) => resource === "users").length;
+      const readsBeforeTransfer = getUserReads();
+      const completionMessage = "Asignación de tenant actualizada.";
+      const previousNotices = new Set(screen.queryAllByText(completionMessage));
+      const hasCompletionNotice = () =>
+        screen
+          .queryAllByText(completionMessage)
+          .some((notice) => !previousNotices.has(notice));
+      const submit = screen.getByRole("button", { name: "Transferir usuario" });
+      await user.click(submit);
+      await waitFor(() => expect(finishVerification).toBeTypeOf("function"));
+      expect(submit).toBeDisabled();
+
+      if (visible === 103) {
+        getOne.mockResolvedValueOnce(savedAt(visible));
+        await act(async () => {
+          await queryClient.invalidateQueries({
+            queryKey: ["users", "getOne", { id: member.id }],
+          });
+        });
+        await screen.findByText("Organización #103");
+      }
+      await act(async () => {
+        finishVerification(
+          observed === null
+            ? Promise.reject(new ApiClientError(503, "HTTP_503", "Unavailable"))
+            : savedAt(observed),
+        );
+      });
+      expect(await screen.findByText(`Organización #${visible}`)).toBeVisible();
+      expect(destination).toHaveTextContent("Destino");
+      expect(grantMembership).toHaveBeenCalledOnce();
+      if (visible === 102) {
+        await waitFor(() => expect(hasCompletionNotice()).toBe(true));
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.",
+        );
+        expect(hasCompletionNotice()).toBe(false);
+      }
+      expect(window.location.hash).toBe("#/users/principal-one");
+      expect(getUserReads()).toBe(
+        readsBeforeTransfer + (visible === 103 ? 2 : 1),
+      );
+    },
+  );
+
   it("finds a transfer destination after the first 100 tenants by its URL identifier", async () => {
     open("/users/principal-one");
     const appServices = services();
