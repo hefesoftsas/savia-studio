@@ -190,7 +190,7 @@ export function TenantSSOSettingsPanel({
                   autoComplete="off"
                   required
                   maxLength={253}
-                  pattern="(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+                  pattern="(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
                   value={domain}
                   onChange={(event) => setDomain(event.target.value)}
                   aria-describedby="tenant-sso-domain-help"

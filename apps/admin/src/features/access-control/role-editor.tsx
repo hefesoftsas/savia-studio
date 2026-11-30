@@ -222,7 +222,7 @@ export function RoleEditor({
               id="role-name"
               autoFocus={!role && !unavailable}
               required
-              pattern="[a-z][a-z0-9_-]{0,63}"
+              pattern="[a-z][a-z0-9_\-]{0,63}"
               maxLength={64}
               aria-describedby="role-name-help"
               title={t(

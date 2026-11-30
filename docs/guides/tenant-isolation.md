@@ -135,6 +135,8 @@ opens the saved role before you can save or delete it. When creating a role,
 **Reload permissions** updates the permissions revision and keeps your draft.
 Both **Save role** buttons are disabled during a save or while your draft needs
 an updated revision.
+The role name starts with a letter and can include digits, underscores, and
+hyphens. Studio converts letters to lowercase and checks the name before saving.
 Complete numeric condition values before saving a role. Clearing a numeric
 value leaves the condition incomplete. Enter decimals without thousands
 separators. Use a dot in any language, or a decimal comma in Spanish and

@@ -135,6 +135,18 @@ it("shows a retry action for read failures and a recoverable save error", async 
   await waitFor(() => expect(apiClient.put).toHaveBeenCalledTimes(1));
 });
 
+it("validates email domains with the browser's input pattern", async () => {
+  renderPanel({ get: vi.fn().mockResolvedValue({ configured: false }) });
+  const domain = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: /Email domain/,
+  });
+  fireEvent.change(domain, { target: { value: "sales-team.example" } });
+  expect(domain.checkValidity()).toBe(true);
+
+  fireEvent.change(domain, { target: { value: "-sales-team.example" } });
+  expect(domain.validity.patternMismatch).toBe(true);
+});
+
 it("keeps unsaved SSO settings when the interface language changes", async () => {
   const apiClient = {
     get: vi.fn().mockResolvedValue({ configured: false }),
