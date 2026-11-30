@@ -160,7 +160,10 @@ Admin starts after the API can query local D1 and the Request and hook executor
 Workers answer their loopback probes. A maintenance response from the API keeps
 Admin waiting. The private Workers retain their access rules during these checks.
 If a local service exits on its own, the launcher reports the service and
-its exit status and stops the rest of that stack.
+its exit status and stops the rest of the stack, including children of exited
+wrappers that can still hold ports. The supervisor keeps the startup lock while
+the local processes shut down and forces unresponsive processes to stop after
+two seconds.
 The local API launcher also stops the detached runtime process group after a
 terminal hangup or a Wrangler exit. It gives remaining processes one second
 to shut down before forcing them to stop and release their ports.
@@ -240,7 +243,7 @@ SAVIA_CI_FLOWS_ENABLED=false pnpm test
 - **Two Wrangers on the same state**: a single runtime owns
   `apps/api/.wrangler/state`; do not start another one over it.
 - **Postgres**: only a source for legacy imports (`pnpm legacy:postgres`).
-- **`pnpm dev` won't exit**: `trap` kills child processes on close; if
-  orphans remain, kill by port (`lsof -tiTCP:8787 | xargs kill`).
+- **Port stays busy after `pnpm dev` exits**: use `lsof -nP -iTCP:8787 -sTCP:LISTEN`
+  to identify the process holding the port.
 
 Next: [04-workflow.md](04-workflow.md).

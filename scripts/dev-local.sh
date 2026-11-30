@@ -34,16 +34,6 @@ start_process() {
   processes="$processes $!:$service"
 }
 
-stop_processes() {
-  trap - EXIT HUP INT TERM
-  for process in $processes; do
-    kill "${process%%:*}" 2>/dev/null || true
-  done
-  for process in $processes; do
-    wait "${process%%:*}" 2>/dev/null || true
-  done
-}
-
 check_processes() {
   remaining=""
   exit_status=0
@@ -134,7 +124,6 @@ require_free_port() {
   fi
 }
 
-trap stop_processes EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM

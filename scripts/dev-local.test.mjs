@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -369,11 +377,72 @@ test("stops Admin and reports the API exit after startup", async () => {
   await assert.rejects(
     localDevelopmentCommands({ apiExitAfterAdminStarts: 7 }),
     (error) => {
-      assert.equal(error.code, 7);
+      assert.equal(error.code, 7, error.stderr);
       assert.match(error.stderr, /Local Savia API exited with status 7/);
       assert.match(error.startedCommands, /admin-stopped/);
       return true;
     },
+  );
+});
+
+test("releases ports held by descendants after the local launcher fails", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "savia-local-descendants-"));
+  const details = join(directory, "listener.json");
+  t.after(async () => {
+    try {
+      const { pid } = JSON.parse(await readFile(details, "utf8"));
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH" && error.code !== "ENOENT") throw error;
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  await copyFile(
+    new URL("./dev-local-lock.mjs", import.meta.url),
+    join(directory, "dev-local-lock.mjs"),
+  );
+  await writeFile(
+    join(directory, "dev-local.sh"),
+    `#!/bin/sh
+"$SAVIA_TEST_NODE" listener.cjs </dev/null >/dev/null 2>&1 &
+until [ -f listener.json ]; do sleep 0.02; done
+exit 7
+`,
+  );
+  await writeFile(
+    join(directory, "listener.cjs"),
+    `
+const { createServer } = require("node:http");
+const { writeFileSync } = require("node:fs");
+process.on("SIGTERM", () => {});
+const server = createServer((_, response) => response.end("fixture"));
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync("listener.json", JSON.stringify({ pid: process.pid, port: server.address().port }));
+});
+setTimeout(() => process.exit(1), 8000);
+`,
+  );
+  await assert.rejects(
+    executeFile(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", "dev-local-lock.mjs"],
+      {
+        cwd: directory,
+        env: {
+          PATH: process.env.PATH,
+          TMPDIR: directory,
+          SAVIA_TEST_NODE: process.execPath,
+        },
+        timeout: 6_000,
+      },
+    ),
+    { code: 7 },
+  );
+  const { port } = JSON.parse(await readFile(details, "utf8"));
+  await assert.rejects(
+    fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) }),
+    (error) => error.cause?.code === "ECONNREFUSED",
   );
 });
 

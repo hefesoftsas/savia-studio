@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const directory = join(tmpdir(), `savia-local-${process.getuid()}`);
@@ -31,18 +32,53 @@ try {
     { detached: true, stdio: "inherit" },
   );
   let stopping = false;
+  let shutdownDeadline;
+  let shutdownTimer;
+  let forced = false;
+
+  function signalStack(signal) {
+    if (!launcher.pid) return false;
+    try {
+      return process.kill(-launcher.pid, signal);
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      return false;
+    }
+  }
+
+  function forceStop() {
+    if (forced) return;
+    forced = true;
+    signalStack("SIGKILL");
+  }
+
+  function stopStack(signal) {
+    if (!signalStack(signal) || shutdownDeadline !== undefined) return;
+    // Give the API supervisor time to shut down its detached Worker group.
+    shutdownDeadline = performance.now() + 2_000;
+    shutdownTimer = setTimeout(forceStop, 2_000);
+  }
+
   for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"])
     process.on(signal, () => {
-      if (stopping || !launcher.pid) return;
+      if (stopping) return;
       stopping = true;
-      try {
-        // The shell may be waiting on a foreground build or migration.
-        process.kill(-launcher.pid, signal);
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
+      // The shell may be waiting on a foreground build or migration.
+      stopStack(signal);
     });
   const [code, signal] = await once(launcher, "exit");
+  // A failed launcher or exited wrapper can leave descendants holding ports.
+  stopStack("SIGTERM");
+  if (shutdownDeadline !== undefined) {
+    while (performance.now() < shutdownDeadline && signalStack(0))
+      await pause(50);
+    clearTimeout(shutdownTimer);
+    if (signalStack(0)) {
+      forceStop();
+      // Allow the kernel to deliver SIGKILL before another launch probes ports.
+      await pause(50);
+    }
+  }
   process.exitCode = code ?? (signal ? 128 + constants.signals[signal] : 1);
 } finally {
   lock.close();
