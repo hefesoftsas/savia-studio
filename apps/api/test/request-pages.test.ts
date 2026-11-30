@@ -121,28 +121,8 @@ beforeAll(async () => {
       JSON.stringify(object.config),
     )
     .run();
-  await env.DB.exec(
-    "INSERT INTO tenants(id,id_slug,name,is_active,kind,created_at,updated_at) VALUES(901,'request-page-test','Request page test',1,'commercial','2026-01-01','2026-01-01')",
-  );
 });
 describe("generated request pages", () => {
-  it("uses the selected Studio tenant for the catalog on the platform console", async () => {
-    const app = appFor();
-    provider.mockClear();
-    const response = await app.request(
-      "/v1/request-pages/openapi.json?tenantId=901",
-    );
-    expect(response.status).toBe(200);
-    expect(provider.mock.calls[0]?.[0].headers.get("x-savia-tenant")).toBe(
-      "tenant:901",
-    );
-    const unavailable = await app.request(
-      "/v1/request-pages/openapi.json?tenantId=902",
-    );
-    expect(unavailable.status).toBe(404);
-    expect(provider).toHaveBeenCalledOnce();
-  });
-
   it("publishes a private completion hint after persisting a run", async () => {
     const events: Array<{ room: string; event: Record<string, unknown> }> = [];
     const realtime: RealtimeHubClient = {
@@ -308,10 +288,7 @@ describe("generated request pages", () => {
 
 it("keeps request results generic across solution installations", async () => {
   const serviceDocument = JSON.parse(
-    JSON.stringify(document).replaceAll(
-      "test-request",
-      "example-lookup-autos-provider",
-    ),
+    JSON.stringify(document).replaceAll("test-request", "example-lookup-autos-provider"),
   );
   const page = generateRequestPage(serviceDocument, {
     name: "service_lookup",
@@ -338,10 +315,7 @@ it("keeps request results generic across solution installations", async () => {
         if (new URL(request.url).pathname === "/api/openapi.json")
           return Response.json(serviceDocument);
         if (request.method === "GET")
-          return Response.json({
-            id: "example-lookup-autos-provider",
-            kind: "lookup",
-          });
+          return Response.json({ id: "example-lookup-autos-provider", kind: "lookup" });
         return Response.json({
           id: crypto.randomUUID(),
           flowId: "example-lookup-autos-provider",

@@ -164,6 +164,7 @@ describe("tenantHostGuard", () => {
     "/v1/dynamic-crm/202/api/objects",
     "/v1/workspace-options?tenantId=202",
     "/v1/savia-request/api/flows?tenant=tenant%3A202",
+    "/v1/request-pages/openapi.json?tenantId=202",
     "/v1/access-control/effective?scope=tenant%3A202",
     "/v1/realtime/subscribe?room=tenant%3A202&ticket=fixture",
   ])("denies a conflicting workspace selection through %s", async (path) => {
@@ -214,6 +215,21 @@ describe("tenantHostGuard", () => {
       (await app.request(`${origin}${resultPath}?tenant=tenant:202`)).status,
     ).toBe(403);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the Studio tenant for the Savia Request catalog on the platform console", async () => {
+    const fetch = vi.fn((_request: Request) => Response.json({ paths: {} }));
+    const app = createTestApp({
+      auth: platformAdministratorAuthenticator(),
+      saviaRequestService: { fetch },
+    });
+    const path = "/v1/request-pages/openapi.json";
+    expect((await app.request(`${path}?tenantId=101`)).status).toBe(200);
+    expect(fetch.mock.calls[0]?.[0].headers.get("x-savia-tenant")).toBe(
+      "tenant:101",
+    );
+    expect((await app.request(`${path}?tenantId=303`)).status).toBe(404);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it.each([
