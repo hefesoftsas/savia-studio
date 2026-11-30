@@ -326,6 +326,7 @@ export function WorkspaceOptionsPanel({
   });
   async function saveOption(id: OptionId, rule: Rule, expectedRule: Rule) {
     const body: RuleUpdateRequest = { ...rule, expectedRule };
+    const availability = { queryKey: workspaceOptionAvailabilityKey };
     try {
       await apiClient.put(`${path}/${id}`, body, undefined, {
         expectedSuccessStatus: 200,
@@ -334,14 +335,14 @@ export function WorkspaceOptionsPanel({
       if (!isCurrentSession()) return;
       if (isReadAccessDenied(error))
         void queryClient.resetQueries({ queryKey, exact: true });
-      if (isWorkspaceOptionConflict(error))
+      if (isWorkspaceOptionConflict(error)) {
         void queryClient.invalidateQueries({ queryKey, exact: true });
+        void queryClient.invalidateQueries(availability);
+      }
       if (!isUncertainSave(error)) throw error;
     }
     if (!isCurrentSession()) return;
-    void queryClient.invalidateQueries({
-      queryKey: workspaceOptionAvailabilityKey,
-    });
+    void queryClient.invalidateQueries(availability);
 
     try {
       await queryClient.invalidateQueries(

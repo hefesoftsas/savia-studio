@@ -15,6 +15,7 @@ import { createAdminQueryClient } from "@/queries/query-policy";
 import { useAccessRealtime } from "@/realtime/use-access-realtime";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
+import { workspaceOptionAvailabilityKey } from "./workspace-option-availability";
 import { WorkspaceOptionsPanel } from "./workspace-options-panel";
 
 vi.mock("@/realtime/use-realtime-refresh", () => ({
@@ -211,7 +212,9 @@ it("keeps the draft and reloads options after a conflict from the API", async ()
         "Reload the workspace option",
       ),
     );
-  renderPanel(get, put);
+  const { queryClient } = renderPanel(get, put);
+  const availabilityKey = [...workspaceOptionAvailabilityKey, 101];
+  queryClient.setQueryData(availabilityKey, { pages: true });
   const option = within(await screen.findByRole("group", { name: /pages/i }));
   const enabled = option.getByRole("checkbox", {
     name: "Enabled for this workspace",
@@ -234,6 +237,7 @@ it("keeps the draft and reloads options after a conflict from the API", async ()
     { expectedSuccessStatus: 200 },
   );
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(queryClient.getQueryState(availabilityKey)?.isInvalidated).toBe(true);
 });
 
 function renderPanel(
@@ -258,6 +262,7 @@ function renderPanel(
   );
   const view = render(panel("tenant:101"));
   return {
+    queryClient,
     renderScope: (scope: `tenant:${number}`) => view.rerender(panel(scope)),
   };
 }
