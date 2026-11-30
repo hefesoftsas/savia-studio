@@ -252,13 +252,15 @@ it("keeps extension settings through concurrent edits and queues the previous se
       },
     }),
   );
-  await waitFor(() => expect(persist).toHaveBeenCalledTimes(2));
   const restore = expect.objectContaining({
     files: editedFiles,
     installedEditorExtensions: [],
   });
-  expect(persist).toHaveBeenLastCalledWith(restore);
-  expect(onDraftChange).toHaveBeenLastCalledWith(restore);
+  await waitFor(() => {
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith(restore);
+    expect(onDraftChange).toHaveBeenLastCalledWith(restore);
+  });
   fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
   fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
   expect(await screen.findByRole("button", { name: "Enable" })).toBeEnabled();
