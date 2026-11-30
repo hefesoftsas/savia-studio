@@ -293,7 +293,7 @@ The browser modules `agenda-messages.ts`, `data.ts`, `types.ts`, `widget-message
 `use-my-day-widgets.ts` directly under `apps/admin/src/features/my-day-widgets/`
 are also eligible.
 The browser data providers `identity-user-data-provider.ts` and
-`tenant-data-provider.ts`, and the clients `api-client.ts`,
+`tenant-data-provider.ts`, and the clients `api-client.ts`, `identity-client.ts`,
 `personal-integrations-client.ts`, and `user-preferences-client.ts` under
 `apps/admin/src/api/` are eligible for the same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` and

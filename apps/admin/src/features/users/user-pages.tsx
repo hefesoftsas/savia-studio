@@ -82,10 +82,11 @@ import {
   tenantSearchText,
   type TenantRecord,
 } from "@/api/tenant-data-provider";
-import type {
-  IdentityUserDataProvider,
-  UserFormData,
-  UserRecord,
+import {
+  matchesUserAssignment,
+  type IdentityUserDataProvider,
+  type UserFormData,
+  type UserRecord,
 } from "@/api/identity-user-data-provider";
 import type { AgencyAccessRole } from "@/api/identity-client";
 import type { AuthPermissions } from "@/auth/auth-session";
@@ -796,6 +797,7 @@ function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
   if (
     code === "REQUEST_TIMEOUT" ||
     code === "UNEXPECTED_HTML_RESPONSE" ||
+    code === "UNEXPECTED_SUCCESS_RESPONSE" ||
     status === 408 ||
     isOfflineError(error)
   )
@@ -1606,16 +1608,12 @@ function UserMembershipEditor() {
     }
     const saved = superseded ? current?.data : result.data;
     if ((superseded && current?.error) || saved?.id !== record.id) return false;
-    const confirmed =
-      !saved.platformAdmin &&
-      saved.memberships.some(
-        (membership) =>
-          membership.isActive &&
-          membership.tenantId === destinationId &&
-          (membership.role === "agency_admin"
-            ? "tenant_admin"
-            : membership.role) === role,
-      );
+    const confirmed = matchesUserAssignment(
+      saved,
+      record.id,
+      destinationId,
+      role,
+    );
     if (confirmed) {
       confirmTransfer();
       void queryClient.invalidateQueries({ queryKey: ["users", "getList"] });

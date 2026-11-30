@@ -231,9 +231,19 @@ describe("generic tenant pages", () => {
     { outcome: "unchanged", observed: 101, visible: 101 },
     { outcome: "verification unavailable", observed: null, visible: 101 },
     { outcome: "newer record already loaded", observed: 102, visible: 103 },
+    {
+      outcome: "incomplete success response",
+      observed: 102,
+      visible: 102,
+      transferError: new ApiClientError(
+        201,
+        "UNEXPECTED_SUCCESS_RESPONSE",
+        "Incomplete assignment.",
+      ),
+    },
   ])(
-    "checks the saved assignment after a transfer timeout ($outcome)",
-    async ({ observed, visible }) => {
+    "checks the saved assignment after an uncertain transfer ($outcome)",
+    async ({ observed, visible, transferError }) => {
       open("/users/principal-one");
       const appServices = services();
       const queryClient = createAdminQueryClient();
@@ -265,7 +275,8 @@ describe("generic tenant pages", () => {
       const grantMembership = vi
         .fn()
         .mockRejectedValue(
-          new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+          transferError ??
+            new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
         );
       Object.assign(appServices.dataProvider, { grantMembership });
       const user = userEvent.setup();

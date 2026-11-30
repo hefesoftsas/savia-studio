@@ -24,6 +24,8 @@ type ApiErrorEnvelope = {
   error?: string | { code?: string; message?: string };
 };
 
+type ApiResponseOptions = { expectedSuccessStatus?: number };
+
 export class ApiClientError extends Error {
   constructor(
     readonly status: number,
@@ -45,6 +47,7 @@ async function responseBody(
   response: Response,
   mediaType: string,
   signal: AbortSignal,
+  expectedSuccessStatus: number | undefined,
 ): Promise<unknown> {
   if (response.status === 204 || response.status === 205) return null;
   if (response.ok && response.body && mediaType === "text/html") {
@@ -59,6 +62,18 @@ async function responseBody(
   try {
     return await response.json();
   } catch (error) {
+    if (
+      response.ok &&
+      expectedSuccessStatus !== undefined &&
+      !signal.aborted &&
+      (error instanceof SyntaxError || error instanceof TypeError)
+    ) {
+      throw new ApiClientError(
+        response.status,
+        "UNEXPECTED_SUCCESS_RESPONSE",
+        "The API returned invalid success data.",
+      );
+    }
     if (response.ok || signal.aborted) throw error;
     return null;
   }
@@ -86,13 +101,23 @@ export class ApiClient {
     return this.request<T>(path, { ...init, method: "GET" });
   }
 
-  async post<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
-    return this.request<T>(path, {
-      ...init,
-      method: "POST",
-      body: body === undefined ? undefined : JSON.stringify(body),
-      headers: jsonHeaders(init?.headers),
-    });
+  async post<T>(
+    path: string,
+    body?: unknown,
+    init?: RequestInit,
+    options?: ApiResponseOptions,
+  ): Promise<T> {
+    return this.request<T>(
+      path,
+      {
+        ...init,
+        method: "POST",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: jsonHeaders(init?.headers),
+      },
+      undefined,
+      options,
+    );
   }
 
   async postForm<T>(
@@ -169,7 +194,7 @@ export class ApiClient {
     path: string,
     init: RequestInit = {},
     timeoutMs = REQUEST_TIMEOUT_MS,
-    { expectedSuccessStatus }: { expectedSuccessStatus?: number } = {},
+    { expectedSuccessStatus }: ApiResponseOptions = {},
   ): Promise<T> {
     let rejectedResponse:
       { status: number; statusText: string; retryAt?: number } | undefined;
@@ -198,7 +223,12 @@ export class ApiClient {
               statusText: response.statusText,
               retryAt,
             };
-          const body = await responseBody(response, mediaType, signal);
+          const body = await responseBody(
+            response,
+            mediaType,
+            signal,
+            expectedSuccessStatus,
+          );
           if (!response.ok) {
             const envelope = body as ApiErrorEnvelope | null;
             const serverError = envelope?.error;

@@ -8,6 +8,7 @@ import type {
   Identifier,
   UpdateParams,
 } from "ra-core";
+import { ApiClientError } from "./api-client";
 import {
   IdentityClient,
   type AgencyAccessRole,
@@ -92,6 +93,26 @@ export function toUserRecord(user: ManagedIdentityUser): UserRecord {
       isActive: membership.attributes.isActive,
     })),
   };
+}
+
+export function matchesUserAssignment(
+  record: UserRecord,
+  principalId: string,
+  tenantId: number | undefined,
+  role: AgencyAccessRole,
+): boolean {
+  const normalizedRole = (value: AgencyAccessRole) =>
+    value === "agency_admin" ? "tenant_admin" : value;
+  return (
+    record.id === principalId &&
+    record.platformAdmin === false &&
+    record.memberships.some(
+      (membership) =>
+        membership.isActive === true &&
+        membership.tenantId === tenantId &&
+        normalizedRole(membership.role) === normalizedRole(role),
+    )
+  );
 }
 
 function matchesFilter(record: UserRecord, params: GetListParams): boolean {
@@ -249,7 +270,24 @@ export function createIdentityUserDataProvider(
       principalId: string,
       input: { tenantId?: number; agencyId?: number; role: AgencyAccessRole },
     ) {
-      return toUserRecord(await client.grantMembership(principalId, input));
+      const user = toUserRecord(
+        await client.grantMembership(principalId, input),
+      );
+      if (
+        !matchesUserAssignment(
+          user,
+          principalId,
+          input.tenantId ?? input.agencyId,
+          input.role,
+        )
+      ) {
+        throw new ApiClientError(
+          201,
+          "UNEXPECTED_SUCCESS_RESPONSE",
+          "The API did not confirm the requested assignment.",
+        );
+      }
+      return user;
     },
 
     removeMembership: (principalId: string, agencyId: number) =>

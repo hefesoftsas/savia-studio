@@ -350,6 +350,7 @@ test("frontend source freezes both frontend targets and includes compatible API 
     "apps/admin/src/features/my-day-widgets/widget-messages.ts",
     "apps/admin/src/features/my-day-widgets/agenda-messages.ts",
     "apps/admin/src/api/api-client.ts",
+    "apps/admin/src/api/identity-client.ts",
     "apps/admin/src/api/identity-user-data-provider.ts",
     "apps/admin/src/api/personal-integrations-client.ts",
     "apps/admin/src/api/tenant-data-provider.ts",

@@ -1,8 +1,169 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiClient } from "./api-client";
 import { IdentityClient } from "./identity-client";
 import { createIdentityUserDataProvider } from "./identity-user-data-provider";
 
 describe("identity user data provider", () => {
+  describe("tenant assignment receipts", () => {
+    const assignment = { tenantId: 102, role: "viewer" } as const;
+    const principalId = "principal-1";
+    const membership = {
+      id: "membership-1",
+      role: "viewer",
+      attributes: { isActive: true },
+      relationships: { agency: { id: "102" } },
+    };
+
+    function receipt({
+      id = principalId,
+      memberships = [membership],
+      status = 201,
+    }: {
+      id?: string;
+      memberships?: unknown[];
+      status?: number;
+    } = {}) {
+      return Response.json(
+        {
+          data: {
+            id,
+            attributes: {
+              email: "member@example.test",
+              displayName: "Demo Member",
+              isActive: true,
+              globalRoles: [],
+            },
+            relationships: { memberships },
+          },
+        },
+        { status },
+      );
+    }
+
+    function setup(
+      response: Response,
+      role: "viewer" | "tenant_admin" = "viewer",
+    ) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+      const provider = createIdentityUserDataProvider(
+        new IdentityClient(
+          new ApiClient({
+            baseUrl: "https://api.example.test",
+            tokenSource: { getAccessToken: async () => null },
+            fetcher,
+          }),
+        ),
+      );
+      return {
+        fetcher,
+        transfer: () =>
+          provider.grantMembership(principalId, { ...assignment, role }),
+      };
+    }
+
+    it("uses the assignment returned by a valid 201 response", async () => {
+      const { transfer, fetcher } = setup(receipt());
+
+      await expect(transfer()).resolves.toMatchObject({
+        id: principalId,
+        memberships: [{ tenantId: 102, role: "viewer", isActive: true }],
+      });
+      expect(fetcher).toHaveBeenCalledWith(
+        "https://api.example.test/v1/identity/users/principal-1/memberships",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify(assignment),
+        }),
+      );
+    });
+
+    it.each([
+      ["missing success document", () => Response.json({}, { status: 201 })],
+      ["empty success response", () => new Response(null, { status: 204 })],
+      [
+        "invalid success JSON",
+        () =>
+          new Response('{"data":', {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ],
+      [
+        "unreadable success body",
+        () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError("Body terminated"));
+              },
+            }),
+            {
+              status: 201,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+      ],
+      ["incomplete membership document", () => receipt({ memberships: [{}] })],
+      ["unconfirmed status", () => receipt({ status: 202 })],
+      ["different user", () => receipt({ id: "principal-other" })],
+      [
+        "different tenant",
+        () =>
+          receipt({
+            memberships: [
+              {
+                ...membership,
+                relationships: {
+                  ...membership.relationships,
+                  tenant: { id: "103" },
+                },
+              },
+            ],
+          }),
+      ],
+      [
+        "different role",
+        () => receipt({ memberships: [{ ...membership, role: "operator" }] }),
+      ],
+    ])("reports an unconfirmed transfer for %s", async (_name, response) => {
+      const { transfer } = setup(response());
+
+      await expect(transfer()).rejects.toMatchObject({
+        code: "UNEXPECTED_SUCCESS_RESPONSE",
+      });
+    });
+
+    it("accepts a legacy administrator role for the requested tenant", async () => {
+      const { transfer } = setup(
+        receipt({ memberships: [{ ...membership, role: "agency_admin" }] }),
+        "tenant_admin",
+      );
+
+      await expect(transfer()).resolves.toMatchObject({
+        memberships: [{ tenantId: 102, role: "agency_admin" }],
+      });
+    });
+
+    it("preserves a rejected transfer's status and API code", async () => {
+      const { transfer } = setup(
+        Response.json(
+          {
+            error: {
+              code: "TENANT_ACTIVE_USER_LIMIT_REACHED",
+              message: "Tenant is full.",
+            },
+          },
+          { status: 409 },
+        ),
+      );
+
+      await expect(transfer()).rejects.toMatchObject({
+        status: 409,
+        code: "TENANT_ACTIVE_USER_LIMIT_REACHED",
+      });
+    });
+  });
+
   it("returns the platform administrator when the internal tenant is selected", async () => {
     const list = vi.fn().mockResolvedValue([
       {
