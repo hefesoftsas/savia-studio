@@ -169,6 +169,10 @@ Results, or refreshing action definitions discards pending validation. The form
 keeps the draft and awaits a new submission. Changes to the field schema or
 wizard settings also invalidate pending validation. Quote executions already
 started continue and show their results.
+When a product is removed, the form keeps the draft and the remaining valid
+selections. The user can select another product if the selection becomes empty.
+Historical runs still offer their saved data. Preparing a retry is available
+while the historical operation remains configured on that screen.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.

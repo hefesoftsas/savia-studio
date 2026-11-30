@@ -737,3 +737,97 @@ it.each(["quote", "updated-quote"])(
     );
   },
 );
+
+it.each([false, true])(
+  "removes a stale product selection on refresh (another selected product: %s)",
+  async (keepAlternate) => {
+    state.formValues = { reference: "DRAFT" };
+    requestPageApi.mockResolvedValue({ data: [] });
+    executeRequestPageAction.mockResolvedValue(run("quote_page", "Cotizada"));
+    const object = page("quote_page");
+    const requestPage = object.config.studio!.requestPage!;
+    const [first] = requestPage.actions;
+    const alternate = {
+      ...first,
+      id: "alternate",
+      operationId: "alternate",
+      label: "Otro producto",
+    };
+    const withProducts = (actions: typeof requestPage.actions) => ({
+      ...object,
+      config: {
+        ...object.config,
+        studio: {
+          ...object.config.studio,
+          requestPage: { ...requestPage, actions },
+        },
+      },
+    });
+    const initial = withProducts([first, alternate]);
+    const view = render(<RequestPage object={initial} />);
+    await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("Cotizar")).toBeChecked();
+    if (keepAlternate) fireEvent.click(screen.getByLabelText("Otro producto"));
+
+    view.rerender(<RequestPage object={withProducts([alternate])} />);
+    expect(screen.queryByLabelText("Cotizar")).toBeNull();
+    expect(
+      screen.getByText(keepAlternate ? "1 producto" : "0 productos"),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Otro producto")).toHaveProperty(
+      "checked",
+      keepAlternate,
+    );
+
+    view.rerender(<RequestPage object={initial} />);
+    expect(screen.getByLabelText("Cotizar")).not.toBeChecked();
+    if (!keepAlternate) fireEvent.click(screen.getByLabelText("Otro producto"));
+    fireEvent.click(screen.getByRole("button", { name: "Ejecutar" }));
+    await waitFor(() =>
+      expect(executeRequestPageAction).toHaveBeenCalledExactlyOnceWith(
+        "quote_page",
+        expect.objectContaining({ id: "alternate" }),
+        { reference: "DRAFT" },
+        "live",
+        expect.any(String),
+      ),
+    );
+  },
+);
+
+it("keeps archived quote data accessible when its operation cannot be retried", async () => {
+  const quote = run("quote_page", "Cotización guardada");
+  requestPageApi.mockResolvedValue({ data: [{ ...quote, status: "failed" }] });
+  const object = page("quote_page");
+  const view = render(<RequestPage object={object} />);
+  expect(
+    await screen.findByRole("button", { name: "Preparar reintento" }),
+  ).toBeTruthy();
+
+  const requestPage = object.config.studio!.requestPage!;
+  const [action] = requestPage.actions;
+  view.rerender(
+    <RequestPage
+      object={{
+        ...object,
+        config: {
+          ...object.config,
+          studio: {
+            ...object.config.studio,
+            requestPage: {
+              ...requestPage,
+              actions: [
+                { ...action, id: "alternate", operationId: "alternate" },
+              ],
+            },
+          },
+        },
+      }}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Preparar reintento" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Cargar datos" })).toBeTruthy();
+  expect(screen.getByText(quote.label)).toBeTruthy();
+});
