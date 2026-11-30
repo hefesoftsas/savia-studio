@@ -127,8 +127,10 @@ The agenda now reads selected day/week/month ranges. OAuth caches are keyed by
 the requested range; shared-source display caches also include the display
 timezone and keep at most sixteen ranges per client. Switching ranges cannot
 display a previous range's rows while the new range loads. Removing or modifying
-a source invalidates cached source ranges. Session/identity events clear private
-state and obsolete responses cannot restore it.
+a source invalidates cached source ranges. When a refresh finds that a shared
+source is hidden, removed, or no longer accessible, its events are dropped from
+all cached ranges. Events from other sources remain available. Session/identity
+events clear private state and obsolete responses cannot restore it.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.
