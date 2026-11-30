@@ -276,7 +276,10 @@ permission checks, quotas and immutable versions still apply. Increment the
 manifest version for a changed release. When the deployment explicitly configures
 a separate registry publisher credential, a destination selector also offers the
 shared catalog. This forwards the validated ZIP to that namespace; other tenants
-must import and install the release. Reader credentials cannot publish.
+must import and install the release. The shared catalog and workspace inventory
+refresh when you switch tenants; adding or installing a release stays disabled
+until the selected workspace's inventory has loaded. Reader credentials cannot
+publish.
 
 Projects are saved automatically on the server, scoped to the signed-in principal
 and workspace. **Create plugin** lists saved projects and offers a new project.

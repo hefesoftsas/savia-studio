@@ -1262,6 +1262,7 @@ export default function ScreenAdministration({
         >
           <SolutionManager onChanged={onSolutionsChanged ?? (() => {})} />
           <PluginStoreManager
+            key={getStudioRuntime().tenantId}
             hideBundledPlugins
             onChanged={onSolutionsChanged ?? (() => {})}
           />
