@@ -570,6 +570,29 @@ describe("HubSpot record pagination", () => {
   it.each([
     "/api/records/hubspot_contacts",
     "/api/records/hubspot_contacts/summary",
+  ])(
+    "marks an upstream 401 as an unavailable HubSpot connection for %s",
+    async (path) => {
+      const proxy = vi.fn(async () => new Response(null, { status: 401 }));
+      const response = await createHubspotWorkspaceApp({
+        ...pageContext,
+        crm: { nango: { proxy } },
+      }).request(path);
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "HUBSPOT_CONNECTION_UNAVAILABLE",
+          message: "La conexión de HubSpot del tenant debe reconectarse.",
+        },
+      });
+      expect(proxy).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    "/api/records/hubspot_contacts",
+    "/api/records/hubspot_contacts/summary",
     "/api/export/hubspot_contacts",
   ])("accepts only empty structured filters for %s", async (path) => {
     const proxy = vi.fn(async () =>

@@ -123,6 +123,17 @@ function fail(
   throw new HTTPException(status, { message });
 }
 
+function hubspotConnectionUnavailable(): HTTPException {
+  const message = "La conexión de HubSpot del tenant debe reconectarse.";
+  return new HTTPException(409, {
+    message,
+    res: Response.json(
+      { error: { code: "HUBSPOT_CONNECTION_UNAVAILABLE", message } },
+      { status: 409 },
+    ),
+  });
+}
+
 function isHubspotRecordId(id: unknown): id is HubspotCursor {
   return (
     (typeof id === "string" && id.length > 0) ||
@@ -305,14 +316,7 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
       current.status !== "connected" ||
       !current.externalAccountId
     ) {
-      const message = "La conexión de HubSpot del tenant debe reconectarse.";
-      throw new HTTPException(409, {
-        message,
-        res: Response.json(
-          { error: { code: "HUBSPOT_CONNECTION_UNAVAILABLE", message } },
-          { status: 409 },
-        ),
-      });
+      throw hubspotConnectionUnavailable();
     }
     if (
       binding &&
@@ -377,6 +381,7 @@ export function createHubspotWorkspaceApp(context: CollectionGatewayContext) {
         ),
       });
     }
+    if (response.status === 401) throw hubspotConnectionUnavailable();
     if (!response.ok)
       fail(
         response.status === 403
