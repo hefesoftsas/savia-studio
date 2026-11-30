@@ -157,6 +157,11 @@ export const accessMessages = {
     "Salvar atribuições",
   ],
   "Role saved": ["Rol guardado", "Role saved", "Papel salvo"],
+  "Could not confirm the change was saved.": [
+    "No se pudo confirmar que se guardó el cambio.",
+    "Could not confirm the change was saved.",
+    "Não foi possível confirmar que a alteração foi salva.",
+  ],
   "Role deleted": ["Rol eliminado", "Role deleted", "Papel excluído"],
   "Assignments changed": [
     "Asignaciones modificadas",

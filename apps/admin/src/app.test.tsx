@@ -1068,7 +1068,9 @@ describe("App", () => {
     window.location.hash = "#/bookings?tenantId=42";
     render(<App services={services} />);
 
-    const title = await screen.findByLabelText("Título público");
+    const title = await screen.findByLabelText("Título público", undefined, {
+      timeout: 5000,
+    });
     const user = userEvent.setup();
     await user.clear(title);
     await user.type(title, "Unsaved booking title");

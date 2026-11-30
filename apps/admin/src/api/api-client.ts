@@ -144,13 +144,23 @@ export class ApiClient {
     });
   }
 
-  async put<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
-    return this.request<T>(path, {
-      ...init,
-      method: "PUT",
-      body: body === undefined ? undefined : JSON.stringify(body),
-      headers: jsonHeaders(init?.headers),
-    });
+  async put<T>(
+    path: string,
+    body?: unknown,
+    init?: RequestInit,
+    options?: ApiResponseOptions,
+  ): Promise<T> {
+    return this.request<T>(
+      path,
+      {
+        ...init,
+        method: "PUT",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: jsonHeaders(init?.headers),
+      },
+      undefined,
+      options,
+    );
   }
 
   async delete(path: string, init?: RequestInit): Promise<void> {

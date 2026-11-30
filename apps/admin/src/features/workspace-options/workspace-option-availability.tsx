@@ -31,7 +31,7 @@ export function useWorkspaceOptionAvailability() {
   return useContext(AvailabilityContext);
 }
 
-function isTemporaryOptionsError(error: unknown): boolean {
+export function isTemporaryOptionsError(error: unknown): boolean {
   if (!(error instanceof ApiClientError)) return isOfflineError(error);
   return (
     error.status >= 500 ||

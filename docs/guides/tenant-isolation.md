@@ -108,6 +108,10 @@ My Day, and Office return to tenant management. Bookings links open the
 [organization picker](tenant-booking.md). Local deployments and branch Previews
 without dedicated tenant domains support selection on the same origin.
 
+The workspace options editor reads the saved rule before confirming a change.
+If the result cannot be confirmed, it keeps the selection for review. A
+temporary settings read failure pauses editing until a successful retry.
+
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,
 Plugin Studio, and the workspace credentials selector accept commercial tenants
