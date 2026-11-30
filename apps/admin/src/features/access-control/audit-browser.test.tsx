@@ -1,12 +1,14 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { createAdminQueryClient } from "@/queries/query-policy";
 import AuditBrowser from "./audit-browser";
 
 const entry = {
@@ -26,9 +28,7 @@ const makeClient = () => ({
   }),
 });
 function mount(client = makeClient(), scope = "tenant:101") {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = createAdminQueryClient();
   const ui = (value: string) => (
     <QueryClientProvider client={queryClient}>
       <AuditBrowser scope={value} client={client} />
@@ -83,6 +83,43 @@ it("pages by cursor and resets pagination and detail selection when filters chan
     }),
   );
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+});
+
+it("retries the failed history page with the same cursor and filters", async () => {
+  const client = makeClient();
+  const firstPage = { data: [entry], nextCursor: "older-page" };
+  client.listAudit.mockResolvedValue(firstPage);
+  mount(client);
+  await screen.findByText("Ada");
+  fireEvent.change(screen.getByLabelText("Action"), {
+    target: { value: "role.saved" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await screen.findByText("Ada");
+  client.listAudit.mockRejectedValueOnce(new Error("History unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "History unavailable",
+  );
+  client.listAudit.mockResolvedValueOnce({
+    data: [
+      {
+        ...entry,
+        id: "event-older",
+        actor: { id: "actor-2", displayName: "Sam" },
+      },
+    ],
+    nextCursor: null,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+  expect(await screen.findByText("Sam")).toBeInTheDocument();
+  expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+    action: "role.saved",
+    cursor: "older-page",
+    limit: 25,
+  });
+  expect(screen.getByText(/Page 2/)).toBeInTheDocument();
 });
 it("does not display cached summaries or snapshots after an authorization failure", async () => {
   const { client } = mount();
@@ -174,7 +211,7 @@ it("rejects reversed date filters before requesting history", async () => {
   expect(client.listAudit).toHaveBeenCalledTimes(1);
 });
 
-it("hides the entire audit surface when a detail request detects revoked access", async () => {
+it("keeps cached summaries hidden while retrying after detail access was revoked", async () => {
   const client = makeClient();
   client.getAudit.mockRejectedValue(
     Object.assign(new Error("Permissions revoked"), { status: 403 }),
@@ -188,4 +225,18 @@ it("hides the entire audit surface when a detail request detects revoked access"
     "Permissions revoked",
   );
   expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+  let finishRetry!: () => void;
+  client.listAudit.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRetry = () => resolve({ data: [], nextCursor: null });
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+  await waitFor(() => expect(client.listAudit).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+  await act(async () => finishRetry());
+  expect(
+    await screen.findByText("No permission changes match these filters."),
+  ).toBeInTheDocument();
 });

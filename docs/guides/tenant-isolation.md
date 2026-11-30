@@ -153,6 +153,10 @@ transaction conflict.
 If **Effective permissions** fails to load or refresh, select **Retry** to
 update that member's permissions. The last successful result stays visible
 during temporary failures while access is still authorized.
+In **Permission history**, **Retry history** reloads the failed page using the
+current filters. **Refresh history** returns to the newest entries. When
+access is denied, the history clears cached entries and change details until
+an authorized read succeeds.
 
 The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started

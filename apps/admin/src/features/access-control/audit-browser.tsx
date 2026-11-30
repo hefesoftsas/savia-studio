@@ -19,6 +19,7 @@ import type {
   AccessAuditDetail,
 } from "@/api/access-control-client";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useSessionGeneration } from "@/auth/session-scope";
 
 type Client = Pick<AccessControlClient, "listAudit" | "getAudit">;
 const actionLabels = {
@@ -154,6 +155,10 @@ function AuditDetail({ entry }: { entry: AccessAuditDetail }) {
 function AuditView({ scope, client }: { scope: string; client: Client }) {
   const t = useMessages(accessMessages);
   const locale = intlLocale(useAppLocale());
+  const generation = useSessionGeneration();
+  const meta = {
+    discardGroupOnAccessDenied: `permission-history:${scope}:${generation}`,
+  };
   const [draft, setDraft] = useState(initialFilters),
     [filters, setFilters] = useState<AuditFilters>({ limit: 25 });
   const [pages, setPages] = useState<Array<string | undefined>>([undefined]);
@@ -163,24 +168,25 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
     detailHeading = useRef<HTMLHeadingElement>(null);
   const cursor = pages[pages.length - 1];
   const query = useQuery({
-    queryKey: ["access-control", "audit", scope, filters, cursor],
+    queryKey: ["access-control", "audit", scope, filters, cursor, generation],
     queryFn: () =>
       client.listAudit(scope, { ...filters, ...(cursor ? { cursor } : {}) }),
     retry: false,
     gcTime: 0,
+    meta,
   });
   const detail = useQuery({
-    queryKey: ["access-control", "audit-detail", scope, selected],
+    queryKey: ["access-control", "audit-detail", scope, selected, generation],
     queryFn: () => client.getAudit(scope, selected!),
     enabled: Boolean(selected) && !query.isError,
     retry: false,
     gcTime: 0,
+    meta,
   });
-  const status = (detail.error as { status?: number } | null)?.status;
-  const historyError =
-    query.error ?? ([401, 403].includes(status ?? 0) ? detail.error : null);
-  const historyDenied =
-    isReadAccessDenied(query.error) || isReadAccessDenied(detail.error);
+  const detailError = selected ? detail.error : null;
+  const deniedDetail = isReadAccessDenied(detailError);
+  const historyError = query.error ?? (deniedDetail ? detailError : null);
+  const historyDenied = isReadAccessDenied(query.error) || deniedDetail;
   useEffect(() => {
     if (selected) detailHeading.current?.focus();
   }, [selected]);
@@ -322,7 +328,11 @@ function AuditView({ scope, client }: { scope: string; client: Client }) {
           <Button
             variant="outline"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            onClick={refresh}
+            disabled={query.isFetching}
+            onClick={() => {
+              if (historyDenied) setSelected(undefined);
+              void query.refetch();
+            }}
           >
             <RotateCcw aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">{t("Retry history")}</span>
