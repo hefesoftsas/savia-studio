@@ -664,6 +664,53 @@ it("filters installed packages and bundled tools when selecting Installed", asyn
   expect(screen.queryByText("React snippets")).not.toBeInTheDocument();
 });
 
+it("waits for an extension installation before accepting another VSIX", async () => {
+  let finishInstall!: (installation: typeof installedExample) => void;
+  const inspectUpload = vi.fn().mockResolvedValue(compatibleInspection);
+  const install = vi.fn(
+    () =>
+      new Promise<typeof installedExample>((resolve) => {
+        finishInstall = resolve;
+      }),
+  );
+  const client = {
+    search: vi.fn().mockResolvedValue({ results: [], nextOffset: null }),
+    list: vi.fn().mockResolvedValue([]),
+    inspectUpload,
+    install,
+  } as unknown as PluginEditorExtensionClient;
+  render(
+    <PluginEditorExtensionsPanel
+      enabled={[]}
+      onChange={vi.fn()}
+      client={client}
+      runtimeAvailable
+    />,
+    { locale: "en" },
+  );
+
+  const uploadInput = screen.getByLabelText("Upload VSIX");
+  const uploadButton = screen.getByRole("button", { name: "Upload VSIX" });
+  fireEvent.change(uploadInput, {
+    target: { files: [new File(["zip"], "first.vsix")] },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await waitFor(() => expect(install).toHaveBeenCalledWith("inspection-1"));
+  expect(uploadButton).toBeDisabled();
+  expect(uploadInput).toBeDisabled();
+
+  const nextFile = new File(["zip"], "second.vsix");
+  fireEvent.change(uploadInput, { target: { files: [nextFile] } });
+  expect(inspectUpload).toHaveBeenCalledTimes(1);
+  await act(async () => finishInstall(installedExample));
+
+  expect(uploadButton).toBeEnabled();
+  fireEvent.change(uploadInput, { target: { files: [nextFile] } });
+  expect(inspectUpload).toHaveBeenLastCalledWith(nextFile, expect.anything());
+  expect(inspectUpload).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("button", { name: "Install" })).toBeEnabled();
+});
+
 it("keeps a VSIX inspection visible when the initial catalog response arrives late", async () => {
   let finishSearch!: (result: unknown) => void;
   const client = {

@@ -129,12 +129,13 @@ Public command errors report only a safe diagnostic category, remediation code,
 operation and exit code. Raw command diagnostics remain encrypted for seven days
 and are not printed to the workflow log.
 The command journal preserves these codes through the lifecycle wrapper.
-After a migration failure, run **Inspect Preview migration failure** from
-`main` with the deployment run ID and full commit SHA. The workflow reads the
-authenticated command archive and reports a fixed D1 category, with the HTTP
-status and numeric provider codes when present. The decrypted files are removed
-without uploading them. A successful retry still permits inspecting the original
-failure while its artifact is retained.
+After a migration or Worker publication failure, run **Inspect Preview deployment
+failure** from `main` with the deployment run ID and full commit SHA. The
+workflow authenticates the command archive and reports fixed diagnostic
+categories, HTTP statuses and numeric provider codes when present, and the role
+of a recognized Preview Worker. It removes the decrypted files after inspection.
+A successful retry still permits inspecting the original failure while its
+artifact is retained.
 
 The D1 migration runner retries Cloudflare queue overload (HTTP 429 and code 7429) up to twice with short backoff. It rereads the migration ledger before
 replaying a batch. A batch already recorded in the ledger is counted as complete.
