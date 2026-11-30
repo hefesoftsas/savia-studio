@@ -38,6 +38,18 @@ function workflow(name) {
 
 test("Pulumi helper tests install the API runtime dependencies from the frozen workspace", async () => {
   const pulumi = await workflow("pulumi.yml");
+  const pullRequestPaths = pulumi.match(
+    /^  pull_request:\n    paths:\n((?:      - .+\n)+)/m,
+  )?.[1];
+  assert.ok(pullRequestPaths, "Pulumi must keep its independent PR checks");
+  for (const path of [
+    "infra/pulumi/**",
+    "packages/tenant-host/**",
+    ".github/actions/**",
+    ".github/workflows/pulumi.yml",
+  ]) {
+    assert.ok(pullRequestPaths.includes(`      - ${path}\n`), path);
+  }
   const unit = pulumi.slice(
     pulumi.indexOf("  unit:\n"),
     pulumi.indexOf("\n  preview:"),
