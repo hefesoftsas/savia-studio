@@ -48,7 +48,11 @@ beforeAll(async () => {
   ).run();
 });
 
-function appFor(id: string, realtime?: RealtimeHubClient) {
+function appFor(
+  id: string,
+  realtime?: RealtimeHubClient,
+  db: D1Database = env.DB,
+) {
   const tenantId = id === "other" ? 9472 : 9471;
   const actor = {
     principal: { id, isActive: true },
@@ -62,7 +66,7 @@ function appFor(id: string, realtime?: RealtimeHubClient) {
     ],
   } as AppActor;
   return createApp(
-    env.DB,
+    db,
     undefined,
     undefined,
     { authenticate: async () => actor },
@@ -85,6 +89,47 @@ function appFor(id: string, realtime?: RealtimeHubClient) {
     undefined,
     realtime,
   );
+}
+
+function dbAfterWorkspaceRoleLookup(afterLookup: () => Promise<void>) {
+  const db = new Proxy(env.DB, {
+    get(target, property) {
+      if (property !== "prepare") {
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return (query: string) => {
+        const statement = target.prepare(query);
+        if (!query.includes("SELECT id,label,legacy_role AS")) return statement;
+        const wrap = (statementTarget: D1PreparedStatement) =>
+          new Proxy(statementTarget, {
+            get(statementTarget, statementProperty) {
+              if (statementProperty === "bind") {
+                return (...values: unknown[]) =>
+                  wrap(statementTarget.bind(...values));
+              }
+              if (statementProperty === "all") {
+                return async () => {
+                  const result = await statementTarget.all();
+                  await afterLookup();
+                  return result;
+                };
+              }
+              const value = Reflect.get(
+                statementTarget,
+                statementProperty,
+                statementTarget,
+              );
+              return typeof value === "function"
+                ? value.bind(statementTarget)
+                : value;
+            },
+          });
+        return wrap(statement);
+      };
+    },
+  }) as D1Database;
+  return db;
 }
 
 const current = "/v1/workspace-options";
@@ -167,6 +212,94 @@ it("allows only one concurrent save based on the default rule", async () => {
       : { enabled: 1, role_ids: '["recording-reviewers"]' },
   );
 });
+
+it.each([
+  {
+    name: "guarded update",
+    optionId: "pages",
+    seed: "INSERT OR REPLACE INTO workspace_options(tenant_id,option_id,enabled,role_ids) VALUES (9471,'pages',0,NULL)",
+    expectedRule: { enabled: false, roleIds: null },
+    expectedRuleField: true,
+  },
+  {
+    name: "first-time guarded insert",
+    optionId: "companion-recordings",
+    seed: "DELETE FROM workspace_options WHERE tenant_id=9471 AND option_id='companion-recordings'",
+    expectedRule: { enabled: true, roleIds: null },
+    expectedRuleField: true,
+  },
+  {
+    name: "legacy upsert",
+    optionId: "bookings",
+    seed: "INSERT OR REPLACE INTO workspace_options(tenant_id,option_id,enabled,role_ids) VALUES (9471,'bookings',0,NULL)",
+    expectedRule: undefined,
+    expectedRuleField: false,
+  },
+])(
+  "rejects a role deleted after lookup in $name",
+  async ({ optionId, seed, expectedRule, expectedRuleField }) => {
+    await env.DB.prepare(
+      "INSERT INTO access_roles(id,scope,name,label) VALUES ('workspace-option-race','tenant:9471','workspace_option_race','Workspace option race')",
+    ).run();
+    await env.DB.prepare(seed).run();
+    let deletionCount = 0;
+    const published: Array<Record<string, unknown>> = [];
+    const realtime: RealtimeHubClient = {
+      publish(_room, event) {
+        published.push(event);
+      },
+      async issue() {
+        return { ticket: "ticket", expiresAt: new Date().toISOString() };
+      },
+      async forward() {
+        return new Response(null, { status: 204 });
+      },
+    };
+    const racingDb = dbAfterWorkspaceRoleLookup(async () => {
+      deletionCount += 1;
+      if (deletionCount === 1) {
+        await env.DB.prepare(
+          "DELETE FROM access_roles WHERE scope='tenant:9471' AND id='workspace-option-race'",
+        ).run();
+      }
+    });
+    const admin = appFor("admin", realtime, racingDb);
+
+    const body = {
+      enabled: true,
+      roleIds: ["workspace-option-race"],
+      ...(expectedRuleField ? { expectedRule } : {}),
+    };
+    const response = await admin.request(config + `/${optionId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: "INVALID_WORKSPACE_OPTION_ROLE" },
+    });
+    expect(published).toEqual([]);
+    expect(deletionCount).toBe(1);
+    expect(
+      await env.DB.prepare(
+        "SELECT id FROM access_roles WHERE scope='tenant:9471' AND id='workspace-option-race'",
+      ).first(),
+    ).toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT enabled,role_ids FROM workspace_options WHERE tenant_id=9471 AND option_id=?",
+      )
+        .bind(optionId)
+        .first(),
+    ).toEqual(
+      optionId === "companion-recordings"
+        ? null
+        : { enabled: 0, role_ids: null },
+    );
+  },
+);
 
 it("publishes safe settings hints to tenant and platform rooms only after a saved update", async () => {
   const published: Array<{ room: string; event: Record<string, unknown> }> = [];

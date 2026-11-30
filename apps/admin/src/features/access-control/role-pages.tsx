@@ -2,12 +2,25 @@ import { useAccessRealtime } from "@/realtime/use-access-realtime";
 import { roleDisplayLabel } from "./system-role";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
-import { useEffect, useMemo, useState, lazy, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Plus, RotateCcw, Save, ShieldCheck } from "lucide-react";
 import { createAccessControlClient } from "@/api/access-control-client";
+import {
+  fetchTenantWorkspaces,
+  invalidateTenantWorkspaces,
+  STUDIO_TENANTS_CHANGED,
+} from "@/api/tenant-workspaces-client";
+import {
+  getSessionReadsPaused,
+  useSessionReadsPaused,
+} from "@/auth/logout-progress";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { isReadAccessDenied } from "@/queries/read-state";
 import type { AppServices } from "@/app-services";
 import { RoleEditor } from "./role-editor";
@@ -18,54 +31,114 @@ const AuditBrowser = lazy(() => import("./audit-browser"));
 export function RolePages({ services }: { services: AppServices }) {
   const t = useMessages(accessMessages);
   const optionText = useMessages(workspaceOptionMessages);
+  const paused = useSessionReadsPaused();
+  const generation = useSessionGeneration();
   const client = useMemo(
     () => createAccessControlClient(services.apiClient),
     [services.apiClient],
   );
-  const [scope, setScope] = useState(""),
+  const [selectedScope, setSelectedScope] = useState(""),
     [selected, setSelected] = useState<string>(),
     [message, setMessage] = useState("");
-  useAccessRealtime(scope);
+  const hasResolvedInitialScopes = useRef(false);
+  const scopesKey = useMemo(
+    () => ["access-control", "scopes", generation],
+    [generation],
+  );
   const scopes = useQuery({
-    queryKey: ["access-control", "scopes"],
-    queryFn: async () =>
-      (
-        await services.apiClient.get<{
-          data: Array<{
-            id: string;
-            tenantId: number;
-            label: string;
-            kind: string;
-          }>;
-        }>("/v1/tenant-workspaces")
-      ).data,
+    queryKey: scopesKey,
+    enabled: !paused,
+    subscribed: !paused,
+    queryFn: () => fetchTenantWorkspaces(services.apiClient),
   });
+  const scopesDenied = isReadAccessDenied(scopes.error);
+  const requestedScope =
+    !paused &&
+    !scopesDenied &&
+    scopes.data?.some((tenant) => `tenant:${tenant.tenantId}` === selectedScope)
+      ? selectedScope
+      : "";
   useEffect(() => {
-    if (!scope && scopes.data?.length) {
-      const tenant = scopes.data[0];
-      setScope(`tenant:${tenant.tenantId}`);
+    if (!scopes.data || paused || scopesDenied) return;
+    if (!hasResolvedInitialScopes.current) {
+      hasResolvedInitialScopes.current = true;
+      if (!requestedScope && scopes.data.length) {
+        setSelectedScope(`tenant:${scopes.data[0].tenantId}`);
+      }
+      return;
     }
-  }, [scopes.data, scope]);
+    if (
+      selectedScope &&
+      !scopes.data.some(
+        (tenant) => `tenant:${tenant.tenantId}` === selectedScope,
+      )
+    ) {
+      setSelectedScope("");
+      setSelected(undefined);
+      setMessage("");
+    }
+  }, [scopes.data, requestedScope, selectedScope, paused, scopesDenied]);
+  useEffect(() => {
+    if (paused) return;
+    const refreshScopes = async () => {
+      const filter = { queryKey: scopesKey, exact: true };
+      await services.queryClient.cancelQueries(filter);
+      if (generation !== getSessionGeneration() || getSessionReadsPaused())
+        return;
+      await services.queryClient.invalidateQueries(filter);
+    };
+    window.addEventListener(STUDIO_TENANTS_CHANGED, refreshScopes);
+    return () =>
+      window.removeEventListener(STUDIO_TENANTS_CHANGED, refreshScopes);
+  }, [generation, paused, scopesKey, services.queryClient]);
   const roles = useQuery({
-    queryKey: ["access-control", "roles", scope],
-    enabled: Boolean(scope),
-    queryFn: () => client.listRoles(scope),
+    queryKey: ["access-control", "roles", requestedScope, generation],
+    enabled: Boolean(requestedScope),
+    queryFn: () => client.listRoles(requestedScope),
   });
   const catalog = useQuery({
-    queryKey: ["access-control", "catalog", scope],
-    enabled: Boolean(scope),
-    queryFn: () => client.getCatalog(scope),
+    queryKey: ["access-control", "catalog", requestedScope, generation],
+    enabled: Boolean(requestedScope),
+    queryFn: () => client.getCatalog(requestedScope),
   });
+  const hasReadAccessDenied =
+    scopesDenied ||
+    isReadAccessDenied(roles.error) ||
+    isReadAccessDenied(catalog.error);
+  const scope = hasReadAccessDenied ? "" : requestedScope;
+  useAccessRealtime(scope);
+  useEffect(() => {
+    if (!scope && selectedScope && hasReadAccessDenied) {
+      setSelectedScope("");
+      setSelected(undefined);
+      setMessage("");
+    }
+  }, [hasReadAccessDenied, scope, selectedScope]);
   const optionsScope = /^tenant:[1-9]\d*$/.test(scope)
     ? (scope as `tenant:${number}`)
     : undefined;
   const error = scopes.error ?? roles.error ?? catalog.error;
+  const reload = async () => {
+    if (getSessionReadsPaused()) return;
+    invalidateTenantWorkspaces();
+    const result = await scopes.refetch();
+    if (
+      result.isSuccess &&
+      generation === getSessionGeneration() &&
+      !getSessionReadsPaused() &&
+      scope &&
+      result.data?.some((tenant) => `tenant:${tenant.tenantId}` === scope)
+    ) {
+      await Promise.all([roles.refetch(), catalog.refetch()]);
+    }
+  };
   const refresh = async () => {
     await roles.refetch();
     await services.queryClient.invalidateQueries({
       queryKey: ["access-control", "effective"],
     });
   };
+  if (paused) return null;
   return (
     <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -84,12 +157,16 @@ export function RolePages({ services }: { services: AppServices }) {
           <select
             className="h-10 min-w-48 rounded-md border bg-background px-3"
             value={scope}
+            disabled={!scopes.data?.length || scopes.isFetching}
             onChange={(e) => {
-              setScope(e.target.value);
+              setSelectedScope(e.target.value);
               setSelected(undefined);
               setMessage("");
             }}
           >
+            {!scope && scopes.data?.length ? (
+              <option value="">{t("Select a workspace")}</option>
+            ) : null}
             {scopes.data?.map((d) => (
               <option key={d.id} value={`tenant:${d.tenantId}`}>
                 {d.label}
@@ -104,11 +181,8 @@ export function RolePages({ services }: { services: AppServices }) {
           <Button
             variant="outline"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            onClick={() => {
-              void scopes.refetch();
-              void roles.refetch();
-              void catalog.refetch();
-            }}
+            disabled={scopes.isFetching}
+            onClick={() => void reload()}
           >
             <RotateCcw aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">
@@ -124,10 +198,37 @@ export function RolePages({ services }: { services: AppServices }) {
             : message}
         </p>
       )}
-      {!error && (!roles.data || !catalog.data) && (
-        <p role="status">{t("Loading permissions…")}</p>
+      {!error &&
+        (scopes.isPending ||
+          (Boolean(scope) && (!roles.data || !catalog.data))) && (
+          <p role="status">{t("Loading permissions…")}</p>
+        )}
+      {!error && scopes.isSuccess && scopes.data.length === 0 && (
+        <div role="status" className="space-y-3 text-sm">
+          <p>{t("You don't have access to any workspaces yet.")}</p>
+          <Button
+            variant="outline"
+            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+            disabled={scopes.isFetching}
+            onClick={() => void reload()}
+          >
+            <RotateCcw aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">
+              {t("Reload permissions")}
+            </span>
+          </Button>
+        </div>
       )}
-      {roles.data && catalog.data && !isReadAccessDenied(error) && (
+      {!error &&
+        scopes.data &&
+        scopes.data.length > 0 &&
+        !requestedScope &&
+        !scope && (
+          <p role="status">
+            {t("Workspace access changed. Select a workspace to continue.")}
+          </p>
+        )}
+      {scope && roles.data && catalog.data && !isReadAccessDenied(error) && (
         <Tabs defaultValue="roles" key={scope}>
           <TabsList className="max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:max-sm:min-h-11">
             <TabsTrigger value="roles">{t("Roles")}</TabsTrigger>

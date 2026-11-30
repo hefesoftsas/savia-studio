@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ApiClient } from "@/api/api-client";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { createAdminQueryClient } from "@/queries/query-policy";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import {
   useWorkspaceOptionAvailability,
@@ -18,9 +19,13 @@ vi.mock("@/features/tenants/use-current-tenant", () => ({
 vi.mock("@/realtime/use-realtime-refresh", () => ({
   useRealtimeRefresh: vi.fn(),
 }));
+vi.mock("@/realtime/use-realtime", () => ({
+  useRealtimeTopics: vi.fn(() => ({ status: "live", lastEvent: null })),
+}));
 
 afterEach(() => {
   cleanup();
+  vi.mocked(useRealtimeRefresh).mockReset();
   vi.clearAllMocks();
 });
 
@@ -196,6 +201,33 @@ it("rechecks the options when the signed-in account's roles change", async () =>
 
   expect(await screen.findByText("[]")).toBeVisible();
   expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("rechecks roles changed before the account channel finishes connecting", async () => {
+  const realtime = await vi.importActual<
+    typeof import("@/realtime/use-realtime-refresh")
+  >("@/realtime/use-realtime-refresh");
+  vi.mocked(useRealtimeRefresh).mockImplementation(realtime.useRealtimeRefresh);
+  let roleIsActive = true;
+  const get = vi.fn(async () => (roleIsActive ? available : disabled));
+  mount(get);
+  expect(await screen.findByText("[42]")).toBeVisible();
+
+  const channels = vi
+    .mocked(useRealtimeTopics)
+    .mock.calls.map(([topic]) => topic);
+  const settings = channels.find(({ topics }) => topics.includes("settings"));
+  const account = channels.find(({ topics }) => topics.includes("account"));
+  expect(settings?.onConnected).toBeDefined();
+  expect(account?.onConnected).toBeDefined();
+  act(() => settings?.onConnected?.("initial"));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+
+  roleIsActive = false;
+  act(() => account?.onConnected?.("initial"));
+
+  expect(await screen.findByText("[]")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(3);
 });
 
 it.each(["settings", "account"] as const)(

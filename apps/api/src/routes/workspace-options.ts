@@ -1,4 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { dialectFor } from "@savia/db/dialect";
 import { AccessControlError, denyAccess } from "../auth/access-registry";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
@@ -77,6 +78,39 @@ function workspaceOptionConflict() {
 }
 const roleScope = (id: number) => `tenant:${id}`;
 const platformRoleId = (id: number) => `builtin:tenant:${id}:platform_admin`;
+
+function roleIdsSql(db: D1Database) {
+  return dialectFor(db).name === "postgres"
+    ? "SELECT value FROM jsonb_array_elements_text(?::jsonb) AS selected_role(value)"
+    : "SELECT value FROM json_each(?)";
+}
+
+function validRoleSelectionSql(db: D1Database) {
+  return `NOT EXISTS (
+    SELECT 1 FROM (${roleIdsSql(db)}) AS selected_role
+    WHERE selected_role.value<>?
+      AND NOT EXISTS (
+        SELECT 1 FROM access_roles r
+        WHERE r.scope=? AND r.id=selected_role.value AND r.enabled=1
+      )
+  )`;
+}
+
+async function hasActiveRoleSelection(
+  db: D1Database,
+  tenantId: number,
+  roleIds: string[],
+) {
+  const row = await db
+    .prepare(`SELECT ${validRoleSelectionSql(db)} AS valid`)
+    .bind(
+      JSON.stringify(roleIds),
+      platformRoleId(tenantId),
+      roleScope(tenantId),
+    )
+    .first<{ valid: number | boolean }>();
+  return row?.valid === 1 || row?.valid === true;
+}
 
 const managementScope = `FROM tenants t
   JOIN identity_principal p ON p.id=? AND p.is_active=1
@@ -168,12 +202,18 @@ async function saveRule(
       );
   }
   const nextRoleIds = roleIds === null ? null : JSON.stringify(roleIds);
+  const validRoleSelection =
+    nextRoleIds === null ? "1=1" : validRoleSelectionSql(db);
+  const roleSelectionBindings =
+    nextRoleIds === null
+      ? []
+      : [nextRoleIds, platformRoleId(tenantId), roleScope(tenantId)];
   let row: StoredRule | null;
   if (expectedRule === undefined) {
     row = await db
       .prepare(
         `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
-       SELECT t.id,?,?,? ${managementScope}
+       SELECT t.id,?,?,? ${managementScope} AND ${validRoleSelection}
        ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
        RETURNING option_id,enabled,role_ids`,
       )
@@ -182,6 +222,7 @@ async function saveRule(
         Number(nextRule.enabled),
         nextRoleIds,
         ...managementParameters(actor, tenantId),
+        ...roleSelectionBindings,
       )
       .first<StoredRule>();
   } else {
@@ -200,6 +241,7 @@ async function saveRule(
          WHERE tenant_id=? AND option_id=? AND enabled=?
            AND (role_ids=? OR (role_ids IS NULL AND CAST(? AS TEXT) IS NULL))
            AND EXISTS (SELECT t.id ${managementScope})
+           AND ${validRoleSelection}
          RETURNING option_id,enabled,role_ids`,
         )
         .bind(
@@ -211,13 +253,14 @@ async function saveRule(
           existing.role_ids,
           existing.role_ids,
           ...managementParameters(actor, tenantId),
+          ...roleSelectionBindings,
         )
         .first<StoredRule>();
     } else {
       row = await db
         .prepare(
           `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
-         SELECT t.id,?,?,? ${managementScope}
+         SELECT t.id,?,?,? ${managementScope} AND ${validRoleSelection}
          ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
          WHERE workspace_options.enabled=1 AND workspace_options.role_ids IS NULL
            AND EXISTS (SELECT t.id ${managementScope})
@@ -228,18 +271,28 @@ async function saveRule(
           Number(nextRule.enabled),
           nextRoleIds,
           ...managementParameters(actor, tenantId),
+          ...roleSelectionBindings,
           ...managementParameters(actor, tenantId),
         )
         .first<StoredRule>();
     }
   }
   if (!row) {
-    if (expectedRule === undefined) return denyAccess();
     const stillAuthorized = await db
       .prepare(`SELECT t.id ${managementScope}`)
       .bind(...managementParameters(actor, tenantId))
       .first();
     if (!stillAuthorized) return denyAccess();
+    if (
+      roleIds !== null &&
+      !(await hasActiveRoleSelection(db, tenantId, roleIds))
+    )
+      throw new AccessControlError(
+        422,
+        "INVALID_WORKSPACE_OPTION_ROLE",
+        "Select active roles in this tenant.",
+      );
+    if (expectedRule === undefined) return denyAccess();
     throw workspaceOptionConflict();
   }
   return readRule(row);

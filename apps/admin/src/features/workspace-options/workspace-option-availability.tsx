@@ -129,6 +129,7 @@ export function WorkspaceOptionAvailabilityProvider({
     topics: ["account"],
     enabled: ready,
     refreshScope: String(tenantId),
+    refreshOnInitialConnect: true,
     accepts: (event) => event.collection === "security",
     refresh: refreshAvailability,
   });

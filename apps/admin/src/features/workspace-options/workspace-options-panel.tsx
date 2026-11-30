@@ -71,6 +71,14 @@ function isWorkspaceOptionConflict(error: unknown) {
   );
 }
 
+function isUnavailableWorkspaceRole(error: unknown) {
+  return (
+    error instanceof ApiClientError &&
+    error.status === 422 &&
+    error.code === "INVALID_WORKSPACE_OPTION_ROLE"
+  );
+}
+
 function isUncertainSave(error: unknown) {
   if (error instanceof ApiClientError && error.status === 429) return false;
   return (
@@ -136,19 +144,14 @@ function OptionForm({
     conflicted?: boolean;
   }>();
   const value = draft?.value ?? rule;
+  const availableRoleIds =
+    value.roleIds?.filter((id) => roles.some((role) => role.id === id)) ?? null;
+  const hasUnavailableRoles =
+    availableRoleIds?.length !== value.roleIds?.length;
   const mutation = useMutation({
     mutationKey,
     mutationFn: ({ value, base }: NonNullable<typeof draft>) =>
-      save(
-        {
-          ...value,
-          roleIds:
-            value.roleIds?.filter((id) =>
-              roles.some((role) => role.id === id),
-            ) ?? null,
-        },
-        base,
-      ),
+      save(value, base),
     onSuccess: () => setDraft(undefined),
     onError: (error) => {
       if (isWorkspaceOptionConflict(error)) {
@@ -158,7 +161,16 @@ function OptionForm({
   });
   const conflict =
     draft && (draft.conflicted || !matchesRule(rule, draft.base));
-  const canSave = !disabled && !busy && !mutation.isPending && !conflict;
+  const canSave =
+    !disabled &&
+    !busy &&
+    !mutation.isPending &&
+    !conflict &&
+    !hasUnavailableRoles;
+  const showSaveError =
+    mutation.isError &&
+    !conflict &&
+    !(hasUnavailableRoles && isUnavailableWorkspaceRole(mutation.error));
   const update = (value: Rule) => {
     mutation.reset();
     setDraft((current) => ({ ...(current ?? { base: rule }), value }));
@@ -231,13 +243,31 @@ function OptionForm({
                 </label>
               );
             })}
+            {hasUnavailableRoles && !conflict && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <p role="alert" className="text-sm">
+                  {accessText("Some selected roles are no longer available.")}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    update({ ...value, roleIds: availableRoleIds })
+                  }
+                >
+                  {accessText("Remove unavailable roles")}
+                </Button>
+              </div>
+            )}
           </fieldset>
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" size="sm" disabled={!draft || !canSave}>
             {t("Save")}
           </Button>
-          {mutation.isError && !conflict && (
+          {showSaveError && (
             <span role="alert" className="text-sm text-destructive">
               {mutation.error instanceof ApiClientError &&
               mutation.error.code === unconfirmedSaveCode
@@ -335,7 +365,10 @@ export function WorkspaceOptionsPanel({
       if (!isCurrentSession()) return;
       if (isReadAccessDenied(error))
         void queryClient.resetQueries({ queryKey, exact: true });
-      if (isWorkspaceOptionConflict(error)) {
+      if (
+        isWorkspaceOptionConflict(error) ||
+        isUnavailableWorkspaceRole(error)
+      ) {
         void queryClient.invalidateQueries({ queryKey, exact: true });
         void queryClient.invalidateQueries(availability);
       }

@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { RolePages } from "./role-pages";
 
@@ -75,6 +77,111 @@ it("keeps the same-scope role editor and draft mounted during a transient refres
   );
   expect(screen.getByLabelText("Display name")).toHaveValue("Reviewer draft");
   await waitFor(() => expect(accessClient.listRoles).toHaveBeenCalledTimes(2));
+});
+
+it("shows a reloadable empty state when no workspaces are authorized", async () => {
+  const apiClient = { get: vi.fn().mockResolvedValue({ data: [] }) };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RolePages services={{ apiClient, queryClient } as never} />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByText("You don't have access to any workspaces yet."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Reload permissions" }),
+  ).toBeVisible();
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Reload permissions" }));
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+  expect(accessClient.listRoles).not.toHaveBeenCalled();
+  expect(accessClient.getCatalog).not.toHaveBeenCalled();
+});
+
+it("clears a removed workspace selection and waits for an explicit choice", async () => {
+  const workspaces = [
+    { id: "one", tenantId: 101, label: "Workspace One", kind: "tenant" },
+    { id: "two", tenantId: 102, label: "Workspace Two", kind: "tenant" },
+  ];
+  let authorized = workspaces;
+  const apiClient = { get: vi.fn(async () => ({ data: authorized })) };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  accessClient.listRoles.mockResolvedValue({ roles: [], revision: 1 });
+  accessClient.getCatalog.mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RolePages services={{ apiClient, queryClient } as never} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("tab", { name: "Roles" });
+  expect(accessClient.listRoles).toHaveBeenCalledWith("tenant:101");
+
+  authorized = [workspaces[1]];
+  act(() => notifyStudioTenantsChanged());
+
+  expect(
+    await screen.findByText(
+      "Workspace access changed. Select a workspace to continue.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "Roles" })).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Workspace"), "tenant:102");
+  expect(await screen.findByRole("tab", { name: "Roles" })).toBeVisible();
+  expect(
+    accessClient.listRoles.mock.calls.filter(([key]) => key === "tenant:101"),
+  ).toHaveLength(1);
+});
+
+it("replaces an opening catalog read after workspace access changes", async () => {
+  const oldWorkspace = { id: "one", tenantId: 101, label: "Old workspace" };
+  const currentWorkspace = {
+    id: "two",
+    tenantId: 102,
+    label: "Current workspace",
+  };
+  let finishOldRead!: () => void;
+  const apiClient = {
+    get: vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOldRead = () => resolve({ data: [oldWorkspace] });
+          }),
+      )
+      .mockResolvedValue({ data: [currentWorkspace] }),
+  };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  accessClient.listRoles.mockResolvedValue({ roles: [], revision: 1 });
+  accessClient.getCatalog.mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RolePages services={{ apiClient, queryClient } as never} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledOnce());
+
+  act(() => notifyStudioTenantsChanged());
+
+  await screen.findByRole("tab", { name: "Roles" });
+  await act(async () => finishOldRead());
+  expect(screen.getByLabelText("Workspace")).toHaveValue("tenant:102");
+  expect(accessClient.listRoles).toHaveBeenCalledExactlyOnceWith("tenant:102");
+  expect(accessClient.getCatalog).toHaveBeenCalledExactlyOnceWith("tenant:102");
 });
 
 it("saves a role selection for only the selected workspace option", async () => {
