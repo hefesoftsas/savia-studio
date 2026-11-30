@@ -164,6 +164,9 @@ offers the save action, submitting again starts a new attempt.
 Step-by-step and conversational forms also discard it when the user leaves the
 step, question, or review where it started. Returning to the final step or
 review requires a fresh confirmation to save.
+In the Studio quote wizard, opening Results discards validation still pending
+in the quote form. Returning to the form keeps the draft and requires a new
+submission. Quote executions already started continue and show their results.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.

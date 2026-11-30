@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   status: "live",
   durable: false,
   formValues: {} as Record<string, unknown>,
+  formValidation: null as Promise<void> | null,
 }));
 const requestPageApi = vi.hoisted(() => vi.fn());
 const executeRequestPageAction = vi.hoisted(() => vi.fn());
@@ -41,7 +42,15 @@ vi.mock("../dynamic-form", () => ({
     onSave: (values: Record<string, unknown>) => void;
     submitLabel: string;
   }) => (
-    <button type="button" onClick={() => void onSave(state.formValues)}>
+    <button
+      type="button"
+      onClick={() => {
+        const values = state.formValues;
+        if (state.formValidation)
+          void state.formValidation.then(() => onSave(values));
+        else void onSave(values);
+      }}
+    >
       {submitLabel}
     </button>
   ),
@@ -55,6 +64,7 @@ afterEach(() => {
   state.status = "live";
   state.durable = false;
   state.formValues = {};
+  state.formValidation = null;
   vi.useRealTimers();
   requestPageApi.mockReset();
   executeRequestPageAction.mockReset();
@@ -105,6 +115,79 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => (resolve = done));
   return { promise, resolve };
 }
+function quoteWizard(): StudioObject {
+  const object = page("quote_page");
+  return {
+    ...object,
+    config: {
+      ...object.config,
+      studio: {
+        ...object.config.studio,
+        wizard: {
+          enabled: true,
+          presentation: "steps",
+          steps: [{ id: "details", title: "Detalles" }],
+        },
+      },
+    },
+  };
+}
+
+it.each([false, true])(
+  "discards quote validation after opening results (returned to form: %s)",
+  async (returnedToForm) => {
+    const validation = deferred<void>();
+    state.formValidation = validation.promise;
+    state.formValues = { reference: "OLD" };
+    requestPageApi.mockResolvedValue({ data: [] });
+    executeRequestPageAction.mockResolvedValue(run("quote_page", "Cotizada"));
+    render(<RequestPage object={quoteWizard()} />);
+    await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+    const prepare = () =>
+      screen.getByRole("button", { name: "Preparar cotización" });
+    const submit = () => screen.getByRole("button", { name: "Ejecutar" });
+    fireEvent.click(submit());
+    fireEvent.click(screen.getByRole("button", { name: "Resultados" }));
+    if (returnedToForm) fireEvent.click(prepare());
+    await act(async () => {
+      validation.resolve();
+    });
+    expect(executeRequestPageAction).not.toHaveBeenCalled();
+
+    if (!returnedToForm) fireEvent.click(prepare());
+    state.formValidation = null;
+    state.formValues = { reference: "CURRENT" };
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(executeRequestPageAction).toHaveBeenCalledExactlyOnceWith(
+        "quote_page",
+        expect.objectContaining({ id: "quote" }),
+        { reference: "CURRENT" },
+        "live",
+        expect.any(String),
+      ),
+    );
+  },
+);
+
+it("shows results for a quote whose execution started before switching tabs", async () => {
+  const execution = deferred<PageRun>();
+  const completed = run("quote_page", "Cotización completada");
+  executeRequestPageAction.mockReturnValue(execution.promise);
+  requestPageApi
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValue({ data: [completed] });
+  render(<RequestPage object={quoteWizard()} />);
+  await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "Ejecutar" }));
+  await waitFor(() => expect(executeRequestPageAction).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "Resultados" }));
+  await act(async () => {
+    execution.resolve(completed);
+  });
+  expect(await screen.findByText("Cotización completada")).toBeVisible();
+  expect(executeRequestPageAction).toHaveBeenCalledOnce();
+});
 
 it.each(["live", "unavailable"])(
   "does not poll pending page runs while realtime is %s",
