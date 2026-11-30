@@ -95,6 +95,79 @@ const patch = (enabled: boolean, roleIds: string[] | null) => ({
   body: JSON.stringify({ enabled, roleIds }),
 });
 
+const patchWithExpected = (
+  enabled: boolean,
+  roleIds: string[] | null,
+  expectedRule: { enabled: boolean; roleIds: string[] | null },
+) => ({
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ enabled, roleIds, expectedRule }),
+});
+
+it("rejects stale edits while comparing saved role IDs as a set", async () => {
+  const admin = appFor("admin");
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO workspace_options(tenant_id,option_id,enabled,role_ids) VALUES (9471,'pages',1,'[\"recording-reviewers\",\"builtin:tenant:9471:platform_admin\"]')",
+  ).run();
+
+  const accepted = await admin.request(
+    config + "/pages",
+    patchWithExpected(false, null, {
+      enabled: true,
+      roleIds: ["builtin:tenant:9471:platform_admin", "recording-reviewers"],
+    }),
+  );
+  expect(accepted.status).toBe(200);
+
+  const stale = await admin.request(
+    config + "/pages",
+    patchWithExpected(true, null, {
+      enabled: true,
+      roleIds: ["recording-reviewers", "builtin:tenant:9471:platform_admin"],
+    }),
+  );
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({
+    error: { code: "WORKSPACE_OPTION_CONFLICT" },
+  });
+  expect(
+    await env.DB.prepare(
+      "SELECT enabled,role_ids FROM workspace_options WHERE tenant_id=9471 AND option_id='pages'",
+    ).first(),
+  ).toEqual({ enabled: 0, role_ids: null });
+});
+
+it("allows only one concurrent save based on the default rule", async () => {
+  const admin = appFor("admin");
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id=9471 AND option_id='companion-recordings'",
+  ).run();
+  const expectedRule = { enabled: true, roleIds: null };
+
+  const [first, second] = await Promise.all([
+    admin.request(
+      config + "/companion-recordings",
+      patchWithExpected(false, null, expectedRule),
+    ),
+    admin.request(
+      config + "/companion-recordings",
+      patchWithExpected(true, ["recording-reviewers"], expectedRule),
+    ),
+  ]);
+  const statuses = [first.status, second.status].sort();
+  expect(statuses).toEqual([200, 409]);
+  const winner = first.status === 200 ? 0 : 1;
+  const stored = await env.DB.prepare(
+    "SELECT enabled,role_ids FROM workspace_options WHERE tenant_id=9471 AND option_id='companion-recordings'",
+  ).first<{ enabled: number; role_ids: string | null }>();
+  expect(stored).toEqual(
+    winner === 0
+      ? { enabled: 0, role_ids: null }
+      : { enabled: 1, role_ids: '["recording-reviewers"]' },
+  );
+});
+
 it("publishes safe settings hints to tenant and platform rooms only after a saved update", async () => {
   const published: Array<{ room: string; event: Record<string, unknown> }> = [];
   const realtime: RealtimeHubClient = {

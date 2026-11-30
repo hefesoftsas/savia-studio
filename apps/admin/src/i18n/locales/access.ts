@@ -9,6 +9,11 @@ export const accessMessages = {
     "Reload and discard draft",
     "Recarregar e descartar rascunho",
   ],
+  "The saved option changed. Your draft is preserved.": [
+    "La opción guardada cambió. Tu borrador se conserva.",
+    "The saved option changed. Your draft is preserved.",
+    "A opção salva mudou. Seu rascunho foi preservado.",
+  ],
   "Reloading…": ["Recargando…", "Reloading…", "Recarregando…"],
   "This role was removed. Your draft is preserved but cannot be saved.": [
     "Este rol fue eliminado. Tu borrador se conserva, pero ya no puede guardarse.",

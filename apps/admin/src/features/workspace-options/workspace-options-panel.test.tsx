@@ -12,18 +12,28 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { createAdminQueryClient } from "@/queries/query-policy";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { WorkspaceOptionsPanel } from "./workspace-options-panel";
 
-afterEach(cleanup);
+vi.mock("@/realtime/use-realtime-refresh", () => ({
+  useRealtimeRefresh: vi.fn(),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 const path = "/v1/tenants/101/workspace-options";
 const defaultRule = { enabled: true, roleIds: null };
 const requestedRule = { ...defaultRule, enabled: false };
 
-function workspaceSettings(pages = defaultRule) {
+function workspaceSettings(
+  pages: { enabled: boolean; roleIds: string[] | null } = defaultRule,
+) {
   return {
     data: {
-      roles: [],
+      roles: [{ id: "reviewers", label: "Reviewers", systemRole: null }],
       rules: {
         bookings: defaultRule,
         pages,
@@ -32,6 +42,111 @@ function workspaceSettings(pages = defaultRule) {
     },
   };
 }
+
+it.each([false, true])(
+  "refreshes the saved option while editing (draft: %s)",
+  async (editing) => {
+    const saved = { enabled: true, roleIds: ["reviewers"] };
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce(workspaceSettings())
+      .mockResolvedValue(workspaceSettings(saved));
+    const put = vi.fn();
+    renderPanel(get, put);
+    const option = within(await screen.findByRole("group", { name: /pages/i }));
+    const enabled = option.getByRole("checkbox", {
+      name: "Enabled for this workspace",
+    });
+    const allRoles = option.getByRole("checkbox", { name: "All roles" });
+    const save = option.getByRole("button", { name: "Save" });
+    const user = userEvent.setup();
+    if (editing) await user.click(enabled);
+
+    const listener = vi.mocked(useRealtimeRefresh).mock.lastCall?.[0];
+    expect(listener).toMatchObject({
+      tenantId: 101,
+      topics: ["settings"],
+      enabled: true,
+    });
+    expect(
+      listener?.accepts?.({
+        topic: "settings",
+        collection: "workspace-options",
+        type: "updated",
+      }),
+    ).toBe(true);
+    expect(
+      listener?.accepts?.({
+        topic: "settings",
+        collection: "branding",
+        type: "updated",
+      }),
+    ).toBe(false);
+    await act(async () => {
+      await listener?.refresh();
+    });
+
+    if (editing) {
+      expect(await option.findByRole("alert")).toHaveTextContent(
+        /saved option changed/i,
+      );
+      expect(enabled).not.toBeChecked();
+      expect(allRoles).toBeChecked();
+      expect(save).toBeDisabled();
+      await user.click(save);
+      await user.click(
+        option.getByRole("button", { name: "Reload and discard draft" }),
+      );
+    }
+    expect(
+      await option.findByRole("checkbox", { name: "Reviewers" }),
+    ).toBeChecked();
+    expect(enabled).toBeChecked();
+    expect(allRoles).not.toBeChecked();
+    expect(save).toBeDisabled();
+    expect(put).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the draft and reloads options after a conflict from the API", async () => {
+  const saved = { enabled: true, roleIds: ["reviewers"] };
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(workspaceSettings())
+    .mockResolvedValue(workspaceSettings(saved));
+  const put = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiClientError(
+        409,
+        "WORKSPACE_OPTION_CONFLICT",
+        "Reload the workspace option",
+      ),
+    );
+  renderPanel(get, put);
+  const option = within(await screen.findByRole("group", { name: /pages/i }));
+  const enabled = option.getByRole("checkbox", {
+    name: "Enabled for this workspace",
+  });
+  const save = option.getByRole("button", { name: "Save" });
+  const user = userEvent.setup();
+  await user.click(enabled);
+  await user.click(save);
+
+  expect(await option.findByRole("alert")).toHaveTextContent(
+    /saved option changed/i,
+  );
+  expect(enabled).not.toBeChecked();
+  expect(save).toBeDisabled();
+  expect(option.queryByRole("status")).toBeNull();
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    `${path}/pages`,
+    { ...requestedRule, expectedRule: defaultRule },
+    undefined,
+    { expectedSuccessStatus: 200 },
+  );
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+});
 
 function renderPanel(
   get: ReturnType<typeof vi.fn>,
