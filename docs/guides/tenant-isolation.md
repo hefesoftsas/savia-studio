@@ -196,8 +196,10 @@ to retry.
 The full deletion can take up to two minutes before the browser stops waiting.
 The confirmation dialog keeps the failure message visible. The API confirms a
 completed deletion with HTTP 204. If the connection drops or another success
-status arrives, the dialog refreshes the tenant and shows that the result is
-unknown. Check the tenant list before retrying.
+status arrives, the dialog checks whether the tenant is still available.
+Savia opens the tenant list if the API confirms the tenant is missing. If the
+check fails temporarily or the tenant is still present, the dialog keeps the
+unknown-result message and offers a link to check the list before retrying.
 
 The tenant and user lists remove deleted rows when they receive a realtime
 event. Paginated results fetch fresh rows and totals, including when a

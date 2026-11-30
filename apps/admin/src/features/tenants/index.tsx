@@ -17,6 +17,7 @@ import {
   minLength,
   required,
   useCreatePath,
+  useGetOne,
   useRecordContext,
   useDelete,
   useEditContext,
@@ -75,12 +76,15 @@ import type { TenantRecord } from "@/api/tenant-data-provider";
 import { ApiClientError } from "@/api/api-client";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { isOfflineError } from "@/offline/offline-error";
+import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
 import { normalizeTenantSlug } from "@savia/tenant-host";
 import { studioHref } from "@/features/studio/studio-navigation";
 import { usePlatformConsole } from "./platform-console";
 
 const tenantDeletionResultUnknown =
   "Deletion did not return a result. Refresh the tenant list to check its status before retrying.";
+// A failed verification must not trigger Edit's missing-record redirect.
+const tenantDeletionOutcomeMeta = { purpose: "cascade-delete-outcome" };
 
 function tenantCascadeDeleteErrorMessage(
   error: unknown,
@@ -952,13 +956,80 @@ function TenantCascadeDelete() {
   const { permissions, isPending } = usePermissions<AuthPermissions>();
   const translate = useTranslate();
   const t = useMessages(tenantSettingsMessages);
+  const createPath = useCreatePath();
   const redirect = useRedirect();
   const refresh = useRefresh();
+  const queryClient = useQueryClient();
   const [deleteTenant, { isPending: isDeleting }] = useDelete();
   const [isOpen, setIsOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [deletionError, setDeletionError] =
     useState<keyof typeof tenantSettingsMessages>();
+  const {
+    isFetching: isVerifyingDeletionOutcome,
+    refetch: verifyDeletionOutcome,
+  } = useGetOne<TenantRecord>(
+    "tenants",
+    {
+      id: record?.id,
+      meta: tenantDeletionOutcomeMeta,
+    },
+    { enabled: false, retry: false },
+  );
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      deletionError !== tenantDeletionResultUnknown ||
+      record?.id === undefined ||
+      isPending ||
+      !permissions?.canManageIdentity
+    )
+      return;
+
+    const tenantId = String(record.id);
+    let active = true;
+    void verifyDeletionOutcome()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (
+          isReadNotFound(error) &&
+          tenantMutationErrorCode(error) === "TENANT_NOT_FOUND"
+        ) {
+          setIsOpen(false);
+          setConfirmation("");
+          setDeletionError(undefined);
+          void queryClient.invalidateQueries({
+            queryKey: ["tenants", "getList"],
+          });
+          redirect("list", "tenants");
+          return;
+        }
+        if (error) {
+          if (isReadAccessDenied(error)) refresh();
+          return;
+        }
+        if (!data || String(data.id) !== tenantId) return;
+        queryClient.setQueryData(["tenants", "getOne", { id: tenantId }], data);
+      })
+      .catch(() => {
+        // The unknown-result message stays visible when verification fails.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    deletionError,
+    isPending,
+    isOpen,
+    permissions?.canManageIdentity,
+    queryClient,
+    record?.id,
+    refresh,
+    redirect,
+    verifyDeletionOutcome,
+  ]);
 
   if (
     !record ||
@@ -969,7 +1040,11 @@ function TenantCascadeDelete() {
     return null;
   }
 
-  const canDelete = confirmation === record.name && !isDeleting && !isFetching;
+  const canDelete =
+    confirmation === record.name &&
+    !isDeleting &&
+    !isFetching &&
+    !isVerifyingDeletionOutcome;
   const close = () => {
     if (isDeleting) return;
     setIsOpen(false);
@@ -1007,7 +1082,6 @@ function TenantCascadeDelete() {
             code === "TENANT_FILE_CLEANUP_UNAVAILABLE" ||
             code === "TENANT_AUTH_CLEANUP_UNAVAILABLE" ||
             code === "TENANT_CONFIRMATION_REQUIRED" ||
-            message === tenantDeletionResultUnknown ||
             status === 409
           ) {
             refresh();
@@ -1064,7 +1138,19 @@ function TenantCascadeDelete() {
           {deletionError && (
             <Alert variant="destructive">
               <CircleAlert aria-hidden="true" />
-              <AlertDescription>{t(deletionError)}</AlertDescription>
+              <AlertDescription>
+                <p>{t(deletionError)}</p>
+                {deletionError === tenantDeletionResultUnknown && (
+                  <LinkBase
+                    to={createPath({ resource: "tenants", type: "list" })}
+                    target="_blank"
+                    rel="noopener"
+                    className="font-medium underline underline-offset-4"
+                  >
+                    {t("View tenants in a new tab")}
+                  </LinkBase>
+                )}
+              </AlertDescription>
             </Alert>
           )}
           <DialogFooter>
