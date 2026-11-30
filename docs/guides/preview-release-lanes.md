@@ -596,12 +596,12 @@ packages through their configured catalog.
 
 The `ci-config` profile runs the contract suite and public-source safety checks
 for the exact orchestration allowlist in `scripts/preview-change-plan.mjs`.
-It includes the CI, Preview, CodeQL and Coverage workflows, named release and
-security selectors, and the Preview frontend warmup and migration diagnostic
-workflows with their contract-tested helpers. It does not include arbitrary
-workflow or script directories.
-Classifier and required-gate edits, dependency files, test-distribution helpers,
-unknown files and mixtures with application changes retain full CI.
+It includes the CI, Preview, CodeQL and Coverage workflows, the manually
+dispatched Pulumi workflow, and the named release, security, prebuild and
+diagnostic helpers. The contracts also exercise the exact-tree CI reuse helper.
+The separate Pulumi PR checks still validate updates to the infrastructure workflow.
+CI classifier and Contract tests gate edits, dependency files, test-distribution
+helpers, unknown files and mixtures with application changes retain full CI.
 
 The `self-hosted` profile applies to changes limited to TypeScript source and
 tests in `apps/self-hosted/src/` and `apps/self-hosted/test/`, plus documentation.
