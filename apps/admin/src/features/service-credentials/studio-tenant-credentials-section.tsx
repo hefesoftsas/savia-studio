@@ -24,8 +24,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { studioHref } from "@/features/studio/studio-navigation";
+import { usePlatformConsole } from "@/features/tenants/platform-console";
 import {
   listStudioTenants,
+  operationalStudioTenants,
   selectStudioTenant,
   STUDIO_TENANTS_CHANGED,
 } from "@/features/studio/studio-tenants";
@@ -186,6 +188,7 @@ export function StudioTenantCredentialsSection({
   const registrationT = useMessages(tenantRegistrationMessages);
   const pagesSearchT = useMessages(tenantPagesSearchMessages);
   const signInT = useMessages(tenantSignInMessages);
+  const platformConsole = usePlatformConsole();
   const locale = intlLocale(useAppLocale());
   const navigate = useNavigate();
   const cache = useQueryClient();
@@ -197,6 +200,7 @@ export function StudioTenantCredentialsSection({
   const workspaces = useQuery({
     queryKey: workspaceKey,
     queryFn: () => listStudioTenants(services as AppServices),
+    select: operationalStudioTenants,
     enabled: !!services.apiClient?.get && !getSessionReadsPaused(),
   });
   const tenants = isReadAccessDenied(workspaces.error)
@@ -221,11 +225,10 @@ export function StudioTenantCredentialsSection({
   };
   const tenant = useMemo(
     () =>
-      selectStudioTenant(tenants, selectedTenantId) ??
-      (selectedTenantId === undefined
-        ? (selectStudioTenant(tenants, 0) ?? tenants[0])
-        : undefined),
-    [tenants, selectedTenantId],
+      selectedTenantId === undefined && !platformConsole
+        ? tenants[0]
+        : selectStudioTenant(tenants, selectedTenantId),
+    [tenants, selectedTenantId, platformConsole],
   );
   const transport = useMemo(
     () =>
@@ -445,7 +448,7 @@ export function StudioTenantCredentialsSection({
               globalCredentials={globalCredentials}
               freeServicesEntry={<FreeServicesEntry />}
               loadingMessage={
-                workspaces.isError ? undefined : (
+                workspaces.isError || tenants.length > 0 ? undefined : (
                   <p className="credentials-muted">
                     {t(
                       "No hay tenants disponibles para Geoapify o integraciones de Studio.",
@@ -473,17 +476,17 @@ export function StudioTenantCredentialsSection({
         item.connection?.authType !== "none" &&
         !item.hasSecret,
     ) ?? [];
-  const tenantTools = true;
-  const isPlatformWorkspace = tenant.tenantId === 0;
   const requestedTab = searchParams.get("tab") ?? "global";
   const activeTab = [
     "global",
     "integrations",
     "sources",
     "email",
-    ...(!isPlatformWorkspace
-      ? ["office", "sso", "social", "registration", "pages-search"]
-      : []),
+    "office",
+    "sso",
+    "social",
+    "registration",
+    "pages-search",
   ].includes(requestedTab)
     ? requestedTab
     : "global";
@@ -628,7 +631,7 @@ export function StudioTenantCredentialsSection({
     </CredentialGroup>
   );
 
-  const sourcesPanel = tenantTools ? (
+  const sourcesPanel = (
     <CredentialGroup
       title={t("Por fuente")}
       description={t(
@@ -664,7 +667,7 @@ export function StudioTenantCredentialsSection({
         </div>
       </CredentialEntry>
     </CredentialGroup>
-  ) : null;
+  );
 
   return (
     <div className="grid gap-3">
@@ -687,13 +690,6 @@ export function StudioTenantCredentialsSection({
           </select>
         </label>
       )}
-      {isPlatformWorkspace ? (
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          {socialT(
-            "SSO and social sign-in are configured per tenant. Select a tenant workspace to manage its sign-in methods.",
-          )}
-        </p>
-      ) : null}
       <Tabs
         value={activeTab}
         onValueChange={(tab) => {
@@ -728,49 +724,41 @@ export function StudioTenantCredentialsSection({
               </Badge>
             ) : null}
           </CredentialTab>
-          {tenantTools ? (
-            <CredentialTab
-              value="sources"
-              tooltip={t(
-                "Los tokens JSON:API se configuran en cada fuente de datos.",
-              )}
-            >
-              {t("Fuentes")}
-            </CredentialTab>
-          ) : null}
+          <CredentialTab
+            value="sources"
+            tooltip={t(
+              "Los tokens JSON:API se configuran en cada fuente de datos.",
+            )}
+          >
+            {t("Fuentes")}
+          </CredentialTab>
           <CredentialTab
             value="email"
             tooltip={emailT("Tenant email delivery")}
           >
             {emailT("Tenant email delivery")}
           </CredentialTab>
-          {!isPlatformWorkspace && (
-            <CredentialTab value="office" tooltip={officeT("Office suite")}>
-              {officeT("Office suite")}
-            </CredentialTab>
-          )}
-          {!isPlatformWorkspace ? (
-            <>
-              <CredentialTab
-                value="pages-search"
-                tooltip={pagesSearchT("Page search settings description")}
-              >
-                {pagesSearchT("Page search")}
-              </CredentialTab>
-              <CredentialTab value="sso" tooltip={ssoT("Tenant SAML SSO")}>
-                {ssoT("Tenant SAML SSO")}
-              </CredentialTab>
-              <CredentialTab value="social" tooltip={socialT("Social sign-in")}>
-                {socialT("Social sign-in")}
-              </CredentialTab>
-              <CredentialTab
-                value="registration"
-                tooltip={registrationT("User registration")}
-              >
-                {registrationT("User registration")}
-              </CredentialTab>
-            </>
-          ) : null}
+          <CredentialTab value="office" tooltip={officeT("Office suite")}>
+            {officeT("Office suite")}
+          </CredentialTab>
+          <CredentialTab
+            value="pages-search"
+            tooltip={pagesSearchT("Page search settings description")}
+          >
+            {pagesSearchT("Page search")}
+          </CredentialTab>
+          <CredentialTab value="sso" tooltip={ssoT("Tenant SAML SSO")}>
+            {ssoT("Tenant SAML SSO")}
+          </CredentialTab>
+          <CredentialTab value="social" tooltip={socialT("Social sign-in")}>
+            {socialT("Social sign-in")}
+          </CredentialTab>
+          <CredentialTab
+            value="registration"
+            tooltip={registrationT("User registration")}
+          >
+            {registrationT("User registration")}
+          </CredentialTab>
         </TabsList>
 
         <TabsContent value="global" className="credentials-tabs-panel">
@@ -786,20 +774,16 @@ export function StudioTenantCredentialsSection({
           {integrationsPanel}
         </TabsContent>
 
-        {tenantTools ? (
-          <TabsContent value="sources" className="credentials-tabs-panel">
-            {sourcesPanel}
-          </TabsContent>
-        ) : null}
-        {!isPlatformWorkspace && (
-          <TabsContent value="office" className="credentials-tabs-panel">
-            <OfficeSettingsPanel
-              key={tenant.tenantId}
-              tenantId={tenant.tenantId}
-              services={services}
-            />
-          </TabsContent>
-        )}
+        <TabsContent value="sources" className="credentials-tabs-panel">
+          {sourcesPanel}
+        </TabsContent>
+        <TabsContent value="office" className="credentials-tabs-panel">
+          <OfficeSettingsPanel
+            key={tenant.tenantId}
+            tenantId={tenant.tenantId}
+            services={services}
+          />
+        </TabsContent>
         <TabsContent value="email" className="credentials-tabs-panel">
           <TenantEmailSettingsPanel
             key={tenant.tenantId}
@@ -807,44 +791,34 @@ export function StudioTenantCredentialsSection({
             services={services}
           />
         </TabsContent>
-        {!isPlatformWorkspace ? (
-          <>
-            <TabsContent
-              value="pages-search"
-              className="credentials-tabs-panel"
-            >
-              <TenantPagesSearchSettingsPanel
-                key={tenant.tenantId}
-                tenantId={tenant.tenantId}
-                services={services}
-              />
-            </TabsContent>
-            <TabsContent value="sso" className="credentials-tabs-panel">
-              <TenantSSOSettingsPanel
-                key={tenant.tenantId}
-                tenantId={tenant.tenantId}
-                services={services}
-              />
-            </TabsContent>
-            <TabsContent value="social" className="credentials-tabs-panel">
-              <TenantSocialSettingsPanel
-                key={tenant.tenantId}
-                tenantId={tenant.tenantId}
-                services={services}
-              />
-            </TabsContent>
-            <TabsContent
-              value="registration"
-              className="credentials-tabs-panel"
-            >
-              <TenantRegistrationSettingsPanel
-                key={tenant.tenantId}
-                tenantId={tenant.tenantId}
-                services={services}
-              />
-            </TabsContent>
-          </>
-        ) : null}
+        <TabsContent value="pages-search" className="credentials-tabs-panel">
+          <TenantPagesSearchSettingsPanel
+            key={tenant.tenantId}
+            tenantId={tenant.tenantId}
+            services={services}
+          />
+        </TabsContent>
+        <TabsContent value="sso" className="credentials-tabs-panel">
+          <TenantSSOSettingsPanel
+            key={tenant.tenantId}
+            tenantId={tenant.tenantId}
+            services={services}
+          />
+        </TabsContent>
+        <TabsContent value="social" className="credentials-tabs-panel">
+          <TenantSocialSettingsPanel
+            key={tenant.tenantId}
+            tenantId={tenant.tenantId}
+            services={services}
+          />
+        </TabsContent>
+        <TabsContent value="registration" className="credentials-tabs-panel">
+          <TenantRegistrationSettingsPanel
+            key={tenant.tenantId}
+            tenantId={tenant.tenantId}
+            services={services}
+          />
+        </TabsContent>
       </Tabs>
     </div>
   );

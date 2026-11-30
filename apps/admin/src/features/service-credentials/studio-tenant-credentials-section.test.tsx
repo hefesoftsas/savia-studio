@@ -113,21 +113,22 @@ function renderCredentials(path = "/service-credentials") {
 }
 
 describe("StudioTenantCredentialsSection identity providers", () => {
-  it("hides SAML and social sign-in settings in the platform workspace", async () => {
+  it("keeps shared services available when the only workspace is the reserved tenant", async () => {
     testState.workspaces = [workspace(0)];
     renderCredentials();
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("tab", { name: "Correo del tenant" }),
-      ).toBeEnabled(),
+      expect(screen.getByRole("tab", { name: "Servicios" })).toBeEnabled(),
     );
     expect(
-      screen.queryByRole("tab", { name: "Inicio de sesión SAML" }),
-    ).toBeNull();
+      screen.getByRole("tab", { name: "Correo del tenant" }),
+    ).toBeDisabled();
     expect(
-      screen.queryByRole("tab", { name: "Inicio de sesión social" }),
-    ).toBeNull();
+      screen.getByRole("tab", { name: "Inicio de sesión SAML" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("tab", { name: "Inicio de sesión social" }),
+    ).toBeDisabled();
   });
 
   it("keeps SAML and social sign-in settings available for tenant workspaces", async () => {
@@ -179,8 +180,8 @@ describe("StudioTenantCredentialsSection identity providers", () => {
       ).toHaveAttribute("aria-selected", "true"),
     );
     expect(
-      screen.getByRole("combobox", { name: "Espacio de trabajo" }),
-    ).toHaveValue("101");
+      screen.queryByRole("combobox", { name: "Espacio de trabajo" }),
+    ).toBeNull();
     expect(screen.getByRole("tabpanel")).toHaveTextContent(
       "Tenant SAML settings",
     );

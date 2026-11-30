@@ -41,6 +41,7 @@ import {
 import {
   STUDIO_TENANTS_CHANGED,
   listStudioTenants,
+  operationalStudioTenants,
   selectStudioTenant,
   type StudioTenant,
 } from "./studio-tenants";
@@ -130,8 +131,9 @@ export function StudioPage({
       void listStudioTenants(services)
         .then((result) => {
           if (!isCurrent() || revision !== request) return;
-          setCatalog({ scope, tenants: result });
-          const keys = new Set(result.map((tenant) => tenant.id));
+          const operationalTenants = operationalStudioTenants(result);
+          setCatalog({ scope, tenants: operationalTenants });
+          const keys = new Set(operationalTenants.map((tenant) => tenant.id));
           if (knownTenantKeys) pruneStudioQueryCache(keys);
           knownTenantKeys = keys;
         })

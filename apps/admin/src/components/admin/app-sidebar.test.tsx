@@ -33,8 +33,8 @@ function createServices(): AppServices {
       getAccessToken: vi.fn(),
       getIdentity: vi.fn(),
       getPermissions: vi.fn().mockResolvedValue({
-        canManageIdentity: true,
-        memberships: [],
+        canManageIdentity: false,
+        memberships: [{ tenantId: 101, role: "tenant_admin" }],
       }),
     },
     authProvider: {
@@ -45,8 +45,8 @@ function createServices(): AppServices {
         fullName: "Admin Savia",
       }),
       getPermissions: vi.fn().mockResolvedValue({
-        canManageIdentity: true,
-        memberships: [],
+        canManageIdentity: false,
+        memberships: [{ tenantId: 101, role: "tenant_admin" }],
       }),
       login: vi.fn(),
       logout: vi.fn(),
@@ -111,7 +111,7 @@ function createServices(): AppServices {
     },
     apiClient: {
       get: vi.fn().mockImplementation(async (path: string) => {
-        if (path === "/v1/workspace-options")
+        if (path.split("?", 1)[0] === "/v1/workspace-options")
           return {
             data: {
               bookingTenantIds: [101],
@@ -123,11 +123,11 @@ function createServices(): AppServices {
           ? {
               data: [
                 {
-                  id: "tenant:0",
-                  tenantId: 0,
-                  label: "Plataforma",
-                  kind: "platform",
-                  apiBasePath: "/v1/studio/0",
+                  id: "tenant:101",
+                  tenantId: 101,
+                  label: "Norte",
+                  kind: "tenant",
+                  apiBasePath: "/v1/studio/101",
                 },
               ],
             }
@@ -268,8 +268,8 @@ describe("AppSidebar navigation preferences", () => {
     async (action) => {
       const user = userEvent.setup();
       const services = createServices();
-      const otherWorkspacePage = "page:101:customer_notes";
-      const currentWorkspacePage = "page:0:account";
+      const otherWorkspacePage = "page:102:customer_notes";
+      const currentWorkspacePage = "page:101:account";
       vi.mocked(
         services.userPreferences.getSidebarNavigation,
       ).mockResolvedValue({
@@ -397,7 +397,7 @@ describe("AppSidebar navigation preferences", () => {
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Mi día" })).toBeVisible();
     expect(get).not.toHaveBeenCalledWith(
-      "/v1/studio/0/api/objects",
+      "/v1/studio/101/api/objects",
       expect.anything(),
     );
     fireEvent.click(retry);
@@ -410,13 +410,14 @@ describe("AppSidebar navigation preferences", () => {
     expect(contacts).toBeVisible();
     expect(contacts).toHaveAttribute(
       "href",
-      "#/studio?tenantId=0&object=contact",
+      "#/studio?tenantId=101&object=contact",
     );
     expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
     expect(workspaceReads).toBe(2);
   });
 
   it("retries an initial Studio collections read and restores workspace links", async () => {
+    window.location.hash = "#/my-day";
     const services = createServices();
     let reads = 0;
     vi.mocked(services.apiClient.get).mockImplementation(
@@ -425,15 +426,15 @@ describe("AppSidebar navigation preferences", () => {
           return {
             data: [
               {
-                id: "tenant:0",
-                tenantId: 0,
-                label: "Plataforma",
-                kind: "platform",
-                apiBasePath: "/v1/studio/0",
+                id: "tenant:101",
+                tenantId: 101,
+                label: "Norte",
+                kind: "tenant",
+                apiBasePath: "/v1/studio/101",
               },
             ],
           } as never;
-        if (path === "/v1/studio/0/api/objects") {
+        if (path === "/v1/studio/101/api/objects") {
           reads += 1;
           if (reads === 1)
             throw new ApiClientError(503, "UNAVAILABLE", "Temporarily offline");
@@ -446,7 +447,13 @@ describe("AppSidebar navigation preferences", () => {
     );
     render(<App services={services} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Reintentar" },
+        { timeout: 5000 },
+      ),
+    );
 
     expect(
       await screen.findByRole("link", { name: "Retry collection" }),
@@ -577,6 +584,7 @@ describe("AppSidebar navigation preferences", () => {
   });
 
   it("reorders individual pages and restores their saved section", async () => {
+    window.location.hash = "#/my-day";
     const user = userEvent.setup();
     const services = createServices();
     let saved: SidebarNavigationLayout = defaultLayout;
@@ -608,8 +616,8 @@ describe("AppSidebar navigation preferences", () => {
       const operation = saved.blocks.find(
         (block) => block.kind === "builtin" && block.id === "operation",
       );
-      expect(productivity?.items).toContain("page:0:account");
-      expect(operation?.items).not.toContain("page:0:account");
+      expect(productivity?.items).toContain("page:101:account");
+      expect(operation?.items).not.toContain("page:101:account");
     });
     await user.click(screen.getByRole("button", { name: "Listo" }));
     expect(
@@ -619,12 +627,14 @@ describe("AppSidebar navigation preferences", () => {
     ).toBeVisible();
     mounted.unmount();
     render(<App services={services} />);
-    await waitFor(() =>
-      expect(
-        within(sidebarGroup("Construir")).getByRole("link", {
-          name: /^Empresas/,
-        }),
-      ).toBeVisible(),
+    await waitFor(
+      () =>
+        expect(
+          within(sidebarGroup("Construir")).getByRole("link", {
+            name: /^Empresas/,
+          }),
+        ).toBeVisible(),
+      { timeout: 5000 },
     );
   });
 
@@ -637,7 +647,7 @@ describe("AppSidebar navigation preferences", () => {
     );
     expect(companies).toHaveAttribute(
       "href",
-      "#/studio?tenantId=0&object=account",
+      "#/studio?tenantId=101&object=account",
     );
     expect(companies.closest("li")?.parentElement).toHaveAttribute(
       "data-slot",
@@ -670,7 +680,7 @@ describe("AppSidebar navigation preferences", () => {
         }),
       ).toHaveAttribute(
         "href",
-        "#/studio?tenantId=0&object=account&view=admin",
+        "#/studio?tenantId=101&object=account&view=admin",
       ),
     );
   });
@@ -685,7 +695,7 @@ describe("AppSidebar navigation preferences", () => {
     await waitFor(() =>
       expect(operations).toHaveAttribute(
         "href",
-        "#/studio?tenantId=0&object=account&view=operations",
+        "#/studio?tenantId=101&object=account&view=operations",
       ),
     );
     expect(screen.getByRole("link", { name: "Empleados IA" })).toHaveAttribute(
@@ -737,7 +747,7 @@ describe("AppSidebar navigation preferences", () => {
     const services = createServices();
     vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
       ...defaultLayout,
-      hiddenItems: ["page:0:account"],
+      hiddenItems: ["page:101:account"],
     });
     render(<App services={services} />);
     // Wait for the asynchronous permission and domain catalog queries before exercising search.
@@ -761,7 +771,7 @@ describe("AppSidebar navigation preferences", () => {
         { name: /^Empresas/ },
         { timeout: 10_000 },
       ),
-    ).toHaveAttribute("href", "#/studio?tenantId=0&object=account");
+    ).toHaveAttribute("href", "#/studio?tenantId=101&object=account");
     expect(screen.getByText("Oculta de mi menú")).toBeVisible();
     expect(
       services.userPreferences.saveSidebarNavigation,
@@ -821,7 +831,7 @@ describe("AppSidebar navigation preferences", () => {
 
     await user.click(hideSwitch);
     await waitFor(() => {
-      expect(saved.hiddenItems).toContain("page:0:account");
+      expect(saved.hiddenItems).toContain("page:101:account");
     });
 
     expect(
@@ -843,7 +853,7 @@ describe("AppSidebar navigation preferences", () => {
       screen.getByRole("button", { name: "Restablecer orden del menú" }),
     );
     await waitFor(() => {
-      expect(saved.hiddenItems ?? []).not.toContain("page:0:account");
+      expect(saved.hiddenItems ?? []).not.toContain("page:101:account");
     });
 
     await user.click(screen.getByRole("button", { name: "Listo" }));
@@ -852,7 +862,7 @@ describe("AppSidebar navigation preferences", () => {
     mounted.unmount();
   });
 
-  it("renders dedicated tenant monogram and name when loaded under tenant subdomain", async () => {
+  it("keeps workspace tools available to a platform administrator on a commercial tenant host", async () => {
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
       value: {
@@ -869,6 +879,19 @@ describe("AppSidebar navigation preferences", () => {
 
     try {
       const services = createServices();
+      vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+        canManageIdentity: true,
+        memberships: [],
+      });
+      const get = vi.mocked(services.apiClient.get);
+      const fallback = get.getMockImplementation()!;
+      get.mockImplementation((path, options) => {
+        if (path === "/v1/tenants/current")
+          return Promise.resolve({
+            data: { id: 101, name: "Example Organization", kind: "commercial" },
+          }) as ReturnType<typeof get>;
+        return fallback(path, options);
+      });
       const mounted = render(<App services={services} />);
 
       await waitFor(() => {
@@ -876,6 +899,7 @@ describe("AppSidebar navigation preferences", () => {
       });
       expect(screen.getByText("E")).toBeVisible();
       expect(screen.getByText("Espacio de trabajo · Savia")).toBeVisible();
+      expect(await screen.findByRole("link", { name: "Citas" })).toBeVisible();
       mounted.unmount();
     } finally {
       Object.defineProperty(window, "location", {

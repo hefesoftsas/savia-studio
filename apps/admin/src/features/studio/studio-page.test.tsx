@@ -122,7 +122,7 @@ describe("Studio tenant integration", () => {
       } as unknown as AppServices;
       mountPage(services, `${route}?tenantId=101`);
       const previous = await screen.findByText(workspace);
-      expect(screen.getByLabelText("Tenant")).toBeVisible();
+      expect(screen.queryByLabelText("Tenant")).not.toBeInTheDocument();
       get.mockImplementation((path: string) =>
         path === "/v1/tenant-workspaces"
           ? pending
@@ -151,18 +151,44 @@ describe("Studio tenant integration", () => {
     expect(getStudioRuntime().apiBasePath).toBe(tenant.apiBasePath);
     expect(getStudioRuntime().tenantId).toBe(101);
   });
-  it("selects reserved platform tenant zero and uses its Studio route", async () => {
-    mount(
-      servicesFor([platform, tenant]),
-      "/studio?tenantId=0&view=designer&object=agencias",
-    );
-    expect(await screen.findByText(/Espacio CRM/)).toHaveTextContent(
-      "tenantId=0",
-    );
-    expect(getStudioRuntime().apiBasePath).toBe(platform.apiBasePath);
-    expect(getStudioRuntime().tenantId).toBe(0);
-    expect(screen.getByLabelText("Tenant")).toHaveValue("0");
-  });
+  it.each([
+    { name: "Studio", mountPage: mount, route: "/studio" },
+    {
+      name: "Plugin Studio",
+      mountPage: mountPluginStudio,
+      route: "/plugin-studio",
+    },
+  ])(
+    "does not open platform tenant zero from a $name link",
+    async ({ mountPage, route }) => {
+      mountPage(
+        servicesFor([platform, tenant]),
+        `${route}?tenantId=0&view=designer&object=agencias`,
+      );
+
+      expect(
+        await screen.findByText(/Selecciona un tenant para administrar/),
+      ).toBeVisible();
+      expect(screen.queryByText(/Espacio CRM/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/Plugin projects for tenant/),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Plataforma")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Norte" }));
+      if (route === "/plugin-studio") {
+        expect(
+          await screen.findByText(/Plugin projects for tenant 101/),
+        ).toBeVisible();
+      } else {
+        expect(await screen.findByText(/Espacio CRM/)).toHaveTextContent(
+          "tenantId=101",
+        );
+      }
+      expect(getStudioRuntime().apiBasePath).toBe(tenant.apiBasePath);
+      expect(getStudioRuntime().tenantId).toBe(101);
+    },
+  );
 
   it("selects the requested tenant and clears an old domain query parameter", async () => {
     mount(
@@ -315,7 +341,7 @@ describe("Studio tenant integration", () => {
       },
     };
     const services = {
-      ...servicesFor([platform]),
+      ...servicesFor([tenant]),
       localData: {
         open: vi.fn(async () => ({ close, store: fakeStore })),
         cachedMetadata: vi.fn(async (_name: string, load: () => unknown) =>
@@ -323,9 +349,9 @@ describe("Studio tenant integration", () => {
         ),
       },
     } as unknown as AppServices;
-    const mounted = mount(services, "/studio?tenantId=0&view=records");
+    const mounted = mount(services, "/studio?tenantId=101&view=records");
     await screen.findByText(/Espacio CRM/);
-    expect(services.localData.open).toHaveBeenCalledWith(platform.apiBasePath);
+    expect(services.localData.open).toHaveBeenCalledWith(tenant.apiBasePath);
     mounted.unmount();
     expect(close).toHaveBeenCalledTimes(1);
   });

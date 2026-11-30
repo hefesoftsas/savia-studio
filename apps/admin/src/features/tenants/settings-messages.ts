@@ -110,6 +110,11 @@ export const tenantSettingsMessages = {
   General: ["General", "General", "Geral"],
   Access: ["Acceso", "Access", "Acesso"],
   Configuration: ["Configuración", "Configuration", "Configuração"],
+  "Open tenant in Studio": [
+    "Abrir tenant en Studio",
+    "Open tenant in Studio",
+    "Abrir tenant no Studio",
+  ],
   "API keys": ["Claves API", "API keys", "Chaves API"],
   "Manage access links and sign-in providers.": [
     "Consulta el enlace de la organización y configura cómo inicia sesión tu equipo.",

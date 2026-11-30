@@ -16,6 +16,7 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import {
   STUDIO_TENANTS_CHANGED,
   listStudioTenants,
+  operationalStudioTenants,
   selectStudioTenant,
   type StudioTenant,
 } from "./studio-tenants";
@@ -113,7 +114,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         if (isCurrent())
           setCatalog((previous) => ({
             scope: catalogScope,
-            tenants: result,
+            tenants: operationalStudioTenants(result),
             revision:
               previous?.scope === catalogScope ? previous.revision + 1 : 0,
           }));

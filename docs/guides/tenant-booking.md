@@ -6,15 +6,16 @@ Booking is a native, optional tenant capability. It starts disabled and unpublis
 
 ## Set up and publish
 
-When you open **Bookings** from the Savia platform, choose an organization to open **Bookings** in its workspace. If Savia asks you to sign in to that workspace, it opens **Bookings** after sign-in. The picker lists active commercial organizations you can access. If the list is empty, ask an administrator for access.
-Platform administrators can open **Bookings** from the menu even without a
-membership in a commercial organization.
+Open **Bookings** from the commercial tenant's workspace. Platform
+administrators can find the tenant workspace link under **Tenants → Access**.
+When the organization picker appears, it lists active commercial organizations
+you can access. If the list is empty, ask an administrator for access.
 If a background refresh fails temporarily, the selector keeps the last
 confirmed organization list for the current session and offers a retry.
 When the server denies access, the selector clears the list.
 The sign-in return also works for links with a trailing slash or a
 case-insensitive match of the Bookings route.
-Signing in from the platform portal or local Admin also resumes Bookings on
+Signing in from a commercial workspace or local Admin also resumes Bookings on
 the configured callback origin, including any requested tab and date.
 Local development and branch Previews without dedicated workspace domains
 list accessible organizations in the same deployment. Selecting one opens

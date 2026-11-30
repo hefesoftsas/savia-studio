@@ -31,6 +31,7 @@ import {
   Resource,
   useTranslate,
   useCanAccess,
+  usePermissions,
 } from "ra-core";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createAdminQueryClient } from "./queries/query-policy";
@@ -64,6 +65,11 @@ import { Button } from "@/components/ui/button";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { TenantHostMismatchError } from "@/components/admin/tenant-mismatch-error";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import {
+  isPlatformConsoleRoute,
+  PlatformConsoleContext,
+  platformConsoleHome,
+} from "@/features/tenants/platform-console";
 import { sharedLinkRouteAfterAuth } from "@/pwa/share-target";
 import { BookingWorkspacePicker } from "@/features/bookings/booking-workspace-picker";
 import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
@@ -394,12 +400,34 @@ function AuthLoadingFallback() {
 
 function AuthenticatedLayout(props: CoreLayoutProps) {
   const { apiClient } = useAppServices();
+  const tenant = useCurrentTenant();
+  const { isPending } = usePermissions();
+  const { pathname, search } = useLocation();
+  const platformConsole =
+    !tenant.isDedicated && (isPending || tenant.isPlatformAdmin);
+  let content = props.children;
+  if (platformConsole && !isPlatformConsoleRoute(pathname, search)) {
+    content = isPending ? (
+      <RouteLoading />
+    ) : (
+      <Navigate to={platformConsoleHome} replace />
+    );
+  }
+
   return (
-    <OfficeAvailabilityProvider apiClient={apiClient}>
-      <WorkspaceOptionAvailabilityProvider apiClient={apiClient}>
-        <Layout {...props} />
-      </WorkspaceOptionAvailabilityProvider>
-    </OfficeAvailabilityProvider>
+    <PlatformConsoleContext.Provider value={platformConsole}>
+      <OfficeAvailabilityProvider
+        apiClient={apiClient}
+        enabled={!platformConsole}
+      >
+        <WorkspaceOptionAvailabilityProvider
+          apiClient={apiClient}
+          enabled={!platformConsole}
+        >
+          <Layout>{content}</Layout>
+        </WorkspaceOptionAvailabilityProvider>
+      </OfficeAvailabilityProvider>
+    </PlatformConsoleContext.Provider>
   );
 }
 

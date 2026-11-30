@@ -91,6 +91,10 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import {
+  platformConsoleHome,
+  usePlatformConsole,
+} from "@/features/tenants/platform-console";
 
 const SaviaRequestSidebar = lazy(async () => {
   const module = await import("@/features/savia-request/savia-request-sidebar");
@@ -359,6 +363,7 @@ export function AppSidebar() {
   const t = useMessages(settingsMessages);
   const translate = useTranslate();
   const currentTenant = useCurrentTenant();
+  const platformConsole = usePlatformConsole();
   const { branding } = useTenantBranding();
   const services = useAppServices();
   const preferences = services.userPreferences;
@@ -897,7 +902,7 @@ export function AppSidebar() {
               className="data-[slot=sidebar-menu-button]:!p-1.5"
             >
               <LinkBase
-                to="/"
+                to={platformConsole ? platformConsoleHome : "/"}
                 onClick={closeMobileSidebar}
                 className="flex items-center gap-2.5 min-w-0"
               >

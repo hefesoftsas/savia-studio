@@ -23,8 +23,13 @@ export function useOfficeAvailability() {
 export function OfficeAvailabilityProvider({
   apiClient,
   tenantId,
+  enabled = true,
   children,
-}: PropsWithChildren<{ apiClient: ApiClient; tenantId?: number }>) {
+}: PropsWithChildren<{
+  apiClient: ApiClient;
+  tenantId?: number;
+  enabled?: boolean;
+}>) {
   const path =
     tenantId === undefined
       ? "/v1/office-settings"
@@ -57,6 +62,7 @@ export function OfficeAvailabilityProvider({
     [apiClient, path],
   );
   useEffect(() => {
+    if (!enabled) return;
     const scope = new AbortController();
     const update = () => {
       if (!scope.signal.aborted && !getSessionReadsPaused())
@@ -93,10 +99,10 @@ export function OfficeAvailabilityProvider({
       window.removeEventListener("savia:active-tenant-changed", reset);
       window.removeEventListener("savia:session-cleared", clearSession);
     };
-  }, [refresh, path]);
+  }, [enabled, refresh, path]);
   return (
     <OfficeAvailabilityContext.Provider
-      value={state.path === path ? state : unavailable}
+      value={enabled && state.path === path ? state : unavailable}
     >
       {children}
     </OfficeAvailabilityContext.Provider>

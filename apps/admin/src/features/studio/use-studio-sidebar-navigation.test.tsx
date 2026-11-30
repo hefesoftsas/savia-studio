@@ -57,6 +57,13 @@ const tenant = {
   kind: "tenant",
   apiBasePath: "/v1/studio/42",
 };
+const platform = {
+  id: "tenant:0",
+  tenantId: 0,
+  label: "Platform",
+  kind: "platform",
+  apiBasePath: "/v1/studio/0",
+};
 
 afterEach(() => {
   cleanup();
@@ -64,6 +71,27 @@ afterEach(() => {
   studioTenants.mockReset();
   mockedServices.apiClient.get.mockReset();
   mockedServices.localData.cachedMetadata.mockReset();
+});
+
+it("does not resolve platform tenant zero from the Studio sidebar catalog", async () => {
+  studioTenants.mockResolvedValue([platform, tenant]);
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <MemoryRouter initialEntries={["/studio?tenantId=0"]}>
+      {children}
+    </MemoryRouter>
+  );
+  const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+    wrapper,
+  });
+
+  await waitFor(() => {
+    expect(result.current.tenantId).toBeUndefined();
+    expect(
+      result.current.children.filter((child) => child.group === "objects"),
+    ).toEqual([]);
+  });
+  expect(mockedServices.apiClient.get).not.toHaveBeenCalled();
+  expect(mockedServices.localData.cachedMetadata).not.toHaveBeenCalled();
 });
 
 it("refreshes cached Studio sidebar metadata on the first tenant socket acknowledgement", async () => {
