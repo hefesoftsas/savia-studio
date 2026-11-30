@@ -484,9 +484,10 @@ queries the marketplace automatically as you type; typing from Installed returns
 to Marketplace. Clear the field to browse popular snippets again. Select Installed
 to filter installed and bundled extensions with the current query. The fixed
 header includes Upload VSIX, and package inspection appears above the scrolling
-results before an explicit install or update. Upload VSIX becomes available
-again after the current installation, removal, or project activation change
-finishes. Filtering can leave an empty page while later registry pages still
+results before an explicit install or update. Installed extensions share one
+operation at a time. Wait for the current installation, removal, or project
+activation change before changing another extension or uploading a VSIX.
+Filtering can leave an empty page while later registry pages still
 contain candidates. Load more remains available until the registry has no
 further pages. Installed and bundled extensions use their local filter
 independently of marketplace preflight.

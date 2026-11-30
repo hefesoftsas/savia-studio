@@ -5,6 +5,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "./locale-test-render";
@@ -465,6 +466,64 @@ it("disables a persisted project reference before removing its package", async (
   fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await waitFor(() => expect(calls).toEqual(["disable", "uninstall"]));
+});
+
+it("serializes changes across the installed extension list", async () => {
+  const other = {
+    ...installedExample,
+    id: "Acme.other",
+    name: "other",
+    installationId: "e75c6685-539b-4b5e-8a41-d6cb5f8778bf",
+  };
+  let finishRemoval!: () => void;
+  const uninstall = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRemoval = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(undefined);
+  const onInstalledChange = vi.fn().mockResolvedValue(undefined);
+  const client = {
+    list: vi.fn().mockResolvedValue([installedExample, other]),
+    search: vi.fn().mockResolvedValue({ results: [], nextOffset: null }),
+    uninstall,
+  } as unknown as PluginEditorExtensionClient;
+  render(
+    <PluginEditorExtensionsPanel
+      enabled={[]}
+      onChange={vi.fn()}
+      client={client}
+      onInstalledChange={onInstalledChange}
+      runtimeAvailable
+    />,
+    { locale: "en" },
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
+  const installedList = await screen.findByRole("region", {
+    name: "Installed",
+  });
+  const [firstRow, secondRow] =
+    await within(installedList).findAllByRole("article");
+  const otherActions = within(secondRow);
+  fireEvent.click(within(firstRow).getByRole("button", { name: "Remove" }));
+  expect(uninstall).toHaveBeenCalledWith(installedExample.installationId);
+  expect(otherActions.getByRole("button", { name: "Remove" })).toBeDisabled();
+  expect(otherActions.getByRole("button", { name: "Enable" })).toBeDisabled();
+  fireEvent.click(otherActions.getByRole("button", { name: "Remove" }));
+  fireEvent.click(otherActions.getByRole("button", { name: "Enable" }));
+  expect(uninstall).toHaveBeenCalledTimes(1);
+  expect(onInstalledChange).not.toHaveBeenCalled();
+
+  await act(async () => finishRemoval());
+  expect(screen.queryByText("example")).not.toBeInTheDocument();
+  fireEvent.click(otherActions.getByRole("button", { name: "Remove" }));
+  await waitFor(() =>
+    expect(screen.queryByText("other")).not.toBeInTheDocument(),
+  );
+  expect(uninstall).toHaveBeenNthCalledWith(2, other.installationId);
 });
 
 it.each([false, true])(
