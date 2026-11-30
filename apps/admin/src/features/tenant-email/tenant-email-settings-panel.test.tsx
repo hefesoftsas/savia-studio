@@ -26,9 +26,11 @@ it("loads redacted settings, retains blank passwords on save, tests delivery and
       from: "mail@example.test",
       passwordConfigured: true,
     }),
-    put: vi
-      .fn()
-      .mockResolvedValue({ configured: true, passwordConfigured: true }),
+    put: vi.fn().mockResolvedValue({
+      configured: true,
+      host: "smtp.next.test",
+      passwordConfigured: true,
+    }),
     post: vi.fn().mockResolvedValue({ sent: true }),
     delete: vi.fn().mockResolvedValue(undefined),
   };
@@ -44,14 +46,15 @@ it("loads redacted settings, retains blank passwords on save, tests delivery and
   );
   await screen.findByText("Configured");
   fireEvent.change(screen.getByLabelText("SMTP host"), {
-    target: { value: "smtp.next.test" },
+    target: { value: " smtp.next.test " },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save email settings" }));
   await screen.findByText("Email settings saved.");
   expect(apiClient.put).toHaveBeenCalledWith(
     "/v1/tenants/42/email-settings",
-    expect.objectContaining({ host: "smtp.next.test", password: "" }),
+    expect.objectContaining({ host: " smtp.next.test ", password: "" }),
   );
+  expect(screen.getByLabelText("SMTP host")).toHaveValue("smtp.next.test");
   fireEvent.click(screen.getByRole("button", { name: "Send test email" }));
   await screen.findByText("Test email sent to your account email.");
   expect(apiClient.post).toHaveBeenCalledWith(
@@ -67,6 +70,10 @@ it("loads redacted settings, retains blank passwords on save, tests delivery and
 });
 
 it("retains SMTP draft fields and focus when saving fails", async () => {
+  let rejectSave!: (reason: Error) => void;
+  const save = new Promise<never>((_, reject) => {
+    rejectSave = reject;
+  });
   const apiClient = {
     get: vi.fn().mockResolvedValue({
       configured: true,
@@ -74,7 +81,7 @@ it("retains SMTP draft fields and focus when saving fails", async () => {
       username: "relay",
       from: "mail@example.test",
     }),
-    put: vi.fn().mockRejectedValue(new Error("Offline")),
+    put: vi.fn().mockReturnValue(save),
   };
   render(
     <StoreContextProvider value={memoryStore({ locale: "en" })}>
@@ -88,13 +95,21 @@ it("retains SMTP draft fields and focus when saving fails", async () => {
     </StoreContextProvider>,
   );
   const host = await screen.findByLabelText("SMTP host");
+  const password = screen.getByLabelText("Password");
   fireEvent.change(host, { target: { value: "smtp.draft.test" } });
+  fireEvent.change(password, { target: { value: "draft-password" } });
   host.focus();
   fireEvent.click(screen.getByRole("button", { name: "Save email settings" }));
+  expect(host).toHaveAttribute("readonly");
+  expect(password).toHaveAttribute("readonly");
+  expect(screen.getByLabelText("Security")).toBeDisabled();
+  rejectSave(new Error("Offline"));
   await screen.findByRole("alert");
   expect(screen.getByLabelText("SMTP host")).toBe(host);
   expect(host).toHaveValue("smtp.draft.test");
   expect(host).toHaveFocus();
+  expect(host).not.toHaveAttribute("readonly");
+  expect(password).toHaveValue("draft-password");
   expect(apiClient.put).toHaveBeenCalledTimes(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Change language" }));
