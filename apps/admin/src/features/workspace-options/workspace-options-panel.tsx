@@ -113,7 +113,7 @@ function OptionForm({
   rule,
   roles,
   disabled,
-  refreshing,
+  busy,
   mutationKey,
   save,
 }: {
@@ -121,12 +121,13 @@ function OptionForm({
   rule: Rule;
   roles: Role[];
   disabled: boolean;
-  refreshing: boolean;
+  busy: boolean;
   mutationKey: readonly unknown[];
   save: (rule: Rule, expectedRule: Rule) => Promise<void>;
 }) {
   const t = useMessages(workspaceOptionMessages);
   const accessText = useMessages(accessMessages);
+  const queryClient = useQueryClient();
   const translate = useTranslate();
   const title = translate(`savia.sidebar.items.${id}`);
   const [draft, setDraft] = useState<{
@@ -157,7 +158,7 @@ function OptionForm({
   });
   const conflict =
     draft && (draft.conflicted || !matchesRule(rule, draft.base));
-  const canSave = !disabled && !refreshing && !mutation.isPending && !conflict;
+  const canSave = !disabled && !busy && !mutation.isPending && !conflict;
   const update = (value: Rule) => {
     mutation.reset();
     setDraft((current) => ({ ...(current ?? { base: rule }), value }));
@@ -166,7 +167,13 @@ function OptionForm({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (draft && canSave) mutation.mutate(draft);
+        if (
+          draft &&
+          canSave &&
+          queryClient.isMutating({ mutationKey, exact: true }) === 0
+        ) {
+          mutation.mutate(draft);
+        }
       }}
     >
       <fieldset
@@ -253,7 +260,7 @@ function OptionForm({
               type="button"
               variant="outline"
               size="sm"
-              disabled={refreshing}
+              disabled={busy}
               onClick={() => {
                 setDraft(undefined);
                 mutation.reset();
@@ -281,7 +288,7 @@ export function WorkspaceOptionsPanel({
   const paused = useSessionReadsPaused();
   const tenantId = Number(scope.slice("tenant:".length));
   const path = `/v1/tenants/${tenantId}/workspace-options`;
-  const queryKey = ["access-control", "workspace-options", scope, generation];
+  const queryKey = ["workspace-options", "settings", scope, generation];
   const mutationKey = [...queryKey, "save"];
   const saving = useIsMutating({ mutationKey, exact: true }) > 0;
   const isCurrentSession = () =>
@@ -300,12 +307,14 @@ export function WorkspaceOptionsPanel({
       ),
   });
   useRealtimeRefresh({
-    topics: ["settings"],
+    topics: ["settings", "access-control"],
     tenantId,
     enabled: !paused,
     blocked: saving,
     refreshOnInitialConnect: true,
-    accepts: (event) => event.collection === "workspace-options",
+    accepts: (event) =>
+      event.topic === "access-control" ||
+      event.collection === "workspace-options",
     refresh: async () => {
       if (isCurrentSession()) {
         await queryClient.invalidateQueries(
@@ -385,7 +394,7 @@ export function WorkspaceOptionsPanel({
             rule={rules[id]}
             roles={roles}
             disabled={settings.isError}
-            refreshing={settings.isFetching}
+            busy={settings.isFetching || saving}
             mutationKey={mutationKey}
             save={(rule, expectedRule) => saveOption(id, rule, expectedRule)}
           />

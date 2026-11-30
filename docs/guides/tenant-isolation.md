@@ -127,9 +127,10 @@ The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started
 editing. If they differ, the editor keeps your draft and offers **Reload and
 discard draft** to show the saved rule. The editor reads back your change before
-confirming it. If the result cannot be confirmed, it keeps your selection for
-review. A temporary settings read failure pauses editing until a successful
-retry.
+confirming it. You can continue editing other options while a save is in progress.
+Save those edits once the current save finishes. If the result cannot be
+confirmed, the editor keeps your selection for review. A temporary settings read
+failure pauses editing until a successful retry.
 An open workspace rechecks available options when a saved rule or the signed-in
 user's role assignments change. It also rechecks when the realtime connection
 starts or recovers. The platform Bookings picker refreshes its organization

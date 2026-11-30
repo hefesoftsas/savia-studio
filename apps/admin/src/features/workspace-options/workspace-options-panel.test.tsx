@@ -12,11 +12,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { createAdminQueryClient } from "@/queries/query-policy";
+import { useAccessRealtime } from "@/realtime/use-access-realtime";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { WorkspaceOptionsPanel } from "./workspace-options-panel";
 
 vi.mock("@/realtime/use-realtime-refresh", () => ({
   useRealtimeRefresh: vi.fn(),
+}));
+vi.mock("@/realtime/use-realtime", () => ({
+  useRealtimeTopics: vi.fn(),
 }));
 
 afterEach(() => {
@@ -30,18 +35,101 @@ const requestedRule = { ...defaultRule, enabled: false };
 
 function workspaceSettings(
   pages: { enabled: boolean; roleIds: string[] | null } = defaultRule,
+  bookings: { enabled: boolean; roleIds: string[] | null } = defaultRule,
 ) {
   return {
     data: {
       roles: [{ id: "reviewers", label: "Reviewers", systemRole: null }],
       rules: {
-        bookings: defaultRule,
+        bookings,
         pages,
         "companion-recordings": defaultRule,
       },
     },
   };
 }
+
+it("lets the first save finish verifying before saving a second option", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(workspaceSettings())
+    .mockResolvedValueOnce(workspaceSettings(requestedRule))
+    .mockResolvedValueOnce(workspaceSettings(requestedRule, requestedRule));
+  let finishFirstSave!: () => void;
+  const put = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirstSave = () => resolve({ data: requestedRule });
+        }),
+    )
+    .mockResolvedValue({ data: requestedRule });
+  renderPanel(get, put);
+
+  const pages = within(await screen.findByRole("group", { name: /pages/i }));
+  const bookings = within(screen.getByRole("group", { name: /bookings/i }));
+  const user = userEvent.setup();
+  for (const option of [pages, bookings]) {
+    await user.click(
+      option.getByRole("checkbox", { name: "Enabled for this workspace" }),
+    );
+  }
+  const saveBookings = bookings.getByRole("button", { name: "Save" });
+  await user.click(pages.getByRole("button", { name: "Save" }));
+  expect(put).toHaveBeenCalledOnce();
+  expect(saveBookings).toBeDisabled();
+
+  await act(async () => finishFirstSave());
+  expect(await pages.findByRole("status")).toHaveTextContent("Option saved.");
+  await user.click(saveBookings);
+
+  expect(await bookings.findByRole("status")).toHaveTextContent(
+    "Option saved.",
+  );
+  expect(put.mock.calls.map(([target]) => target)).toEqual([
+    `${path}/pages`,
+    `${path}/bookings`,
+  ]);
+});
+
+it("keeps the save confirmation read active when role changes arrive", async () => {
+  const abortVerification = vi.fn();
+  let finishVerification!: () => void;
+  const saved = workspaceSettings(requestedRule);
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(workspaceSettings())
+    .mockImplementationOnce(
+      (_path: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", abortVerification);
+          finishVerification = () => resolve(saved);
+        }),
+    )
+    .mockResolvedValue(saved);
+  const put = vi.fn().mockResolvedValue({ data: requestedRule });
+  renderPanel(get, put);
+
+  const pages = within(await screen.findByRole("group", { name: /pages/i }));
+  const user = userEvent.setup();
+  await user.click(
+    pages.getByRole("checkbox", { name: "Enabled for this workspace" }),
+  );
+  await user.click(pages.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+
+  const roleListener = vi.mocked(useRealtimeTopics).mock.lastCall?.[0];
+  const event = { topic: "access-control", type: "updated" } as const;
+  await act(async () => roleListener?.onEvent?.(event));
+  expect(abortVerification).not.toHaveBeenCalled();
+  const listener = vi.mocked(useRealtimeRefresh).mock.lastCall?.[0];
+  expect(listener?.accepts?.(event)).toBe(true);
+  expect(listener?.blocked).toBe(true);
+
+  await act(async () => finishVerification());
+  expect(await pages.findByRole("status")).toHaveTextContent("Option saved.");
+});
 
 it.each([false, true])(
   "refreshes the saved option while editing (draft: %s)",
@@ -65,7 +153,7 @@ it.each([false, true])(
     const listener = vi.mocked(useRealtimeRefresh).mock.lastCall?.[0];
     expect(listener).toMatchObject({
       tenantId: 101,
-      topics: ["settings"],
+      topics: ["settings", "access-control"],
       enabled: true,
     });
     expect(
@@ -154,12 +242,18 @@ function renderPanel(
 ) {
   const queryClient = createAdminQueryClient();
   queryClient.setDefaultOptions({ queries: { retry: false } });
-  const panel = (scope: `tenant:${number}`) => (
-    <QueryClientProvider client={queryClient}>
+  function PanelWithRoleRefresh({ scope }: { scope: `tenant:${number}` }) {
+    useAccessRealtime(scope);
+    return (
       <WorkspaceOptionsPanel
         apiClient={{ get, put } as unknown as ApiClient}
         scope={scope}
       />
+    );
+  }
+  const panel = (scope: `tenant:${number}`) => (
+    <QueryClientProvider client={queryClient}>
+      <PanelWithRoleRefresh scope={scope} />
     </QueryClientProvider>
   );
   const view = render(panel("tenant:101"));
