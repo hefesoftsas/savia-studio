@@ -1,4 +1,10 @@
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { AssignmentEditor } from "./assignment-editor";
@@ -49,6 +55,96 @@ it("saves multiple custom roles without editing the protected role", async () =>
   });
   expect(screen.queryByLabelText("Protected")).toBeNull();
 });
+
+it.each(["success", "failure"] as const)(
+  "keeps another member's assignments locked until their own read finishes after a %s",
+  async (outcome) => {
+    let finishFirstSave!: () => void;
+    let finishSecondRead!: () => void;
+    const replaceAssignments = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finishFirstSave = () => {
+              if (outcome === "success") resolve({ revision: 3 });
+              else reject(new Error("First member save failed"));
+            };
+          }),
+      )
+      .mockResolvedValue({ revision: 24 });
+    const client = {
+      getMembers: async () => [
+        { id: "first", displayName: "Ada", email: "ada@example.test" },
+        { id: "second", displayName: "Sam", email: "sam@example.test" },
+      ],
+      getAssignments: vi
+        .fn()
+        .mockResolvedValueOnce({ revision: 2, roleIds: ["reader"] })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishSecondRead = () =>
+                resolve({ revision: 23, roleIds: ["editor"] });
+            }),
+        ),
+      getEffective: async () => ({ grants: [] }),
+      replaceAssignments,
+    } as unknown as AccessControlClient;
+    const onSaved = vi.fn();
+    const roles = [
+      { id: "reader", label: "Reader", enabled: true, protected: false },
+      { id: "editor", label: "Editor", enabled: true, protected: false },
+    ] as AccessRole[];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssignmentEditor
+          scope="tenant:101"
+          client={client}
+          roles={roles}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: "Sam — sam@example.test" });
+    fireEvent.change(screen.getByLabelText("User"), {
+      target: { value: "first" },
+    });
+    const reader = await screen.findByLabelText("Reader");
+    await vi.waitFor(() => expect(reader).toBeChecked());
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    expect(replaceAssignments).toHaveBeenCalledOnce();
+    fireEvent.change(screen.getByLabelText("User"), {
+      target: { value: "second" },
+    });
+    await vi.waitFor(() =>
+      expect(client.getAssignments).toHaveBeenCalledWith(
+        "tenant:101",
+        "second",
+      ),
+    );
+
+    await act(async () => finishFirstSave());
+
+    expect(reader).toBeDisabled();
+    expect(screen.queryByText("Roles saved.")).toBeNull();
+    expect(screen.queryByText("First member save failed")).toBeNull();
+    expect(onSaved).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
+
+    await act(async () => finishSecondRead());
+    expect(reader).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Editor" })).toBeChecked();
+    fireEvent.click(reader);
+    fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+    await screen.findByText("Roles saved.");
+    expect(replaceAssignments).toHaveBeenLastCalledWith({
+      scope: "tenant:101",
+      principalId: "second",
+      roleIds: ["editor", "reader"],
+      expectedRevision: 23,
+    });
+  },
+);
 
 it("allows changing a full role selection without sending more than 100 roles", async () => {
   const roles = Array.from({ length: 101 }, (_, index) => ({
