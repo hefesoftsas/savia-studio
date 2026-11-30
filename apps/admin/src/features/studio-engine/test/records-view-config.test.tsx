@@ -2726,6 +2726,141 @@ it.each([false, true])(
   },
 );
 
+it.each(["conflict", "committed", "unchanged"] as const)(
+  "reconciles an unsuccessful trash restore response (%s)",
+  async (outcome) => {
+    const archived = {
+      id: "archived",
+      displayName: "Agencia archivada",
+      _version: 2,
+      deleted_at: "2026-01-02T00:00:00Z",
+    };
+    let current = archived as Omit<typeof archived, "deleted_at"> & {
+      deleted_at: string | null;
+    };
+    const recordPath = "/api/records/agency_profiles/archived";
+    const versions: number[] = [];
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/objects")
+        return Response.json({ data: [agencyProfiles] });
+      if (path === "/api/views/agency_profiles")
+        return Response.json({ data: [], default: null });
+      if (path === `${recordPath}/restore` && init?.method === "POST") {
+        versions.push(JSON.parse(String(init.body)).version);
+        if (versions.length > 1 || outcome === "committed") {
+          current = {
+            ...current,
+            deleted_at: null,
+            _version: current._version + 1,
+          };
+        }
+        if (versions.length > 1) return Response.json({ data: current });
+        if (outcome === "conflict") {
+          current = {
+            ...current,
+            displayName: "Agencia archivada de nuevo",
+            _version: 4,
+          };
+          return Response.json(
+            { error: "La versión cambió." },
+            { status: 409 },
+          );
+        }
+        return Response.json(
+          { error: "La respuesta se interrumpió." },
+          { status: 408 },
+        );
+      }
+      if (path === recordPath) {
+        return current.deleted_at === null
+          ? Response.json({ data: current })
+          : Response.json(
+              { error: "Registro no encontrado." },
+              { status: 404 },
+            );
+      }
+      if (path.startsWith("/api/records/agency_profiles?")) {
+        const inTrash =
+          new URL(path, "https://savia.test").searchParams.get("trash") ===
+          "true";
+        const data = inTrash === Boolean(current.deleted_at) ? [current] : [];
+        return Response.json({ data, total: data.length });
+      }
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 154,
+      businessSetupEnabled: false,
+      transport,
+    });
+    const success = vi.spyOn(toast, "success");
+    const failure = vi.spyOn(toast, "error");
+
+    try {
+      render(
+        <Root
+          embedded
+          search="tenantId=154&object=agency_profiles&view=records"
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Papelera" }));
+      const restore = async (label: string) => {
+        const name = `Restaurar ${label}`;
+        fireEvent.click(await screen.findByRole("button", { name }));
+        const dialog = await screen.findByRole("dialog", { name });
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: "Restaurar" }),
+        );
+      };
+      await restore(archived.displayName);
+
+      if (outcome === "conflict") {
+        expect(
+          await screen.findByRole("button", {
+            name: "Restaurar Agencia archivada de nuevo",
+          }),
+        ).toBeEnabled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(failure).toHaveBeenCalledWith("La versión cambió.");
+        expect(versions).toEqual([2]);
+        await restore("Agencia archivada de nuevo");
+        await waitFor(() => expect(versions).toEqual([2, 4]));
+      } else {
+        await waitFor(() =>
+          expect(transport.mock.calls).toContainEqual([
+            recordPath,
+            expect.objectContaining({ method: "GET", cache: "no-store" }),
+          ]),
+        );
+        expect(versions).toEqual([2]);
+        if (outcome === "unchanged") {
+          await waitFor(() => expect(failure).toHaveBeenCalled());
+          expect(success).not.toHaveBeenCalled();
+          expect(
+            screen.getByRole("dialog", { name: "Restaurar Agencia archivada" }),
+          ).toBeVisible();
+          return;
+        }
+        expect(failure).not.toHaveBeenCalled();
+      }
+      await waitFor(() =>
+        expect(success).toHaveBeenCalledWith("Registro restaurado"),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", {
+            name: /^Restaurar Agencia archivada/,
+          }),
+        ).not.toBeInTheDocument(),
+      );
+    } finally {
+      failure.mockRestore();
+      success.mockRestore();
+    }
+  },
+);
+
 it.each([false, true])(
   "offers trash for bulk deletion of native records (scoped: %s)",
   async (scoped) => {

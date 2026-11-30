@@ -118,6 +118,36 @@ it("returns 404 for locally deleted detail records", async () => {
   expect(result.status).toBe(404);
   expect(network).not.toHaveBeenCalled();
 });
+it("uses the server for an explicit no-store record recovery read", async () => {
+  const local = store();
+  const network = vi.fn(async () =>
+    Response.json({ data: { ...document, name: "Restored on server" } }),
+  );
+  const result = await createLocalTransport(
+    local as never,
+    network,
+    async () => {},
+  )("/api/records/contacts/one", { cache: "no-store" });
+  expect(await result.json()).toEqual({
+    data: { ...document, name: "Restored on server" },
+  });
+  expect(network).toHaveBeenCalledExactlyOnceWith("/api/records/contacts/one", {
+    cache: "no-store",
+  });
+});
+it("does not fall back to a replica for a failed no-store recovery read", async () => {
+  const networkFailure = new TypeError("Failed to fetch");
+  const network = vi.fn().mockRejectedValue(networkFailure);
+  const transport = createLocalTransport(
+    store() as never,
+    network,
+    async () => {},
+  );
+  await expect(
+    transport("/api/records/contacts/one", { cache: "no-store" }),
+  ).rejects.toBe(networkFailure);
+  expect(network).toHaveBeenCalledOnce();
+});
 it("loads complete object metadata online instead of replacing menu layout with manifest-only data", async () => {
   const local = store();
   local.db.collections.toArray = async () =>
@@ -420,9 +450,90 @@ it.each(restoreRoutes)(
   },
 );
 
+it.each([404, 408, 409, 500, 503])(
+  "refreshes trash restore state after an HTTP %s without changing its response",
+  async (status) => {
+    const network = vi.fn(async () =>
+      Response.json({ error: "Restore not confirmed" }, { status }),
+    );
+    const sync = vi.fn(async () => {});
+    const transport = createLocalTransport(
+      restoreStore(true) as never,
+      network,
+      sync,
+    );
+    const path = "/api/records/contacts/one/restore";
+    const result = await transport(path, { method: "POST" });
+    expect(result.status).toBe(status);
+    expect(await result.json()).toEqual({ error: "Restore not confirmed" });
+    expect(sync).toHaveBeenCalledExactlyOnceWith("contacts", true);
+  },
+);
+
+it("refreshes after an ambiguous trash restore network failure and rethrows it", async () => {
+  const failure = new TypeError("Response lost after restore");
+  const network = vi.fn().mockRejectedValue(failure);
+  const sync = vi.fn(async () => {});
+  const transport = createLocalTransport(
+    restoreStore(true) as never,
+    network,
+    sync,
+  );
+  await expect(
+    transport("/api/records/contacts/one/restore", { method: "POST" }),
+  ).rejects.toBe(failure);
+  expect(sync).toHaveBeenCalledExactlyOnceWith("contacts", true);
+});
+
+it("preserves a failed restore response when its replica refresh also fails", async () => {
+  const network = vi.fn(async () =>
+    Response.json({ error: "Version changed" }, { status: 409 }),
+  );
+  const sync = vi.fn(async () => {
+    throw new Error("Replica refresh interrupted");
+  });
+  const requestSync = vi.fn();
+  const result = await createLocalTransport(
+    restoreStore(true) as never,
+    network,
+    sync,
+    requestSync,
+  )("/api/records/contacts/one/restore", { method: "POST" });
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ error: "Version changed" });
+  expect(sync).toHaveBeenCalledExactlyOnceWith("contacts", true);
+  expect(requestSync).toHaveBeenCalledOnce();
+});
+
+it("preserves trash restore permission and abort outcomes", async () => {
+  const permissionNetwork = vi.fn(async () =>
+    Response.json({ error: "Forbidden" }, { status: 403 }),
+  );
+  const permissionSync = vi.fn(async () => {});
+  const denied = await createLocalTransport(
+    restoreStore(true) as never,
+    permissionNetwork,
+    permissionSync,
+  )("/api/records/contacts/one/restore", { method: "POST" });
+  expect(denied.status).toBe(403);
+  expect(permissionSync).not.toHaveBeenCalled();
+
+  const abort = new DOMException("Request canceled", "AbortError");
+  const abortNetwork = vi.fn().mockRejectedValue(abort);
+  const abortSync = vi.fn(async () => {});
+  await expect(
+    createLocalTransport(
+      restoreStore(true) as never,
+      abortNetwork,
+      abortSync,
+    )("/api/records/contacts/one/restore", { method: "POST" }),
+  ).rejects.toBe(abort);
+  expect(abortSync).not.toHaveBeenCalled();
+});
+
 it.each(restoreRoutes)(
   "refreshes local data after successful $label and preserves success on refresh failure",
-  async ({ path, method }) => {
+  async ({ label, path, method }) => {
     const network = vi.fn(async () => Response.json({ data: { version: 3 } }));
     const sync = vi.fn(async () => {
       throw new Error("Offline after commit");
@@ -439,12 +550,15 @@ it.each(restoreRoutes)(
       Response.json({ error: "Version changed" }, { status: 409 }),
     );
     expect((await transport(path, init)).status).toBe(409);
-    expect(sync).not.toHaveBeenCalled();
+    expect(sync).toHaveBeenCalledTimes(label === "trash recovery" ? 1 : 0);
     const result = await transport(path, init);
     expect(result.status).toBe(200);
     expect(network).toHaveBeenLastCalledWith(path, init);
+    expect(sync).toHaveBeenCalledTimes(label === "trash recovery" ? 2 : 1);
     expect(sync).toHaveBeenCalledWith("contacts", true);
-    expect(requestSync).toHaveBeenCalledOnce();
+    expect(requestSync).toHaveBeenCalledTimes(
+      label === "trash recovery" ? 2 : 1,
+    );
   },
 );
 

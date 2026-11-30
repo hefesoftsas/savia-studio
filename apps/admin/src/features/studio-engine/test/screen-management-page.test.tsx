@@ -2,12 +2,14 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { render } from "./studio-test-render";
 import userEvent from "@testing-library/user-event";
 import Root from "../app";
 import { setStudioRuntime } from "../runtime";
 import { makeConfig } from "@savia/studio-shared/metadata";
+import { createStudioQueryClient } from "../studio-query-cache";
+import { getListObjectsQueryKey } from "../generated/studio";
 
 afterEach(() => {
   cleanup();
@@ -117,6 +119,55 @@ it("keeps the selected management tab in the URL", async () => {
 
   await user.click(menuOrderTab);
   expect(window.location.search).toBe("?object=clientes&view=screens&tab=menu");
+});
+
+it("updates the shared screen catalog when another version wins a settings save", async () => {
+  const user = userEvent.setup();
+  const client = createStudioQueryClient();
+  const latest = {
+    ...screens[0],
+    version: 2,
+    config: {
+      ...screens[0].config,
+      studio: { screen: { createMode: "drawer-long" } },
+    },
+  };
+  const currentCatalog = { data: [latest], menuLayoutRevision: "current" };
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/objects")
+      return Response.json(
+        init?.cache === "no-store" ? currentCatalog : { data: screens },
+      );
+    if (path === "/api/objects/clientes/screen" && init?.method === "PATCH")
+      return Response.json({ error: "La pantalla cambió." }, { status: 409 });
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({ embedded: true, businessSetupEnabled: false, transport });
+  render(
+    <Root
+      embedded
+      search="object=clientes&view=screen-settings"
+      queryClient={client}
+    />,
+  );
+
+  const createMode = await screen.findByRole("combobox", {
+    name: "Abrir Nuevo registro de Clientes en",
+  });
+  await user.selectOptions(createMode, "page");
+
+  await waitFor(() =>
+    expect(client.getQueryData(getListObjectsQueryKey())).toEqual(
+      currentCatalog,
+    ),
+  );
+  expect(createMode).toHaveValue("drawer-long");
+  expect(
+    transport.mock.calls.filter(
+      ([path, init]) =>
+        path === "/api/objects/clientes/screen" && init?.method === "PATCH",
+    ),
+  ).toHaveLength(1);
 });
 
 it("shows tenant ZIP plugins without the compiled extension catalog", async () => {
