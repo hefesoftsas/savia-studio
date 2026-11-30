@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ApiClientError } from "@/api/api-client";
 import type {
   AccessControlClient,
   AuditFilters,
@@ -196,6 +197,10 @@ function AuditView({
   const missingDetail = isReadMissing(detailError);
   const historyError = query.error ?? (deniedDetail ? detailError : null);
   const historyDenied = isReadAccessDenied(query.error) || deniedDetail;
+  const rejectedCursor =
+    Boolean(cursor) &&
+    query.error instanceof ApiClientError &&
+    query.error.code === "INVALID_AUDIT_CURSOR";
   useEffect(() => {
     if (selected) detailHeading.current?.focus();
   }, [selected]);
@@ -333,18 +338,25 @@ function AuditView({
       )}
       {historyError ? (
         <div role="alert" className="space-y-2">
-          <p className="text-sm text-destructive">{historyError.message}</p>
+          <p className="text-sm text-destructive">
+            {rejectedCursor
+              ? t("This page is no longer available.")
+              : historyError.message}
+          </p>
           <Button
             variant="outline"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={query.isFetching}
             onClick={() => {
+              if (rejectedCursor) return refresh();
               if (historyDenied) setSelected(undefined);
               void query.refetch();
             }}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Retry history")}</span>
+            <span className="sr-only sm:not-sr-only">
+              {t(rejectedCursor ? "Show first page" : "Retry history")}
+            </span>
           </Button>
         </div>
       ) : null}

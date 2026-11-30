@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { ApiClientError } from "@/api/api-client";
 import { beginLogout } from "@/auth/logout-progress";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { createAdminQueryClient } from "@/queries/query-policy";
@@ -122,6 +123,41 @@ it("retries the failed history page with the same cursor and filters", async () 
     limit: 25,
   });
   expect(screen.getByText(/Page 2/)).toBeInTheDocument();
+});
+
+it("returns to the first filtered history page when the API rejects an old cursor", async () => {
+  const client = makeClient();
+  client.listAudit.mockResolvedValue({
+    data: [entry],
+    nextCursor: "old-cursor",
+  });
+  mount(client);
+  await screen.findByText("Ada");
+  fireEvent.change(screen.getByLabelText("Action"), {
+    target: { value: "role.saved" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await screen.findByText("Ada");
+  client.listAudit.mockRejectedValueOnce(
+    new ApiClientError(
+      422,
+      "INVALID_AUDIT_CURSOR",
+      "Invalid audit cursor for this scope and filters.",
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show first page" }),
+  );
+
+  await screen.findByText(/Page 1/);
+  expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+    action: "role.saved",
+    limit: 25,
+  });
+  expect(
+    client.listAudit.mock.calls.filter(([, options]) => options.cursor),
+  ).toHaveLength(1);
 });
 it("does not display cached summaries or snapshots after an authorization failure", async () => {
   const { client } = mount();

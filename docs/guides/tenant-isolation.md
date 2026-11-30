@@ -154,7 +154,8 @@ If **Effective permissions** fails to load or refresh, select **Retry** to
 update that member's permissions. The last successful result stays visible
 during temporary failures while access is still authorized.
 In **Permission history**, **Retry history** reloads the failed page using the
-current filters. **Refresh history** returns to the newest entries. When
+current filters. **Refresh history** returns to the newest entries. If the
+server rejects a pagination cursor, **Show first page** keeps the filters. When
 access is denied, the history clears cached entries and change details until
 an authorized read succeeds. Switching accounts starts a new history view with
 fresh filters. The history closes during sign-out. If a change is no longer
