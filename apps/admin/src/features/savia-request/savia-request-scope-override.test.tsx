@@ -29,7 +29,7 @@ vi.mock("@/features/tenants/use-current-tenant", () => ({
   formatSlugToDisplayName: (slug: string) => slug,
 }));
 
-function renderScopeBar() {
+function renderScopeBar(path = "/savia-request") {
   const get = vi.fn(async (rawPath: string) => {
     const path = rawPath.split("?")[0];
     if (path === "/v1/tenants")
@@ -55,7 +55,7 @@ function renderScopeBar() {
   } as unknown as AppServices;
 
   render(
-    <MemoryRouter initialEntries={["/savia-request"]}>
+    <MemoryRouter initialEntries={[path]}>
       <AppServicesProvider services={services}>
         <SaviaRequestProvider>
           <SaviaRequestScopeBar />
@@ -68,22 +68,22 @@ function renderScopeBar() {
 
 afterEach(() => {
   cleanup();
-  window.localStorage.removeItem("savia-request-scope");
   vi.restoreAllMocks();
 });
 
 describe("SaviaRequestScopeBar platform picker", () => {
-  it("restores a legacy saved selection as the same canonical tenant", async () => {
-    window.localStorage.setItem("savia-request-scope", "agency:101");
-    const { get } = renderScopeBar();
+  it("opens an explicitly selected tenant from the current route", async () => {
+    const { get } = renderScopeBar("/savia-request?tenantId=101");
     await waitFor(() =>
       expect(get).toHaveBeenCalledWith(
         expect.stringContaining("?tenant=tenant%3A101"),
       ),
     );
-    expect(get.mock.calls.some(([path]) => path.includes("agency%3A"))).toBe(
-      false,
-    );
+    expect(
+      get.mock.calls
+        .filter(([path]) => path.includes("/savia-request"))
+        .every(([path]) => path.includes("tenant=tenant%3A101")),
+    ).toBe(true);
   });
   it("lists commercial tenants and scopes requests on selection", async () => {
     const user = userEvent.setup();
@@ -98,7 +98,12 @@ describe("SaviaRequestScopeBar platform picker", () => {
     expect(
       screen.queryByRole("option", { name: "Plataforma (#0)" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/Catálogo compartido de plataforma/)).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: "Catálogo global" }),
+    ).toBeNull();
+    expect(
+      get.mock.calls.some(([path]) => path.includes("/savia-request")),
+    ).toBe(false);
 
     await user.selectOptions(select, "tenant:101");
     await waitFor(() =>

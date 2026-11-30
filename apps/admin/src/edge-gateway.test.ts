@@ -469,6 +469,24 @@ describe("edge gateway", () => {
   });
 
   it.each([
+    ["savia.hefesoft.com", null],
+    ["example-organization.savia.hefesoft.com", "example-organization"],
+  ])("derives the forwarded tenant from %s", async (host, tenant) => {
+    const api = {
+      fetch: vi.fn(async (_request: Request) => Response.json({ via: "api" })),
+    };
+    await gatewayFetch(
+      new Request(`https://${host}/v1/tenants`, {
+        headers: { [TENANT_SLUG_HEADER]: "other-organization" },
+      }),
+      { API: api, ASSETS: { fetch: vi.fn() } },
+    );
+    expect(api.fetch.mock.calls[0]?.[0].headers.get(TENANT_SLUG_HEADER)).toBe(
+      tenant,
+    );
+  });
+
+  it.each([
     ["savia.hefesoft.com", "/summary"],
     ["demo.savia.hefesoft.com", "/summary"],
     ["savia.hefesoft.com", "?page=3"],

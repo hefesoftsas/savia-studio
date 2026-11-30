@@ -142,6 +142,25 @@ describe("UserMenu", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("returns a platform administrator to the tenant list in the current environment", async () => {
+    const originalUrl = window.location.href;
+    jsdom.reconfigure({ url: "https://comunidad.savia-preview.hefesoft.com/" });
+    mockPermissions = { canManageIdentity: true, memberships: [] };
+    try {
+      const { getByRole, findByRole } = renderMenu();
+      fireEvent.pointerDown(
+        getByRole("button", { name: /Abrir menú de cuenta/i }),
+      );
+
+      expect(
+        await findByRole("menuitem", { name: "Consola Plataforma" }),
+      ).toHaveAttribute("href", "https://savia-preview.hefesoft.com/#/tenants");
+    } finally {
+      cleanup();
+      jsdom.reconfigure({ url: originalUrl });
+    }
+  });
+
   it("shows install option when installable and triggers promptInstall on click", async () => {
     mockIsInstallable = true;
     mockIsInstalled = false;
@@ -229,3 +248,4 @@ describe("UserMenu", () => {
     expect(setColorTheme).toHaveBeenCalledWith("blue");
   });
 });
+/// <reference types="vitest/jsdom" />

@@ -759,10 +759,15 @@ export function registerTenantRoutes(
 ) {
   app.openapi(listRoute, async (c) => {
     const actor = actorFromContext(c);
-    const platform = actor.globalRoles.includes("platform_admin");
-    const ids = actor.memberships
-      .filter((m) => m.isActive)
-      .map((m) => m.tenantId ?? m.agencyId);
+    const workspace = actor.workspaceTenantId;
+    const platform =
+      workspace === undefined && actor.globalRoles.includes("platform_admin");
+    const ids =
+      workspace === undefined
+        ? actor.memberships
+            .filter((m) => m.isActive)
+            .map((m) => m.tenantId ?? m.agencyId)
+        : [workspace];
     const rows = await db
       .prepare(
         `${select}${platform ? "" : ` WHERE t.kind='commercial' AND t.is_active=1 AND t.id IN (${ids.map(() => "?").join(",") || "NULL"})`} ORDER BY CASE t.kind WHEN 'platform' THEN 0 ELSE 1 END,t.name,t.id`,

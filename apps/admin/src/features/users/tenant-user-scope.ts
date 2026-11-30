@@ -25,10 +25,15 @@ export function tenantAdminTenantId(
   return tenantIds.size === 1 ? tenantIds.values().next().value : undefined;
 }
 
-export function userCreateScope(permissions: AuthPermissions | undefined) {
-  const platformCanEdit = Boolean(permissions?.canManageIdentity);
-  const tenantId = platformCanEdit
-    ? undefined
+export function userCreateScope(
+  permissions: AuthPermissions | undefined,
+  workspace?: { isDedicated: boolean; id: number | null },
+) {
+  const platformAdmin = Boolean(permissions?.canManageIdentity);
+  const platformCanEdit = platformAdmin && !workspace?.isDedicated;
+  const workspaceTenantId = workspace?.isDedicated ? workspace.id : null;
+  const tenantId = platformAdmin
+    ? (workspaceTenantId ?? undefined)
     : tenantAdminTenantId(permissions?.memberships);
   return {
     platformCanEdit,

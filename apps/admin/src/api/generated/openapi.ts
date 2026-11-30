@@ -12609,7 +12609,9 @@ export interface paths {
      */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          tenant?: string;
+        };
         header?: never;
         path: {
           flowId: string;
@@ -12741,7 +12743,9 @@ export interface paths {
      */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          tenant?: string;
+        };
         header?: never;
         path: {
           flowId: string;

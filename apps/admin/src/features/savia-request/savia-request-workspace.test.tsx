@@ -18,9 +18,15 @@ import { SaviaRequestProvider } from "./savia-request-provider";
 import { SaviaRequestWorkspace } from "./savia-request-workspace";
 import type { RequestFlow, RequestRun } from "./types";
 
+import {
+  requestClientFixture,
+  requestFixturePermissions,
+} from "./test/request-client-fixture";
+
 vi.mock("ra-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ra-core")>()),
   useCanAccess: () => ({ canAccess: true, isPending: false }),
+  usePermissions: () => ({ permissions: requestFixturePermissions }),
 }));
 
 const autos: RequestFlow = {
@@ -136,7 +142,13 @@ function renderWorkspace(
     remainingFlows = remainingFlows.filter((flow) => flow.id !== id);
   });
   const services = {
-    apiClient: { get, put, post, delete: remove, request: vi.fn() },
+    apiClient: requestClientFixture({
+      get,
+      put,
+      post,
+      delete: remove,
+      request: vi.fn(),
+    }),
     requestResults: {
       read: vi.fn().mockRejectedValue(new Error("not normalized")),
     },
@@ -1358,13 +1370,13 @@ it("renders the dedicated secretos screen without selecting a flow", async () =>
     throw new Error(`Ruta inesperada: ${path}`);
   });
   const services = {
-    apiClient: {
+    apiClient: requestClientFixture({
       get,
       put: vi.fn(),
       post: vi.fn(),
       delete: vi.fn(),
       request: vi.fn(),
-    },
+    }),
     requestResults: {
       read: vi.fn().mockRejectedValue(new Error("not normalized")),
     },

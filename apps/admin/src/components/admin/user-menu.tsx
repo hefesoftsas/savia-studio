@@ -17,7 +17,11 @@ import {
 import { ChevronsUpDown, ExternalLink, LogOut, Plug } from "lucide-react";
 import { usePwaInstall, PwaInstallButton } from "@/pwa";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
-import { usePlatformConsole } from "@/features/tenants/platform-console";
+import {
+  platformConsoleHome,
+  usePlatformConsole,
+} from "@/features/tenants/platform-console";
+import { hostedPlatformHostname } from "@/features/tenants/tenant-workspace-url";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,6 +66,10 @@ export function UserMenu({ children }: UserMenuProps) {
   const { isMobile } = useSidebar();
   const currentTenant = useCurrentTenant();
   const platformConsole = usePlatformConsole();
+  const platformHost =
+    currentTenant.isPlatformAdmin && currentTenant.isDedicated
+      ? hostedPlatformHostname(window.location.hostname)
+      : undefined;
 
   const [open, setOpen] = useState(false);
   const { isInstalled } = usePwaInstall();
@@ -207,12 +215,12 @@ export function UserMenu({ children }: UserMenuProps) {
             </>
           )}
           <LocalesMenuItems onSelect={handleClose} trailingSeparator />
-          {currentTenant.isPlatformAdmin && currentTenant.isDedicated ? (
+          {platformHost ? (
             <DropdownMenuItem
               asChild
               className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium"
             >
-              <a href="https://savia.hefesoft.com">
+              <a href={`https://${platformHost}/#${platformConsoleHome}`}>
                 <ExternalLink className="size-4 text-muted-foreground" />
                 <span>
                   {translate("savia.userMenu.platformConsole", {

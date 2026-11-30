@@ -80,14 +80,22 @@ async function seed() {
     "DELETE FROM identity_tenant_membership WHERE tenant_id IN (9201, 9202)",
   ).run();
   await env.DB.prepare(
-    "DELETE FROM identity_principal WHERE id IN ('page-owner', 'page-reader', 'page-outsider')",
+    "DELETE FROM identity_global_role WHERE principal_id='page-platform'",
+  ).run();
+  await env.DB.prepare(
+    "DELETE FROM identity_principal WHERE id IN ('page-owner', 'page-reader', 'page-outsider', 'page-platform')",
   ).run();
   await env.DB.prepare(
     `INSERT OR IGNORE INTO tenants (id, id_slug, name, is_active, created_at, updated_at)
     VALUES (9201, 'pages-one', 'Pages One', 1, '2026-09-05', '2026-09-05'),
            (9202, 'pages-two', 'Pages Two', 1, '2026-09-05', '2026-09-05')`,
   ).run();
-  for (const id of ["page-owner", "page-reader", "page-outsider"]) {
+  for (const id of [
+    "page-owner",
+    "page-reader",
+    "page-outsider",
+    "page-platform",
+  ]) {
     await env.DB.prepare(
       `INSERT INTO identity_principal (
       id, issuer, subject, email, display_name, is_active, created_at, updated_at
@@ -103,11 +111,73 @@ async function seed() {
            ('membership-reader', 'page-reader', 9201, 'viewer', 1, '2026-09-05', '2026-09-05'),
            ('membership-outsider', 'page-outsider', 9202, 'viewer', 1, '2026-09-05', '2026-09-05')`,
   ).run();
+  await env.DB.prepare(
+    "INSERT INTO identity_global_role(principal_id,role,created_at) VALUES ('page-platform','platform_admin','2026-09-05')",
+  ).run();
 }
 
 describe("Pages API", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
+
+  it("uses the verified active commercial workspace for a platform admin without membership", async () => {
+    const platformAdmin = {
+      ...actor("page-platform"),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      workspaceTenantId: 9201,
+    } as AppActor;
+    const response = await appFor(platformAdmin).request("/v1/pages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Host scoped page" }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(
+      await env.DB.prepare(
+        "SELECT tenant_id,owner_id FROM pages WHERE title='Host scoped page'",
+      ).first(),
+    ).toMatchObject({ tenant_id: 9201, owner_id: "page-platform" });
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM identity_tenant_membership WHERE principal_id='page-platform' AND tenant_id=9201",
+      ).first(),
+    ).toBeNull();
+  });
+
+  it("rechecks the platform role at the Pages write boundary", async () => {
+    const platformAdmin = {
+      ...actor("page-platform"),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      workspaceTenantId: 9201,
+    } as AppActor;
+    const racingDb = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            await target
+              .prepare(
+                "DELETE FROM identity_global_role WHERE principal_id='page-platform' AND role='platform_admin'",
+              )
+              .run();
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    await expect(
+      new PagesService(racingDb, platformAdmin).create({
+        title: "Role revoked during write",
+      }),
+    ).rejects.toThrow();
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM pages WHERE title='Role revoked during write'",
+      ).first(),
+    ).toBeNull();
+  });
 
   it("captures a link into a private folder and returns its initial revision", async () => {
     const app = appFor(actor("page-owner", 9201));

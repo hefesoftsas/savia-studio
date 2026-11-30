@@ -314,7 +314,7 @@ describe("notification inbox routes", () => {
     ).resolves.toEqual({ data: { count: 2 } });
   });
 
-  it("uses a dedicated workspace URL for platform administrators without a membership", async () => {
+  it("uses the verified workspace URL for platform administrators without a membership", async () => {
     const tenantId = 880043;
     const principal = "principal-inbox";
     const canonicalHost = "savia-preview.hefesoft.com";
@@ -337,10 +337,18 @@ describe("notification inbox routes", () => {
       app,
       `https://unresolved-workspace.${canonicalHost}/api/notifications/count?filter=unread`,
     );
+    const platform = await request(
+      app,
+      `https://${canonicalHost}/api/notifications/count?filter=unread`,
+    );
     expect(used.status).toBe(200);
-    expect(unknown.status).toBe(200);
     await expect(used.json()).resolves.toEqual({ data: { count: 2 } });
-    await expect(unknown.json()).resolves.toEqual({ data: { count: 1 } });
+    expect(unknown.status).toBe(404);
+    await expect(unknown.json()).resolves.toMatchObject({
+      error: { code: "TENANT_NOT_FOUND" },
+    });
+    expect(platform.status).toBe(200);
+    await expect(platform.json()).resolves.toEqual({ data: { count: 1 } });
   });
 
   it("scopes collection follows to an authorized explicit tenant", async () => {

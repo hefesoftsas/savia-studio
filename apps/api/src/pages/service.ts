@@ -47,11 +47,25 @@ function versionConflict(message: string): PagesError {
   return new PagesError(409, "VERSION_CONFLICT", message);
 }
 
-export function activeTenantScope(principal: string, tenant: string): string {
+export function activeTenantScope(
+  principal: string,
+  tenant: string,
+  workspaceTenantId?: number,
+): string {
+  const matchesWorkspace =
+    tenant === "?" ? "1=1" : `${tenant}=${workspaceTenantId}`;
+  const workspaceScope =
+    workspaceTenantId !== undefined &&
+    Number.isSafeInteger(workspaceTenantId) &&
+    workspaceTenantId > 0
+      ? ` OR (${matchesWorkspace} AND EXISTS(
+          SELECT 1 FROM identity_global_role g JOIN tenants t ON t.id=${workspaceTenantId} AND t.kind='commercial' AND t.is_active=1 AND t.purge_token IS NULL
+          WHERE g.principal_id=${principal} AND g.role='platform_admin'))`
+      : "";
   return `((${tenant}=0 AND
     (NOT EXISTS(SELECT 1 FROM identity_tenant_membership m WHERE m.principal_id=${principal} AND m.is_active=1) OR
      EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=${principal} AND m.tenant_id=0 AND m.is_active=1))) OR
-    (${tenant}<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id WHERE m.principal_id=${principal} AND m.tenant_id=${tenant} AND m.is_active=1 AND t.is_active=1)))`;
+    (${tenant}<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id WHERE m.principal_id=${principal} AND m.tenant_id=${tenant} AND m.is_active=1 AND t.is_active=1))${workspaceScope})`;
 }
 
 export class PagesError extends Error {
@@ -498,6 +512,19 @@ export async function activeTenant(
   db: D1Database,
   actor: AppActor,
 ): Promise<number> {
+  if (actor.workspaceTenantId !== undefined) {
+    const row = await db
+      .prepare(
+        `SELECT t.id FROM tenants t
+         JOIN identity_principal p ON p.id=? AND p.is_active=1
+         JOIN identity_global_role g ON g.principal_id=p.id AND g.role='platform_admin'
+         WHERE t.id=? AND t.kind='commercial' AND t.is_active=1 AND t.purge_token IS NULL`,
+      )
+      .bind(actor.principal.id, actor.workspaceTenantId)
+      .first<{ id: number }>();
+    if (!row) throw new PagesError(404, "PAGE_NOT_FOUND", "Page not found");
+    return Number(row.id);
+  }
   const membership = actor.memberships.find((item) => item.isActive);
   const activePrincipal = await db
     .prepare("SELECT 1 FROM identity_principal WHERE id=? AND is_active=1")
@@ -713,7 +740,7 @@ export class PagesService {
       if (existing) return this.get(existing.id);
     }
     const writeGuard = id();
-    const activeScopeSql = `EXISTS(SELECT 1 FROM identity_principal actor WHERE actor.id=? AND actor.is_active=1 AND ${activeTenantScope("actor.id", "?")})`;
+    const activeScopeSql = `EXISTS(SELECT 1 FROM identity_principal actor WHERE actor.id=? AND actor.is_active=1 AND ${activeTenantScope("actor.id", "?", this.actor.workspaceTenantId)})`;
     const parentAccessSql = parent
       ? `AND EXISTS(SELECT 1 FROM pages p WHERE p.id=? AND p.tenant_id=? AND
           (p.owner_id=? OR EXISTS(SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=? AND s.role='editor' AND s.tenant_id=p.tenant_id)))`
@@ -990,7 +1017,7 @@ export class PagesService {
     const contentJson = JSON.stringify(validatedContent);
     const createdAt = now();
     const writeGuard = id();
-    const activeScopeSql = `EXISTS(SELECT 1 FROM identity_principal actor WHERE actor.id=? AND actor.is_active=1 AND ${activeTenantScope("actor.id", "?")})`;
+    const activeScopeSql = `EXISTS(SELECT 1 FROM identity_principal actor WHERE actor.id=? AND actor.is_active=1 AND ${activeTenantScope("actor.id", "?", this.actor.workspaceTenantId)})`;
     const parentAccessSql = explicitParent
       ? `AND EXISTS(SELECT 1 FROM pages p WHERE p.id=? AND p.tenant_id=? AND p.kind='folder' AND
           (p.owner_id=? OR EXISTS(SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=? AND s.role='editor' AND s.tenant_id=p.tenant_id)))`
@@ -1203,7 +1230,7 @@ export class PagesService {
     const updatedAt = now();
     const writeGuard = id();
     const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
-      WHERE p.id=? AND p.tenant_id=? AND p.version=? AND ${activeTenantScope("actor.id", "p.tenant_id")} AND
+      WHERE p.id=? AND p.tenant_id=? AND p.version=? AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)} AND
       (p.owner_id=actor.id OR EXISTS(SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=actor.id AND s.role='editor' AND s.tenant_id=p.tenant_id)))`;
     let result: D1Result[];
     try {
@@ -1295,7 +1322,7 @@ export class PagesService {
       .bind(pageId)
       .all<{ storage_key: string }>();
     const guard = id();
-    const condition = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.version=? AND p.owner_id=actor.id AND NOT EXISTS(SELECT 1 FROM pages child WHERE child.parent_id=p.id) AND ${activeTenantScope("actor.id", "p.tenant_id")})`;
+    const condition = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.version=? AND p.owner_id=actor.id AND NOT EXISTS(SELECT 1 FROM pages child WHERE child.parent_id=p.id) AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)})`;
     let results: D1Result[];
     try {
       results = await this.db.batch([
@@ -1358,7 +1385,7 @@ export class PagesService {
 
     const guard = id();
     const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
-      WHERE p.id=? AND p.tenant_id=? AND p.version=? AND p.owner_id=actor.id AND ${activeTenantScope("actor.id", "p.tenant_id")})`;
+      WHERE p.id=? AND p.tenant_id=? AND p.version=? AND p.owner_id=actor.id AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)})`;
     let result: D1Result[];
     try {
       result = await this.db.batch([
@@ -1371,7 +1398,7 @@ export class PagesService {
           .prepare(
             `DELETE FROM page_revisions WHERE page_id=? AND version<? AND EXISTS(
               SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
-              WHERE p.id=? AND p.tenant_id=? AND p.version=? AND p.owner_id=actor.id AND ${activeTenantScope("actor.id", "p.tenant_id")} )`,
+              WHERE p.id=? AND p.tenant_id=? AND p.version=? AND p.owner_id=actor.id AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)} )`,
           )
           .bind(
             pageId,
@@ -1516,7 +1543,7 @@ export class PagesService {
           "AND EXISTS(SELECT 1 FROM identity_principal invitee JOIN identity_tenant_membership membership ON membership.principal_id=invitee.id AND membership.is_active=1 JOIN tenants active_tenant ON active_tenant.id=membership.tenant_id AND active_tenant.is_active=1 WHERE invitee.id=? AND invitee.is_active=1 AND membership.tenant_id=p.tenant_id)",
       )
       .join(" ");
-    const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.owner_id=actor.id AND p.share_version=? AND ${activeTenantScope("actor.id", "p.tenant_id")} ${inviteesStillActive})`;
+    const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.owner_id=actor.id AND p.share_version=? AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)} ${inviteesStillActive})`;
     const guardBindings = [
       this.actor.principal.id,
       row.root_id,
@@ -1621,7 +1648,7 @@ export class PagesService {
   async saveFile(pageId: string, file: PageFile & { storageKey: string }) {
     const { row } = await this.load(pageId, "editor");
     const guard = id();
-    const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.tenant_id=? AND ${activeTenantScope("actor.id", "p.tenant_id")} AND
+    const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.tenant_id=? AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)} AND
       (p.owner_id=actor.id OR EXISTS(SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=actor.id AND s.role='editor' AND s.tenant_id=p.tenant_id)))`;
     try {
       await this.db.batch([

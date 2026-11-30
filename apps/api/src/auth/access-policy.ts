@@ -39,6 +39,7 @@ export function isRegisteredAgencyRole(role: string): boolean {
 }
 
 export function authorizedAgencyIds(actor: AppActor): number[] {
+  if (actor.workspaceTenantId !== undefined) return [actor.workspaceTenantId];
   return [
     ...new Set(
       actor.memberships

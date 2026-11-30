@@ -48,7 +48,7 @@ function renderScopedProvider() {
   } as unknown as AppServices;
 
   render(
-    <MemoryRouter initialEntries={["/savia-request"]}>
+    <MemoryRouter initialEntries={["/savia-request?tenantId=202"]}>
       <AppServicesProvider services={services}>
         <SaviaRequestProvider>
           <p>hijo</p>
@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe("SaviaRequestProvider tenant scope", () => {
-  it("scopes every request to the dedicated tenant", async () => {
+  it("scopes every request to the dedicated tenant even with a different tenant in the URL", async () => {
     const { get } = renderScopedProvider();
 
     await waitFor(() =>

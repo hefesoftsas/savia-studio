@@ -14,6 +14,11 @@ import {
   usePermissions,
 } from "ra-core";
 import { useLocation } from "react-router-dom";
+import {
+  isSaviaRequestPath,
+  readSaviaRequestTenantId,
+  saviaRequestHref,
+} from "@/features/savia-request/savia-request-route";
 import type { LucideIcon } from "lucide-react";
 import {
   Building2,
@@ -266,6 +271,9 @@ export function useVisibleSidebarNavigation(): {
   const { permissions } = usePermissions<AuthPermissions>();
   const hasDashboard = useHasDashboard();
   const location = useLocation();
+  const saviaRequestTenantId = readSaviaRequestTenantId(location.search);
+  const scopedSaviaRequestRoute =
+    saviaRequestTenantId !== undefined && isSaviaRequestPath(location.pathname);
   const translate = useTranslate();
   const { canAccess, isPending } = useCanAccessResources({
     action: "list",
@@ -287,7 +295,9 @@ export function useVisibleSidebarNavigation(): {
     const visibleItemIds = sidebarNavigationItemIds.filter((id) => {
       if (
         platformConsole &&
-        !isPlatformConsoleRoute(navigationDefinitions[id].route)
+        !(id === "provider-credentials"
+          ? scopedSaviaRequestRoute
+          : isPlatformConsoleRoute(navigationDefinitions[id].route))
       )
         return false;
       if (id === "office-suite" && !office.enabled) return false;
@@ -335,6 +345,10 @@ export function useVisibleSidebarNavigation(): {
           id,
           {
             ...definition,
+            route:
+              platformConsole && id === "provider-credentials"
+                ? saviaRequestHref(saviaRequestTenantId)
+                : definition.route,
             label: translate(definition.labelKey),
             active:
               definition.route === "/"

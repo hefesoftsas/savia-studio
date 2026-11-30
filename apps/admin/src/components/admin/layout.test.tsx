@@ -1,3 +1,5 @@
+/// <reference types="vitest/jsdom" />
+
 // @vitest-environment-options {"url":"https://clinic.savia-preview.hefesoft.com/"}
 import {
   act,
@@ -32,6 +34,11 @@ vi.mock("ra-core", async (importOriginal) => {
         "savia.layout.noNextScreen": "No hay una pantalla siguiente",
         "savia.layout.toggleSidebar": "Mostrar u ocultar menú",
         "savia.layout.backToSavia": "Volver a Savia",
+        "savia.layout.backToPlatform": "Volver a plataforma",
+        "savia.layout.tenantLabel": "Tenant",
+        "savia.layout.tenantResolving": "Resolviendo tenant…",
+        "savia.layout.tenantUnavailable": "Tenant no disponible",
+        "savia.layout.tenantAdministration": "Administración del tenant",
         "savia.consent.title": "Usamos cookies",
         "savia.consent.rejectNonEssential": "Solo esenciales",
         "savia.pwa.bannerTitle": "Instala Savia en tu dispositivo",
@@ -123,6 +130,116 @@ function RouteControls() {
 }
 
 describe("admin layout", () => {
+  it.each([
+    {
+      tenantHost: "https://clinic.savia-preview.hefesoft.com/",
+      platformHost: "savia-preview.hefesoft.com",
+    },
+    {
+      tenantHost: "https://clinic.savia.hefesoft.com/",
+      platformHost: "savia.hefesoft.com",
+    },
+  ])(
+    "shows the confirmed tenant and platform return link on $platformHost",
+    ({ tenantHost, platformHost }) => {
+      const originalUrl = window.location.href;
+      jsdom.reconfigure({ url: tenantHost });
+      vi.mocked(useCurrentTenant).mockReturnValueOnce({
+        isDedicated: true,
+        slug: "clinic",
+        name: "Clínica Norte",
+        kind: "commercial",
+        id: 42,
+        monogram: "C",
+        isPlatformAdmin: true,
+        isLoading: false,
+        scopeStatus: "resolved",
+      });
+      try {
+        render(
+          <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+            <Layout>
+              <p>Tenant workspace</p>
+            </Layout>
+          </MemoryRouter>,
+        );
+
+        const bar = screen.getByRole("region", {
+          name: "Administración del tenant",
+        });
+        expect(bar).toHaveTextContent("Clínica Norte");
+        expect(
+          screen.getByRole("link", { name: "Volver a plataforma" }),
+        ).toHaveAttribute("href", `https://${platformHost}/#/tenants`);
+        expect(bar.closest(".overflow-y-auto")).toBeNull();
+      } finally {
+        cleanup();
+        jsdom.reconfigure({ url: originalUrl });
+      }
+    },
+  );
+
+  it.each([
+    ["loading", "Resolviendo tenant…"],
+    ["error", "Tenant no disponible"],
+  ] as const)(
+    "keeps the platform return available with no stale tenant name while scope is %s",
+    (scopeStatus, statusLabel) => {
+      vi.mocked(useCurrentTenant).mockReturnValueOnce({
+        isDedicated: true,
+        slug: "clinic",
+        name: "Nombre anterior",
+        kind: "commercial",
+        id: null,
+        monogram: "N",
+        isPlatformAdmin: true,
+        isLoading: scopeStatus === "loading",
+        scopeStatus,
+      });
+      render(
+        <MemoryRouter>
+          <Layout>
+            <p>Tenant workspace</p>
+          </Layout>
+        </MemoryRouter>,
+      );
+
+      const bar = screen.getByRole("region", {
+        name: "Administración del tenant",
+      });
+      expect(bar).toHaveTextContent(statusLabel);
+      expect(bar).not.toHaveTextContent("Nombre anterior");
+      expect(
+        screen.getByRole("link", { name: "Volver a plataforma" }),
+      ).toBeVisible();
+    },
+  );
+
+  it("does not show the tenant administration bar for a tenant administrator", () => {
+    vi.mocked(useCurrentTenant).mockReturnValueOnce({
+      isDedicated: true,
+      slug: "clinic",
+      name: "Clínica Norte",
+      kind: "commercial",
+      id: 42,
+      monogram: "C",
+      isPlatformAdmin: false,
+      isLoading: false,
+      scopeStatus: "resolved",
+    });
+    render(
+      <MemoryRouter>
+        <Layout>
+          <p>Tenant workspace</p>
+        </Layout>
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.queryByRole("region", { name: "Administración del tenant" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("refreshes the workspace catalog once for a burst of account security changes", async () => {
     const workspace = {
       id: "tenant:14",

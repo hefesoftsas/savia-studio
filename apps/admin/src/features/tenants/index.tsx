@@ -34,7 +34,7 @@ import { TenantApiKeysPanel } from "@/features/tenant-api-keys/tenant-api-keys";
 import { TenantSignInLinks } from "@/features/tenant-sso/tenant-sign-in-links";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { Building2, CircleAlert, Trash2 } from "lucide-react";
+import { Building2, CircleAlert, ExternalLink, Trash2 } from "lucide-react";
 import {
   AutocompleteInput,
   BooleanInput,
@@ -79,7 +79,10 @@ import { isOfflineError } from "@/offline/offline-error";
 import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
 import { normalizeTenantSlug } from "@savia/tenant-host";
 import { studioHref } from "@/features/studio/studio-navigation";
+import { saviaRequestHref } from "@/features/savia-request/savia-request-route";
 import { usePlatformConsole } from "./platform-console";
+import { useCurrentTenant } from "./use-current-tenant";
+import { tenantWorkspaceUrl } from "./tenant-workspace-url";
 
 const tenantDeletionResultUnknown =
   "Deletion did not return a result. Refresh the tenant list to check its status before retrying.";
@@ -447,11 +450,18 @@ function ExistingTenantMemberFields() {
   );
 }
 
-function TenantListActions({ mobile }: { mobile: boolean }) {
+function TenantListActions({
+  mobile,
+  platformActions,
+}: {
+  mobile: boolean;
+  platformActions: boolean;
+}) {
   const translate = useTranslate();
   const queryClient = useQueryClient();
   useRealtimeTopics({
     topics: ["tenants"],
+    enabled: platformActions,
     onConnected: (reason) => {
       if (reason === "subscription-change") return;
       void queryClient.invalidateQueries({ queryKey: ["tenants"] });
@@ -463,9 +473,11 @@ function TenantListActions({ mobile }: { mobile: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {mobile && <SortButton fields={["name", "idSlug", "kind", "isActive"]} />}
-      <CreateButton
-        label={translate("savia.tenants.newTenant", { _: "Nuevo tenant" })}
-      />
+      {platformActions && (
+        <CreateButton
+          label={translate("savia.tenants.newTenant", { _: "Nuevo tenant" })}
+        />
+      )}
     </div>
   );
 }
@@ -481,24 +493,68 @@ function TenantList() {
   const translate = useTranslate();
   const mobile = useIsMobile();
   const createPath = useCreatePath();
+  const { permissions } = usePermissions<AuthPermissions>();
+  const workspace = useCurrentTenant();
+  const platformActions = !workspace.isDedicated;
+  const canOpenWorkspace =
+    platformActions && permissions?.canManageIdentity === true;
   const usersPath = createPath({ resource: "users", type: "list" });
 
   return (
     <List<TenantRecord>
       title={translate("savia.tenants.title", { _: "Tenants" })}
       sort={{ field: "name", order: "ASC" }}
-      actions={<TenantListActions mobile={mobile} />}
+      actions={
+        <TenantListActions mobile={mobile} platformActions={platformActions} />
+      }
     >
       {mobile ? (
-        <TenantMobileList usersPath={usersPath} />
+        <TenantMobileList
+          usersPath={usersPath}
+          canOpenWorkspace={canOpenWorkspace}
+        />
       ) : (
-        <TenantTable usersPath={usersPath} />
+        <TenantTable
+          usersPath={usersPath}
+          canOpenWorkspace={canOpenWorkspace}
+        />
       )}
     </List>
   );
 }
 
-function TenantMobileList({ usersPath }: { usersPath: string }) {
+type TenantListViewProps = {
+  usersPath: string;
+  canOpenWorkspace: boolean;
+};
+
+function TenantWorkspaceAction({ record }: { record: TenantRecord }) {
+  const t = useMessages(tenantSettingsMessages);
+  const href =
+    record.kind === "commercial" && record.isActive
+      ? tenantWorkspaceUrl(record.idSlug, window.location.hostname)
+      : undefined;
+  if (!href) return null;
+  return (
+    <Button asChild variant="outline" size="sm" className="min-h-11 sm:min-h-8">
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={t("Open workspace for %{name}", { name: record.name })}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {t("Open workspace")}
+        <ExternalLink aria-hidden="true" />
+      </a>
+    </Button>
+  );
+}
+
+function TenantMobileList({
+  usersPath,
+  canOpenWorkspace,
+}: TenantListViewProps) {
   const { data, isPending } = useListContext<TenantRecord>();
   const translate = useTranslate();
   const t = useMessages(settingsMessages);
@@ -547,6 +603,11 @@ function TenantMobileList({ usersPath }: { usersPath: string }) {
               <TenantKindBadge record={record} />
               <TenantStatusBadge record={record} />
             </div>
+            {canOpenWorkspace && (
+              <div className="mt-2 empty:hidden">
+                <TenantWorkspaceAction record={record} />
+              </div>
+            )}
           </div>
           {record.kind === "commercial" && (
             <div className="shrink-0 [&_a]:size-11">
@@ -559,7 +620,7 @@ function TenantMobileList({ usersPath }: { usersPath: string }) {
   );
 }
 
-function TenantTable({ usersPath }: { usersPath: string }) {
+function TenantTable({ usersPath, canOpenWorkspace }: TenantListViewProps) {
   const translate = useTranslate();
 
   return (
@@ -589,10 +650,15 @@ function TenantTable({ usersPath }: { usersPath: string }) {
         label={translate("savia.tenants.table.status", { _: "Estado" })}
         render={(record) => <TenantStatusBadge record={record} />}
       />
-      <DataTable.Col
+      <DataTable.Col<TenantRecord>
         label={translate("savia.tenants.table.actions", { _: "Acciones" })}
         render={(record) =>
-          record.kind === "commercial" ? <EditButton iconOnly /> : null
+          record.kind === "commercial" ? (
+            <div className="flex items-center gap-2">
+              {canOpenWorkspace && <TenantWorkspaceAction record={record} />}
+              <EditButton iconOnly />
+            </div>
+          ) : null
         }
       />
     </DataTable>
@@ -878,13 +944,28 @@ function TenantEditSections() {
               {t("Configure the tools available to this tenant.")}
             </p>
             {platformConsole && record.isActive && (
-              <Button asChild variant="outline" className="justify-self-start">
-                <LinkBase
-                  to={studioHref({ tenantId: record.id, view: "admin" })}
+              <>
+                <Button
+                  asChild
+                  variant="outline"
+                  className="justify-self-start"
                 >
-                  {t("Open tenant in Studio")}
-                </LinkBase>
-              </Button>
+                  <LinkBase
+                    to={studioHref({ tenantId: record.id, view: "admin" })}
+                  >
+                    {t("Open tenant in Studio")}
+                  </LinkBase>
+                </Button>
+                <Button
+                  asChild
+                  variant="outline"
+                  className="justify-self-start"
+                >
+                  <LinkBase to={saviaRequestHref(Number(record.id))}>
+                    {t("Open Savia Request")}
+                  </LinkBase>
+                </Button>
+              </>
             )}
           </header>
           <TenantOfficeSettings />

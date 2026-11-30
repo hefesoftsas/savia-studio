@@ -100,7 +100,22 @@ export class OfficeDocumentsService {
     return `EXISTS(SELECT 1 FROM identity_principal p WHERE p.id=? AND p.is_active=1)
       AND ((${tenantColumn}=0 AND (NOT EXISTS(SELECT 1 FROM identity_tenant_membership m WHERE m.principal_id=? AND m.is_active=1)
         OR EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=0 AND m.is_active=1)))
-        OR (${tenantColumn}<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=${tenantColumn} AND m.is_active=1)))`;
+        OR (${tenantColumn}<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=${tenantColumn} AND m.is_active=1))
+        ${this.workspaceScope(tenantColumn)})`;
+  }
+
+  private workspaceScope(tenantColumn: string) {
+    const tenantId = this.actor.workspaceTenantId;
+    if (
+      tenantId === undefined ||
+      !Number.isSafeInteger(tenantId) ||
+      tenantId <= 0
+    )
+      return "";
+    return `OR (${tenantColumn}=${tenantId} AND EXISTS(
+      SELECT 1 FROM identity_global_role g
+      JOIN tenants t ON t.id=${tenantId} AND t.kind='commercial' AND t.is_active=1 AND t.purge_token IS NULL
+      WHERE g.principal_id=? AND g.role='platform_admin'))`;
   }
 
   private accessScope(
@@ -113,7 +128,7 @@ export class OfficeDocumentsService {
       SELECT 1 FROM identity_principal actor
       JOIN identity_principal owner ON owner.id=${alias}.owner_id AND owner.is_active=1
       WHERE actor.id=? AND actor.is_active=1
-        AND ${activeTenantScope("actor.id", `${alias}.tenant_id`)}
+        AND ${activeTenantScope("actor.id", `${alias}.tenant_id`, this.actor.workspaceTenantId)}
         AND (${alias}.owner_id=actor.id OR (${
           access === "owner"
             ? "0"
@@ -336,7 +351,7 @@ export class OfficeDocumentsService {
     const authorization = `EXISTS(SELECT 1 FROM office_documents d
       JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
       WHERE d.id=? AND d.tenant_id=? AND d.owner_id=actor.id AND d.share_version=?
-        AND ${activeTenantScope("actor.id", "d.tenant_id")}
+        AND ${activeTenantScope("actor.id", "d.tenant_id", this.actor.workspaceTenantId)}
         AND ${this.enabledScope("d.tenant_id")} ${recipientScope})`;
     const statements = [
       this.db
@@ -355,7 +370,7 @@ export class OfficeDocumentsService {
         .prepare(
           `UPDATE office_documents SET share_version=?
           WHERE id=? AND tenant_id=? AND owner_id=? AND share_version=?
-            AND ${activeTenantScope("office_documents.owner_id", "office_documents.tenant_id")} AND ${this.enabledScope("office_documents.tenant_id")}`,
+            AND ${activeTenantScope("office_documents.owner_id", "office_documents.tenant_id", this.actor.workspaceTenantId)} AND ${this.enabledScope("office_documents.tenant_id")}`,
         )
         .bind(
           nextVersion,
@@ -479,7 +494,7 @@ export class OfficeDocumentsService {
         this.db
           .prepare(
             `INSERT INTO office_documents(id,tenant_id,owner_id,name,mime,size,version,storage_key,created_at,updated_at,source_key)
-          SELECT ?,?,?,?,?,?,1,?,?,?,? FROM tenants t WHERE t.id=? AND t.is_active=1 AND ${this.scope("t", "t.id")} AND ${this.enabledScope("t.id")}`,
+          SELECT ?,?,?,?,?,?,1,?,?,?,? FROM tenants t WHERE t.id=? AND (t.kind='commercial' OR (t.kind='platform' AND t.id=0)) AND t.is_active=1 AND t.purge_token IS NULL AND ${this.scope("t", "t.id")} AND ${this.enabledScope("t.id")}`,
           )
           .bind(
             documentId,
@@ -497,6 +512,9 @@ export class OfficeDocumentsService {
             this.actor.principal.id,
             this.actor.principal.id,
             this.actor.principal.id,
+            ...(this.actor.workspaceTenantId === undefined
+              ? []
+              : [this.actor.principal.id]),
           ),
         this.db
           .prepare(
@@ -627,6 +645,9 @@ export class OfficeDocumentsService {
             this.actor.principal.id,
             this.actor.principal.id,
             this.actor.principal.id,
+            ...(this.actor.workspaceTenantId === undefined
+              ? []
+              : [this.actor.principal.id]),
           ),
         this.db
           .prepare(
@@ -661,6 +682,9 @@ export class OfficeDocumentsService {
             this.actor.principal.id,
             this.actor.principal.id,
             this.actor.principal.id,
+            ...(this.actor.workspaceTenantId === undefined
+              ? []
+              : [this.actor.principal.id]),
           ),
         this.db
           .prepare("DELETE FROM studio_write_guards WHERE id=?")

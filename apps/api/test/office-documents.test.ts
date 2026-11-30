@@ -132,6 +132,12 @@ async function seed() {
   await Promise.all(
     peerStored.objects.map((object) => env.DOCUMENTS.delete(object.key)),
   );
+  const platformStored = await env.DOCUMENTS.list({
+    prefix: "9461/office-platform/",
+  });
+  await Promise.all(
+    platformStored.objects.map((object) => env.DOCUMENTS.delete(object.key)),
+  );
   await env.DB.prepare(
     "DELETE FROM office_settings WHERE tenant_id IN (9461,9462)",
   ).run();
@@ -142,13 +148,21 @@ async function seed() {
     "DELETE FROM identity_tenant_membership WHERE tenant_id IN (0,9461,9462)",
   ).run();
   await env.DB.prepare(
-    "DELETE FROM identity_principal WHERE id IN ('office-owner','office-peer','office-other')",
+    "DELETE FROM identity_global_role WHERE principal_id='office-platform'",
+  ).run();
+  await env.DB.prepare(
+    "DELETE FROM identity_principal WHERE id IN ('office-owner','office-peer','office-other','office-platform')",
   ).run();
   await env.DB.prepare(
     `INSERT OR IGNORE INTO tenants (id,id_slug,name,is_active,created_at,updated_at) VALUES
     (9461,'office-one','Office One',1,'2026-09-05','2026-09-05'),(9462,'office-two','Office Two',1,'2026-09-05','2026-09-05')`,
   ).run();
-  for (const id of ["office-owner", "office-peer", "office-other"]) {
+  for (const id of [
+    "office-owner",
+    "office-peer",
+    "office-other",
+    "office-platform",
+  ]) {
     await env.DB.prepare(
       `INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at)
       VALUES (?,'savia:test',?,?,?,1,'2026-09-05','2026-09-05')`,
@@ -156,6 +170,9 @@ async function seed() {
       .bind(id, id, `${id}@savia.test`, id)
       .run();
   }
+  await env.DB.prepare(
+    "INSERT INTO identity_global_role(principal_id,role,created_at) VALUES ('office-platform','platform_admin','2026-09-05')",
+  ).run();
   for (const [id, tenant] of [
     ["office-owner", 9461],
     ["office-peer", 9461],
@@ -230,6 +247,31 @@ async function saveDoc(app: OpenAPIHono, id: string, version: number) {
 describe("private office document API", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
+
+  it("creates and removes personal Office documents in a platform admin's verified tenant", async () => {
+    const hostAdmin = {
+      ...actor("office-platform", 9461),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      memberships: [],
+      workspaceTenantId: 9461,
+    };
+    const app = appFor(hostAdmin);
+    const created = await createDoc(app);
+    expect(
+      await env.DB.prepare(
+        "SELECT tenant_id,owner_id FROM office_documents WHERE id=?",
+      )
+        .bind(created.id)
+        .first(),
+    ).toMatchObject({ tenant_id: 9461, owner_id: "office-platform" });
+
+    const removed = await app.request(`/v1/office-documents/${created.id}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version: created.version }),
+    });
+    expect(removed.status).toBe(204);
+  });
 
   it("reuses the caller's existing source document before validating or storing another upload", async () => {
     const owner = appFor(actor("office-owner", 9461));

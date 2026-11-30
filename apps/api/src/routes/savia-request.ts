@@ -5,12 +5,13 @@ import {
   requirePlatformAdministrator,
 } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 
 export type SaviaRequestService = {
   fetch(request: Request): Promise<Response> | Response;
 };
 
-const TENANT_PATTERN = /^tenant:(?:0|[1-9][0-9]*)$/;
+const TENANT_PATTERN = /^tenant:[1-9][0-9]*$/;
 const PROXY_PATH = "/v1/savia-request";
 const EDITOR_ROLES = new Set([
   "agency_admin",
@@ -66,6 +67,22 @@ function isExecutionRequest(method: string, path: string): boolean {
   );
 }
 
+export function saviaRequestHeaders(
+  actor: AppActor,
+  tenant: string | undefined,
+  startedAt: number,
+): Headers {
+  const headers = new Headers({
+    "content-type": "application/json",
+    "x-savia-actor": actor.principal.id,
+  });
+  if (tenant) {
+    headers.set("x-savia-tenant", tenant);
+    headers.set("x-savia-request-started-at", String(startedAt));
+  }
+  return headers;
+}
+
 export function registerSaviaRequestRoutes(
   app: OpenAPIHono,
   db: D1Database,
@@ -81,8 +98,15 @@ export function registerSaviaRequestRoutes(
     } catch (response) {
       return response as Response;
     }
+    const maintenance = /^\/api\/admin(?:\/|$)/.test(
+      c.req.path.slice(PROXY_PATH.length),
+    );
+    if (actor.workspaceTenantId !== undefined) {
+      tenant ||= `tenant:${actor.workspaceTenantId}`;
+      assertWorkspaceTenant(actor, maintenance ? undefined : tenant);
+    }
     // Hono routes on the decoded path, including the worker's admin routes.
-    if (!tenant || c.req.path.startsWith(`${PROXY_PATH}/api/admin/`)) {
+    if (!tenant || maintenance) {
       requirePlatformAdministrator(actor);
     } else if (isExecutionRequest(c.req.method, path)) {
       if (
@@ -143,17 +167,13 @@ export function registerSaviaRequestRoutes(
     // Forward only the request payload; auth cookies and OAuth tokens stay in Savia.
     // Tenant scope travels as an opaque header the private worker enforces.
     // The principal id travels along for audit attribution (not auth).
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      "x-savia-actor": actor.principal.id,
-    };
+    const startedAt = Date.now();
     if (tenant) {
       // Start the clock before checking activity so a purge during the handoff
       // can be detected even if the private worker receives the request later.
-      const startedAt = Date.now();
       const active = await db
         .prepare(
-          "SELECT id FROM tenants WHERE id=? AND is_active=1 AND purge_token IS NULL",
+          "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
         )
         .bind(Number(tenant.slice(7)))
         .first();
@@ -167,15 +187,13 @@ export function registerSaviaRequestRoutes(
           },
           404,
         );
-      headers["x-savia-tenant"] = tenant;
-      headers["x-savia-request-started-at"] = String(startedAt);
     }
     const response = await service.fetch(
       streamingRequest(
         "https://savia-request.internal" + path + source.search,
         {
           method,
-          headers,
+          headers: saviaRequestHeaders(actor, tenant, startedAt),
           body: ["GET", "HEAD"].includes(method) ? undefined : c.req.raw.body,
           redirect: "manual",
         },

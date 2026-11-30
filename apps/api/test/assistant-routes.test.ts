@@ -9,6 +9,7 @@ import {
 import type { AssistantService } from "../src/assistant/contracts";
 import { PendingActionRepository } from "../src/assistant/pending-actions";
 import { createOAuthResourceAuthenticator } from "../src/auth/oauth-resource";
+import type { Authenticator } from "../src/auth/types";
 import {
   agencyAdministratorAuthenticator,
   agencyMemberAuthenticator,
@@ -57,12 +58,15 @@ function createAssistantService(): AssistantService {
   };
 }
 
-function createAssistantApp(service?: AssistantService) {
+function createAssistantApp(
+  service?: AssistantService,
+  authenticator = platformAdministratorAuthenticator(),
+) {
   return createApp(
     env.DB,
     undefined,
     undefined,
-    platformAdministratorAuthenticator(),
+    authenticator,
     undefined,
     undefined,
     undefined,
@@ -77,6 +81,18 @@ function configurationRepository() {
   return new AssistantConfigurationRepository(env.DB, {
     encryptionKey: btoa("a".repeat(32)),
   });
+}
+
+function platformWorkspaceAuthenticator(tenantId: number): Authenticator {
+  const base = platformAdministratorAuthenticator();
+  return {
+    async authenticate(request, database) {
+      return {
+        ...(await base.authenticate(request, database)),
+        workspaceTenantId: tenantId,
+      };
+    },
+  };
 }
 
 function createConfigurationApp(
@@ -176,6 +192,23 @@ async function seedAssistantAgencyMember(agencyId: number) {
       now,
       now,
     )
+    .run();
+}
+
+async function seedPlatformAdministrator() {
+  const now = "2026-01-01T00:00:00.000Z";
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO identity_principal (
+      id, issuer, subject, email, display_name, is_active, created_at, updated_at
+    ) VALUES ('test-platform-admin', 'savia:test', 'test-platform-admin', 'admin@savia.test', 'Admin', 1, ?, ?)`,
+  )
+    .bind(now, now)
+    .run();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO identity_global_role (principal_id, role, created_at)
+     VALUES ('test-platform-admin', 'platform_admin', ?)`,
+  )
+    .bind(now)
     .run();
 }
 
@@ -417,9 +450,37 @@ describe("assistant routes", () => {
     );
   });
 
+  it("ignores legacy freeform routes outside a tenant host and safely rejects malformed host routes", async () => {
+    const request = {
+      method: "POST",
+      headers: {
+        authorization: "Bearer current-user-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [],
+        activeScreenContext: { route: "http://[" },
+      }),
+    };
+    const unscoped = await createAssistantApp(createAssistantService()).request(
+      "http://api.savia.test/api/assistant/chat",
+      request,
+    );
+    expect(unscoped.status).toBe(200);
+
+    const scoped = await createAssistantApp(
+      createAssistantService(),
+      platformWorkspaceAuthenticator(101),
+    ).request("http://api.savia.test/api/assistant/chat", request);
+    expect(scoped.status).toBe(403);
+  });
+
   it("confirms or cancels only through the authenticated assistant service", async () => {
     const service = createAssistantService();
-    const app = createAssistantApp(service);
+    const app = createAssistantApp(
+      service,
+      platformWorkspaceAuthenticator(101),
+    );
     const headers = { authorization: "Bearer current-user-token" };
 
     const confirmation = await app.request(
@@ -432,6 +493,7 @@ describe("assistant routes", () => {
       actionId: "approval-1",
       principalId: "test-platform-admin",
       authorization: "Bearer current-user-token",
+      workspaceTenantId: 101,
     });
 
     const cancellation = await app.request(
@@ -443,6 +505,7 @@ describe("assistant routes", () => {
     expect(service.cancelAction).toHaveBeenCalledWith({
       actionId: "approval-1",
       principalId: "test-platform-admin",
+      workspaceTenantId: 101,
     });
   });
 
@@ -462,6 +525,26 @@ describe("assistant routes", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ state: "pending" });
+  });
+
+  it("hides workspace action status from a different dedicated tenant host", async () => {
+    await new PendingActionRepository(env.DB).issue({
+      id: "assistant-action-status-workspace-202",
+      principalId: "test-platform-admin",
+      domain: "agency-network",
+      command: "create-agency-profile",
+      input: { organization: { displayName: "Savia Centro" } },
+      studioTenantId: 202,
+    });
+    const response = await createAssistantApp(
+      undefined,
+      platformWorkspaceAuthenticator(101),
+    ).request(
+      "http://api.savia.test/api/assistant/actions/assistant-action-status-workspace-202",
+      { headers: { authorization: "Bearer current-user-token" } },
+    );
+
+    expect(response.status).toBe(404);
   });
 
   it("returns a configuration error instead of exposing an unconfigured assistant", async () => {
@@ -832,6 +915,48 @@ describe("assistant routes", () => {
     });
   });
 
+  it("pins a platform admin's active tenant to the dedicated host workspace", async () => {
+    await seedAssistantAgencyMember(101);
+    await seedAssistantAgencyMember(202);
+    await seedPlatformAdministrator();
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO assistant_active_tenants (principal_id, tenant_id, updated_at)
+       VALUES ('test-platform-admin', 202, '2026-01-01T00:00:00.000Z')`,
+    ).run();
+    const response = await createConfigurationApp(
+      platformWorkspaceAuthenticator(101),
+    ).request("http://api.savia.test/v1/assistant/active-tenant");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      activeTenantId: 101,
+      tenants: [expect.objectContaining({ id: 101 })],
+    });
+  });
+
+  it("rejects changing the per-account active tenant outside the host workspace", async () => {
+    await seedAssistantAgencyMember(101);
+    await seedAssistantAgencyMember(202);
+    await seedPlatformAdministrator();
+
+    const response = await createConfigurationApp(
+      platformWorkspaceAuthenticator(101),
+    ).request("http://api.savia.test/v1/assistant/active-tenant", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: 202 }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(
+      env.DB.prepare(
+        "SELECT tenant_id FROM assistant_active_tenants WHERE principal_id = ?",
+      )
+        .bind("test-platform-admin")
+        .first(),
+    ).resolves.toBeNull();
+  });
+
   it("saves a tenant override via agnostic configuration route and deletes it", async () => {
     await seedAssistantAgencyMember(101);
     const app = createConfigurationApp();
@@ -1116,6 +1241,70 @@ describe("assistant routes", () => {
         tenantId: 101,
       }),
     );
+  });
+
+  it("limits dedicated-host configuration summaries and writes to its tenant", async () => {
+    await seedAssistantAgencyMember(101);
+    await seedAssistantAgencyMember(202);
+    const repository = configurationRepository();
+    await repository.saveGlobal({
+      actorId: "test-platform-admin",
+      apiKey: "scoped-global-key",
+      model: "openai/gpt-5",
+    });
+    await repository.saveAgencyOverride(101, {
+      actorId: "test-platform-admin",
+      apiKey: "tenant-101-key",
+      model: "openai/gpt-5",
+    });
+    await repository.saveAgencyOverride(202, {
+      actorId: "test-platform-admin",
+      apiKey: "tenant-202-key",
+      model: "openai/gpt-5-mini",
+    });
+    const app = createApp(
+      env.DB,
+      undefined,
+      undefined,
+      platformWorkspaceAuthenticator(101),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      repository,
+    );
+
+    const response = await app.request(
+      "http://api.savia.test/v1/assistant/configuration",
+    );
+    expect(response.status).toBe(200);
+    const summary = await response.json();
+    expect(summary).toMatchObject({
+      canManageGlobal: false,
+      manageableTenantIds: [101],
+      tenants: [expect.objectContaining({ tenantId: 101 })],
+    });
+    expect(JSON.stringify(summary)).not.toContain("tenant-202-key");
+    expect(summary.tenants).toHaveLength(1);
+
+    const globalUpdate = await app.request(
+      "http://api.savia.test/v1/assistant/configuration/global",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "openai/gpt-5-mini" }),
+      },
+    );
+    expect(globalUpdate.status).toBe(403);
+    await expect(
+      repository.effectiveGlobalConfiguration(),
+    ).resolves.toMatchObject({
+      model: "openai/gpt-5",
+    });
   });
 
   it("denies configuration reads to non-admin tenant members", async () => {

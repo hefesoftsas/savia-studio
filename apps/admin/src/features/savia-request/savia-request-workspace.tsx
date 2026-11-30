@@ -966,9 +966,9 @@ export function SaviaRequestWorkspace() {
                   onModeChange={setMode}
                   onRestoreInput={restoreOperationInput}
                   onRun={run}
-                  readStandardResult={services.requestResults.read.bind(
-                    services.requestResults,
-                  )}
+                  readStandardResult={(flowId, runId) =>
+                    services.requestResults.read(flowId, runId, scope)
+                  }
                   working={working}
                 />
               ) : null}

@@ -10,7 +10,11 @@ import {
   type PropsWithChildren,
 } from "react";
 import { useCanAccess } from "ra-core";
-import { useLocation, useNavigate } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  type NavigateOptions,
+} from "react-router-dom";
 import { ApiClientError } from "@/api/api-client";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import {
@@ -22,6 +26,11 @@ import {
   clearCachedTenantOptions,
   useSaviaRequestScope,
 } from "./savia-request-scope";
+import {
+  isSaviaRequestPath,
+  keepSaviaRequestTenant,
+  readSaviaRequestTenantId,
+} from "./savia-request-route";
 import {
   clearAllSaviaRequestSnapshots,
   clearSaviaRequestSnapshot,
@@ -124,7 +133,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const scope: SaviaRequestScope | undefined = scopeState.scope
     ? { tenant: scopeState.scope }
     : undefined;
-  const scopeKey = scopeState.scope ?? "__platform__";
+  const scopeKey = scopeState.scope ?? "__unselected__";
   const api = useMemo(
     () => createSaviaRequestApi(services.apiClient, scope),
     [services.apiClient, scopeState.scope],
@@ -134,8 +143,14 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     action: "list",
   });
   const location = useLocation();
-  const navigate = useNavigate();
-  const onRoute = location.pathname.startsWith("/savia-request");
+  const navigateInRouter = useNavigate();
+  const routeTenantId = readSaviaRequestTenantId(location.search);
+  const navigate = useCallback(
+    (target: string, options?: NavigateOptions) =>
+      navigateInRouter(keepSaviaRequestTenant(target, routeTenantId), options),
+    [navigateInRouter, routeTenantId],
+  );
+  const onRoute = isSaviaRequestPath(location.pathname);
   const authorized = Boolean(canAccess) && !isPending && scopeState.ready;
   const active = authorized && onRoute;
   const workspace = useMemo(
@@ -146,6 +161,8 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const [flows, setFlows] = useState<FlowSummary[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [flow, setFlow] = useState<RequestFlow | null>(null);
+  const scopeRef = useRef<string | undefined>(scopeState.scope);
+  const scopeChanged = scopeRef.current !== scopeState.scope;
   const [stepIndex, setStepIndex] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [pendingActions, setPendingActions] = useState(0);
@@ -178,9 +195,10 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const routeLoading =
     onRoute &&
     (isPending ||
-      !scopeState.ready ||
       (active &&
-        (routeRead?.scope === routeReadScope ? routeRead.loading : !flow)));
+        (routeRead?.scope === routeReadScope
+          ? routeRead.loading
+          : !flow || scopeChanged)));
   const busy = pendingActions > 0 || routeLoading;
   const [error, setError] = useState<string | null>(null);
   const draftRef = useRef<RequestFlow | null>(null);
@@ -188,7 +206,6 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     undefined,
   );
   const dirtyRef = useRef(false);
-  const scopeRef = useRef<string | undefined>(scopeState.scope);
   const requestRef = useRef(0);
   const committedWorkspace = useRef<typeof workspace | null>(null);
   const committedRouteRead = useRef<typeof routeReadScope | null>(null);
@@ -299,10 +316,9 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   // Al salir de la ruta se conserva en memoria; al cambiar de tenant,
   // perder permisos o cerrar sesión se limpia inmediatamente.
   useEffect(() => {
-    if (onRoute) return;
-    if (!authorized) return;
+    if (onRoute || !authorized || scopeChanged) return;
     persistSnapshot();
-  }, [authorized, onRoute, persistSnapshot]);
+  }, [authorized, onRoute, persistSnapshot, scopeChanged]);
 
   // Aislamiento entre usuarios: si cambia la identidad, vacía estado y caché.
   useEffect(() => {
@@ -580,13 +596,28 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const applyScopeOverride = useCallback(
     async (nextScope: string | null) => {
       if ((scopeState.scope ?? null) === nextScope) return;
+      if (!scopeState.ready) {
+        if (onRoute && canAccess && !isPending && scopeState.canOverride)
+          scopeState.applyOverride(nextScope);
+        return;
+      }
       const isCurrent = beginNavigation();
       if (!isCurrent) return;
       if (dirtyRef.current && !(await saveDraft())) return;
       if (!isCurrent() || dirtyRef.current) return;
       scopeState.applyOverride(nextScope);
     },
-    [beginNavigation, saveDraft, scopeState.applyOverride, scopeState.scope],
+    [
+      beginNavigation,
+      canAccess,
+      isPending,
+      onRoute,
+      saveDraft,
+      scopeState.applyOverride,
+      scopeState.canOverride,
+      scopeState.ready,
+      scopeState.scope,
+    ],
   );
 
   const openSecrets = useCallback(() => {
@@ -667,8 +698,9 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     setFolders([]);
     setStepIndex(0);
     setError(null);
-    if (onRoute) navigate("/savia-request", { replace: true });
-  }, [navigate, onRoute, replaceFlow, scopeState.scope]);
+    if (onRoute && routeTenantId === undefined && previous !== undefined)
+      navigate("/savia-request", { replace: true });
+  }, [navigate, onRoute, replaceFlow, routeTenantId, scopeState.scope]);
 
   // Perder permisos limpia estado y caché de inmediato (no es "salir").
   useEffect(() => {
@@ -991,15 +1023,15 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     () => ({
       active,
       view,
-      flows,
-      folders,
-      flow,
-      stepIndex,
-      dirty,
+      flows: scopeChanged ? [] : flows,
+      folders: scopeChanged ? [] : folders,
+      flow: scopeChanged ? null : flow,
+      stepIndex: scopeChanged ? 0 : stepIndex,
+      dirty: !scopeChanged && dirty,
       busy,
       routeLoading,
       routeReadError,
-      error: routeReadError ?? error,
+      error: routeReadError ?? (scopeChanged ? null : error),
       api,
       scope: scopeState.scope,
       scopeLabel: scopeState.label,
@@ -1045,6 +1077,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       discardDraft,
       clearSelection,
       scopeState.scope,
+      scopeChanged,
       scopeState.label,
       scopeState.ready,
       scopeState.canOverride,

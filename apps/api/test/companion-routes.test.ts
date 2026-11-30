@@ -2,8 +2,9 @@ import { opusFixtureBase64 } from "./fixtures/companion-tone";
 import { env } from "cloudflare:workers";
 import { createApp } from "../src/app";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerCompanionRoutes } from "../src/companion/routes";
+import type { CompanionOptions } from "../src/companion/routes";
 import {
   authenticationMiddleware,
   authenticationErrorResponse,
@@ -23,6 +24,7 @@ function app(
   models = {},
   authenticator?: Authenticator,
   service?: CompanionService,
+  configuration?: CompanionOptions["configuration"],
 ) {
   const result = new OpenAPIHono();
   result.onError((error) =>
@@ -53,7 +55,7 @@ function app(
     enabled,
     storage: env.DOCUMENTS,
     service,
-    configuration: {
+    configuration: configuration ?? {
       effectiveConfigurationFor: async () => ({
         apiKey: "never-return-this",
         model: "test/summary",
@@ -62,6 +64,21 @@ function app(
     },
   });
   return result;
+}
+function platformWorkspaceAuthenticator(
+  tenantId: number,
+  credential?: { kind: "oauth"; scopes: string[] },
+): Authenticator {
+  const base = platformAdministratorAuthenticator();
+  return {
+    async authenticate(request, database) {
+      return {
+        ...(await base.authenticate(request, database)),
+        workspaceTenantId: tenantId,
+        ...(credential ? { credential } : {}),
+      };
+    },
+  };
 }
 function memberAuthenticator(
   principalId: string,
@@ -135,6 +152,62 @@ function recordingOAuthAuthenticator(
   };
 }
 describe("Companion API boundaries", () => {
+  it("uses the host tenant for Assistant configuration instead of the saved selection", async () => {
+    const activeTenantFor = vi.fn(async () => 202);
+    const effectiveConfigurationForPlatformTenant = vi.fn(
+      async (tenantId: number) => ({
+        apiKey: `tenant-${tenantId}-key`,
+        model: `test/tenant-${tenantId}`,
+        tenantId,
+      }),
+    );
+    const effectiveConfigurationFor = vi.fn(async () => ({
+      apiKey: "global-key",
+      model: "test/global",
+    }));
+    const instance = app(
+      true,
+      true,
+      true,
+      {},
+      platformWorkspaceAuthenticator(101),
+      undefined,
+      {
+        activeTenantFor,
+        effectiveConfigurationFor,
+        effectiveConfigurationForPlatformTenant,
+      },
+    );
+
+    const response = await instance.request("/v1/companion/capabilities");
+
+    expect(response.status).toBe(200);
+    expect(effectiveConfigurationForPlatformTenant).toHaveBeenCalledWith(101);
+    expect(effectiveConfigurationFor).not.toHaveBeenCalled();
+    expect(activeTenantFor).not.toHaveBeenCalled();
+  });
+
+  it("uses the host tenant for recording OAuth and rejects a conflicting tenant header", async () => {
+    const instance = app(
+      true,
+      true,
+      true,
+      {},
+      platformWorkspaceAuthenticator(101, {
+        kind: "oauth",
+        scopes: ["recordings:read"],
+      }),
+    );
+
+    const denied = await instance.request("/v1/companion/recordings", {
+      headers: { "x-savia-tenant-id": "202" },
+    });
+    const allowed = await instance.request("/v1/companion/recordings");
+
+    expect(denied.status).toBe(403);
+    expect(allowed.status).toBe(200);
+  });
+
   it("binds recording-scoped OAuth requests to an active selected workspace", async () => {
     const instance = app(true, true, true, {}, recordingOAuthAuthenticator());
     expect((await instance.request("/v1/companion/recordings")).status).toBe(

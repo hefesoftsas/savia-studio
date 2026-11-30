@@ -375,9 +375,10 @@ export async function gatewayFetch(
   }
   const slug = tenantSlugFromRequest(request, env);
   let forwarded = request;
-  if (slug) {
+  if (slug || request.headers.has(TENANT_SLUG_HEADER)) {
     const headers = new Headers(request.headers);
-    headers.set(TENANT_SLUG_HEADER, slug);
+    if (slug) headers.set(TENANT_SLUG_HEADER, slug);
+    else headers.delete(TENANT_SLUG_HEADER);
     forwarded = new Request(request, { headers });
   }
   const signal =

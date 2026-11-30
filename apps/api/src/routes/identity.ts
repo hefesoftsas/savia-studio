@@ -760,7 +760,8 @@ function notifyUserActivity(
 }
 
 function tenantIdentityAdminScope(actor: AppActor): number | undefined {
-  if (actor.globalRoles.includes("platform_admin")) return undefined;
+  if (actor.globalRoles.includes("platform_admin"))
+    return actor.workspaceTenantId;
   const memberships = actor.memberships.filter(
     (membership) =>
       membership.isActive &&

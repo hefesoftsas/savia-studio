@@ -5,6 +5,7 @@ import { useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
 import type { AppServices } from "@/app-services";
 import { AssistantConfigurationPanel } from "@/features/assistant-configuration/assistant-configuration-page";
+import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { StudioTenantCredentialsSection } from "./studio-tenant-credentials-section";
 import {
   CredentialEntry,
@@ -21,6 +22,7 @@ export function ServiceCredentialsPage({
   const translate = useTranslate();
   const t = useMessages(settingsMessages);
   const { permissions, isPending } = usePermissions<AuthPermissions>();
+  const workspace = useCurrentTenant();
   return (
     <main className="mx-auto w-full max-w-6xl pb-12">
       <header className="py-6">
@@ -72,7 +74,9 @@ export function ServiceCredentialsPage({
           ) : null
         }
         globalCredentials={
-          !isPending && permissions?.canManageIdentity ? (
+          !isPending &&
+          permissions?.canManageIdentity &&
+          !workspace.isDedicated ? (
             <CredentialGroup
               title={t("Platform credentials")}
               description={t(

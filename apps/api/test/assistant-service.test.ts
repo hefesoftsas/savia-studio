@@ -485,6 +485,40 @@ describe("SaviaAssistantService action approvals", () => {
     await env.DB.exec("DELETE FROM assistant_pending_actions");
   });
 
+  it("prevents a dedicated tenant host from confirming another tenant's action", async () => {
+    const mcpClientFactory = vi.fn();
+    const service = new SaviaAssistantService(
+      {
+        database: env.DB,
+        mcpUrl: "http://mcp:8789/mcp",
+        mcpSharedSecret: "internal-secret",
+      },
+      { mcpClientFactory },
+    );
+    const repository = new PendingActionRepository(env.DB);
+    await repository.issue({
+      id: "approval-other-workspace",
+      principalId: "test-platform-admin",
+      domain: "agency-network",
+      command: "create-agency-profile",
+      input: { organization: { displayName: "Savia Norte" } },
+      studioTenantId: 202,
+    });
+
+    await expect(
+      service.confirmAction({
+        actionId: "approval-other-workspace",
+        principalId: "test-platform-admin",
+        authorization: "Bearer current-user-token",
+        workspaceTenantId: 101,
+      }),
+    ).resolves.toEqual({ state: "unavailable" });
+    await expect(
+      repository.status("approval-other-workspace", "test-platform-admin"),
+    ).resolves.toMatchObject({ state: "pending" });
+    expect(mcpClientFactory).not.toHaveBeenCalled();
+  });
+
   it("executes a stored command once after its owner confirms it", async () => {
     const callTool = vi.fn(async () => ({
       content: [{ type: "text", text: "created" }],
@@ -961,6 +995,13 @@ describe("SaviaAssistantService MCP transport", () => {
         apiKey: "not-a-real-global-key",
         model: "deepseek/deepseek-v4-flash",
       });
+    const effectiveConfigurationForPlatformTenant = vi.fn(
+      async (tenantId: number) => ({
+        apiKey: "not-a-real-tenant-key",
+        model: "openai/gpt-5-mini",
+        tenantId,
+      }),
+    );
     const service = new SaviaAssistantService(
       {
         database: env.DB,
@@ -969,7 +1010,10 @@ describe("SaviaAssistantService MCP transport", () => {
         openRouterApiKey: "not-a-real-static-key",
       },
       {
-        configurationResolver: { effectiveConfigurationFor },
+        configurationResolver: {
+          effectiveConfigurationFor,
+          effectiveConfigurationForPlatformTenant,
+        },
         mcpClientFactory: vi.fn(async () => ({
           close: async () => undefined,
           callTool: async () => ({ content: [] }),
@@ -977,9 +1021,10 @@ describe("SaviaAssistantService MCP transport", () => {
         })),
       },
     );
-    const chat = (principalId: string) =>
+    const chat = (principalId: string, workspaceTenantId?: number) =>
       service.chat({
         principalId,
+        workspaceTenantId,
         authorization: "Bearer current-user-token",
         messages: [
           {
@@ -992,9 +1037,12 @@ describe("SaviaAssistantService MCP transport", () => {
 
     await chat("member-101");
     await chat("member-202");
+    await chat("platform-admin", 101);
 
     expect(effectiveConfigurationFor).toHaveBeenNthCalledWith(1, "member-101");
     expect(effectiveConfigurationFor).toHaveBeenNthCalledWith(2, "member-202");
+    expect(effectiveConfigurationFor).toHaveBeenCalledTimes(2);
+    expect(effectiveConfigurationForPlatformTenant).toHaveBeenCalledWith(101);
   });
 
   it("does not call MCP when no stored or deployment key exists", async () => {

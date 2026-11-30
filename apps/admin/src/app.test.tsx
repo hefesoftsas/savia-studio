@@ -189,6 +189,11 @@ describe("App", () => {
     "/studio?tenantId=0&view=screens",
     "/crm?tenantId=0",
     "/plugin-studio",
+    "/savia-request",
+    "/savia-request?tenantId=0",
+    "/savia-request?tenantId=abc",
+    "/savia-request/docs",
+    "/provider-credentials",
     "/my-day",
     "/my-integrations?tab=virtual-employees",
     "/office-suite",
@@ -341,6 +346,9 @@ describe("App", () => {
     await user.click(await screen.findByRole("tab", { name: "Configuración" }));
     const studio = screen.getByRole("link", { name: "Abrir tenant en Studio" });
     expect(studio).toHaveAttribute("href", "#/studio?tenantId=42&view=admin");
+    expect(
+      screen.getByRole("link", { name: "Abrir Savia Request" }),
+    ).toHaveAttribute("href", "#/savia-request?tenantId=42");
     await user.click(studio);
     await waitFor(() =>
       expect(services.apiClient.get).toHaveBeenCalledWith(
@@ -637,7 +645,7 @@ describe("App", () => {
   });
 
   it("shows the Request access explanation without mounting the editor for a non-platform administrator", async () => {
-    window.location.hash = "#/savia-request";
+    window.location.hash = "#/savia-request?tenantId=42";
     const services = createServices();
     services.authProvider.canAccess = vi.fn(async () => false);
     render(<App services={services} />);
@@ -652,12 +660,17 @@ describe("App", () => {
   });
 
   it("opens Savia Request in the integrated admin workspace for a platform administrator", async () => {
-    window.location.hash = "#/savia-request";
+    window.location.hash = "#/savia-request?tenantId=42";
     const services = createServices();
+    vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: true,
+      memberships: [],
+    });
     services.authProvider.canAccess = vi.fn(async () => true);
     services.apiClient = {
       get: vi.fn(async (path: string) => {
-        if (path.endsWith("/flows")) {
+        const apiPath = path.split("?", 1)[0];
+        if (apiPath.endsWith("/flows")) {
           return [
             {
               id: "autos",
@@ -667,8 +680,8 @@ describe("App", () => {
             },
           ];
         }
-        if (path.endsWith("/folders")) return ["Cotizaciones"];
-        if (path.endsWith("/flows/autos")) {
+        if (apiPath.endsWith("/folders")) return ["Cotizaciones"];
+        if (apiPath.endsWith("/flows/autos")) {
           return {
             id: "autos",
             name: "Autos",
@@ -704,11 +717,18 @@ describe("App", () => {
       read: vi.fn().mockRejectedValue(new Error("sin resultado")),
     } as unknown as AppServices["requestResults"];
 
+    const user = userEvent.setup();
     render(<App services={services} />);
 
     expect(
       await screen.findByRole("heading", { name: "Autos" }, { timeout: 5000 }),
     ).toBeVisible();
+    expect(vi.mocked(services.apiClient.get)).toHaveBeenCalledWith(
+      "/v1/savia-request/api/flows?tenant=tenant%3A42",
+    );
+    expect(vi.mocked(services.apiClient.get)).toHaveBeenCalledWith(
+      "/v1/savia-request/api/folders?tenant=tenant%3A42",
+    );
     expect(screen.queryByTitle("Savia request")).not.toBeInTheDocument();
     const flowNavigation = screen.getByRole("navigation", {
       name: "Flows de Savia Request",
@@ -717,6 +737,8 @@ describe("App", () => {
     expect(flowNavigation).toBeVisible();
     expect(saviaRequest).toBeVisible();
     expect(saviaRequest.closest("li")).toContainElement(flowNavigation);
+    await user.click(screen.getByRole("button", { name: /Autos/ }));
+    await waitFor(() => expect(window.location.hash).toContain("tenantId=42"));
   });
 
   it("keeps platform credentials hidden on the tenant credentials route", async () => {

@@ -428,9 +428,10 @@ describe("generic tenant pages", () => {
       tenantId: 201,
       role: "viewer",
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const capacityError = await screen.findByText(
       "El tenant seleccionado alcanzó su límite de usuarios activos.",
     );
+    expect(capacityError.closest('[role="alert"]')).toBeVisible();
     const destination = screen.getByRole("combobox", { name: "Tenant" });
     expect(destination).toHaveTextContent("Norte");
     await user.click(destination);
@@ -1076,6 +1077,9 @@ describe("generic tenant pages", () => {
     expect(
       await commercial.findByRole("link", { name: /editar/i }),
     ).toHaveAttribute("href", "#/tenants/101");
+    expect(
+      commercial.getByRole("link", { name: "Abrir espacio de Comunidad" }),
+    ).toHaveAttribute("href", "https://comunidad.savia-preview.hefesoft.com");
     const internalLink = screen.getByRole("link", {
       name: /^Plataforma Savia/,
     });
@@ -1100,6 +1104,50 @@ describe("generic tenant pages", () => {
       expect(window.location.hash).toContain("#/users");
       expect(new URLSearchParams(query).get("filter")).toBe('{"tenantId":0}');
     });
+  });
+
+  it("opens only active commercial workspaces for platform administrators", async () => {
+    open("/tenants");
+    const appServices = services();
+    const inactive = {
+      ...tenant,
+      id: 102,
+      name: "Inactivo",
+      idSlug: "inactivo",
+      isActive: false,
+    };
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [tenant, inactive, platformTenant],
+      total: 3,
+    });
+    await renderApp(appServices);
+
+    const link = await screen.findByRole("link", {
+      name: "Abrir espacio de Comunidad",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://comunidad.savia-preview.hefesoft.com",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(
+      screen.getAllByRole("link", { name: /^Abrir espacio de / }),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the platform workspace action unavailable to tenant administrators", async () => {
+    open("/tenants");
+    const appServices = services();
+    vi.mocked(appServices.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: false,
+      memberships: [{ tenantId: 101, role: "tenant_admin" }],
+    });
+    await renderApp(appServices);
+
+    expect(await screen.findByText("Comunidad")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Abrir espacio de Comunidad" }),
+    ).toBeNull();
   });
 
   it("opens the users list scoped to the selected tenant", async () => {
@@ -1885,9 +1933,10 @@ describe("generic tenant pages", () => {
     expect(save).toBeDisabled();
 
     rejectSave(new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const saveError = await screen.findByText(
       "No se pudo confirmar el guardado. Abre el tenant en otra pestaña para comprobar los cambios antes de reintentar.",
     );
+    expect(saveError.closest('[role="alert"]')).toBeVisible();
     expect(window.location.hash).toBe("#/tenants/101");
     expect(name).toHaveValue("Comunidad renovada");
 

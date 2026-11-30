@@ -2,6 +2,7 @@ import type { AccessScope } from "@savia/studio-shared/access-control";
 import { accessScopeSchema } from "@savia/studio-shared/access-control";
 import type { AppActor } from "./types";
 import { AccessControlError, denyAccess } from "./access-registry";
+import { workspaceTenantMatches } from "./workspace-scope";
 export async function hasCustomAccess(
   db: D1Database,
   principalId: string,
@@ -22,6 +23,7 @@ export async function accessAuthority(
   scope: AccessScope,
   manage = false,
 ) {
+  if (!workspaceTenantMatches(actor, scope)) return denyAccess();
   if (!accessScopeSchema.safeParse(scope).success)
     throw new AccessControlError(422, "INVALID_ACCESS_SCOPE", "Invalid scope.");
   const principal = await db

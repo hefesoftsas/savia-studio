@@ -73,29 +73,43 @@ export class AssistantThreadConflictError extends Error {
 export class AssistantThreadRepository {
   constructor(private readonly db: D1Database) {}
 
-  async list(userId: string): Promise<AssistantThread[]> {
-    const { results } = await this.db
-      .prepare(
-        `SELECT id, user_id, title, created_at, updated_at, messages, revision,
+  async list(
+    userId: string,
+    workspaceTenantId?: number,
+  ): Promise<AssistantThread[]> {
+    const scopeFilter =
+      workspaceTenantId === undefined
+        ? ""
+        : " AND ((context_kind IS NULL AND context_tenant_id IS NULL) OR context_tenant_id = ?)";
+    const query = `SELECT id, user_id, title, created_at, updated_at, messages, revision,
                 context_kind, context_id, context_title, context_tenant_id
-         FROM assistant_threads WHERE user_id = ?
-         ORDER BY updated_at DESC, id DESC LIMIT 50`,
-      )
-      .bind(userId)
-      .all<ThreadRow>();
+         FROM assistant_threads WHERE user_id = ?${scopeFilter}
+         ORDER BY updated_at DESC, id DESC LIMIT 50`;
+    const { results } = await (
+      workspaceTenantId === undefined
+        ? this.db.prepare(query).bind(userId)
+        : this.db.prepare(query).bind(userId, workspaceTenantId)
+    ).all<ThreadRow>();
     return results.map(decodeThread);
   }
 
-  async listSummaries(userId: string): Promise<AssistantThreadSummary[]> {
-    const { results } = await this.db
-      .prepare(
-        `SELECT id, user_id, title, created_at, updated_at, revision,
+  async listSummaries(
+    userId: string,
+    workspaceTenantId?: number,
+  ): Promise<AssistantThreadSummary[]> {
+    const scopeFilter =
+      workspaceTenantId === undefined
+        ? ""
+        : " AND ((context_kind IS NULL AND context_tenant_id IS NULL) OR context_tenant_id = ?)";
+    const query = `SELECT id, user_id, title, created_at, updated_at, revision,
                 context_kind, context_id, context_title, context_tenant_id
-         FROM assistant_threads WHERE user_id = ?
-         ORDER BY updated_at DESC, id DESC LIMIT 50`,
-      )
-      .bind(userId)
-      .all<ThreadSummaryRow>();
+         FROM assistant_threads WHERE user_id = ?${scopeFilter}
+         ORDER BY updated_at DESC, id DESC LIMIT 50`;
+    const { results } = await (
+      workspaceTenantId === undefined
+        ? this.db.prepare(query).bind(userId)
+        : this.db.prepare(query).bind(userId, workspaceTenantId)
+    ).all<ThreadSummaryRow>();
     return results.map(decodeThreadSummary);
   }
 
@@ -139,16 +153,24 @@ export class AssistantThreadRepository {
     return row ? decodeThreadSummary(row) : null;
   }
 
-  async get(userId: string, id: string): Promise<AssistantThread | null> {
+  async get(
+    userId: string,
+    id: string,
+    workspaceTenantId?: number,
+  ): Promise<AssistantThread | null> {
     if (!threadIdSchema.safeParse(id).success) return null;
-    const row = await this.db
-      .prepare(
-        `SELECT id, user_id, title, created_at, updated_at, messages, revision,
+    const scopeFilter =
+      workspaceTenantId === undefined
+        ? ""
+        : " AND ((context_kind IS NULL AND context_tenant_id IS NULL) OR context_tenant_id = ?)";
+    const query = `SELECT id, user_id, title, created_at, updated_at, messages, revision,
                 context_kind, context_id, context_title, context_tenant_id
-         FROM assistant_threads WHERE user_id = ? AND id = ?`,
-      )
-      .bind(userId, id)
-      .first<ThreadRow>();
+         FROM assistant_threads WHERE user_id = ? AND id = ?${scopeFilter}`;
+    const row = await (
+      workspaceTenantId === undefined
+        ? this.db.prepare(query).bind(userId, id)
+        : this.db.prepare(query).bind(userId, id, workspaceTenantId)
+    ).first<ThreadRow>();
     return row ? decodeThread(row) : null;
   }
 
@@ -157,6 +179,7 @@ export class AssistantThreadRepository {
     id: string,
     input: AssistantThreadWrite,
     contextTenantId: number | null = null,
+    workspaceTenantId?: number,
   ): Promise<AssistantThread> {
     if (!threadIdSchema.safeParse(id).success)
       throw new TypeError("Invalid conversation identifier.");
@@ -197,7 +220,7 @@ export class AssistantThreadRepository {
             context?.kind ?? null,
             context?.id ?? null,
             context?.title ?? null,
-            context ? contextTenantId : null,
+            context ? contextTenantId : (workspaceTenantId ?? null),
           )
           .run();
       } catch (error) {
@@ -205,9 +228,15 @@ export class AssistantThreadRepository {
         throw error;
       }
     } else {
-      const existing = await this.get(userId, id);
+      const existing = await this.get(userId, id, workspaceTenantId);
       if (!existing || existing.revision !== parsed.expectedRevision)
         throw new AssistantThreadConflictError();
+      const storedScope = await this.db
+        .prepare(
+          "SELECT context_tenant_id FROM assistant_threads WHERE id = ? AND user_id = ?",
+        )
+        .bind(id, userId)
+        .first<{ context_tenant_id: number | null }>();
       if (existing.context) {
         if (
           context &&
@@ -236,7 +265,9 @@ export class AssistantThreadRepository {
             context?.kind ?? null,
             context?.id ?? null,
             context?.title ?? null,
-            context ? contextTenantId : null,
+            context
+              ? contextTenantId
+              : (storedScope?.context_tenant_id ?? null),
             id,
             userId,
             parsed.expectedRevision,
@@ -252,7 +283,7 @@ export class AssistantThreadRepository {
         throw new AssistantThreadConflictError();
     }
 
-    const saved = await this.get(userId, id);
+    const saved = await this.get(userId, id, workspaceTenantId);
     if (!saved) throw new Error("Saved conversation could not be reloaded.");
     return saved;
   }
@@ -270,15 +301,27 @@ export class AssistantThreadRepository {
       .run();
   }
 
-  async delete(userId: string, id: string, expectedRevision: number) {
+  async delete(
+    userId: string,
+    id: string,
+    expectedRevision: number,
+    workspaceTenantId?: number,
+  ) {
     if (!threadIdSchema.safeParse(id).success)
       throw new AssistantThreadConflictError();
-    const result = await this.db
-      .prepare(
-        `DELETE FROM assistant_threads WHERE id = ? AND user_id = ? AND revision = ?`,
-      )
-      .bind(id, userId, expectedRevision)
-      .run();
+    const scopeFilter =
+      workspaceTenantId === undefined
+        ? ""
+        : " AND ((context_kind IS NULL AND context_tenant_id IS NULL) OR context_tenant_id = ?)";
+    const query = `DELETE FROM assistant_threads
+         WHERE id = ? AND user_id = ? AND revision = ?${scopeFilter}`;
+    const statement =
+      workspaceTenantId === undefined
+        ? this.db.prepare(query).bind(id, userId, expectedRevision)
+        : this.db
+            .prepare(query)
+            .bind(id, userId, expectedRevision, workspaceTenantId);
+    const result = await statement.run();
     if (!result.success || result.meta.changes < 1)
       throw new AssistantThreadConflictError();
   }

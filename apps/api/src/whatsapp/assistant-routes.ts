@@ -2,6 +2,7 @@ import { nativeConfigurationSchema } from "./native";
 import { createRoute, z, type OpenAPIHono } from "@hono/zod-openapi";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
+import { workspaceTenantMatches } from "../auth/workspace-scope";
 import { WhatsappInboundRepository } from "./inbound-repository";
 
 const tenantQuery = z.object({ agencyId: z.coerce.number().int().positive() });
@@ -45,7 +46,11 @@ export function canManageWhatsappAssistant(
   actor: AppActor,
   tenantId: number,
 ): boolean {
-  if (actor.credential?.kind === "personal-api-key") return false;
+  if (
+    actor.credential?.kind === "personal-api-key" ||
+    !workspaceTenantMatches(actor, tenantId)
+  )
+    return false;
   return (
     actor.globalRoles.includes("platform_admin") ||
     actor.memberships.some(

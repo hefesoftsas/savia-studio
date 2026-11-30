@@ -3,7 +3,11 @@ import {
   actorFromContext,
   requirePlatformAdministrator,
 } from "../auth/middleware";
-import type { SaviaRequestService } from "../routes/savia-request";
+import {
+  saviaRequestHeaders,
+  type SaviaRequestService,
+} from "../routes/savia-request";
+import type { AppActor } from "../auth/types";
 import { requestResultSchema } from "./contracts";
 import {
   normalizeResult,
@@ -42,6 +46,12 @@ export function installRequestResultEnvelope(app: OpenAPIHono) {
   });
 }
 const flowId = z.string().regex(/^[a-z0-9-]{1,80}$/);
+const tenantQuery = z.object({
+  tenant: z
+    .string()
+    .regex(/^tenant:[1-9]\d*$/)
+    .optional(),
+});
 const resultResponse = {
   description: "Resultado estándar; revisar status, errors y warnings.",
   content: { "application/json": { schema: requestResultSchema } },
@@ -68,6 +78,7 @@ const executeRoute = createRoute({
   security: [{ oauth2: ["savia.api.write"] }],
   request: {
     params: z.object({ flowId }),
+    query: tenantQuery,
     body: {
       required: true,
       content: {
@@ -93,7 +104,10 @@ const readRoute = createRoute({
   description:
     "Permite consumir o reprocesar resultados históricos por ID, incluso fuera de las últimas 20 ejecuciones. Solo administradores de plataforma.",
   security: [{ oauth2: ["savia.api.read"] }],
-  request: { params: z.object({ flowId, runId: z.string().uuid() }) },
+  request: {
+    params: z.object({ flowId, runId: z.string().uuid() }),
+    query: tenantQuery,
+  },
   responses,
 });
 class ServiceFailure extends Error {
@@ -104,6 +118,7 @@ class ServiceFailure extends Error {
 async function privateJson(
   service: SaviaRequestService,
   path: string,
+  headers: HeadersInit,
   body?: unknown,
 ): Promise<any> {
   let response: Response;
@@ -111,7 +126,7 @@ async function privateJson(
     response = await service.fetch(
       new Request("https://savia-request.internal" + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "manual",
       }),
@@ -144,15 +159,38 @@ function failure(error: unknown) {
     status,
   };
 }
+async function resolveResultTenant(
+  db: D1Database,
+  actor: AppActor,
+  requested?: string,
+) {
+  if (actor.workspaceTenantId !== undefined)
+    return `tenant:${actor.workspaceTenantId}`;
+  if (!requested) return undefined;
+  const id = Number(requested.slice("tenant:".length));
+  if (
+    !Number.isSafeInteger(id) ||
+    !(await db
+      .prepare(
+        "SELECT id FROM tenants WHERE id = ? AND kind = 'commercial' AND is_active = 1 AND purge_token IS NULL",
+      )
+      .bind(id)
+      .first())
+  )
+    throw new ServiceFailure(404);
+  return requested;
+}
 export function registerRequestResultRoutes(
   app: OpenAPIHono,
+  db: D1Database,
   service?: SaviaRequestService,
   resolveNormalizers: () => Promise<
     readonly ResultNormalizer[]
   > = async () => [],
 ) {
   app.openapi(executeRoute, async (c) => {
-    requirePlatformAdministrator(actorFromContext(c));
+    const actor = actorFromContext(c);
+    requirePlatformAdministrator(actor);
     if (!service)
       return c.json(
         resultError(
@@ -163,16 +201,25 @@ export function registerRequestResultRoutes(
       );
     const { flowId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const startedAt = Date.now();
     try {
+      const tenant = await resolveResultTenant(
+        db,
+        actor,
+        c.req.valid("query").tenant,
+      );
+      const headers = saviaRequestHeaders(actor, tenant, startedAt);
       const flow = (await privateJson(
         service,
         "/api/flows/" +
           flowId +
           (body.versionId ? "/versions/" + body.versionId : ""),
+        headers,
       )) as FlowDescriptor;
       const run = (await privateJson(
         service,
         (body.versionId ? "/v1" : "/api") + "/flows/" + flowId + "/runs",
+        headers,
         body,
       )) as RunResult;
       if (run.flowId !== flowId) throw new ServiceFailure(502);
@@ -184,7 +231,8 @@ export function registerRequestResultRoutes(
     }
   });
   app.openapi(readRoute, async (c) => {
-    requirePlatformAdministrator(actorFromContext(c));
+    const actor = actorFromContext(c);
+    requirePlatformAdministrator(actor);
     if (!service)
       return c.json(
         resultError(
@@ -194,10 +242,17 @@ export function registerRequestResultRoutes(
         503,
       );
     const { flowId, runId } = c.req.valid("param");
+    const startedAt = Date.now();
     try {
+      const tenant = await resolveResultTenant(
+        db,
+        actor,
+        c.req.valid("query").tenant,
+      );
       const saved = (await privateJson(
         service,
         "/api/flows/" + flowId + "/runs/" + runId,
+        saviaRequestHeaders(actor, tenant, startedAt),
       )) as { flow: FlowDescriptor; run: RunResult };
       if (
         saved.flow.id !== flowId ||

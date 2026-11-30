@@ -115,6 +115,17 @@ export const tenantSettingsMessages = {
     "Open tenant in Studio",
     "Abrir tenant no Studio",
   ],
+  "Open Savia Request": [
+    "Abrir Savia Request",
+    "Open Savia Request",
+    "Abrir Savia Request",
+  ],
+  "Open workspace": ["Abrir espacio", "Open workspace", "Abrir espaço"],
+  "Open workspace for %{name}": [
+    "Abrir espacio de %{name}",
+    "Open workspace for %{name}",
+    "Abrir espaço de %{name}",
+  ],
   "API keys": ["Claves API", "API keys", "Chaves API"],
   "Manage access links and sign-in providers.": [
     "Consulta el enlace de la organización y configura cómo inicia sesión tu equipo.",

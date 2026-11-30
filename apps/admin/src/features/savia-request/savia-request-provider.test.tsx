@@ -15,9 +15,15 @@ import {
 } from "./savia-request-cache";
 import type { RequestFlow } from "./types";
 
+import {
+  requestClientFixture,
+  requestFixturePermissions,
+} from "./test/request-client-fixture";
+
 vi.mock("ra-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ra-core")>()),
   useCanAccess: () => ({ canAccess: true, isPending: false }),
+  usePermissions: () => ({ permissions: requestFixturePermissions }),
 }));
 
 const autos: RequestFlow = {
@@ -129,7 +135,13 @@ function renderProvider(initialEntry: string, extra?: ReactNode) {
   });
   const put = vi.fn().mockResolvedValue({ ok: true });
   const services = {
-    apiClient: { get, put, post: vi.fn(), delete: vi.fn(), request: vi.fn() },
+    apiClient: requestClientFixture({
+      get,
+      put,
+      post: vi.fn(),
+      delete: vi.fn(),
+      request: vi.fn(),
+    }),
   } as unknown as AppServices;
 
   render(
@@ -309,7 +321,7 @@ describe("SaviaRequestProvider", () => {
   });
 
   it("does not restore an unrelated cached flow while loading a deep link", async () => {
-    writeSaviaRequestSnapshot(undefined, {
+    writeSaviaRequestSnapshot("tenant:101", {
       flows: [autos],
       folders: [],
       flow: autos,
@@ -475,7 +487,13 @@ describe("SaviaRequestProvider", () => {
     });
     const put = vi.fn().mockResolvedValue({ ok: true });
     const services = {
-      apiClient: { get, put, post: vi.fn(), delete: vi.fn(), request: vi.fn() },
+      apiClient: requestClientFixture({
+        get,
+        put,
+        post: vi.fn(),
+        delete: vi.fn(),
+        request: vi.fn(),
+      }),
     } as unknown as AppServices;
     render(
       <MemoryRouter initialEntries={["/savia-request?flow=autos&step=0"]}>
@@ -523,13 +541,13 @@ describe("SaviaRequestProvider", () => {
       throw new Error(`Ruta inesperada: ${path}`);
     });
     const services = {
-      apiClient: {
+      apiClient: requestClientFixture({
         get,
         put: vi.fn().mockResolvedValue({ ok: true }),
         post: vi.fn(),
         delete: vi.fn(),
         request: vi.fn(),
-      },
+      }),
     } as unknown as AppServices;
     function LeaveAndReturn() {
       const navigate = useNavigate();

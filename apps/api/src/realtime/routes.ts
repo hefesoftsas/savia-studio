@@ -5,6 +5,7 @@ import {
 } from "../auth/middleware";
 import { AuthenticationError } from "../auth/types";
 import { accessAuthority } from "../auth/access-context";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import type { AccessScope } from "@savia/studio-shared/access-control";
 import type { RealtimeHubClient } from "./hub-client";
 import {
@@ -252,6 +253,7 @@ export function registerRealtimeRoutes(
       );
     }
     if (wantsPlatformTopics) {
+      assertWorkspaceTenant(actor, undefined);
       if (input.topics.some((topic) => !platformOnlyTopics.has(topic))) {
         return context.json(
           {
@@ -315,7 +317,7 @@ export function registerRealtimeRoutes(
         "Principal topics cannot be subscribed from a tenant room.",
       );
     }
-    const tenantId = input.tenantId;
+    const tenantId = input.tenantId ?? actor.workspaceTenantId;
     if (tenantId === undefined) {
       return context.json(
         {
@@ -327,6 +329,7 @@ export function registerRealtimeRoutes(
         400,
       );
     }
+    assertWorkspaceTenant(actor, tenantId);
     if (input.topics.includes("access-control")) {
       await accessAuthority(
         db,
@@ -392,6 +395,7 @@ export function registerRealtimeRoutes(
       );
     }
     const actor = actorFromContext(c);
+    if (!room.startsWith("principal:")) assertWorkspaceTenant(actor, room);
     if (room === PLATFORM_ROOM) requirePlatformAdministrator(actor);
     else if (room.startsWith("principal:")) {
       if (room !== principalRoom(actor.principal.id))

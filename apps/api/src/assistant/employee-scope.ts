@@ -7,6 +7,8 @@ export async function employeeTenantScope(
   actor: AppActor,
   configuration?: AssistantConfigurationRepository,
 ): Promise<number | null> {
+  if (actor.workspaceTenantId !== undefined) return actor.workspaceTenantId;
+
   const selectedTenantId = await configuration?.activeTenantFor(
     actor.principal.id,
   );

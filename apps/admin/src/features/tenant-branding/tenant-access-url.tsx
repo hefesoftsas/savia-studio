@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { Copy, ExternalLink, Share2 } from "lucide-react";
-import {
-  buildTenantOrigin,
-  KNOWN_CANONICAL_HOSTS,
-  normalizeTenantSlug,
-  parseTenantSlugFromHostname,
-} from "@savia/tenant-host";
+import { tenantWorkspaceUrl } from "@/features/tenants/tenant-workspace-url";
 import { useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
 import { Button } from "@/components/ui/button";
@@ -16,19 +11,10 @@ export function TenantAccessUrl({ slug }: { slug?: string | null }) {
   const [notice, setNotice] = useState<keyof typeof settingsMessages>();
   const [error, setError] = useState<keyof typeof settingsMessages>();
   const [pending, setPending] = useState(false);
-  const normalizedSlug = normalizeTenantSlug(slug);
-  const hostname = window.location.hostname;
-  const canonical = KNOWN_CANONICAL_HOSTS.find(
-    (host) =>
-      hostname === host ||
-      (hostname.endsWith(`.${host}`) &&
-        parseTenantSlugFromHostname(hostname, host) !== null),
-  );
-  // Unknown deployment hosts must not produce links to an unrelated environment.
-  if (!normalizedSlug || !canonical) return null;
-  const url = buildTenantOrigin(normalizedSlug, canonical);
+  const url = tenantWorkspaceUrl(slug, window.location.hostname);
+  if (!url) return null;
 
-  async function act(share: boolean) {
+  const act = async (share: boolean) => {
     setNotice(undefined);
     setError(undefined);
     setPending(true);
@@ -56,7 +42,7 @@ export function TenantAccessUrl({ slug }: { slug?: string | null }) {
     } finally {
       setPending(false);
     }
-  }
+  };
 
   return (
     <section

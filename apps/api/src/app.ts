@@ -272,7 +272,7 @@ export function createApp(
   );
   registerRealtimeRoutes(app, db, realtime, realtimeOutboxRecoveryEnabled);
   registerSaviaRequestRoutes(app, db, saviaRequestService);
-  registerSaviaFlowsRoutes(app, saviaFlows);
+  registerSaviaFlowsRoutes(app, saviaFlows, canonicalHost);
   registerSaviaCollectionHostRoutes(app, db, saviaFlows);
   registerSaviaNativeHostRoutes(app, {
     db,
@@ -299,6 +299,9 @@ export function createApp(
   );
   app.use("/api/tenants/*/quote-links", quoteLinksAuth);
   app.use("/api/tenants/*/quote-links/*", quoteLinksAuth);
+  const quoteLinksHostGuard = tenantHostGuard(db, canonicalHost);
+  app.use("/api/tenants/*/quote-links", quoteLinksHostGuard);
+  app.use("/api/tenants/*/quote-links/*", quoteLinksHostGuard);
   registerPublicQuoteRoutes(app, db, {
     rateLimiter: publicForms?.rateLimiter,
     publicOrigin:
@@ -315,7 +318,7 @@ export function createApp(
       }),
   });
   registerRequestPageRoutes(app, db, saviaRequestService, realtime);
-  registerRequestResultRoutes(app, saviaRequestService);
+  registerRequestResultRoutes(app, db, saviaRequestService);
   registerCrmRoutes(app, db, crm);
   registerWhatsappRoutes(app, db, whatsapp);
   registerWhatsappChannelRoutes(app, db);

@@ -533,7 +533,11 @@ export async function importPages(
     }
     const statements: D1PreparedStatement[] = [];
     const guardId = crypto.randomUUID();
-    const activeScope = activeTenantScope("actor.id", "?");
+    const activeScope = activeTenantScope(
+      "actor.id",
+      "?",
+      actor.workspaceTenantId,
+    );
     statements.push(
       db
         .prepare(

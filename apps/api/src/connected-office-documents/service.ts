@@ -258,7 +258,7 @@ export class ConnectedOfficeDocumentsService {
           AND EXISTS(
             SELECT 1 FROM identity_principal p
             WHERE p.id=? AND p.is_active=1
-              AND ${activeTenantScope("p.id", "connected_office_document_operations.tenant_id")}
+              AND ${activeTenantScope("p.id", "connected_office_document_operations.tenant_id", this.actor.workspaceTenantId)}
           )
           AND NOT EXISTS(
             SELECT 1 FROM office_settings os
@@ -399,7 +399,17 @@ export class ConnectedOfficeDocumentsService {
     const now = new Date().toISOString();
     const membershipScope = `((?=0 AND (NOT EXISTS(SELECT 1 FROM identity_tenant_membership m WHERE m.principal_id=? AND m.is_active=1)
       OR EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=0 AND m.is_active=1)))
-      OR (?<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=? AND m.is_active=1)))`;
+      OR (?<>0 AND EXISTS(SELECT 1 FROM identity_tenant_membership m JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE m.principal_id=? AND m.tenant_id=? AND m.is_active=1))
+      ${
+        this.actor.workspaceTenantId !== undefined &&
+        Number.isSafeInteger(this.actor.workspaceTenantId) &&
+        this.actor.workspaceTenantId > 0
+          ? `OR (?=${this.actor.workspaceTenantId} AND EXISTS(
+              SELECT 1 FROM identity_global_role g
+              JOIN tenants t ON t.id=${this.actor.workspaceTenantId} AND t.kind='commercial' AND t.is_active=1 AND t.purge_token IS NULL
+              WHERE g.principal_id=p.id AND g.role='platform_admin'))`
+          : ""
+      })`;
     const reservation = await this.db
       .prepare(
         `INSERT OR IGNORE INTO connected_office_document_operations
@@ -426,6 +436,7 @@ export class ConnectedOfficeDocumentsService {
         tenantId,
         this.actor.principal.id,
         tenantId,
+        ...(this.actor.workspaceTenantId === undefined ? [] : [tenantId]),
         tenantId,
       )
       .run();

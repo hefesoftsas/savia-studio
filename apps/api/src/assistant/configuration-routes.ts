@@ -6,6 +6,7 @@ import {
   requirePlatformAdministrator,
 } from "../auth/middleware";
 import { AuthenticationError, type AppActor } from "../auth/types";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import {
   AssistantConfigurationRepository,
   AssistantConfigurationUnavailableError,
@@ -123,6 +124,8 @@ async function configurationSummaryForActor(
   repository: AssistantConfigurationRepository,
   actor: AppActor,
 ) {
+  if (actor.workspaceTenantId !== undefined)
+    return repository.summaryForPlatformTenant(actor.workspaceTenantId);
   return isPlatformAdministrator(actor)
     ? repository.summary()
     : repository.summaryForTenantAdministrator(actor.principal.id);
@@ -133,6 +136,19 @@ async function activeTenantSummary(
   repository: AssistantConfigurationRepository,
   actor: AppActor,
 ) {
+  if (actor.workspaceTenantId !== undefined) {
+    const tenant = await database
+      .prepare(
+        "SELECT id, name FROM tenants WHERE id = ? AND kind='commercial' AND is_active = 1",
+      )
+      .bind(actor.workspaceTenantId)
+      .first<AgencyRow>();
+    return {
+      activeTenantId: tenant?.id,
+      tenants: tenant ? [tenant] : [],
+    };
+  }
+
   const tenants = actor.globalRoles.includes("platform_admin")
     ? await database
         .prepare(
@@ -173,6 +189,12 @@ export function registerAssistantConfigurationRoutes(
 
   app.put("/v1/assistant/configuration/global", async (context) => {
     const actor = requireConfigurationAdministrator(context);
+    if (actor.workspaceTenantId !== undefined) {
+      throw new AuthenticationError(
+        "AUTHORIZATION_FORBIDDEN",
+        "Global assistant configuration can only be changed from the platform workspace",
+      );
+    }
     if (!repository) return unavailableResponse();
     const parsed = await parseWrite(context);
     if (!parsed.success) return invalidResponse();
@@ -195,6 +217,7 @@ export function registerAssistantConfigurationRoutes(
     const idParam = context.req.param("tenantId");
     const tenantId = Number(idParam);
     if (!Number.isInteger(tenantId) || tenantId <= 0) return invalidResponse();
+    assertWorkspaceTenant(actor, tenantId);
     const parsed = await parseWrite(context);
     if (!parsed.success) return invalidResponse();
     try {
@@ -228,6 +251,7 @@ export function registerAssistantConfigurationRoutes(
     const idParam = context.req.param("tenantId");
     const tenantId = Number(idParam);
     if (!Number.isInteger(tenantId) || tenantId <= 0) return invalidResponse();
+    assertWorkspaceTenant(actor, tenantId);
     if (!isPlatformAdministrator(actor)) {
       await repository.assertTenantAdministrator(actor.principal.id, tenantId);
     }
@@ -249,6 +273,7 @@ export function registerAssistantConfigurationRoutes(
         const tenantId = Number(requestedTenant);
         if (!Number.isInteger(tenantId) || tenantId <= 0)
           return invalidResponse();
+        assertWorkspaceTenant(actor, tenantId);
         if (!isPlatformAdministrator(actor)) {
           await repository.assertTenantAdministrator(
             actor.principal.id,
@@ -261,6 +286,11 @@ export function registerAssistantConfigurationRoutes(
               actor.principal.id,
               tenantId,
             );
+      } else if (actor.workspaceTenantId !== undefined) {
+        configuration =
+          await repository.effectiveConfigurationForPlatformTenant(
+            actor.workspaceTenantId,
+          );
       } else if (isPlatformAdministrator(actor)) {
         configuration = await repository.effectiveGlobalConfiguration();
       } else {
@@ -302,18 +332,21 @@ export function registerAssistantConfigurationRoutes(
     const actor = actorFromContext(context);
     if (!repository) return unavailableResponse();
     try {
-      const activeTenantId = await repository.activeTenantFor(
-        actor.principal.id,
-      );
+      const activeTenantId =
+        actor.workspaceTenantId ??
+        (await repository.activeTenantFor(actor.principal.id));
       if (activeTenantId === undefined && !isPlatformAdministrator(actor)) {
         throw new AuthenticationError(
           "AUTHORIZATION_FORBIDDEN",
           "An active tenant membership is required",
         );
       }
-      const configuration = await repository.effectiveConfigurationFor(
-        actor.principal.id,
-      );
+      const configuration =
+        actor.workspaceTenantId === undefined
+          ? await repository.effectiveConfigurationFor(actor.principal.id)
+          : await repository.effectiveConfigurationForPlatformTenant(
+              actor.workspaceTenantId,
+            );
       const allowedModels = new Set(configuration.allowedModels ?? []);
       if (!allowedModels.size) {
         return context.json({
@@ -355,6 +388,12 @@ export function registerAssistantConfigurationRoutes(
     if (!parsed.success) return invalidResponse();
     const targetId = parsed.data.tenantId!;
     try {
+      if (actor.workspaceTenantId !== undefined) {
+        assertWorkspaceTenant(actor, targetId);
+        return context.json(
+          await activeTenantSummary(database, repository, actor),
+        );
+      }
       await repository.setActiveAgency(actor.principal.id, targetId, actor);
       return context.json(
         await activeTenantSummary(database, repository, actor),
