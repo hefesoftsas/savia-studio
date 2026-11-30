@@ -292,9 +292,9 @@ The browser modules `agenda-messages.ts`, `data.ts`, `types.ts`, `widget-message
 `use-calendar-sources.ts`, `use-my-day-bookings.ts`, `use-my-day-mail.ts`, and
 `use-my-day-widgets.ts` directly under `apps/admin/src/features/my-day-widgets/`
 are also eligible.
-The browser clients `personal-integrations-client.ts` and
-`user-preferences-client.ts` under `apps/admin/src/api/` are eligible for the
-same lane.
+The browser data provider `identity-user-data-provider.ts` and the clients
+`personal-integrations-client.ts` and `user-preferences-client.ts` under
+`apps/admin/src/api/` are eligible for the same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` and
 browser-only project editor session
 `apps/admin/src/features/studio-engine/plugin-project-session.ts` are eligible
