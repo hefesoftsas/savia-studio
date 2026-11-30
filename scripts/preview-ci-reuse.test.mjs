@@ -156,6 +156,26 @@ test("reuses successful PR validation for mixed application and release tooling 
   );
 });
 
+test("reuses the exact PR proof when a frontend change includes the release planner", async () => {
+  const paths = [
+    "apps/admin/src/features/studio-engine/request-page.tsx",
+    "infra/pulumi/preview-frontend-artifacts.mjs",
+    "scripts/preview-release-plan.mjs",
+    "scripts/preview-release-plan.test.mjs",
+  ].join("\0");
+  const jobs = [classifier(`${proofName} (Flows skipped)`)];
+  assert.equal(await check({ paths, jobs, flowsDisabled: true }), true);
+  assert.equal(
+    await check({
+      paths,
+      jobs,
+      flowsDisabled: true,
+      contracts: [contractJobs[1]],
+    }),
+    false,
+  );
+});
+
 test("reuses exact CI proof for named Admin build paths after all Admin checks pass", async () => {
   const paths = [
     "apps/admin/vite.config.ts",

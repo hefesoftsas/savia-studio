@@ -533,6 +533,7 @@ test("workflow, tests, documentation, and known asset-only files do not require 
   assert.equal(
     releaseRuntimeChanged([
       ".github/workflows/deploy-preview.yml",
+      ".github/workflows/pulumi.yml",
       ".github/workflows/preview-frontend-warmup.yml",
       ".github/workflows/inspect-preview-backup-gate.yml",
       ".github/workflows/inspect-preview-migration-failure.yml",

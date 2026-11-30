@@ -10,6 +10,7 @@ const pulumiScriptPath = /^infra\/pulumi\/[\w-]+(?:\.test)?\.mjs$/;
 const authInitializerPath =
   /^scripts\/initialize-auth-deployment(?:\.test)?\.mjs$/;
 const localLauncherPath = /^scripts\/dev-local(?:\.sh|\.test\.mjs|-lock\.mjs)$/;
+const releasePlannerPath = /^scripts\/preview-release-plan(?:\.test)?\.mjs$/;
 const docsPath = /^(?:README|docs\/[\w./-]+)\.md$/;
 const hostedPinPath = "deployment/hosted-plugins.json";
 const reusablePaths = [
@@ -17,6 +18,7 @@ const reusablePaths = [
   pulumiScriptPath,
   authInitializerPath,
   localLauncherPath,
+  releasePlannerPath,
   docsPath,
 ];
 const adminBuildPaths = new Set([
