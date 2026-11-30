@@ -149,17 +149,22 @@ export class PluginProjectSession {
       };
       this.notify({ state: "saving" });
       this.pendingRemoval = removal;
-      let version: number;
+      let version: number | undefined;
       try {
-        version = await remove(removal.version);
+        const result = await remove(removal.version);
+        if (result !== removal.version + 1)
+          throw new Error(
+            "The extension removal returned an unexpected version.",
+          );
+        version = result;
       } catch (error) {
         if (this.isKnownNoWrite(error)) {
           this.pendingRemoval = undefined;
           this.notify({ state: this.isSaved ? "saved" : "dirty" });
+          await this.saveEditsAfterRemoval();
           throw error;
         }
         removal.error = error;
-        this.pendingRemoval = removal;
         try {
           await this.reconcileRemoval(removal);
         } catch (reconcileError) {
@@ -169,28 +174,19 @@ export class PluginProjectSession {
           } else if (this.reportedRemovalNoWrite === reconcileError) {
             this.reportedRemovalNoWrite = undefined;
             this.notify({ state: this.isSaved ? "saved" : "dirty" });
+            await this.saveEditsAfterRemoval();
           }
           throw reconcileError;
         }
-        if (!this.stopped && !this.isSaved) await this.drain();
-        return;
       }
-      if (version !== removal.version + 1) {
-        const error = new Error(
-          "The extension removal returned an unexpected version.",
-        );
-        removal.error = error;
-        try {
-          await this.reconcileRemoval(removal);
-        } catch {
-          if (this.pendingRemoval) this.deferRemovalConfirmation();
-          throw error;
-        }
-      } else {
-        this.confirmRemoval(removal, version);
-      }
-      if (!this.stopped && !this.isSaved) await this.drain();
+      if (version !== undefined) this.confirmRemoval(removal, version);
+      await this.saveEditsAfterRemoval();
     });
+  }
+  private async saveEditsAfterRemoval() {
+    // Even if the autosave timer joined the removal, the latest edits still
+    // need a save. Report that outcome independently through the save status.
+    if (!this.stopped && !this.isSaved) await this.drain().catch(() => {});
   }
   private acknowledge(snapshot: string, version: number) {
     this.version = version;
@@ -215,7 +211,20 @@ export class PluginProjectSession {
   }
   private async drain() {
     try {
-      if (this.pendingRemoval) await this.reconcileRemoval(this.pendingRemoval);
+      if (this.pendingRemoval) {
+        try {
+          await this.reconcileRemoval(this.pendingRemoval);
+        } catch (error) {
+          // The retry was rejected and the server still has the same project.
+          // The removal can end without cancelling this queued draft save.
+          if (
+            this.reportedRemovalNoWrite === undefined ||
+            this.reportedRemovalNoWrite !== error
+          )
+            throw error;
+          this.reportedRemovalNoWrite = undefined;
+        }
+      }
       if (this.unconfirmed.size) {
         this.notify({ state: "saving" });
         await this.confirmUnacknowledgedSave();
@@ -237,12 +246,7 @@ export class PluginProjectSession {
       }
       this.notify({ state: "saved" });
     } catch (error) {
-      if (this.reportedRemovalNoWrite === error) {
-        this.reportedRemovalNoWrite = undefined;
-        this.notify({ state: this.isSaved ? "saved" : "dirty" });
-      } else {
-        this.notify({ state: "error", error });
-      }
+      this.notify({ state: "error", error });
       throw error;
     }
   }
