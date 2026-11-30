@@ -120,28 +120,32 @@ function mount(
   );
   return save;
 }
+function deferValidationWhile(shouldDefer: () => boolean) {
+  const pending: Array<() => void | Promise<void>> = [];
+  const engine = vi.mocked(formEngine.FormEngine);
+  const FormEngine = engine.getMockImplementation()!;
+  engine.mockImplementation((props) => {
+    const submit = props.onSubmit;
+    return (
+      <FormEngine
+        {...props}
+        onSubmit={
+          submit &&
+          ((values) => {
+            if (!shouldDefer()) return submit(values);
+            pending.push(() => submit(values));
+          })
+        }
+      />
+    );
+  });
+  return pending;
+}
 it.each([false, true])(
   "ignores delayed save validation after going back (returned to final step: %s)",
   async (returnBeforeValidation) => {
     let delay = false;
-    let finishValidation: (() => void | Promise<void>) | undefined;
-    const engine = vi.mocked(formEngine.FormEngine);
-    const FormEngine = engine.getMockImplementation()!;
-    engine.mockImplementation((props) => {
-      const submit = props.onSubmit;
-      return (
-        <FormEngine
-          {...props}
-          onSubmit={
-            submit &&
-            ((values) => {
-              if (!delay || finishValidation) return submit(values);
-              finishValidation = () => submit(values);
-            })
-          }
-        />
-      );
-    });
+    const pending = deferValidationWhile(() => delay);
     const save = vi.fn().mockResolvedValue({ id: "record-1" });
     mount(object, save, { name: "Project", email: "test@example.test" });
     const next = () => screen.getByRole("button", { name: "Siguiente paso" });
@@ -152,7 +156,8 @@ it.each([false, true])(
     await screen.findByRole("textbox", { name: "Correo" });
     delay = true;
     fireEvent.click(submit());
-    await waitFor(() => expect(finishValidation).toBeTypeOf("function"));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    delay = false;
 
     fireEvent.click(screen.getByRole("button", { name: "Anterior" }));
     const name = await screen.findByRole("textbox", { name: "Nombre" });
@@ -163,7 +168,7 @@ it.each([false, true])(
     }
 
     await act(async () => {
-      await finishValidation?.();
+      await pending[0]();
     });
 
     expect(save).not.toHaveBeenCalled();
@@ -179,6 +184,60 @@ it.each([false, true])(
       expect(save).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ name: "Updated project" }),
       ),
+    );
+  },
+);
+it.each([
+  { steps: true, outcome: "success" },
+  { steps: true, outcome: "failure" },
+  { steps: false, outcome: "success" },
+  { steps: false, outcome: "failure" },
+])(
+  "discards duplicate validation after a save ends in $outcome (steps: $steps)",
+  async ({ steps, outcome }) => {
+    let delay = false;
+    const pending = deferValidationWhile(() => delay);
+    const save = vi.fn().mockResolvedValue(undefined);
+    if (outcome === "failure")
+      save.mockRejectedValueOnce(new Error("Service unavailable"));
+    mount(
+      steps
+        ? object
+        : { ...object, config: { ...object.config, studio: undefined } },
+      save,
+      { name: "Project", email: "test@example.test" },
+    );
+    if (steps) {
+      await screen.findByRole("textbox", { name: "Nombre" });
+      fireEvent.click(screen.getByRole("button", { name: "Siguiente paso" }));
+    }
+    await screen.findByRole("textbox", { name: "Correo" });
+    const submit = () =>
+      screen.getByRole("button", { name: "Guardar registro" });
+    delay = true;
+    fireEvent.click(submit());
+    fireEvent.click(submit());
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      await pending[0]();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    if (outcome === "failure")
+      expect(screen.getByText("Service unavailable")).toBeVisible();
+    await act(async () => {
+      await pending[1]();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    delay = false;
+    fireEvent.input(screen.getByRole("textbox", { name: "Correo" }), {
+      target: { value: "updated@example.test" },
+    });
+    fireEvent.click(submit());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ email: "updated@example.test" }),
     );
   },
 );

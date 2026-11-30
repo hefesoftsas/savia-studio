@@ -425,12 +425,14 @@ function StepForm({
     [],
   );
   const [focusField, setFocusField] = useState("");
+  const [saveAttempt, setSaveAttempt] = useState(0);
   const editorKey = `${object.name}:${String(values.id ?? "new")}`;
   const validation = useFormValidationScope(
     editorKey,
     activeStep?.id,
     activeIndex,
     lastStep,
+    saveAttempt,
   );
   useEffect(() => {
     queuedAttachmentsRef.current = {};
@@ -1002,6 +1004,7 @@ function StepForm({
                       restartTemporaryUploads(expiredAttachmentIds(temporary))
                     )
                       return;
+                    validation.invalidate();
                     submittedAttachments.current = temporary;
                     if (retainSubmittedTemporaryAttachments)
                       for (const attachment of temporary)
@@ -1131,6 +1134,8 @@ function StepForm({
                     ))
                       setError((e as Error).message);
                   } finally {
+                    if (submittedAttachments.current)
+                      setSaveAttempt((attempt) => attempt + 1);
                     submittedAttachments.current = undefined;
                     setBusy(false);
                     setUploadingAttachments({});
