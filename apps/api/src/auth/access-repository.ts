@@ -162,7 +162,22 @@ export async function listAccessRoles(
   actor: AppActor,
   scope: AccessScope,
 ) {
-  await accessAuthority(db, actor, scope, true);
+  // Keep the displayed roles and the edit revision on the same policy version.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await accessAuthority(db, actor, scope, true);
+    const before = await revision(db, scope);
+    const roles = await readAccessRoles(db, scope);
+    if (before === (await revision(db, scope)))
+      return { revision: before, roles };
+  }
+  throw new AccessControlError(
+    409,
+    "ACCESS_CHANGED",
+    "Permissions changed. Retry this request.",
+  );
+}
+
+async function readAccessRoles(db: D1Database, scope: AccessScope) {
   const rows = await db
     .prepare(
       "SELECT * FROM access_roles WHERE scope=? ORDER BY protected DESC,label,id",
@@ -281,15 +296,12 @@ export async function listAccessRoles(
       };
     }),
   );
-  return {
-    revision: await revision(db, scope),
-    roles: [...builtinRoles, ...customRoles].sort(
-      (left, right) =>
-        Number(right.protected) - Number(left.protected) ||
-        left.label.localeCompare(right.label) ||
-        left.id.localeCompare(right.id),
-    ),
-  };
+  return [...builtinRoles, ...customRoles].sort(
+    (left, right) =>
+      Number(right.protected) - Number(left.protected) ||
+      left.label.localeCompare(right.label) ||
+      left.id.localeCompare(right.id),
+  );
 }
 async function mutableRole(db: D1Database, scope: AccessScope, id: string) {
   const row = await db

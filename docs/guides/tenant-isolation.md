@@ -126,6 +126,8 @@ conversations created in the workspace use the selected tenant.
 **Roles and permissions** opens the first authorized workspace on initial load.
 If the selected workspace becomes unavailable, select another workspace to
 continue. If the list is empty, **Reload permissions** checks it again.
+The API retries the role list when the policy changes during the read so the
+editor receives roles and a matching policy version.
 A role save or deletion refreshes the workspace where it started. If you select
 another role or workspace while it finishes, your current draft stays open.
 In **Members**, editing assignments requires the saved roles for the selected
