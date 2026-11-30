@@ -172,6 +172,15 @@ export function PredicateEditor({
         value={mode}
         onChange={(e) => {
           const m = e.target.value;
+          if (m === "and" || m === "or") {
+            const savedConditions =
+              "and" in value ? value.and : "or" in value ? value.or : undefined;
+            const conditions =
+              savedConditions ??
+              ("field" in value ? [value] : [emptyCondition()]);
+            onChange(m === "and" ? { and: conditions } : { or: conditions });
+            return;
+          }
           onChange(
             m === "all"
               ? { all: true }
@@ -181,15 +190,7 @@ export function PredicateEditor({
                     op: "eq",
                     value: { variable: "principalId" },
                   }
-                : m === "and"
-                  ? { and: [emptyCondition()] }
-                  : m === "or"
-                    ? { or: [emptyCondition()] }
-                    : {
-                        field: "",
-                        op: "eq",
-                        value: { literal: "" },
-                      },
+                : emptyCondition(),
           );
         }}
       >

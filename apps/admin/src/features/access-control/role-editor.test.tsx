@@ -301,6 +301,79 @@ it("edits a saved boolean condition as a boolean", () => {
   });
 });
 
+const threshold: AccessPredicate = {
+  field: "score",
+  op: "gte",
+  value: { literal: 5 },
+};
+const creator: AccessPredicate = {
+  field: "$createdBy",
+  op: "eq",
+  value: { variable: "principalId" },
+};
+
+it.each<{
+  description: string;
+  value: AccessPredicate;
+  mode: "and" | "or";
+  expected: AccessPredicate;
+}>([
+  {
+    description: "combining an existing single filter",
+    value: threshold,
+    mode: "and",
+    expected: { and: [threshold] },
+  },
+  {
+    description: "combining the creator filter",
+    value: creator,
+    mode: "or",
+    expected: { or: [creator] },
+  },
+  {
+    description: "switching a group to any conditions",
+    value: { and: [threshold, creator] },
+    mode: "or",
+    expected: { or: [threshold, creator] },
+  },
+  {
+    description: "switching a group to all conditions",
+    value: { or: [threshold, creator] },
+    mode: "and",
+    expected: { and: [threshold, creator] },
+  },
+  {
+    description: "starting a group from all records",
+    value: { all: true },
+    mode: "or",
+    expected: { or: [{ field: "", op: "eq", value: { literal: "" } }] },
+  },
+])(
+  "preserves saved conditions while $description",
+  ({ value, mode, expected }) => {
+    const changed = vi.fn();
+    render(
+      <PredicateEditor
+        value={value}
+        onChange={changed}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: true,
+          restricted: false,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getAllByLabelText("Record scope")[0]!, {
+      target: { value: mode },
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(expected);
+  },
+);
+
 it("submits a new role from the header action and normalizes its identifier", async () => {
   const onSave = vi.fn().mockResolvedValue({ id: "new-role" });
   render(

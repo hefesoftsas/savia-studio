@@ -141,6 +141,9 @@ Use **is one of** to compare a field with a list of values. Editing one value
 keeps the rest of the list. Boolean fields use **True** and **False**. Saved
 empty values and references to the current user or workspace stay visible and
 can be replaced explicitly.
+Switching between **All conditions match** and **Any condition matches** keeps
+the conditions in the group. Grouping a single condition starts with that
+condition.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
