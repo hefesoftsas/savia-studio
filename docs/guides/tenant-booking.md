@@ -18,9 +18,10 @@ case-insensitive match of the Bookings route.
 Signing in from a commercial workspace or local Admin also resumes Bookings on
 the configured callback origin, including any requested tab and date.
 Local development and branch Previews without dedicated workspace domains
-list accessible organizations in the same deployment. Selecting one opens
-Bookings on that origin. The selection survives signing in again, and the
-API checks access to the selected organization on every Bookings request.
+support direct Bookings links with a same-origin organization picker. Selecting
+an accessible commercial organization opens its Bookings on that origin. The
+selection survives signing in again, and the API checks access to the selected
+organization on every Bookings request.
 Changing the reservations date or leaving its tab cancels the pending list
 request so its response cannot replace the current view.
 When the date changes, the agenda hides the previous day's reservations and

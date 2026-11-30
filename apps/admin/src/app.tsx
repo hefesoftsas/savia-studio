@@ -41,7 +41,7 @@ import {
 } from "./auth/session-scope";
 import { useSessionReadsPaused } from "./auth/logout-progress";
 import { OAuthCallbackError, type CallbackResult } from "./auth/auth-session";
-import { Navigate, Route, useLocation } from "react-router-dom";
+import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { readBookingRouteQuery } from "@savia/tenant-host/bookings-route";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
 import { preloadRouteModules } from "@/route-preload";
@@ -405,8 +405,16 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
   const { pathname, search } = useLocation();
   const platformConsole =
     !tenant.isDedicated && (isPending || tenant.isPlatformAdmin);
+  const sameOriginBookings =
+    platformConsole &&
+    !isBookingPlatformHost(window.location.hostname) &&
+    matchPath("/bookings", pathname) !== null;
   let content = props.children;
-  if (platformConsole && !isPlatformConsoleRoute(pathname, search)) {
+  if (
+    platformConsole &&
+    !sameOriginBookings &&
+    !isPlatformConsoleRoute(pathname, search)
+  ) {
     content = isPending ? (
       <RouteLoading />
     ) : (
@@ -422,7 +430,7 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
       >
         <WorkspaceOptionAvailabilityProvider
           apiClient={apiClient}
-          enabled={!platformConsole}
+          enabled={!platformConsole || sameOriginBookings}
         >
           <Layout>{content}</Layout>
         </WorkspaceOptionAvailabilityProvider>

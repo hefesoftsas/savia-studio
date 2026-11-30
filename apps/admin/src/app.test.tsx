@@ -181,7 +181,6 @@ function mockAccountRequests(actionPath: string) {
 describe("App", () => {
   it.each([
     "/",
-    "/bookings?tenantId=42",
     "/pages/example",
     "/save-link",
     "/studio?view=collection-sources",
@@ -228,6 +227,32 @@ describe("App", () => {
       );
     },
   );
+
+  it("redirects hosted platform bookings links to tenant management", async () => {
+    const originalUrl = window.location.href;
+    jsdom.reconfigure({
+      url: "https://savia-preview.hefesoft.com/#/bookings?tenantId=42",
+    });
+    try {
+      const services = createServices();
+      vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+        canManageIdentity: true,
+        memberships: [],
+      });
+      render(<App services={services} />);
+
+      await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
+      expect(services.apiClient.get).not.toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\/v1\/(workspace-options|tenants\/42\/booking)/,
+        ),
+        expect.anything(),
+      );
+    } finally {
+      cleanup();
+      jsdom.reconfigure({ url: originalUrl });
+    }
+  });
 
   it("links from tenant management to the selected commercial tenant in Studio", async () => {
     window.location.hash = "#/tenants/42";
@@ -947,8 +972,12 @@ describe("App", () => {
     await waitFor(() => expect(window.location.hash).toBe(`#/studio?${query}`));
   });
 
-  it("keeps the local organization selection in Bookings and handles denied access", async () => {
+  it("keeps the local organization selection in Bookings for platform admins and handles denied access", async () => {
     const services = createServices();
+    vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: true,
+      memberships: [],
+    });
     const get = vi.mocked(services.apiClient.get);
     const fallback = get.getMockImplementation()!;
     get.mockImplementation((path, options) => {
@@ -978,6 +1007,7 @@ describe("App", () => {
       },
       { timeout: 10000 },
     );
+    expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
     await userEvent.click(organization);
     await waitFor(
       () =>
