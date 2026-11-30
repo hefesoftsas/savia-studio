@@ -391,6 +391,7 @@ function ExistingTenantMemberFields() {
       <ReferenceInput
         source="existingUserId"
         reference="users"
+        filter={{ platformAdmin: false, isActive: true }}
         perPage={100}
         sort={{ field: "displayName", order: "ASC" }}
       >

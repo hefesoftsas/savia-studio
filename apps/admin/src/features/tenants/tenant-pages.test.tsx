@@ -1164,7 +1164,13 @@ describe("generic tenant pages", () => {
     await waitFor(() =>
       expect(appServices.dataProvider.getList).toHaveBeenCalledWith(
         "users",
-        expect.objectContaining({ filter: { q: "person@example.test" } }),
+        expect.objectContaining({
+          filter: {
+            platformAdmin: false,
+            isActive: true,
+            q: "person@example.test",
+          },
+        }),
       ),
     );
     await user.click(

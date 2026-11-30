@@ -612,12 +612,18 @@ test("uses localhost for Admin and OAuth while the API proxy stays on IPv4 loopb
 
 test("can verify Admin forwarding and reject a successful HTML fallback", async (t) => {
   let adminServesShell = false;
+  let apiInMaintenance = true;
   let interruptOpenApi = true;
   const server = createServer((request, response) => {
     const path = request.url.split("/").at(-1);
     if (request.url.startsWith("/admin/") && adminServesShell) {
       response.setHeader("content-type", "text/html");
       response.end("<html>Admin shell</html>");
+      return;
+    }
+    if (path === "health" && apiInMaintenance) {
+      apiInMaintenance = false;
+      response.end(JSON.stringify({ status: "maintenance" }));
       return;
     }
     if (path === "docs") {
@@ -645,7 +651,7 @@ test("can verify Admin forwarding and reject a successful HTML fallback", async 
   const verify = (adminUrl) =>
     executeFile("sh", ["scripts/verify-local-stack.sh"], {
       env: { ...process.env, API_URL: `${origin}/api`, ADMIN_URL: adminUrl },
-      timeout: 5000,
+      timeout: 15_000,
     });
   assert.match((await verify("")).stdout, /Local stack verified/);
   assert.match(
