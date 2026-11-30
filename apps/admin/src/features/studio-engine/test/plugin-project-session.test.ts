@@ -608,3 +608,38 @@ it("confirms a lost removal response later before autosaving newer edits", async
   expect(session.isSaved).toBe(true);
   session.dispose();
 });
+
+it("does not confirm an interrupted removal after the project session ends", async () => {
+  const initial = extensionDraft("initial");
+  const lostResponse = new Error("Lost removal response.");
+  let finishRead!: (draft: RecoveryDraft) => void;
+  const readSaved = vi.fn(
+    () =>
+      new Promise<RecoveryDraft>((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  const onRemoved = vi.fn();
+  const save = vi.fn();
+  const session = new PluginProjectSession(
+    1,
+    initial,
+    save,
+    vi.fn(),
+    vi.fn(),
+    readSaved,
+  );
+  const removing = session
+    .removeEditorExtension(
+      "remove-me",
+      vi.fn().mockRejectedValue(lostResponse),
+      onRemoved,
+    )
+    .catch((error: unknown) => error);
+  await vi.waitFor(() => expect(readSaved).toHaveBeenCalledOnce());
+  session.cancel();
+  finishRead(initial);
+  expect(await removing).toBe(lostResponse);
+  expect(onRemoved).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});

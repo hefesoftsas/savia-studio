@@ -200,6 +200,7 @@ export class PluginProjectSession {
         }
         throw reconcileError;
       }
+      if (this.stopped) throw error;
       return;
     }
     this.confirmRemoval(removal, version);
