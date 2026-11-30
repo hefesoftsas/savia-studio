@@ -13,7 +13,7 @@ import {
 
 const response = (error: string, status = 503) =>
   Response.json({ error }, { status });
-const revalidatedMetadata = new Map<string, number>();
+const revalidatedMetadata = new Map<string, { checkedAt: number }>();
 /** Routes replicated CRM operations through the local store. */
 export function createLocalTransport(
   store: LocalStore,
@@ -296,15 +296,27 @@ export function createLocalTransport(
       (["objects", "views", "collection-relations"].includes(segments[1]) ||
         isExtensionSettings);
     const key = `${store.scope}:metadata:${path}`;
-    let cached = cacheable
+    const useCachedMetadata = cacheable && init.cache !== "no-store";
+    const objectCatalog = segments[1] === "objects" && segments.length === 2;
+    const beginMetadataRead = () => {
+      const read = { checkedAt: Date.now() };
+      revalidatedMetadata.set(key, read);
+      return read;
+    };
+    const saveMetadata = async (
+      response: Response,
+      read: { checkedAt: number },
+    ) => {
+      const body = await response.json();
+      if (revalidatedMetadata.get(key) !== read) return;
+      await writeWorkspaceMetadata(key, body);
+      if (objectCatalog && revalidatedMetadata.get(key) === read)
+        await writeWorkspaceMetadata(`${store.scope}:objects`, body);
+    };
+    let cached = useCachedMetadata
       ? await readWorkspaceMetadata<unknown>(key)
       : undefined;
-    if (
-      cacheable &&
-      cached === undefined &&
-      segments[1] === "objects" &&
-      segments.length === 2
-    ) {
+    if (useCachedMetadata && cached === undefined && objectCatalog) {
       try {
         const [principal, apiBasePath] = JSON.parse(store.scope) as [
           string,
@@ -319,7 +331,7 @@ export function createLocalTransport(
       }
     }
     if (
-      cacheable &&
+      useCachedMetadata &&
       cached === undefined &&
       segments[1] === "views" &&
       segments.length === 3
@@ -327,23 +339,19 @@ export function createLocalTransport(
       cached = { data: [], default: null };
     }
     if (cached !== undefined) {
-      const lastRevalidated = revalidatedMetadata.get(key) ?? 0;
+      const lastRevalidated = revalidatedMetadata.get(key)?.checkedAt ?? 0;
       if (navigator.onLine !== false && Date.now() - lastRevalidated > 60_000) {
-        revalidatedMetadata.set(key, Date.now());
+        const read = beginMetadataRead();
         void network(path, init)
-          .then(async (result) => {
-            if (result.ok) {
-              const body = await result.json();
-              await writeWorkspaceMetadata(key, body);
-              if (segments[1] === "objects" && segments.length === 2)
-                await writeWorkspaceMetadata(`${store.scope}:objects`, body);
-            }
-          })
+          .then((result) =>
+            result.ok ? saveMetadata(result, read) : undefined,
+          )
           .catch(() => undefined);
       }
       return Response.json(cached);
     }
     let result: Response;
+    const read = cacheable ? beginMetadataRead() : undefined;
     try {
       result = await network(path, init);
     } catch (error) {
@@ -358,13 +366,7 @@ export function createLocalTransport(
       }
       throw error;
     }
-    if (cacheable && result.ok) {
-      revalidatedMetadata.set(key, Date.now());
-      const body = await result.clone().json();
-      await writeWorkspaceMetadata(key, body);
-      if (segments[1] === "objects" && segments.length === 2)
-        await writeWorkspaceMetadata(`${store.scope}:objects`, body);
-    }
+    if (read && result.ok) await saveMetadata(result.clone(), read);
     if (!result.ok && result.status >= 500 && cached !== undefined)
       return Response.json(cached);
     if (

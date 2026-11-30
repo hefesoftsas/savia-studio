@@ -64,6 +64,9 @@ No todas las pantallas necesitan mostrarse en la barra lateral izquierda del CRM
 - **Screen administration** groups screens into “Pantallas disponibles” and “Pantallas fuera del menú”. The domain visibility switch controls eligibility for the menu. Personal hidden-menu preferences and access permissions are separate; an eligible screen is not necessarily shown to every member.
 - **En la configuración de la pantalla (`admin-screen`)**: La sección «Visibilidad en la barra lateral» incluye un interruptor directo para mostrar u ocultar la pantalla del menú sin alterar sus datos, campos ni configuraciones.
 
+Studio retrieves the current screen version from the backend before each
+visibility change. After a conflict, another attempt starts with a fresh version.
+
 ## Creación desde archivo Excel o CSV (Spreadsheet Generator)
 
 Desde la barra de administración de pantallas o el diálogo de nueva pantalla se puede invocar «Desde Excel o CSV» para generar de forma asistida una colección y su pantalla:
@@ -236,9 +239,10 @@ acknowledging record deletion. Source-backed and managed screens block deletion;
 unlink or manage them through their own administration first.
 
 Confirmation deletes the reviewed local screens, their records, relation links,
-and associated local metadata atomically. A changed schema, dependency set, or
-record count invalidates the preview: reload it and confirm the new scope. Cycles
-are treated as one deletion set, with no partial deletion on failure. The tenant's
+and associated local metadata atomically. A changed schema, dependency set,
+record count, or screen replacement invalidates the preview. Reload it and
+confirm the new scope. Cycles are treated as one deletion set, with no partial
+deletion on failure. The tenant's
 users, credentials, and unrelated screens are outside this operation. Studio queues
 pending uploads, saved attachments, and previous file versions for removal from
 object storage and attempts a bounded cleanup batch after confirmation. Later
@@ -246,6 +250,11 @@ attachment requests retry due entries for the same workspace.
 An upload still in flight when its screen is removed is rejected and cleaned up.
 Rejected Office revisions also use this queue when their uploaded bytes cannot
 be removed immediately.
+
+If the deletion response is interrupted, Studio verifies the current screen
+catalog and closes the confirmation when the backend confirms the screen is
+gone. If the deletion remains unconfirmed, Studio requests a new preview and
+requires a new acknowledgement before another deletion attempt.
 
 The API reference for the preview and deletion options is generated in the tenant's
 OpenAPI document. Both operations require tenant administration access.

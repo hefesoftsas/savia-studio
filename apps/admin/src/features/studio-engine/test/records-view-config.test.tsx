@@ -4314,3 +4314,420 @@ it("saves source-form column layout from the records configuration drawer", asyn
     }),
   );
 });
+
+it.each([true, false])(
+  "reconciles a lost screen-deletion response only when the target is absent (committed: %s)",
+  async (committed) => {
+    const target = {
+      name: "screen_to_remove",
+      label: "Objetivo eliminado",
+      description: "",
+      version: 1,
+      config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+    };
+    const fallback = {
+      name: "remaining_screen",
+      label: "Pantalla restante",
+      description: "",
+      version: 1,
+      config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+    };
+    let serverObjects = [target, fallback];
+    const requests: { path: string; init?: RequestInit }[] = [];
+    let previewCalls = 0;
+    let absentPreviewResponses = 0;
+    let deleteCalls = 0;
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      requests.push({ path, init });
+      const method = init?.method ?? "GET";
+      if (path === "/api/bootstrap") return Response.json({ ok: true });
+      if (path === "/api/objects" && method === "GET")
+        return Response.json({ data: serverObjects });
+      if (path === `/api/objects/${target.name}/deletion-preview`) {
+        previewCalls += 1;
+        if (!serverObjects.some(({ name }) => name === target.name)) {
+          absentPreviewResponses += 1;
+          return Response.json(
+            { error: "El objeto no existe." },
+            { status: 404 },
+          );
+        }
+        return Response.json({
+          data: {
+            root: target.name,
+            screens: [
+              {
+                name: target.name,
+                label: target.label,
+                recordCount: 0,
+                blockedReason: null,
+              },
+            ],
+            totalRecords: 0,
+            token: `preview-${previewCalls}`,
+          },
+        });
+      }
+      if (path === `/api/objects/${target.name}` && method === "DELETE") {
+        deleteCalls += 1;
+        if (committed)
+          serverObjects = serverObjects.filter(
+            ({ name }) => name !== target.name,
+          );
+        return Response.json(
+          { error: "The deletion response timed out." },
+          { status: 408 },
+        );
+      }
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 45,
+      businessSetupEnabled: false,
+      transport,
+    });
+    window.history.replaceState(
+      null,
+      "",
+      `/?tenantId=45&object=${target.name}&view=admin&tab=screens`,
+    );
+
+    render(
+      <Root
+        embedded
+        search={`tenantId=45&object=${target.name}&view=admin&tab=screens`}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: `Eliminar pantalla ${target.label}`,
+      }),
+    );
+    const rowConfirmation = await screen.findByText(
+      `¿Eliminar «${target.label}» del menú? Los registros se conservarán.`,
+    );
+    fireEvent.click(
+      within(rowConfirmation.closest(".screen-admin-removal")!).getByRole(
+        "button",
+        { name: "Eliminar permanentemente" },
+      ),
+    );
+    const deletionDialog = await screen.findByRole("dialog", {
+      name: "Eliminar pantalla permanentemente",
+    });
+    fireEvent.click(
+      within(deletionDialog).getByRole("button", {
+        name: "Eliminar permanentemente",
+      }),
+    );
+
+    await waitFor(() => expect(deleteCalls).toBe(1));
+    await waitFor(() => expect(previewCalls).toBeGreaterThan(1));
+    const requestsAfterDelete = requests.slice(
+      requests.findIndex(
+        ({ path, init }) =>
+          path === `/api/objects/${target.name}` && init?.method === "DELETE",
+      ) + 1,
+    );
+    expect(
+      requestsAfterDelete.some(
+        ({ path, init }) =>
+          path === `/api/objects/${target.name}/deletion-preview` &&
+          (init?.method ?? "GET") === "GET" &&
+          init?.cache === "no-store",
+      ),
+    ).toBe(true);
+    expect(
+      requestsAfterDelete.some(
+        ({ path, init }) =>
+          path === "/api/objects" &&
+          (init?.method ?? "GET") === "GET" &&
+          init?.cache === "no-store",
+      ),
+    ).toBe(true);
+
+    if (committed) {
+      expect(absentPreviewResponses).toBeGreaterThan(0);
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", {
+            name: "Eliminar pantalla permanentemente",
+          }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByRole("button", {
+          name: `Eliminar pantalla ${target.label}`,
+        }),
+      ).not.toBeInTheDocument();
+      const location = new URLSearchParams(window.location.search);
+      expect(location.get("object")).toBe(fallback.name);
+      expect(location.get("view")).toBe("admin");
+    } else {
+      expect(
+        screen.getByRole("dialog", {
+          name: "Eliminar pantalla permanentemente",
+        }),
+      ).toBeVisible();
+      expect(
+        within(
+          screen.getByRole("dialog", {
+            name: "Eliminar pantalla permanentemente",
+          }),
+        ).getByRole("button", { name: "Eliminar permanentemente" }),
+      ).toBeEnabled();
+      const location = new URLSearchParams(window.location.search);
+      expect(location.get("object")).toBe(target.name);
+      expect(deleteCalls).toBe(1);
+    }
+  },
+);
+
+it("uses the current server version before changing screen visibility", async () => {
+  const object = {
+    name: "versioned_screen",
+    label: "Pantalla versionada",
+    description: "",
+    version: 1,
+    config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+  };
+  let serverVersion = 1;
+  let serverHidden = false;
+  const patchVersions: number[] = [];
+  const requests: { path: string; init?: RequestInit }[] = [];
+  const network = vi.fn(async (path: string, init?: RequestInit) => {
+    requests.push({ path, init });
+    if (path === "/api/bootstrap") return Response.json({ ok: true });
+    if (path === "/api/objects")
+      return Response.json({
+        data: [
+          {
+            ...object,
+            version: serverVersion,
+            config: {
+              ...object.config,
+              studio: { screen: { hidden: serverHidden } },
+            },
+          },
+          {
+            ...object,
+            name: "fallback_screen",
+            label: "Pantalla auxiliar",
+            version: 1,
+          },
+        ],
+      });
+    if (
+      path === `/api/objects/${object.name}/screen` &&
+      init?.method === "PATCH"
+    ) {
+      const body = JSON.parse(String(init.body)) as {
+        hidden: boolean;
+        version: number;
+      };
+      patchVersions.push(body.version);
+      if (body.version !== serverVersion)
+        return Response.json(
+          { error: "La pantalla cambió; recarga antes de guardar." },
+          { status: 409 },
+        );
+      serverVersion += 1;
+      serverHidden = body.hidden;
+      return Response.json({
+        data: {
+          ...object,
+          version: serverVersion,
+          config: {
+            ...object.config,
+            studio: { screen: { hidden: serverHidden } },
+          },
+        },
+      });
+    }
+    return Response.json({ data: [] });
+  });
+  const store = await openLocalStore(crypto.randomUUID());
+  const syncNow = vi.fn(async () => {});
+  const transport = createLocalTransport(store, network, syncNow);
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 46,
+    businessSetupEnabled: false,
+    apiBasePath: "/v1/studio/46",
+    transport,
+    localWorkspace: {
+      scope: store.scope,
+      store,
+      transport,
+      syncNow,
+      requestSync: vi.fn(),
+      resolveBundle: vi.fn(),
+      close: vi.fn(),
+    },
+  });
+
+  try {
+    render(
+      <Root
+        embedded
+        search={`tenantId=46&object=${object.name}&view=admin&tab=screens`}
+      />,
+    );
+
+    const visibility = await screen.findByRole("switch", {
+      name: `Desactivar ${object.label}`,
+    });
+    await waitFor(() =>
+      expect(
+        requests.some(
+          ({ path, init }) => path === "/api/objects" && init?.method === "GET",
+        ),
+      ).toBe(true),
+    );
+    serverVersion = 2;
+
+    fireEvent.click(visibility);
+
+    await waitFor(() => expect(patchVersions).toHaveLength(1));
+    expect(patchVersions).toEqual([2]);
+    expect(
+      requests.some(
+        ({ path, init }) =>
+          path === "/api/objects" &&
+          init?.method === "GET" &&
+          init.cache === "no-store",
+      ),
+    ).toBe(true);
+    expect(
+      await screen.findByRole("switch", {
+        name: `Activar ${object.label}`,
+      }),
+    ).toHaveAttribute("aria-checked", "false");
+    expect(serverHidden).toBe(true);
+  } finally {
+    cleanup();
+    await store.close();
+  }
+});
+
+it("does not change visibility when the uncached catalog no longer contains the screen", async () => {
+  const object = {
+    name: "screen_removed_elsewhere",
+    label: "Pantalla retirada",
+    description: "",
+    version: 1,
+    config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+  };
+  let existsOnServer = true;
+  let patchCalls = 0;
+  const error = vi.spyOn(toast, "error");
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/bootstrap") return Response.json({ ok: true });
+    if (path === "/api/objects")
+      return Response.json({ data: existsOnServer ? [object] : [] });
+    if (
+      path === `/api/objects/${object.name}/screen` &&
+      init?.method === "PATCH"
+    ) {
+      patchCalls += 1;
+      return Response.json({ data: object });
+    }
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 47,
+    businessSetupEnabled: false,
+    transport,
+  });
+
+  render(
+    <Root
+      embedded
+      search={`tenantId=47&object=${object.name}&view=admin&tab=screens`}
+    />,
+  );
+
+  const visibility = await screen.findByRole("switch", {
+    name: `Desactivar ${object.label}`,
+  });
+  existsOnServer = false;
+  fireEvent.click(visibility);
+
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("switch", { name: `Desactivar ${object.label}` }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(patchCalls).toBe(0);
+  expect(error).toHaveBeenCalledWith(
+    "La pantalla ya no está disponible. Recarga la lista para continuar.",
+  );
+});
+
+it("does not submit or acknowledge a visibility change after the workspace switches during refresh", async () => {
+  const object = {
+    name: "screen_workspace_switch",
+    label: "Pantalla del espacio",
+    description: "",
+    version: 1,
+    config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+  };
+  let releaseFreshCatalog!: (response: Response) => void;
+  let freshCatalogPending = false;
+  let patchCalls = 0;
+  const success = vi.spyOn(toast, "success");
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/bootstrap") return Response.json({ ok: true });
+    if (path === "/api/objects" && init?.cache === "no-store") {
+      freshCatalogPending = true;
+      return await new Promise<Response>((resolve) => {
+        releaseFreshCatalog = resolve;
+      });
+    }
+    if (path === "/api/objects") return Response.json({ data: [object] });
+    if (
+      path === `/api/objects/${object.name}/screen` &&
+      init?.method === "PATCH"
+    ) {
+      patchCalls += 1;
+      return Response.json({ data: object });
+    }
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 48,
+    businessSetupEnabled: false,
+    transport,
+  });
+
+  render(
+    <Root
+      embedded
+      search={`tenantId=48&object=${object.name}&view=admin&tab=screens`}
+    />,
+  );
+
+  const visibility = await screen.findByRole("switch", {
+    name: `Desactivar ${object.label}`,
+  });
+  fireEvent.click(visibility);
+  await waitFor(() => expect(freshCatalogPending).toBe(true));
+  expect(visibility).toBeDisabled();
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 49,
+    businessSetupEnabled: false,
+    transport: vi.fn(async () => Response.json({ data: [] })),
+  });
+  releaseFreshCatalog(Response.json({ data: [{ ...object, version: 2 }] }));
+  await waitFor(() => expect(visibility).toBeEnabled());
+  expect(patchCalls).toBe(0);
+  expect(success).not.toHaveBeenCalledWith("Pantalla eliminada del menú");
+  expect(
+    screen.getByRole("switch", { name: `Desactivar ${object.label}` }),
+  ).toHaveAttribute("aria-checked", "true");
+});

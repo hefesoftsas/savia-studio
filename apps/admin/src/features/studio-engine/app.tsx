@@ -14,7 +14,11 @@ import {
   STUDIO_NAVIGATION_MESSAGE,
   studioCollectionCount,
 } from "@/features/studio/studio-navigation";
-import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
+import {
+  isReadAccessDenied,
+  isReadMissing,
+  isReadNotFound,
+} from "@/queries/read-state";
 import {
   canDuplicateRecord,
   duplicateRecordValues,
@@ -30,7 +34,7 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
-import { attachmentSaveMayHaveCommitted } from "./attachment-queue";
+import { writeMayHaveCommitted } from "./write-outcome";
 import {
   PendingRecordAttachments,
   pendingRecordAttachmentsKey,
@@ -511,6 +515,10 @@ function App({
     if (search == null) return;
     setLocation(new URLSearchParams(search));
   }, [search, setLocation]);
+  const latestLocation = useRef(location);
+  useLayoutEffect(() => {
+    latestLocation.current = location;
+  }, [location]);
   const extensionsQuery = useQuery({
     queryKey: ["extension-client-screens", getStudioRuntime().tenantId],
     queryFn: () =>
@@ -1036,18 +1044,37 @@ function App({
     target: StudioObject,
     hidden: boolean,
   ) => {
+    if (!sameWorkspace()) return;
+    const request = createStudioRequest(runtime);
     try {
-      const list = await api<{ data: StudioObject[] }>("/objects");
-      const latest =
-        list.data.find((item) => item.name === target.name) ?? target;
-      const result = await api<{ data: StudioObject }>(
-        `/objects/${target.name}/screen`,
+      const list = await request<{ data: StudioObject[] }>(
+        "/objects",
+        "GET",
+        undefined,
+        { cache: "no-store" },
+      );
+      if (!sameWorkspace()) return;
+      const latest = list.data.find((item) => item.name === target.name);
+      if (!latest) {
+        activeQueryClient.setQueryData(getListObjectsQueryKey(), list);
+        await refresh().catch(() => undefined);
+        if (!sameWorkspace()) return;
+        toast.error(
+          t(
+            "La pantalla ya no está disponible. Recarga la lista para continuar.",
+          ),
+        );
+        return;
+      }
+      const result = await request<{ data: StudioObject }>(
+        `/objects/${encodeURIComponent(target.name)}/screen`,
         "PATCH",
         {
           hidden,
           version: latest.version ?? 1,
         },
       );
+      if (!sameWorkspace()) return;
       activeQueryClient.setQueryData(
         getListObjectsQueryKey(),
         (previous: { data: StudioObject[] } | undefined) =>
@@ -1061,11 +1088,17 @@ function App({
             : previous,
       );
       await refresh();
+      if (!sameWorkspace()) return;
       toast.success(
         hidden ? t("Pantalla eliminada del menú") : t("Pantalla recuperada"),
       );
     } catch (error) {
-      toast.error((error as Error).message);
+      if (!sameWorkspace()) return;
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("No se pudo actualizar la visibilidad de la pantalla."),
+      );
       throw error;
     }
   };
@@ -1081,12 +1114,17 @@ function App({
   };
   const loadScreenDeletionPreview = useCallback(
     async (target: StudioObject) => {
-      const response = await api<{ data: ScreenDeletionPreview }>(
+      const response = await createStudioRequest(runtime)<{
+        data: ScreenDeletionPreview;
+      }>(
         `/objects/${encodeURIComponent(target.name)}/deletion-preview`,
+        "GET",
+        undefined,
+        { cache: "no-store" },
       );
       return response.data;
     },
-    [],
+    [runtime],
   );
   const deleteScreenPermanently = async (
     target: StudioObject,
@@ -1096,68 +1134,125 @@ function App({
       deletionToken?: string;
     } = {},
   ) => {
+    if (!sameWorkspace()) return;
+    const request = createStudioRequest(runtime);
+    const path = `/objects/${encodeURIComponent(target.name)}`;
+    const catalogKey = getListObjectsQueryKey();
+    type ScreenCatalog = {
+      data: StudioObject[];
+      menuLayout?: ScreenMenuLayout | null;
+    };
+    type DeleteReceipt = {
+      deleted: true;
+      deletedRecords: number;
+      deletedObjects: string[];
+    };
+    let receipt: DeleteReceipt | undefined;
+    let verifiedCatalog: ScreenCatalog | undefined;
     try {
-      const response = await api<{
-        data: {
-          name: string;
-          deleted: true;
-          deletedRecords: number;
-          deletedObjects: string[];
-        };
-      }>(`/objects/${encodeURIComponent(target.name)}`, "DELETE", {
+      const response = await request<{ data: DeleteReceipt }>(path, "DELETE", {
         deleteRecords: Boolean(options.deleteRecords),
         deleteRelated: Boolean(options.deleteRelated),
         deletionToken: options.deletionToken,
       });
-      const deletedNames = new Set(response.data.deletedObjects);
-      activeQueryClient.setQueryData(
-        getListObjectsQueryKey(),
-        (
-          previous:
-            { data: StudioObject[]; [key: string]: unknown } | undefined,
-        ) =>
-          previous
-            ? {
-                ...previous,
-                data: previous.data.filter(
-                  (item) => !deletedNames.has(item.name),
-                ),
-              }
-            : previous,
-      );
-      await refresh();
-      const deletedRecords = response.data.deletedRecords;
-      const deletedScreenCount = response.data.deletedObjects.length;
-      toast.success(
-        deletedScreenCount > 1 || options.deleteRelated
-          ? t("Se eliminaron %{value0} pantallas y %{value1} registros", {
-              value0: deletedScreenCount,
-              value1: deletedRecords,
-            })
-          : deletedRecords > 0
-            ? t(
-                "Se eliminaron %{value0} registros de la pantalla «%{value1}»",
-                {
-                  value0: deletedRecords,
-                  value1: target.label,
-                },
-              )
-            : t("Pantalla «%{value0}» eliminada permanentemente", {
-                value0: target.label,
-              }),
-      );
-      if (deletedNames.has(selected)) {
-        const remaining = objects.filter(
-          (item) => !deletedNames.has(item.name),
-        );
-        const nextVisible = sortScreens(
-          remaining.filter((item) => !item.config.studio?.screen?.hidden),
-        )[0];
-        navigate(nextVisible?.name ?? remaining[0]?.name ?? selected, "admin");
-      }
+      if (
+        response?.data?.deleted !== true ||
+        !Array.isArray(response.data.deletedObjects) ||
+        !response.data.deletedObjects.includes(target.name)
+      )
+        throw new Error(t("No se pudo eliminar la pantalla."));
+      receipt = response.data;
     } catch (error) {
-      toast.error((error as Error).message);
-      throw error;
+      if (!sameWorkspace()) return;
+      if (writeMayHaveCommitted(error) || isReadNotFound(error)) {
+        const fresh = { cache: "no-store" as const };
+        const catalog = await request<ScreenCatalog>(
+          "/objects",
+          "GET",
+          undefined,
+          fresh,
+        ).catch(() => undefined);
+        // The catalog can omit unavailable screens. Only a missing backend
+        // deletion preview confirms that the selected screen is gone.
+        if (
+          sameWorkspace() &&
+          Array.isArray(catalog?.data) &&
+          !catalog.data.some((item) => item.name === target.name) &&
+          (await request(
+            `${path}/deletion-preview`,
+            "GET",
+            undefined,
+            fresh,
+          ).then(() => false, isReadNotFound))
+        )
+          verifiedCatalog = catalog;
+      }
+      if (!sameWorkspace()) return;
+      if (!verifiedCatalog) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : t("No se pudo eliminar la pantalla."),
+        );
+        throw error;
+      }
+    }
+    if (!sameWorkspace()) return;
+    await activeQueryClient.cancelQueries({
+      queryKey: catalogKey,
+      exact: true,
+    });
+    if (!sameWorkspace()) return;
+    const previous = activeQueryClient.getQueryData<ScreenCatalog>(catalogKey);
+    const before = previous?.data ?? objects;
+    const deletedNames = new Set(receipt?.deletedObjects ?? [target.name]);
+    const remaining =
+      verifiedCatalog?.data ??
+      before.filter((item) => !deletedNames.has(item.name));
+    activeQueryClient.setQueryData(
+      catalogKey,
+      verifiedCatalog ?? {
+        ...previous,
+        data: remaining,
+      },
+    );
+    await refresh().catch(() => undefined);
+    if (!sameWorkspace()) return;
+    if (
+      receipt &&
+      (receipt.deletedObjects.length > 1 || options.deleteRelated)
+    ) {
+      toast.success(
+        t("Se eliminaron %{value0} pantallas y %{value1} registros", {
+          value0: receipt.deletedObjects.length,
+          value1: receipt.deletedRecords,
+        }),
+      );
+    } else if (receipt && receipt.deletedRecords > 0) {
+      toast.success(
+        t("Se eliminaron %{value0} registros de la pantalla «%{value1}»", {
+          value0: receipt.deletedRecords,
+          value1: target.label,
+        }),
+      );
+    } else {
+      toast.success(
+        t("Pantalla «%{value0}» eliminada permanentemente", {
+          value0: target.label,
+        }),
+      );
+    }
+    const requested = latestLocation.current.get("object");
+    if (
+      requested &&
+      (deletedNames.has(requested) ||
+        (before.some((item) => item.name === requested) &&
+          !remaining.some((item) => item.name === requested)))
+    ) {
+      const nextVisible = sortScreens(
+        remaining.filter((item) => !isObjectHidden(item)),
+      )[0];
+      navigate(nextVisible?.name ?? remaining[0]?.name, "admin");
     }
   };
   useEffect(() => {
@@ -1551,7 +1646,7 @@ function App({
                 !currentVersionedEdit ||
                 !target ||
                 typeof target._version !== "number" ||
-                (status !== 409 && !attachmentSaveMayHaveCommitted(error)) ||
+                (status !== 409 && !writeMayHaveCommitted(error)) ||
                 !currentEditor()
               )
                 return refreshPendingUploadsAfterFailure(error);

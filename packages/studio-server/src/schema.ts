@@ -710,6 +710,7 @@ type DeletionObjectRow = {
   label: string;
   description: string;
   config: string;
+  created_at: string;
   version: number;
 };
 
@@ -751,7 +752,7 @@ async function screenDeletionSnapshot(
 ) {
   const { results: objectRows } = await db
     .prepare(
-      `SELECT name,label,description,${dialectFor(db).name === "postgres" ? "config::text" : "config"} AS config,version FROM studio_objects WHERE tenant_id=? ORDER BY name`,
+      `SELECT name,label,description,${dialectFor(db).name === "postgres" ? "config::text" : "config"} AS config,created_at,version FROM studio_objects WHERE tenant_id=? ORDER BY name`,
     )
     .bind(tenant)
     .all<DeletionObjectRow>();
@@ -855,6 +856,7 @@ async function screenDeletionSnapshot(
       row.name,
       row.label,
       row.config,
+      row.created_at,
       row.version,
     ]),
     screens: screens.map((screen) => [
@@ -1144,9 +1146,9 @@ export async function deleteObject(
       const versionGuard = guard(
         db,
         dialectFor(db).name === "postgres"
-          ? "SELECT version=? AND label=? AND config::jsonb=?::jsonb FROM studio_objects WHERE tenant_id=? AND name=?"
-          : "SELECT version=? AND label=? AND config=? FROM studio_objects WHERE tenant_id=? AND name=?",
-        [row.version, row.label, row.config, tenant, row.name],
+          ? "SELECT version=? AND label=? AND config::jsonb=?::jsonb AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?"
+          : "SELECT version=? AND label=? AND config=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
+        [row.version, row.label, row.config, row.created_at, tenant, row.name],
       );
       statements.push(versionGuard.start);
       guardEnds.push(versionGuard.end);

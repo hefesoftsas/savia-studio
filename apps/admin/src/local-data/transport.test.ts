@@ -514,6 +514,72 @@ it("always refreshes deletion previews from the backend and never falls back on 
   expect(network).toHaveBeenCalledTimes(3);
   expect(network).toHaveBeenLastCalledWith(path, { cache: "no-store" });
 });
+
+it("checks the collection catalog on the server when requested without cached data", async () => {
+  const local = { ...store(), scope: "authoritative-object-catalog" };
+  const stale = { data: [{ name: "deleted" }, { name: "remaining" }] };
+  const fresh = { data: [{ name: "remaining" }] };
+  const network = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(stale))
+    .mockResolvedValueOnce(Response.json(fresh))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const transport = createLocalTransport(
+    local as never,
+    network,
+    async () => {},
+  );
+  const path = "/api/objects";
+  const freshRequest = { cache: "no-store" as const };
+  expect(await (await transport(path)).json()).toEqual(stale);
+  expect(await (await transport(path, freshRequest)).json()).toEqual(fresh);
+  expect(network).toHaveBeenLastCalledWith(path, freshRequest);
+  // Later list reads cannot repopulate screens removed by a confirmed delete.
+  expect(await (await transport(path)).json()).toEqual(fresh);
+  await expect(transport(path, freshRequest)).rejects.toThrow(
+    "Failed to fetch",
+  );
+});
+
+it("keeps the verified catalog when an older background read finishes later", async () => {
+  const local = { ...store(), scope: "catalog-revalidation-order" };
+  const stale = { data: [{ name: "deleted" }] };
+  const fresh = { data: [] };
+  let finishBackground!: (response: Response) => void;
+  const background = new Promise<Response>((resolve) => {
+    finishBackground = resolve;
+  });
+  const network = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(stale))
+    .mockReturnValueOnce(background)
+    .mockResolvedValueOnce(Response.json(fresh));
+  const transport = createLocalTransport(
+    local as never,
+    network,
+    async () => {},
+  );
+  const path = "/api/objects";
+  const initialTime = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(initialTime);
+  try {
+    expect(await (await transport(path)).json()).toEqual(stale);
+    clock.mockReturnValue(initialTime + 61_000);
+    expect(await (await transport(path)).json()).toEqual(stale);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(await (await transport(path, { cache: "no-store" })).json()).toEqual(
+      fresh,
+    );
+    const olderResponse = Response.json(stale);
+    const readBody = vi.spyOn(olderResponse, "json");
+    finishBackground(olderResponse);
+    await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+    expect(await (await transport(path)).json()).toEqual(fresh);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("preserves an explicit delete version for server conflict detection", async () => {
   const local = store();
   const transport = createLocalTransport(
