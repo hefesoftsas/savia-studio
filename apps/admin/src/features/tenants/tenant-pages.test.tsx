@@ -644,6 +644,54 @@ describe("generic tenant pages", () => {
     expect(screen.getByRole("link", { name: "Nuevo tenant" })).toBeVisible();
   });
 
+  it("keeps tenant details, sorting, and actions accessible on a phone", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(360);
+    open("/tenants");
+    const appServices = services();
+    const user = userEvent.setup();
+    vi.mocked(appServices.dataProvider.getList).mockImplementation((resource) =>
+      Promise.resolve({
+        data: resource === "tenants" ? [tenant, platformTenant] : [],
+        total: resource === "tenants" ? 2 : 0,
+      }),
+    );
+    await renderApp(appServices);
+
+    const commercial = within(
+      (await screen.findByRole("link", { name: /^Comunidad/ })).closest("li")!,
+    );
+    expect(commercial.getByText("comunidad")).toBeVisible();
+    expect(commercial.getByText("Comercial")).toBeVisible();
+    expect(commercial.getByText("Activo")).toBeVisible();
+    expect(
+      await commercial.findByRole("link", { name: /editar/i }),
+    ).toHaveAttribute("href", "#/tenants/101");
+    const internalLink = screen.getByRole("link", {
+      name: /^Plataforma Savia/,
+    });
+    const internal = within(internalLink.closest("li")!);
+    expect(internal.getByText("savia-platform")).toBeVisible();
+    expect(internal.getByText("Interno")).toBeVisible();
+    expect(internal.queryByRole("link", { name: /editar/i })).toBeNull();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /ordenar/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Identificador/ }));
+    await waitFor(() =>
+      expect(appServices.dataProvider.getList).toHaveBeenCalledWith(
+        "tenants",
+        expect.objectContaining({ sort: { field: "idSlug", order: "ASC" } }),
+      ),
+    );
+
+    await user.click(screen.getByRole("link", { name: /^Plataforma Savia/ }));
+    await waitFor(() => {
+      const [, query = ""] = window.location.hash.split("?");
+      expect(window.location.hash).toContain("#/users");
+      expect(new URLSearchParams(query).get("filter")).toBe('{"tenantId":0}');
+    });
+  });
+
   it("opens the users list scoped to the selected tenant", async () => {
     open("/tenants");
     const user = userEvent.setup();
