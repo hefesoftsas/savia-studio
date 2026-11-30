@@ -103,10 +103,10 @@ Studio routes use `/v1/studio/<tenantId>/api/*`; navigation uses `tenantId`.
 Tenant `0` is reserved for platform administration. Its detail page is
 read-only and links to the platform users list. The platform console opens at
 **Tenants** and keeps tenant, user, role, account, and shared service settings
-available. In the hosted platform console, operational links such as
-Appointments, Pages, My Day, and Office return to tenant management. Local
-deployments and branch Previews without dedicated tenant domains still support
-[same-origin Bookings links](tenant-booking.md).
+available. In the hosted platform console, operational links such as Pages,
+My Day, and Office return to tenant management. Bookings links open the
+[organization picker](tenant-booking.md). Local deployments and branch Previews
+without dedicated tenant domains support selection on the same origin.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,

@@ -228,10 +228,11 @@ describe("App", () => {
     },
   );
 
-  it("redirects hosted platform bookings links to tenant management", async () => {
+  it("opens the hosted platform Bookings picker with the requested view", async () => {
     const originalUrl = window.location.href;
+    const query = "tab=reservations&date=2026-11-25&tenantId=42";
     jsdom.reconfigure({
-      url: "https://savia-preview.hefesoft.com/#/bookings?tenantId=42",
+      url: `https://savia-preview.hefesoft.com/#/bookings?${query}`,
     });
     try {
       const services = createServices();
@@ -239,19 +240,85 @@ describe("App", () => {
         canManageIdentity: true,
         memberships: [],
       });
+      const get = vi.mocked(services.apiClient.get);
+      const fallback = get.getMockImplementation()!;
+      get.mockImplementation((path, options) => {
+        if (path === "/v1/tenants")
+          return Promise.resolve({
+            data: [
+              {
+                id: 42,
+                name: "Clinic fixture",
+                idSlug: "clinic-fixture",
+                kind: "commercial",
+                isActive: true,
+              },
+              {
+                id: 43,
+                name: "Restricted clinic",
+                idSlug: "restricted-clinic",
+                kind: "commercial",
+                isActive: true,
+              },
+            ],
+          }) as ReturnType<typeof get>;
+        return fallback(path, options);
+      });
       render(<App services={services} />);
 
-      await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
-      expect(services.apiClient.get).not.toHaveBeenCalledWith(
-        expect.stringMatching(
-          /^\/v1\/(workspace-options|tenants\/42\/booking)/,
+      expect(
+        await screen.findByRole(
+          "link",
+          { name: /Clinic fixture/ },
+          { timeout: 5000 },
         ),
+      ).toHaveAttribute(
+        "href",
+        "https://clinic-fixture.savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
+      );
+      expect(window.location.hash).toBe(`#/bookings?${query}`);
+      expect(
+        screen.queryByRole("link", { name: /Restricted clinic/ }),
+      ).toBeNull();
+      expect(get).not.toHaveBeenCalledWith(
+        "/v1/tenants/42/booking",
         expect.anything(),
       );
     } finally {
       cleanup();
       jsdom.reconfigure({ url: originalUrl });
     }
+  });
+
+  it("keeps the Bookings destination when the workspace options check requires sign-in", async () => {
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) =>
+      path === "/v1/workspace-options"
+        ? Promise.reject(
+            new ApiClientError(401, "UNAUTHORIZED", "Expired session"),
+          )
+        : fallback(path, options),
+    );
+    const query = "tab=reservations&date=2026-11-25&tenantId=42";
+    window.location.hash = `#/bookings?${query}`;
+
+    render(<App services={services} />);
+
+    const link = await screen.findByRole(
+      "link",
+      { name: "Volver a iniciar sesión" },
+      { timeout: 5000 },
+    );
+    const authorize = new URL((link as HTMLAnchorElement).href);
+    expect(authorize.pathname).toBe("/api/auth/admin/authorize");
+    expect(authorize.searchParams.get("resume")).toBe("bookings");
+    expect(authorize.searchParams.get("booking_query")).toBe(query);
+    expect(get).not.toHaveBeenCalledWith(
+      "/v1/tenants/42/booking",
+      expect.anything(),
+    );
   });
 
   it("links from tenant management to the selected commercial tenant in Studio", async () => {
