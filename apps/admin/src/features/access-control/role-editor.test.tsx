@@ -311,11 +311,16 @@ const creator: AccessPredicate = {
   op: "eq",
   value: { variable: "principalId" },
 };
+const incompleteCondition: AccessPredicate = {
+  field: "",
+  op: "eq",
+  value: { literal: "" },
+};
 
 it.each<{
   description: string;
   value: AccessPredicate;
-  mode: "and" | "or";
+  mode: "and" | "or" | "condition";
   expected: AccessPredicate;
 }>([
   {
@@ -346,7 +351,25 @@ it.each<{
     description: "starting a group from all records",
     value: { all: true },
     mode: "or",
-    expected: { or: [{ field: "", op: "eq", value: { literal: "" } }] },
+    expected: { or: [incompleteCondition] },
+  },
+  {
+    description: "unwrapping a group with one field filter",
+    value: { and: [{ or: [threshold] }] },
+    mode: "condition",
+    expected: threshold,
+  },
+  {
+    description: "replacing a group with multiple filters",
+    value: { and: [threshold, creator] },
+    mode: "condition",
+    expected: incompleteCondition,
+  },
+  {
+    description: "replacing a creator preset with a field filter",
+    value: { and: [creator] },
+    mode: "condition",
+    expected: incompleteCondition,
   },
 ])(
   "preserves saved conditions while $description",
@@ -371,6 +394,39 @@ it.each<{
       target: { value: mode },
     });
     expect(changed).toHaveBeenCalledExactlyOnceWith(expected);
+  },
+);
+
+it.each([
+  { comparison: "eq", expected: { literal: null } },
+  { comparison: "gt", expected: { literal: Number.NaN } },
+] as const)(
+  "switches a single-value membership to $comparison safely",
+  ({ comparison, expected }) => {
+    const changed = vi.fn();
+    render(
+      <PredicateEditor
+        value={{ field: "score", op: "in", values: [{ literal: null }] }}
+        onChange={changed}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Comparison"), {
+      target: { value: comparison },
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      field: "score",
+      op: comparison,
+      value: expected,
+    });
   },
 );
 
