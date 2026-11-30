@@ -63,9 +63,13 @@ it("does not save an incomplete OR condition as unrestricted access", async () =
   expect(onSave).not.toHaveBeenCalled();
 });
 
-it.each(["Percentage", "Rating", "Currency"])(
+it.each([
+  ["Percentage", "4", 4],
+  ["Rating", "0", 0],
+  ["Currency", "3.75", 3.75],
+] as const)(
   "sends numeric permission literals for %s",
-  async (fieldType) => {
+  async (fieldType, input, literal) => {
     const { GrantEditor } = await import("./grant-editor");
     const change = vi.fn();
     render(
@@ -91,15 +95,93 @@ it.each(["Percentage", "Rating", "Currency"])(
       />,
     );
     fireEvent.change(screen.getByLabelText("Condition value"), {
-      target: { value: "4" },
+      target: { value: input },
     });
     expect(change).toHaveBeenCalledWith([
       expect.objectContaining({
-        predicate: { field: "score", op: "gte", value: { literal: 4 } },
+        predicate: { field: "score", op: "gte", value: { literal } },
       }),
     ]);
   },
 );
+
+it("keeps an incomplete numeric condition editable and blocks saving it", async () => {
+  const onSave = vi.fn().mockResolvedValue({ id: "new-role" });
+  render(
+    <RoleEditor
+      scope="tenant:101"
+      revision={1}
+      catalog={[
+        {
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        },
+      ]}
+      onSave={onSave}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Role name"), {
+    target: { value: "reviewer" },
+  });
+  fireEvent.change(screen.getByLabelText("Display name"), {
+    target: { value: "Reviewer" },
+  });
+  fireEvent.click(screen.getByLabelText("Read"));
+  fireEvent.change(screen.getByLabelText("Record scope"), {
+    target: { value: "and" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+  for (const field of screen.getAllByLabelText("Condition field")) {
+    fireEvent.change(field, { target: { value: "score" } });
+  }
+  const values = screen.getAllByLabelText("Condition value");
+  const value = values[1]!;
+  fireEvent.change(values[0]!, { target: { value: "0" } });
+  const save = screen.getByRole("button", { name: "Save role" });
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.change(value, { target: { value: "7" } });
+  fireEvent.change(value, { target: { value: "" } });
+  expect(value).toHaveValue("");
+  fireEvent.click(save);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Complete every record condition",
+  );
+  expect(onSave).not.toHaveBeenCalled();
+
+  fireEvent.change(value, { target: { value: "-" } });
+  expect(value).toHaveValue("-");
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Remove condition" })[0]!,
+  );
+  const remaining = screen.getByLabelText("Condition value");
+  expect(remaining).toHaveValue("-");
+  fireEvent.change(remaining, { target: { value: "-12." } });
+  expect(remaining).toHaveValue("-12.");
+  fireEvent.change(remaining, { target: { value: "-12.5" } });
+  fireEvent.click(save);
+  await vi.waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grants: [
+          expect.objectContaining({
+            predicate: {
+              and: [{ field: "score", op: "eq", value: { literal: -12.5 } }],
+            },
+          }),
+        ],
+      }),
+      undefined,
+    ),
+  );
+});
 
 it("submits a new role from the header action and normalizes its identifier", async () => {
   const onSave = vi.fn().mockResolvedValue({ id: "new-role" });

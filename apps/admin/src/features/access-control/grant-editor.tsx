@@ -1,11 +1,17 @@
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import type { AccessCatalog, RoleInput } from "@/api/access-control-client";
 import type { AccessPredicate } from "@savia/studio-shared/access-control";
 type Grant = RoleInput["grants"][number];
+const isNumericField = (entry: AccessCatalog[number], field: string) =>
+  ["Number", "Currency", "Percentage", "Rating"].includes(
+    entry.fieldTypes[field],
+  );
+
 const emptyCondition = (): AccessPredicate => ({
   field: "",
   op: "eq",
@@ -17,12 +23,27 @@ export function PredicateEditor({
   value,
   onChange,
   entry,
+  numericDrafts,
 }: {
   value: AccessPredicate;
   onChange: (p: AccessPredicate) => void;
   entry: AccessCatalog[number];
+  numericDrafts?: WeakMap<AccessPredicate, string>;
 }) {
   const t = useMessages(accessMessages);
+  const [editedNumbers] = useState(
+    () => numericDrafts ?? new WeakMap<AccessPredicate, string>(),
+  );
+  const numeric = "field" in value && isNumericField(entry, value.field);
+  const literal =
+    "value" in value && "literal" in value.value ? value.value.literal : null;
+  const displayLiteral =
+    typeof literal === "number" && !Number.isFinite(literal)
+      ? ""
+      : String(literal ?? "");
+  const inputValue = numeric
+    ? (editedNumbers.get(value) ?? displayLiteral)
+    : displayLiteral;
   const mode =
     "all" in value
       ? "all"
@@ -77,6 +98,7 @@ export function PredicateEditor({
               <PredicateEditor
                 entry={entry}
                 value={p}
+                numericDrafts={editedNumbers}
                 onChange={(next) => {
                   const children = [...("and" in value ? value.and : value.or)];
                   children[i] = next;
@@ -136,7 +158,11 @@ export function PredicateEditor({
               onChange({
                 field: e.target.value,
                 op: "eq",
-                value: { literal: "" },
+                value: {
+                  literal: isNumericField(entry, e.target.value)
+                    ? Number.NaN
+                    : "",
+                },
               })
             }
           >
@@ -153,7 +179,7 @@ export function PredicateEditor({
               onChange({
                 field: value.field,
                 op: e.target.value as "eq",
-                value: { literal: "" },
+                value: { literal: numeric ? Number.NaN : "" },
               })
             }
           >
@@ -166,27 +192,24 @@ export function PredicateEditor({
           <Input
             aria-label={t("Condition value")}
             className="w-full min-w-0 sm:w-40"
-            value={
-              "value" in value && "literal" in value.value
-                ? String(value.value.literal ?? "")
-                : ""
-            }
-            onChange={(e) =>
-              onChange({
+            value={inputValue}
+            onChange={(e) => {
+              const text = e.target.value;
+              // An incomplete number fails role validation and remains editable as text.
+              const next: AccessPredicate = {
                 field: value.field,
                 op: value.op === "in" ? "eq" : value.op,
                 value: {
-                  literal: [
-                    "Number",
-                    "Currency",
-                    "Percentage",
-                    "Rating",
-                  ].includes(entry.fieldTypes[value.field])
-                    ? Number(e.target.value)
-                    : e.target.value,
+                  literal: numeric
+                    ? text.trim()
+                      ? Number(text)
+                      : Number.NaN
+                    : text,
                 },
-              })
-            }
+              };
+              if (numeric) editedNumbers.set(next, text);
+              onChange(next);
+            }}
           />
         </div>
       )}
@@ -203,6 +226,9 @@ export function GrantEditor({
   onChange: (grants: Grant[]) => void;
 }) {
   const t = useMessages(accessMessages);
+  const [numericDrafts] = useState(
+    () => new WeakMap<AccessPredicate, string>(),
+  );
   return (
     <section className="space-y-4 border-t py-5">
       <div>
@@ -261,6 +287,7 @@ export function GrantEditor({
             <PredicateEditor
               entry={entry}
               value={grant.predicate as AccessPredicate}
+              numericDrafts={numericDrafts}
               onChange={(predicate) =>
                 onChange(
                   grants.map((g, i) =>
