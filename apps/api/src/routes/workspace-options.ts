@@ -21,6 +21,9 @@ const ruleSchema = z
     roleIds: z.array(z.string().min(1)).nullable(),
   })
   .strict();
+const putRuleSchema = ruleSchema
+  .extend({ expectedRule: ruleSchema.optional() })
+  .strict();
 const rulesSchema = z.object({
   bookings: ruleSchema,
   pages: ruleSchema,
@@ -54,6 +57,24 @@ const readRule = (row: StoredRule): Rule => ({
   enabled: row.enabled === 1,
   roleIds: row.role_ids === null ? null : JSON.parse(row.role_ids),
 });
+function sameRule(left: Rule, right: Rule) {
+  if (left.enabled !== right.enabled) return false;
+  if (left.roleIds === null || right.roleIds === null)
+    return left.roleIds === right.roleIds;
+  const savedIds = new Set(left.roleIds);
+  return (
+    savedIds.size === new Set(right.roleIds).size &&
+    right.roleIds.every((id) => savedIds.has(id))
+  );
+}
+
+function workspaceOptionConflict() {
+  return new AccessControlError(
+    409,
+    "WORKSPACE_OPTION_CONFLICT",
+    "This workspace option changed. Reload it and try again.",
+  );
+}
 const roleScope = (id: number) => `tenant:${id}`;
 const platformRoleId = (id: number) => `builtin:tenant:${id}:platform_admin`;
 
@@ -125,14 +146,16 @@ async function saveRule(
   actor: AppActor,
   tenantId: number,
   optionId: OptionId,
-  rule: Rule,
+  rule: z.infer<typeof putRuleSchema>,
 ): Promise<Rule> {
   const access = await db
     .prepare(`SELECT t.id ${managementScope}`)
     .bind(...managementParameters(actor, tenantId))
     .first();
   if (!access) return denyAccess();
-  const roleIds = rule.roleIds === null ? null : [...new Set(rule.roleIds)];
+  const { expectedRule, ...nextRule } = rule;
+  const roleIds =
+    nextRule.roleIds === null ? null : [...new Set(nextRule.roleIds)];
   if (roleIds) {
     const available = new Set(
       (await configurableRoles(db, tenantId)).map(({ id }) => id),
@@ -144,21 +167,81 @@ async function saveRule(
         "Select active roles in this tenant.",
       );
   }
-  const row = await db
-    .prepare(
-      `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
-     SELECT t.id,?,?,? ${managementScope}
-     ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
-     RETURNING option_id,enabled,role_ids`,
-    )
-    .bind(
-      optionId,
-      Number(rule.enabled),
-      roleIds === null ? null : JSON.stringify(roleIds),
-      ...managementParameters(actor, tenantId),
-    )
-    .first<StoredRule>();
-  if (!row) return denyAccess();
+  const nextRoleIds = roleIds === null ? null : JSON.stringify(roleIds);
+  let row: StoredRule | null;
+  if (expectedRule === undefined) {
+    row = await db
+      .prepare(
+        `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
+       SELECT t.id,?,?,? ${managementScope}
+       ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
+       RETURNING option_id,enabled,role_ids`,
+      )
+      .bind(
+        optionId,
+        Number(nextRule.enabled),
+        nextRoleIds,
+        ...managementParameters(actor, tenantId),
+      )
+      .first<StoredRule>();
+  } else {
+    const existing = await db
+      .prepare(
+        "SELECT option_id,enabled,role_ids FROM workspace_options WHERE tenant_id=? AND option_id=?",
+      )
+      .bind(tenantId, optionId)
+      .first<StoredRule>();
+    const currentRule = existing ? readRule(existing) : defaultRule;
+    if (!sameRule(currentRule, expectedRule)) throw workspaceOptionConflict();
+    if (existing) {
+      row = await db
+        .prepare(
+          `UPDATE workspace_options SET enabled=?,role_ids=?
+         WHERE tenant_id=? AND option_id=? AND enabled=?
+           AND (role_ids=? OR (role_ids IS NULL AND CAST(? AS TEXT) IS NULL))
+           AND EXISTS (SELECT t.id ${managementScope})
+         RETURNING option_id,enabled,role_ids`,
+        )
+        .bind(
+          Number(nextRule.enabled),
+          nextRoleIds,
+          tenantId,
+          optionId,
+          existing.enabled,
+          existing.role_ids,
+          existing.role_ids,
+          ...managementParameters(actor, tenantId),
+        )
+        .first<StoredRule>();
+    } else {
+      row = await db
+        .prepare(
+          `INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids)
+         SELECT t.id,?,?,? ${managementScope}
+         ON CONFLICT(tenant_id,option_id) DO UPDATE SET enabled=excluded.enabled,role_ids=excluded.role_ids
+         WHERE workspace_options.enabled=1 AND workspace_options.role_ids IS NULL
+           AND EXISTS (SELECT t.id ${managementScope})
+         RETURNING option_id,enabled,role_ids`,
+        )
+        .bind(
+          optionId,
+          Number(nextRule.enabled),
+          nextRoleIds,
+          ...managementParameters(actor, tenantId),
+          ...managementParameters(actor, tenantId),
+        )
+        .first<StoredRule>();
+    }
+  }
+  if (!row) {
+    if (expectedRule === undefined) return denyAccess();
+    const stillAuthorized = await db
+      .prepare(`SELECT t.id ${managementScope}`)
+      .bind(...managementParameters(actor, tenantId))
+      .first();
+    if (!stillAuthorized) return denyAccess();
+    throw workspaceOptionConflict();
+  }
   return readRule(row);
 }
 
@@ -285,9 +368,12 @@ const putRoute = createRoute({
   security: [{ oauth2: ["savia.api.write"] }],
   request: {
     params: z.object({ tenantId: tenantIdSchema, optionId: optionIdSchema }),
-    body: { required: true, content: json(ruleSchema) },
+    body: { required: true, content: json(putRuleSchema) },
   },
-  responses: response(ruleSchema),
+  responses: {
+    ...response(ruleSchema),
+    409: { description: "Workspace option changed" },
+  },
 });
 
 export function registerWorkspaceOptionRoutes(

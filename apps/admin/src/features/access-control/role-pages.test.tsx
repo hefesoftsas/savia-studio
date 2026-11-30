@@ -106,10 +106,12 @@ it("saves a role selection for only the selected workspace option", async () => 
               },
             },
     })),
-    put: vi.fn(async (_path: string, rule: typeof pagesRule) => {
-      pagesRule = rule;
-      return { data: rule };
-    }),
+    put: vi.fn(
+      async (_path: string, { enabled, roleIds }: typeof pagesRule) => {
+        pagesRule = { enabled, roleIds };
+        return { data: pagesRule };
+      },
+    ),
   };
   const user = userEvent.setup();
   render(
@@ -129,7 +131,7 @@ it("saves a role selection for only the selected workspace option", async () => 
   expect(await pages.findByRole("status")).toHaveTextContent("Option saved.");
   expect(apiClient.put).toHaveBeenCalledExactlyOnceWith(
     "/v1/tenants/101/workspace-options/pages",
-    { enabled: true, roleIds: ["reviewers"] },
+    { enabled: true, roleIds: ["reviewers"], expectedRule: allowedForAll },
     undefined,
     { expectedSuccessStatus: 200 },
   );

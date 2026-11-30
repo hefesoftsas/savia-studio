@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useTranslate } from "ra-core";
 import { z } from "zod";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
@@ -17,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { workspaceOptionMessages } from "./messages";
 import {
   isTemporaryOptionsError,
@@ -25,8 +31,12 @@ import {
 
 type SettingsResponse =
   paths["/v1/tenants/{tenantId}/workspace-options"]["get"]["responses"][200]["content"]["application/json"];
+type UpdateOption =
+  paths["/v1/tenants/{tenantId}/workspace-options/{optionId}"]["put"];
+type RuleUpdateRequest =
+  UpdateOption["requestBody"]["content"]["application/json"];
 type RuleResponse =
-  paths["/v1/tenants/{tenantId}/workspace-options/{optionId}"]["put"]["responses"][200]["content"]["application/json"];
+  UpdateOption["responses"][200]["content"]["application/json"];
 type OptionId = keyof SettingsResponse["data"]["rules"];
 type Rule = RuleResponse["data"];
 type Role = SettingsResponse["data"]["roles"][number];
@@ -52,6 +62,14 @@ const settingsSchema = z.object({
 const optionIds = Object.keys(settingsSchema.shape.rules.shape) as OptionId[];
 
 const unconfirmedSaveCode = "WORKSPACE_OPTION_SAVE_UNCONFIRMED";
+
+function isWorkspaceOptionConflict(error: unknown) {
+  return (
+    error instanceof ApiClientError &&
+    error.status === 409 &&
+    error.code === "WORKSPACE_OPTION_CONFLICT"
+  );
+}
 
 function isUncertainSave(error: unknown) {
   if (error instanceof ApiClientError && error.status === 429) return false;
@@ -95,39 +113,67 @@ function OptionForm({
   rule,
   roles,
   disabled,
+  busy,
+  mutationKey,
   save,
 }: {
   id: OptionId;
   rule: Rule;
   roles: Role[];
   disabled: boolean;
-  save: (rule: Rule) => Promise<void>;
+  busy: boolean;
+  mutationKey: readonly unknown[];
+  save: (rule: Rule, expectedRule: Rule) => Promise<void>;
 }) {
   const t = useMessages(workspaceOptionMessages);
   const accessText = useMessages(accessMessages);
+  const queryClient = useQueryClient();
   const translate = useTranslate();
   const title = translate(`savia.sidebar.items.${id}`);
-  const [draft, setDraft] = useState<Rule>();
-  const value = draft ?? rule;
+  const [draft, setDraft] = useState<{
+    value: Rule;
+    base: Rule;
+    conflicted?: boolean;
+  }>();
+  const value = draft?.value ?? rule;
   const mutation = useMutation({
-    mutationFn: () =>
-      save({
-        ...value,
-        roleIds:
-          value.roleIds?.filter((id) => roles.some((role) => role.id === id)) ??
-          null,
-      }),
+    mutationKey,
+    mutationFn: ({ value, base }: NonNullable<typeof draft>) =>
+      save(
+        {
+          ...value,
+          roleIds:
+            value.roleIds?.filter((id) =>
+              roles.some((role) => role.id === id),
+            ) ?? null,
+        },
+        base,
+      ),
     onSuccess: () => setDraft(undefined),
+    onError: (error) => {
+      if (isWorkspaceOptionConflict(error)) {
+        setDraft((current) => current && { ...current, conflicted: true });
+      }
+    },
   });
-  const update = (rule: Rule) => {
+  const conflict =
+    draft && (draft.conflicted || !matchesRule(rule, draft.base));
+  const canSave = !disabled && !busy && !mutation.isPending && !conflict;
+  const update = (value: Rule) => {
     mutation.reset();
-    setDraft(rule);
+    setDraft((current) => ({ ...(current ?? { base: rule }), value }));
   };
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (draft && !disabled && !mutation.isPending) mutation.mutate();
+        if (
+          draft &&
+          canSave &&
+          queryClient.isMutating({ mutationKey, exact: true }) === 0
+        ) {
+          mutation.mutate(draft);
+        }
       }}
     >
       <fieldset
@@ -188,14 +234,10 @@ function OptionForm({
           </fieldset>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!draft || mutation.isPending}
-          >
+          <Button type="submit" size="sm" disabled={!draft || !canSave}>
             {t("Save")}
           </Button>
-          {mutation.isError && (
+          {mutation.isError && !conflict && (
             <span role="alert" className="text-sm text-destructive">
               {mutation.error instanceof ApiClientError &&
               mutation.error.code === unconfirmedSaveCode
@@ -209,6 +251,25 @@ function OptionForm({
             </span>
           )}
         </div>
+        {conflict && !mutation.isPending && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-sm">
+              {accessText("The saved option changed. Your draft is preserved.")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setDraft(undefined);
+                mutation.reset();
+              }}
+            >
+              {accessText("Reload and discard draft")}
+            </Button>
+          </div>
+        )}
       </fieldset>
     </form>
   );
@@ -225,8 +286,13 @@ export function WorkspaceOptionsPanel({
   const queryClient = useQueryClient();
   const generation = useSessionGeneration();
   const paused = useSessionReadsPaused();
-  const path = `/v1/tenants/${scope.slice("tenant:".length)}/workspace-options`;
-  const queryKey = ["access-control", "workspace-options", scope, generation];
+  const tenantId = Number(scope.slice("tenant:".length));
+  const path = `/v1/tenants/${tenantId}/workspace-options`;
+  const queryKey = ["workspace-options", "settings", scope, generation];
+  const mutationKey = [...queryKey, "save"];
+  const saving = useIsMutating({ mutationKey, exact: true }) > 0;
+  const isCurrentSession = () =>
+    generation === getSessionGeneration() && !getSessionReadsPaused();
   const settings = useQuery({
     queryKey,
     enabled: !paused,
@@ -240,23 +306,43 @@ export function WorkspaceOptionsPanel({
         (await apiClient.get<SettingsResponse>(path, { signal }))?.data,
       ),
   });
-  async function saveOption(id: OptionId, rule: Rule) {
-    const isCurrentSession = () =>
-      generation === getSessionGeneration() && !getSessionReadsPaused();
+  useRealtimeRefresh({
+    topics: ["settings", "access-control"],
+    tenantId,
+    enabled: !paused,
+    blocked: saving,
+    refreshOnInitialConnect: true,
+    accepts: (event) =>
+      event.topic === "access-control" ||
+      event.collection === "workspace-options",
+    refresh: async () => {
+      if (isCurrentSession()) {
+        await queryClient.invalidateQueries(
+          { queryKey, exact: true },
+          { throwOnError: true },
+        );
+      }
+    },
+  });
+  async function saveOption(id: OptionId, rule: Rule, expectedRule: Rule) {
+    const body: RuleUpdateRequest = { ...rule, expectedRule };
+    const availability = { queryKey: workspaceOptionAvailabilityKey };
     try {
-      await apiClient.put(`${path}/${id}`, rule, undefined, {
+      await apiClient.put(`${path}/${id}`, body, undefined, {
         expectedSuccessStatus: 200,
       });
     } catch (error) {
       if (!isCurrentSession()) return;
       if (isReadAccessDenied(error))
         void queryClient.resetQueries({ queryKey, exact: true });
+      if (isWorkspaceOptionConflict(error)) {
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+        void queryClient.invalidateQueries(availability);
+      }
       if (!isUncertainSave(error)) throw error;
     }
     if (!isCurrentSession()) return;
-    void queryClient.invalidateQueries({
-      queryKey: workspaceOptionAvailabilityKey,
-    });
+    void queryClient.invalidateQueries(availability);
 
     try {
       await queryClient.invalidateQueries(
@@ -309,7 +395,9 @@ export function WorkspaceOptionsPanel({
             rule={rules[id]}
             roles={roles}
             disabled={settings.isError}
-            save={(rule) => saveOption(id, rule)}
+            busy={settings.isFetching || saving}
+            mutationKey={mutationKey}
+            save={(rule, expectedRule) => saveOption(id, rule, expectedRule)}
           />
         ))}
       </div>

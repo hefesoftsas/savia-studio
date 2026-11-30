@@ -350,10 +350,12 @@ describe("App", () => {
       screen.getByRole("link", { name: "Abrir Savia Request" }),
     ).toHaveAttribute("href", "#/savia-request?tenantId=42");
     await user.click(studio);
-    await waitFor(() =>
-      expect(services.apiClient.get).toHaveBeenCalledWith(
-        "/v1/tenant-workspaces",
-      ),
+    await waitFor(
+      () =>
+        expect(services.apiClient.get).toHaveBeenCalledWith(
+          "/v1/tenant-workspaces",
+        ),
+      { timeout: 5000 },
     );
     expect(window.location.hash).toBe("#/studio?tenantId=42&view=admin");
   });

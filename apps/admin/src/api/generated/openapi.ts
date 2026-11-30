@@ -21575,6 +21575,10 @@ export interface paths {
           "application/json": {
             enabled: boolean;
             roleIds: string[] | null;
+            expectedRule?: {
+              enabled: boolean;
+              roleIds: string[] | null;
+            };
           };
         };
       };
@@ -21602,6 +21606,13 @@ export interface paths {
         };
         /** @description Access denied */
         403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Workspace option changed */
+        409: {
           headers: {
             [name: string]: unknown;
           };
