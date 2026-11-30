@@ -159,3 +159,32 @@ it("keeps the saved palette when the user changes mode during hydration", async 
   });
   expect(document.documentElement).toHaveAttribute("data-color-theme", "amber");
 });
+
+it("keeps a failed palette selection when the next mode change is saved", async () => {
+  stubBranding();
+  const { preferences, services } = stubPreferences({
+    ...personalAppearance,
+    theme: "dark",
+  });
+  preferences.saveAppearance.mockRejectedValueOnce(new Error("Unavailable"));
+  render(tree(services));
+  await act(async () => {});
+
+  fireEvent.click(screen.getByRole("button", { name: "Teal" }));
+  await waitFor(() =>
+    expect(preferences.saveAppearance).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    window.dispatchEvent(new Event("savia:account-changed"));
+  });
+  expect(document.documentElement).toHaveAttribute("data-color-theme", "teal");
+
+  fireEvent.click(screen.getByRole("button", { name: "Light" }));
+  await waitFor(() =>
+    expect(preferences.saveAppearance).toHaveBeenLastCalledWith({
+      version: 1,
+      theme: "light",
+      colorTheme: "teal",
+    }),
+  );
+});
