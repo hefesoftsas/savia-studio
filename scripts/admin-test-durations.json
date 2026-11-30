@@ -29,7 +29,6 @@
   "src/bootstrap.test.tsx": 3350,
   "src/companion-downloads-catalog.test.ts": 550,
   "src/components/admin/app-sidebar.test.tsx": 21050,
-  "src/components/admin/appearance-cache.test.ts": 550,
   "src/components/admin/appearance-controls.test.tsx": 2100,
   "src/components/admin/appearance-preferences-sync.test.tsx": 600,
   "src/components/admin/data-table-virtual.test.tsx": 1000,

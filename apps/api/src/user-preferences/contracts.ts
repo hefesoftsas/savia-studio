@@ -1,3 +1,4 @@
+import { isColorTheme, type ColorTheme } from "@savia/tenant-host/color-theme";
 import type { MyDayWidgetsLayout } from "@savia/studio-shared/my-day-widgets";
 
 export const sidebarNavigationSectionIds = [
@@ -129,26 +130,7 @@ export type UserPreferencesRepository = {
   ): Promise<MyDayWidgetsLayout>;
 };
 
-export const appearanceColorThemeIds = [
-  "emerald",
-  "blue",
-  "indigo",
-  "violet",
-  "rose",
-  "teal",
-  "sky",
-  "orange",
-  "amber",
-  "neutral",
-  "stone",
-  "zinc",
-  "mauve",
-  "olive",
-  "mist",
-  "taupe",
-] as const;
-
-export type AppearanceColorTheme = (typeof appearanceColorThemeIds)[number];
+export type AppearanceColorTheme = ColorTheme;
 export type AppearanceThemeMode = "light" | "dark" | "system";
 
 export type AppearancePreferences = {
@@ -181,16 +163,13 @@ export function parseAppearancePreferences(
   ) {
     throw new AppearancePreferencesError("Appearance theme mode is invalid");
   }
-  if (
-    typeof value.colorTheme !== "string" ||
-    !(appearanceColorThemeIds as readonly string[]).includes(value.colorTheme)
-  ) {
+  if (!isColorTheme(value.colorTheme)) {
     throw new AppearancePreferencesError("Appearance color theme is invalid");
   }
   return {
     version: 1,
     theme: value.theme,
-    colorTheme: value.colorTheme as AppearanceColorTheme,
+    colorTheme: value.colorTheme,
   };
 }
 

@@ -51,7 +51,6 @@ it("precaches record routes and their static closure without traversing optional
       ["main.css"],
     ),
     "private-app.js": chunk("private-app.js", "/src/app.tsx", ["shared.js"]),
-    "appearance.js": chunk("appearance.js", "/admin/appearance-cache.ts"),
     "registration.js": chunk(
       "registration.js",
       "/pwa/register-service-worker.ts",
@@ -88,7 +87,6 @@ it("precaches record routes and their static closure without traversing optional
     [
       "entry.js",
       "private-app.js",
-      "appearance.js",
       "registration.js",
       "crm.js",
       "records.js",

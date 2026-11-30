@@ -6,6 +6,8 @@ import {
 } from "../src/branding";
 it("only accepts the public identity and owned asset URL shape", () => {
   const value = defaultTenantBranding("Agency");
+  expect(value.defaultColorTheme).toBe("emerald");
+  expect(value.defaultThemeMode).toBe("light");
   expect(value.loginAnimationUrl).toBeNull();
   expect(parseTenantBranding(JSON.stringify(value))).toEqual(value);
   expect(parseTenantBranding({ ...value, secret: "hidden" })).toBeNull();
@@ -25,6 +27,21 @@ it("only accepts the public identity and owned asset URL shape", () => {
         "/api/public/tenant-branding/assets/1/12345678-1234-4234-8234-123456789012",
     }),
   ).not.toBeNull();
+});
+it("defaults legacy appearance values and rejects unsupported appearance values", () => {
+  const value = defaultTenantBranding("Agency");
+  const {
+    defaultColorTheme: _colorTheme,
+    defaultThemeMode: _themeMode,
+    ...legacy
+  } = value;
+  expect(parseTenantBranding(legacy)).toEqual(value);
+  expect(
+    parseTenantBranding({ ...value, defaultColorTheme: "coral" }),
+  ).toBeNull();
+  expect(
+    parseTenantBranding({ ...value, defaultThemeMode: "system" }),
+  ).toBeNull();
 });
 it("accepts owned login animation URLs and defaults legacy records", () => {
   const value = defaultTenantBranding("Agency");

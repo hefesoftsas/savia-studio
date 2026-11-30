@@ -101,31 +101,6 @@
           }
         }
 
-        try {
-          var raw = localStorage.getItem("savia.appearance");
-          if (raw) {
-            var appearance = JSON.parse(raw);
-            if (appearance && appearance.colorTheme) {
-              root.dataset.colorTheme = appearance.colorTheme;
-            }
-            if (
-              appearance &&
-              (appearance.theme === "dark" ||
-                (appearance.theme === "system" &&
-                  window.matchMedia("(prefers-color-scheme: dark)").matches))
-            ) {
-              root.classList.add("dark");
-            } else if (
-              appearance &&
-              (appearance.theme === "light" ||
-                (appearance.theme === "system" &&
-                  !window.matchMedia("(prefers-color-scheme: dark)").matches))
-            ) {
-              root.classList.remove("dark");
-            }
-          }
-        } catch (_) {}
-
         syncThemeColor();
         new MutationObserver(syncThemeColor).observe(root, {
           attributes: true,

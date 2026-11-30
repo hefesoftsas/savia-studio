@@ -5,7 +5,10 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { authenticationMiddleware } from "../src/auth/middleware";
 import { platformAdministratorAuthenticator } from "./auth-fixtures";
 import { registerTenantBrandingRoutes } from "../src/tenant-branding/routes";
-import { tenantBrandingContextForRequest } from "../src/tenant-branding/service";
+import {
+  tenantBrandingContextForRequest,
+  type TenantBrandingConfig,
+} from "../src/tenant-branding/service";
 import type { Authenticator } from "../src/auth/types";
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -176,6 +179,8 @@ it("saves own tenant branding with optimistic concurrency and safe host projecti
     displayName: "Custom identity",
     loginTitle: "Welcome",
     primaryColor: "#123abc",
+    defaultColorTheme: "violet",
+    defaultThemeMode: "dark",
   };
   const writes = await Promise.all([
     put(instance, t.id, next),
@@ -184,6 +189,10 @@ it("saves own tenant branding with optimistic concurrency and safe host projecti
   expect(writes.map((r) => r.status).sort()).toEqual([200, 409]);
   const current = await read(instance, t.id);
   expect(current.data.version).toBe(1);
+  expect(current.data).toMatchObject({
+    defaultColorTheme: "violet",
+    defaultThemeMode: "dark",
+  });
   const publicResponse = await instance.request(
     "https://" + t.slug + ".savia.test/api/public/tenant-branding",
   );
@@ -196,6 +205,48 @@ it("saves own tenant branding with optimistic concurrency and safe host projecti
       await instance.request("https://savia.test/api/public/tenant-branding")
     ).json(),
   ).toEqual({ data: null });
+});
+it("rejects unsupported workspace default appearance values", async () => {
+  const t = await tenant();
+  const instance = app(member(t.id));
+  const initial = await read(instance, t.id);
+  expect(
+    (await put(instance, t.id, { ...initial.data, defaultColorTheme: "coral" }))
+      .status,
+  ).toBe(400);
+  expect(
+    (await put(instance, t.id, { ...initial.data, defaultThemeMode: "system" }))
+      .status,
+  ).toBe(400);
+});
+it("preserves saved appearance defaults when an older client omits them", async () => {
+  const t = await tenant();
+  const instance = app(member(t.id));
+  const initial = await read(instance, t.id);
+  const configured = await put(instance, t.id, {
+    ...initial.data,
+    defaultColorTheme: "violet",
+    defaultThemeMode: "dark",
+  });
+  expect(configured.status).toBe(200);
+  const saved = (await configured.json()) as { data: TenantBrandingConfig };
+  const {
+    defaultColorTheme: _palette,
+    defaultThemeMode: _mode,
+    ...oldClient
+  } = saved.data;
+  const legacyUpdate = await put(instance, t.id, {
+    ...oldClient,
+    displayName: "Updated by old client",
+  });
+  expect(legacyUpdate.status).toBe(200);
+  expect(await legacyUpdate.json()).toMatchObject({
+    data: {
+      displayName: "Updated by old client",
+      defaultColorTheme: "violet",
+      defaultThemeMode: "dark",
+    },
+  });
 });
 it("defaults older stored branding rows to repeat when they omit the preference", async () => {
   const t = await tenant();

@@ -12,7 +12,9 @@ creation from this page; other users are directed to request access from a platf
 administrator.
 
 The page groups settings into **Identity**, **Login screen**, and **API keys**
-tabs. Identity contains the display name, colors, and logo. Login screen contains
+tabs. Identity contains the display name, colors, logo, and default workspace
+palette and light/dark mode. These defaults apply to accounts that have not saved
+their own appearance. A saved account appearance takes priority. Login screen contains
 the title, welcome message, animation, cover image, and the selected organization's
 assigned Savia URL in a selectable, read-only field. API keys are available only
 to administrators who can manage the tenant's branding. Switching tabs keeps
@@ -65,8 +67,10 @@ the editor and keeps your unsaved changes. Select the file again to retry.
 
 The tenant hostname resolves the public identity. The canonical platform host keeps
 Savia's identity, except authentication pages initiated from a tenant hostname: those
-use the validated OAuth return-origin cookie to retain the tenant identity. Unconfigured tenants use their existing tenant name and default
-colors. Unknown or inactive tenants do not expose a branding record. Branding does
+use the validated OAuth return-origin cookie to retain the tenant identity.
+Unconfigured tenants use their existing tenant name and default colors, with
+emerald and light mode as the workspace appearance defaults. Unknown or inactive
+tenants do not expose a branding record. Branding does
 not grant access to a tenant, bypass hostname checks, or change OAuth, passwords, MFA,
 recovery or consent behavior.
 
@@ -107,11 +111,12 @@ Inside the application, a shared provider reads the public identity for the curr
 host and applies its display name and logo. If a refresh temporarily fails, the
 application keeps the last verified identity for that host in memory. A confirmed
 removal clears the displayed brand. The account menu always offers personal
-palettes, including on branded workspaces. The active personal palette takes priority
-over corporate primary, accent and focus colors; light/dark mode remains personal too.
+palettes, including on branded workspaces. A saved account appearance takes
+priority over the defaults for the active host. The active palette takes priority
+over corporate primary, accent and focus colors.
 Both preferences use the existing account preference synchronization. Choosing a palette
 does not modify the organization's saved branding or another user's preferences.
-Corporate colors remain the fallback on surfaces without an active personal palette,
+Corporate colors remain the fallback on surfaces without an active palette,
 and server-rendered authentication pages retain their tenant identity. Foreground colors
 are computed for contrast, and tenant styles are removed when the provider changes host
 or unmounts. Branding adds no persistent browser cache.

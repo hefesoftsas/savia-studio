@@ -83,8 +83,8 @@ export function TenantBrandingProvider({
       "--accent": branding.accentColor,
       "--accent-foreground": brandingForeground(branding.accentColor),
     };
-    // Corporate colors are a fallback. The personal palette owns these tokens
-    // whenever ThemeProvider (or the initial appearance bootstrap) selects one.
+    // Corporate colors are a fallback. An active personal palette or inherited
+    // workspace default owns these tokens whenever ThemeProvider selects one.
     // A selector handles initial load, palette changes and branding refetches
     // without competing inline styles or browser-specific detection.
     style.textContent = `:root:not([data-color-theme]) {${Object.entries(values)

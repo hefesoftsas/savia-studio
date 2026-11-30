@@ -7,6 +7,7 @@ import {
   activeTenant,
   authorizeBranding,
   brandingSchema,
+  brandingRequestSchema,
   readTenantBranding,
   readTenantBrandingForRequest,
   saveTenantBranding,
@@ -71,7 +72,7 @@ export function registerTenantBrandingRoutes(
         params,
         body: {
           required: true,
-          content: { "application/json": { schema: brandingSchema } },
+          content: { "application/json": { schema: brandingRequestSchema } },
         },
       },
       responses: { 200: response },

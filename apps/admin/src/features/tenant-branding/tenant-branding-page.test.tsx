@@ -34,6 +34,8 @@ const branding = {
   coverUrl: null,
   loginAnimationUrl: null,
   loginAnimationRepeat: true,
+  defaultColorTheme: "emerald",
+  defaultThemeMode: "light",
   version: 1,
 };
 const lottie = JSON.stringify({
@@ -98,6 +100,30 @@ it("previews edits locally, saves explicitly with the loaded version and resets 
   });
   fireEvent.click(screen.getByRole("button", { name: "Descartar cambios" }));
   expect(screen.getByLabelText("Nombre visible")).toHaveValue("Nueva marca");
+});
+it("saves workspace default palette and mode with tenant branding", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({ data: [{ id: 1, name: "Agencia Uno" }] })
+    .mockResolvedValueOnce({ data: branding, canManage: true });
+  const put = vi.fn().mockResolvedValue({ data: { ...branding, version: 2 } });
+  render(<TenantBrandingPage services={service(get, put)} />);
+  await screen.findByLabelText("Nombre visible");
+  fireEvent.change(screen.getByLabelText("Paleta predeterminada"), {
+    target: { value: "violet" },
+  });
+  fireEvent.change(screen.getByLabelText("Modo de color predeterminado"), {
+    target: { value: "dark" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Marca guardada.");
+  expect(put).toHaveBeenCalledWith(
+    "/v1/tenants/1/branding",
+    expect.objectContaining({
+      defaultColorTheme: "violet",
+      defaultThemeMode: "dark",
+    }),
+  );
 });
 it("saves the login animation repeat preference with tenant branding", async () => {
   const get = vi
