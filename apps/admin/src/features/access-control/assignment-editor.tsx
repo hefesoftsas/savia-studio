@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useOnlineStatus } from "@/offline/use-online-status";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import {
@@ -19,6 +20,7 @@ import {
 import { MAX_CUSTOM_ROLES_PER_USER } from "@savia/studio-shared/user-access-limits";
 import { ApiClientError } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useDebouncedSearch } from "@/features/studio-engine/use-debounced-search";
 import type {
   AccessControlClient,
   AccessRole,
@@ -50,8 +52,16 @@ export function AssignmentEditor({
   onSaved: () => void;
 }) {
   const t = useMessages(accessMessages);
-  const [members, setMembers] = useState<Member[]>();
-  const [membersError, setMembersError] = useState(false);
+  const [search, setSearch] = useState("");
+  const enteredSearch = search.trim();
+  const querySearch = useDebouncedSearch(enteredSearch);
+  const [roster, setRoster] = useState<{ search: string; members: Member[] }>();
+  const members = roster?.search === enteredSearch ? roster.members : undefined;
+  const [rosterError, setRosterError] = useState<
+    "access-denied" | { search: string }
+  >();
+  const membersError =
+    rosterError === "access-denied" || rosterError?.search === enteredSearch;
   const [membersRetry, setMembersRetry] = useState(0);
   const [member, setMember] = useState<Member>();
   const principal = member?.id ?? "";
@@ -101,8 +111,8 @@ export function AssignmentEditor({
   }, []);
   const denyRoster = useCallback(() => {
     rosterVersion.current += 1;
-    setMembers(undefined);
-    setMembersError(true);
+    setRoster(undefined);
+    setRosterError("access-denied");
     selectMember();
   }, [selectMember]);
   const closeUnavailableMember = useCallback(
@@ -117,7 +127,15 @@ export function AssignmentEditor({
         error.code === "PRINCIPAL_NOT_FOUND"
       ) {
         rosterVersion.current += 1;
-        setMembers((list) => list?.filter((item) => item.id !== principalId));
+        setRoster(
+          (current) =>
+            current && {
+              ...current,
+              members: current.members.filter(
+                (item) => item.id !== principalId,
+              ),
+            },
+        );
         setMembersRetry((value) => value + 1);
         selectMember();
         setMessage("This user is no longer available in this workspace.");
@@ -142,16 +160,16 @@ export function AssignmentEditor({
     const version = ++rosterVersion.current;
     const isCurrentRead = () =>
       active && rosterVersion.current === version && isCurrentSession();
-    setMembersError(false);
+    setRosterError(undefined);
     client
-      .getMembers(scope)
+      .getMembers(scope, querySearch)
       .then((m) => {
-        if (isCurrentRead()) setMembers(m);
+        if (isCurrentRead()) setRoster({ search: querySearch, members: m });
       })
       .catch((error) => {
         if (!isCurrentRead()) return;
         if (isReadAccessDenied(error)) denyRoster();
-        else setMembersError(true);
+        else setRosterError({ search: querySearch });
       });
     return () => {
       active = false;
@@ -159,6 +177,7 @@ export function AssignmentEditor({
   }, [
     scope,
     client,
+    querySearch,
     remoteVersion,
     membersRetry,
     denyRoster,
@@ -283,32 +302,49 @@ export function AssignmentEditor({
             : message}
         </p>
       )}
-      <label className="grid max-w-md gap-2 text-sm">
-        {t("User")}
-        <select
-          className="h-10 rounded-md border bg-background px-3"
-          value={principal}
-          onChange={(e) =>
-            selectMember(
-              selectableMembers?.find((item) => item.id === e.target.value),
-            )
-          }
-        >
-          <option value="">{t("Select a user")}</option>
-          {selectableMembers?.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.displayName} — {m.email}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="grid max-w-md gap-3">
+        <label className="grid gap-2 text-sm">
+          {t("Search members")}
+          <Input
+            type="search"
+            value={search}
+            maxLength={100}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+        <label className="grid gap-2 text-sm">
+          {t("User")}
+          <select
+            className="h-10 rounded-md border bg-background px-3"
+            disabled={!selectableMembers?.length}
+            value={principal}
+            onChange={(e) =>
+              selectMember(
+                selectableMembers?.find((item) => item.id === e.target.value),
+              )
+            }
+          >
+            <option value="">{t("Select a user")}</option>
+            {selectableMembers?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName} — {m.email}
+              </option>
+            ))}
+          </select>
+        </label>
+        {enteredSearch && members?.length === 0 && !membersError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("No members match your search.")}
+          </p>
+        )}
+      </div>
       <ReadRefreshStatus
         refreshing={!members && !membersError}
         error={
           membersError ? t("Could not load workspace members.") : undefined
         }
         onRetry={() => setMembersRetry((value) => value + 1)}
-        retryDisabled={!online}
+        retryDisabled={!online || enteredSearch !== querySearch}
       />
       {principal && (
         <section className="space-y-2">

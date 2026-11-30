@@ -183,6 +183,123 @@ it("keeps the selected member until refreshed assignments confirm removal", asyn
   expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second");
 });
 
+it("finds members outside the opening list through workspace search", async () => {
+  const first = { id: "first", displayName: "Ada", email: "ada@example.test" };
+  const other = { id: "other", displayName: "Jo", email: "jo@example.test" };
+  const second = {
+    id: "second",
+    displayName: "Sam",
+    email: "sam@example.test",
+  };
+  const getMembers = vi.fn(async (_scope: string, q?: string) =>
+    q === second.email ? [second] : [first, other],
+  );
+  const getAssignments = vi
+    .fn()
+    .mockResolvedValue({ revision: 2, roleIds: ["reader"] });
+  const client = {
+    getMembers,
+    getAssignments,
+    getEffective: async () => ({ grants: [] }),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={
+          [
+            { id: "reader", label: "Reader", enabled: true, protected: false },
+          ] as AccessRole[]
+        }
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  const selector = screen.getByLabelText("User");
+  fireEvent.change(selector, { target: { value: "first" } });
+  const reader = await screen.findByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader).toBeChecked());
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search members" }), {
+    target: { value: ` ${second.email} ` },
+  });
+  expect(
+    screen.queryByRole("option", { name: "Jo — jo@example.test" }),
+  ).toBeNull();
+  expect(selector).toHaveValue("first");
+  await screen.findByRole("option", { name: "Sam — sam@example.test" });
+  expect(getMembers).toHaveBeenLastCalledWith("tenant:101", second.email);
+  expect(selector).toHaveValue("first");
+  expect(reader).toBeChecked();
+  expect(getAssignments).toHaveBeenCalledOnce();
+
+  fireEvent.change(selector, { target: { value: "second" } });
+  await vi.waitFor(() =>
+    expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second"),
+  );
+});
+
+it("retries only the current member search and ignores a delayed older response", async () => {
+  const member = { id: "ada", displayName: "Ada", email: "ada@example.test" };
+  const olderMatch = {
+    id: "sam",
+    displayName: "Sam",
+    email: "sam@example.test",
+  };
+  const latestMatch = { id: "jo", displayName: "Jo", email: "jo@example.test" };
+  let finishOldSearch!: () => void;
+  const getMembers = vi
+    .fn()
+    .mockResolvedValueOnce([member])
+    .mockRejectedValueOnce(new Error("First search failed"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldSearch = () => resolve([olderMatch]);
+        }),
+    )
+    .mockRejectedValueOnce(new Error("Latest search failed"))
+    .mockResolvedValue([latestMatch]);
+  const client = { getMembers } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={[]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  const search = screen.getByRole("searchbox", { name: "Search members" });
+  fireEvent.change(search, { target: { value: "missing" } });
+  await screen.findByRole("button", { name: "Retry" });
+
+  fireEvent.change(search, { target: { value: "sam" } });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await vi.waitFor(() => expect(getMembers).toHaveBeenCalledTimes(3));
+
+  fireEvent.change(search, { target: { value: "jo" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByRole("option", { name: "Jo — jo@example.test" });
+  await act(async () => finishOldSearch());
+
+  expect(getMembers.mock.calls.map(([, q]) => q)).toEqual([
+    "",
+    "missing",
+    "sam",
+    "jo",
+    "jo",
+  ]);
+  expect(
+    screen.queryByRole("option", { name: "Sam — sam@example.test" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
 it.each(["members", "assignments"] as const)(
   "retries a failed %s read independently",
   async (failedRead) => {

@@ -61,11 +61,16 @@ export function createAccessControlClient(client: ApiClient) {
           "&expectedRevision=" +
           expectedRevision,
       ),
-    getMembers: async (scope: string) =>
+    getMembers: async (scope: string, search = "") =>
       (
         await client.get<
           ResponseOf<paths["/v1/access-control/members"]["get"]>
-        >(base + "/members" + query(scope))
+        >(
+          base +
+            "/members" +
+            query(scope) +
+            (search ? "&q=" + encodeURIComponent(search) : ""),
+        )
       ).members,
     getAssignments: (scope: string, principalId: string) =>
       client.get<
