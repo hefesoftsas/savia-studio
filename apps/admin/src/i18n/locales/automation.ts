@@ -2438,6 +2438,11 @@ export const automationMessages = {
     "Refresh catalog",
     "Atualizar catálogo",
   ],
+  "El cambio se guardó. No pudimos actualizar el catálogo.": [
+    "El cambio se guardó. No pudimos actualizar el catálogo.",
+    "The change was saved. We could not refresh the catalog.",
+    "A alteração foi salva. Não foi possível atualizar o catálogo.",
+  ],
   "Cargando paquetes…": [
     "Cargando paquetes…",
     "Loading packages…",

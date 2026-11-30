@@ -4,9 +4,11 @@ import {
   resolveLocalizedContent,
   type LocalizedContent,
 } from "@savia/studio-shared/plugin-localization";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, FileDown, RefreshCw } from "lucide-react";
 import type { StudioObject } from "@savia/studio-shared/metadata";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getSessionGeneration } from "@/auth/session-scope";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +18,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { api } from "./api";
+import { getStudioRuntime } from "./runtime";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 
 type Manifest = {
@@ -69,6 +72,20 @@ export default function SolutionManager({
 }) {
   const t = useMessages(automationMessages);
   const locale = useAppLocale();
+  const runtime = getStudioRuntime();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const sameWorkspace = () =>
+    runtime === getStudioRuntime() &&
+    !getSessionReadsPaused() &&
+    (runtime.sessionGeneration === undefined ||
+      runtime.sessionGeneration === getSessionGeneration());
+  const isCurrent = () => mounted.current && sameWorkspace();
   const actions = {
     create: t("Crear"),
     update: t("Actualizar"),
@@ -85,6 +102,8 @@ export default function SolutionManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const changesBlocked = busy || pendingNotice !== null;
   const [candidate, setCandidate] = useState<unknown>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   // The preview response carries default labels only; resolve translations
@@ -102,38 +121,60 @@ export default function SolutionManager({
       : fallback;
   };
   async function reload() {
+    if (!isCurrent()) return;
     const response = await api<{ data: Entry[] }>("/solutions");
-    setEntries(response.data);
+    if (isCurrent()) setEntries(response.data);
+  }
+  async function reconcileSavedChange(nextNotice: string) {
+    if (!sameWorkspace()) return;
+    if (mounted.current) {
+      setPreview(null);
+      setCandidate(null);
+    }
+    try {
+      await onChanged();
+      await reload();
+    } catch {
+      if (isCurrent()) setPendingNotice(nextNotice);
+      return;
+    }
+    if (isCurrent()) {
+      setPendingNotice(null);
+      setNotice(nextNotice);
+    }
   }
   useEffect(() => {
+    if (!isCurrent()) return;
     let active = true;
     api<{ data: Entry[] }>("/solutions")
       .then((response) => {
-        if (active) setEntries(response.data);
+        if (active && isCurrent()) setEntries(response.data);
       })
       .catch((error) => {
-        if (active) setError(message(error));
+        if (active && isCurrent()) setError(message(error));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && isCurrent()) setLoading(false);
       });
     return () => {
       active = false;
     };
   }, []);
   async function run(operation: () => Promise<void>) {
+    if (!isCurrent()) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await operation();
     } catch (error) {
-      setError(message(error));
+      if (isCurrent()) setError(message(error));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
   async function inspect(manifest: unknown) {
+    if (!isCurrent()) return;
     setPreview(null);
     setCandidate(null);
     const response = await api<{ data: Preview }>(
@@ -141,6 +182,7 @@ export default function SolutionManager({
       "POST",
       manifest,
     );
+    if (!isCurrent()) return;
     setCandidate(manifest);
     setPreview(response.data);
   }
@@ -182,6 +224,22 @@ export default function SolutionManager({
           {notice}
         </p>
       )}
+      {pendingNotice !== null && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3">
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("El cambio se guardó. No pudimos actualizar el catálogo.")}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void run(() => reconcileSavedChange(pendingNotice))}
+          >
+            {t("Actualizar catálogo")}
+          </Button>
+        </div>
+      )}
       <details>
         <summary className="cursor-pointer text-sm font-medium">
           {t("Opciones avanzadas")}
@@ -208,7 +266,7 @@ export default function SolutionManager({
             id="solution-file"
             type="file"
             accept=".json,application/json"
-            disabled={busy || loading}
+            disabled={changesBlocked || loading}
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
@@ -241,7 +299,7 @@ export default function SolutionManager({
       <section aria-label={t("Catálogo de paquetes")} className="space-y-2">
         <header className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold">{t("Disponibles")}</h2>
-          {!loading ? (
+          {!loading && pendingNotice === null ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -367,11 +425,10 @@ export default function SolutionManager({
                                 })}
                                 onClick={() =>
                                   void run(async () => {
-                                    download(
-                                      await api<Manifest>(
-                                        `/solutions/${encodeURIComponent(manifest.id)}/export`,
-                                      ),
+                                    const exported = await api<Manifest>(
+                                      `/solutions/${encodeURIComponent(manifest.id)}/export`,
                                     );
+                                    if (isCurrent()) download(exported);
                                   })
                                 }
                               >
@@ -389,7 +446,7 @@ export default function SolutionManager({
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={busy}
+                                disabled={changesBlocked}
                                 onClick={() =>
                                   void run(() => inspect(manifest))
                                 }
@@ -408,7 +465,7 @@ export default function SolutionManager({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={busy}
+                            disabled={changesBlocked}
                             onClick={() => void run(() => inspect(manifest))}
                           >
                             {t("Actualizar")} {label}
@@ -418,7 +475,7 @@ export default function SolutionManager({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={busy}
+                            disabled={changesBlocked}
                             onClick={() =>
                               void run(async () => {
                                 if (!installed.enabled) {
@@ -430,11 +487,7 @@ export default function SolutionManager({
                                   "PATCH",
                                   { enabled: !installed.enabled },
                                 );
-                                setPreview(null);
-                                setCandidate(null);
-                                await onChanged();
-                                await reload();
-                                setNotice(
+                                await reconcileSavedChange(
                                   installed.enabled
                                     ? t(
                                         "Paquete desactivado. Sus datos se conservan.",
@@ -526,15 +579,13 @@ export default function SolutionManager({
           )}
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={busy || !(preview.canActivate ?? preview.canInstall)}
+              disabled={
+                changesBlocked || !(preview.canActivate ?? preview.canInstall)
+              }
               onClick={() =>
                 void run(async () => {
                   await api("/solutions/activate", "POST", candidate);
-                  setPreview(null);
-                  setCandidate(null);
-                  await onChanged();
-                  await reload();
-                  setNotice(
+                  await reconcileSavedChange(
                     isUpdating
                       ? t(
                           "Paquete actualizado. Las pantallas están disponibles en este espacio.",
