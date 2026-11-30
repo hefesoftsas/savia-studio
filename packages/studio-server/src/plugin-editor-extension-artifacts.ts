@@ -1,6 +1,7 @@
 import type { Env } from "./context";
 import { dialectFor } from "@savia/db/dialect";
 import { EDITOR_EXTENSION_MAX_COMPRESSED_BYTES } from "./plugin-editor-marketplace";
+import { guard } from "./services";
 
 export const EDITOR_EXTENSION_TENANT_QUOTA_BYTES = 128 * 1024 * 1024;
 export const EDITOR_EXTENSION_INSPECTION_TTL_MS = 15 * 60 * 1000;
@@ -65,6 +66,66 @@ function parseMetadata(json: string): EditorExtensionInspection["metadata"] {
   return JSON.parse(json) as EditorExtensionInspection["metadata"];
 }
 
+function retireEditorExtensionArtifactStatements(
+  db: D1Database,
+  scope: Scope,
+  artifact: { sha256: string; object_key: string },
+  now: string,
+) {
+  return [
+    db
+      .prepare(
+        `UPDATE plugin_editor_extension_artifacts SET reference_count=(
+           SELECT COUNT(*) FROM plugin_editor_extension_installations
+           WHERE tenant_id=? AND principal_id=? AND sha256=?
+         ) WHERE tenant_id=? AND principal_id=? AND sha256=?`,
+      )
+      .bind(
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+      ),
+    db
+      .prepare(
+        `INSERT INTO plugin_editor_extension_cleanup(object_key,tenant_id,principal_id,created_at)
+         SELECT object_key,tenant_id,principal_id,? FROM plugin_editor_extension_artifacts
+         WHERE tenant_id=? AND principal_id=? AND sha256=? AND reference_count=0
+           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)
+         ON CONFLICT(object_key) DO NOTHING`,
+      )
+      .bind(
+        now,
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+      ),
+    db
+      .prepare(
+        `DELETE FROM plugin_editor_extension_artifacts
+         WHERE tenant_id=? AND principal_id=? AND sha256=? AND reference_count=0
+           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)
+           AND EXISTS (SELECT 1 FROM plugin_editor_extension_cleanup WHERE object_key=? AND tenant_id=? AND principal_id=?)`,
+      )
+      .bind(
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+        scope.tenantId,
+        scope.principalId,
+        artifact.sha256,
+        artifact.object_key,
+        scope.tenantId,
+        scope.principalId,
+      ),
+  ];
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes.slice().buffer);
   return [...new Uint8Array(digest)]
@@ -83,7 +144,7 @@ async function deleteOrRecordEditorObject(
   } catch {
     await db
       .prepare(
-        "INSERT OR IGNORE INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?)",
+        "INSERT INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?) ON CONFLICT(object_key) DO NOTHING",
       )
       .bind(
         objectKey,
@@ -235,11 +296,7 @@ export async function expireEditorExtensionInspections(
       `SELECT id,object_key,tenant_id,principal_id FROM plugin_editor_extension_inspections
      WHERE tenant_id=? AND expires_at<=? ORDER BY expires_at LIMIT ?`,
     )
-    .bind(
-      scope.tenantId,
-      now,
-      Math.max(1, Math.min(limit, 100)),
-    )
+    .bind(scope.tenantId, now, Math.max(1, Math.min(limit, 100)))
     .all<ExpiredInspectionRow>();
   for (const row of rows.results) {
     try {
@@ -248,7 +305,7 @@ export async function expireEditorExtensionInspections(
       // The persisted row supplies cleanup ownership; request principal is not used.
       await db
         .prepare(
-          "INSERT OR IGNORE INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?)",
+          "INSERT INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?) ON CONFLICT(object_key) DO NOTHING",
         )
         .bind(
           row.object_key,
@@ -589,10 +646,11 @@ async function retireUnreferencedEditorArtifact(
   await db.batch([
     db
       .prepare(
-        `INSERT OR IGNORE INTO plugin_editor_extension_cleanup(object_key,tenant_id,principal_id,created_at)
+        `INSERT INTO plugin_editor_extension_cleanup(object_key,tenant_id,principal_id,created_at)
          SELECT object_key,tenant_id,principal_id,? FROM plugin_editor_extension_artifacts
          WHERE tenant_id=? AND principal_id=? AND sha256=? AND object_key=? AND reference_count=0
-           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)`,
+           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)
+         ON CONFLICT(object_key) DO NOTHING`,
       )
       .bind(
         new Date().toISOString(),
@@ -634,7 +692,7 @@ async function removeInspection(
   } catch {
     await db
       .prepare(
-        "INSERT OR IGNORE INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?)",
+        "INSERT INTO plugin_editor_extension_cleanup (object_key,tenant_id,principal_id,created_at) VALUES(?,?,?,?) ON CONFLICT(object_key) DO NOTHING",
       )
       .bind(
         inspection.object_key,
@@ -680,7 +738,7 @@ export async function findOwnedEditorExtension(
   const row = await db
     .prepare(
       `SELECT id,metadata_json,source,created_at FROM plugin_editor_extension_installations
-     WHERE tenant_id=? AND principal_id=? AND id=? AND (? IS NULL OR sha256=?)`,
+     WHERE tenant_id=? AND principal_id=? AND id=? AND (CAST(? AS TEXT) IS NULL OR sha256=?)`,
     )
     .bind(
       input.tenantId,
@@ -740,55 +798,12 @@ export async function uninstallOwnedEditorExtension(
            )`,
       )
       .bind(row.id, input.tenantId, input.principalId),
-    db
-      .prepare(
-        `UPDATE plugin_editor_extension_artifacts SET reference_count=(
-           SELECT COUNT(*) FROM plugin_editor_extension_installations
-           WHERE tenant_id=? AND principal_id=? AND sha256=?
-         ) WHERE tenant_id=? AND principal_id=? AND sha256=?`,
-      )
-      .bind(
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-      ),
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO plugin_editor_extension_cleanup(object_key,tenant_id,principal_id,created_at)
-         SELECT object_key,tenant_id,principal_id,? FROM plugin_editor_extension_artifacts
-         WHERE tenant_id=? AND principal_id=? AND sha256=? AND reference_count=0
-           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)`,
-      )
-      .bind(
-        new Date().toISOString(),
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-      ),
-    db
-      .prepare(
-        `DELETE FROM plugin_editor_extension_artifacts
-         WHERE tenant_id=? AND principal_id=? AND sha256=? AND reference_count=0
-           AND NOT EXISTS (SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND sha256=?)
-           AND EXISTS (SELECT 1 FROM plugin_editor_extension_cleanup WHERE object_key=? AND tenant_id=? AND principal_id=?)`,
-      )
-      .bind(
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-        input.tenantId,
-        input.principalId,
-        row.sha256,
-        row.object_key,
-        input.tenantId,
-        input.principalId,
-      ),
+    ...retireEditorExtensionArtifactStatements(
+      db,
+      input,
+      row,
+      new Date().toISOString(),
+    ),
   ]);
   if (results[0]?.meta.changes !== 1) {
     const refs = await db
@@ -806,6 +821,206 @@ export async function uninstallOwnedEditorExtension(
   // use a new incarnation key, so this delete cannot remove their live object.
   await cleanupEditorExtensionObjects(db, files, input);
   return { removed: true };
+}
+
+export async function uninstallOwnedEditorExtensionFromProject(
+  db: D1Database,
+  files: R2Bucket,
+  input: Scope & {
+    installationId: string;
+    projectId: string;
+    projectVersion: number;
+  },
+): Promise<
+  | { removed: true; projectVersion: number }
+  | {
+      removed: false;
+      reason: "installation" | "project" | "version" | "reference";
+    }
+  | { removed: false; projectIds: string[] }
+> {
+  const installation = await db
+    .prepare(
+      `SELECT id,sha256,object_key FROM plugin_editor_extension_installations
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+    .bind(input.tenantId, input.principalId, input.installationId)
+    .first<{ id: string; sha256: string; object_key: string }>();
+  if (!installation) return { removed: false, reason: "installation" };
+
+  const project = await db
+    .prepare(
+      `SELECT version,installed_editor_extensions FROM plugin_authoring_projects
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+    .bind(input.tenantId, input.principalId, input.projectId)
+    .first<{ version: number; installed_editor_extensions: string }>();
+  if (!project) return { removed: false, reason: "project" };
+  if (project.version !== input.projectVersion)
+    return { removed: false, reason: "version" };
+
+  const references = JSON.parse(project.installed_editor_extensions) as Array<{
+    installationId: string;
+    sha256: string;
+  }>;
+  if (
+    !references.some(
+      (reference) => reference.installationId === installation.id,
+    )
+  )
+    return { removed: false, reason: "reference" };
+
+  const dialect = dialectFor(db);
+  const otherProjectReferences = await db
+    .prepare(
+      `SELECT DISTINCT p.id FROM plugin_authoring_projects p,
+         ${dialect.jsonEach("p.installed_editor_extensions", "$", "editor_extension_ref")}
+       WHERE p.tenant_id=? AND p.principal_id=? AND p.id<>?
+         AND ${dialect.jsonText("editor_extension_ref.value", "$.installationId")} = ?
+       ORDER BY p.id`,
+    )
+    .bind(input.tenantId, input.principalId, input.projectId, installation.id)
+    .all<{ id: string }>();
+  if (otherProjectReferences.results.length)
+    return {
+      removed: false,
+      projectIds: otherProjectReferences.results.map((row) => row.id),
+    };
+
+  const nextReferences = references.filter(
+    (reference) => reference.installationId !== installation.id,
+  );
+  const nextReferencesJson = JSON.stringify(nextReferences);
+  const now = new Date().toISOString();
+  const projectState = guard(
+    db,
+    `SELECT count(*)=1 FROM plugin_editor_extension_installations i
+       JOIN plugin_authoring_projects p ON p.tenant_id=i.tenant_id AND p.principal_id=i.principal_id
+       WHERE i.tenant_id=? AND i.principal_id=? AND i.id=? AND i.sha256=?
+         AND p.id=? AND p.version=? AND p.installed_editor_extensions=?
+         AND NOT EXISTS (
+           SELECT 1 FROM plugin_authoring_projects other,
+             ${dialect.jsonEach("other.installed_editor_extensions", "$", "editor_extension_ref")}
+           WHERE other.tenant_id=i.tenant_id AND other.principal_id=i.principal_id
+             AND other.id<>p.id
+             AND ${dialect.jsonText("editor_extension_ref.value", "$.installationId")} = i.id
+         )`,
+    [
+      input.tenantId,
+      input.principalId,
+      installation.id,
+      installation.sha256,
+      input.projectId,
+      input.projectVersion,
+      project.installed_editor_extensions,
+    ],
+  );
+  const projectUpdated = guard(
+    db,
+    `SELECT count(*)=1 FROM plugin_authoring_projects p
+       WHERE p.tenant_id=? AND p.principal_id=? AND p.id=? AND p.version=?
+         AND p.installed_editor_extensions=?
+         AND NOT EXISTS (
+           SELECT 1 FROM plugin_editor_extension_installations
+           WHERE tenant_id=? AND principal_id=? AND id=?
+         )`,
+    [
+      input.tenantId,
+      input.principalId,
+      input.projectId,
+      input.projectVersion + 1,
+      nextReferencesJson,
+      input.tenantId,
+      input.principalId,
+      installation.id,
+    ],
+  );
+  let results;
+  try {
+    results = await db.batch([
+      projectState.start,
+      db
+        .prepare(
+          `DELETE FROM plugin_editor_extension_installations
+         WHERE tenant_id=? AND principal_id=? AND id=? AND sha256=?`,
+        )
+        .bind(
+          input.tenantId,
+          input.principalId,
+          installation.id,
+          installation.sha256,
+        ),
+      db
+        .prepare(
+          `UPDATE plugin_authoring_projects
+         SET installed_editor_extensions=?,version=version+1,updated_at=?
+         WHERE tenant_id=? AND principal_id=? AND id=? AND version=?
+           AND installed_editor_extensions=?
+           AND NOT EXISTS (
+             SELECT 1 FROM plugin_editor_extension_installations
+             WHERE tenant_id=? AND principal_id=? AND id=?
+           )`,
+        )
+        .bind(
+          nextReferencesJson,
+          now,
+          input.tenantId,
+          input.principalId,
+          input.projectId,
+          input.projectVersion,
+          project.installed_editor_extensions,
+          input.tenantId,
+          input.principalId,
+          installation.id,
+        ),
+      ...retireEditorExtensionArtifactStatements(db, input, installation, now),
+      projectUpdated.start,
+      projectState.end,
+      projectUpdated.end,
+    ]);
+  } catch (error) {
+    const message = String(error);
+    const serializationCode =
+      error && typeof error === "object" && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (
+      serializationCode !== "40001" &&
+      !message.includes("studio_write_guards") &&
+      !message.includes("CHECK constraint")
+    )
+      throw error;
+    const racedReferences = await db
+      .prepare(
+        `SELECT DISTINCT p.id FROM plugin_authoring_projects p,
+           ${dialect.jsonEach("p.installed_editor_extensions", "$", "editor_extension_ref")}
+         WHERE p.tenant_id=? AND p.principal_id=? AND p.id<>?
+           AND ${dialect.jsonText("editor_extension_ref.value", "$.installationId")} = ?
+         ORDER BY p.id`,
+      )
+      .bind(input.tenantId, input.principalId, input.projectId, installation.id)
+      .all<{ id: string }>();
+    if (racedReferences.results.length)
+      return {
+        removed: false,
+        projectIds: racedReferences.results.map((row) => row.id),
+      };
+    const currentProject = await db
+      .prepare(
+        `SELECT version,installed_editor_extensions FROM plugin_authoring_projects
+         WHERE tenant_id=? AND principal_id=? AND id=?`,
+      )
+      .bind(input.tenantId, input.principalId, input.projectId)
+      .first<{ version: number; installed_editor_extensions: string }>();
+    if (!currentProject) return { removed: false, reason: "project" };
+    if (currentProject.version !== input.projectVersion)
+      return { removed: false, reason: "version" };
+    return { removed: false, reason: "reference" };
+  }
+  if (results[1]?.meta.changes !== 1 || results[2]?.meta.changes !== 1)
+    throw new Error("Project or installation changed during removal.");
+  await cleanupEditorExtensionObjects(db, files, input);
+  return { removed: true, projectVersion: input.projectVersion + 1 };
 }
 
 export async function cleanupEditorExtensionObjects(

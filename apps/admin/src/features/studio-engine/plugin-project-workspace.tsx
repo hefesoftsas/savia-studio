@@ -6,6 +6,7 @@ import { useAppServices } from "@/features/assistant/assistant-context";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
 import { useAppLocale } from "@/i18n/core";
 import { apiFetch } from "./api";
+import { PluginEditorExtensionClient } from "./plugin-editor-extension-client";
 import { getStudioRuntime } from "./runtime";
 import { createPluginProject } from "@savia/plugin-authoring/project";
 import { findMissingPluginSourceAssets } from "@savia/plugin-authoring/source-compiler";
@@ -113,6 +114,55 @@ export default function PluginProjectWorkspace({
   const storeCatalogRequest = useRef(0);
   const key = (id: string) =>
     `savia:plugin-project:${encodeURIComponent(owner.current)}:${tenantId}:${id}`;
+  async function requireOwner(expectedOwner: string) {
+    const identity = await services.authSession.getIdentity();
+    if (
+      String(identity?.id) !== expectedOwner ||
+      owner.current !== expectedOwner
+    )
+      throw new Error(
+        "The signed-in account changed. Reopen this project with its owner account.",
+      );
+  }
+
+  async function removeProjectEditorExtension(
+    projectId: string,
+    installationId: string,
+    onRemoved: () => void,
+  ) {
+    const current = session.current;
+    if (!current) throw new Error("Project session is unavailable.");
+    const projectOwner = owner.current;
+    const isCurrent = () =>
+      mounted.current &&
+      session.current === current &&
+      owner.current === projectOwner &&
+      tenantScope.current === tenantId;
+    const client = new PluginEditorExtensionClient((path, init) =>
+      transport(path, { ...init, signal: requests.signal }),
+    );
+    await current.removeEditorExtension(
+      installationId,
+      async (projectVersion) => {
+        await requireOwner(projectOwner);
+        if (!isCurrent()) throw new Error("Project session is unavailable.");
+        return client.uninstall(installationId, { projectId, projectVersion });
+      },
+      () => {
+        if (!isCurrent()) return;
+        const draft = latest.current;
+        if (draft)
+          latest.current = {
+            ...draft,
+            installedEditorExtensions: draft.installedEditorExtensions?.filter(
+              (ref) => ref.installationId !== installationId,
+            ),
+          };
+        onRemoved();
+      },
+    );
+  }
+
   async function activate(value: Project): Promise<void> {
     session.current?.dispose();
     const recoveryKey = key(value.id);
@@ -174,18 +224,12 @@ export default function PluginProjectWorkspace({
       installedEditorExtensions: value.installedEditorExtensions ?? [],
     };
     const projectPath = `/plugin-projects/${value.id}`;
-    const requireOwner = async () => {
-      const identity = await services.authSession.getIdentity();
-      if (String(identity?.id) !== owner.current)
-        throw new Error(
-          "The signed-in account changed. Reopen this project with its owner account.",
-        );
-    };
+    const projectOwner = owner.current;
     const current = new PluginProjectSession(
       value.version,
       initial,
       async (input) => {
-        await requireOwner();
+        await requireOwner(projectOwner);
         return (await request<{ data: Project }>(projectPath, "PUT", input))
           .data;
       },
@@ -213,7 +257,7 @@ export default function PluginProjectWorkspace({
         if (mounted.current) setStatus(state);
       },
       async () => {
-        await requireOwner();
+        await requireOwner(projectOwner);
         return (await request<{ data: Project }>(projectPath)).data;
       },
     );
@@ -663,6 +707,13 @@ export default function PluginProjectWorkspace({
                   session.current.update(draft);
                   await session.current.flush();
                 }}
+                onRemoveInstalledEditorExtension={(installationId, onRemoved) =>
+                  removeProjectEditorExtension(
+                    project.id,
+                    installationId,
+                    onRemoved,
+                  )
+                }
                 onDraftChange={(draft) => {
                   latest.current = draft;
                   session.current?.update(draft);

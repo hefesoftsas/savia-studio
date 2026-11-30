@@ -134,6 +134,7 @@ export function PluginEditorExtensionsPanel({
   client,
   installedReferences = [],
   onInstalledChange,
+  onRemoveFromProject,
   activationErrors = {},
   runtimeAvailable = false,
 }: {
@@ -145,6 +146,10 @@ export function PluginEditorExtensionsPanel({
   installedReferences?: ProjectEditorExtensionReference[];
   onInstalledChange?: (
     next: ProjectEditorExtensionReference[],
+  ) => Promise<void>;
+  onRemoveFromProject?: (
+    installationId: string,
+    onRemoved: () => void,
   ) => Promise<void>;
   activationErrors?: Record<string, string>;
   runtimeAvailable?: boolean;
@@ -575,25 +580,30 @@ export function PluginEditorExtensionsPanel({
     const isReferenced = installedReferences.some(
       (reference) => reference.installationId === installation.installationId,
     );
+    if (isReferenced && !onRemoveFromProject) return;
     installedListGeneration.current += 1;
     setLoadingInstalled(false);
     setBusy(`remove:${installation.installationId}`);
     setOperationError("");
-    try {
-      if (isReferenced && onInstalledChange) {
-        await onInstalledChange(
-          installedReferences.filter(
-            (reference) =>
-              reference.installationId !== installation.installationId,
-          ),
-        );
-      }
-      await client.uninstall(installation.installationId);
+    let removalError: string | undefined;
+    const confirmRemoval = () => {
       setInstalled((current) =>
         current.filter(
           (item) => item.installationId !== installation.installationId,
         ),
       );
+      if (removalError)
+        setOperationError((current) =>
+          current === removalError ? "" : current,
+        );
+    };
+    try {
+      if (isReferenced && onRemoveFromProject) {
+        await onRemoveFromProject(installation.installationId, confirmRemoval);
+      } else {
+        await client.uninstall(installation.installationId);
+        confirmRemoval();
+      }
     } catch (reason) {
       const errorText = errorMessage(reason, t("removeError"));
       const details =
@@ -604,7 +614,8 @@ export function PluginEditorExtensionsPanel({
         Array.isArray(reason.details.projectIds)
           ? ` ${reason.details.projectIds.join(", ")}`
           : "";
-      setOperationError(`${errorText}${details}`);
+      removalError = `${errorText}${details}`;
+      setOperationError(removalError);
     } finally {
       setBusy(null);
     }
@@ -985,7 +996,7 @@ export function PluginEditorExtensionsPanel({
                             variant="outline"
                             disabled={
                               actionsDisabled ||
-                              (Boolean(reference) && !onInstalledChange)
+                              (Boolean(reference) && !onRemoveFromProject)
                             }
                             onClick={() =>
                               void removeInstallation(installation)

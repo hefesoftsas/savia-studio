@@ -8,10 +8,13 @@ import {
 // The tenant OpenAPI endpoint renders these schemas at request time.
 export function pluginEditorOpenApiPaths() {
   const json = (schema: unknown) => ({ "application/json": { schema } });
-  const object = (properties: Record<string, unknown>) => ({
+  const object = (
+    properties: Record<string, unknown>,
+    required = Object.keys(properties),
+  ) => ({
     type: "object",
     properties,
-    required: Object.keys(properties),
+    required,
   });
   const installation = z.toJSONSchema(installedEditorExtensionSchema);
   const metadata = z.toJSONSchema(editorExtensionMetadataSchema);
@@ -186,22 +189,60 @@ export function pluginEditorOpenApiPaths() {
           {},
           204,
         ),
-        parameters: [path("installationId")],
         responses: {
-          204: { description: "Removed" },
-          409: {
-            description: "Installation is referenced by a project",
+          200: {
+            description: "Removed and detached from the current project",
             content: json(
               object({
-                error: { type: "string" },
-                projectIds: {
-                  type: "array",
-                  items: { type: "string", format: "uuid" },
+                projectVersion: {
+                  type: "integer",
+                  minimum: 2,
+                  maximum: Number.MAX_SAFE_INTEGER,
                 },
               }),
             ),
           },
+          204: { description: "Removed" },
+          409: {
+            description:
+              "The project version is stale or another project references the installation",
+            content: json(
+              object(
+                {
+                  error: { type: "string" },
+                  projectIds: {
+                    type: "array",
+                    items: { type: "string", format: "uuid" },
+                  },
+                },
+                ["error"],
+              ),
+            ),
+          },
         },
+        parameters: [
+          path("installationId"),
+          {
+            name: "projectId",
+            in: "query",
+            required: false,
+            description:
+              "Provide with projectVersion to detach this project atomically with removal.",
+            schema: { type: "string", format: "uuid" },
+          },
+          {
+            name: "projectVersion",
+            in: "query",
+            required: false,
+            description:
+              "Provide with projectId; the next project version must remain a safe integer.",
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: Number.MAX_SAFE_INTEGER - 1,
+            },
+          },
+        ],
       },
     },
   };

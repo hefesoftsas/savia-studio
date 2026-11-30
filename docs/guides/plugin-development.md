@@ -399,14 +399,19 @@ Only browser-compatible VS Code web extensions can run. An extension that
 requires Node.js, a terminal, native modules, or unsupported VS Code APIs stays
 unavailable in this editor. Dependencies must be installed explicitly. Installed
 packages are immutable and project settings pin the chosen installation and
-digest. Updating a pinned extension requires an explicit update; removing a
-package is blocked while any project still references it. Project extension
-references are saved in the backend and restored when reopening the project.
+digest. Updating a pinned extension requires an explicit update. When removing
+an enabled extension, Savia updates the current project and retires the package
+in one operation. If another project still references the package or the current
+project version changed, the removal leaves both the project and package intact.
+The editor checks the saved project after an interrupted removal response. It
+keeps source edits made while the request was in flight.
+Project extension references are saved in the backend and restored when
+reopening the project.
 Source edits made during an extension change keep the requested references in
 the same project draft. If activation fails, the editor restores the previous
 references and saves them with the latest source. A failed restore save keeps
 the previous settings queued so the project can retry them.
-Returning to the project list cancels an extension change that is still awaiting
+Returning to the project list cancels an activation change that is still awaiting
 confirmation. The project saves the previous references with the latest source
 before closing.
 

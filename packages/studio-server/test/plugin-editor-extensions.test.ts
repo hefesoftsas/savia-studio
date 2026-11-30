@@ -567,6 +567,238 @@ describe("scoped editor extension installation API", () => {
     expect(removal.body.projectIds).toEqual([projectId]);
   });
 
+  it("removes the current project reference and installation atomically only when no other project refers to it", async () => {
+    const inspected = await req(
+      "atomic-remove-user",
+      "/api/plugin-editor-extensions/inspect?source=vsix&fileName=atomic-remove.vsix",
+      {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: vsix("atomic-remove"),
+      },
+    );
+    const installed = await req(
+      "atomic-remove-user",
+      "/api/plugin-editor-extensions/install",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ inspectionId: inspected.body.inspectionId }),
+      },
+    );
+    const { installationId, sha256 } = installed.body.installation;
+    const incompleteScope = await req(
+      "atomic-remove-user",
+      `/api/plugin-editor-extensions/installed/${installationId}?projectId=${crypto.randomUUID()}`,
+      { method: "DELETE" },
+    );
+    expect(incompleteScope.response.status).toBe(400);
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND id=?",
+      )
+        .bind("tenant-editor-test", "atomic-remove-user", installationId)
+        .first(),
+    ).not.toBeNull();
+    const currentProjectId = crypto.randomUUID();
+    const otherProjectId = crypto.randomUUID();
+    const currentFiles = JSON.stringify({ "src/main.ts": "unsaved-safe" });
+    const currentReferences = [
+      { installationId, sha256 },
+      { installationId: crypto.randomUUID(), sha256: "b".repeat(64) },
+    ];
+    const otherReferences = [{ installationId, sha256 }];
+    const updatedAt = "2026-01-01T00:00:00.000Z";
+    const seedProject = async (
+      id: string,
+      files: string,
+      references: unknown[],
+      version: number,
+    ) =>
+      platform.env.DB.prepare(
+        `INSERT INTO plugin_authoring_projects(tenant_id,principal_id,id,label,files,history,editor_extensions,installed_editor_extensions,version,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      )
+        .bind(
+          "tenant-editor-test",
+          "atomic-remove-user",
+          id,
+          "Atomic removal",
+          files,
+          '[{"role":"user","content":"preserve history"}]',
+          '["savia.formatter"]',
+          JSON.stringify(references),
+          version,
+          updatedAt,
+        )
+        .run();
+    await seedProject(currentProjectId, currentFiles, currentReferences, 3);
+    await seedProject(
+      otherProjectId,
+      JSON.stringify({ "src/other.ts": "other-project" }),
+      otherReferences,
+      1,
+    );
+
+    const conflict = await req(
+      "atomic-remove-user",
+      `/api/plugin-editor-extensions/installed/${installationId}?projectId=${currentProjectId}&projectVersion=3`,
+      { method: "DELETE" },
+    );
+    expect(conflict.response.status).toBe(409);
+    expect(conflict.body.projectIds).toEqual([otherProjectId]);
+    const afterConflict = await platform.env.DB.prepare(
+      `SELECT files,installed_editor_extensions,version FROM plugin_authoring_projects
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+      .bind("tenant-editor-test", "atomic-remove-user", currentProjectId)
+      .first();
+    expect(afterConflict).toEqual({
+      files: currentFiles,
+      installed_editor_extensions: JSON.stringify(currentReferences),
+      version: 3,
+    });
+
+    await platform.env.DB.prepare(
+      "DELETE FROM plugin_authoring_projects WHERE tenant_id=? AND principal_id=? AND id=?",
+    )
+      .bind("tenant-editor-test", "atomic-remove-user", otherProjectId)
+      .run();
+    const stale = await req(
+      "atomic-remove-user",
+      `/api/plugin-editor-extensions/installed/${installationId}?projectId=${currentProjectId}&projectVersion=2`,
+      { method: "DELETE" },
+    );
+    expect(stale.response.status).toBe(409);
+    const afterStale = await platform.env.DB.prepare(
+      `SELECT files,installed_editor_extensions,version FROM plugin_authoring_projects
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+      .bind("tenant-editor-test", "atomic-remove-user", currentProjectId)
+      .first();
+    expect(afterStale).toEqual({
+      files: currentFiles,
+      installed_editor_extensions: JSON.stringify(currentReferences),
+      version: 3,
+    });
+
+    const removed = await req(
+      "atomic-remove-user",
+      `/api/plugin-editor-extensions/installed/${installationId}?projectId=${currentProjectId}&projectVersion=3`,
+      { method: "DELETE" },
+    );
+    expect(removed.response.status).toBe(200);
+    expect(removed.body).toEqual({ projectVersion: 4 });
+    const afterRemoval = await platform.env.DB.prepare(
+      `SELECT files,history,editor_extensions,installed_editor_extensions,version FROM plugin_authoring_projects
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+      .bind("tenant-editor-test", "atomic-remove-user", currentProjectId)
+      .first();
+    expect(afterRemoval).toEqual({
+      files: currentFiles,
+      history: '[{"role":"user","content":"preserve history"}]',
+      editor_extensions: '["savia.formatter"]',
+      installed_editor_extensions: JSON.stringify([currentReferences[1]]),
+      version: 4,
+    });
+    const remainingInstallation = await platform.env.DB.prepare(
+      "SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND id=?",
+    )
+      .bind("tenant-editor-test", "atomic-remove-user", installationId)
+      .first();
+    expect(remainingInstallation).toBeNull();
+  });
+
+  it("rejects a project reference that appears after the removal preflight", async () => {
+    const inspected = await req(
+      "removal-race-user",
+      "/api/plugin-editor-extensions/inspect?source=vsix&fileName=removal-race.vsix",
+      {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: vsix("removal-race"),
+      },
+    );
+    const installed = await req(
+      "removal-race-user",
+      "/api/plugin-editor-extensions/install",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ inspectionId: inspected.body.inspectionId }),
+      },
+    );
+    const { installationId, sha256 } = installed.body.installation;
+    const currentProjectId = crypto.randomUUID();
+    const otherProjectId = crypto.randomUUID();
+    const currentReferences = [{ installationId, sha256 }];
+    const insertProject = (id: string, references: unknown[]) =>
+      platform.env.DB.prepare(
+        `INSERT INTO plugin_authoring_projects(tenant_id,principal_id,id,label,files,history,editor_extensions,installed_editor_extensions,version,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      )
+        .bind(
+          "tenant-editor-test",
+          "removal-race-user",
+          id,
+          "Removal race",
+          "{}",
+          "[]",
+          "[]",
+          JSON.stringify(references),
+          1,
+          "2026-01-01T00:00:00.000Z",
+        )
+        .run();
+    await insertProject(currentProjectId, currentReferences);
+
+    const database = platform.env.DB;
+    let raced = false;
+    const racingDatabase = new Proxy(database, {
+      get(target, property) {
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (!raced) {
+              raced = true;
+              await insertProject(otherProjectId, currentReferences);
+            }
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const environment = { ...platform.env, DB: racingDatabase };
+    const response = await app("removal-race-user").request(
+      `http://localhost/api/plugin-editor-extensions/installed/${installationId}?projectId=${currentProjectId}&projectVersion=1`,
+      { method: "DELETE" },
+      environment,
+    );
+    expect(raced).toBe(true);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      projectIds: [otherProjectId],
+    });
+    const current = await platform.env.DB.prepare(
+      `SELECT files,installed_editor_extensions,version FROM plugin_authoring_projects
+       WHERE tenant_id=? AND principal_id=? AND id=?`,
+    )
+      .bind("tenant-editor-test", "removal-race-user", currentProjectId)
+      .first();
+    expect(current).toEqual({
+      files: "{}",
+      installed_editor_extensions: JSON.stringify(currentReferences),
+      version: 1,
+    });
+    const stillInstalled = await platform.env.DB.prepare(
+      "SELECT 1 FROM plugin_editor_extension_installations WHERE tenant_id=? AND principal_id=? AND id=?",
+    )
+      .bind("tenant-editor-test", "removal-race-user", installationId)
+      .first();
+    expect(stillInstalled).not.toBeNull();
+  });
+
   it("rejects forged and expired inspections, upload overruns, and quota races", async () => {
     const forged = await req(
       "user-d",
