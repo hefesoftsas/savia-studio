@@ -79,6 +79,81 @@ it("keeps the same-scope role editor and draft mounted during a transient refres
   await waitFor(() => expect(accessClient.listRoles).toHaveBeenCalledTimes(2));
 });
 
+it.each(["save", "delete"] as const)(
+  "preserves a new workspace's role draft when an earlier %s finishes",
+  async (operation) => {
+    const reviewer = {
+      id: "reviewer",
+      name: "reviewer",
+      label: "Reviewer",
+      enabled: true,
+      protected: false,
+      grants: [],
+    };
+    accessClient.listRoles.mockResolvedValue({
+      roles: [reviewer],
+      revision: 1,
+    });
+    accessClient.getCatalog.mockResolvedValue([]);
+    let finishWrite!: () => void;
+    const write =
+      operation === "save" ? accessClient.saveRole : accessClient.deleteRole;
+    write.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve({ id: reviewer.id, revision: 2 });
+        }),
+    );
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({
+        data: [
+          { id: "first", tenantId: 101, label: "First workspace" },
+          { id: "second", tenantId: 102, label: "Second workspace" },
+        ],
+      }),
+    };
+    const queryClient = new QueryClient();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RolePages services={{ apiClient, queryClient } as never} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Reviewer" }));
+    if (operation === "save") {
+      await user.click(screen.getByRole("button", { name: "Save role" }));
+    } else {
+      await user.click(screen.getByRole("button", { name: "Delete role" }));
+      await user.click(
+        screen.getByRole("button", { name: "Confirm delete role" }),
+      );
+    }
+    expect(write).toHaveBeenCalledOnce();
+    await user.selectOptions(screen.getByLabelText("Workspace"), "tenant:102");
+    await user.click(
+      await screen.findByRole("button", { name: "Create role" }),
+    );
+    await user.type(screen.getByLabelText("Display name"), "Second draft");
+
+    await act(async () => finishWrite());
+
+    expect(screen.getByLabelText("Display name")).toHaveValue("Second draft");
+    expect(screen.getByLabelText("Workspace")).toHaveValue("tenant:102");
+    expect(screen.queryByText(/^Role (?:saved|deleted)\./)).toBeNull();
+    expect(accessClient.listRoles.mock.calls).toEqual([
+      ["tenant:101"],
+      ["tenant:102"],
+    ]);
+    expect(
+      queryClient.getQueryCache().find({
+        queryKey: ["access-control", "roles", "tenant:101"],
+        exact: false,
+      })?.state.isInvalidated,
+    ).toBe(true);
+  },
+);
+
 it("shows a reloadable empty state when no workspaces are authorized", async () => {
   const apiClient = { get: vi.fn().mockResolvedValue({ data: [] }) };
   const queryClient = new QueryClient({

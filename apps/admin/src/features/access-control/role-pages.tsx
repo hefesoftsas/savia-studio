@@ -37,9 +37,12 @@ export function RolePages({ services }: { services: AppServices }) {
     () => createAccessControlClient(services.apiClient),
     [services.apiClient],
   );
-  const [selectedScope, setSelectedScope] = useState(""),
-    [selected, setSelected] = useState<string>(),
-    [message, setMessage] = useState("");
+  const [selectedScope, setSelectedScope] = useState("");
+  const [editor, setEditor] = useState<{
+    roleId?: string;
+    message?: keyof typeof accessMessages;
+  }>();
+  const selected = editor?.roleId;
   const hasResolvedInitialScopes = useRef(false);
   const scopesKey = useMemo(
     () => ["access-control", "scopes", generation],
@@ -74,8 +77,7 @@ export function RolePages({ services }: { services: AppServices }) {
       )
     ) {
       setSelectedScope("");
-      setSelected(undefined);
-      setMessage("");
+      setEditor(undefined);
     }
   }, [scopes.data, requestedScope, selectedScope, paused, scopesDenied]);
   useEffect(() => {
@@ -91,8 +93,9 @@ export function RolePages({ services }: { services: AppServices }) {
     return () =>
       window.removeEventListener(STUDIO_TENANTS_CHANGED, refreshScopes);
   }, [generation, paused, scopesKey, services.queryClient]);
+  const rolesKey = ["access-control", "roles", requestedScope, generation];
   const roles = useQuery({
-    queryKey: ["access-control", "roles", requestedScope, generation],
+    queryKey: rolesKey,
     enabled: Boolean(requestedScope),
     queryFn: () => client.listRoles(requestedScope),
   });
@@ -110,22 +113,22 @@ export function RolePages({ services }: { services: AppServices }) {
   useEffect(() => {
     if (!scope && selectedScope && hasReadAccessDenied) {
       setSelectedScope("");
-      setSelected(undefined);
-      setMessage("");
+      setEditor(undefined);
     }
   }, [hasReadAccessDenied, scope, selectedScope]);
   const optionsScope = /^tenant:[1-9]\d*$/.test(scope)
     ? (scope as `tenant:${number}`)
     : undefined;
   const error = scopes.error ?? roles.error ?? catalog.error;
+  const isCurrentSession = () =>
+    generation === getSessionGeneration() && !getSessionReadsPaused();
   const reload = async () => {
-    if (getSessionReadsPaused()) return;
+    if (!isCurrentSession()) return;
     invalidateTenantWorkspaces();
     const result = await scopes.refetch();
     if (
       result.isSuccess &&
-      generation === getSessionGeneration() &&
-      !getSessionReadsPaused() &&
+      isCurrentSession() &&
       scope &&
       result.data?.some((tenant) => `tenant:${tenant.tenantId}` === scope)
     ) {
@@ -133,10 +136,21 @@ export function RolePages({ services }: { services: AppServices }) {
     }
   };
   const refresh = async () => {
-    await roles.refetch();
+    if (!scope || !isCurrentSession()) return;
     await services.queryClient.invalidateQueries({
-      queryKey: ["access-control", "effective"],
+      queryKey: rolesKey,
+      exact: true,
     });
+    if (!isCurrentSession()) return;
+    await services.queryClient.invalidateQueries({
+      queryKey: ["access-control", "effective", scope],
+    });
+  };
+  const completeRoleChange = async (message: keyof typeof accessMessages) => {
+    await refresh();
+    if (isCurrentSession()) {
+      setEditor((current) => (current === editor ? { message } : current));
+    }
   };
   if (paused) return null;
   return (
@@ -160,8 +174,7 @@ export function RolePages({ services }: { services: AppServices }) {
             disabled={!scopes.data?.length || scopes.isFetching}
             onChange={(e) => {
               setSelectedScope(e.target.value);
-              setSelected(undefined);
-              setMessage("");
+              setEditor(undefined);
             }}
           >
             {!scope && scopes.data?.length ? (
@@ -191,11 +204,9 @@ export function RolePages({ services }: { services: AppServices }) {
           </Button>
         </div>
       )}
-      {message && (
+      {editor?.message && (
         <p role="status" className="text-sm">
-          {Object.hasOwn(accessMessages, message)
-            ? t(message as keyof typeof accessMessages)
-            : message}
+          {t(editor.message)}
         </p>
       )}
       {!error &&
@@ -268,8 +279,7 @@ export function RolePages({ services }: { services: AppServices }) {
                     className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     onClick={() => {
                       if (selected === "new") return;
-                      setSelected("new");
-                      setMessage("");
+                      setEditor({ roleId: "new" });
                     }}
                   >
                     {selected !== "new" && <Plus aria-hidden="true" />}
@@ -288,8 +298,7 @@ export function RolePages({ services }: { services: AppServices }) {
                           aria-current={selected === r.id ? "true" : undefined}
                           className="block min-h-11 w-full rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-background aria-[current=true]:font-medium aria-[current=true]:shadow-xs"
                           onClick={() => {
-                            setSelected(r.id);
-                            setMessage("");
+                            if (selected !== r.id) setEditor({ roleId: r.id });
                           }}
                         >
                           <span className="block truncate font-medium">
@@ -325,15 +334,11 @@ export function RolePages({ services }: { services: AppServices }) {
                     catalog={catalog.data}
                     onDelete={async (id, revision) => {
                       await client.deleteRole(scope, id, revision);
-                      await refresh();
-                      setSelected(undefined);
-                      setMessage("Role deleted.");
+                      await completeRoleChange("Role deleted.");
                     }}
                     onSave={async (input, id) => {
                       const saved = await client.saveRole(input, id);
-                      await refresh();
-                      setSelected(undefined);
-                      setMessage(
+                      await completeRoleChange(
                         "Role saved. Select it to review its current permissions.",
                       );
                       return saved;

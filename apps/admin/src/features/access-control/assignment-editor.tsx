@@ -6,10 +6,15 @@ import { roleDisplayLabel, type VisibleAccessRole } from "./system-role";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { EffectivePermissions } from "./effective-permissions";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useOnlineStatus } from "@/offline/use-online-status";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { MAX_CUSTOM_ROLES_PER_USER } from "@savia/studio-shared/user-access-limits";
 import type {
   AccessControlClient,
@@ -37,6 +42,10 @@ export function AssignmentEditor({
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const online = useOnlineStatus();
+  const generation = useSessionGeneration();
+  const selectionVersion = useRef(0);
+  const isCurrentSession = () =>
+    generation === getSessionGeneration() && !getSessionReadsPaused();
   const atRoleLimit = selection.length >= MAX_CUSTOM_ROLES_PER_USER;
   const [dirty, setDirty] = useState(false);
   const [remoteVersion, setRemoteVersion] = useState(0);
@@ -115,7 +124,12 @@ export function AssignmentEditor({
           className="h-10 rounded-md border bg-background px-3"
           value={principal}
           onChange={(e) => {
+            selectionVersion.current += 1;
             setDirty(false);
+            setRevision(undefined);
+            setSelection([]);
+            setMessage("");
+            setError("");
             setPrincipal(e.target.value);
           }}
         >
@@ -194,7 +208,11 @@ export function AssignmentEditor({
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={selection.length > MAX_CUSTOM_ROLES_PER_USER}
             onClick={async () => {
-              if (revision === undefined) return;
+              if (revision === undefined || busy || !isCurrentSession()) return;
+              const originSelection = selectionVersion.current;
+              const isCurrentSelection = () =>
+                isCurrentSession() &&
+                selectionVersion.current === originSelection;
               setBusy(true);
               setError("");
               try {
@@ -204,14 +222,20 @@ export function AssignmentEditor({
                   roleIds: selection,
                   expectedRevision: revision,
                 });
-                setDirty(false);
-                setRevision(result.revision);
-                setMessage("Roles saved.");
-                onSaved();
+                if (isCurrentSelection()) {
+                  setDirty(false);
+                  setRevision(result.revision);
+                  setMessage("Roles saved.");
+                }
+                if (isCurrentSession()) onSaved();
               } catch (e) {
-                setError(
-                  e instanceof Error ? e.message : t("Unable to assign roles"),
-                );
+                if (isCurrentSelection()) {
+                  setError(
+                    e instanceof Error
+                      ? e.message
+                      : t("Unable to assign roles"),
+                  );
+                }
               } finally {
                 setBusy(false);
               }
