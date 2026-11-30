@@ -19,11 +19,15 @@ export async function requestPageApi<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const transport = getStudioRuntime().requestTransport;
+  const { requestTransport: transport, tenantId } = getStudioRuntime();
   if (!transport)
     throw new Error("Abre esta página desde Savia para conectar sus requests.");
+  const target =
+    path === "/openapi.json" && tenantId !== undefined && tenantId > 0
+      ? `${path}?${new URLSearchParams({ tenantId: String(tenantId) })}`
+      : path;
   return apiFetch<T>(
-    path,
+    target,
     body === undefined
       ? { method: "GET" }
       : { method: "POST", body: JSON.stringify(body) },

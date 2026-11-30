@@ -8,6 +8,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("reads the request catalog for the current Studio tenant", async () => {
+  const requestTransport = vi.fn(async () => Response.json({ paths: {} }));
+  setStudioRuntime({ embedded: true, tenantId: 901, requestTransport });
+  await requestPageApi("/openapi.json");
+  expect(requestTransport).toHaveBeenCalledExactlyOnceWith(
+    "/openapi.json?tenantId=901",
+    expect.objectContaining({ method: "GET" }),
+  );
+});
+
 it.each([
   { label: "history", status: 200, path: "/runs?tenantId=0&pageName=quote" },
   { label: "submission", status: 200, path: "/runs", body: { id: "test" } },

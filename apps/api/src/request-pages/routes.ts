@@ -190,6 +190,30 @@ export function registerRequestPageRoutes(
     await next();
   });
   app.get("/v1/request-pages/openapi.json", async (c) => {
+    const startedAt = Date.now();
+    const actor = actorFromContext(c);
+    const requested = tenantId.optional().safeParse(c.req.query("tenantId"));
+    if (!requested.success)
+      return c.json(
+        { error: { code: "VALIDATION_ERROR", message: "Invalid tenantId." } },
+        400,
+      );
+    if (requested.data !== undefined)
+      assertWorkspaceTenant(actor, requested.data);
+    const activeTenant = actor.workspaceTenantId ?? requested.data;
+    if (
+      activeTenant &&
+      !(await db
+        .prepare(
+          "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
+        )
+        .bind(activeTenant)
+        .first())
+    )
+      return c.json(
+        { error: { code: "TENANT_NOT_FOUND", message: "Tenant not found." } },
+        404,
+      );
     if (!service)
       return c.json(
         {
@@ -200,12 +224,10 @@ export function registerRequestPageRoutes(
         },
         503,
       );
-    const actor = actorFromContext(c);
-    const activeTenant = actor.workspaceTenantId;
     const headers = saviaRequestHeaders(
       actor,
-      activeTenant === undefined ? undefined : `tenant:${activeTenant}`,
-      Date.now(),
+      activeTenant ? `tenant:${activeTenant}` : undefined,
+      startedAt,
     );
     return c.json(await privateJson(service, "/api/openapi.json", headers));
   });
