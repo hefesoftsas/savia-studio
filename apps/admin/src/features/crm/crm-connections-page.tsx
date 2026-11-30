@@ -1,8 +1,17 @@
 import { useRealtimeQuery } from "@/realtime/use-realtime-query";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
-import { useMemo, useRef, useState, type ElementType } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSessionGeneration } from "@/auth/session-scope";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ElementType,
+} from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { readKey } from "@/queries/query-keys";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
@@ -129,7 +138,7 @@ function actionLabel(
 function CrmIntegrationRows({
   providers,
   connectionsByProvider,
-  actionProvider,
+  busy,
   onAction,
   onDisconnect,
   onReconnect,
@@ -138,7 +147,7 @@ function CrmIntegrationRows({
   onDisconnect: (provider: CrmProvider) => void;
   providers: CrmProvider[];
   connectionsByProvider: Map<CrmProviderId, CrmConnection>;
-  actionProvider?: CrmProviderId;
+  busy: boolean;
   onAction: (
     provider: CrmProvider,
     connection: CrmConnection | undefined,
@@ -149,7 +158,6 @@ function CrmIntegrationRows({
     const connection = connectionsByProvider.get(provider.id);
     const enabled = provider.availability === "enabled";
     const blocked = provider.connectionBlocked === true;
-    const busy = actionProvider !== undefined;
     const connected = connection?.status === "connected";
     const showStatus =
       !!connection &&
@@ -220,10 +228,6 @@ export function CrmConnectionsPage({
   embedded?: boolean;
 }) {
   const currentTenant = useCurrentTenant();
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [actionProvider, setActionProvider] = useState<CrmProviderId>();
-  const latestTenant = useRef(currentTenant);
-  latestTenant.current = currentTenant;
   const crm = services.crm;
   const sessionGeneration = useSessionGeneration();
   const scope = useMemo(() => {
@@ -241,6 +245,25 @@ export function CrmConnectionsPage({
       }),
     [currentTenant.id, currentTenant.isPlatformAdmin, scope, sessionGeneration],
   );
+  const latestQueryKey = useRef<typeof queryKey | undefined>(undefined);
+  useLayoutEffect(() => {
+    latestQueryKey.current = queryKey;
+    return () => {
+      latestQueryKey.current = undefined;
+    };
+  }, [queryKey]);
+  const [notice, setNotice] = useState<{
+    queryKey: typeof queryKey;
+    message: string | null;
+  }>();
+  const feedback = notice?.queryKey === queryKey ? notice.message : null;
+  const [disconnectingScopes, setDisconnectingScopes] = useState(
+    () => new Set<string>(),
+  );
+  // Keep one Nango authorization window active while disconnects remain scoped.
+  const [authorizing, setAuthorizing] = useState(false);
+  const actionScope = hashKey(queryKey);
+  const busy = authorizing || disconnectingScopes.has(actionScope);
   const queryClient = useQueryClient();
   const tenantScopeReady =
     currentTenant.scopeStatus === undefined
@@ -309,25 +332,42 @@ export function CrmConnectionsPage({
     [connectionsForCurrentTenant],
   );
 
+  function isCurrentView() {
+    return (
+      latestQueryKey.current === queryKey &&
+      getSessionGeneration() === sessionGeneration
+    );
+  }
+
+  function showFeedback(message: string | null) {
+    if (isCurrentView()) setNotice({ queryKey, message });
+  }
+
+  function setDisconnecting(pending: boolean) {
+    setDisconnectingScopes((previous) => {
+      const next = new Set(previous);
+      if (pending) next.add(actionScope);
+      else next.delete(actionScope);
+      return next;
+    });
+  }
+
   async function completeConnection(
     provider: CrmProviderId,
     connectionId: string,
   ) {
-    const requestTenantId = currentTenant.id;
     try {
       await services.crm.complete(
         provider,
         connectionId,
-        requestTenantId ?? undefined,
+        currentTenant.id ?? undefined,
       );
-      if (latestTenant.current.id === requestTenantId)
-        setFeedback("La conexión CRM quedó validada.");
+      showFeedback("La conexión CRM quedó validada.");
       await refresh();
     } catch (exception) {
-      if (latestTenant.current.id === requestTenantId)
-        setFeedback(feedbackFrom(exception));
+      showFeedback(feedbackFrom(exception));
     } finally {
-      setActionProvider(undefined);
+      setAuthorizing(false);
     }
   }
 
@@ -339,29 +379,17 @@ export function CrmConnectionsPage({
     if (
       provider.availability !== "enabled" ||
       provider.connectionBlocked === true ||
-      actionProvider !== undefined
+      busy
     )
       return;
 
     if (connection?.status === "connected" && !reconnect) {
-      setActionProvider(provider.id);
-      try {
-        await services.crm.disconnect(
-          provider.id,
-          currentTenant.id ?? undefined,
-        );
-        setFeedback("La conexión CRM se desconectó.");
-        await refresh();
-      } catch (exception) {
-        setFeedback(feedbackFrom(exception));
-      } finally {
-        setActionProvider(undefined);
-      }
+      await disconnectConnection(provider);
       return;
     }
 
-    setActionProvider(provider.id);
-    setFeedback(null);
+    setAuthorizing(true);
+    showFeedback(null);
     try {
       const session = await services.crm.createConnectSession(
         provider.id,
@@ -370,40 +398,51 @@ export function CrmConnectionsPage({
           connection?.status === "failed",
         currentTenant.id ?? undefined,
       );
+      if (!isCurrentView()) {
+        setAuthorizing(false);
+        return;
+      }
       let terminalEventReceived = false;
+      let authorizationErrorReceived = false;
       nangoFactory().openConnectUI({
         sessionToken: session.token,
         baseURL: session.connectUrl,
         apiURL: session.apiUrl,
         onEvent: (event) => {
+          if (terminalEventReceived) return;
           const type = eventType(event);
-          if (type === "connect") {
+          if (type !== "connect" && type !== "close" && type !== "error")
+            return;
+          if (getSessionGeneration() !== sessionGeneration) {
             terminalEventReceived = true;
+            setAuthorizing(false);
+            return;
+          }
+          if (type === "error") {
+            // Nango leaves the window open so the user can retry or close it.
+            authorizationErrorReceived = true;
+            showFeedback("No fue posible completar la autorización del CRM.");
+            return;
+          }
+          terminalEventReceived = true;
+          if (type === "connect") {
             const connectionId = connectionIdFromEvent(event);
             if (!connectionId) {
-              setActionProvider(undefined);
-              setFeedback("Nango no informó una conexión válida.");
+              setAuthorizing(false);
+              showFeedback("Nango no informó una conexión válida.");
               return;
             }
             void completeConnection(provider.id, connectionId);
             return;
           }
-          if (type === "close") {
-            if (terminalEventReceived) return;
-            setActionProvider(undefined);
-            setFeedback("La ventana de conexión se cerró sin cambios.");
-            return;
-          }
-          if (type === "error") {
-            terminalEventReceived = true;
-            setActionProvider(undefined);
-            setFeedback("No fue posible completar la autorización del CRM.");
-          }
+          setAuthorizing(false);
+          if (!authorizationErrorReceived)
+            showFeedback("La ventana de conexión se cerró sin cambios.");
         },
       });
     } catch (exception) {
-      setActionProvider(undefined);
-      setFeedback(feedbackFrom(exception));
+      setAuthorizing(false);
+      showFeedback(feedbackFrom(exception));
     }
   }
 
@@ -411,18 +450,18 @@ export function CrmConnectionsPage({
     if (
       provider.availability !== "enabled" ||
       provider.connectionBlocked === true ||
-      actionProvider !== undefined
+      busy
     )
       return;
-    setActionProvider(provider.id);
+    setDisconnecting(true);
     try {
       await services.crm.disconnect(provider.id, currentTenant.id ?? undefined);
-      setFeedback("La conexión CRM se desconectó.");
+      showFeedback("La conexión CRM se desconectó.");
       await refresh();
     } catch (exception) {
-      setFeedback(feedbackFrom(exception));
+      showFeedback(feedbackFrom(exception));
     } finally {
-      setActionProvider(undefined);
+      setDisconnecting(false);
     }
   }
 
@@ -430,7 +469,7 @@ export function CrmConnectionsPage({
     <CrmIntegrationRows
       providers={providersForCurrentTenant}
       connectionsByProvider={connectionsByProvider}
-      actionProvider={actionProvider}
+      busy={busy}
       onReconnect={(provider, connection) =>
         void beginConnection(provider, connection, true)
       }

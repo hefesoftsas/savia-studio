@@ -387,6 +387,108 @@ describe("CrmConnectionsPage", () => {
     expect(services.crm.listConnections).toHaveBeenLastCalledWith(202);
   });
 
+  it("keeps CRM actions and feedback independent when switching tenants during a disconnect", async () => {
+    const services = createServices();
+    const user = userEvent.setup();
+    let finishDisconnect!: () => void;
+    vi.mocked(services.crm.disconnect).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishDisconnect = resolve;
+      }),
+    );
+    vi.mocked(services.crm.listConnections).mockImplementation(
+      async (tenantId) =>
+        tenantId === 101
+          ? [
+              {
+                id: "connection-1",
+                agencyId: 101,
+                provider: "hubspot",
+                status: "connected",
+                externalAccountLabel: "Cuenta propia",
+                scopes: [],
+                lastValidatedAt: null,
+                createdAt: "",
+                updatedAt: "",
+              },
+            ]
+          : [],
+    );
+    const nango: NangoConnectFactory = () => ({ openConnectUI: vi.fn() });
+    const view = () => (
+      <MemoryRouter>
+        <CrmConnectionsPage services={services} nangoFactory={nango} />
+      </MemoryRouter>
+    );
+
+    tenantState.id = 101;
+    const { rerender } = render(view());
+    await user.click(
+      await screen.findByRole("button", { name: "Desconectar" }),
+    );
+    expect(services.crm.disconnect).toHaveBeenCalledWith("hubspot", 101);
+
+    tenantState.id = 202;
+    rerender(view());
+    const connect = await screen.findByRole("button", { name: "Conectar" });
+    expect(connect).toBeEnabled();
+    await user.click(connect);
+    expect(services.crm.createConnectSession).toHaveBeenCalledWith(
+      "hubspot",
+      false,
+      202,
+    );
+
+    await act(async () => finishDisconnect());
+    expect(screen.getByRole("button", { name: "Conectar" })).toBeDisabled();
+    expect(screen.queryByText("La conexión CRM se desconectó.")).toBeNull();
+  });
+
+  it("does not open an authorization window for a tenant the user already left", async () => {
+    const services = createServices();
+    const user = userEvent.setup();
+    type ConnectSession = Awaited<
+      ReturnType<typeof services.crm.createConnectSession>
+    >;
+    let resolveSession!: (session: ConnectSession) => void;
+    vi.mocked(services.crm.createConnectSession).mockReturnValueOnce(
+      new Promise<ConnectSession>((resolve) => {
+        resolveSession = resolve;
+      }),
+    );
+    const openConnectUI = vi.fn();
+    const nango: NangoConnectFactory = () => ({ openConnectUI });
+    const view = () => (
+      <MemoryRouter>
+        <CrmConnectionsPage services={services} nangoFactory={nango} />
+      </MemoryRouter>
+    );
+
+    tenantState.id = 101;
+    const { rerender } = render(view());
+    await user.click(await screen.findByRole("button", { name: "Conectar" }));
+    expect(services.crm.createConnectSession).toHaveBeenCalledWith(
+      "hubspot",
+      false,
+      101,
+    );
+
+    tenantState.id = 202;
+    rerender(view());
+    await act(async () =>
+      resolveSession({
+        token: "old-session",
+        expiresAt: "2026-01-01T01:00:00.000Z",
+        connectUrl: "https://connect.nango.example.test",
+        apiUrl: "https://nango.example.test",
+      }),
+    );
+    expect(openConnectUI).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("button", { name: "Conectar" }),
+    ).toBeEnabled();
+  });
+
   it("scopes provider and connection loads to the selected tenant and reloads on switch", async () => {
     const services = createServices();
     tenantState.id = 101;
@@ -663,6 +765,41 @@ describe("CrmConnectionsPage", () => {
     expect(
       screen.queryByText("La ventana de conexión se cerró sin cambios."),
     ).not.toBeInTheDocument();
+  });
+
+  it("completes an authorization that succeeds after an error in the open window", async () => {
+    const services = createServices();
+    const user = userEvent.setup();
+    let onEvent: ((event: unknown) => void) | undefined;
+    const nango: NangoConnectFactory = () => ({
+      openConnectUI: ({ onEvent: callback }) => {
+        onEvent = callback;
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <CrmConnectionsPage services={services} nangoFactory={nango} />
+      </MemoryRouter>,
+    );
+    const connect = await screen.findByRole("button", { name: "Conectar" });
+    await user.click(connect);
+
+    act(() => onEvent?.({ type: "error" }));
+    expect(connect).toBeDisabled();
+    expect(
+      screen.getByText("No fue posible completar la autorización del CRM."),
+    ).toBeVisible();
+
+    await act(async () =>
+      onEvent?.({ type: "connect", payload: { connectionId: "retried-id" } }),
+    );
+    expect(services.crm.complete).toHaveBeenCalledWith(
+      "hubspot",
+      "retried-id",
+      undefined,
+    );
+    expect(screen.getByText("La conexión CRM quedó validada.")).toBeVisible();
   });
 
   it("shows CRM providers in the embedded integrations layout", async () => {

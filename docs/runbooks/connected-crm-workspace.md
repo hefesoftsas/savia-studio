@@ -85,6 +85,16 @@ to reinstall against the same account. Disconnecting the source connection stops
 access for the team. Audit records identify the actual caller and operation,
 without recording credentials, search queries, or provider payloads.
 
+If HubSpot rejects the connection's authorization, Studio drops the last loaded
+records and counts. An administrator can reconnect the provider in Integrations.
+Temporary provider outages can still show the last successful results with an
+error notice.
+
+Changing organizations during a disconnect leaves the new organization's CRM
+actions available and keeps the disconnect notice tied to its original view.
+An authorization window that is already open can finish for the organization
+where it started while the same Savia session is active.
+
 Existing bindings without `accessScope: "tenant"` remain personal. Their owner
 can explicitly share them by reinstalling; an operator may migrate a specifically
 authorized tenant's existing bindings after verifying the owner and account.
