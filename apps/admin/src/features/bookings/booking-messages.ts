@@ -1,6 +1,11 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const bookingMessages = {
+  "Booking changes are kept while you retry the access check.": [
+    "Tus cambios en Citas se conservan mientras reintentas comprobar el acceso.",
+    "Booking changes are kept while you retry the access check.",
+    "Suas alterações em Agendamentos são preservadas enquanto você tenta verificar o acesso novamente.",
+  ],
   Jitsi: ["Jitsi", "Jitsi", "Jitsi"],
   "Join Jitsi": ["Unirse a Jitsi", "Join Jitsi", "Entrar no Jitsi"],
   "Video meeting provider": [

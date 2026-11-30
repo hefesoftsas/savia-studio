@@ -15,6 +15,9 @@ you can access. If the list is empty, ask an administrator for access.
 If a background refresh fails temporarily, the selector keeps the last
 confirmed organization list for the current session and offers a retry.
 When the server denies access, the selector clears the list.
+If a temporary workspace options error interrupts an open editor, the draft
+stays in memory and editing pauses. Retry the access check to resume with the
+same draft. An access denial closes the editor and clears the draft.
 The sign-in return also works for links with a trailing slash or a
 case-insensitive match of the Bookings route.
 Signing in from a commercial workspace or local Admin also resumes Bookings on
