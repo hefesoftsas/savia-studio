@@ -26,12 +26,13 @@ import { collectionCapabilities } from "./collection-capabilities";
 import { CollectionLayoutDesigner } from "./collection-sources-panel";
 import { DependentOptionsEditor } from "./dependent-options";
 import { getStudioRuntime } from "./runtime";
+import { useSessionGeneration } from "@/auth/session-scope";
 import {
   RemoteChangesNotice,
   useRealtimeRefresh,
 } from "@/realtime/use-realtime-refresh";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DesignerProvider,
   useDesigner,
@@ -58,6 +59,7 @@ import {
 } from "./field-type-icons";
 import { toast } from "sonner";
 import { api, createStudioRequest } from "./api";
+import { getListObjectsQueryKey } from "./generated/studio";
 import DynamicForm from "./dynamic-form";
 import { LocalizedFieldLabelEditor } from "./localized-field-label-editor";
 import { PropertyPanelSearch } from "./property-panel-search";
@@ -1669,13 +1671,24 @@ function Properties({
   );
 }
 
+type DesignerProps = {
+  object: StudioObject;
+  onSaved: () => void;
+};
+
+type DesignerSessionProps = DesignerProps & {
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onConflict: () => void;
+};
+
 function Editor({
   object: initialObject,
   onSaved,
-}: {
-  object: StudioObject;
-  onSaved: () => void;
-}) {
+  busy,
+  onBusyChange: setBusy,
+  onConflict,
+}: DesignerSessionProps) {
   const t = useMessages(studioMessages);
   const locale = useAppLocale();
   const { state, addField, updateField, importConfig, undo, redo } =
@@ -1688,7 +1701,6 @@ function Editor({
     ...(object.config as any).studio,
   });
   const [mode, setMode] = useState<EditorMode>("design");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [impact, setImpact] = useState<any>();
   const [renames, setRenames] = useState<Record<string, string>>({});
@@ -1891,6 +1903,20 @@ function Editor({
       }
     }
   }
+  function reportError(cause: unknown) {
+    if (
+      (cause as { code?: string } | undefined)?.code ===
+      "SCHEMA_VERSION_CONFLICT"
+    ) {
+      onConflict();
+      return;
+    }
+    setError(
+      cause instanceof Error
+        ? cause.message
+        : t("No se pudo completar la operación."),
+    );
+  }
   async function inspect() {
     setError("");
     setBusy(true);
@@ -1903,7 +1929,7 @@ function Editor({
       setImpact({ key: candidateKey, result: result.data });
       return result.data;
     } catch (e) {
-      setError((e as Error).message);
+      reportError(e);
     } finally {
       setBusy(false);
     }
@@ -1957,7 +1983,7 @@ function Editor({
       toast.success(t("Formulario publicado"));
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
+      reportError(e);
     } finally {
       setBusy(false);
     }
@@ -2249,7 +2275,7 @@ function Editor({
                     );
                     onSaved();
                   } catch (e) {
-                    setError((e as Error).message);
+                    reportError(e);
                   } finally {
                     setBusy(false);
                   }
@@ -2326,56 +2352,124 @@ function Editor({
     </div>
   );
 }
-export default function Designer({
-  object,
-  onSaved,
-}: {
-  object: StudioObject;
-  onSaved: () => void;
-}) {
-  const [session, setSession] = useState(0);
+export default function Designer({ object, onSaved }: DesignerProps) {
+  const runtime = getStudioRuntime();
+  const generation = useSessionGeneration();
+  const scope = JSON.stringify([
+    generation,
+    runtime.tenantId,
+    runtime.apiBasePath,
+    runtime.localWorkspace?.scope,
+    object.name,
+  ]);
+  return <ActiveDesigner key={scope} object={object} onSaved={onSaved} />;
+}
+
+function ActiveDesigner({ object, onSaved }: DesignerProps) {
+  const t = useMessages(studioMessages);
+  const client = useQueryClient();
+  const [request] = useState(() => createStudioRequest());
+  const [session, setSession] = useState({ revision: 0, object });
+  const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState("");
+  const reloadController = useRef<AbortController | null>(null);
+  useEffect(() => () => reloadController.current?.abort(), []);
+
+  async function reloadDesign() {
+    const controller = new AbortController();
+    reloadController.current = controller;
+    setReloading(true);
+    setReloadError("");
+    try {
+      const catalog = await request<{ data: StudioObject[] }>(
+        "/objects",
+        "GET",
+        undefined,
+        { cache: "no-store", signal: controller.signal },
+      );
+      const fresh = Array.isArray(catalog?.data)
+        ? catalog.data.find((entry) => entry.name === object.name)
+        : undefined;
+      if (!fresh?.config?.fields) throw new Error("Current design unavailable");
+      const queryKey = getListObjectsQueryKey();
+      await client.cancelQueries({ queryKey, exact: true });
+      controller.signal.throwIfAborted();
+      client.setQueryData(queryKey, catalog);
+      setSession((current) => ({
+        revision: current.revision + 1,
+        object: fresh,
+      }));
+      setConflict(false);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setReloadError(
+          t("No se pudo recargar el formulario. Tu borrador se conserva."),
+        );
+      throw cause;
+    } finally {
+      reloadController.current = null;
+      if (!controller.signal.aborted) setReloading(false);
+    }
+  }
+
   const remoteChanges = useRealtimeRefresh({
     topics: ["studio"],
     tenantId: getStudioRuntime().tenantId,
     blocked: true,
-    refresh: () => setSession((value) => value + 1),
+    refresh: reloadDesign,
     accepts: (event) =>
       event.collection === "objects" || event.collection === "fields",
   });
   return (
     <>
-      <RemoteChangesNotice {...remoteChanges} />
-      <DesignerSession
-        key={`${object.name}:${session}`}
-        object={object}
-        onSaved={onSaved}
+      <RemoteChangesNotice
+        {...remoteChanges}
+        changed={conflict || remoteChanges.changed}
+        disabled={busy}
       />
+      {reloadError && (
+        <p role="alert" className="error-message">
+          {reloadError}
+        </p>
+      )}
+      <div inert={reloading || undefined} aria-busy={reloading || undefined}>
+        <DesignerSession
+          key={session.revision}
+          object={session.object}
+          onSaved={onSaved}
+          busy={busy}
+          onBusyChange={setBusy}
+          onConflict={() => setConflict(true)}
+        />
+      </div>
     </>
   );
 }
 
-function DesignerSession({
-  object,
-  onSaved,
-}: {
-  object: StudioObject;
-  onSaved: () => void;
-}) {
-  const snapshot = useRef(object).current;
-  const capabilities = collectionCapabilities(snapshot);
+function DesignerSession({ object, ...session }: DesignerSessionProps) {
+  const capabilities = collectionCapabilities(object);
   if (!capabilities.schema && !capabilities.customFields)
-    return <CollectionLayoutDesigner object={snapshot} onSaved={onSaved} />;
+    return (
+      <CollectionLayoutDesigner
+        object={object}
+        onSaved={session.onSaved}
+        onBusyChange={session.onBusyChange}
+        onConflict={session.onConflict}
+      />
+    );
   return (
     <DesignerProvider
       initialState={{
         ...createInitialDesignerState(),
-        fields: snapshot.config.fields,
+        fields: object.config.fields,
         fieldOrder:
-          snapshot.config.fieldOrder ?? Object.keys(snapshot.config.fields),
-        settings: snapshot.config.settings ?? {},
+          object.config.fieldOrder ?? Object.keys(object.config.fields),
+        settings: object.config.settings ?? {},
       }}
     >
-      <Editor object={snapshot} onSaved={onSaved} />
+      <Editor object={object} {...session} />
     </DesignerProvider>
   );
 }

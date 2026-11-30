@@ -37,6 +37,25 @@ export const migrationSchema = z
   })
   .default({ rename: {}, drop: [], coerce: [] });
 export type Migration = z.infer<typeof migrationSchema>;
+export class SchemaVersionConflict extends HTTPException {
+  readonly code = "SCHEMA_VERSION_CONFLICT";
+
+  constructor() {
+    super(409, {
+      message: "Otra persona cambió la estructura. Recarga el diseñador.",
+    });
+  }
+}
+const submittedSchemaVersion = (input: unknown) => {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return undefined;
+  const version = (input as { version?: unknown }).version;
+  return typeof version === "number" &&
+    Number.isSafeInteger(version) &&
+    version > 0
+    ? version
+    : undefined;
+};
 async function validateMetadataRelations(
   db: D1Database,
   tenant: string,
@@ -139,7 +158,16 @@ export async function previewSchema(
 ) {
   await assertLocalCollection(db, tenant, name);
   const previous = await getObject(db, tenant, name),
-    next = objectSchema.parse({ ...(input as object), name }) as StudioObject,
+    submittedVersion = submittedSchemaVersion(input);
+  if (
+    submittedVersion !== undefined &&
+    submittedVersion !== (previous.version ?? 1)
+  )
+    throw new SchemaVersionConflict();
+  const next = objectSchema.parse({
+      ...(input as object),
+      name,
+    }) as StudioObject,
     migration = migrationSchema.parse(migrationInput);
   if (next.config.studio?.collection)
     return fail(
@@ -296,11 +324,7 @@ export async function publishSchema(
       restoreVersion,
     ),
     { previous, next, records } = preview;
-  if ((input as any).version !== previous.version)
-    return fail(
-      "Otra persona cambió la estructura. Recarga el diseñador.",
-      409,
-    );
+  if (next.version !== previous.version) throw new SchemaVersionConflict();
   if (!preview.valid)
     return fail(
       "No se puede publicar: " +

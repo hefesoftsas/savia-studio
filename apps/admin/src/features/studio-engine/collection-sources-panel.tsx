@@ -56,6 +56,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { FieldHelp } from "./field-help";
+import { createStudioRequest } from "./api";
 
 const BusinessPanel = lazy(async () => {
   const module = await import("./business-panel");
@@ -1051,7 +1052,9 @@ export default function CollectionSourcesPanel({
                         value={sourceKind}
                         onChange={(e) => {
                           const kind = e.target.value as
-                            "jsonapi" | "mcp" | DatabaseKind;
+                            | "jsonapi"
+                            | "mcp"
+                            | DatabaseKind;
                           setSourceKind(kind);
                           if (isDatabaseKind(kind)) {
                             setPgPort(String(databaseKinds[kind].port));
@@ -1764,7 +1767,10 @@ export default function CollectionSourcesPanel({
                         onChange={(e) =>
                           setMode(
                             e.target.value as
-                              "domain" | "jsonapi" | "mcp" | DatabaseKind,
+                              | "domain"
+                              | "jsonapi"
+                              | "mcp"
+                              | DatabaseKind,
                           )
                         }
                       >
@@ -2616,16 +2622,20 @@ export default function CollectionSourcesPanel({
 export function CollectionLayoutDesigner({
   object,
   onSaved,
+  onConflict,
+  onBusyChange,
 }: {
   object: StudioObject;
   onSaved: () => void;
+  onConflict?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useMessages(studioMessages);
   const errorText = (error: unknown) =>
     error instanceof Error
       ? error.message
       : t("No se pudo completar la operación.");
-  const { request } = useScopedRequest();
+  const [request] = useState(() => createStudioRequest(getStudioRuntime()));
   const [draft, setDraft] = useState(() => structuredClone(object));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -2636,13 +2646,15 @@ export function CollectionLayoutDesigner({
     const submitted = draft;
     const submittedVersion = submitted.version ?? object.version ?? 1;
     setBusy(true);
+    onBusyChange?.(true);
     setError("");
     try {
-      const saved = await request<StudioObject>(
+      const response = await request<{ data?: StudioObject }>(
         `/objects/${encodeURIComponent(object.name)}`,
         "PUT",
         { ...submitted, version: submittedVersion },
       );
+      const saved = response?.data;
       if (
         !saved ||
         saved.name !== submitted.name ||
@@ -2689,9 +2701,11 @@ export function CollectionLayoutDesigner({
       });
       onSaved();
     } catch (cause) {
+      if ((cause as { status?: unknown })?.status === 409) onConflict?.();
       setError(errorText(cause));
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 

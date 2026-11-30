@@ -32,6 +32,12 @@ once. Restoring from **Versions** opens the restored form as the new current
 version. A background refresh keeps the draft on the version it was opened
 with until you reload or successfully save it.
 
+If the published form changes during editing, Studio keeps your draft and
+offers **Reload and discard draft**. Studio reloads the current form directly
+from the server. The draft stays open if the server cannot supply the current
+form. A stale native draft reports a version conflict before Studio evaluates
+its field migrations against the newer schema.
+
 Guided record forms use the active theme for question labels, hints, review,
 and save confirmation. Text and keyboard focus remain readable in both light
 and dark mode, including workspaces with custom branding.

@@ -2353,6 +2353,11 @@ export const studioMessages = {
     "We couldn't confirm the new form version.",
     "Não foi possível confirmar a nova versão do formulário.",
   ],
+  "No se pudo recargar el formulario. Tu borrador se conserva.": [
+    "No se pudo recargar el formulario. Tu borrador se conserva.",
+    "Couldn't reload the form. Your draft is preserved.",
+    "Não foi possível recarregar o formulário. Seu rascunho foi preservado.",
+  ],
   "Publicando…": ["Publicando…", "Publishing…", "Publicando…"],
   Publicar: ["Publicar", "Publish", "Publicar"],
   "Ajustes: pasos, columnas, secciones y resultados": [
