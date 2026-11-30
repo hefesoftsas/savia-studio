@@ -12,9 +12,12 @@ const roots = {
   connectors: "apps/connector-gateway/src/",
 };
 // This lane deliberately excludes schema/configuration changes, including schema
-// statements embedded in application source. Missing source/history means full.
+// statements embedded in application source. Unreadable source/history means full.
 const schema =
   /\b(?:CREATE\s+(?:(?:UNIQUE|TEMP|TEMPORARY|VIRTUAL)\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)|getMigrations|betterAuth|createBetterAuth|oauthProvider)\b/i;
+const rawChangeHeader = /^:(\d{6}) (\d{6}) [a-f\d]{40} [a-f\d]{40} ([A-Z])$/;
+const regularFileMode = /^100(?:644|755)$/;
+const unreadableSource = /[\0\ufffd]/;
 
 function onlyGeneratedApiDescriptionsChanged(before, after) {
   const description =
@@ -80,19 +83,42 @@ async function inspectPreviewCodeScope({ base, head, cwd, run = execute }) {
     await run("git", ["merge-base", "--is-ancestor", base, head], { cwd });
     const { stdout } = await run(
       "git",
-      ["diff", "--no-renames", "--name-only", "-z", base, head, "--"],
+      ["diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head, "--"],
       { cwd },
     );
-    const paths = stdout.split("\0").filter(Boolean);
-    if (paths.some((path) => path.includes("\ufffd"))) return null;
+    const entries = stdout.split("\0");
+    if (entries.pop() !== "" || entries.length % 2 || stdout.includes("\ufffd"))
+      return null;
     const files = [];
-    for (const path of paths) {
-      if (path.includes(":") || path.startsWith("/")) return null;
+    for (let index = 0; index < entries.length; index += 2) {
+      const change = rawChangeHeader.exec(entries[index]);
+      const path = entries[index + 1];
+      if (!change || !path || path.includes(":") || path.startsWith("/"))
+        return null;
       if (!releaseRuntimeChanged([path])) continue;
-      const before = (await run("git", ["show", `${base}:${path}`], { cwd }))
-        .stdout;
+      const [, beforeMode, afterMode, status] = change;
+      const addedFrontend =
+        status === "A" &&
+        beforeMode === "000000" &&
+        afterMode === "100644" &&
+        /\.(?:tsx|css)$/.test(path) &&
+        isFrontendSourcePath(path);
+      if (
+        !addedFrontend &&
+        (status !== "M" ||
+          !regularFileMode.test(beforeMode) ||
+          !regularFileMode.test(afterMode))
+      )
+        return null;
+      // Only Git's verified addition is an empty before-image. A failed read
+      // for a modified file still falls back to full publication.
+      const before = addedFrontend
+        ? ""
+        : (await run("git", ["show", `${base}:${path}`], { cwd })).stdout;
       const after = (await run("git", ["show", `${head}:${path}`], { cwd }))
         .stdout;
+      if (unreadableSource.test(before) || unreadableSource.test(after))
+        return null;
       files.push({ path, before, after });
     }
     if (!files.length) return { base, head, targets: [] };

@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { prepareEnvironmentRelease } from "./prepare-release.mjs";
 import { resolveInfraNames } from "./naming.mjs";
+
+const rawModified = (path) =>
+  `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} M\0${path}\0`;
+
 test("standard preparation derives actual binding IDs and freezes the exact source", async () => {
   const accountId = "a".repeat(32),
     names = resolveInfraNames({
@@ -47,7 +51,7 @@ test("standard preparation derives actual binding IDs and freezes the exact sour
               args[0] === "rev-parse"
                 ? "b".repeat(40)
                 : args[0] === "diff"
-                  ? "apps/api/src/auth/admin-oauth.ts"
+                  ? rawModified("apps/api/src/auth/admin-oauth.ts")
                   : args[0] === "show"
                     ? "export const x = 1"
                     : "",
@@ -192,7 +196,11 @@ test("verified Preview code scope is selected before builds and freezes only its
           if (args[0] === "diff")
             return {
               stdout:
-                "apps/api/src/assistant/service.ts\0apps/mcp/src/server.ts\0packages/release-catalog/src/assistant-api-client.ts\0",
+                rawModified("apps/api/src/assistant/service.ts") +
+                rawModified("apps/mcp/src/server.ts") +
+                rawModified(
+                  "packages/release-catalog/src/assistant-api-client.ts",
+                ),
             };
           if (args[0] === "show") return { stdout: "export const x = 1" };
         }
@@ -220,7 +228,7 @@ test("verified Preview code scope is selected before builds and freezes only its
   assert.deepEqual(events, ["render", "freeze"]);
 });
 
-test("frontend Preview scope builds both frontends and freezes only their configs", async () => {
+test("a new frontend file builds both frontends and freezes only their configs", async () => {
   const accountId = "a".repeat(32),
     names = resolveInfraNames({
       environment: "preview",
@@ -263,8 +271,13 @@ test("frontend Preview scope builds both frontends and freezes only their config
           if (args[0] === "rev-parse") return { stdout: "b".repeat(40) };
           if (args[0] === "merge-base") return { stdout: "" };
           if (args[0] === "diff")
-            return { stdout: "apps/admin/src/i18n/locales/savia.ts" };
-          if (args[0] === "show") return { stdout: "export const x = 1" };
+            return {
+              stdout: `:000000 100644 ${"0".repeat(40)} ${"b".repeat(40)} A\0apps/admin/src/Panel.tsx\0`,
+            };
+          if (args[0] === "show") {
+            assert.equal(args[1], `${"b".repeat(40)}:apps/admin/src/Panel.tsx`);
+            return { stdout: "export const x = 1" };
+          }
         }
         const build = args.at(-1);
         events.push(`build:${build}`);
@@ -348,7 +361,7 @@ test("a full Preview release uses verified warm assets or rebuilds the full Work
             args[0] === "rev-parse"
               ? "b".repeat(40)
               : args[0] === "diff"
-                ? "apps/api/src/auth/admin-oauth.ts"
+                ? rawModified("apps/api/src/auth/admin-oauth.ts")
                 : args[0] === "show"
                   ? "CREATE TABLE incompatible_change (id INTEGER)"
                   : "",
