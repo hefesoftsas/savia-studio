@@ -369,7 +369,7 @@ export function createApp(
     },
   );
   registerOfficeSettingsRoutes(app, db);
-  registerWorkspaceOptionRoutes(app, db);
+  registerWorkspaceOptionRoutes(app, db, realtime);
   registerPublicPagesRoutes(app, db, documents, publicForms);
   registerUserPreferenceRoutes(app, db);
   const notificationAuth = authenticationMiddleware(
