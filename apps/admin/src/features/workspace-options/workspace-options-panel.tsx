@@ -246,7 +246,7 @@ function OptionForm({
             {hasUnavailableRoles && !conflict && (
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <p role="alert" className="text-sm">
-                  {t("Some selected roles are no longer available.")}
+                  {accessText("Some selected roles are no longer available.")}
                 </p>
                 <Button
                   type="button"
@@ -257,7 +257,7 @@ function OptionForm({
                     update({ ...value, roleIds: availableRoleIds })
                   }
                 >
-                  {t("Remove unavailable roles")}
+                  {accessText("Remove unavailable roles")}
                 </Button>
               </div>
             )}
