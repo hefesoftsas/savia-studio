@@ -313,6 +313,176 @@ describe("generic tenant pages", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("preserves an unsubmitted membership choice when the saved assignment changes", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    const queryClient = createAdminQueryClient();
+    Object.assign(appServices, { queryClient });
+    let currentRecord = {
+      id: "principal-one",
+      displayName: "Persona Uno",
+      firstName: "Persona",
+      lastName: "Uno",
+      email: "person@example.test",
+      platformAdmin: false,
+      isActive: true,
+      memberships: [
+        {
+          id: "membership-one",
+          tenantId: 101,
+          agencyId: 101,
+          role: "viewer",
+          isActive: true,
+        },
+      ],
+    };
+    vi.mocked(appServices.dataProvider.getOne).mockImplementation(async () => ({
+      data: currentRecord,
+    }));
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [
+        tenant,
+        { ...tenant, id: 102, name: "Destino" },
+        { ...tenant, id: 103, name: "Asignación actualizada" },
+      ],
+      total: 3,
+    });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    await user.click(destination);
+    await user.click(await screen.findByRole("option", { name: "Destino" }));
+    const role = screen.getByRole("combobox", { name: "Rol" });
+    role.focus();
+    await user.keyboard("{ArrowDown}");
+    const operator = await screen.findByRole("option", { name: "Operador" });
+    operator.focus();
+    await user.keyboard("{Enter}");
+
+    const getOneCallsBeforeRefresh = vi.mocked(appServices.dataProvider.getOne)
+      .mock.calls.length;
+    currentRecord = {
+      ...currentRecord,
+      memberships: [
+        {
+          id: "membership-one",
+          tenantId: 103,
+          agencyId: 103,
+          role: "viewer",
+          isActive: true,
+        },
+      ],
+    };
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["users", "getOne", { id: "principal-one" }],
+      });
+    });
+    await waitFor(() =>
+      expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(
+        getOneCallsBeforeRefresh + 1,
+      ),
+    );
+
+    expect(destination).toHaveTextContent("Destino");
+    expect(role).toHaveTextContent("Operador");
+    expect(
+      await screen.findByText(
+        "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Transferir usuario" }),
+    ).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Restablecer selección" }),
+    );
+    expect(destination).toHaveTextContent("Asignación actualizada");
+    expect(role).toHaveTextContent("Solo lectura");
+    expect(
+      screen.queryByText(
+        "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Transferir usuario" }),
+    ).toBeEnabled();
+  });
+
+  it("adopts an incoming membership change when the assignment editor is pristine", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    const queryClient = createAdminQueryClient();
+    Object.assign(appServices, { queryClient });
+    let currentRecord = {
+      id: "principal-one",
+      displayName: "Persona Uno",
+      firstName: "Persona",
+      lastName: "Uno",
+      email: "person@example.test",
+      platformAdmin: false,
+      isActive: true,
+      memberships: [
+        {
+          id: "membership-one",
+          tenantId: 101,
+          agencyId: 101,
+          role: "viewer",
+          isActive: true,
+        },
+      ],
+    };
+    vi.mocked(appServices.dataProvider.getOne).mockImplementation(async () => ({
+      data: currentRecord,
+    }));
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [tenant, { ...tenant, id: 103, name: "Asignación actualizada" }],
+      total: 2,
+    });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    const role = screen.getByRole("combobox", { name: "Rol" });
+    currentRecord = {
+      ...currentRecord,
+      memberships: [
+        {
+          id: "membership-one",
+          tenantId: 103,
+          agencyId: 103,
+          role: "operator",
+          isActive: true,
+        },
+      ],
+    };
+    const getOneCallsBeforeRefresh = vi.mocked(appServices.dataProvider.getOne)
+      .mock.calls.length;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["users", "getOne", { id: "principal-one" }],
+      });
+    });
+    await waitFor(() =>
+      expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(
+        getOneCallsBeforeRefresh + 1,
+      ),
+    );
+
+    expect(destination).toHaveTextContent("Asignación actualizada");
+    expect(role).toHaveTextContent("Operador");
+    expect(
+      screen.queryByText(
+        "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Transferir usuario" }),
+    ).toBeEnabled();
+  });
+
   it("requires an explicit active tenant when removing platform access", async () => {
     open("/users/principal-one");
     const appServices = services();
