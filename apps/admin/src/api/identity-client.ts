@@ -1,4 +1,5 @@
-import type { ApiClient } from "./api-client";
+import { z } from "zod";
+import { ApiClientError, type ApiClient } from "./api-client";
 import type { paths } from "./generated/openapi";
 
 type CurrentIdentityResponse =
@@ -28,6 +29,40 @@ export type UserProvisionInput = Omit<
 };
 export type UserUpdateInput =
   paths["/v1/identity/users/{principalId}"]["patch"]["requestBody"]["content"]["application/json"];
+
+const assignmentTenantSchema = z.object({ id: z.string() });
+const membershipGrantReceiptSchema = z.object({
+  data: z.object({
+    id: z.string(),
+    attributes: z.object({
+      email: z.string(),
+      displayName: z.string(),
+      isActive: z.boolean(),
+      globalRoles: z.array(z.string()),
+      deletionPending: z.boolean().optional(),
+      account: z
+        .object({
+          isBanned: z.boolean(),
+          twoFactorEnabled: z.boolean(),
+          emailVerified: z.boolean().optional(),
+        })
+        .nullish(),
+    }),
+    relationships: z.object({
+      memberships: z.array(
+        z.object({
+          id: z.string(),
+          role: z.enum(["tenant_admin", "agency_admin", "operator", "viewer"]),
+          attributes: z.object({ isActive: z.boolean() }),
+          relationships: z.object({
+            tenant: assignmentTenantSchema.optional(),
+            agency: assignmentTenantSchema,
+          }),
+        }),
+      ),
+    }),
+  }),
+});
 
 export class IdentityClient {
   private listPromise: Promise<ManagedIdentityUser[]> | null = null;
@@ -135,12 +170,20 @@ export class IdentityClient {
     input: { tenantId?: number; agencyId?: number; role: AgencyAccessRole },
   ): Promise<ManagedIdentityUser> {
     this.invalidateList();
-    return (
-      await this.client.post<{ data: ManagedIdentityUser }>(
-        `/v1/identity/users/${encodeURIComponent(principalId)}/memberships`,
-        input,
-      )
-    ).data;
+    const response = await this.client.post<{ data: ManagedIdentityUser }>(
+      `/v1/identity/users/${encodeURIComponent(principalId)}/memberships`,
+      input,
+      undefined,
+      { expectedSuccessStatus: 201 },
+    );
+    if (!membershipGrantReceiptSchema.safeParse(response).success) {
+      throw new ApiClientError(
+        201,
+        "UNEXPECTED_SUCCESS_RESPONSE",
+        "The API returned an incomplete assignment.",
+      );
+    }
+    return response.data;
   }
 
   removeMembership(principalId: string, agencyId: number): Promise<void> {

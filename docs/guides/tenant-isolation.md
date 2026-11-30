@@ -269,6 +269,10 @@ administrator toggle was changed. Tenant transfers use the assigned-tenant tab.
 When the saved assignment changes while a transfer draft is open, Savia keeps
 the selected tenant and role. Reset the draft to the saved assignment before
 starting the transfer again.
+If a transfer times out or its response fails to confirm the assignment, Savia
+checks the saved assignment. When the destination and role match, the editor
+shows that assignment as current. If Savia cannot confirm the result, it keeps
+the draft and shows the verification message.
 For a platform administrator, that tab shows the current assignment without
 transfer controls. Turn off the administrator switch in the Platform access tab
 to choose a commercial tenant and role. Saving then removes the platform role
