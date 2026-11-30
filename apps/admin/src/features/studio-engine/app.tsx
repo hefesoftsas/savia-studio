@@ -30,6 +30,7 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
+import { attachmentSaveMayHaveCommitted } from "./attachment-queue";
 import {
   PendingRecordAttachments,
   pendingRecordAttachmentsKey,
@@ -136,6 +137,7 @@ import { recordDeletionPath, recordPath } from "./record-path";
 import {
   RecordEditConflictNotice,
   recordDraftPatch,
+  recordMatchesDraftPatch,
 } from "./record-edit-conflict";
 import {
   attachTemporaryR2Attachments,
@@ -1534,6 +1536,7 @@ function App({
                 )
               : data;
             let result: { data: StudioRecord; local?: boolean };
+            let recovered = false;
             try {
               result = await request(
                 path,
@@ -1542,46 +1545,62 @@ function App({
                 creating ? { headers: { "Idempotency-Key": writeKey } } : {},
               );
             } catch (error) {
+              const status = (error as { status?: unknown } | null)?.status;
               if (
-                currentVersionedEdit &&
-                target &&
-                typeof target._version === "number" &&
-                error &&
-                typeof error === "object" &&
-                "status" in error &&
-                error.status === 409 &&
-                currentEditor()
-              ) {
-                const latest = await attachmentRequest<{ data: StudioRecord }>(
-                  path,
-                  "GET",
-                  undefined,
-                  { cache: "no-store" },
-                ).then(
-                  (response) => response?.data,
-                  () => undefined,
-                );
-                const review =
-                  latest &&
-                  latest.id === target.id &&
-                  typeof latest._version === "number" &&
-                  latest._version > target._version
-                    ? latest
-                    : undefined;
-                if (review && currentEditor()) {
-                  setVersionedEdit((current) =>
-                    current?.key === writeKey
-                      ? { ...current, review, rebased: true }
-                      : current,
+                !currentVersionedEdit ||
+                !target ||
+                typeof target._version !== "number" ||
+                (status !== 409 && !attachmentSaveMayHaveCommitted(error)) ||
+                !currentEditor()
+              )
+                return refreshPendingUploadsAfterFailure(error);
+
+              const latest = await attachmentRequest<{ data: StudioRecord }>(
+                path,
+                "GET",
+                undefined,
+                { cache: "no-store" },
+              ).then(
+                (response) => response?.data,
+                () => undefined,
+              );
+              if (
+                !currentEditor() ||
+                !latest ||
+                latest.id !== target.id ||
+                typeof latest._version !== "number" ||
+                latest._version <= target._version
+              )
+                return refreshPendingUploadsAfterFailure(error);
+
+              const draftPatch = currentVersionedEdit.rebased
+                ? patch
+                : recordDraftPatch(
+                    object,
+                    currentVersionedEdit.original,
+                    data,
+                    currentVersionedEdit.confirmedDraft,
                   );
-                }
+              if (!recordMatchesDraftPatch(latest, draftPatch)) {
+                setVersionedEdit((current) =>
+                  current?.key === writeKey
+                    ? { ...current, review: latest, rebased: true }
+                    : current,
+                );
+                return refreshPendingUploadsAfterFailure(error);
               }
-              return refreshPendingUploadsAfterFailure(error);
+              result = { data: latest };
+              recovered = true;
             }
             if (currentVersionedEdit && currentEditor())
               setVersionedEdit((current) =>
                 current?.key === writeKey
-                  ? { ...current, review: undefined, confirmedDraft: data }
+                  ? {
+                      ...current,
+                      review: undefined,
+                      rebased: current.rebased || recovered,
+                      confirmedDraft: data,
+                    }
                   : current,
               );
             if (requiresBackend)
