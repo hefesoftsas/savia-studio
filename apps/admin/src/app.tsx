@@ -74,6 +74,7 @@ import { sharedLinkRouteAfterAuth } from "@/pwa/share-target";
 import { BookingWorkspacePicker } from "@/features/bookings/booking-workspace-picker";
 import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
+import { bookingMessages } from "@/features/bookings/booking-messages";
 
 const RolePages = lazy(async () => ({
   default: (await import("@/features/access-control/role-pages")).RolePages,
@@ -144,12 +145,18 @@ const BookingPage = lazy(() =>
   })),
 );
 
-function WorkspaceOptionLoadError({ retry }: { retry?: () => void }) {
+function WorkspaceOptionLoadError({
+  retry,
+  message,
+}: {
+  retry?: () => void;
+  message?: string;
+}) {
   const t = useMessages(workspaceOptionMessages);
   return (
     <main className="mx-auto flex max-w-2xl flex-wrap items-center gap-3 py-8">
       <p role="alert" className="text-muted-foreground">
-        {t("Could not load options.")}
+        {message ?? t("Could not load options.")}
       </p>
       {retry && (
         <Button variant="outline" onClick={retry}>
@@ -186,9 +193,9 @@ function BookingRoute({ services }: { services: AppServices }) {
   if (tenant.isLoading || availability?.loading) return <RouteLoading />;
   if (availability?.requiresSignIn)
     return <BookingSignInRecovery className="p-6" />;
-  if (!availability?.data)
-    return <WorkspaceOptionLoadError retry={availability?.retry} />;
-  const { bookingTenantIds } = availability.data;
+  const options = availability?.data ?? availability?.lastConfirmedData;
+  if (!options) return <WorkspaceOptionLoadError retry={availability?.retry} />;
+  const { bookingTenantIds } = options;
   const allowSameOriginSelection =
     !tenant.isDedicated && !isBookingPlatformHost(hostname);
   const tenantId =
@@ -197,24 +204,74 @@ function BookingRoute({ services }: { services: AppServices }) {
       ? readBookingRouteQuery(new URLSearchParams(search)).tenantId
       : null);
   if (tenantId === null)
-    return (
+    return availability?.data ? (
       <BookingWorkspacePicker
         apiClient={services.apiClient}
         hostname={hostname}
         allowedTenantIds={bookingTenantIds}
       />
+    ) : (
+      <WorkspaceOptionLoadError retry={availability?.retry} />
     );
   if (!bookingTenantIds.includes(tenantId))
-    return <Navigate to="/my-day" replace />;
+    return availability?.data ? (
+      <Navigate to="/my-day" replace />
+    ) : (
+      <WorkspaceOptionLoadError retry={availability?.retry} />
+    );
   return (
-    <Suspense fallback={<RouteLoading variant="cards" />}>
-      <BookingPage
-        key={sessionGeneration}
-        services={services}
-        tenantId={tenantId}
-        allowSameOriginSelection={allowSameOriginSelection}
-      />
-    </Suspense>
+    <BookingRouteContent
+      key={`${sessionGeneration}:${tenantId}`}
+      confirmed={Boolean(availability?.data)}
+      retry={availability?.retry}
+    >
+      <Suspense fallback={<RouteLoading variant="cards" />}>
+        <BookingPage
+          services={services}
+          tenantId={tenantId}
+          allowSameOriginSelection={allowSameOriginSelection}
+        />
+      </Suspense>
+    </BookingRouteContent>
+  );
+}
+
+function BookingRouteContent({
+  confirmed,
+  retry,
+  children,
+}: {
+  confirmed: boolean;
+  retry?: () => void;
+  children: React.ReactNode;
+}) {
+  const t = useMessages(bookingMessages);
+  const [opened, setOpened] = useState(confirmed);
+  useEffect(() => {
+    if (confirmed) setOpened(true);
+  }, [confirmed]);
+  return (
+    <>
+      {!confirmed && (
+        <WorkspaceOptionLoadError
+          retry={retry}
+          message={
+            opened
+              ? t("Booking changes are kept while you retry the access check.")
+              : undefined
+          }
+        />
+      )}
+      {(confirmed || opened) && (
+        <div
+          className={confirmed ? "contents" : undefined}
+          hidden={!confirmed}
+          inert={!confirmed}
+        >
+          {children}
+        </div>
+      )}
+    </>
   );
 }
 

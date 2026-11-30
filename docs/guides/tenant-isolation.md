@@ -123,6 +123,10 @@ the host. Actions continue to use the signed-in administrator's identity.
 Personal preferences and account connections use that identity. Assistant
 conversations created in the workspace use the selected tenant.
 
+The workspace options editor reads the saved rule before confirming a change.
+If the result cannot be confirmed, it keeps the selection for review. A
+temporary settings read failure pauses editing until a successful retry.
+
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,
 Plugin Studio, and the workspace credentials selector accept commercial tenants
