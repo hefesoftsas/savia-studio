@@ -17,6 +17,25 @@ stays the same. If the server rejects the name, the dialog clears the confirmati
 
 Role names use lowercase letters, numbers, underscores and hyphens, starting with a letter. Display names are free text. Saving or assigning roles requires connectivity. A concurrent policy change returns 409 rather than overwriting another administrator's changes; reopen the saved role before retrying. The editor retains an unsuccessful draft.
 
+## Workspace options
+
+Open **Roles and permissions**, select a commercial workspace, then open
+**Workspace options**. Platform administrators and administrators of the
+selected tenant can save one rule each for **Appointments**, **Pages** and
+**Recordings**. Turn off the workspace switch to hide the option for everyone in
+that tenant. With the switch on, leave **All roles** selected or choose the
+individual roles that can open the option. A user needs one matching active
+system or custom role. The role list includes the platform administrator so a
+tenant can include that role explicitly in a restricted option.
+
+The rule applies to the sidebar and private routes in the Savia admin panel,
+including the organization picker for Appointments and **Save link** for Pages.
+Public links, Companion clients and feature APIs continue to use their own
+authorization. Existing workspaces start with all three options enabled for
+all roles that already have access. The panel refreshes the rules after a save
+and when the window regains focus. Apply migration
+`0079_workspace_options.sql` before rolling out the API and admin panel.
+
 ## Permission semantics
 
 Roles are additive. A custom role starts with no grants and does not subtract a built-in role's access. A field is exposed only by rules whose record predicates match that record; a matching broad rule cannot borrow fields from a different nonmatching rule.

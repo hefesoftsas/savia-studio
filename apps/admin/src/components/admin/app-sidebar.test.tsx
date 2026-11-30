@@ -110,8 +110,16 @@ function createServices(): AppServices {
       saveMyDayWidgets: vi.fn().mockImplementation(async (layout) => layout),
     },
     apiClient: {
-      get: vi.fn().mockImplementation(async (path: string) =>
-        path === "/v1/tenant-workspaces"
+      get: vi.fn().mockImplementation(async (path: string) => {
+        if (path === "/v1/workspace-options")
+          return {
+            data: {
+              bookingTenantIds: [101],
+              pages: true,
+              "companion-recordings": true,
+            },
+          };
+        return path === "/v1/tenant-workspaces"
           ? {
               data: [
                 {
@@ -141,8 +149,8 @@ function createServices(): AppServices {
                 },
                 { name: "task", label: "Tareas", count: 0, config: {} },
               ],
-            },
-      ),
+            };
+      }),
     },
   } as unknown as AppServices;
 }
@@ -170,6 +178,29 @@ describe("AppSidebar navigation preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("hides disabled options while showing other workspace options", async () => {
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) =>
+      path === "/v1/workspace-options"
+        ? (Promise.resolve({
+            data: {
+              bookingTenantIds: [],
+              pages: true,
+              "companion-recordings": false,
+            },
+          }) as ReturnType<typeof get>)
+        : fallback(path, options),
+    );
+
+    render(<App services={services} />);
+
+    expect(await screen.findByRole("link", { name: "Páginas" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Grabaciones" })).toBeNull();
   });
 
   it("saves an item moved from Work to Build", async () => {

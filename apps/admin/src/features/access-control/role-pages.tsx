@@ -12,9 +12,12 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import type { AppServices } from "@/app-services";
 import { RoleEditor } from "./role-editor";
 import { AssignmentEditor } from "./assignment-editor";
+import { WorkspaceOptionsPanel } from "@/features/workspace-options/workspace-options-panel";
+import { workspaceOptionMessages } from "@/features/workspace-options/messages";
 const AuditBrowser = lazy(() => import("./audit-browser"));
 export function RolePages({ services }: { services: AppServices }) {
   const t = useMessages(accessMessages);
+  const optionText = useMessages(workspaceOptionMessages);
   const client = useMemo(
     () => createAccessControlClient(services.apiClient),
     [services.apiClient],
@@ -53,6 +56,9 @@ export function RolePages({ services }: { services: AppServices }) {
     enabled: Boolean(scope),
     queryFn: () => client.getCatalog(scope),
   });
+  const optionsScope = /^tenant:[1-9]\d*$/.test(scope)
+    ? (scope as `tenant:${number}`)
+    : undefined;
   const error = scopes.error ?? roles.error ?? catalog.error;
   const refresh = async () => {
     await roles.refetch();
@@ -123,11 +129,24 @@ export function RolePages({ services }: { services: AppServices }) {
       )}
       {roles.data && catalog.data && !isReadAccessDenied(error) && (
         <Tabs defaultValue="roles" key={scope}>
-          <TabsList className="[&>[role=tab]]:max-sm:min-h-11">
+          <TabsList className="max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:max-sm:min-h-11">
             <TabsTrigger value="roles">{t("Roles")}</TabsTrigger>
             <TabsTrigger value="members">{t("Members")}</TabsTrigger>
+            {optionsScope && (
+              <TabsTrigger value="options">
+                {optionText("Workspace options")}
+              </TabsTrigger>
+            )}
             <TabsTrigger value="audit">{t("Audit")}</TabsTrigger>
           </TabsList>
+          {optionsScope && (
+            <TabsContent value="options" className="mt-5">
+              <WorkspaceOptionsPanel
+                apiClient={services.apiClient}
+                scope={optionsScope}
+              />
+            </TabsContent>
+          )}
           <TabsContent value="roles" className="mt-5">
             <section className="grid overflow-hidden rounded-xl border bg-card shadow-xs lg:grid-cols-[15rem_minmax(0,1fr)]">
               <nav

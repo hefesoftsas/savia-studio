@@ -1,4 +1,5 @@
 import { useOfficeAvailability } from "@/features/office-settings/office-availability";
+import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { useMemo } from "react";
 import {
@@ -253,6 +254,9 @@ export function useVisibleSidebarNavigation(): {
   itemsById: Partial<Record<SidebarNavigationItemId, SidebarNavigationItem>>;
 } {
   const office = useOfficeAvailability();
+  const availability = useWorkspaceOptionAvailability();
+  const hasWorkspaceOptionProvider = availability !== null;
+  const workspaceOptions = availability?.data;
   const resources = useResourceDefinitions();
   const { permissions } = usePermissions<AuthPermissions>();
   const hasDashboard = useHasDashboard();
@@ -277,6 +281,15 @@ export function useVisibleSidebarNavigation(): {
 
     const visibleItemIds = sidebarNavigationItemIds.filter((id) => {
       if (id === "office-suite" && !office.enabled) return false;
+      if (hasWorkspaceOptionProvider) {
+        if (id === "bookings" && !workspaceOptions?.bookingTenantIds.length)
+          return false;
+        if (
+          (id === "pages" || id === "companion-recordings") &&
+          !workspaceOptions?.[id]
+        )
+          return false;
+      }
       if (
         id.startsWith("domain-") ||
         id === "assistant-configuration" ||
@@ -341,6 +354,8 @@ export function useVisibleSidebarNavigation(): {
     };
   }, [
     canAccess,
+    hasWorkspaceOptionProvider,
+    workspaceOptions,
     office.enabled,
     hasDashboard,
     isPending,

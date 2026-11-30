@@ -12,6 +12,7 @@ import { createPersonalIntegrationProviderRegistry } from "./personal-integratio
 import { registerPagesRoutes } from "./routes/pages";
 import { registerOfficeDocumentRoutes } from "./routes/office-documents";
 import { registerConnectedOfficeDocumentRoutes } from "./routes/connected-office-documents";
+import { registerWorkspaceOptionRoutes } from "./routes/workspace-options";
 import { registerOfficeSettingsRoutes } from "./routes/office-settings";
 import { registerPublicPagesRoutes } from "./pages/public-routes";
 import {
@@ -357,6 +358,7 @@ export function createApp(
     },
   );
   registerOfficeSettingsRoutes(app, db);
+  registerWorkspaceOptionRoutes(app, db);
   registerPublicPagesRoutes(app, db, documents, publicForms);
   registerUserPreferenceRoutes(app, db);
   const notificationAuth = authenticationMiddleware(

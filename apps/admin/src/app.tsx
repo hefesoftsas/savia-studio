@@ -2,6 +2,11 @@ import {
   OfficeAvailabilityProvider,
   useOfficeAvailability,
 } from "@/features/office-settings/office-availability";
+import {
+  WorkspaceOptionAvailabilityProvider,
+  useWorkspaceOptionAvailability,
+} from "@/features/workspace-options/workspace-option-availability";
+import { workspaceOptionMessages } from "@/features/workspace-options/messages";
 import { officeSuiteMessages } from "@/features/office-suite/messages";
 import { useMessages } from "@/i18n/core";
 import { uiMessages } from "@/i18n/locales/ui";
@@ -132,14 +137,49 @@ const BookingPage = lazy(() =>
   })),
 );
 
+function WorkspaceOptionLoadError({ retry }: { retry?: () => void }) {
+  const t = useMessages(workspaceOptionMessages);
+  return (
+    <main className="mx-auto flex max-w-2xl flex-wrap items-center gap-3 py-8">
+      <p role="alert" className="text-muted-foreground">
+        {t("Could not load options.")}
+      </p>
+      {retry && (
+        <Button variant="outline" onClick={retry}>
+          {t("Retry")}
+        </Button>
+      )}
+    </main>
+  );
+}
+
+function WorkspaceOptionAccess({
+  option,
+  children,
+}: {
+  option: "pages" | "companion-recordings";
+  children: React.ReactNode;
+}) {
+  const availability = useWorkspaceOptionAvailability();
+  if (availability?.loading) return <RouteLoading />;
+  if (!availability?.data)
+    return <WorkspaceOptionLoadError retry={availability?.retry} />;
+  if (!availability.data[option]) return <Navigate to="/my-day" replace />;
+  return children;
+}
+
 function BookingRoute({ services }: { services: AppServices }) {
   const readsPaused = useSessionReadsPaused();
   const sessionGeneration = useSessionGeneration();
   const tenant = useCurrentTenant();
   const { search } = useLocation();
   const hostname = window.location.hostname;
+  const availability = useWorkspaceOptionAvailability();
   if (readsPaused) return null;
-  if (tenant.isLoading) return <RouteLoading />;
+  if (tenant.isLoading || availability?.loading) return <RouteLoading />;
+  if (!availability?.data)
+    return <WorkspaceOptionLoadError retry={availability?.retry} />;
+  const { bookingTenantIds } = availability.data;
   const allowSameOriginSelection =
     !tenant.isDedicated && !isBookingPlatformHost(hostname);
   const tenantId =
@@ -152,8 +192,11 @@ function BookingRoute({ services }: { services: AppServices }) {
       <BookingWorkspacePicker
         apiClient={services.apiClient}
         hostname={hostname}
+        allowedTenantIds={bookingTenantIds}
       />
     );
+  if (!bookingTenantIds.includes(tenantId))
+    return <Navigate to="/my-day" replace />;
   return (
     <Suspense fallback={<RouteLoading variant="cards" />}>
       <BookingPage
@@ -178,9 +221,11 @@ function CompanionRecordingsRoute({ services }: { services: AppServices }) {
   if (isPending) return <RouteLoading />;
   if (!canAccess) return <Navigate to="/my-day" replace />;
   return (
-    <Suspense fallback={<RouteLoading />}>
-      <CompanionRecordingsPage services={services} />
-    </Suspense>
+    <WorkspaceOptionAccess option="companion-recordings">
+      <Suspense fallback={<RouteLoading />}>
+        <CompanionRecordingsPage services={services} />
+      </Suspense>
+    </WorkspaceOptionAccess>
   );
 }
 const MyDayPage = lazy(async () => {
@@ -351,7 +396,9 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
   const { apiClient } = useAppServices();
   return (
     <OfficeAvailabilityProvider apiClient={apiClient}>
-      <Layout {...props} />
+      <WorkspaceOptionAvailabilityProvider apiClient={apiClient}>
+        <Layout {...props} />
+      </WorkspaceOptionAvailabilityProvider>
     </OfficeAvailabilityProvider>
   );
 }
@@ -518,17 +565,21 @@ function AppContent({
           <Route
             path="/pages/:pageId?"
             element={
-              <Suspense fallback={<RouteLoading />}>
-                <PagesPage services={appServices} />
-              </Suspense>
+              <WorkspaceOptionAccess option="pages">
+                <Suspense fallback={<RouteLoading />}>
+                  <PagesPage services={appServices} />
+                </Suspense>
+              </WorkspaceOptionAccess>
             }
           />
           <Route
             path="/save-link"
             element={
-              <Suspense fallback={<RouteLoading />}>
-                <SaveLinkPage services={appServices} />
-              </Suspense>
+              <WorkspaceOptionAccess option="pages">
+                <Suspense fallback={<RouteLoading />}>
+                  <SaveLinkPage services={appServices} />
+                </Suspense>
+              </WorkspaceOptionAccess>
             }
           />
           <Route
