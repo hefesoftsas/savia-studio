@@ -82,6 +82,7 @@ export function TenantSSOSettingsPanel({
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -91,7 +92,11 @@ export function TenantSSOSettingsPanel({
         { displayName, domain, idpMetadata, enabled, ssoOnly },
       );
       setSettings(saved);
+      setDisplayName(saved.displayName ?? displayName);
+      setDomain(saved.domain ?? domain);
       setIdpMetadata(saved.idpMetadata ?? idpMetadata);
+      setEnabled(saved.enabled ?? enabled);
+      setSsoOnly(saved.ssoOnly ?? ssoOnly);
       setNotice("SSO settings saved.");
     } catch (error) {
       setError(
@@ -178,6 +183,7 @@ export function TenantSSOSettingsPanel({
                 {t("Provider name")}
                 <Input
                   autoComplete="off"
+                  disabled={busy}
                   required
                   maxLength={100}
                   value={displayName}
@@ -188,9 +194,10 @@ export function TenantSSOSettingsPanel({
                 {t("Email domain")}
                 <Input
                   autoComplete="off"
+                  disabled={busy}
                   required
                   maxLength={253}
-                  pattern="(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+                  pattern="(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
                   value={domain}
                   onChange={(event) => setDomain(event.target.value)}
                   aria-describedby="tenant-sso-domain-help"
@@ -207,6 +214,7 @@ export function TenantSSOSettingsPanel({
               <label className="grid gap-1.5 text-sm">
                 {t("Identity provider metadata XML")}
                 <Textarea
+                  disabled={busy}
                   required
                   maxLength={102_400}
                   rows={8}

@@ -519,6 +519,18 @@ it("submits a new role from the header action and normalizes its identifier", as
   );
 });
 
+it("validates role identifiers with the browser's input pattern", () => {
+  render(
+    <RoleEditor scope="tenant:3" revision={1} catalog={[]} onSave={vi.fn()} />,
+  );
+  const name = screen.getByLabelText<HTMLInputElement>("Role name");
+  fireEvent.change(name, { target: { value: "sales-admin_2" } });
+  expect(name.checkValidity()).toBe(true);
+
+  fireEvent.change(name, { target: { value: "sales admin" } });
+  expect(name.validity.patternMismatch).toBe(true);
+});
+
 it("blocks stale creation and keeps the draft when permissions are reloaded", () => {
   const onSave = vi.fn();
   const { rerender } = render(

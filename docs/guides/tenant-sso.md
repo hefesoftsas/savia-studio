@@ -10,6 +10,11 @@ On the service credentials page, select the tenant in **Workspace**. The platfor
 
 In the tenant's identity provider, create a SAML application for Savia and collect its SAML metadata XML. In Savia, enter a display name and the lowercase email domain that the provider will serve, then paste the XML. The metadata must be no larger than 100 KiB. SAML metadata contains public endpoints and certificates; tenant administrators can read it back to edit their configuration.
 
+Studio checks the email domain before saving. A domain label can contain
+hyphens between letters or digits, as in `sales-team.example`.
+The form pauses editing while a save or removal is pending. A successful save
+shows the stored settings. If a save fails, Studio keeps the draft for retry.
+
 Save the settings, then use the displayed service provider values in the identity provider:
 
 - **Entity ID** identifies Savia to the identity provider.
