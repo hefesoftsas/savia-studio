@@ -298,17 +298,26 @@ export function PredicateEditor({
             aria-label={t("Condition field")}
             className={selectClass}
             value={value.field}
-            onChange={(e) =>
+            onChange={(e) => {
+              const field = e.target.value;
+              const fieldType = entry.fieldTypes[field];
+              if (
+                fieldType &&
+                fieldType === entry.fieldTypes[value.field] &&
+                entry.fields.includes(value.field)
+              ) {
+                onChange({ ...value, field });
+                return;
+              }
               onChange({
-                field: e.target.value,
+                field,
                 op: "eq",
                 value:
-                  isNumericField(entry, e.target.value) ||
-                  isBooleanField(entry, e.target.value)
+                  isNumericField(entry, field) || isBooleanField(entry, field)
                     ? incompleteOperand()
                     : { literal: "" },
-              })
-            }
+              });
+            }}
           >
             <option value="">{t("Choose a field")}</option>
             {value.field === "$createdBy" && (

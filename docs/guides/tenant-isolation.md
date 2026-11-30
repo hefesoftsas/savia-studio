@@ -147,7 +147,8 @@ Switching between **All conditions match** and **Any condition matches** keeps
 the conditions in the group. Grouping a single condition starts with that
 condition. Returning from a single-condition group to **Matching a condition**
 keeps the field comparison. A one-value list keeps its value when switching
-to a compatible comparison.
+to a compatible comparison. Selecting another field of the same configured
+type keeps the comparison and its values.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
