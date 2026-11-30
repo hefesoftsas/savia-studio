@@ -13,9 +13,10 @@ administrator.
 
 The page groups settings into **Identity**, **Login screen**, and **API keys**
 tabs. Identity contains the display name, colors, logo, and default workspace
-palette and light/dark mode. These defaults apply to accounts that have not saved
-their own appearance. A saved account appearance takes priority. Login screen contains
-the title, welcome message, animation, cover image, and the selected organization's
+palette and light/dark mode. The palette picker shows swatches next to each
+name and for the selected palette. These defaults apply to accounts that have
+not saved their own appearance. A saved account appearance takes priority.
+Login screen contains the title, welcome message, animation, cover image, and the selected organization's
 assigned Savia URL in a selectable, read-only field. API keys are available only
 to administrators who can manage the tenant's branding. Switching tabs keeps
 branding drafts and local upload previews in place. The tab strip always spans

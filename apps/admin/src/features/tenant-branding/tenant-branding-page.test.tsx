@@ -106,12 +106,23 @@ it("saves workspace default palette and mode with tenant branding", async () => 
     .fn()
     .mockResolvedValueOnce({ data: [{ id: 1, name: "Agencia Uno" }] })
     .mockResolvedValueOnce({ data: branding, canManage: true });
-  const put = vi.fn().mockResolvedValue({ data: { ...branding, version: 2 } });
+  const put = vi.fn().mockImplementation(async (_path, draft) => ({
+    data: { ...draft, version: 2 },
+  }));
   render(<TenantBrandingPage services={service(get, put)} />);
-  await screen.findByLabelText("Nombre visible");
-  fireEvent.change(screen.getByLabelText("Paleta predeterminada"), {
-    target: { value: "violet" },
+  const palette = await screen.findByRole("combobox", {
+    name: "Paleta predeterminada",
   });
+  fireEvent.keyDown(palette, { key: "ArrowDown" });
+  const violet = await screen.findByRole("option", { name: "Violeta" });
+  expect(violet.querySelectorAll("[style*='background-color']")).toHaveLength(
+    3,
+  );
+  fireEvent.click(violet);
+  expect(palette).toHaveTextContent("Violeta");
+  expect(palette.querySelectorAll("[style*='background-color']")).toHaveLength(
+    3,
+  );
   fireEvent.change(screen.getByLabelText("Modo de color predeterminado"), {
     target: { value: "dark" },
   });
