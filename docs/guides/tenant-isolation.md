@@ -134,8 +134,9 @@ In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
 Use **Search members** to find a user by name or email, including users beyond
-the initial list. Searching keeps the currently selected user's assignments
-open.
+the initial list. The selector shows matches for the current search and keeps
+the selected user's assignments open. If the search fails, retry it from the
+member list.
 If the member list or the selected user's assignments fail to load, use
 **Retry** beside the error. Retrying the member list preserves the assignment
 draft.

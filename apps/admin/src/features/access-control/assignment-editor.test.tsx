@@ -185,13 +185,14 @@ it("keeps the selected member until refreshed assignments confirm removal", asyn
 
 it("finds members outside the opening list through workspace search", async () => {
   const first = { id: "first", displayName: "Ada", email: "ada@example.test" };
+  const other = { id: "other", displayName: "Jo", email: "jo@example.test" };
   const second = {
     id: "second",
     displayName: "Sam",
     email: "sam@example.test",
   };
   const getMembers = vi.fn(async (_scope: string, q?: string) =>
-    q === second.email ? [second] : [first],
+    q === second.email ? [second] : [first, other],
   );
   const getAssignments = vi
     .fn()
@@ -224,6 +225,10 @@ it("finds members outside the opening list through workspace search", async () =
   fireEvent.change(screen.getByRole("searchbox", { name: "Search members" }), {
     target: { value: ` ${second.email} ` },
   });
+  expect(
+    screen.queryByRole("option", { name: "Jo — jo@example.test" }),
+  ).toBeNull();
+  expect(selector).toHaveValue("first");
   await screen.findByRole("option", { name: "Sam — sam@example.test" });
   expect(getMembers).toHaveBeenLastCalledWith("tenant:101", second.email);
   expect(selector).toHaveValue("first");
@@ -234,6 +239,65 @@ it("finds members outside the opening list through workspace search", async () =
   await vi.waitFor(() =>
     expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second"),
   );
+});
+
+it("retries only the current member search and ignores a delayed older response", async () => {
+  const member = { id: "ada", displayName: "Ada", email: "ada@example.test" };
+  const olderMatch = {
+    id: "sam",
+    displayName: "Sam",
+    email: "sam@example.test",
+  };
+  const latestMatch = { id: "jo", displayName: "Jo", email: "jo@example.test" };
+  let finishOldSearch!: () => void;
+  const getMembers = vi
+    .fn()
+    .mockResolvedValueOnce([member])
+    .mockRejectedValueOnce(new Error("First search failed"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldSearch = () => resolve([olderMatch]);
+        }),
+    )
+    .mockRejectedValueOnce(new Error("Latest search failed"))
+    .mockResolvedValue([latestMatch]);
+  const client = { getMembers } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={[]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  const search = screen.getByRole("searchbox", { name: "Search members" });
+  fireEvent.change(search, { target: { value: "missing" } });
+  await screen.findByRole("button", { name: "Retry" });
+
+  fireEvent.change(search, { target: { value: "sam" } });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await vi.waitFor(() => expect(getMembers).toHaveBeenCalledTimes(3));
+
+  fireEvent.change(search, { target: { value: "jo" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByRole("option", { name: "Jo — jo@example.test" });
+  await act(async () => finishOldSearch());
+
+  expect(getMembers.mock.calls.map(([, q]) => q)).toEqual([
+    "",
+    "missing",
+    "sam",
+    "jo",
+    "jo",
+  ]);
+  expect(
+    screen.queryByRole("option", { name: "Sam — sam@example.test" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it.each(["members", "assignments"] as const)(

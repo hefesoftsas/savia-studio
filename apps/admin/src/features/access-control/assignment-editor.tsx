@@ -53,10 +53,15 @@ export function AssignmentEditor({
 }) {
   const t = useMessages(accessMessages);
   const [search, setSearch] = useState("");
-  const querySearch = useDebouncedSearch(search.trim());
+  const enteredSearch = search.trim();
+  const querySearch = useDebouncedSearch(enteredSearch);
   const [roster, setRoster] = useState<{ search: string; members: Member[] }>();
-  const members = roster?.search === querySearch ? roster.members : undefined;
-  const [membersError, setMembersError] = useState(false);
+  const members = roster?.search === enteredSearch ? roster.members : undefined;
+  const [rosterError, setRosterError] = useState<
+    "access-denied" | { search: string }
+  >();
+  const membersError =
+    rosterError === "access-denied" || rosterError?.search === enteredSearch;
   const [membersRetry, setMembersRetry] = useState(0);
   const [member, setMember] = useState<Member>();
   const principal = member?.id ?? "";
@@ -107,7 +112,7 @@ export function AssignmentEditor({
   const denyRoster = useCallback(() => {
     rosterVersion.current += 1;
     setRoster(undefined);
-    setMembersError(true);
+    setRosterError("access-denied");
     selectMember();
   }, [selectMember]);
   const closeUnavailableMember = useCallback(
@@ -155,7 +160,7 @@ export function AssignmentEditor({
     const version = ++rosterVersion.current;
     const isCurrentRead = () =>
       active && rosterVersion.current === version && isCurrentSession();
-    setMembersError(false);
+    setRosterError(undefined);
     client
       .getMembers(scope, querySearch)
       .then((m) => {
@@ -164,7 +169,7 @@ export function AssignmentEditor({
       .catch((error) => {
         if (!isCurrentRead()) return;
         if (isReadAccessDenied(error)) denyRoster();
-        else setMembersError(true);
+        else setRosterError({ search: querySearch });
       });
     return () => {
       active = false;
@@ -311,6 +316,7 @@ export function AssignmentEditor({
           {t("User")}
           <select
             className="h-10 rounded-md border bg-background px-3"
+            disabled={!selectableMembers?.length}
             value={principal}
             onChange={(e) =>
               selectMember(
@@ -326,7 +332,7 @@ export function AssignmentEditor({
             ))}
           </select>
         </label>
-        {querySearch && members?.length === 0 && !membersError && (
+        {enteredSearch && members?.length === 0 && !membersError && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("No members match your search.")}
           </p>
@@ -338,7 +344,7 @@ export function AssignmentEditor({
           membersError ? t("Could not load workspace members.") : undefined
         }
         onRetry={() => setMembersRetry((value) => value + 1)}
-        retryDisabled={!online}
+        retryDisabled={!online || enteredSearch !== querySearch}
       />
       {principal && (
         <section className="space-y-2">
