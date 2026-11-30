@@ -131,6 +131,30 @@ const SAVE_ERROR_AUTO_DISMISS_MS = 6000;
 const sidebarSectionLabelClassName =
   "px-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase";
 
+function retainUnavailableNavigationItems(
+  savedLayout: SidebarNavigationLayout,
+  reorderedLayout: SidebarNavigationLayout,
+): SidebarNavigationLayout {
+  const displayedItems = new Set(reorderedLayout.blocks.flatMap(blockItems));
+  const savedItemsByBlock = new Map(
+    savedLayout.blocks.map((block) => [blockKey(block), blockItems(block)]),
+  );
+  return {
+    ...reorderedLayout,
+    blocks: reorderedLayout.blocks.map((block) => {
+      const savedItems = savedItemsByBlock.get(blockKey(block));
+      if (!savedItems) return block;
+      const items = [...blockItems(block)];
+      // Reordering is based on visible indices. Reinsert the unavailable entries
+      // at their saved positions in each group before persisting the layout.
+      for (const [index, item] of savedItems.entries()) {
+        if (!displayedItems.has(item)) items.splice(index, 0, item);
+      }
+      return { ...block, items };
+    }),
+  };
+}
+
 function sectionDropId(blockId: string): string {
   return `sidebar-section:${blockId}`;
 }
@@ -704,13 +728,10 @@ export function AppSidebar() {
 
   const toggleSection = (blockId: string, collapsed: boolean) => {
     if (saving || organizationMode || searching) return;
+    const savedLayout = layoutForSave();
     const next: SidebarNavigationLayout = {
-      ...displayedLayout,
-      version: 2,
-      ...(displayedLayout.hiddenItems
-        ? { hiddenItems: displayedLayout.hiddenItems }
-        : {}),
-      blocks: displayedLayout.blocks.map((block) =>
+      ...savedLayout,
+      blocks: savedLayout.blocks.map((block) =>
         blockKey(block) === blockId ? { ...block, collapsed } : block,
       ),
     };
@@ -735,13 +756,14 @@ export function AppSidebar() {
     destinationIndex: number,
   ) => {
     if (saving) return;
+    const reorderedLayout = moveNavigationItem(
+      displayedLayout,
+      itemId,
+      destinationBlockId,
+      destinationIndex,
+    );
     void persistLayout(
-      moveNavigationItem(
-        displayedLayout,
-        itemId,
-        destinationBlockId,
-        destinationIndex,
-      ),
+      retainUnavailableNavigationItems(layoutForSave(), reorderedLayout),
     );
   };
 

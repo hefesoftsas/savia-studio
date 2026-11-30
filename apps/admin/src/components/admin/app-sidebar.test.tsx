@@ -232,6 +232,61 @@ describe("AppSidebar navigation preferences", () => {
     );
   });
 
+  it.each(["collapse a section", "move an item"] as const)(
+    "preserves entries from another workspace in their saved group when users %s",
+    async (action) => {
+      const user = userEvent.setup();
+      const services = createServices();
+      const otherWorkspacePage = "page:101:customer_notes";
+      const currentWorkspacePage = "page:0:account";
+      vi.mocked(
+        services.userPreferences.getSidebarNavigation,
+      ).mockResolvedValue({
+        ...defaultLayout,
+        blocks: [
+          ...defaultLayout.blocks,
+          {
+            kind: "custom",
+            id: "custom:shortcuts",
+            label: "Mis atajos",
+            items: [otherWorkspacePage, currentWorkspacePage],
+            collapsed: false,
+          },
+        ],
+      });
+      const save = vi.mocked(services.userPreferences.saveSidebarNavigation);
+      save.mockImplementation(async (layout) => layout);
+      render(<App services={services} />);
+      await screen.findByRole("link", { name: /^Empresas/ });
+      expect(
+        within(sidebarGroup("Mis atajos")).getByRole("link", {
+          name: /^Empresas/,
+        }),
+      ).toBeVisible();
+
+      if (action === "collapse a section") {
+        await user.click(
+          screen.getByRole("button", { name: "Contraer Trabajo" }),
+        );
+      } else {
+        await user.click(
+          screen.getByRole("button", { name: "Organizar menú" }),
+        );
+        await user.click(
+          screen.getByRole("button", {
+            name: "Mover Mi día al grupo siguiente",
+          }),
+        );
+      }
+
+      expect(save).toHaveBeenCalledOnce();
+      const savedBlocks = save.mock.calls[0]?.[0].blocks;
+      expect(
+        savedBlocks?.find((block) => block.id === "custom:shortcuts")?.items,
+      ).toEqual([otherWorkspacePage, currentWorkspacePage]);
+    },
+  );
+
   it("toggles a section when clicking its title", async () => {
     const user = userEvent.setup();
     const services = createServices();

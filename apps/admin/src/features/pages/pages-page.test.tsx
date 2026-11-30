@@ -519,6 +519,26 @@ it.each([false, true])(
   },
 );
 
+it("recovers an acknowledged-on-server save after HTTP 408 without a duplicate write", async () => {
+  let attempts = 0;
+  const { reads, writes } = setup("owner", false, async (commit) => {
+    if (++attempts !== 1) return;
+    commit();
+    return Response.json({ error: "Request timed out" }, { status: 408 });
+  });
+  const body = await screen.findByRole("textbox", { name: "Document body" });
+  fireEvent.change(body, { target: { value: "Committed draft" } });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Retry save" }));
+
+  await screen.findByText("Saved");
+  expect(writes.map(({ version }) => version)).toEqual([1, 1]);
+  expect(writes[1]).toMatchObject({
+    content: [{ type: "p", children: [{ text: "Committed draft" }] }],
+  });
+  expect(reads.filter((path) => path === "/v1/pages/one")).toHaveLength(2);
+});
+
 it("keeps a draft when the server saved a different revision during a lost save response", async () => {
   let attempts = 0;
   const { reads, writes } = setup("owner", false, async (commit) => {

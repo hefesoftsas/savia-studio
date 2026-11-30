@@ -6,6 +6,7 @@ export function isRetryablePageSaveError(error: unknown): boolean {
     error instanceof TypeError ||
     (error instanceof ApiClientError &&
       ((error.status === 0 && error.code === "REQUEST_TIMEOUT") ||
+        error.status === 408 ||
         (error.status >= 500 && error.status < 600)))
   );
 }
