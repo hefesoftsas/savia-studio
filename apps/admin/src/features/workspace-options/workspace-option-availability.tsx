@@ -50,6 +50,26 @@ export function isTemporaryOptionsError(error: unknown): boolean {
   );
 }
 
+function WorkspaceOptionSettingsSync({
+  tenantId,
+  queryTenantId,
+  refresh,
+}: {
+  tenantId: number;
+  queryTenantId: number | null;
+  refresh: () => Promise<void>;
+}) {
+  useRealtimeRefresh({
+    topics: ["settings"],
+    tenantId,
+    refreshScope: String(queryTenantId),
+    refreshOnInitialConnect: true,
+    accepts: (event) => event.collection === "workspace-options",
+    refresh,
+  });
+  return null;
+}
+
 export function WorkspaceOptionAvailabilityProvider({
   apiClient,
   enabled = true,
@@ -88,32 +108,23 @@ export function WorkspaceOptionAvailabilityProvider({
       return data;
     },
   });
-  const membership = permissions?.memberships?.[0];
-  const memberTenantId = membership?.tenantId ?? membership?.agencyId;
-  const defaultTenantId = tenant.isPlatformAdmin ? 0 : memberTenantId;
-  const realtimeTenantId = tenant.isDedicated
-    ? (tenantId ?? undefined)
-    : defaultTenantId;
+  const memberTenantIds = (permissions?.memberships ?? [])
+    .map((membership) => membership.tenantId ?? membership.agencyId)
+    .filter(
+      (id): id is number =>
+        typeof id === "number" && Number.isSafeInteger(id) && id > 0,
+    );
+  const sharedHostTenantIds = tenant.isPlatformAdmin
+    ? [0]
+    : [...new Set(memberTenantIds)];
+  const settingsTenantIds =
+    tenantId === null ? sharedHostTenantIds : [tenantId];
   const refreshAvailability = async () => {
     await queryClient.cancelQueries({ queryKey, exact: true });
     if (generation !== getSessionGeneration() || getSessionReadsPaused())
       return;
     await queryClient.invalidateQueries({ queryKey, exact: true });
   };
-  useRealtimeRefresh({
-    topics: ["settings"],
-    tenantId: realtimeTenantId,
-    enabled:
-      ready &&
-      realtimeTenantId !== undefined &&
-      Number.isSafeInteger(realtimeTenantId) &&
-      (realtimeTenantId > 0 ||
-        (realtimeTenantId === 0 && tenant.isPlatformAdmin)),
-    refreshScope: String(tenantId),
-    refreshOnInitialConnect: true,
-    accepts: (event) => event.collection === "workspace-options",
-    refresh: refreshAvailability,
-  });
   useRealtimeRefresh({
     topics: ["account"],
     enabled: ready,
@@ -135,6 +146,15 @@ export function WorkspaceOptionAvailabilityProvider({
           ready && query.isError ? () => void query.refetch() : tenant.retry,
       }}
     >
+      {ready &&
+        settingsTenantIds.map((id) => (
+          <WorkspaceOptionSettingsSync
+            key={id}
+            tenantId={id}
+            queryTenantId={tenantId}
+            refresh={refreshAvailability}
+          />
+        ))}
       {children}
     </AvailabilityContext.Provider>
   );

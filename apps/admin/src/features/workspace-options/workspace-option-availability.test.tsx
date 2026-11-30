@@ -31,7 +31,7 @@ const disabled = { data: { ...available.data, bookingTenantIds: [] } };
 
 function mount(
   get: ReturnType<typeof vi.fn>,
-  { dedicated = true, platform = false } = {},
+  { dedicated = true, platform = false, membershipIds = [42] } = {},
 ) {
   vi.mocked(useCurrentTenant).mockReturnValue({
     id: dedicated ? 42 : null,
@@ -41,7 +41,9 @@ function mount(
   } as ReturnType<typeof useCurrentTenant>);
   vi.mocked(usePermissions).mockReturnValue({
     permissions: {
-      memberships: platform ? [] : [{ tenantId: 42, role: "viewer" }],
+      memberships: platform
+        ? []
+        : membershipIds.map((tenantId) => ({ tenantId, role: "viewer" })),
     },
   } as ReturnType<typeof usePermissions>);
   const queryClient = createAdminQueryClient();
@@ -65,10 +67,14 @@ function mount(
   );
 }
 
-function listenerFor(topic: "account" | "settings") {
+function listenerFor(topic: "account" | "settings", tenantId?: number) {
   return [...vi.mocked(useRealtimeRefresh).mock.calls]
     .reverse()
-    .find(([listener]) => listener.topics.includes(topic))?.[0];
+    .find(
+      ([listener]) =>
+        listener.topics.includes(topic) &&
+        (tenantId === undefined || listener.tenantId === tenantId),
+    )?.[0];
 }
 
 it.each([
@@ -105,7 +111,6 @@ it.each([
 
     const listener = listenerFor("settings");
     expect(listener).toMatchObject({
-      enabled: true,
       tenantId: room,
       topics: ["settings"],
       refreshOnInitialConnect: true,
@@ -135,6 +140,30 @@ it.each([
     });
   },
 );
+
+it("rechecks aggregated same-origin availability when another authorized workspace changes", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({
+      data: { ...available.data, bookingTenantIds: [42, 43] },
+    })
+    .mockResolvedValue(available);
+  mount(get, { dedicated: false, membershipIds: [42, 43] });
+  expect(await screen.findByText("[42,43]")).toBeVisible();
+
+  expect(listenerFor("settings", 42)).toBeDefined();
+  const secondWorkspace = listenerFor("settings", 43);
+  expect(secondWorkspace).toBeDefined();
+  await act(async () => {
+    await secondWorkspace?.refresh();
+  });
+
+  expect(await screen.findByText("[42]")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenLastCalledWith("/v1/workspace-options", {
+    signal: expect.any(AbortSignal),
+  });
+});
 
 it("rechecks the options when the signed-in account's roles change", async () => {
   const get = vi
