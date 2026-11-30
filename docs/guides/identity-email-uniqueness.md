@@ -28,9 +28,10 @@ creation. The tenant remains inaccessible to its members until activation.
 If the transfer fails, the API removes the provisional tenant and releases its
 URL even if the Auth service fails to restore the user's previous email scope.
 In that case the API returns the Auth rollback error.
-The existing-user selector shows each account's name and email, including the
-selected account, so administrators can distinguish identical display names.
-Search accepts either name or email.
+The existing-user selector lists active accounts without the platform
+administrator role, including accounts without a tenant. It shows each account's
+name and email, including the selected account, so administrators can distinguish
+identical display names. Search accepts either name or email.
 
 Tenant creation with an existing administrator, tenant assignment, and changes
 to platform access share a per-user lease across the Auth update, the local

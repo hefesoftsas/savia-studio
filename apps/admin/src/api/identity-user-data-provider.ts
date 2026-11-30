@@ -123,6 +123,12 @@ function matchesFilter(record: UserRecord, params: GetListParams): boolean {
   ) {
     return false;
   }
+  if (
+    typeof filter.platformAdmin === "boolean" &&
+    record.platformAdmin !== filter.platformAdmin
+  ) {
+    return false;
+  }
   if (filter.scope === "platform" && !record.platformAdmin) return false;
   if (
     (filter.scope === "tenant" || filter.scope === "agency") &&
