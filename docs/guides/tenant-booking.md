@@ -146,6 +146,8 @@ Refreshing availability also preserves the request key when the same start
 instant is returned with an equivalent offset.
 A successful retry shows the stored time and status, including changes or
 cancellation made after the initial request.
+A retry that overlaps the original save recovers the stored reservation when
+the original request claimed that time during the availability check.
 If you go back to the calendar after a request whose outcome is unknown,
 **Retry previous booking** uses the original details and request key even when
 the selected time now appears occupied. If that retry needs fresh verification,
@@ -187,10 +189,10 @@ create a new reservation revision or delivery job.
 
 Changing the display language on a management link keeps the selected time and review step when rescheduling. An in-progress change stays scoped to the appointment opened by that management link.
 
-A reschedule confirmation uses the time zone chosen in the calendar. Refreshing the appointment hides that confirmation if the appointment has since moved or been cancelled.
+A reschedule confirmation uses the time zone chosen in the calendar. Refreshing the appointment discards that confirmation if the appointment has since moved or been cancelled. Returning to the same time later does not restore the earlier confirmation.
 Refreshing also closes an open reschedule review if the appointment changed time or can no longer be rescheduled. A refresh that only updates the conference link keeps the review open.
 
-The management page closes the reschedule form and disables cancellation when the appointment's change deadline passes, including while the review step is open.
+The management page discards the reschedule draft and disables cancellation when the appointment's change deadline passes, including while the review step is open. If a new cutoff reopens the window, choose a time and review it again.
 
 If saving or rescheduling an appointment returns an HTTP conflict, the form rechecks the appointment or refreshes available times as needed, even when the error response has no JSON details.
 If the connection drops or the server returns a 5xx response while rescheduling, the management page checks whether the new time was saved. If the time is unchanged and the appointment can still be rescheduled, the customer can confirm the same selection again using the latest appointment version. If the appointment now has a different time, the page shows that time and closes the previous review.

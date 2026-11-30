@@ -1573,7 +1573,6 @@ export function registerBookingRoutes(
           }),
         ),
         requestKey = `${token}:${key}`;
-      const existing = await findRequest(db, state.tenantId, requestKey);
       const response = async (row: BookingRow, status: 200 | 201) =>
         c.json(
           {
@@ -1584,13 +1583,17 @@ export function registerBookingRoutes(
           },
           status,
         );
-      if (existing) {
-        if (existing.request_hash !== hash)
+      const replayRequest = async () => {
+        const row = await findRequest(db, state.tenantId, requestKey);
+        if (!row) return null;
+        if (row.request_hash !== hash)
           throw new HTTPException(409, {
             message: "This request key was already used for different details.",
           });
-        return response(existing, 200);
-      }
+        return response(row, 200);
+      };
+      const existingResponse = await replayRequest();
+      if (existingResponse) return existingResponse;
       const admitted = await findBookingAdmission(db, requestKey, hash);
       if (!admitted) {
         await verifyCaptcha(captcha, {
@@ -1639,6 +1642,8 @@ export function registerBookingRoutes(
         ),
         selected = result.slots.find((s) => s.startsAt === normalized.startsAt);
       if (!selected) {
+        const replay = await replayRequest();
+        if (replay) return replay;
         const start = Date.parse(normalized.startsAt);
         const end =
           start +
@@ -1705,9 +1710,8 @@ export function registerBookingRoutes(
       try {
         await createReservation(db, row, state.settings, state.id, now());
       } catch (e) {
-        const replay = await findRequest(db, state.tenantId, requestKey);
-        if (replay && replay.request_hash === hash)
-          return response(replay, 200);
+        const replay = await replayRequest();
+        if (replay) return replay;
         throw e;
       }
       return response(row, 201);
