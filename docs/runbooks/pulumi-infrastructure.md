@@ -41,6 +41,13 @@ database recovery archives. Treat captured output as sensitive: download and
 decrypt it only into private operational custody; never paste it into CI logs or
 issues. Missing diagnostics are not evidence of a successful release.
 
+Use **Inspect Preview deployment failure** on `main` with the deployment run ID
+and exact source commit. The workflow verifies the retained encrypted archive
+before reading it and reports supported categories, provider codes, and known
+Worker roles.
+It can inspect an archive retained from a failed attempt in a run that later
+succeeded. Compare the report with that attempt's operation timings.
+
 The public operation timings identify known Worker secret uploads by role, for
 example `worker-secrets:auth` or `worker-secrets:mcp`. Each row reports the
 duration and outcome. The command, configuration path, and secret values stay
