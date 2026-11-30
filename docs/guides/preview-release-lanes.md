@@ -296,6 +296,8 @@ The browser clients `personal-integrations-client.ts` and
 same lane.
 The browser transport `apps/admin/src/features/studio-engine/api.ts` is
 eligible; other Studio Engine TypeScript keeps full CI and publication.
+The browser sidebar layout helper
+`apps/admin/src/components/admin/sidebar-navigation-layout.ts` also qualifies.
 The frontend lane also covers edits to the shared browser query helpers
 `apps/admin/src/queries/query-policy.ts` and `apps/admin/src/queries/read-state.ts`.
 It also covers the notification browser client and read hooks at

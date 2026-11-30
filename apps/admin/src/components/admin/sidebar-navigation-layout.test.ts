@@ -133,6 +133,74 @@ describe("sidebar navigation layout", () => {
     ).toBe(false);
   });
 
+  it("moves removed custom-section items to Work when the section comes first", () => {
+    const layout = defaultSidebarNavigationLayout();
+    const operation = layout.blocks.find(
+      (block) => block.kind === "builtin" && block.id === "operation",
+    );
+    if (!operation) throw new Error("missing Work section");
+    const hiddenItems = ["page:9:archived"] as const;
+    const configured: typeof layout = {
+      ...layout,
+      hiddenItems: [...hiddenItems],
+      blocks: [
+        {
+          kind: "custom",
+          id: "custom:shortcuts",
+          label: "Shortcuts",
+          items: ["page:0:account"],
+          collapsed: false,
+        },
+        ...layout.blocks,
+      ],
+    };
+
+    const removed = removeCustomSidebarSection(configured, "custom:shortcuts");
+
+    expect(removed.blocks.map(blockKey)).toEqual(
+      configured.blocks.slice(1).map(blockKey),
+    );
+    expect(
+      removed.blocks.find(
+        (block) => block.kind === "builtin" && block.id === "operation",
+      )?.items,
+    ).toEqual([...operation.items, "page:0:account"]);
+    expect(
+      removed.blocks.find(
+        (block) => block.kind === "builtin" && block.id === "productivity",
+      )?.items,
+    ).toEqual(
+      configured.blocks.find(
+        (block) => block.kind === "builtin" && block.id === "productivity",
+      )?.items,
+    );
+    expect(removed.hiddenItems).toEqual([...hiddenItems]);
+  });
+
+  it("falls back to the first remaining group when Work is absent", () => {
+    const layout = defaultSidebarNavigationLayout();
+    const configured: typeof layout = {
+      ...layout,
+      blocks: [
+        {
+          kind: "custom",
+          id: "custom:shortcuts",
+          label: "Shortcuts",
+          items: ["page:0:account"],
+          collapsed: false,
+        },
+        ...layout.blocks.filter(
+          (block) => block.kind !== "builtin" || block.id !== "operation",
+        ),
+      ],
+    };
+
+    const removed = removeCustomSidebarSection(configured, "custom:shortcuts");
+
+    expect(removed.blocks[0]?.id).toBe("productivity");
+    expect(removed.blocks[0]?.items).toContain("page:0:account");
+  });
+
   it("renames custom sections", () => {
     const withSection = addCustomSidebarSection(
       defaultSidebarNavigationLayout(),

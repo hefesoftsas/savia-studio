@@ -33,6 +33,11 @@ While a record save is pending, the editor stays open and its dismiss controls
 are disabled. A successful save shows confirmation, and a failed save keeps the
 draft open for correction or retry.
 
+If a server-backed native record changes while you edit it, Studio keeps your
+draft and shows the current server values. Review them before selecting **Save
+my changes**. That action applies only the fields you edited and checks the
+server version again.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls

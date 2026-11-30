@@ -1,6 +1,22 @@
 import type { MessageCatalog } from "../core";
 
 export const recordsMessages = {
+  "Changes on the server": [
+    "Cambios en el servidor",
+    "Changes on the server",
+    "Alterações no servidor",
+  ],
+  "Review these values. Saving your changes replaces only the fields you edited.":
+    [
+      "Revisa estos valores. Al guardar, solo se reemplazarán los campos que editaste.",
+      "Review these values. Saving your changes replaces only the fields you edited.",
+      "Revise estes valores. Ao salvar, apenas os campos que você editou serão substituídos.",
+    ],
+  "Save my changes": [
+    "Guardar mis cambios",
+    "Save my changes",
+    "Salvar minhas alterações",
+  ],
   "Abre Configurar vista para mostrar las columnas que necesites.": [
     "Abre Configurar vista para mostrar las columnas que necesites.",
     "Open Configure view to show the columns you need.",

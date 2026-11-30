@@ -72,6 +72,9 @@ const OFFICE_FRONTEND_TYPESCRIPT = new Set([
   "apps/admin/src/features/office-suite/messages.ts",
   "apps/admin/src/features/office/office-engine.ts",
 ]);
+const ADMIN_BROWSER_TYPESCRIPT = new Set([
+  "apps/admin/src/components/admin/sidebar-navigation-layout.ts",
+]);
 const COMPANION_WAV_ENCODER =
   "apps/admin/src/features/companion/wav-encoder.ts";
 
@@ -94,6 +97,7 @@ export function isFrontendSourcePath(path) {
     ADMIN_API_TYPESCRIPT.has(path) ||
     ADMIN_QUERY_TYPESCRIPT.has(path) ||
     OFFICE_FRONTEND_TYPESCRIPT.has(path) ||
+    ADMIN_BROWSER_TYPESCRIPT.has(path) ||
     path === COMPANION_WAV_ENCODER
   );
 }

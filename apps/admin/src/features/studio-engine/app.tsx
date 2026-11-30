@@ -3,6 +3,7 @@ import { ExtensionLocaleBridge } from "@/i18n/app-locale-provider";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { defaultAppLocale, isAppLocale } from "@/i18n/app-locale";
 import { automationMessages } from "@/i18n/locales/automation";
+import { recordsMessages } from "@/i18n/locales/records";
 import { studioMessages } from "@/i18n/locales/studio";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
@@ -133,6 +134,10 @@ import {
 } from "./api";
 import { recordDeletionPath, recordPath } from "./record-path";
 import {
+  RecordEditConflictNotice,
+  recordDraftPatch,
+} from "./record-edit-conflict";
+import {
   attachTemporaryR2Attachments,
   deleteTemporaryR2Attachments,
   uploadTemporaryR2Attachment,
@@ -202,6 +207,14 @@ type RecordEditorState = {
   writeKey: string;
   record?: StudioRecord | "new";
   copyValues?: Record<string, unknown>;
+};
+
+type VersionedRecordEdit = {
+  key: string;
+  original: StudioRecord;
+  review?: StudioRecord;
+  rebased?: boolean;
+  confirmedDraft?: Record<string, unknown>;
 };
 
 function createRecordEditor(
@@ -393,6 +406,7 @@ function App({
   search?: string;
 }) {
   const t = useMessages(studioAppMessages);
+  const recordText = useMessages(recordsMessages);
   const extensionLocale = useAppLocale();
   const extensionLocaleRef = useRef(extensionLocale);
   extensionLocaleRef.current = extensionLocale;
@@ -823,6 +837,27 @@ function App({
       ? collectionCapabilities(object).create
       : collectionCapabilities(object).update),
   );
+  const [versionedEdit, setVersionedEdit] = useState<VersionedRecordEdit>();
+  // A background detail refresh must not advance the version of an open draft.
+  const versionedRecord =
+    editorAvailable &&
+    object &&
+    editing &&
+    editing !== "new" &&
+    usesNativeRecordStorage(object) &&
+    typeof editing._version === "number"
+      ? editing
+      : undefined;
+  if (
+    versionedRecord &&
+    (versionedEdit?.key !== writeKey ||
+      versionedEdit.original.id !== versionedRecord.id)
+  )
+    setVersionedEdit({ key: writeKey, original: versionedRecord });
+  const currentVersionedEdit =
+    versionedRecord && versionedEdit?.key === writeKey
+      ? versionedEdit
+      : undefined;
   const activeEditor = useRef<string | undefined>(undefined);
   const [savingEditorKey, setSavingEditorKey] = useState<string>();
   const editorSaving = savingEditorKey === writeKey;
@@ -1344,6 +1379,7 @@ function App({
   const capabilities = collectionCapabilities(object);
   const closeEditor = () => {
     if (!currentEditor()) return;
+    setVersionedEdit(undefined);
     if (view === "create" || view === "edit") navigate(object.name);
     else setLocation(location, createRecordEditor());
   };
@@ -1384,6 +1420,13 @@ function App({
         onClose={closeEditor}
       >
         {editing !== "new" && <RecordOriginLinks record={editing} />}
+        {currentVersionedEdit?.review && (
+          <RecordEditConflictNotice
+            object={object}
+            original={currentVersionedEdit.original}
+            latest={currentVersionedEdit.review}
+          />
+        )}
         {canResumeAttachments && !copying && (
           <PendingRecordAttachments
             key={`pending-attachments:${writeKey}`}
@@ -1403,7 +1446,16 @@ function App({
           ephemeralDraft={copying}
           retainSubmittedTemporaryAttachments={canResumeAttachments}
           object={object}
-          values={editing === "new" ? (editor.copyValues ?? {}) : editing}
+          values={
+            editing === "new"
+              ? (editor.copyValues ?? {})
+              : (currentVersionedEdit?.original ?? editing)
+          }
+          submitLabel={
+            currentVersionedEdit?.review
+              ? recordText("Save my changes")
+              : undefined
+          }
           onCancel={editorSurface === "page" ? undefined : closeEditor}
           onSave={async (data, previous, relations, saveOptions) => {
             if (
@@ -1418,7 +1470,10 @@ function App({
                 ),
               );
             const target =
-              previous ?? (editing === "new" ? undefined : editing);
+              currentVersionedEdit?.review ??
+              previous ??
+              currentVersionedEdit?.original ??
+              (editing === "new" ? undefined : editing);
             const creating = !target;
             const refreshPendingUploadsAfterFailure = (
               error: unknown,
@@ -1467,17 +1522,68 @@ function App({
                   transport: runtime.pluginTransport,
                 })
               : api;
-            const result = await request<{
-              data: StudioRecord;
-              local?: boolean;
-            }>(
-              creating
-                ? `/records/${encodeURIComponent(object.name)}`
-                : recordPath(object.name, target.id),
-              creating ? "POST" : "PATCH",
-              creating ? data : { ...data, _version: target._version },
-              creating ? { headers: { "Idempotency-Key": writeKey } } : {},
-            ).catch(refreshPendingUploadsAfterFailure);
+            const path = creating
+              ? `/records/${encodeURIComponent(object.name)}`
+              : recordPath(object.name, target.id);
+            const patch = currentVersionedEdit?.rebased
+              ? recordDraftPatch(
+                  object,
+                  currentVersionedEdit.original,
+                  data,
+                  currentVersionedEdit.confirmedDraft,
+                )
+              : data;
+            let result: { data: StudioRecord; local?: boolean };
+            try {
+              result = await request(
+                path,
+                creating ? "POST" : "PATCH",
+                creating ? data : { ...patch, _version: target._version },
+                creating ? { headers: { "Idempotency-Key": writeKey } } : {},
+              );
+            } catch (error) {
+              if (
+                currentVersionedEdit &&
+                target &&
+                typeof target._version === "number" &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                error.status === 409 &&
+                currentEditor()
+              ) {
+                const latest = await attachmentRequest<{ data: StudioRecord }>(
+                  path,
+                  "GET",
+                  undefined,
+                  { cache: "no-store" },
+                ).then(
+                  (response) => response?.data,
+                  () => undefined,
+                );
+                const review =
+                  latest &&
+                  latest.id === target.id &&
+                  typeof latest._version === "number" &&
+                  latest._version > target._version
+                    ? latest
+                    : undefined;
+                if (review && currentEditor()) {
+                  setVersionedEdit((current) =>
+                    current?.key === writeKey
+                      ? { ...current, review, rebased: true }
+                      : current,
+                  );
+                }
+              }
+              return refreshPendingUploadsAfterFailure(error);
+            }
+            if (currentVersionedEdit && currentEditor())
+              setVersionedEdit((current) =>
+                current?.key === writeKey
+                  ? { ...current, review: undefined, confirmedDraft: data }
+                  : current,
+              );
             if (requiresBackend)
               void runtime.localWorkspace
                 ?.syncNow(object.name, true)

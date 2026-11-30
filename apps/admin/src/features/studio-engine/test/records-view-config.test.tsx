@@ -416,6 +416,111 @@ it.each(["modal", "page"] as const)(
   },
 );
 
+it.each([false, true])(
+  "keeps a draft through a version conflict and reapplies only edited fields (overlap: %s)",
+  async (overlap) => {
+    let stored = {
+      id: "1",
+      name: "Original title",
+      displayName: "Original name",
+      email: "original@example.test",
+      _version: 1,
+    };
+    const patches: Record<string, unknown>[] = [];
+    const concurrentEdit = () => {
+      stored = {
+        ...stored,
+        name: "Server title",
+        displayName: overlap ? "Server name" : stored.displayName,
+        email: "server@example.test",
+        _version: 2,
+      };
+    };
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path, init) => {
+        if (path === "/api/objects")
+          return Response.json({ data: [agencyProfiles] });
+        if (path === "/api/views/agency_profiles")
+          return Response.json({ data: [], default: null });
+        if (path === "/api/records/agency_profiles/1") {
+          if (init?.method !== "PATCH") return Response.json({ data: stored });
+          const patch = JSON.parse(String(init.body));
+          patches.push(patch);
+          if (patches.length === 1 && !overlap) concurrentEdit();
+          if (patches.length === 2 && overlap) {
+            stored = {
+              ...stored,
+              displayName: "Newer server name",
+              email: "newer@example.test",
+              _version: 3,
+            };
+          }
+          if (patch._version !== stored._version)
+            return Response.json(
+              { error: "Version conflict" },
+              { status: 409 },
+            );
+          stored = { ...stored, ...patch, _version: stored._version + 1 };
+          return Response.json({ data: stored });
+        }
+        if (path.startsWith("/api/records/agency_profiles?"))
+          return Response.json({ data: [stored], total: 1 });
+        return Response.json({ data: {} });
+      },
+    });
+
+    const queryClient = createStudioQueryClient();
+    render(
+      <Root
+        embedded
+        search="object=agency_profiles&view=edit&record=1"
+        queryClient={queryClient}
+      />,
+    );
+    const name = await screen.findByLabelText(/displayName/i);
+    fireEvent.change(name, { target: { value: "My draft" } });
+    if (overlap) {
+      concurrentEdit();
+      act(() => {
+        queryClient.setQueryData(["open-record", "agency_profiles", "1"], {
+          data: stored,
+        });
+      });
+      await screen.findByRole("dialog", { name: "Server title" });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+
+    expect(await screen.findByText("server@example.test")).toBeVisible();
+    if (overlap) expect(screen.getByText("Server name")).toBeVisible();
+    expect(name).toHaveValue("My draft");
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?._version).toBe(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Guardar mis cambios" }),
+    );
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toEqual({ displayName: "My draft", _version: 2 });
+    if (overlap) {
+      expect(await screen.findByText("Newer server name")).toBeVisible();
+      expect(name).toHaveValue("My draft");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Guardar mis cambios" }),
+      );
+      await waitFor(() => expect(patches).toHaveLength(3));
+      expect(patches[2]).toEqual({ displayName: "My draft", _version: 3 });
+    }
+    expect(stored).toMatchObject({
+      displayName: "My draft",
+      email: overlap ? "newer@example.test" : "server@example.test",
+      _version: overlap ? 4 : 3,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  },
+);
+
 it("retains the loaded record table when a same-scope refresh fails transiently", async () => {
   let recordReads = 0;
   const transport = vi.fn(async (path: string) => {

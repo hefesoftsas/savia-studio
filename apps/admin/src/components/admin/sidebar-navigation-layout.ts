@@ -413,17 +413,18 @@ export function removeCustomSidebarSection(
       block.kind === "custom" && block.id === blockId,
   );
   if (!target) return layout;
-  const operationIndex = layout.blocks.findIndex(
-    (block) => block.kind === "builtin" && block.id === "operation",
+  const remainingBlocks = layout.blocks.filter(
+    (block) => block.kind !== "custom" || block.id !== blockId,
   );
-  const fallbackIndex = operationIndex >= 0 ? operationIndex : 0;
-  const blocks = layout.blocks
-    .filter((block) => block.kind !== "custom" || block.id !== blockId)
-    .map((block, index) =>
-      index === fallbackIndex
-        ? { ...block, items: [...block.items, ...target.items] }
-        : block,
-    );
+  const destination =
+    remainingBlocks.find(
+      (block) => block.kind === "builtin" && block.id === "operation",
+    ) ?? remainingBlocks[0];
+  const blocks = remainingBlocks.map((block) =>
+    block === destination
+      ? { ...block, items: [...block.items, ...target.items] }
+      : block,
+  );
   return { ...layout, version: 2, blocks };
 }
 
