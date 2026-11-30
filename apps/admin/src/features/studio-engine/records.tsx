@@ -112,6 +112,7 @@ import {
   parseMapLocation,
 } from "@savia/studio-shared/map-location";
 import { recordsCsvFilename } from "@savia/studio-shared/records-csv-export";
+import { canonicalJson } from "@savia/studio-shared/solution-package";
 import { getScrollParent, syncScrollButtonPosition } from "./table-scroll";
 import "./records.css";
 import { RecordsCommandToolbar } from "./records-command-toolbar";
@@ -964,42 +965,243 @@ export default function Records({
   };
   const [formFields, setFormFields] = useState(object.config.fields);
   const [savedFormFields, setSavedFormFields] = useState(object.config.fields);
+  const formDraftBaseline = useRef(object);
   const formColumnsDirty =
     formColumns !== savedFormColumns ||
     JSON.stringify(formFields) !== JSON.stringify(savedFormFields);
+  const resetFormDraft = (source: StudioObject) => {
+    formDraftBaseline.current = source;
+    setFormFields(source.config.fields);
+    setSavedFormFields(source.config.fields);
+    const columns = source.config.studio?.columns ?? 1;
+    setFormColumns(columns);
+    setSavedFormColumns(columns);
+  };
+  useEffect(() => {
+    const baseline = formDraftBaseline.current;
+    const baselineCreatedAt = (
+      baseline as StudioObject & { created_at?: string }
+    ).created_at;
+    const objectCreatedAt = (object as StudioObject & { created_at?: string })
+      .created_at;
+    const replaced =
+      baseline.name !== object.name ||
+      (baselineCreatedAt !== undefined &&
+        objectCreatedAt !== undefined &&
+        baselineCreatedAt !== objectCreatedAt);
+    const advanced = (object.version ?? 1) > (baseline.version ?? 1);
+    if (!savingFormColumns && (replaced || (!formColumnsDirty && advanced)))
+      resetFormDraft(object);
+  }, [
+    formColumnsDirty,
+    object,
+    object.name,
+    object.version,
+    savingFormColumns,
+  ]);
   const saveFormColumns = async () => {
-    setSavingFormColumns(true);
-    try {
-      const updated = await api<{ data: StudioObject }>(
-        `/objects/${object.name}`,
-        "PUT",
-        {
-          ...object,
-          version: object.version ?? 1,
-          config: {
-            ...object.config,
-            fields: formFields,
-            studio: { ...object.config.studio, columns: formColumns },
-          },
-        },
+    if (savingFormColumns || !isCurrentWorkspace()) return;
+    const catalogKey = getListObjectsQueryKey();
+    const baseline = formDraftBaseline.current;
+    const baselineCreatedAt = (
+      baseline as StudioObject & { created_at?: string }
+    ).created_at;
+    const cachedObjects = client.getQueryData<{ data?: StudioObject[] }>(
+      catalogKey,
+    )?.data;
+    const cachedObject = cachedObjects?.find(
+      (entry) => entry.name === object.name,
+    );
+    const currentObject =
+      cachedObject && (cachedObject.version ?? 1) > (object.version ?? 1)
+        ? cachedObject
+        : object;
+    const objectCreatedAt = (
+      currentObject as StudioObject & { created_at?: string }
+    ).created_at;
+    const baselineVersion = baseline.version ?? 1;
+    if (
+      baseline.name !== currentObject.name ||
+      baselineVersion !== (currentObject.version ?? 1) ||
+      (baselineCreatedAt !== undefined &&
+        objectCreatedAt !== undefined &&
+        baselineCreatedAt !== objectCreatedAt)
+    ) {
+      resetFormDraft(currentObject);
+      toast.error(
+        t(
+          "La estructura cambió. Revisa la configuración actual antes de guardar.",
+        ),
       );
-      setSavedFormColumns(formColumns);
-      setSavedFormFields(formFields);
-      client.setQueryData(
-        getListObjectsQueryKey(),
-        (previous: { data: StudioObject[] } | undefined) =>
-          previous
-            ? {
-                ...previous,
-                data: previous.data.map((entry) =>
-                  entry.name === updated.data.name ? updated.data : entry,
-                ),
-              }
-            : previous,
+      return;
+    }
+    const submittedFields = formFields;
+    const submittedColumns = formColumns;
+    const hasSameCreationIdentity = (current: StudioObject) => {
+      const currentCreatedAt = (
+        current as StudioObject & { created_at?: string }
+      ).created_at;
+      return (
+        typeof baselineCreatedAt === "string" &&
+        currentCreatedAt === baselineCreatedAt
+      );
+    };
+    const submittedMetadataMatches = (current: StudioObject) =>
+      current.name === baseline.name &&
+      canonicalJson([current.config.fields]) ===
+        canonicalJson([submittedFields]) &&
+      (current.config.studio?.columns ?? 1) === submittedColumns;
+    type FormCatalog = {
+      data: StudioObject[];
+      [key: string]: unknown;
+    };
+    const updateCatalog = async (
+      next: FormCatalog | ((previous: FormCatalog | undefined) => FormCatalog),
+    ) => {
+      await client.cancelQueries({ queryKey: catalogKey, exact: true });
+      if (!isCurrentWorkspace()) return false;
+      client.setQueryData<FormCatalog>(catalogKey, next);
+      return true;
+    };
+    const refreshCatalog = async () => {
+      const catalog = await request<FormCatalog>("/objects", "GET", undefined, {
+        cache: "no-store",
+      });
+      if (!catalog || !Array.isArray(catalog.data) || !isCurrentWorkspace())
+        throw new Error(t("No se pudo confirmar la estructura actual."));
+      return catalog;
+    };
+    const acceptSavedForm = async (
+      saved: StudioObject,
+      catalog?: FormCatalog,
+    ) => {
+      const accepted = { ...baseline, ...saved };
+      const updated = await updateCatalog(
+        catalog ??
+          ((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  data: previous.data.map((entry) =>
+                    entry.name === accepted.name ? accepted : entry,
+                  ),
+                }
+              : { data: [accepted] }),
+      );
+      if (!updated) return false;
+      formDraftBaseline.current = accepted;
+      setSavedFormFields(accepted.config.fields);
+      setSavedFormColumns(accepted.config.studio?.columns ?? 1);
+      setFormFields((previous) =>
+        canonicalJson([previous]) === canonicalJson([submittedFields])
+          ? accepted.config.fields
+          : previous,
+      );
+      setFormColumns((previous) =>
+        previous === submittedColumns
+          ? (accepted.config.studio?.columns ?? 1)
+          : previous,
       );
       toast.success(t("Distribución del formulario guardada"));
+      return true;
+    };
+    setSavingFormColumns(true);
+    try {
+      const payload: StudioObject = {
+        ...baseline,
+        version: baselineVersion,
+        config: {
+          ...baseline.config,
+          fields: submittedFields,
+          studio: { ...baseline.config.studio, columns: submittedColumns },
+        },
+      };
+      try {
+        const updated = await request<{ data?: StudioObject }>(
+          `/objects/${encodeURIComponent(object.name)}`,
+          "PUT",
+          payload,
+        );
+        const receipt = updated?.data;
+        const receiptCreatedAt = (
+          receipt as (StudioObject & { created_at?: string }) | undefined
+        )?.created_at;
+        if (
+          !receipt ||
+          receipt.name !== baseline.name ||
+          !Number.isSafeInteger(receipt.version) ||
+          (receipt.version ?? 0) <= baselineVersion ||
+          (receiptCreatedAt !== undefined &&
+            baselineCreatedAt !== undefined &&
+            receiptCreatedAt !== baselineCreatedAt)
+        )
+          throw new Error(t("No se pudo confirmar la estructura actual."));
+        await acceptSavedForm(receipt);
+        return;
+      } catch (error) {
+        if (!isCurrentWorkspace()) return;
+        const conflict = (error as { status?: unknown })?.status === 409;
+        if (!conflict && !writeMayHaveCommitted(error)) throw error;
+        let catalog: FormCatalog;
+        try {
+          catalog = await refreshCatalog();
+        } catch {
+          if (isCurrentWorkspace())
+            toast.error(
+              t(
+                "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
+              ),
+            );
+          return;
+        }
+        if (!isCurrentWorkspace()) return;
+        const current = catalog.data.find(
+          (entry) => entry.name === baseline.name,
+        );
+        if (
+          !conflict &&
+          current &&
+          hasSameCreationIdentity(current) &&
+          (current.version ?? 1) > baselineVersion &&
+          submittedMetadataMatches(current)
+        ) {
+          await acceptSavedForm(current, catalog);
+          return;
+        }
+        const currentVersion = current?.version ?? 1;
+        const currentCreatedAt = (
+          current as (StudioObject & { created_at?: string }) | undefined
+        )?.created_at;
+        const replaced = Boolean(
+          current &&
+          baselineCreatedAt !== undefined &&
+          currentCreatedAt !== baselineCreatedAt,
+        );
+        const advanced = Boolean(current && currentVersion > baselineVersion);
+        if (!(await updateCatalog(catalog))) return;
+        if ((advanced || replaced) && current) {
+          resetFormDraft(current);
+          toast.error(
+            t(
+              "La estructura cambió. Revisa la configuración actual antes de guardar.",
+            ),
+          );
+          return;
+        }
+        if (conflict && current) {
+          toast.error((error as Error).message);
+          return;
+        }
+        toast.error(
+          t(
+            current
+              ? "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar."
+              : "La pantalla ya no está disponible. Recarga la lista para continuar.",
+          ),
+        );
+      }
     } catch (error) {
-      toast.error((error as Error).message);
+      if (isCurrentWorkspace()) toast.error((error as Error).message);
     } finally {
       setSavingFormColumns(false);
     }

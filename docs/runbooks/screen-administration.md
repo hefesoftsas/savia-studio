@@ -64,6 +64,12 @@ used by the displayed table. If someone else saved first, review the current
 settings before applying your change again. If the save response is
 interrupted, Studio checks the saved settings before confirming the result.
 
+The **Form** tab in a linked collection saves labels and layout against the
+schema that was open when you began editing. If the source schema changes,
+Studio shows the current form settings for review before another save. An
+interrupted save is confirmed only when the server reflects the submitted
+settings.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls

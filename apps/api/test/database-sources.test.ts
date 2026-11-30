@@ -328,6 +328,123 @@ it("rejects undeclared writes and synchronizes metadata with version guards", as
   ).toBe(404);
 });
 
+it("reports a stale linked form save as a version conflict before schema validation", async () => {
+  let inspected = meta;
+  const changingBridge: DatabaseBridgeClient = {
+    ...bridge,
+    inspect: async () => inspected,
+  };
+  const target = createCollectionSourceApp(
+    env.DB,
+    env.DOCUMENTS,
+    "linked-form-conflict",
+    "owner",
+    KEY,
+    undefined,
+    undefined,
+    undefined,
+    changingBridge,
+  );
+  const scopedCall = (path: string, method = "GET", body?: unknown) =>
+    call(path, method, body, target);
+  const sourceResponse = await scopedCall("sources", "POST", {
+    id: "linked_form_conflict_source",
+    label: "Linked form conflict",
+    kind: "postgres",
+    host: "db.internal",
+    database: "erp",
+    username: "writer",
+    password: "private",
+    writeEnabled: true,
+  });
+  expect(sourceResponse.status, await sourceResponse.clone().text()).toBe(201);
+  const boundResponse = await scopedCall("collection-bindings", "POST", {
+    name: "linked_form_conflict",
+    label: "Linked form conflict",
+    sourceId: "linked_form_conflict_source",
+    resource: "orders",
+    fields: {
+      id: { type: "Textbox", label: "ID" },
+      name: { type: "Textbox", label: "Name" },
+    },
+  });
+  expect(boundResponse.status, await boundResponse.clone().text()).toBe(201);
+  const bound = ((await boundResponse.json()) as any).data;
+
+  inspected = {
+    ...meta,
+    fields: [
+      ...meta.fields,
+      {
+        name: "status",
+        nativeType: "text",
+        valueType: "string",
+        nullable: true,
+        generated: false,
+        writable: true,
+        hasDefault: false,
+      },
+    ],
+  };
+  const synced = await scopedCall(
+    "collection-bindings/linked_form_conflict/sync",
+    "POST",
+    { version: bound.version, fields: ["id", "name", "status"] },
+  );
+  expect(synced.status, await synced.clone().text()).toBe(200);
+  const current = ((await synced.json()) as any).data;
+  expect(current.version).toBeGreaterThan(bound.version);
+  expect(current.config.fields).toHaveProperty("status");
+
+  const staleDraft = {
+    ...bound,
+    config: {
+      ...bound.config,
+      fields: {
+        ...bound.config.fields,
+        name: { ...bound.config.fields.name, label: "Customer" },
+      },
+    },
+  };
+  const stalePut = await scopedCall(
+    "objects/linked_form_conflict",
+    "PUT",
+    staleDraft,
+  );
+  expect(stalePut.status, await stalePut.text()).toBe(409);
+
+  const invalidCurrentDraft = {
+    ...current,
+    config: {
+      ...current.config,
+      fields: {
+        id: current.config.fields.id,
+        name: current.config.fields.name,
+      },
+    },
+  };
+  const currentPut = await scopedCall(
+    "objects/linked_form_conflict",
+    "PUT",
+    invalidCurrentDraft,
+  );
+  expect(currentPut.status, await currentPut.text()).toBe(422);
+  const stalePreview = await scopedCall(
+    "objects/linked_form_conflict/preview",
+    "POST",
+    { object: staleDraft },
+  );
+  expect(stalePreview.status, await stalePreview.text()).toBe(422);
+  const saved = await scopedCall("objects/linked_form_conflict");
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({
+    data: {
+      version: current.version,
+      config: { fields: current.config.fields },
+    },
+  });
+});
+
 it("persists source policy changes into collection metadata for catalog refresh", async () => {
   await call("sources", "POST", {
     id: "catalog",

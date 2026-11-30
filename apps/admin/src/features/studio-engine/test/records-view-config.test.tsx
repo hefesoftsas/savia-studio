@@ -4575,10 +4575,10 @@ it("saves source-form column layout from the records configuration drawer", asyn
   const transport = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/collection-catalog") return Response.json({ data: [] });
     if (path === "/api/objects")
-      return Response.json({ data: [sourceAgencyProfiles] });
+      return Response.json({ data: [{ ...sourceAgencyProfiles, version: 1 }] });
     if (path === "/api/objects/agency_profiles" && init?.method === "PUT") {
       savedObject = JSON.parse(String(init.body));
-      return Response.json({ data: savedObject });
+      return Response.json({ data: { ...savedObject, version: 2 } });
     }
     if (path === "/api/views/agency_profiles")
       return Response.json({ data: [], default: null });
@@ -4635,6 +4635,186 @@ it("saves source-form column layout from the records configuration drawer", asyn
     }),
   );
 });
+
+it.each(["clean", "background", "conflict", "committed", "unchanged"] as const)(
+  "keeps the source-form draft tied to the schema it displayed (%s)",
+  async (outcome) => {
+    const initial = {
+      ...sourceAgencyProfiles,
+      version: 4,
+      created_at: "2026-01-01T00:00:00Z",
+      config: {
+        ...sourceAgencyProfiles.config,
+        studio: { ...sourceAgencyProfiles.config.studio, columns: 1 },
+      },
+    };
+    const changed = {
+      ...initial,
+      version: 5,
+      config: {
+        ...initial.config,
+        fields: {
+          ...initial.config.fields,
+          displayName: {
+            ...initial.config.fields.displayName,
+            label: "Nombre del equipo",
+          },
+        },
+        studio: { ...initial.config.studio, columns: 3 },
+      },
+    };
+    let current = initial;
+    const submitted: (typeof initial)[] = [];
+    const client = createStudioQueryClient();
+    const success = vi.spyOn(toast, "success");
+    const failure = vi.spyOn(toast, "error");
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/objects") return Response.json({ data: [current] });
+      if (path === "/api/objects/agency_profiles" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as typeof initial;
+        submitted.push(body);
+        if (outcome === "conflict" && submitted.length === 1) {
+          current = changed;
+          return Response.json(
+            { error: "Otra persona cambió la estructura." },
+            { status: 409 },
+          );
+        }
+        if (
+          outcome === "committed" ||
+          outcome === "background" ||
+          submitted.length > 1
+        ) {
+          current = {
+            ...body,
+            created_at: initial.created_at,
+            version: current.version + 1,
+          };
+        }
+        if (outcome === "background" || submitted.length > 1)
+          return Response.json({ data: current });
+        return Response.json(
+          { error: "Se interrumpió el guardado." },
+          { status: 408 },
+        );
+      }
+      return Response.json({ data: [], total: 0 });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 156,
+      businessSetupEnabled: false,
+      transport,
+    });
+
+    try {
+      render(
+        <Root
+          embedded
+          search="tenantId=156&object=agency_profiles&view=records"
+          queryClient={client}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Configurar vista" }),
+      );
+      const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+      fireEvent.click(within(panel).getByRole("tab", { name: "Formulario" }));
+      const twoColumns = await within(panel).findByRole("radio", {
+        name: "Dos columnas",
+      });
+      const save = () =>
+        within(panel).getByRole("button", { name: "Guardar cambios" });
+      if (outcome === "clean") {
+        current = changed;
+        await act(async () => {
+          client.setQueryData(getListObjectsQueryKey(), { data: [changed] });
+        });
+        await waitFor(() =>
+          expect(
+            within(panel).getByRole("radio", { name: "Tres columnas" }),
+          ).toBeChecked(),
+        );
+        expect(
+          within(panel).getByRole("textbox", {
+            name: "Etiqueta de displayName",
+          }),
+        ).toHaveValue("Nombre del equipo");
+        expect(save()).toBeDisabled();
+        expect(submitted).toHaveLength(0);
+        return;
+      }
+      fireEvent.click(twoColumns);
+
+      if (outcome === "background") {
+        current = changed;
+        await act(async () => {
+          client.setQueryData(getListObjectsQueryKey(), { data: [changed] });
+        });
+      }
+      fireEvent.click(save());
+
+      if (outcome !== "background") {
+        await waitFor(() => expect(submitted[0]).toMatchObject({ version: 4 }));
+        await waitFor(() =>
+          expect(
+            transport.mock.calls.some(
+              ([path, init]) =>
+                path === "/api/objects" && init?.cache === "no-store",
+            ),
+          ).toBe(true),
+        );
+      }
+      if (outcome === "committed") {
+        await waitFor(() =>
+          expect(success).toHaveBeenCalledWith(
+            "Distribución del formulario guardada",
+          ),
+        );
+        expect(failure).not.toHaveBeenCalled();
+        expect(submitted).toHaveLength(1);
+        return;
+      }
+      if (outcome === "unchanged") {
+        await waitFor(() => expect(failure).toHaveBeenCalled());
+        expect(twoColumns).toBeChecked();
+        expect(submitted).toHaveLength(1);
+        expect(success).not.toHaveBeenCalled();
+        return;
+      }
+
+      await waitFor(() =>
+        expect(
+          within(panel).getByRole("radio", { name: "Tres columnas" }),
+        ).toBeChecked(),
+      );
+      expect(
+        within(panel).getByRole("textbox", { name: "Etiqueta de displayName" }),
+      ).toHaveValue("Nombre del equipo");
+      expect(submitted).toHaveLength(outcome === "background" ? 0 : 1);
+      expect(success).not.toHaveBeenCalled();
+      fireEvent.click(twoColumns);
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(submitted.at(-1)).toMatchObject({
+          version: 5,
+          config: {
+            fields: { displayName: { label: "Nombre del equipo" } },
+            studio: { columns: 2 },
+          },
+        }),
+      );
+      await waitFor(() =>
+        expect(success).toHaveBeenCalledWith(
+          "Distribución del formulario guardada",
+        ),
+      );
+    } finally {
+      failure.mockRestore();
+      success.mockRestore();
+    }
+  },
+);
 
 it.each([true, false])(
   "reconciles a lost screen-deletion response only when the target is absent (committed: %s)",
