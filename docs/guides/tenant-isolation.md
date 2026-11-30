@@ -156,7 +156,9 @@ during temporary failures while access is still authorized.
 In **Permission history**, **Retry history** reloads the failed page using the
 current filters. **Refresh history** returns to the newest entries. When
 access is denied, the history clears cached entries and change details until
-an authorized read succeeds.
+an authorized read succeeds. Switching accounts starts a new history view with
+fresh filters. The history closes during sign-out. If a change is no longer
+available, its cached details disappear and you can close the detail panel.
 
 The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started

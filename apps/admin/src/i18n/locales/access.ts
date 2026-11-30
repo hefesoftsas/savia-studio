@@ -308,6 +308,11 @@ export const accessMessages = {
     "Detalhes da alteração",
   ],
   "Close details": ["Cerrar detalles", "Close details", "Fechar detalhes"],
+  "This change is no longer available.": [
+    "Este cambio ya no está disponible.",
+    "This change is no longer available.",
+    "Esta alteração não está mais disponível.",
+  ],
   "Retry details": [
     "Reintentar detalles",
     "Retry details",
