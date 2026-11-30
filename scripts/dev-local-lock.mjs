@@ -41,8 +41,15 @@ try {
     try {
       return process.kill(-launcher.pid, signal);
     } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-      return false;
+      if (error.code === "ESRCH") return false;
+      // Darwin can report EPERM when all remaining group members have exited.
+      if (
+        process.platform === "darwin" &&
+        error.code === "EPERM" &&
+        (launcher.exitCode !== null || launcher.signalCode !== null)
+      )
+        return false;
+      throw error;
     }
   }
 

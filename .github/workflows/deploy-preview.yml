@@ -33,6 +33,7 @@ jobs:
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       office_runtime_changed: ${{ steps.plan.outputs.office_runtime_changed }}
       store_plugins_changed: ${{ steps.plan.outputs.store_plugins_changed }}
+      publication_deferred: ${{ steps.plan.outputs.publication_deferred }}
     steps:
       - name: Check out tested source and history
         uses: actions/checkout@v5.1.0
@@ -853,6 +854,7 @@ jobs:
     needs: [plan, deploy, office, store, plugins]
     if: >-
       ${{ always() && !cancelled() && needs.plan.result == 'success' &&
+        needs.plan.outputs.publication_deferred == 'false' &&
         (needs.deploy.result == 'success' || (needs.deploy.result == 'skipped' && (needs.plan.outputs.runtime_changed == 'false' || needs.plan.outputs.kind != 'platform'))) &&
         (needs.office.result == 'success' || (needs.office.result == 'skipped' && needs.plan.outputs.office_runtime_changed == 'false')) &&
         (needs.store.result == 'success' || (needs.store.result == 'skipped' &&

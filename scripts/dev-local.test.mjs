@@ -446,6 +446,47 @@ setTimeout(() => process.exit(1), 8000);
   );
 });
 
+test("preserves the launcher exit when macOS cannot signal an exited process group", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "savia-local-exited-group-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await copyFile(
+    new URL("./dev-local-lock.mjs", import.meta.url),
+    join(directory, "dev-local-lock.mjs"),
+  );
+  await writeFile(join(directory, "dev-local.sh"), "#!/bin/sh\nexit 7\n");
+  await writeFile(
+    join(directory, "signal-fixture.mjs"),
+    `Object.defineProperty(process, "platform", { value: "darwin" });
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (pid < 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  return kill(pid, signal);
+};
+`,
+  );
+  await assert.rejects(
+    executeFile(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--import",
+        "./signal-fixture.mjs",
+        "dev-local-lock.mjs",
+      ],
+      {
+        cwd: directory,
+        env: { PATH: process.env.PATH, TMPDIR: directory },
+        timeout: 5_000,
+      },
+    ),
+    (error) => {
+      assert.equal(error.code, 7, error.stderr);
+      assert.doesNotMatch(error.stderr, /EPERM/);
+      return true;
+    },
+  );
+});
+
 test("stops Admin when the API exits unexpectedly with status zero", async () => {
   await assert.rejects(
     localDevelopmentCommands({ apiExitAfterAdminStarts: 0 }),
