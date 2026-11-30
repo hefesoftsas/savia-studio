@@ -119,11 +119,13 @@ loopback callback and PKCE. Real ChatGPT web clients still require their HTTPS
 callback; the test does not weaken that validation or impersonate ChatGPT.
 
 Normal completion and handled SIGINT/SIGTERM remove only the fixture project's
-containers and volumes. Failed runs retain private logs and Playwright traces in
-the temporary directory printed by the runner; these may contain disposable
-credentials and must not be published. SIGKILL or a Docker outage can prevent
-cleanup: inspect the exact printed project before removing its resources. Never
-run volume cleanup against the default self-hosted project.
+containers, volumes and image. Interrupting the run exits with a failure status
+after Docker cleanup finishes. Failed and interrupted runs retain private logs
+and Playwright traces in the temporary directory printed by the runner; these
+may contain disposable credentials and must not be published. SIGKILL or a
+Docker outage can prevent cleanup: inspect the exact printed project before
+removing its resources. Never run volume cleanup against the default self-hosted
+project.
 
 Run `pnpm test:e2e:mcp:runner` to check fixture isolation and process-tree
 cancellation without Docker.
