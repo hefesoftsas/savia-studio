@@ -20,7 +20,10 @@ import { setStudioRuntime } from "../runtime";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { render as renderWithLocale } from "./locale-test-render";
 
-vi.mock("../api", () => ({ api: vi.fn() }));
+vi.mock("../api", () => {
+  const api = vi.fn();
+  return { api, createStudioRequest: () => api };
+});
 
 const object = {
   name: "pipeline_quotes",
