@@ -311,6 +311,111 @@ it("keeps configuration entry in the view controls instead of duplicating it in 
   ).not.toBeInTheDocument();
 });
 
+it.each(["modal", "page"] as const)(
+  "keeps a pending record edit open on %s dismissal until the save settles",
+  async (surface) => {
+    let finishSave!: (response: Response) => void;
+    const pendingSave = new Promise<Response>((resolve) => {
+      finishSave = resolve;
+    });
+    const save = vi.fn();
+    const success = vi
+      .spyOn(toast, "success")
+      .mockImplementation(() => "saved");
+    const object = {
+      ...agencyProfiles,
+      ...(surface === "page"
+        ? {
+            config: {
+              ...agencyProfiles.config,
+              studio: {
+                ...agencyProfiles.config.studio,
+                screen: { editMode: "page" as const },
+              },
+            },
+          }
+        : {}),
+    };
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 24,
+      transport: async (path, init) => {
+        if (path === "/api/objects") return Response.json({ data: [object] });
+        if (path === "/api/views/agency_profiles")
+          return Response.json({ data: [], default: null });
+        if (path === "/api/records/agency_profiles/1") {
+          if (init?.method === "PATCH") {
+            save();
+            return pendingSave;
+          }
+          return Response.json({
+            data: { id: "1", displayName: "Original", _version: 1 },
+          });
+        }
+        if (path.startsWith("/api/records/agency_profiles?"))
+          return Response.json({
+            data: [{ id: "1", displayName: "Original", _version: 1 }],
+            total: 1,
+          });
+        return Response.json({ data: {} });
+      },
+    });
+
+    try {
+      render(
+        <Root
+          embedded
+          search="object=agency_profiles&view=edit&record=1"
+          queryClient={createStudioQueryClient()}
+        />,
+      );
+      const name = await screen.findByLabelText(/displayName/i);
+      fireEvent.change(name, { target: { value: "Edited" } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+      if (surface === "modal") {
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(screen.getByRole("dialog")).toBeVisible();
+        expect(screen.getByRole("button", { name: /cerrar/i })).toBeDisabled();
+      } else {
+        const back = screen.getByRole("button", { name: /Volver a/ });
+        expect(back).toBeDisabled();
+        fireEvent.click(back);
+        expect(screen.getByLabelText(/displayName/i)).toHaveValue("Edited");
+      }
+
+      await act(async () => {
+        finishSave(
+          Response.json({
+            data: { id: "1", displayName: "Edited", _version: 2 },
+          }),
+        );
+      });
+      await waitFor(() =>
+        expect(success).toHaveBeenCalledWith("Cambios guardados"),
+      );
+      if (surface === "modal")
+        await waitFor(() =>
+          expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+        );
+      else
+        await waitFor(() =>
+          expect(
+            screen.queryByLabelText(/displayName/i),
+          ).not.toBeInTheDocument(),
+        );
+    } finally {
+      finishSave(
+        Response.json({
+          data: { id: "1", displayName: "Edited", _version: 2 },
+        }),
+      );
+      success.mockRestore();
+    }
+  },
+);
+
 it("retains the loaded record table when a same-scope refresh fails transiently", async () => {
   let recordReads = 0;
   const transport = vi.fn(async (path: string) => {

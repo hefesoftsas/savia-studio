@@ -275,6 +275,7 @@ function Modal({
   page = false,
   drawer = false,
   drawerLong = false,
+  saving = false,
   dialogClassName = "",
 }: {
   title: string;
@@ -286,6 +287,7 @@ function Modal({
   page?: boolean;
   drawer?: boolean;
   drawerLong?: boolean;
+  saving?: boolean;
   dialogClassName?: string;
 }) {
   const t = useMessages(automationMessages);
@@ -297,7 +299,7 @@ function Modal({
           "record-page " + (conversational ? "record-page-conversation" : "")
         }
       >
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" disabled={saving} onClick={onClose}>
           <ArrowLeft size={16} />
           {t("Volver a")}{" "}
           {title.split(" · ").slice(1).join(" · ") || t("la lista")}
@@ -323,7 +325,8 @@ function Modal({
       <Drawer
         open
         direction="right"
-        onOpenChange={(open) => !open && onClose()}
+        dismissible={!saving}
+        onOpenChange={(open) => !open && !saving && onClose()}
       >
         <DrawerContent
           className={
@@ -343,8 +346,9 @@ function Modal({
       </Drawer>
     );
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent
+        closeDisabled={saving}
         className={
           "savia-crm-record-dialog " +
           dialogClassName +
@@ -820,6 +824,12 @@ function App({
       : collectionCapabilities(object).update),
   );
   const activeEditor = useRef<string | undefined>(undefined);
+  const [savingEditorKey, setSavingEditorKey] = useState<string>();
+  const editorSaving = savingEditorKey === writeKey;
+  const reportEditorSaving = (saving: boolean) =>
+    setSavingEditorKey((current) =>
+      saving ? writeKey : current === writeKey ? undefined : current,
+    );
   const attachmentCreateKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     activeEditor.current = editorAvailable ? writeKey : undefined;
@@ -1352,6 +1362,7 @@ function App({
         page={editorSurface === "page"}
         drawer={isDrawerSurface(editorSurface)}
         drawerLong={editorSurface === "drawer-long"}
+        saving={editorSaving}
         conversational={
           !!object.config.studio?.wizard?.enabled &&
           object.config.studio.wizard.presentation !== "steps"
@@ -1534,6 +1545,7 @@ function App({
             )
               notifyStudioTenantsChanged();
           }}
+          onSavingChange={reportEditorSaving}
         />
         {editing !== "new" && (
           <DeleteRecord

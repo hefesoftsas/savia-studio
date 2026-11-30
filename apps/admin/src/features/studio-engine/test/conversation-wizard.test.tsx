@@ -92,10 +92,16 @@ function mount(
   save = vi.fn().mockResolvedValue(undefined),
   values?: Record<string, unknown>,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  onSavingChange?: (saving: boolean) => void,
 ) {
   render(
     <QueryClientProvider client={client}>
-      <DynamicForm object={o} onSave={save} values={values} />
+      <DynamicForm
+        object={o}
+        onSave={save}
+        values={values}
+        onSavingChange={onSavingChange}
+      />
     </QueryClientProvider>,
   );
   return save;
@@ -158,6 +164,50 @@ it("focuses one question, validates Enter, presents shadcn choices and reviews b
     notes: "Gracias",
   });
   await screen.findByText("Listo, tus respuestas se guardaron.");
+});
+it("reports the conversation save lifecycle to the editor while a save is pending", async () => {
+  let finishSave!: () => void;
+  const saving = vi.fn();
+  const save = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+  );
+  mount(
+    object,
+    save,
+    {
+      id: "edit",
+      name: "Ana",
+      plan: "basic",
+      email: "ana@example.com",
+      notes: "Hola",
+    },
+    undefined,
+    saving,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Continuar", exact: true }),
+  );
+  await screen.findByRole("radio", { name: /Básico/ });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Continuar", exact: true }),
+  );
+  await screen.findByRole("textbox", { name: "Tu correo" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Continuar", exact: true }),
+  );
+  await screen.findByRole("textbox", { name: "Algo más" });
+  fireEvent.click(screen.getByRole("button", { name: "Revisar respuestas" }));
+  await screen.findByRole("heading", { name: "¿Todo está bien?" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(saving).toHaveBeenLastCalledWith(true);
+
+  await act(async () => finishSave());
+  await waitFor(() => expect(saving).toHaveBeenLastCalledWith(false));
 });
 it("preserves answers when going back and skips conditional questions", async () => {
   const o = structuredClone(object);

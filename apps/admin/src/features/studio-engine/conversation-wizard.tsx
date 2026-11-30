@@ -246,6 +246,7 @@ export default function ConversationWizard({
   onPersistTemporaryAttachments,
   onDiscardTemporaryAttachments,
   retainSubmittedTemporaryAttachments,
+  onSavingChange,
   onSaved,
   submitLabel: suppliedSubmitLabel,
   renderFieldActions,
@@ -268,6 +269,7 @@ export default function ConversationWizard({
     attachments: TemporaryR2Attachment[],
   ) => Promise<void>;
   retainSubmittedTemporaryAttachments?: boolean;
+  onSavingChange?: DynamicFormProps["onSavingChange"];
   onSaved?: (record: StudioRecord | void) => void;
   submitLabel?: string;
   renderFieldActions?: (field: string) => ReactNode;
@@ -746,6 +748,7 @@ export default function ConversationWizard({
         retainedAttachmentIds.current.add(attachment.id);
     submitLocked.current = true;
     setBusy(true);
+    onSavingChange?.(true);
     try {
       const attachments = fieldEntries(object).flatMap(([field, definition]) =>
         definition.type === R2_ATTACHMENT_TYPE &&
@@ -824,6 +827,7 @@ export default function ConversationWizard({
     } finally {
       submittedAttachments.current = [];
       setBusy(false);
+      onSavingChange?.(false);
       setUploadingAttachments({});
     }
   }

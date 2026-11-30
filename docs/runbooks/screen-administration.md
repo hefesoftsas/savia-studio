@@ -29,6 +29,10 @@ Guided record forms use the active theme for question labels, hints, review,
 and save confirmation. Text and keyboard focus remain readable in both light
 and dark mode, including workspaces with custom branding.
 
+While a record save is pending, the editor stays open and its dismiss controls
+are disabled. A successful save shows confirmation, and a failed save keeps the
+draft open for correction or retry.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls
