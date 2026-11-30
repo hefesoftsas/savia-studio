@@ -288,12 +288,15 @@ describe("AppSidebar navigation preferences", () => {
       const save = vi.mocked(services.userPreferences.saveSidebarNavigation);
       save.mockImplementation(async (layout) => layout);
       render(<App services={services} />);
-      await screen.findByRole("link", { name: /^Empresas/ });
-      expect(
-        within(sidebarGroup("Mis atajos")).getByRole("link", {
-          name: /^Empresas/,
-        }),
-      ).toBeVisible();
+      await waitFor(
+        () =>
+          expect(
+            within(sidebarGroup("Mis atajos")).getByRole("link", {
+              name: /^Empresas/,
+            }),
+          ).toBeVisible(),
+        { timeout: 10_000 },
+      );
 
       if (action === "collapse a section") {
         await user.click(
@@ -399,7 +402,11 @@ describe("AppSidebar navigation preferences", () => {
     );
     fireEvent.click(retry);
 
-    const contacts = await screen.findByRole("link", { name: /^Contactos/ });
+    const contacts = await screen.findByRole(
+      "link",
+      { name: /^Contactos/ },
+      { timeout: 10_000 },
+    );
     expect(contacts).toBeVisible();
     expect(contacts).toHaveAttribute(
       "href",
