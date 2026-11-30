@@ -252,6 +252,59 @@ describe("connected office documents", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
 
+  it("uses a platform admin's verified host tenant when applying Office policy", async () => {
+    await env.DB.prepare(
+      "INSERT INTO office_settings(tenant_id,platform_allowed,tenant_enabled,updated_at) VALUES(9481,1,0,'2026-09-05')",
+    ).run();
+    const hostAdmin = {
+      ...actor("connected-office-zero", 0),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      memberships: [],
+      workspaceTenantId: 9481,
+    };
+    const { nango } = mockNango();
+    const response = await appFor(hostAdmin, nango).request(
+      "/v1/connected-office-documents/providers",
+    );
+
+    expect(response.status).toBe(403);
+    expect((await json(response)).error.code).toBe("OFFICE_SUITE_DISABLED");
+  });
+
+  it("reserves connected Office operations in the verified tenant without adding a membership", async () => {
+    const hostAdmin = {
+      ...actor("connected-office-zero", 0),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      memberships: [],
+      workspaceTenantId: 9481,
+    };
+    const { nango } = mockNango();
+    const app = appFor(hostAdmin, nango);
+    const form = new FormData();
+    form.set("provider", "google_drive");
+    form.set("format", "docx");
+    form.set("name", "Host Scoped Plan");
+    form.set("requestId", "4cb5feb8-ec54-4cfe-9bbd-342e0c5f2ac1");
+    const response = await app.request("/v1/connected-office-documents", {
+      method: "POST",
+      body: form,
+    });
+
+    expect(response.status).toBe(201);
+    expect(
+      await env.DB.prepare(
+        "SELECT tenant_id,owner_id FROM connected_office_document_operations WHERE request_id=?",
+      )
+        .bind("4cb5feb8-ec54-4cfe-9bbd-342e0c5f2ac1")
+        .first(),
+    ).toMatchObject({ tenant_id: 9481, owner_id: "connected-office-zero" });
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM identity_tenant_membership WHERE principal_id='connected-office-zero' AND tenant_id=9481",
+      ).first(),
+    ).toBeNull();
+  });
+
   it("lists only enabled connected providers for the caller and hides server connection credentials", async () => {
     const { nango } = mockNango();
     const response = await appFor(

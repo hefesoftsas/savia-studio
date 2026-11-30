@@ -4,7 +4,11 @@ import {
   actorFromContext,
   requirePlatformAdministrator,
 } from "../auth/middleware";
-import type { SaviaRequestService } from "../routes/savia-request";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
+import {
+  saviaRequestHeaders,
+  type SaviaRequestService,
+} from "../routes/savia-request";
 import {
   requestPageSchema,
   requestOperations,
@@ -154,12 +158,13 @@ function sameFormValues(saved: string, values: z.infer<typeof formValues>) {
 async function privateJson(
   service: SaviaRequestService,
   path: string,
+  headers: Headers,
   body?: unknown,
 ): Promise<any> {
   const response = await service.fetch(
     new Request("https://savia-request.internal" + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "manual",
     }),
@@ -195,7 +200,14 @@ export function registerRequestPageRoutes(
         },
         503,
       );
-    return c.json(await privateJson(service, "/api/openapi.json"));
+    const actor = actorFromContext(c);
+    const activeTenant = actor.workspaceTenantId;
+    const headers = saviaRequestHeaders(
+      actor,
+      activeTenant === undefined ? undefined : `tenant:${activeTenant}`,
+      Date.now(),
+    );
+    return c.json(await privateJson(service, "/api/openapi.json", headers));
   });
   app.openapi(listRoute, async (c) => {
     const query = c.req.valid("query");
@@ -212,9 +224,16 @@ export function registerRequestPageRoutes(
     return c.json({ data: rows.results.map(publicRun) }, 200);
   });
   app.openapi(executeRoute, async (c) => {
-    const body = c.req.valid("json"),
-      owner = actorFromContext(c).principal.id;
+    const body = c.req.valid("json");
+    const actor = actorFromContext(c);
+    assertWorkspaceTenant(actor, body.tenantId);
+    const owner = actor.principal.id;
     const tenant = `tenant:${body.tenantId}`;
+    const headers = saviaRequestHeaders(
+      actor,
+      body.tenantId > 0 ? tenant : undefined,
+      Date.now(),
+    );
     const error = (message: string, status: 400 | 404 | 409 | 503 = 400) =>
       c.json({ error: { code: "REQUEST_PAGE_ERROR", message } }, status);
     const replay = (row: Row) => {
@@ -256,7 +275,7 @@ export function registerRequestPageRoutes(
     const action = config.actions.find((a) => a.id === body.actionId);
     if (!action || object.config.studio?.screen?.hidden)
       return error("La acción no está disponible en esta página.", 404);
-    const document = await privateJson(service, "/api/openapi.json");
+    const document = await privateJson(service, "/api/openapi.json", headers);
     const catalog = requestOperations(document);
     const operation = catalog.find(
       (o) => o.id === action.id && o.operationId === action.operationId,
@@ -356,10 +375,12 @@ export function registerRequestPageRoutes(
       const flow = (await privateJson(
         service,
         "/api/flows/" + action.id,
+        headers,
       )) as FlowDescriptor;
       const run = (await privateJson(
         service,
         "/api/flows/" + action.id + "/runs",
+        headers,
         { mode: body.mode, input },
       )) as RunResult;
       if (run.flowId !== action.id)

@@ -476,6 +476,13 @@ describe("Savia Flows host gateway", () => {
     expect(socketUrl.searchParams.has("ticket")).toBe(true);
     expect(socketUrl.searchParams.get("tenant")).toBeNull();
 
+    const wrongWorkspace = await app.request(
+      `https://another-tenant.savia.hefesoft.com${socketUrl.pathname}${socketUrl.search}`,
+      { headers: { upgrade: "websocket" } },
+    );
+    expect(wrongWorkspace.status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+
     const first = await app.request(url.replace("ws://", "http://"), {
       headers: { upgrade: "websocket" },
     });

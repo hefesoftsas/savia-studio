@@ -16,6 +16,7 @@ const publicTenantSlugFilter = `WHERE (t.id_slug = ? OR t.id IN (
 ))
   AND t.kind = 'commercial'
   AND t.is_active = 1
+  AND t.purge_token IS NULL
 ORDER BY CASE WHEN t.id_slug = ? THEN 0 ELSE 1 END
 LIMIT 1`;
 

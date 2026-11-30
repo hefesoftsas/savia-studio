@@ -4,11 +4,9 @@ import {
   isPublicLinkActive,
   isPublicLinkToken,
   normalizePublicLinkExpiry,
-  persistPublicLinkShortUrl,
   publicLinkUrl,
-  revokePublicLink,
 } from "../public-links/lifecycle";
-import { PagesError, PagesService } from "./service";
+import { activeTenantScope, PagesError, PagesService } from "./service";
 
 export type PublicPageLink = {
   id: string;
@@ -61,6 +59,42 @@ const publicLink = (row: LinkRow): PublicPageLink => ({
   revokedAt: row.revoked_at,
 });
 
+function ownedPageWriteScope(actor: AppActor, pageIdExpression: string) {
+  return `EXISTS(
+    SELECT 1 FROM pages p
+    JOIN identity_principal actor_row ON actor_row.id=? AND actor_row.is_active=1
+    WHERE p.id=${pageIdExpression} AND p.owner_id=actor_row.id
+      AND p.tenant_id=page_public_links.tenant_id
+      AND ${activeTenantScope("actor_row.id", "p.tenant_id", actor.workspaceTenantId)})`;
+}
+
+async function persistOwnedShortUrl(
+  db: D1Database,
+  actor: AppActor,
+  pageId: string,
+  linkId: string,
+  shortUrl: string,
+) {
+  await db
+    .prepare(
+      `UPDATE page_public_links SET short_url=?
+       WHERE id=? AND page_id=? AND short_url IS NULL
+         AND ${ownedPageWriteScope(actor, "page_public_links.page_id")}`,
+    )
+    .bind(shortUrl, linkId, pageId, actor.principal.id)
+    .run();
+  const row = await db
+    .prepare(
+      `SELECT short_url FROM page_public_links
+       WHERE id=? AND page_id=?
+         AND ${ownedPageWriteScope(actor, "page_public_links.page_id")}`,
+    )
+    .bind(linkId, pageId, actor.principal.id)
+    .first<{ short_url: string | null }>();
+  if (!row) throw unavailable();
+  return row.short_url ?? shortUrl;
+}
+
 async function requireOwner(db: D1Database, actor: AppActor, pageId: string) {
   const document = await new PagesService(db, actor).get(pageId);
   if (document.ownerId !== actor.principal.id) throw unavailable();
@@ -106,21 +140,25 @@ export async function createPublicPageLink(
   for (let attempt = 0; attempt < 5 && !inserted; attempt++) {
     const token = createPublicLinkToken();
     try {
-      await db
+      const result = await db
         .prepare(
           `INSERT INTO page_public_links (id,page_id,tenant_id,token,created_by,created_at,expires_at)
-        VALUES (?,?,?,?,?,?,?)`,
+        SELECT ?,p.id,p.tenant_id,?,actor.id,?,? FROM pages p
+        JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
+        WHERE p.id=? AND p.tenant_id=? AND p.owner_id=actor.id
+          AND ${activeTenantScope("actor.id", "p.tenant_id", actor.workspaceTenantId)}`,
         )
         .bind(
           id,
-          pageId,
-          pageTenant.tenant_id,
           token,
-          actor.principal.id,
           createdAt,
           normalizedExpiry,
+          actor.principal.id,
+          pageId,
+          pageTenant.tenant_id,
         )
         .run();
+      if (!result.meta.changes) throw unavailable();
       inserted = {
         id,
         page_id: pageId,
@@ -154,14 +192,25 @@ export async function revokePublicPageLink(
   if (!row) throw unavailable();
   if (!row.revoked_at) {
     const revokedAt = timestamp();
-    await revokePublicLink(db, { type: "page", id: linkId, pageId }, revokedAt);
+    await db
+      .prepare(
+        `UPDATE page_public_links SET revoked_at=?
+         WHERE id=? AND page_id=? AND revoked_at IS NULL
+           AND ${ownedPageWriteScope(actor, "page_public_links.page_id")}`,
+      )
+      .bind(revokedAt, linkId, pageId, actor.principal.id)
+      .run();
     const latest = await db
       .prepare(
-        "SELECT revoked_at FROM page_public_links WHERE id=? AND page_id=?",
+        `SELECT revoked_at FROM page_public_links
+         WHERE id=? AND page_id=?
+           AND ${ownedPageWriteScope(actor, "page_public_links.page_id")}`,
       )
-      .bind(linkId, pageId)
+      .bind(linkId, pageId, actor.principal.id)
       .first<{ revoked_at: string | null }>();
-    row.revoked_at = latest?.revoked_at ?? revokedAt;
+    if (!latest) throw unavailable();
+    if (!latest.revoked_at) throw unavailable();
+    row.revoked_at = latest.revoked_at;
   }
   return publicLink(row);
 }
@@ -197,11 +246,7 @@ export async function createPublicPageShortUrl(
     const destination = publicLinkUrl(origin, `/public/pages/${row.token}`);
     try {
       const shortUrl = await options.shortener.shorten(destination);
-      return await persistPublicLinkShortUrl(
-        db,
-        { type: "page", id: linkId },
-        shortUrl,
-      );
+      return await persistOwnedShortUrl(db, actor, pageId, linkId, shortUrl);
     } catch {
       // A provider outage falls through to the Savia-hosted code.
     }
@@ -215,9 +260,15 @@ export async function createPublicPageShortUrl(
     const code = makeShortCode();
     const inserted = await db
       .prepare(
-        "INSERT INTO page_public_short_links(code,link_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+        `INSERT INTO page_public_short_links(code,link_id,created_at)
+         SELECT ?,l.id,? FROM page_public_links l
+         JOIN pages p ON p.id=l.page_id AND p.tenant_id=l.tenant_id
+         JOIN identity_principal actor_row ON actor_row.id=? AND actor_row.is_active=1
+         WHERE l.id=? AND l.page_id=? AND p.owner_id=actor_row.id
+           AND ${activeTenantScope("actor_row.id", "p.tenant_id", actor.workspaceTenantId)}
+         ON CONFLICT DO NOTHING`,
       )
-      .bind(code, linkId, now)
+      .bind(code, now, actor.principal.id, linkId, pageId)
       .run();
     if (inserted.meta.changes > 0) shortLink = { code };
     else
@@ -234,7 +285,7 @@ export async function createPublicPageShortUrl(
     );
   const origin = options.publicOrigin ?? new URL(options.requestUrl).origin;
   const shortUrl = publicLinkUrl(origin, `/s/p/${shortLink.code}`);
-  return persistPublicLinkShortUrl(db, { type: "page", id: linkId }, shortUrl);
+  return persistOwnedShortUrl(db, actor, pageId, linkId, shortUrl);
 }
 
 export async function publicPageTokenForShortCode(

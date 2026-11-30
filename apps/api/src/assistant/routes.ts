@@ -5,6 +5,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { actorFromContext } from "../auth/middleware";
 import { AuthenticationError } from "../auth/types";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import type { AssistantService } from "./contracts";
 import type { AssistantConfigurationRepository } from "./configuration";
 import { VirtualEmployeesRepository } from "./virtual-employees";
@@ -78,6 +79,34 @@ const chatRequestSchema = z.object({
   threadId: z.string().uuid().optional(),
   activeScreenContext: activeScreenContextSchema.optional(),
 });
+
+function assertActiveScreenContextWorkspace(
+  actor: ReturnType<typeof actorFromContext>,
+  activeScreenContext: z.infer<typeof activeScreenContextSchema> | undefined,
+): void {
+  if (actor.workspaceTenantId === undefined) return;
+  if (!activeScreenContext) return;
+  if (activeScreenContext.route) {
+    let route: URL;
+    try {
+      route = new URL(activeScreenContext.route, "https://savia.invalid");
+    } catch {
+      throw new AuthenticationError(
+        "AUTHORIZATION_FORBIDDEN",
+        "The active screen context must use a valid workspace route.",
+      );
+    }
+    for (const tenantId of route.searchParams.getAll("tenantId")) {
+      const parsed = /^\d+$/.test(tenantId) ? Number(tenantId) : tenantId;
+      assertWorkspaceTenant(actor, parsed);
+    }
+  }
+  for (const field of ["tenantId", "agencyId"] as const) {
+    const selector = activeScreenContext.metadata?.[field];
+    if (selector !== undefined)
+      assertWorkspaceTenant(actor, selector as number | string | null);
+  }
+}
 
 function assertEmployeeModelAdministrator(
   actor: ReturnType<typeof actorFromContext>,
@@ -209,6 +238,7 @@ export function registerAssistantRoutes(
       );
     }
     const actor = actorFromContext(context);
+    assertWorkspaceTenant(actor, parsed.data.tenantId);
     const pluginAuthoring = createPluginAuthoringService(
       dependencies.configuration,
       pluginAuthoringDependencies(app, context),
@@ -251,6 +281,7 @@ export function registerAssistantRoutes(
       );
     }
     const actor = actorFromContext(context);
+    assertWorkspaceTenant(actor, parsed.data.tenantId);
     const completions = createPluginCompletionService(
       dependencies.configuration,
     );
@@ -291,6 +322,7 @@ export function registerAssistantRoutes(
       );
     }
     const actor = actorFromContext(context);
+    assertWorkspaceTenant(actor, parsed.data.tenantId);
     const pluginAuthoring = createPluginAuthoringService(
       dependencies.configuration,
       pluginAuthoringDependencies(app, context),
@@ -412,6 +444,7 @@ export function registerAssistantRoutes(
             title: "Context lookup",
           },
         );
+        assertWorkspaceTenant(actor, source.tenantId);
         matching = await repo.findSummaryByContext(
           actor.principal.id,
           kind as "recording" | "session",
@@ -432,7 +465,7 @@ export function registerAssistantRoutes(
         ? matching
           ? [matching]
           : []
-        : await repo.listSummaries(actor.principal.id);
+        : await repo.listSummaries(actor.principal.id, actor.workspaceTenantId);
     return context.json({ threads });
   });
 
@@ -442,6 +475,7 @@ export function registerAssistantRoutes(
     const thread = await new AssistantThreadRepository(dependencies.db).get(
       actor.principal.id,
       context.req.param("id"),
+      actor.workspaceTenantId,
     );
     return thread
       ? context.json(thread)
@@ -483,6 +517,7 @@ export function registerAssistantRoutes(
             context.req.raw,
             parsed.data.context,
           );
+          assertWorkspaceTenant(actor, resolved.tenantId);
           contextTenantId = resolved.tenantId;
         } catch (error) {
           if (error instanceof CompanionError)
@@ -498,6 +533,7 @@ export function registerAssistantRoutes(
         context.req.param("id"),
         parsed.data,
         contextTenantId,
+        actor.workspaceTenantId,
       );
       try {
         await dispatchRealtimeOutbox(dependencies.db!, dependencies.realtime, {
@@ -553,6 +589,7 @@ export function registerAssistantRoutes(
         actor.principal.id,
         context.req.param("id"),
         expectedRevision,
+        actor.workspaceTenantId,
       );
       try {
         await dispatchRealtimeOutbox(dependencies.db!, dependencies.realtime, {
@@ -587,6 +624,7 @@ export function registerAssistantRoutes(
     }
 
     const actor = actorFromContext(context);
+    assertActiveScreenContextWorkspace(actor, parsed.data.activeScreenContext);
     try {
       let trustedContext:
         | {
@@ -609,6 +647,7 @@ export function registerAssistantRoutes(
         const thread = await new AssistantThreadRepository(dependencies.db).get(
           actor.principal.id,
           parsed.data.threadId,
+          actor.workspaceTenantId,
         );
         if (!thread)
           return context.json(
@@ -661,6 +700,9 @@ export function registerAssistantRoutes(
       return await service.chat({
         messages: parsed.data.messages,
         principalId: actor.principal.id,
+        ...(actor.workspaceTenantId === undefined
+          ? {}
+          : { workspaceTenantId: actor.workspaceTenantId }),
         authorization: authorizationFor(context),
         employeeId: parsed.data.employeeId,
         employeeHandle: parsed.data.employeeHandle,
@@ -682,6 +724,7 @@ export function registerAssistantRoutes(
     const status = await new PendingActionRepository(dependencies.db).status(
       context.req.param("id"),
       actor.principal.id,
+      actor.workspaceTenantId,
     );
     const response = status
       ? context.json(status)
@@ -697,6 +740,9 @@ export function registerAssistantRoutes(
       actionId: context.req.param("id"),
       principalId: actor.principal.id,
       authorization: authorizationFor(context),
+      ...(actor.workspaceTenantId === undefined
+        ? {}
+        : { workspaceTenantId: actor.workspaceTenantId }),
     });
     return context.json(result, result.state === "unavailable" ? 409 : 200);
   });
@@ -707,6 +753,9 @@ export function registerAssistantRoutes(
     const result = await service.cancelAction({
       actionId: context.req.param("id"),
       principalId: actor.principal.id,
+      ...(actor.workspaceTenantId === undefined
+        ? {}
+        : { workspaceTenantId: actor.workspaceTenantId }),
     });
     return context.json(result, result.state === "unavailable" ? 409 : 200);
   });

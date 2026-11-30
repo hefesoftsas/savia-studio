@@ -12,6 +12,7 @@ import {
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { actorFromContext } from "../auth/middleware";
 import { AuthenticationError, type AppActor } from "../auth/types";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import {
   requiredOAuthScope,
   requiredRecordingScope,
@@ -68,7 +69,9 @@ export type CompanionOptions = {
     Partial<
       Pick<
         AssistantConfigurationRepository,
-        "effectiveConfigurationForTenant" | "activeTenantFor"
+        | "effectiveConfigurationForTenant"
+        | "effectiveConfigurationForPlatformTenant"
+        | "activeTenantFor"
       >
     >;
   service?: CompanionService;
@@ -157,6 +160,7 @@ async function companionAccessForActor(
     actor.credential?.kind === "personal-api-key"
       ? actor.credential
       : undefined;
+  if (keyed) assertWorkspaceTenant(actor, keyed.tenantId);
   const recordingScopedOAuth =
     actor.credential?.kind === "oauth" &&
     requiredRecordingScope(request) !== null &&
@@ -172,34 +176,39 @@ async function companionAccessForActor(
   let selectedTenantId: number | undefined;
   if (recordingScopedOAuth) {
     const header = request.headers.get("x-savia-tenant-id");
-    selectedTenantId =
-      header && /^\d+$/.test(header) ? Number(header) : undefined;
-    const membership = actor.memberships.find(
-      (entry) =>
-        entry.isActive &&
-        (entry.tenantId ?? entry.agencyId) === selectedTenantId &&
-        selectedTenantId !== undefined &&
-        selectedTenantId > 0 &&
-        entry.tenantSlug,
-    );
-    const tenantHostSlug = parseTenantSlugFromHostname(
-      new URL(request.url).hostname,
-      DEFAULT_CANONICAL_HOST,
-    );
-    const headerSlug = request.headers
-      .get("x-savia-tenant-slug")
-      ?.toLowerCase();
-    if (
-      !membership ||
-      (headerSlug && headerSlug !== membership.tenantSlug?.toLowerCase()) ||
-      (tenantHostSlug &&
-        tenantHostSlug !== membership.tenantSlug?.toLowerCase()) ||
-      (headerSlug && tenantHostSlug && headerSlug !== tenantHostSlug)
-    ) {
-      throw new AuthenticationError(
-        "AUTHORIZATION_FORBIDDEN",
-        "Select an active workspace that matches this Savia workspace URL.",
+    if (actor.workspaceTenantId !== undefined) {
+      if (header !== null) assertWorkspaceTenant(actor, header);
+      selectedTenantId = actor.workspaceTenantId;
+    } else {
+      selectedTenantId =
+        header && /^\d+$/.test(header) ? Number(header) : undefined;
+      const membership = actor.memberships.find(
+        (entry) =>
+          entry.isActive &&
+          (entry.tenantId ?? entry.agencyId) === selectedTenantId &&
+          selectedTenantId !== undefined &&
+          selectedTenantId > 0 &&
+          entry.tenantSlug,
       );
+      const tenantHostSlug = parseTenantSlugFromHostname(
+        new URL(request.url).hostname,
+        DEFAULT_CANONICAL_HOST,
+      );
+      const headerSlug = request.headers
+        .get("x-savia-tenant-slug")
+        ?.toLowerCase();
+      if (
+        !membership ||
+        (headerSlug && headerSlug !== membership.tenantSlug?.toLowerCase()) ||
+        (tenantHostSlug &&
+          tenantHostSlug !== membership.tenantSlug?.toLowerCase()) ||
+        (headerSlug && tenantHostSlug && headerSlug !== tenantHostSlug)
+      ) {
+        throw new AuthenticationError(
+          "AUTHORIZATION_FORBIDDEN",
+          "Select an active workspace that matches this Savia workspace URL.",
+        );
+      }
     }
   }
   return {
@@ -208,8 +217,11 @@ async function companionAccessForActor(
       ? keyed.tenantId
       : recordingScopedOAuth
         ? selectedTenantId
-        : await configuration?.activeTenantFor?.(actor.principal.id),
-    requireTenant: Boolean(keyed || recordingScopedOAuth),
+        : (actor.workspaceTenantId ??
+          (await configuration?.activeTenantFor?.(actor.principal.id))),
+    requireTenant: Boolean(
+      keyed || recordingScopedOAuth || actor.workspaceTenantId !== undefined,
+    ),
   };
 }
 
@@ -536,6 +548,25 @@ export function registerCompanionRoutes(
       return repo.effectiveConfigurationForTenant(
         actor.principal.id,
         actor.credential.tenantId,
+      );
+    }
+    if (actor.workspaceTenantId !== undefined) {
+      if (
+        actor.globalRoles.includes("platform_admin") &&
+        repo.effectiveConfigurationForPlatformTenant
+      )
+        return repo.effectiveConfigurationForPlatformTenant(
+          actor.workspaceTenantId,
+        );
+      if (!repo.effectiveConfigurationForTenant)
+        throw new CompanionError(
+          "COMPANION_UNAVAILABLE",
+          "Tenant processing configuration is unavailable",
+          503,
+        );
+      return repo.effectiveConfigurationForTenant(
+        actor.principal.id,
+        actor.workspaceTenantId,
       );
     }
     if (actor.credential?.kind === "oauth" && accessContext?.requireTenant) {

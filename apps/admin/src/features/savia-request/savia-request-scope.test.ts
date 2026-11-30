@@ -11,7 +11,7 @@ describe("savia-request-scope", () => {
   it("formats tenant scopes and labels", () => {
     expect(scopeForTenantId(101)).toBe("tenant:101");
     expect(scopeLabel("tenant:101")).toBe("tenant:101");
-    expect(scopeLabel(undefined)).toBe("Plataforma (catálogo global)");
+    expect(scopeLabel(undefined)).toBe("Selecciona un tenant");
     expect(isValidScope("tenant:101")).toBe(true);
     expect(isValidScope("agency/../x")).toBe(false);
     expect(isValidScope("")).toBe(false);
@@ -25,18 +25,18 @@ describe("savia-request-scope", () => {
     ]) {
       expect(isValidScope(invalid)).toBe(false);
     }
-    expect(isValidScope("tenant:0")).toBe(true);
+    expect(isValidScope("tenant:0")).toBe(false);
   });
 
-  it("maps legacy selections to the same canonical tenant without extending permissions", () => {
+  it("accepts only canonical selections authorized for the caller", () => {
     expect(
-      resolveScope({ isPlatformAdmin: true, override: "agency:999" }),
+      resolveScope({ isPlatformAdmin: true, override: "tenant:999" }),
     ).toBe("tenant:999");
     expect(
       resolveScope({
         isPlatformAdmin: false,
         memberships: [{ tenantId: 101, role: "tenant_admin" }],
-        override: "agency:101",
+        override: "tenant:101",
       }),
     ).toBe("tenant:101");
     expect(
@@ -45,7 +45,7 @@ describe("savia-request-scope", () => {
         memberships: [{ tenantId: 101, role: "tenant_admin" }],
         override: "agency:999",
       }),
-    ).toBe("tenant:101");
+    ).toBeUndefined();
   });
 
   it("collects only administrator memberships", () => {
@@ -82,7 +82,7 @@ describe("savia-request-scope", () => {
     ).toBe("tenant:101");
   });
 
-  it("keeps the platform catalog without scope", () => {
+  it("requires an explicit selection for administrators without a dedicated tenant", () => {
     expect(
       resolveScope({
         dedicatedTenantId: null,
@@ -112,7 +112,7 @@ describe("savia-request-scope", () => {
         isPlatformAdmin: true,
         override: "tenant:999",
       }),
-    ).toBe("tenant:999");
+    ).toBe("tenant:101");
     expect(
       resolveScope({
         dedicatedTenantId: null,
@@ -120,7 +120,7 @@ describe("savia-request-scope", () => {
         isPlatformAdmin: false,
         override: "tenant:999",
       }),
-    ).toBe("tenant:101");
+    ).toBeUndefined();
     expect(
       resolveScope({
         dedicatedTenantId: null,

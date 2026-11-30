@@ -8,7 +8,7 @@ export function registerLookupRoutes(
   service?: SaviaRequestService,
 ) {
   app.get("/api/lookups/dane", async (c) => {
-    actorFromContext(c);
+    const actor = actorFromContext(c);
     if (!service) {
       return c.json(
         {
@@ -29,7 +29,13 @@ export function registerLookupRoutes(
     ) {
       return c.json({ error: "Indica una ciudad válida." }, 400);
     }
-    const response = await service.fetch(daneLookupRequest(city, department));
+    const request = daneLookupRequest(city, department);
+    if (actor.workspaceTenantId !== undefined)
+      request.headers.set(
+        "x-savia-tenant",
+        `tenant:${actor.workspaceTenantId}`,
+      );
+    const response = await service.fetch(request);
     return new Response(response.body, {
       status: response.status,
       headers: {

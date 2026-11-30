@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { daneLookupRequest } from "@savia/studio-server/dane-lookup";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
+import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import {
   activePublicForm,
   tenantIdSchema,
@@ -40,6 +41,7 @@ async function requireFormManager(
       message: "A tenant administrator for this form is required.",
     });
   if (!actor.principal.isActive) throw denied();
+  assertWorkspaceTenant(actor, scope);
   if (actor.globalRoles.includes("platform_admin")) return;
   const membership = actor.memberships.find((entry) => {
     const tenantId = entry.tenantId ?? entry.agencyId;

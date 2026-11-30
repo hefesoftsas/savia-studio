@@ -119,6 +119,22 @@ describe("office suite tenant settings", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
 
+  it("resolves current office settings to a platform admin's verified host tenant", async () => {
+    const hostAdmin = {
+      ...actor("office-settings-platform", 0, "viewer", ["platform_admin"]),
+      memberships: [],
+      workspaceTenantId: 9471,
+    };
+    const response = await appFor(hostAdmin).request("/v1/office-settings");
+
+    expect(response.status).toBe(200);
+    expect((await json(response)).data).toMatchObject({
+      tenantId: 9471,
+      canManagePlatform: true,
+      canManageTenant: true,
+    });
+  });
+
   it("defaults to enabled, scopes current settings to active tenant, and composes platform and tenant controls", async () => {
     const tenantAdmin = appFor(
       actor("office-settings-admin", 9471, "tenant_admin"),

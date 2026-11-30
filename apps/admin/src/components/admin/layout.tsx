@@ -35,7 +35,9 @@ import { Error } from "@/components/admin/error";
 import { Loading } from "@/components/admin/loading";
 import { SaviaRequestProvider } from "@/features/savia-request/savia-request-provider";
 import { NotificationBell } from "@/features/notifications/notification-bell";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, ExternalLink } from "lucide-react";
+import { hostedPlatformHostname } from "@/features/tenants/tenant-workspace-url";
+import { platformConsoleHome } from "@/features/tenants/platform-console";
 
 const AssistantBar = lazy(async () => {
   const module = await import("@/features/assistant/assistant-bar");
@@ -169,6 +171,58 @@ function LayoutSidebarTrigger() {
       className="size-11 sm:size-8"
       title={label}
     />
+  );
+}
+
+function TenantAdministrationBar({
+  tenant,
+}: {
+  tenant: ReturnType<typeof useCurrentTenant>;
+}) {
+  const translate = useTranslate();
+  const platformHostname =
+    tenant.isDedicated && tenant.isPlatformAdmin
+      ? hostedPlatformHostname(window.location.hostname)
+      : undefined;
+  if (!platformHostname) return null;
+
+  const tenantResolved =
+    tenant.scopeStatus === "resolved" &&
+    tenant.kind === "commercial" &&
+    typeof tenant.id === "number" &&
+    Number.isSafeInteger(tenant.id) &&
+    tenant.id > 0;
+  const tenantLabel = tenantResolved
+    ? tenant.name
+    : tenant.scopeStatus === "loading"
+      ? translate("savia.layout.tenantResolving")
+      : translate("savia.layout.tenantUnavailable");
+
+  return (
+    <section
+      aria-label={translate("savia.layout.tenantAdministration")}
+      className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-muted/40 px-4 py-2.5"
+      role="region"
+    >
+      <div aria-live="polite" className="flex min-w-0 items-center gap-2.5">
+        <Building2
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+        <span className="text-sm text-muted-foreground">
+          {translate("savia.layout.tenantLabel")}
+        </span>
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          {tenantLabel}
+        </span>
+      </div>
+      <Button asChild className="h-10 shrink-0 sm:h-8" variant="outline">
+        <a href={`https://${platformHostname}/#${platformConsoleHome}`}>
+          <ExternalLink aria-hidden="true" />
+          {translate("savia.layout.backToPlatform")}
+        </a>
+      </Button>
+    </section>
   );
 }
 
@@ -327,6 +381,7 @@ export const Layout = (props: CoreLayoutProps) => {
                 )}
               </div>
             </header>
+            <TenantAdministrationBar tenant={tenant} />
             <ErrorBoundary
               onError={handleError}
               fallbackRender={({ error, resetErrorBoundary }) => (

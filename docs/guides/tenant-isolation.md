@@ -6,8 +6,7 @@ workspace catalog is `GET /v1/tenant-workspaces`. Each entry contains a numeric
 Tenant selectors are omitted when there is exactly one authorized choice.
 With one tenant, screens use it automatically and omit the selector and its
 helper text. Explicit unauthorized Studio URLs still require recovery to the
-authorized workspace; hiding the selector does not grant access. Savia Request
-platform administrators retain the shared-catalog choice alongside tenant scopes.
+authorized workspace; hiding the selector does not grant access.
 
 Studio and Plugin Studio close the mounted workspace when the signed-in account
 changes or logout starts. Studio and its sidebar verify the workspace catalog
@@ -37,13 +36,18 @@ use the same workspace even if the user opens another one. Leaving a form
 discards unsubmitted uploads. If the session ends or the account changes,
 pending attachment requests stop and the backend can expire the remaining drafts.
 
-Savia Request sends canonical `tenant:<id>` scopes for every operation, including
-bulk secret export and import. Older UI selections using `agency:<id>` are read
-as the same tenant and rechecked against the user's memberships; they are never
-sent to the API. Empty scope remains the platform-only shared catalog.
-The platform tenant picker keeps its list in memory for the current API client
-and authenticated session. It clears previous options while a new list loads,
-and pending responses cannot refill the picker during logout.
+Savia Request opens in the active commercial tenant on a dedicated workspace
+domain. From the platform console, open an active commercial tenant in
+**Tenants → Configuration** and choose **Open Savia Request**. On a shared
+domain, the selected tenant travels in the URL. Flow links, execution history,
+and bulk secret import and export all use that tenant. A saved selection from
+an older browser session must be selected again.
+
+Shared catalog defaults are inherited by commercial tenants. Catalog
+maintenance uses platform administrator tooling, outside the Savia Request
+workspace. The platform tenant picker keeps its list in memory for the current
+API client and authenticated session. Pending responses cannot refill it during
+logout.
 Changing tenants or sessions, or leaving the bulk secrets screen, discards the
 import preview and prevents pending exports from downloading. An import already
 submitted to the server can finish in its original scope.
@@ -107,6 +111,17 @@ available. In the hosted platform console, operational links such as Pages,
 My Day, and Office return to tenant management. Bookings links open the
 [organization picker](tenant-booking.md). Local deployments and branch Previews
 without dedicated tenant domains support selection on the same origin.
+
+From **Tenants**, platform administrators can choose **Open workspace** for an
+active commercial tenant. The link opens that tenant's dedicated host in a
+separate tab. Sign in on the tenant host with your platform administrator
+account when prompted. The persistent workspace bar shows the verified tenant
+name. **Back to platform** opens the tenant list for the current deployment.
+The API derives the workspace from the dedicated host. Modules with an implicit
+workspace use the verified tenant. Explicit tenant selectors must agree with
+the host. Actions continue to use the signed-in administrator's identity.
+Personal preferences and account connections use that identity. Assistant
+conversations created in the workspace use the selected tenant.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,

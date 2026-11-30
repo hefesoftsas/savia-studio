@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePermissions } from "ra-core";
+import { useLocation, useSearchParams } from "react-router-dom";
 import type { ApiClient } from "@/api/api-client";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { getLogoutPending, useLogoutPending } from "@/auth/logout-progress";
@@ -9,10 +17,12 @@ import {
 } from "@/auth/session-scope";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import {
+  isSaviaRequestPath,
+  readSaviaRequestTenantId,
+} from "./savia-request-route";
 
-export const SAVIA_REQUEST_SCOPE_KEY = "savia-request-scope";
-
-const SCOPE_PATTERN = /^tenant:(0|[1-9]\d*)$/;
+const SCOPE_PATTERN = /^tenant:[1-9]\d*$/;
 
 export function isValidScope(value: string): boolean {
   const scope = value.trim();
@@ -23,11 +33,6 @@ export function isValidScope(value: string): boolean {
 
 export function scopeForTenantId(id: number): string {
   return `tenant:${id}`;
-}
-
-// Read legacy selections as the same tenant; requests only use canonical scopes.
-function canonicalOverride(value: string | null | undefined): string {
-  return (value?.trim() ?? "").replace(/^agency:/, "tenant:");
 }
 
 export type ScopeMembership = {
@@ -61,22 +66,6 @@ export function resolveScope(input: {
   isPlatformAdmin: boolean;
   override?: string | null;
 }): string | undefined {
-  const adminScopes = adminMembershipScopes(input.memberships);
-  const override = canonicalOverride(input.override);
-  if (override) {
-    if (!isValidScope(override)) return fallback(input);
-    if (input.isPlatformAdmin || adminScopes.includes(override))
-      return override;
-    return fallback(input);
-  }
-  return fallback(input);
-}
-
-function fallback(input: {
-  dedicatedTenantId?: number | null;
-  memberships?: readonly ScopeMembership[];
-  isPlatformAdmin: boolean;
-}): string | undefined {
   if (
     typeof input.dedicatedTenantId === "number" &&
     Number.isSafeInteger(input.dedicatedTenantId) &&
@@ -84,24 +73,21 @@ function fallback(input: {
   )
     return scopeForTenantId(input.dedicatedTenantId);
   const adminScopes = adminMembershipScopes(input.memberships);
+  const override = input.override?.trim();
+  if (override) {
+    if (
+      isValidScope(override) &&
+      (input.isPlatformAdmin || adminScopes.includes(override))
+    )
+      return override;
+    return undefined;
+  }
   if (!input.isPlatformAdmin && adminScopes.length === 1) return adminScopes[0];
   return undefined;
 }
 
 export function scopeLabel(scope: string | undefined): string {
-  return scope ?? "Plataforma (catálogo global)";
-}
-
-function readStoredOverride(): string | null {
-  try {
-    if (typeof window === "undefined") return null;
-    const stored = canonicalOverride(
-      window.localStorage.getItem(SAVIA_REQUEST_SCOPE_KEY),
-    );
-    return stored && isValidScope(stored) ? stored : null;
-  } catch {
-    return null;
-  }
+  return scope ?? "Selecciona un tenant";
 }
 
 export type TenantOption = { id: number; name: string; scope: string };
@@ -174,6 +160,9 @@ export function useTenantOptions(enabled: boolean): TenantOptionsState {
               !!row &&
               typeof row === "object" &&
               typeof (row as { id: unknown }).id === "number" &&
+              Number.isSafeInteger((row as { id: number }).id) &&
+              (row as { id: number }).id > 0 &&
+              (row as { isActive?: boolean }).isActive !== false &&
               typeof (row as { name: unknown }).name === "string" &&
               (row as { kind: unknown }).kind === "commercial",
           )
@@ -219,23 +208,34 @@ export type SaviaRequestScopeState = {
 };
 
 export function useSaviaRequestScope(): SaviaRequestScopeState {
-  const [override, setOverrideState] = useState<string | null>(() =>
-    readStoredOverride(),
-  );
+  const [, setParams] = useSearchParams();
+  const { pathname, search } = useLocation();
+  const onRoute = isSaviaRequestPath(pathname);
+  const generation = useSessionGeneration();
+  const lastRequest = useRef<{ generation: number; search: string }>(undefined);
+  useLayoutEffect(() => {
+    if (onRoute) lastRequest.current = { generation, search };
+  }, [generation, onRoute, search]);
+  const requestSearch = onRoute
+    ? search
+    : lastRequest.current?.generation === generation
+      ? lastRequest.current.search
+      : "";
+  const tenantId = readSaviaRequestTenantId(requestSearch);
 
   let dedicatedTenantId: number | null = null;
-  let tenantLoading = false;
+  let isDedicated = false;
   let tenantIsPlatformAdmin = false;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
     const current = useCurrentTenant();
+    isDedicated = current.isDedicated;
     dedicatedTenantId =
       current.isDedicated && current.kind === "commercial" ? current.id : null;
-    tenantLoading = current.isLoading;
     tenantIsPlatformAdmin = current.isPlatformAdmin;
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
   } catch (error) {
-    // Outside tenant providers (e.g. unit tests): platform catalog.
+    // Outside tenant providers (e.g. unit tests).
   }
 
   let permissions: AuthPermissions | undefined;
@@ -255,17 +255,27 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify(permissions?.memberships)],
   );
-  const scope = resolveScope({
-    dedicatedTenantId,
-    memberships: permissions?.memberships,
-    isPlatformAdmin,
-    override,
-  });
+  const unresolved = isDedicated
+    ? dedicatedTenantId === null
+    : new URLSearchParams(requestSearch).has("tenantId") &&
+      tenantId === undefined;
+  const scope = unresolved
+    ? undefined
+    : resolveScope({
+        dedicatedTenantId,
+        memberships: permissions?.memberships,
+        isPlatformAdmin,
+        override: tenantId === undefined ? null : scopeForTenantId(tenantId),
+      });
   const canOverride =
-    isPlatformAdmin || (!tenantIsPlatformAdmin && adminScopes.length > 1);
+    !isDedicated &&
+    (isPlatformAdmin ||
+      adminScopes.length > 1 ||
+      (scope === undefined && adminScopes.length === 1));
 
   const applyOverride = useCallback(
     (next: string | null) => {
+      if (!canOverride) return;
       const normalized = next?.trim() ?? "";
       if (
         normalized &&
@@ -273,24 +283,15 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
           (!isPlatformAdmin && !adminScopes.includes(normalized)))
       )
         return;
-      setOverrideState(normalized || null);
-      try {
-        if (typeof window !== "undefined") {
-          if (normalized)
-            window.localStorage.setItem(SAVIA_REQUEST_SCOPE_KEY, normalized);
-          else window.localStorage.removeItem(SAVIA_REQUEST_SCOPE_KEY);
-        }
-      } catch {
-        // Storage unavailable: keep the in-memory scope only.
-      }
+      setParams(normalized ? { tenantId: normalized.slice(7) } : {});
     },
-    [adminScopes, isPlatformAdmin],
+    [adminScopes, canOverride, isPlatformAdmin, setParams],
   );
 
   return {
     scope,
     label: scopeLabel(scope),
-    ready: !tenantLoading,
+    ready: scope !== undefined,
     isPlatformAdmin,
     canOverride,
     options: isPlatformAdmin ? [] : adminScopes,

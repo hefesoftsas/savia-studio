@@ -8,6 +8,8 @@ export type ActiveScreenContext = {
 
 export type AssistantChatRequest = {
   principalId: string;
+  /** Trusted tenant scope supplied by the authenticated dedicated host. */
+  workspaceTenantId?: number;
   authorization: string;
   messages: unknown[];
   employeeId?: string;
@@ -27,6 +29,7 @@ export type AssistantActionRequest = {
   actionId: string;
   principalId: string;
   authorization: string;
+  workspaceTenantId?: number;
 };
 
 export type AssistantActionResult =

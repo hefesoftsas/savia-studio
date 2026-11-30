@@ -546,6 +546,42 @@ export class AssistantConfigurationRepository {
     };
   }
 
+  async summaryForPlatformTenant(
+    tenantId: number,
+  ): Promise<AssistantConfigurationSummary> {
+    const fullSummary = await this.summary();
+    const tenantExists = fullSummary.manageableTenantIds.includes(tenantId);
+    if (!tenantExists) {
+      throw new AuthenticationError(
+        "AUTHORIZATION_FORBIDDEN",
+        "The selected tenant is not available",
+      );
+    }
+    return {
+      global: fullSummary.global
+        ? {
+            scope: "global",
+            keyState: fullSummary.global.keyState,
+            model: fullSummary.global.model,
+            transcriptionModel: fullSummary.global.transcriptionModel ?? null,
+            transcriptionEndpoint:
+              fullSummary.global.transcriptionEndpoint ?? null,
+            summaryModel: fullSummary.global.summaryModel ?? null,
+            imageGenerationModel:
+              fullSummary.global.imageGenerationModel ?? null,
+            speechModel: fullSummary.global.speechModel ?? null,
+            allowedModels: fullSummary.global.allowedModels,
+          }
+        : null,
+      tenants: fullSummary.tenants.filter(
+        (setting) => setting.tenantId === tenantId,
+      ),
+      deployment: fullSummary.deployment,
+      canManageGlobal: false,
+      manageableTenantIds: [tenantId],
+    };
+  }
+
   async setActiveAgency(
     principalId: string,
     agencyId: number,

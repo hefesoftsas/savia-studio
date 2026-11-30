@@ -32,10 +32,15 @@ export function registerTenantWorkspaceRoutes(
 ) {
   app.openapi(listRoute, async (c) => {
     const actor = actorFromContext(c);
-    const platform = actor.globalRoles.includes("platform_admin");
-    const membershipIds = actor.memberships
-      .filter((membership) => membership.isActive)
-      .map((membership) => membership.tenantId ?? membership.agencyId);
+    const workspace = actor.workspaceTenantId;
+    const platform =
+      workspace === undefined && actor.globalRoles.includes("platform_admin");
+    const membershipIds =
+      workspace === undefined
+        ? actor.memberships
+            .filter((membership) => membership.isActive)
+            .map((membership) => membership.tenantId ?? membership.agencyId)
+        : [workspace];
     const rows = platform
       ? await db
           .prepare(

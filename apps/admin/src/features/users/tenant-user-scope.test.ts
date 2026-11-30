@@ -49,6 +49,26 @@ describe("tenant user administration scope", () => {
     });
   });
 
+  it("prefills the verified workspace for a platform administrator", () => {
+    const permissions = {
+      canReadDocuments: true,
+      canExecuteCommands: true,
+      canManageIdentity: true,
+      memberships: [{ tenantId: 202, role: "tenant_admin" as const }],
+    };
+    expect(
+      userCreateScope(permissions, { isDedicated: true, id: 101 }),
+    ).toMatchObject({
+      platformCanEdit: false,
+      tenantId: 101,
+      defaultValues: { tenantId: 101, platformAdmin: false },
+    });
+    expect(
+      userCreateScope(permissions, { isDedicated: true, id: null }),
+    ).toMatchObject({ platformCanEdit: false, tenantId: undefined });
+    expect(userCreateScope(permissions).platformCanEdit).toBe(true);
+  });
+
   it("strips platform and tenant scope from tenant-admin user updates", () => {
     const data = {
       firstName: "Ari",

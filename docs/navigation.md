@@ -14,8 +14,8 @@ content that Savia loads through installed packages.
 | Platform       | Tenants, when permitted                                                                                           |
 
 The platform console opens at **Tenants** and shows administration and shared
-configuration, including the Savia Request catalog. Open a commercial tenant's
-**Configuration** tab to go to its screens and data sources in Studio. See
+configuration. Open a commercial tenant's **Configuration** tab to open its
+screens and data sources in Studio or manage its Savia Request flows. See
 [tenant workspace isolation](guides/tenant-isolation.md).
 
 Personal account actions include profile, personal connections, appearance, language, installation and sign-out. Installation has one persistent location. Appearance uses the existing server-backed preferences. The data-domain selector displays the current domain name and truncates on narrow screens.

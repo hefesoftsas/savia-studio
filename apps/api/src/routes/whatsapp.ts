@@ -350,6 +350,7 @@ function resolveWritableAgencyId(
   actor: ReturnType<typeof actorFromContext>,
   agencyId?: number,
 ): number | undefined {
+  agencyId ??= actor.workspaceTenantId;
   if (agencyId === undefined) return undefined;
   return canReadAgency(actor, agencyId) ? agencyId : undefined;
 }

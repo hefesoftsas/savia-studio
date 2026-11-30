@@ -1,6 +1,10 @@
 import { createContext, useContext } from "react";
 import { matchPath } from "react-router-dom";
 import { parseStudioSearch } from "@/features/studio/studio-navigation";
+import {
+  isSaviaRequestPath,
+  readSaviaRequestTenantId,
+} from "@/features/savia-request/savia-request-route";
 
 export const platformConsoleHome = "/tenants";
 export const PlatformConsoleContext = createContext(false);
@@ -17,14 +21,14 @@ const administrationRoutes = [
   "/account",
   "/service-credentials",
   "/assistant-configuration",
-  "/savia-request",
-  "/savia-request/docs",
-  "/provider-credentials",
 ];
 
 export function isPlatformConsoleRoute(pathname: string, search = "") {
   if (administrationRoutes.some((route) => matchPath(route, pathname)))
     return true;
+
+  if (isSaviaRequestPath(pathname))
+    return readSaviaRequestTenantId(search) !== undefined;
 
   return (
     ["/studio", "/crm", "/plugin-studio"].some((route) =>

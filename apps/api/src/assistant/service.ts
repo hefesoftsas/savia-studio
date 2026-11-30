@@ -71,6 +71,9 @@ export type AssistantServiceDependencies = {
     effectiveConfigurationFor(
       principalId: string,
     ): Promise<EffectiveAssistantConfiguration>;
+    effectiveConfigurationForPlatformTenant?(
+      tenantId: number,
+    ): Promise<EffectiveAssistantConfiguration>;
   };
   virtualEmployeesRepo?: VirtualEmployeesRepository;
   ragEnv?: RagEnvironment;
@@ -157,9 +160,21 @@ export class SaviaAssistantService implements AssistantService {
   async chat(request: AssistantChatRequest): Promise<Response> {
     let effective: EffectiveAssistantConfiguration;
     try {
-      effective = await this.configurationResolver.effectiveConfigurationFor(
-        request.principalId,
-      );
+      if (request.workspaceTenantId !== undefined) {
+        if (
+          !this.configurationResolver.effectiveConfigurationForPlatformTenant
+        ) {
+          return unavailableResponse();
+        }
+        effective =
+          await this.configurationResolver.effectiveConfigurationForPlatformTenant(
+            request.workspaceTenantId,
+          );
+      } else {
+        effective = await this.configurationResolver.effectiveConfigurationFor(
+          request.principalId,
+        );
+      }
     } catch (error) {
       if (error instanceof AssistantConfigurationUnavailableError) {
         return unavailableResponse();
@@ -735,6 +750,8 @@ export class SaviaAssistantService implements AssistantService {
     const action = await this.actions.consume(
       request.actionId,
       request.principalId,
+      undefined,
+      request.workspaceTenantId,
     );
     if (!action) return { state: "unavailable" };
 
@@ -785,11 +802,17 @@ export class SaviaAssistantService implements AssistantService {
   async cancelAction({
     actionId,
     principalId,
+    workspaceTenantId,
   }: Omit<
     AssistantActionRequest,
     "authorization"
   >): Promise<AssistantActionResult> {
-    return (await this.actions.cancel(actionId, principalId))
+    return (await this.actions.cancel(
+      actionId,
+      principalId,
+      undefined,
+      workspaceTenantId,
+    ))
       ? { state: "cancelled" }
       : { state: "unavailable" };
   }

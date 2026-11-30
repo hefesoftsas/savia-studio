@@ -2,7 +2,9 @@ import { SignJWT, jwtVerify } from "jose";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor, AgencyMembership } from "../auth/types";
+import { tenantSlugFromApiRequest } from "../auth/tenant-host-guard";
 import { streamingRequest } from "../lib/streaming-request";
+import { resolveTenantSlug } from "../tenant-slugs";
 
 export type SaviaFlowsService = {
   fetch(request: Request): Promise<Response> | Response;
@@ -64,11 +66,14 @@ function jsonError(code: string, message: string, status: number): Response {
   return Response.json({ error: { code, message } }, { status });
 }
 
-function parseTenant(source: URL): string | null {
+function parseTenant(source: URL, actor: AppActor): string | null {
   const values = source.searchParams.getAll("tenant");
   if (values.length > 1) throw new Error("duplicate");
   const tenant = values[0]?.trim();
-  if (!tenant) return null;
+  if (!tenant)
+    return actor.workspaceTenantId === undefined
+      ? null
+      : `tenant:${actor.workspaceTenantId}`;
   if (!TENANT_PATTERN.test(tenant)) throw new Error("invalid");
   return tenant;
 }
@@ -245,6 +250,7 @@ function activeTenantSql() {
 export function registerSaviaFlowsRoutes(
   app: OpenAPIHono,
   options: SaviaFlowsOptions = {},
+  canonicalHost?: string,
 ) {
   // A private service call uses a separate JWT audience. No browser session
   // or mirrored role is sufficient for authorizing an editor command.
@@ -334,7 +340,7 @@ export function registerSaviaFlowsRoutes(
       );
     let tenant: string | null;
     try {
-      tenant = parseTenant(new URL(c.req.url));
+      tenant = parseTenant(new URL(c.req.url), actor);
     } catch {
       return jsonError("INVALID_TENANT", "Tenant scope is invalid.", 400);
     }
@@ -490,6 +496,16 @@ export function registerSaviaFlowsRoutes(
       );
 
     const db = (c.env as { DB: D1Database }).DB;
+    const slug = tenantSlugFromApiRequest(c.req.raw, canonicalHost);
+    if (
+      slug &&
+      (await resolveTenantSlug(db, slug))?.id !== tenantNumber(tenant)
+    )
+      return jsonError(
+        "TENANT_HOST_MISMATCH",
+        "This ticket must use its tenant workspace.",
+        403,
+      );
     const now = Math.floor(Date.now() / 1000);
     const receipt = await db
       .prepare(
@@ -574,7 +590,7 @@ export function registerSaviaFlowsRoutes(
     const path = source.pathname.slice(API_PREFIX.length) || "/";
     let tenant: string | null;
     try {
-      tenant = parseTenant(source);
+      tenant = parseTenant(source, actor);
     } catch {
       return jsonError("INVALID_TENANT", "Tenant scope is invalid.", 400);
     }
@@ -711,7 +727,13 @@ export function registerSaviaFlowsRoutes(
     }
     if (path === "/organizations") {
       const organizations = actor.memberships
-        .filter((candidate) => candidate.isActive)
+        .filter(
+          (candidate) =>
+            candidate.isActive &&
+            (actor.workspaceTenantId === undefined ||
+              (candidate.tenantId ?? candidate.agencyId) ===
+                actor.workspaceTenantId),
+        )
         .map((candidate) => {
           const id = `tenant:${candidate.tenantId ?? candidate.agencyId}`;
           return {

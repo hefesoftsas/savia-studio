@@ -8,9 +8,15 @@ import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import { SaviaRequestProvider } from "./savia-request-provider";
 import { SaviaRequestSidebar } from "./savia-request-sidebar";
 
+import {
+  requestClientFixture,
+  requestFixturePermissions,
+} from "./test/request-client-fixture";
+
 vi.mock("ra-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ra-core")>()),
   useCanAccess: () => ({ canAccess: true, isPending: false }),
+  usePermissions: () => ({ permissions: requestFixturePermissions }),
 }));
 
 const currentStatus = {
@@ -46,7 +52,13 @@ function renderSidebar(status: typeof currentStatus) {
     variablesAdded: 0,
   }));
   const services = {
-    apiClient: { get, post, put: vi.fn(), delete: vi.fn(), request: vi.fn() },
+    apiClient: requestClientFixture({
+      get,
+      post,
+      put: vi.fn(),
+      delete: vi.fn(),
+      request: vi.fn(),
+    }),
   } as unknown as AppServices;
 
   render(

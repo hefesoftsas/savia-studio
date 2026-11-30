@@ -1,7 +1,9 @@
 import type { AppActor } from "../auth/types";
+import { workspaceTenantMatches } from "../auth/workspace-scope";
 
 export function canAccessSharedCrm(actor: AppActor, tenant: string): boolean {
-  if (!actor.principal.isActive) return false;
+  if (!actor.principal.isActive || !workspaceTenantMatches(actor, tenant))
+    return false;
   if (actor.globalRoles.includes("platform_admin")) return true;
   const match = /^(?:agency|tenant):(\d+)$/.exec(tenant);
   return Boolean(

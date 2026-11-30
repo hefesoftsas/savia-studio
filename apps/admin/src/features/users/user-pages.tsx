@@ -92,9 +92,9 @@ import type { AgencyAccessRole } from "@/api/identity-client";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { TenantUserCapacity } from "./tenant-user-capacity";
 import { TenantSignInSettingsLink } from "@/features/tenant-sso/tenant-sign-in-links";
+import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import {
   platformAdminUserUpdateData,
-  tenantAdminTenantId,
   tenantAdminUserUpdateData,
   userCreateScope,
 } from "./tenant-user-scope";
@@ -400,16 +400,19 @@ function TenantUserScope() {
   const t = useMessages(settingsMessages);
   const translate = useTranslate();
   const { permissions } = usePermissions<AuthPermissions>();
+  const workspace = useCurrentTenant();
   const { filterValues, setFilters, displayedFilters } =
     useListContext<UserRecord>();
-  const isPlatformAdmin = Boolean(permissions?.canManageIdentity);
-  const tenantAdminId = tenantAdminTenantId(permissions?.memberships);
+  const { platformCanEdit, tenantId: assignedTenantId } = userCreateScope(
+    permissions,
+    workspace,
+  );
   const selectedTenantId = Number(filterValues.tenantId);
-  const tenantId = isPlatformAdmin
+  const tenantId = platformCanEdit
     ? Number.isSafeInteger(selectedTenantId) && selectedTenantId >= 0
       ? selectedTenantId
       : undefined
-    : tenantAdminId;
+    : assignedTenantId;
   const tenantName = useTenantName(tenantId);
   if (tenantId === undefined) return null;
 
@@ -422,7 +425,7 @@ function TenantUserScope() {
     <>
       <TenantUserCapacity
         tenantId={tenantId}
-        platformCanEdit={isPlatformAdmin}
+        platformCanEdit={platformCanEdit}
       />
       <section className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div>
@@ -442,7 +445,7 @@ function TenantUserScope() {
         </div>
         <div className="flex flex-wrap gap-2">
           {tenantId > 0 && <TenantSignInSettingsLink tenantId={tenantId} />}
-          {isPlatformAdmin && (
+          {platformCanEdit && (
             <Button
               type="button"
               variant="outline"
@@ -465,10 +468,8 @@ function TenantUserScope() {
 
 function useUserRealtimeScope() {
   const { permissions, isPending } = usePermissions<AuthPermissions>();
-  const platformCanEdit = Boolean(permissions?.canManageIdentity);
-  const tenantId = platformCanEdit
-    ? undefined
-    : tenantAdminTenantId(permissions?.memberships);
+  const workspace = useCurrentTenant();
+  const { platformCanEdit, tenantId } = userCreateScope(permissions, workspace);
   return {
     platformCanEdit,
     subscription: {
@@ -670,9 +671,10 @@ export function UserCreate() {
   const [submissionError, setSubmissionError] =
     useState<keyof typeof settingsMessages>();
   const { permissions, isPending } = usePermissions<AuthPermissions>();
-  const scope = userCreateScope(permissions);
+  const workspace = useCurrentTenant();
+  const scope = userCreateScope(permissions, workspace);
   const { platformCanEdit, tenantId } = scope;
-  if (isPending)
+  if (isPending || (permissions?.canManageIdentity && workspace.isLoading))
     return <p role="status">{translate("savia.users.loadingPermissions")}</p>;
   if (!platformCanEdit && tenantId === undefined)
     return <p role="alert">{translate("savia.users.tenantAdminRequired")}</p>;

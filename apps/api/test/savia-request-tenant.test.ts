@@ -183,4 +183,33 @@ describe("Savia request tenant scope", () => {
     expect(response.status).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it("rejects the reserved platform tenant from the Savia Request proxy", async () => {
+    const fetcher = vi.fn(() => Response.json([]));
+    const response = await appFor(platformAdministratorAuthenticator(), {
+      fetch: fetcher,
+    }).request("/v1/savia-request/api/flows?tenant=tenant%3A0");
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "INVALID_TENANT" },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("only resolves commercial tenants for positive Savia Request scopes", async () => {
+    await env.DB.prepare(
+      "UPDATE tenants SET kind='platform' WHERE id=999",
+    ).run();
+    const fetcher = vi.fn(() => Response.json([]));
+    const response = await appFor(platformAdministratorAuthenticator(), {
+      fetch: fetcher,
+    }).request("/v1/savia-request/api/flows?tenant=tenant%3A999");
+    await env.DB.prepare(
+      "UPDATE tenants SET kind='commercial' WHERE id=999",
+    ).run();
+
+    expect(response.status).toBe(404);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

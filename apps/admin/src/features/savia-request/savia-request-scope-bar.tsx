@@ -23,15 +23,6 @@ export function SaviaRequestScopeBar() {
       <span className="min-w-0 break-words">
         <strong>Ámbito:</strong> {scopeLabel}
       </span>
-      {scope ? (
-        <span className="text-muted-foreground">
-          · Los cambios solo afectan a este tenant.
-        </span>
-      ) : (
-        <span className="text-muted-foreground">
-          · Catálogo compartido de plataforma.
-        </span>
-      )}
       {canOverrideScope && !isPlatformAdmin ? (
         <label className="ml-auto flex min-w-0 max-w-full items-center gap-2">
           <span className="sr-only">Tenant administrado</span>
@@ -42,7 +33,9 @@ export function SaviaRequestScopeBar() {
             onChange={(event) => applyScopeOverride(event.target.value || null)}
             value={scope ?? ""}
           >
-            <option value="">Seleccionar tenant…</option>
+            <option value="" disabled>
+              Seleccionar tenant…
+            </option>
             {scopeOptions.map((option) => (
               <option key={option} value={option}>
                 {option}
@@ -61,12 +54,11 @@ export function SaviaRequestScopeBar() {
             onChange={(event) => applyScopeOverride(event.target.value || null)}
             value={scope ?? ""}
           >
-            <option value="">Catálogo global</option>
-            {tenants.status === "loading" ? (
-              <option value="" disabled>
-                Cargando tenants…
-              </option>
-            ) : null}
+            <option value="" disabled>
+              {tenants.status === "loading"
+                ? "Cargando tenants…"
+                : "Seleccionar tenant…"}
+            </option>
             {tenants.options.map((option) => (
               <option key={option.scope} value={option.scope}>
                 {option.name} (#{option.id})

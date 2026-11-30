@@ -45,11 +45,13 @@ function createTestApp(
   authenticator: Authenticator = platformAdministratorAuthenticator(
     "admin-user-1",
   ),
+  configuration: AssistantConfigurationRepository = new AssistantConfigurationRepository(
+    env.DB,
+    {
+      encryptionKey: btoa("k".repeat(32)),
+    },
+  ),
 ) {
-  const assistantConfig = new AssistantConfigurationRepository(env.DB, {
-    encryptionKey: btoa("k".repeat(32)),
-  });
-
   return createApp(
     env.DB,
     env.DOCUMENTS,
@@ -63,7 +65,7 @@ function createTestApp(
     undefined,
     undefined,
     undefined,
-    assistantConfig,
+    configuration,
   );
 }
 
@@ -235,6 +237,54 @@ describe("Virtual Employees API Routes", () => {
     const handles = json.data.map((e) => e.handle);
     expect(handles).toContain("ventas");
     expect(handles).toContain("soporte");
+  });
+
+  it("uses the host workspace instead of the platform admin's saved employee tenant", async () => {
+    const now = new Date().toISOString();
+    for (const tenantId of [101, 202]) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO tenants(id,id_slug,name,is_active,created_at,updated_at,kind) VALUES(?,?,?,1,?,?,'commercial')",
+      )
+        .bind(
+          tenantId,
+          `employee-workspace-${tenantId}`,
+          `Workspace ${tenantId}`,
+          now,
+          now,
+        )
+        .run();
+    }
+    const repo = new VirtualEmployeesRepository(env.DB);
+    const current = await repo.create({
+      agencyId: 101,
+      name: "Host workspace employee",
+      handle: `host-workspace-${crypto.randomUUID()}`,
+      systemPrompt: "Current workspace",
+    });
+    await repo.create({
+      agencyId: 202,
+      name: "Saved selection employee",
+      handle: `saved-selection-${crypto.randomUUID()}`,
+      systemPrompt: "Other workspace",
+    });
+    const actor = await platformAdministratorAuthenticator(
+      "workspace-admin",
+    ).authenticate(new Request("http://api.savia.test"), env.DB);
+    actor.workspaceTenantId = 101;
+    const activeTenantFor = vi.fn(async () => 202);
+    const configuration = {
+      activeTenantFor,
+    } as unknown as AssistantConfigurationRepository;
+    const response = await createTestApp(
+      { authenticate: async () => actor },
+      configuration,
+    ).request("/api/assistant/employees");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      data: [expect.objectContaining({ id: current.id, agencyId: 101 })],
+    });
+    expect(activeTenantFor).not.toHaveBeenCalled();
   });
 
   it.each(["missing", "ambiguous"])(

@@ -85,6 +85,9 @@ async function seed() {
     "DELETE FROM identity_tenant_membership WHERE tenant_id=9211",
   ).run();
   await env.DB.prepare(
+    "DELETE FROM identity_global_role WHERE principal_id='public-page-owner'",
+  ).run();
+  await env.DB.prepare(
     "DELETE FROM identity_principal WHERE id IN ('public-page-owner','public-page-editor')",
   ).run();
   await env.DB.prepare(
@@ -103,6 +106,9 @@ async function seed() {
     `INSERT INTO identity_tenant_membership (id,principal_id,tenant_id,role,is_active,created_at,updated_at)
     VALUES ('public-page-owner-membership','public-page-owner',9211,'viewer',1,'2026-09-05','2026-09-05'),
            ('public-page-editor-membership','public-page-editor',9211,'viewer',1,'2026-09-05','2026-09-05')`,
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO identity_global_role(principal_id,role,created_at) VALUES ('public-page-owner','platform_admin','2026-09-05')",
   ).run();
   await env.DB.prepare(
     `INSERT INTO pages (id,tenant_id,owner_id,parent_id,root_id,title,kind,content_json,search_text,binding_json,created_at,updated_at)
@@ -132,6 +138,38 @@ async function publish(pageId = "public-grant", expiresAt?: string) {
 describe("public Pages sharing", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
+
+  it("publishes an owned page in the verified host tenant without a tenant membership", async () => {
+    await env.DB.prepare(
+      "DELETE FROM identity_tenant_membership WHERE principal_id='public-page-owner' AND tenant_id=9211",
+    ).run();
+    const hostAdmin = {
+      ...actor("public-page-owner", 9211),
+      globalRoles: ["platform_admin"] as AppActor["globalRoles"],
+      memberships: [],
+      workspaceTenantId: 9211,
+    };
+    const response = await appFor(hostAdmin).request(
+      "/v1/pages/public-grant/public-links",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      },
+    );
+
+    expect(response.status).toBe(201);
+    expect(
+      await env.DB.prepare(
+        "SELECT tenant_id,created_by FROM page_public_links WHERE page_id='public-grant'",
+      ).first(),
+    ).toMatchObject({ tenant_id: 9211, created_by: "public-page-owner" });
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM identity_tenant_membership WHERE principal_id='public-page-owner' AND tenant_id=9211",
+      ).first(),
+    ).toBeNull();
+  });
 
   it("lets only the owner publish and lists an opaque revocable link", async () => {
     const editor = await appFor(actor("public-page-editor", 9211)).request(
@@ -226,8 +264,9 @@ describe("public Pages sharing", () => {
 
     const listed = await owner.request("/v1/pages/public-grant/public-links");
     expect(
-      ((await listed.json()) as any).data.find((item: any) => item.id === link.id)
-        .shortUrl,
+      ((await listed.json()) as any).data.find(
+        (item: any) => item.id === link.id,
+      ).shortUrl,
     ).toBe(data.shortUrl);
     const redirect = await appFor().request(new URL(data.shortUrl).pathname);
     expect(redirect.status).toBe(302);
@@ -241,9 +280,9 @@ describe("public Pages sharing", () => {
     )
       .bind(link.id)
       .run();
-    expect((await appFor().request(new URL(data.shortUrl).pathname)).status).toBe(
-      404,
-    );
+    expect(
+      (await appFor().request(new URL(data.shortUrl).pathname)).status,
+    ).toBe(404);
     await env.DB.prepare(
       "UPDATE page_public_links SET expires_at=NULL WHERE id=?",
     )
@@ -252,9 +291,9 @@ describe("public Pages sharing", () => {
     await owner.request(`/v1/pages/public-grant/public-links/${link.id}`, {
       method: "DELETE",
     });
-    expect((await appFor().request(new URL(data.shortUrl).pathname)).status).toBe(
-      404,
-    );
+    expect(
+      (await appFor().request(new URL(data.shortUrl).pathname)).status,
+    ).toBe(404);
     expect((await owner.request(endpoint, { method: "POST" })).status).toBe(
       404,
     );

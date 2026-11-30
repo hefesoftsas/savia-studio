@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agencyMemberAuthenticator,
   platformAdministratorAuthenticator,
@@ -135,6 +135,138 @@ describe("tenantHostGuard", () => {
       "https://other-agency.savia.hefesoft.com/v1/identity/me",
     );
     expect(response.status).toBe(200);
+  });
+
+  it("limits workspace and organization catalogs to the platform administrator's active host", async () => {
+    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const origin = "https://example-organization.savia.hefesoft.com";
+    const workspaces = await app.request(`${origin}/v1/tenant-workspaces`);
+    expect(workspaces.status).toBe(200);
+    expect(
+      (await workspaces.json<{ data: { tenantId: number }[] }>()).data.map(
+        ({ tenantId }) => tenantId,
+      ),
+    ).toEqual([101]);
+    const tenants = await app.request(`${origin}/v1/tenants`);
+    expect(tenants.status).toBe(200);
+    expect(
+      (await tenants.json<{ data: { id: number }[] }>()).data.map(
+        ({ id }) => id,
+      ),
+    ).toEqual([101]);
+  });
+
+  it.each([
+    "/v1/tenants/202/booking",
+    "/v1/studio/%32%30%32/api/objects",
+    "/v1/tenants/2.02e2",
+    "/api/tenants/202/quote-links",
+    "/v1/dynamic-crm/202/api/objects",
+    "/v1/workspace-options?tenantId=202",
+    "/v1/savia-request/api/flows?tenant=tenant%3A202",
+    "/v1/access-control/effective?scope=tenant%3A202",
+    "/v1/realtime/subscribe?room=tenant%3A202&ticket=fixture",
+  ])("denies a conflicting workspace selection through %s", async (path) => {
+    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const response = await app.request(
+      `https://example-organization.savia.hefesoft.com${path}`,
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: "AUTHORIZATION_FORBIDDEN" },
+    });
+  });
+
+  it("denies conflicting forwarded tenant headers for a platform administrator", async () => {
+    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const response = await app.request(
+      "https://example-organization.savia.hefesoft.com/v1/identity/me",
+      {
+        headers: { "x-savia-tenant-slug": "other-agency" },
+      },
+    );
+    expect(response.status).toBe(403);
+  });
+
+  it("passes the verified tenant to Savia Request flows and stored results", async () => {
+    const fetch = vi.fn((request: Request) => {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/api/flows") return Response.json([]);
+      return new Response(null, { status: 404 });
+    });
+    const app = createTestApp({
+      auth: platformAdministratorAuthenticator(),
+      saviaRequestService: { fetch },
+    });
+    const origin = "https://example-organization.savia.hefesoft.com";
+    const resultPath =
+      "/v1/request-results/flows/example/runs/f7a692c5-edba-4ec0-8130-a181f96f2b0e";
+    expect(
+      (await app.request(`${origin}/v1/savia-request/api/flows`)).status,
+    ).toBe(200);
+    expect((await app.request(origin + resultPath)).status).toBe(404);
+    expect(
+      fetch.mock.calls.map(([request]) =>
+        request.headers.get("x-savia-tenant"),
+      ),
+    ).toEqual(["tenant:101", "tenant:101"]);
+    expect(
+      (await app.request(`${origin}${resultPath}?tenant=tenant:202`)).status,
+    ).toBe(403);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [
+      "/v1/request-pages/runs",
+      "POST",
+      {
+        id: "f7a692c5-edba-4ec0-8130-a181f96f2b0e",
+        pageName: "example",
+        actionId: "example",
+        mode: "mock",
+        values: {},
+        tenantId: 202,
+      },
+    ],
+    [
+      "/v1/whatsapp/assistant",
+      "PUT",
+      {
+        agencyId: 202,
+        employeeId: "example",
+        enabled: false,
+        allowedContacts: [],
+      },
+    ],
+  ] as const)(
+    "denies another tenant in the request body for %s",
+    async (path, method, body) => {
+      const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+      const response = await app.request(
+        `https://example-organization.savia.hefesoft.com${path}`,
+        {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(response.status).toBe(403);
+    },
+  );
+
+  it("closes the workspace when its tenant is inactive", async () => {
+    await env.DB.prepare("UPDATE tenants SET is_active=0 WHERE id=?")
+      .bind(101)
+      .run();
+    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const response = await app.request(
+      "https://example-organization.savia.hefesoft.com/v1/tenant-workspaces",
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_NOT_FOUND" },
+    });
   });
 
   it("allows requests on the canonical host without tenant restrictions", async () => {

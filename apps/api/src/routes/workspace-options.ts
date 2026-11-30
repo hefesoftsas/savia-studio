@@ -292,8 +292,15 @@ export function registerWorkspaceOptionRoutes(
   app.openapi(currentRoute, async (c) => {
     c.header("Cache-Control", "no-store");
     const { tenantId } = c.req.valid("query");
+    const actor = actorFromContext(c);
     return c.json(
-      { data: await readAvailability(db, actorFromContext(c), tenantId) },
+      {
+        data: await readAvailability(
+          db,
+          actor,
+          tenantId ?? actor.workspaceTenantId,
+        ),
+      },
       200,
     );
   });

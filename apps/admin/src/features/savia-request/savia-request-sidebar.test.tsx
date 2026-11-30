@@ -17,9 +17,15 @@ import { SaviaRequestProvider } from "./savia-request-provider";
 import { SaviaRequestSidebar } from "./savia-request-sidebar";
 import type { RequestFlow } from "./types";
 
+import {
+  requestClientFixture,
+  requestFixturePermissions,
+} from "./test/request-client-fixture";
+
 vi.mock("ra-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ra-core")>()),
   useCanAccess: () => ({ canAccess: true, isPending: false }),
+  usePermissions: () => ({ permissions: requestFixturePermissions }),
 }));
 
 const autos: RequestFlow = {
@@ -110,7 +116,12 @@ function renderSidebar({
         <AppServicesProvider
           services={
             {
-              apiClient: { get, post, put: vi.fn(), request },
+              apiClient: requestClientFixture({
+                get,
+                post,
+                put: vi.fn(),
+                request,
+              }),
             } as unknown as AppServices
           }
         >

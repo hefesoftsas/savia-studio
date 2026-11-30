@@ -35,13 +35,14 @@ export class RequestResultClient {
       ),
     );
   }
-  read(flowId: string, runId: string) {
+  read(flowId: string, runId: string, tenant?: string) {
     return this.result(() =>
       this.api.get<RequestResult>(
         "/v1/request-results/flows/" +
           encodeURIComponent(flowId) +
           "/runs/" +
-          encodeURIComponent(runId),
+          encodeURIComponent(runId) +
+          (tenant ? "?tenant=" + encodeURIComponent(tenant) : ""),
       ),
     );
   }

@@ -3,6 +3,8 @@ import { lazy, Suspense } from "react";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
+import { useSaviaRequestWorkspace } from "./savia-request-provider";
+import { SaviaRequestScopeBar } from "./savia-request-scope-bar";
 
 const SaviaRequestDocs = lazy(async () => {
   const module = await import("./savia-request-docs");
@@ -20,6 +22,7 @@ export function SaviaRequestPage({
   services: AppServices;
   docs?: boolean;
 }) {
+  const { scopeReady } = useSaviaRequestWorkspace();
   const { canAccess, isPending } = useCanAccess({
     resource: "savia-request",
     action: "list",
@@ -51,6 +54,15 @@ export function SaviaRequestPage({
             </p>
           </div>
         </div>
+      </section>
+    );
+  if (!scopeReady)
+    return (
+      <section className="mx-auto w-full max-w-6xl py-6">
+        <h1 className="mb-4 text-3xl font-semibold tracking-tight">
+          Savia Request
+        </h1>
+        <SaviaRequestScopeBar />
       </section>
     );
   return (

@@ -45,7 +45,7 @@ async function applyMigrations() {
   }
 }
 
-function auth(principalId: string): Authenticator {
+function auth(principalId: string, workspaceTenantId?: number): Authenticator {
   return {
     async authenticate() {
       return {
@@ -61,6 +61,7 @@ function auth(principalId: string): Authenticator {
         },
         globalRoles: [],
         memberships: [],
+        ...(workspaceTenantId === undefined ? {} : { workspaceTenantId }),
       };
     },
   };
@@ -73,9 +74,13 @@ function assistantRouteApp(
     Parameters<typeof registerAssistantRoutes>[2]
   >["loadThreadContext"],
   realtime?: RealtimeHubClient,
+  workspaceTenantId?: number,
 ) {
   const app = new OpenAPIHono();
-  app.use("*", authenticationMiddleware(env.DB, auth(principalId)));
+  app.use(
+    "*",
+    authenticationMiddleware(env.DB, auth(principalId, workspaceTenantId)),
+  );
   registerAssistantRoutes(app, service, {
     db: env.DB,
     loadThreadContext,
@@ -116,6 +121,7 @@ async function seedPrincipal(id: string) {
 
 const firstThread = "d3aef08a-84e9-4e0e-a36e-0ee9f6e40c20";
 const secondThread = "5f34b800-93e0-43e1-9b18-48f3863471d1";
+const personalThread = "3a78c773-4545-4a5d-9c2e-1766eaf632de";
 const recordingId = "4568e9c8-4018-4bc8-a82d-74edba8164f2";
 const messages = [
   { id: "m1", role: "user", parts: [{ type: "text", text: "Review this" }] },
@@ -993,6 +999,109 @@ describe("assistant conversation persistence", () => {
     expect(foreignChat.status).toBe(404);
     expect(assistantRequests).toHaveLength(1);
     expect(loadedContexts).toHaveLength(2);
+  });
+
+  it("isolates saved context threads by host tenant while retaining personal threads", async () => {
+    await seedPrincipal("thread-workspace-owner");
+    const service: AssistantService = {
+      chat: async () => Response.json({ ok: true }),
+      confirmAction: async () => ({ state: "unavailable" }),
+      cancelAction: async () => ({ state: "unavailable" }),
+    };
+    const workspace101 = assistantRouteApp(
+      "thread-workspace-owner",
+      service,
+      contextLoader(101),
+      undefined,
+      101,
+    );
+    const workspace202 = assistantRouteApp(
+      "thread-workspace-owner",
+      service,
+      contextLoader(202),
+      undefined,
+      202,
+    );
+    const saveContext = (app: OpenAPIHono, id: string) =>
+      app.request(`/api/assistant/threads/${id}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: `Context ${id}`,
+          messages,
+          context: { kind: "recording", id: recordingId, title: "Call" },
+          expectedRevision: 0,
+        }),
+      });
+    expect((await saveContext(workspace101, firstThread)).status).toBe(200);
+    expect((await saveContext(workspace202, secondThread)).status).toBe(200);
+    const workspaceOnlyThread = "33333333-3333-4333-8333-333333333333";
+    const workspaceOnly = await workspace202.request(
+      `/api/assistant/threads/${workspaceOnlyThread}`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "Workspace conversation",
+          messages,
+          expectedRevision: 0,
+        }),
+      },
+    );
+    expect(workspaceOnly.status).toBe(200);
+
+    const personalApp = assistantRouteApp("thread-workspace-owner", service);
+    const personal = await personalApp.request(
+      `/api/assistant/threads/${personalThread}`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "Personal conversation",
+          messages,
+          expectedRevision: 0,
+        }),
+      },
+    );
+    expect(personal.status).toBe(200);
+
+    const listing = await workspace101.request("/api/assistant/threads");
+    const listingBody = await listing.json();
+    expect(listingBody).toMatchObject({
+      threads: expect.arrayContaining([
+        expect.objectContaining({ id: firstThread }),
+        expect.objectContaining({ id: personalThread }),
+      ]),
+    });
+    expect(JSON.stringify(listingBody)).not.toContain(secondThread);
+    expect(JSON.stringify(listingBody)).not.toContain(workspaceOnlyThread);
+    expect(
+      (await workspace101.request(`/api/assistant/threads/${secondThread}`))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await workspace202.request(
+          `/api/assistant/threads/${workspaceOnlyThread}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await workspace101.request(`/api/assistant/threads/${personalThread}`))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await workspace101.request(
+          `/api/assistant/threads/${secondThread}?expectedRevision=1`,
+          {
+            method: "DELETE",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          },
+        )
+      ).status,
+    ).toBe(409);
   });
 
   it("rejects system-role messages and duplicate owner/context threads", async () => {

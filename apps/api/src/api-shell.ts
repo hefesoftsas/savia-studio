@@ -725,6 +725,7 @@ export function createApiShell(
       anonymousRegistration(context.req.path) ? next() : guard(context, next),
     );
     app.use("/api/assistant/*", guard);
+    app.use("/api/lookups/*", guard);
   }
   registerPersonalApiKeyRoutes(
     app,

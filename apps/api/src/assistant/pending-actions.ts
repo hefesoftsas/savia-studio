@@ -88,6 +88,7 @@ export class PendingActionRepository {
   async status(
     id: string,
     principalId: string,
+    workspaceTenantId?: number,
   ): Promise<{
     state: string;
     result: unknown;
@@ -95,9 +96,13 @@ export class PendingActionRepository {
   } | null> {
     const row = await this.database
       .prepare(
-        "SELECT status,result_json,expires_at,studio_tenant_id FROM assistant_pending_actions WHERE id=? AND principal_id=?",
+        `SELECT status,result_json,expires_at,studio_tenant_id FROM assistant_pending_actions WHERE id=? AND principal_id=?${workspaceTenantId === undefined ? "" : " AND (domain = 'personal-integrations' OR studio_tenant_id IS NULL OR studio_tenant_id = ?)"}`,
       )
-      .bind(id, principalId)
+      .bind(
+        id,
+        principalId,
+        ...(workspaceTenantId === undefined ? [] : [workspaceTenantId]),
+      )
       .first<{
         status: string;
         result_json: string | null;
@@ -121,6 +126,7 @@ export class PendingActionRepository {
     id: string,
     principalId: string,
     now = this.now(),
+    workspaceTenantId?: number,
   ): Promise<PendingAction | null> {
     const row = await this.database
       .prepare(
@@ -130,9 +136,16 @@ export class PendingActionRepository {
           AND principal_id = ?
           AND status = 'pending'
           AND expires_at > ?
+          ${workspaceTenantId === undefined ? "" : "AND (domain = 'personal-integrations' OR studio_tenant_id IS NULL OR studio_tenant_id = ?)"}
         RETURNING id, principal_id, domain, command, input_json, studio_tenant_id, status, created_at, expires_at, resolved_at, result_json`,
       )
-      .bind(now.toISOString(), id, principalId, now.toISOString())
+      .bind(
+        now.toISOString(),
+        id,
+        principalId,
+        now.toISOString(),
+        ...(workspaceTenantId === undefined ? [] : [workspaceTenantId]),
+      )
       .first<PendingActionRow>();
     return row ? toPendingAction(row) : null;
   }
@@ -184,6 +197,7 @@ export class PendingActionRepository {
     id: string,
     principalId: string,
     now = this.now(),
+    workspaceTenantId?: number,
   ): Promise<boolean> {
     const row = await this.database
       .prepare(
@@ -193,9 +207,16 @@ export class PendingActionRepository {
           AND principal_id = ?
           AND status = 'pending'
           AND expires_at > ?
+          ${workspaceTenantId === undefined ? "" : "AND (domain = 'personal-integrations' OR studio_tenant_id IS NULL OR studio_tenant_id = ?)"}
         RETURNING id`,
       )
-      .bind(now.toISOString(), id, principalId, now.toISOString())
+      .bind(
+        now.toISOString(),
+        id,
+        principalId,
+        now.toISOString(),
+        ...(workspaceTenantId === undefined ? [] : [workspaceTenantId]),
+      )
       .first<{ id: string }>();
     return row !== null;
   }

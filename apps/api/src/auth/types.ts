@@ -44,6 +44,8 @@ export type AppActor = {
   principal: IdentityPrincipal;
   globalRoles: GlobalRole[];
   platformAdminSessionAfter?: string;
+  /** Active commercial workspace verified for this request's tenant host. */
+  workspaceTenantId?: number;
   memberships: AgencyMembership[];
 };
 
