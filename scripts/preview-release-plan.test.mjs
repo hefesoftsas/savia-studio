@@ -565,6 +565,7 @@ test("workflow, tests, documentation, and known asset-only files do not require 
       "infra/pulumi/runtime-bindings.mjs",
       "infra/pulumi/runtime-publisher-code-only.mjs",
       "infra/pulumi/runtime-publisher-standard.mjs",
+      "infra/pulumi/branch-preview-resources.mjs",
       "infra/pulumi/environment-operations.mjs",
       "infra/pulumi/environment-cloud.mjs",
       "infra/pulumi/runtime-cloud.mjs",

@@ -56,7 +56,7 @@ function workerRole(name, environment) {
   return WORKER_ROLE_ALIASES.get(role) ?? null;
 }
 
-function runtimeCommandLabel(executable, args, inputs) {
+export function runtimeCommandLabel(executable, args, inputs) {
   const base = String(executable).split(/[\\/]/).at(-1);
   if (base === "tar") return "backup:archive";
   if (base === "node") {
@@ -76,7 +76,12 @@ function runtimeCommandLabel(executable, args, inputs) {
   const values = Array.isArray(args) ? args : [];
   if (values[0] === "d1" && values[1] === "migrations")
     return "flows-migrations";
-  if (values[0] === "deploy") {
+  const secretUpload =
+    (values[0] === "secret" && values[1] === "bulk") ||
+    (values[0] === "versions" &&
+      values[1] === "secret" &&
+      values[2] === "bulk");
+  if (values[0] === "deploy" || secretUpload) {
     const configIndex = values.indexOf("--config");
     const configPath = configIndex >= 0 ? values[configIndex + 1] : "";
     const nameFlagIndex = values.indexOf("--name");
@@ -94,7 +99,7 @@ function runtimeCommandLabel(executable, args, inputs) {
             )),
     );
     const role = worker && workerRole(worker.name, inputs.environment);
-    if (role) return `worker-deploy:${role}`;
+    if (role) return `worker-${secretUpload ? "secrets" : "deploy"}:${role}`;
   }
   if (values[0] === "deployments" && values[1] === "status")
     return "gateway-verify";

@@ -74,6 +74,7 @@ const COMMAND_LABELS = [
 const ALLOWED_LABELS = new Set([
   ...PHASES.map((phase) => `phase:${phase}`),
   ...WORKER_ROLES.map((role) => `worker-deploy:${role}`),
+  ...WORKER_ROLES.map((role) => `worker-secrets:${role}`),
   ...COMMAND_LABELS,
 ]);
 const OPERATION_FILE = /^timings-(\d+)\.jsonl$/;

@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRuntimeOperations } from "./runtime-operations.mjs";
+import {
+  createRuntimeOperations,
+  runtimeCommandLabel,
+} from "./runtime-operations.mjs";
+import {
+  formatRuntimeTimingSummary,
+  measureRuntimeOperation,
+  readRuntimeTimings,
+} from "./runtime-timing.mjs";
 const inputs = {
   accountId: "a".repeat(32),
   environment: "preview",
@@ -168,6 +176,62 @@ test("bootstrap command timing uses the configured Worker role and preserves fai
     assert.match(failureContent, /worker-deploy:auth/);
     assert.match(failureContent, /"outcome":"failure"/);
     assert.doesNotMatch(failureContent, /PRIVATE_SENTINEL/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("secret upload timings identify a failed Worker without exposing command details", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "savia-secret-timing-"));
+  try {
+    const release = {
+      ...inputs,
+      workers: [{ name: "savia-auth-preview" }, { name: "savia-mcp-preview" }],
+    };
+    const versionedBulk = ["versions", "secret", "bulk", "--config"];
+    const auth = runtimeCommandLabel(
+      "wrangler",
+      [...versionedBulk, "/private/workers/savia-auth-preview/wrangler.json"],
+      release,
+    );
+    const mcp = runtimeCommandLabel(
+      "wrangler",
+      [...versionedBulk, "/private/workers/savia-mcp-preview/wrangler.json"],
+      release,
+    );
+    assert.equal(auth, "worker-secrets:auth");
+    assert.equal(mcp, "worker-secrets:mcp");
+    assert.equal(
+      runtimeCommandLabel(
+        "wrangler",
+        [...versionedBulk, "/private/savia-api-preview.json"],
+        release,
+      ),
+      "wrangler-command",
+    );
+    assert.equal(
+      runtimeCommandLabel(
+        "wrangler",
+        ["secret", "bulk", "--config", "/private/savia-auth-preview.json"],
+        release,
+      ),
+      auth,
+    );
+
+    const failure = new Error("PRIVATE_COMMAND_OUTPUT");
+    await assert.rejects(
+      measureRuntimeOperation(directory, auth, async () => {
+        throw failure;
+      }),
+      (error) => error === failure,
+    );
+    await measureRuntimeOperation(directory, mcp, async () => "PRIVATE_RESULT");
+    const summary = formatRuntimeTimingSummary(
+      await readRuntimeTimings(directory),
+    );
+    assert.match(summary, /worker-secrets:auth \| \d+ ms \| failure/);
+    assert.match(summary, /worker-secrets:mcp \| \d+ ms \| success/);
+    assert.doesNotMatch(summary, /PRIVATE|\/private\/|savia-auth-preview/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
