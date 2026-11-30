@@ -426,7 +426,13 @@ The planner can adopt a previous combined release's successful runtime operation
 only with exact-run immutable artifact evidence, successful resource isolation
 and supersession guards, and a successful managed apply. Successful Office upload
 can be adopted independently. A failed or incomplete apply is never a baseline.
-Unknown history still fails closed to the full release lane.
+
+When publication evidence is missing and the tested main commit changes only
+local tooling, release tooling, tests or documentation relative to its first
+parent, Preview defers components without a verified baseline. It still
+publishes any pending changes demonstrated by a verified component baseline.
+A deferred component blocks the complete-release receipt, so it remains
+pending for the next deployment that includes a runtime or asset change.
 
 For verified compatible code changes, the existing Preview-only code lane skips
 maintenance, backups, migrations and secret updates. Schema/configuration or

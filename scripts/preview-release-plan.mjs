@@ -219,23 +219,39 @@ export async function buildPreviewReleasePlan({
     currentRunId,
     isAncestor,
   });
-  if (!base)
-    return {
-      kind: "platform",
-      flows: true,
-      plugins: [],
-      plugin_only: false,
-      reasons: ["No verified deployed ancestor; full release required."],
-      base: null,
-      officeRuntimeBase,
-      storePluginsBase,
-      head,
-      runtimeChanged: true,
-      officeRuntimeChanged: true,
-      storePluginsChanged: true,
-    };
-  const plan = await classify({ base, head });
-  const runtimePaths = changedPaths({ base, head, repo });
+  const missingComponents = Object.entries({
+    runtime: base,
+    office: officeRuntimeBase,
+    store: storePluginsBase,
+  })
+    .filter(([, baseline]) => !baseline)
+    .map(([component]) => component);
+  // The first parent identifies this commit's scope. It is not publication evidence.
+  const lastChange = missingComponents.length
+    ? changedPaths({ base: `${head}^1`, head, repo })
+    : null;
+  const lastAssets = releaseAssetFlags(lastChange);
+  const deferredComponents =
+    lastChange?.length &&
+    !releaseRuntimeChanged(lastChange) &&
+    !lastAssets.officeRuntimeChanged &&
+    !lastAssets.storePluginsChanged
+      ? missingComponents
+      : [];
+  const plan = base
+    ? await classify({ base, head })
+    : {
+        kind: "platform",
+        flows: !deferredComponents.includes("runtime"),
+        plugins: [],
+        plugin_only: false,
+        reasons: [
+          deferredComponents.includes("runtime")
+            ? "No verified deployed ancestor; publication deferred for this non-runtime change."
+            : "No verified deployed ancestor; full release required.",
+        ],
+      };
+  const runtimePaths = base ? changedPaths({ base, head, repo }) : null;
   const officePaths = officeRuntimeBase
     ? changedPaths({ base: officeRuntimeBase, head, repo })
     : null;
@@ -244,15 +260,18 @@ export async function buildPreviewReleasePlan({
     : null;
   return {
     ...plan,
-    runtimeChanged: releaseRuntimeChanged(runtimePaths),
+    runtimeChanged: base
+      ? releaseRuntimeChanged(runtimePaths)
+      : !deferredComponents.includes("runtime"),
     officeRuntimeBase,
     storePluginsBase,
     officeRuntimeChanged: officeRuntimeBase
       ? classifyAssets(officePaths).officeRuntimeChanged
-      : true,
+      : !deferredComponents.includes("office"),
     storePluginsChanged: storePluginsBase
       ? classifyAssets(storePaths).storePluginsChanged
-      : true,
+      : !deferredComponents.includes("store"),
+    deferredComponents,
     base,
     head,
   };
@@ -445,11 +464,15 @@ async function main() {
   if (process.env.GITHUB_OUTPUT)
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `kind=${plan.kind}\nplugins=${JSON.stringify(plan.plugins)}\nbase=${plan.base ?? ""}\nruntime_changed=${plan.runtimeChanged}\noffice_runtime_base=${plan.officeRuntimeBase ?? ""}\nstore_plugins_base=${plan.storePluginsBase ?? ""}\noffice_runtime_changed=${plan.officeRuntimeChanged}\nstore_plugins_changed=${plan.storePluginsChanged}\n`,
+      `kind=${plan.kind}\nplugins=${JSON.stringify(plan.plugins)}\nbase=${plan.base ?? ""}\nruntime_changed=${plan.runtimeChanged}\noffice_runtime_base=${plan.officeRuntimeBase ?? ""}\nstore_plugins_base=${plan.storePluginsBase ?? ""}\noffice_runtime_changed=${plan.officeRuntimeChanged}\nstore_plugins_changed=${plan.storePluginsChanged}\npublication_deferred=${plan.deferredComponents.length > 0}\n`,
     );
   console.log(
-    `Preview release: ${plan.kind}; runtime ${plan.runtimeChanged ? "changed" : "current"}; ${plan.plugins.length} eligible plugin(s).`,
+    `Preview release: ${plan.kind}; runtime ${plan.deferredComponents.includes("runtime") ? "deferred" : plan.runtimeChanged ? "changed" : "current"}; ${plan.plugins.length} eligible plugin(s).`,
   );
+  if (plan.deferredComponents.length)
+    console.log(
+      `Pending publication evidence: ${plan.deferredComponents.join(", ")}.`,
+    );
 }
 
 async function githubCollection(url, key) {

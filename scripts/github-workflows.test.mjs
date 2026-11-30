@@ -1032,6 +1032,10 @@ test("Preview components can retry independently without repeating runtime publi
   assert.match(store, /name: preview-store/);
   assert.match(store, /SAVIA_PLUGIN_PRESERVE_NEWER_OPTIONAL: "true"/);
   assert.match(promotion, /needs: \[plan, deploy, office, store, plugins\]/);
+  assert.match(
+    promotion,
+    /needs\.plan\.outputs\.publication_deferred == 'false'/,
+  );
   for (const name of ["deploy", "office", "store", "plugins"]) {
     assert.ok(promotion.includes(`needs.${name}.result == 'success'`));
     assert.ok(promotion.includes(`needs.${name}.result == 'skipped'`));
@@ -1162,6 +1166,7 @@ test("Preview promotion rejects required components skipped after a dependency f
         runtime_changed: "true",
         office_runtime_changed: "true",
         store_plugins_changed: "true",
+        publication_deferred: "false",
       },
     },
     deploy: { result: "success", outputs: {} },
@@ -1176,6 +1181,24 @@ test("Preview promotion rejects required components skipped after a dependency f
       () => false,
     ),
     true,
+  );
+  const deferred = structuredClone(needs);
+  deferred.plan.outputs = {
+    ...deferred.plan.outputs,
+    runtime_changed: "false",
+    office_runtime_changed: "false",
+    store_plugins_changed: "false",
+    publication_deferred: "true",
+  };
+  for (const component of ["deploy", "office", "store"])
+    deferred[component].result = "skipped";
+  assert.equal(
+    evaluate(
+      deferred,
+      () => true,
+      () => false,
+    ),
+    false,
   );
   for (const component of ["deploy", "office", "store"]) {
     assert.equal(

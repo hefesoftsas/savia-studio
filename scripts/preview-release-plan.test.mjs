@@ -122,7 +122,7 @@ test("release asset flags identify Office and store plugin changes independently
   });
 });
 
-test("release assets compare cumulatively with the verified deployed baseline", async (t) => {
+function releaseRepo(t) {
   const repo = mkdtempSync(join(tmpdir(), "savia-release-assets-"));
   const git = (...args) =>
     execFileSync("git", args, { cwd: repo, stdio: "ignore" });
@@ -143,6 +143,50 @@ test("release assets compare cumulatively with the verified deployed baseline", 
   git("config", "user.email", "ci@example.invalid");
   git("config", "user.name", "CI Test");
   t.after(() => rmSync(repo, { recursive: true, force: true }));
+  return { repo, put, commit };
+}
+
+test("a local-only change defers components with missing publication evidence", async (t) => {
+  const { repo, put, commit } = releaseRepo(t);
+  put("apps/auth/src/index.ts", "export {}\n");
+  const deployed = commit("deployed revision");
+  put("apps/auth/src/index.ts", "export const changed = true;\n");
+  const appUpdate = commit("auth update");
+  put("scripts/dev-local-lock.mjs", "export {}\n");
+  const head = commit("local launcher update");
+  const plan = (head, durableRuns = []) =>
+    buildPreviewReleasePlan({
+      head,
+      durableRuns,
+      isAncestor: () => true,
+      repo,
+    });
+
+  const missing = await plan(head);
+  assert.deepEqual(missing.deferredComponents, ["runtime", "office", "store"]);
+  assert.equal(missing.base, null);
+  assert.equal(missing.runtimeChanged, false);
+  assert.equal(missing.officeRuntimeChanged, false);
+  assert.equal(missing.storePluginsChanged, false);
+
+  const known = await plan(head, [
+    run({ head_sha: deployed, verifiedComponents: ["runtime"] }),
+  ]);
+  assert.equal(known.base, deployed);
+  assert.equal(known.runtimeChanged, true);
+  assert.deepEqual(known.deferredComponents, ["office", "store"]);
+  assert.equal(known.officeRuntimeChanged, false);
+  assert.equal(known.storePluginsChanged, false);
+
+  const realRelease = await plan(appUpdate);
+  assert.deepEqual(realRelease.deferredComponents, []);
+  assert.equal(realRelease.runtimeChanged, true);
+  assert.equal(realRelease.officeRuntimeChanged, true);
+  assert.equal(realRelease.storePluginsChanged, true);
+});
+
+test("release assets compare cumulatively with the verified deployed baseline", async (t) => {
+  const { repo, put, commit } = releaseRepo(t);
   put("apps/auth/src/index.ts", "export {}\n");
   const deployed = commit("deployed baseline");
   put("apps/admin/office-runtime.json", "{}\n");
