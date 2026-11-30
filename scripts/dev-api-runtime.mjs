@@ -205,10 +205,17 @@ if (
     try {
       return process.kill(-child.pid, signal);
     } catch (error) {
-      if (error.code !== "ESRCH") {
-        console.error("Could not stop the local API runtime.");
-        process.exitCode ||= 1;
+      if (error.code === "ESRCH") return false;
+      if (
+        process.platform === "darwin" &&
+        error.code === "EPERM" &&
+        (child.exitCode !== null || child.signalCode !== null)
+      ) {
+        // Darwin can report EPERM when an exited group has no live members.
+        return false;
       }
+      console.error("Could not stop the local API runtime.");
+      process.exitCode ||= 1;
       return false;
     }
   }

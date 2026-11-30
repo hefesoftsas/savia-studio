@@ -102,6 +102,71 @@ for (const termination of ["launcher hangup", "worker wrapper exit"]) {
     assertRuntimeReleasesPort(t, termination));
 }
 
+async function runtimeExitWithSimulatedGroupEperm(t, platform) {
+  const root = await mkdtemp(resolve(tmpdir(), "savia-runtime-darwin-exit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(resolve(root, "scripts"));
+  await copyFile(
+    new URL("./dev-api-runtime.mjs", import.meta.url),
+    resolve(root, "scripts/dev-api-runtime.mjs"),
+  );
+  for (const app of ["api", "connector-gateway"]) {
+    await mkdir(resolve(root, `apps/${app}`), { recursive: true });
+    await writeFile(
+      resolve(root, `apps/${app}/wrangler.jsonc`),
+      JSON.stringify({ name: app, main: "src/index.ts" }),
+    );
+  }
+  await writeFile(resolve(root, "pnpm"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o700,
+  });
+  const platformEperm = resolve(root, `${platform}-eperm.mjs`);
+  await writeFile(
+    platformEperm,
+    `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
+const nativeKill = process.kill.bind(process);
+process.kill = (pid, signal) => {
+  if (pid < 0) {
+    const error = new Error("simulated Darwin stale process group");
+    error.code = "EPERM";
+    throw error;
+  }
+  return nativeKill(pid, signal);
+};
+`,
+  );
+  const runtime = spawn(
+    process.execPath,
+    ["--import", platformEperm, "scripts/dev-api-runtime.mjs"],
+    {
+      cwd: root,
+      env: {
+        PATH: `${root}:${process.env.PATH}`,
+        SAVIA_FLOWS_ENABLED: "0",
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
+  );
+  const stderr = [];
+  runtime.stderr.on("data", (chunk) => stderr.push(chunk));
+  const [code, signal] = await once(runtime, "close", {
+    signal: AbortSignal.timeout(5000),
+  });
+  return { code, signal, stderr: Buffer.concat(stderr).toString() };
+}
+
+test("preserves a clean Wrangler exit when Darwin rejects a stale process group", async (t) => {
+  const result = await runtimeExitWithSimulatedGroupEperm(t, "darwin");
+  assert.deepEqual([result.code, result.signal], [0, null], result.stderr);
+  assert.equal(result.stderr, "");
+});
+
+test("keeps reporting unexpected process-group errors on other platforms", async (t) => {
+  const result = await runtimeExitWithSimulatedGroupEperm(t, "linux");
+  assert.deepEqual([result.code, result.signal], [1, null]);
+  assert.match(result.stderr, /Could not stop the local API runtime/);
+});
+
 test("enables the private local Flows binding only for an explicitly enabled local runtime", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "savia-flows-core-config-"));
   for (const app of ["api", "connector-gateway"]) {

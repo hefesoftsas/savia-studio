@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { startCommand } from "./mcp-e2e-process.mjs";
 import { fixtureConfig, isolateCompose } from "./mcp-e2e-fixture.mjs";
+
+const executeFile = promisify(execFile);
 
 test("command output and failed exits are propagated", async () => {
   const task = startCommand(
@@ -70,6 +75,97 @@ test(
     }
   },
 );
+
+test("cancellation tolerates macOS reporting an exited group as unsignalable", async () => {
+  const module = new URL("./mcp-e2e-process.mjs", import.meta.url);
+  await executeFile(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import assert from "node:assert/strict";
+import { startCommand } from ${JSON.stringify(module.href)};
+Object.defineProperty(process, "platform", { value: "darwin" });
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (pid < 0 && signal === "SIGKILL") {
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  }
+  return kill(pid, signal);
+};
+const task = startCommand(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+await Promise.all([task.stop(), assert.rejects(task.done, /exited SIGTERM/)]);`,
+    ],
+    { timeout: 5000 },
+  );
+});
+
+for (const [step, imageBuilt] of [
+  ["build", false],
+  ["build", true],
+  ["logs", true],
+  ["down", true],
+]) {
+  const stage = step === "build" ? `build (tagged: ${imageBuilt})` : step;
+  test(`cancellation during Docker ${stage} completes disposable cleanup`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "savia-e2e-interrupt-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const cleanupLog = join(directory, "cleanup.log");
+    await writeFile(
+      join(directory, "docker"),
+      `#!/bin/sh
+interrupt() {
+  if [ "$1" = "$SAVIA_TEST_INTERRUPT_STEP" ]; then
+    kill -TERM "$PPID"
+    sleep 0.1
+    kill -TERM "$PPID"
+    sleep 0.2
+  fi
+}
+case " $* " in
+  *" config "*) printf '%s\\n' '{"services":{"savia":{},"storage":{}}}' ;;
+  *" build "*) interrupt build ;;
+  *" logs "*) interrupt logs ;;
+  *" down "*) interrupt down; printf 'down\\n' >> "$SAVIA_TEST_CLEANUP_LOG" ;;
+  *" image ls "*) [ "$SAVIA_TEST_TAGGED_IMAGE" != 1 ] || printf 'fixture-image\\n' ;;
+  *" image rm "*) printf 'image rm\\n' >> "$SAVIA_TEST_CLEANUP_LOG" ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    await writeFile(join(directory, "pnpm"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o700,
+    });
+    const runner = fileURLToPath(new URL("./mcp-e2e.mjs", import.meta.url));
+    await assert.rejects(
+      executeFile(process.execPath, [runner], {
+        env: {
+          PATH: `${directory}:${process.env.PATH}`,
+          TMPDIR: directory,
+          SAVIA_TEST_INTERRUPT_STEP: step,
+          SAVIA_TEST_CLEANUP_LOG: cleanupLog,
+          SAVIA_TEST_TAGGED_IMAGE: imageBuilt ? "1" : "0",
+        },
+        timeout: 5000,
+      }),
+      (error) => {
+        assert.equal(error.code, 1);
+        assert.match(error.stderr, /Private failure artifacts retained/);
+        assert.doesNotMatch(error.stderr, /Cleanup failed/);
+        return true;
+      },
+    );
+    assert.equal(
+      await readFile(cleanupLog, "utf8"),
+      imageBuilt ? "down\nimage rm\n" : "down\n",
+    );
+    const files = await readdir(directory);
+    assert.equal(
+      files.filter((name) => name.startsWith("savia-mcp-e2e-")).length,
+      1,
+    );
+  });
+}
 
 test("disposable fixtures isolate images, volumes and loopback ports", () => {
   const a = fixtureConfig("savia-mcp-e2e-abc", 18080, 18333);

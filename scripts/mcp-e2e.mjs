@@ -17,9 +17,13 @@ let active;
 let stopping;
 let interrupted = false;
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.once(signal, () => {
+  process.on(signal, () => {
+    if (interrupted) return;
     interrupted = true;
-    stopping = active?.stop();
+    process.exitCode = 1;
+    stopping = active?.stop().catch((error) => {
+      console.error(`Could not stop the interrupted command: ${error.message}`);
+    });
   });
 
 async function freePort() {
@@ -40,7 +44,8 @@ async function run(command, args, env = {}, capture = false, cleanup = false) {
     stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
     captureStderr: capture === "all",
   });
-  active = task;
+  // Keep fixture cleanup running even when the user interrupts the test.
+  if (!cleanup) active = task;
   try {
     return await task.done;
   } finally {
@@ -48,7 +53,7 @@ async function run(command, args, env = {}, capture = false, cleanup = false) {
     if (active === task) active = undefined;
   }
 }
-let started = false;
+let configured = false;
 let success = false;
 const compose = ["compose", "--project-name", project, "-f", configPath];
 try {
@@ -89,11 +94,11 @@ try {
     JSON.stringify(isolateCompose(base, project, appPort, storagePort)),
     { mode: 0o600 },
   );
+  configured = true;
   console.log(
     `Disposable project: ${project}; private artifacts: ${directory}`,
   );
   await run("docker", [...compose, "build", "savia"]);
-  started = true;
   await run("docker", [
     ...compose,
     "up",
@@ -135,7 +140,7 @@ try {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
-  if (started) {
+  if (configured) {
     try {
       const logs = await run(
         "docker",
@@ -156,14 +161,24 @@ try {
         false,
         true,
       );
-      await run("docker", ["image", "rm", `${project}:local`], {}, false, true);
+      const image = `${project}:local`;
+      const imageId = await run(
+        "docker",
+        ["image", "ls", "--quiet", "--filter", `reference=${image}`],
+        {},
+        true,
+        true,
+      );
+      // An interrupted build may have tagged the image just before it stopped.
+      if (imageId.trim())
+        await run("docker", ["image", "rm", image], {}, false, true);
     } catch {
       console.error(`Cleanup failed; inspect disposable project ${project}.`);
       process.exitCode = 1;
       success = false;
     }
   }
-  if (success) await rm(directory, { recursive: true });
+  if (success && !interrupted) await rm(directory, { recursive: true });
   else
     console.error(
       `Private failure artifacts retained at ${directory}. They may contain test-only credentials; do not publish them.`,

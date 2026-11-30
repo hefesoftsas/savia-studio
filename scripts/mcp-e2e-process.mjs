@@ -29,7 +29,15 @@ export function startCommand(command, args, options = {}) {
     try {
       process.kill(-child.pid, signal);
     } catch (error) {
-      if (error.code !== "ESRCH") throw error;
+      if (error.code === "ESRCH") return;
+      // Darwin can report EPERM when all remaining group members have exited.
+      if (
+        process.platform === "darwin" &&
+        error.code === "EPERM" &&
+        (child.exitCode !== null || child.signalCode !== null)
+      )
+        return;
+      throw error;
     }
   }
   return {
