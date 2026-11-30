@@ -5301,6 +5301,85 @@ it("does not change visibility when the uncached catalog no longer contains the 
   );
 });
 
+it.each(["before catalog read", "after catalog read"])(
+  "keeps a replacement screen visible when it replaces the original %s",
+  async (replacementTiming) => {
+    const original = {
+      name: "visibility_identity",
+      label: "Pantalla original",
+      description: "",
+      version: 1,
+      created_at: "2026-01-01T00:00:00.000Z",
+      config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+    };
+    const replacement = {
+      ...original,
+      label: "Pantalla de reemplazo",
+      created_at: "2026-02-01T00:00:00.000Z",
+    };
+    let stored = original;
+    let hidden = false;
+    const patches: unknown[] = [];
+    const transport = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/bootstrap") return Response.json({ ok: true });
+      if (path === "/api/objects") return Response.json({ data: [stored] });
+      if (
+        path === "/api/objects/visibility_identity/screen" &&
+        init?.method === "PATCH"
+      ) {
+        const body = JSON.parse(String(init.body));
+        patches.push(body);
+        if (replacementTiming === "after catalog read") stored = replacement;
+        if (
+          body.created_at !== undefined &&
+          body.created_at !== stored.created_at
+        )
+          return Response.json(
+            { error: "La pantalla cambió; recarga antes de guardar." },
+            { status: 409 },
+          );
+        hidden = body.hidden;
+        stored = {
+          ...stored,
+          version: 2,
+          config: { ...stored.config, studio: { screen: { hidden } } },
+        };
+        return Response.json({ data: stored });
+      }
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 49,
+      businessSetupEnabled: false,
+      transport,
+    });
+    render(
+      <Root
+        embedded
+        search="tenantId=49&object=visibility_identity&view=admin&tab=screens"
+      />,
+    );
+
+    const visibility = await screen.findByRole("switch", {
+      name: "Desactivar Pantalla original",
+    });
+    if (replacementTiming === "before catalog read") stored = replacement;
+    fireEvent.click(visibility);
+    expect(
+      await screen.findByRole("switch", {
+        name: "Desactivar Pantalla de reemplazo",
+      }),
+    ).toBeInTheDocument();
+    expect(hidden).toBe(false);
+    expect(patches).toEqual(
+      replacementTiming === "before catalog read"
+        ? []
+        : [{ hidden: true, version: 1, created_at: original.created_at }],
+    );
+  },
+);
+
 it("does not submit or acknowledge a visibility change after the workspace switches during refresh", async () => {
   const object = {
     name: "screen_workspace_switch",

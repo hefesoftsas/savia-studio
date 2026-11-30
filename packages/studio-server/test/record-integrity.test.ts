@@ -6,6 +6,7 @@ import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 import {
   createObject,
   deleteObject,
+  patchScreenMeta,
   previewScreenDeletion,
   publishSchema,
 } from "../src/schema";
@@ -59,6 +60,43 @@ function racing(write: () => Promise<unknown>): D1Database {
   } as D1Database;
 }
 describe("Record and metadata integrity under interleaved writes", () => {
+  it("guards screen metadata updates against an intervening object replacement", async () => {
+    const original = await object("screen_identity_race");
+    const replacementConfig = makeConfig({
+      replacement: { type: "Textbox", label: "Replacement" },
+    });
+
+    await expect(
+      patchScreenMeta(
+        racing(async () => {
+          await db
+            .prepare(
+              "UPDATE studio_objects SET label=?,config=?,created_at=? WHERE tenant_id=? AND name=?",
+            )
+            .bind(
+              "Replacement",
+              JSON.stringify(replacementConfig),
+              "2026-11-30T00:00:00.000Z",
+              tenant,
+              original.name,
+            )
+            .run();
+        }),
+        tenant,
+        original.name,
+        { hidden: true },
+        original.version,
+        original.created_at,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const current = await getObject(db, tenant, original.name);
+    expect(current.label).toBe("Replacement");
+    expect(current.config.fields.replacement).toBeDefined();
+    expect(current.config.studio?.screen).toBeUndefined();
+    await deleteObject(db, tenant, original.name, {});
+  });
+
   it("rejects plugin lookup targets that do not exist in the tenant", async () => {
     try {
       await object("lookup_source", {

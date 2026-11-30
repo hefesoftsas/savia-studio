@@ -434,6 +434,55 @@ it("patches screen metadata without publishing the full schema", async () => {
   await json(`/objects/${created.name}`, "DELETE");
 });
 
+it("rejects screen metadata patches from a replaced screen identity", async () => {
+  const original = (
+    await json("/objects", "POST", {
+      name: "screen_replaced_patch",
+      label: "Original",
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+    })
+  ).data;
+  await json(`/objects/${original.name}`, "DELETE");
+  const replacement = (
+    await json("/objects", "POST", {
+      name: original.name,
+      label: "Replacement",
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Reemplazo" } }),
+    })
+  ).data;
+  const replacementCreatedAt = "2026-11-30T00:00:00.000Z";
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+  )
+    .bind(replacementCreatedAt, "demo", original.name)
+    .run();
+  expect(replacement.version).toBe(original.version);
+  expect(replacement.created_at).not.toBe(original.created_at);
+
+  const response = await request(`/objects/${original.name}/screen`, "PATCH", {
+    version: original.version,
+    created_at: original.created_at,
+    hidden: true,
+  });
+  expect(response.status).toBe(409);
+  const current = (await json("/objects")).data.find(
+    (entry: any) => entry.name === original.name,
+  );
+  expect(current.label).toBe("Replacement");
+  expect(current.created_at).toBe(replacementCreatedAt);
+  expect(current.config.studio?.screen).toBeUndefined();
+  const accepted = await json(`/objects/${original.name}/screen`, "PATCH", {
+    version: replacement.version,
+    created_at: replacementCreatedAt,
+    hidden: true,
+  });
+  expect(accepted.data.created_at).toBe(replacementCreatedAt);
+  expect(accepted.data.config.studio?.screen).toEqual({ hidden: true });
+  await json(`/objects/${original.name}`, "DELETE");
+});
+
 it("persists a page's sidebar section and Lucide icon", async () => {
   const created = (
     await json("/objects", "POST", {
