@@ -2,7 +2,13 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { render } from "./studio-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import CollectionSourcesPanel, {
@@ -364,7 +370,9 @@ it("shows backend errors and retains inputs for correction", async () => {
   expect(screen.getByLabelText("Nombre de la fuente")).toHaveValue("Fuente");
 });
 it("offers layout editing without mutating collection schema", async () => {
-  const transport = vi.fn(async () => Response.json({ data: object }));
+  const transport = vi.fn(async () =>
+    Response.json({ data: { ...object, version: 2 } }),
+  );
   const saved = vi.fn();
   setStudioRuntime({ embedded: true, tenantId: 0, transport });
   mount(<CollectionLayoutDesigner object={object} onSaved={saved} />);
@@ -381,6 +389,60 @@ it("offers layout editing without mutating collection schema", async () => {
   expect(payload.config.fieldOrder).toEqual(["email", "name"]);
   expect(payload.config.fields).toEqual({
     ...object.config.fields,
+    email: { ...object.config.fields.email, label: "Correo electrónico" },
+  });
+});
+it("uses each successful linked-layout receipt as the next save baseline", async () => {
+  const initial = { ...object, version: 4 };
+  let server = initial;
+  const submitted: StudioObject[] = [];
+  let finishFirstSave: (() => void) | undefined;
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === `/api/objects/${object.name}` && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as StudioObject;
+      submitted.push(body);
+      if (body.version !== server.version)
+        return Response.json({ error: "El diseño cambió." }, { status: 409 });
+      if (submitted.length === 1)
+        return await new Promise<Response>((resolve) => {
+          finishFirstSave = () => {
+            server = { ...body, version: server.version! + 1 };
+            resolve(Response.json({ data: server }));
+          };
+        });
+      server = { ...body, version: server.version! + 1 };
+      return Response.json({ data: server });
+    }
+    return Response.json({ data: object });
+  });
+  const saved = vi.fn();
+  setStudioRuntime({ embedded: true, tenantId: 0, transport });
+  mount(<CollectionLayoutDesigner object={initial} onSaved={saved} />);
+
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Nombre visible de email" }),
+    { target: { value: "Correo electrónico" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Guardar diseño" }));
+  await waitFor(() => expect(submitted).toHaveLength(1));
+
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Nombre visible de name" }),
+    { target: { value: "Nombre completo" } },
+  );
+  await act(async () => finishFirstSave?.());
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+
+  expect(
+    screen.getByRole("textbox", { name: "Nombre visible de name" }),
+  ).toHaveValue("Nombre completo");
+  fireEvent.click(screen.getByRole("button", { name: "Guardar diseño" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
+
+  expect(submitted.map(({ version }) => version)).toEqual([4, 5]);
+  expect(submitted[1].config.fields).toEqual({
+    ...object.config.fields,
+    name: { ...object.config.fields.name, label: "Nombre completo" },
     email: { ...object.config.fields.email, label: "Correo electrónico" },
   });
 });

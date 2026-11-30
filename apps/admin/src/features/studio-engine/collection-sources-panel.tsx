@@ -2633,12 +2633,59 @@ export function CollectionLayoutDesigner({
 
   async function save() {
     if (busy) return;
+    const submitted = draft;
+    const submittedVersion = submitted.version ?? object.version ?? 1;
     setBusy(true);
     setError("");
     try {
-      await request(`/objects/${encodeURIComponent(object.name)}`, "PUT", {
-        ...draft,
-        version: object.version ?? 1,
+      const saved = await request<StudioObject>(
+        `/objects/${encodeURIComponent(object.name)}`,
+        "PUT",
+        { ...submitted, version: submittedVersion },
+      );
+      if (
+        !saved ||
+        saved.name !== submitted.name ||
+        saved.version !== submittedVersion + 1 ||
+        !saved.config?.fields
+      )
+        throw new Error(t("No se pudo completar la operación."));
+      setDraft((current) => {
+        if (current === submitted) return saved;
+        const fields = { ...saved.config.fields };
+        for (const [name, savedField] of Object.entries(saved.config.fields)) {
+          const submittedField = submitted.config.fields[name];
+          const currentField = current.config.fields[name];
+          if (!submittedField || !currentField) continue;
+          fields[name] = {
+            ...savedField,
+            ...(currentField.label !== submittedField.label
+              ? { label: currentField.label }
+              : {}),
+            ...(currentField.hidden !== submittedField.hidden
+              ? { hidden: currentField.hidden }
+              : {}),
+          };
+        }
+        const fieldOrder =
+          JSON.stringify(current.config.fieldOrder) !==
+          JSON.stringify(submitted.config.fieldOrder)
+            ? current.config.fieldOrder
+            : saved.config.fieldOrder;
+        const columns =
+          (current.config.studio?.columns ?? 1) !==
+          (submitted.config.studio?.columns ?? 1)
+            ? current.config.studio?.columns
+            : saved.config.studio?.columns;
+        return {
+          ...saved,
+          config: {
+            ...saved.config,
+            fields,
+            fieldOrder,
+            studio: { ...saved.config.studio, columns },
+          },
+        };
       });
       onSaved();
     } catch (cause) {

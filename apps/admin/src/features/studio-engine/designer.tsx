@@ -57,7 +57,7 @@ import {
   filterPaletteFieldTypes,
 } from "./field-type-icons";
 import { toast } from "sonner";
-import { api } from "./api";
+import { api, createStudioRequest } from "./api";
 import DynamicForm from "./dynamic-form";
 import { LocalizedFieldLabelEditor } from "./localized-field-label-editor";
 import { PropertyPanelSearch } from "./property-panel-search";
@@ -1670,7 +1670,7 @@ function Properties({
 }
 
 function Editor({
-  object,
+  object: initialObject,
   onSaved,
 }: {
   object: StudioObject;
@@ -1678,7 +1678,10 @@ function Editor({
 }) {
   const t = useMessages(studioMessages);
   const locale = useAppLocale();
-  const { state, addField, updateField, undo, redo } = useDesigner();
+  const { state, addField, updateField, importConfig, undo, redo } =
+    useDesigner();
+  const [object, setPublishedObject] = useState(initialObject);
+  const [request] = useState(() => createStudioRequest());
   const [studio, setStudio] = useState<Studio>({
     columns: 1,
     sections: [],
@@ -1694,7 +1697,8 @@ function Editor({
   const [paletteSearch, setPaletteSearch] = useState("");
   const versions = useQuery({
     queryKey: ["object-versions", object.name, object.version],
-    queryFn: () => api(`/objects/${object.name}/versions`),
+    queryFn: ({ signal }) =>
+      request(`/objects/${object.name}/versions`, "GET", undefined, { signal }),
     enabled: mode === "versions",
   });
   const config = useMemo(
@@ -1709,13 +1713,17 @@ function Editor({
     [object.config, state.fields, state.fieldOrder, state.settings, studio],
   );
   const draft = useMemo(() => ({ ...object, config }), [object, config]);
-  const migration = {
-    rename: Object.fromEntries(Object.entries(renames).filter(([, v]) => v)),
-    drop,
-  };
   const removed = Object.keys(object.config.fields).filter(
     (n) => !state.fields[n],
   );
+  const migration = {
+    rename: Object.fromEntries(
+      removed
+        .filter((field) => renames[field])
+        .map((field) => [field, renames[field]]),
+    ),
+    drop: drop.filter((field) => removed.includes(field)),
+  };
   const candidateKey = JSON.stringify({ draft, migration });
   const checked = impact?.key === candidateKey ? impact.result : null;
   const palette = getLocalizedFieldTypePalette(locale);
@@ -1888,7 +1896,7 @@ function Editor({
     setBusy(true);
     try {
       validateActions();
-      const result = await api(`/objects/${object.name}/preview`, "POST", {
+      const result = await request(`/objects/${object.name}/preview`, "POST", {
         object: draft,
         migration,
       });
@@ -1900,12 +1908,26 @@ function Editor({
       setBusy(false);
     }
   }
+  function adoptPublication(saved: StudioObject | undefined) {
+    if (
+      saved?.name !== object.name ||
+      saved.version !== (object.version ?? 1) + 1 ||
+      !saved.config?.fields
+    ) {
+      throw new Error(
+        t("No se pudo confirmar la nueva versión del formulario."),
+      );
+    }
+    setPublishedObject({ ...object, ...saved });
+    setImpact(undefined);
+    return saved.config;
+  }
   async function publish() {
     setError("");
     setBusy(true);
     try {
       validateActions();
-      const result = await api(`/objects/${object.name}/preview`, "POST", {
+      const result = await request(`/objects/${object.name}/preview`, "POST", {
         object: draft,
         migration,
       });
@@ -1916,11 +1938,22 @@ function Editor({
         );
         return;
       }
-      await api(`/objects/${object.name}`, "PUT", {
-        ...draft,
-        version: object.version ?? 1,
-        migration,
-      });
+      const response = await request<{ data: StudioObject }>(
+        `/objects/${object.name}`,
+        "PUT",
+        { ...draft, version: object.version ?? 1, migration },
+      );
+      const published = adoptPublication(response?.data);
+      // Keep draft edits made during the request. Only retire migration plans
+      // for fields that are absent from the newly published schema.
+      const stillPublished = (field: string) =>
+        Object.hasOwn(published.fields, field);
+      setRenames((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([field]) => stillPublished(field)),
+        ),
+      );
+      setDrop((current) => current.filter(stillPublished));
       toast.success(t("Formulario publicado"));
       onSaved();
     } catch (e) {
@@ -1946,7 +1979,7 @@ function Editor({
             aria-label={t("Deshacer")}
             title={t("Deshacer")}
             onClick={undo}
-            disabled={!state.undoStack.length}
+            disabled={busy || !state.undoStack.length}
           >
             <Undo2 size={14} aria-hidden="true" />
           </Button>
@@ -1957,7 +1990,7 @@ function Editor({
             aria-label={t("Rehacer")}
             title={t("Rehacer")}
             onClick={redo}
-            disabled={!state.redoStack.length}
+            disabled={busy || !state.redoStack.length}
           >
             <Redo2 size={14} aria-hidden="true" />
           </Button>
@@ -1976,6 +2009,7 @@ function Editor({
                   : "designer-toolbar-view"
               }
               aria-current={mode === view.id ? "page" : undefined}
+              disabled={busy}
               onClick={() => setMode(view.id)}
             >
               {view.icon}
@@ -2197,10 +2231,19 @@ function Editor({
                   setBusy(true);
                   setError("");
                   try {
-                    await api(`/objects/${object.name}/restore`, "POST", {
-                      targetVersion: v.version,
-                      version: object.version ?? 1,
-                    });
+                    const response = await request<{ data: StudioObject }>(
+                      `/objects/${object.name}/restore`,
+                      "POST",
+                      {
+                        targetVersion: v.version,
+                        version: object.version ?? 1,
+                      },
+                    );
+                    const restored = adoptPublication(response?.data);
+                    importConfig(restored);
+                    setStudio({ columns: 1, sections: [], ...restored.studio });
+                    setRenames({});
+                    setDrop([]);
                     toast.success(
                       t("Configuración restaurada como nueva versión"),
                     );
