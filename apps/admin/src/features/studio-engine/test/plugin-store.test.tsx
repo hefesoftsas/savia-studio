@@ -124,7 +124,7 @@ it("keeps a confirmed shared import when an earlier inventory read completes dur
     version: item.version,
     sha256: "a".repeat(64),
   };
-  const initialInventory = Promise.withResolvers<{ data: [] }>();
+  const backgroundInventory = Promise.withResolvers<{ data: [] }>();
   const imported = Promise.withResolvers<{ data: { id: string } }>();
   let inventoryReads = 0;
   vi.mocked(api).mockImplementation(async (path) => {
@@ -133,21 +133,26 @@ it("keeps a confirmed shared import when an earlier inventory read completes dur
     if (path === "/plugin-store/registry/import") return imported.promise;
     if (path === "/plugin-store") {
       inventoryReads++;
-      if (inventoryReads === 1) return initialInventory.promise;
-      if (inventoryReads === 2) throw new Error("Workspace list unavailable");
+      if (inventoryReads === 1) return { data: [] };
+      if (inventoryReads === 2) return backgroundInventory.promise;
+      if (inventoryReads === 3) throw new Error("Workspace list unavailable");
       return { data: [{ ...item, sha256: release.sha256 }] };
     }
     throw new Error(`Unexpected API request: ${path}`);
   });
   const onChanged = vi.fn();
   renderStore({ onChanged });
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Añadir al espacio Shared Demo 1.0.0",
-    }),
-  );
+  const add = await screen.findByRole("button", {
+    name: "Añadir al espacio Shared Demo 1.0.0",
+  });
+  await waitFor(() => expect(add).toBeEnabled());
+  act(() => {
+    void realtime.refreshes.at(-1)?.();
+  });
+  expect(inventoryReads).toBe(2);
+  fireEvent.click(add);
 
-  await act(async () => initialInventory.resolve({ data: [] }));
+  await act(async () => backgroundInventory.resolve({ data: [] }));
   expect(
     screen.getByText("Aún no subiste plugins a este espacio."),
   ).toBeVisible();
