@@ -12,12 +12,19 @@ import {
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DynamicForm from "../dynamic-form";
+import RequestPage from "../request-page";
+import { executeRequestPageAction, requestPageApi } from "../request-page-api";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
+import { requestPageSchema } from "@savia/studio-shared/request-page";
 vi.mock("@form-eng/core", async (importOriginal) => {
   const original = await importOriginal<typeof formEngine>();
   return { ...original, FormEngine: vi.fn(original.FormEngine) };
 });
+vi.mock("../request-page-api", () => ({
+  executeRequestPageAction: vi.fn(),
+  requestPageApi: vi.fn(),
+}));
 beforeEach(() =>
   vi.stubGlobal(
     "ResizeObserver",
@@ -31,6 +38,8 @@ beforeEach(() =>
 afterEach(() => {
   cleanup();
   vi.mocked(formEngine.FormEngine).mockReset();
+  vi.mocked(executeRequestPageAction).mockReset();
+  vi.mocked(requestPageApi).mockReset();
   vi.unstubAllGlobals();
 });
 const object: StudioObject = {
@@ -327,6 +336,91 @@ it.each([
     }
   },
 );
+it("keeps a conversational quote on review after leaving during validation", async () => {
+  let delay = false;
+  let finishSubmit: (() => void | Promise<void>) | undefined;
+  const engine = vi.mocked(formEngine.FormEngine);
+  const FormEngine = engine.getMockImplementation()!;
+  engine.mockImplementation((props) => {
+    const submit = props.onSubmit;
+    return (
+      <FormEngine
+        {...props}
+        onSubmit={
+          submit &&
+          ((values) => {
+            if (!delay) return submit(values);
+            finishSubmit = () => submit(values);
+          })
+        }
+      />
+    );
+  });
+  const quote = {
+    ...object,
+    config: {
+      ...makeConfig({ name: object.config.fields.name }),
+      studio: {
+        ...object.config.studio,
+        requestPage: requestPageSchema.parse({
+          version: 1,
+          source: "savia-request",
+          submitLabel: "Cotizar",
+          actions: [
+            {
+              id: "quote",
+              operationId: "quote",
+              label: "Cotización",
+              kind: "submit",
+              input: {},
+            },
+          ],
+        }),
+      },
+    },
+  };
+  vi.mocked(requestPageApi).mockResolvedValue({ data: [] });
+  vi.mocked(executeRequestPageAction).mockResolvedValue({
+    id: "quote-1",
+    tenantId: "0",
+    pageName: quote.name,
+    actionId: "quote",
+    label: "Cotizada",
+    mode: "mock",
+    status: "complete",
+    values: { name: "Ana" },
+    result: null,
+    error: null,
+    createdAt: new Date().toISOString(),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RequestPage object={quote} />
+    </QueryClientProvider>,
+  );
+  fireEvent.input(await screen.findByRole("textbox", { name: "Tu nombre" }), {
+    target: { value: "Ana" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Revisar respuestas" }));
+  await screen.findByRole("heading", { name: "¿Todo está bien?" });
+  const submit = () =>
+    screen.getByRole("button", { name: "Cotizar", exact: true });
+  delay = true;
+  fireEvent.click(submit());
+  await waitFor(() => expect(finishSubmit).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "Resultados" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preparar cotización" }));
+  await act(async () => {
+    await finishSubmit?.();
+  });
+
+  expect(executeRequestPageAction).not.toHaveBeenCalled();
+  expect(screen.queryByText("Listo, tus respuestas se guardaron.")).toBeNull();
+  expect(screen.getByText("Ana")).toBeVisible();
+  delay = false;
+  fireEvent.click(submit());
+  await waitFor(() => expect(executeRequestPageAction).toHaveBeenCalledOnce());
+});
 it("keeps remote relations and computed values on edits even if they are not the focused question", async () => {
   const client = createStudioQueryClient();
   let denied = false;

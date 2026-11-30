@@ -199,7 +199,13 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const error = accessError || executionError || resultsError;
   const [values, setValues] = useState<Record<string, unknown>>({}),
     [formVersion, setFormVersion] = useState(0);
-  const validation = useFormValidationScope(scopeKey, formVersion, formVisible);
+  const validation = useFormValidationScope(
+    scopeKey,
+    formVersion,
+    formVisible,
+    mode,
+    ...selected,
+  );
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const submissions = useRef(new Map<string, Map<string, string>>());
@@ -343,6 +349,16 @@ export default function RequestPage({ object }: { object: StudioObject }) {
       document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [realtimeStatus, pending, busy, refresh]);
+  const isSubmissionCurrent = () =>
+    currentScope.current === scopeKey &&
+    formVisible &&
+    validation.isCurrent() &&
+    !submitting.current;
+  const changeMode = (next: typeof mode) => {
+    if (next === mode) return;
+    validation.invalidate();
+    setMode(next);
+  };
   const execute = async (
     action: RequestAction,
     data: Record<string, unknown>,
@@ -428,12 +444,12 @@ export default function RequestPage({ object }: { object: StudioObject }) {
               inline
               mode={mode}
               busy={busy}
-              onChange={setMode}
+              onChange={changeMode}
             />
             <RefreshResultsButton onClick={() => void refresh()} />
           </div>
         ) : (
-          <ExecutionModeControl mode={mode} busy={busy} onChange={setMode} />
+          <ExecutionModeControl mode={mode} busy={busy} onChange={changeMode} />
         )}
       </header>
       {isWizard && (
@@ -496,13 +512,16 @@ export default function RequestPage({ object }: { object: StudioObject }) {
                     <input
                       type="checkbox"
                       checked={selected.includes(a.id)}
-                      onChange={(e) =>
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        if (checked === selected.includes(a.id)) return;
+                        validation.invalidate();
                         setSelected((v) =>
-                          e.target.checked
+                          checked
                             ? [...v, a.id]
                             : v.filter((id) => id !== a.id),
-                        )
-                      }
+                        );
+                      }}
                     />
                     <span>{a.label}</span>
                   </label>
@@ -514,6 +533,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
           key={formVersion}
           object={object}
           values={values}
+          isSubmissionCurrent={isSubmissionCurrent}
           submitLabel={busy ? t("Cotizando…") : config.submitLabel}
           renderFieldActions={(field) => {
             const actions = config.actions.filter(
@@ -528,13 +548,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
             ) : null;
           }}
           onSave={async (data) => {
-            if (
-              currentScope.current !== scopeKey ||
-              !formVisible ||
-              !validation.isCurrent()
-            )
-              return;
-            if (submitting.current) return;
+            if (!isSubmissionCurrent()) return;
             const submitActions = config.actions.filter(
               (a) => selected.includes(a.id) && a.kind === "submit",
             );

@@ -239,6 +239,7 @@ function SummaryValue({
 export default function ConversationWizard({
   object,
   values = EMPTY,
+  isSubmissionCurrent,
   onSave,
   onPersistAttachments,
   onUploadTemporaryAttachment,
@@ -251,6 +252,7 @@ export default function ConversationWizard({
 }: {
   object: StudioObject;
   values?: Record<string, unknown>;
+  isSubmissionCurrent?: DynamicFormProps["isSubmissionCurrent"];
   onSave: DynamicFormProps["onSave"];
   onPersistAttachments?: (
     record: StudioRecord,
@@ -659,7 +661,12 @@ export default function ConversationWizard({
     continueButton.current?.click();
   }
   async function submit(data: Record<string, unknown>) {
-    if (cancelledRef.current || submitLocked.current || !validation.isCurrent())
+    if (
+      cancelledRef.current ||
+      submitLocked.current ||
+      !validation.isCurrent() ||
+      isSubmissionCurrent?.() === false
+    )
       return;
     setError("");
     setErrors({});

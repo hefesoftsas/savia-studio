@@ -189,6 +189,98 @@ it("shows results for a quote whose execution started before switching tabs", as
   expect(executeRequestPageAction).toHaveBeenCalledOnce();
 });
 
+it.each([false, true])(
+  "requires a new submission after switching from live to simulation (wizard: %s)",
+  async (wizard) => {
+    const validation = deferred<void>();
+    state.formValidation = validation.promise;
+    state.formValues = { reference: "DRAFT" };
+    requestPageApi.mockResolvedValue({ data: [] });
+    executeRequestPageAction.mockResolvedValue(run("quote_page", "Simulada"));
+    render(
+      <RequestPage object={wizard ? quoteWizard() : page("quote_page")} />,
+    );
+    await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+    const submit = () => screen.getByRole("button", { name: "Ejecutar" });
+    fireEvent.click(submit());
+
+    if (wizard) {
+      const simulation = screen.getByLabelText(/Simulación — respuestas/);
+      fireEvent.click(simulation);
+      expect(simulation).toBeChecked();
+    } else {
+      const mode = screen.getByRole("combobox", { name: "Modo de ejecución" });
+      fireEvent.change(mode, { target: { value: "mock" } });
+      expect(mode).toHaveValue("mock");
+    }
+    await act(async () => {
+      validation.resolve();
+    });
+    expect(executeRequestPageAction).not.toHaveBeenCalled();
+
+    state.formValidation = null;
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(executeRequestPageAction).toHaveBeenCalledExactlyOnceWith(
+        "quote_page",
+        expect.objectContaining({ id: "quote" }),
+        { reference: "DRAFT" },
+        "mock",
+        expect.any(String),
+      ),
+    );
+  },
+);
+
+it("requires a new quote submission after changing the selected products", async () => {
+  const validation = deferred<void>();
+  state.formValidation = validation.promise;
+  state.formValues = { reference: "DRAFT" };
+  requestPageApi.mockResolvedValue({ data: [] });
+  executeRequestPageAction.mockResolvedValue(run("quote_page", "Cotizada"));
+  const object = quoteWizard();
+  const requestPage = object.config.studio!.requestPage!;
+  const [first] = requestPage.actions;
+  object.config.studio!.requestPage = {
+    ...requestPage,
+    actions: [
+      first,
+      {
+        ...first,
+        id: "alternate",
+        operationId: "alternate",
+        label: "Otro producto",
+      },
+    ],
+  };
+  render(<RequestPage object={object} />);
+  await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+  const submit = () => screen.getByRole("button", { name: "Ejecutar" });
+  fireEvent.click(submit());
+  const original = screen.getByLabelText("Cotizar");
+  const alternate = screen.getByLabelText("Otro producto");
+  fireEvent.click(alternate);
+  fireEvent.click(original);
+  expect(original).not.toBeChecked();
+  expect(alternate).toBeChecked();
+  await act(async () => {
+    validation.resolve();
+  });
+  expect(executeRequestPageAction).not.toHaveBeenCalled();
+
+  state.formValidation = null;
+  fireEvent.click(submit());
+  await waitFor(() =>
+    expect(executeRequestPageAction).toHaveBeenCalledExactlyOnceWith(
+      "quote_page",
+      expect.objectContaining({ id: "alternate" }),
+      { reference: "DRAFT" },
+      "live",
+      expect.any(String),
+    ),
+  );
+});
+
 it.each(["live", "unavailable"])(
   "does not poll pending page runs while realtime is %s",
   async (status) => {
