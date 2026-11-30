@@ -6,6 +6,7 @@ import { createStudioApp } from "../src/index";
 import { OFFICE_FORMATS } from "@savia/studio-shared/office";
 import type { AccessGrant } from "@savia/studio-shared/access-control";
 import type { Env } from "../src/context";
+import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
 let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
 const app = createStudioApp("agency:1", { principalId: "editor-1" });
 const other = createStudioApp("agency:2", { principalId: "editor-2" });
@@ -433,6 +434,62 @@ describe("Office revisions on real D1 and R2", () => {
       ((await (await req("/file/" + id + "/office")).json()) as any).data
         .version,
     ).toBe(1);
+  });
+  it("queues a rejected revision for cleanup when object storage cannot delete it", async () => {
+    const { id, key } = await seed();
+    const { DB: db, FILES: files } = platform.env;
+    let rejectedKey = "";
+    const bucket = new Proxy(files, {
+      get(target, property) {
+        if (property === "put")
+          return async (
+            path: string,
+            content: ArrayBuffer,
+            options: R2PutOptions,
+          ) => {
+            await target.put(path, content, options);
+            rejectedKey = path;
+            await db
+              .prepare("UPDATE studio_files SET version=2 WHERE id=?")
+              .bind(id)
+              .run();
+          };
+        if (property === "delete")
+          return async () => {
+            throw new Error("R2 temporarily unavailable");
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const response = await app.request(
+      `http://localhost/api/file/${id}/revisions`,
+      { method: "POST", body: revisionForm(1) },
+      { ...platform.env, FILES: bucket },
+    );
+    expect(response.status).toBe(409);
+    expect(await files.head(rejectedKey)).not.toBeNull();
+    expect(
+      await db
+        .prepare(
+          "SELECT storage_key FROM studio_file_deletions WHERE tenant_id=? AND file_id=?",
+        )
+        .bind("agency:1", id)
+        .first(),
+    ).toEqual({ storage_key: rejectedKey });
+
+    await db
+      .prepare(
+        "UPDATE studio_file_deletions SET next_attempt_at=0 WHERE storage_key=?",
+      )
+      .bind(rejectedKey)
+      .run();
+    await cleanDeletedAttachmentObjects(db, files, {
+      tenant: "agency:1",
+      fileId: id,
+    });
+    expect(await files.head(rejectedKey)).toBeNull();
+    expect(await files.head(key)).not.toBeNull();
   });
   it("rejects oversized revisions without changing the file", async () => {
     const { id } = await seed();

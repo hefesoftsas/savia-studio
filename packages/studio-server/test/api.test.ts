@@ -5,8 +5,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import app, { createStudioApp } from "../src/index";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
+import { OFFICE_FORMATS } from "@savia/studio-shared/office";
+import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
 let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
+  ReturnType<
+    typeof getPlatformProxy<{
+      DB: D1Database;
+      FILES: R2Bucket;
+      POC_LOCAL: string;
+    }>
+  >
 >;
 const request = (
   path: string,
@@ -443,6 +451,97 @@ it("deletes local screens with records when deleteRecords is true", async () => 
       (item: any) => item.name === created.name,
     ),
   ).toBe(false);
+});
+
+it("retries deletion of a removed screen's draft, current file, and revisions", async () => {
+  const name = "screen_file_cleanup";
+  await json("/objects", "POST", {
+    name,
+    label: "Screen with attachments",
+    config: makeConfig({
+      document: { type: "R2Attachment", label: "Document" },
+    }),
+  });
+  const record = (await json(`/records/${name}`, "POST", {})).data;
+  const file = new File(
+    [readFileSync(new URL("./fixtures/office.docx", import.meta.url))],
+    "example.docx",
+    { type: OFFICE_FORMATS.docx.mime },
+  );
+  const postFile = async (path: string, revision?: number) => {
+    const form = new FormData();
+    form.set("file", file);
+    if (revision) form.set("version", String(revision));
+    else form.set("field", "document");
+    const response = await app.request(
+      `http://localhost/api${path}`,
+      { method: "POST", body: form },
+      platform.env,
+    );
+    expect(response.status, await response.clone().text()).toBe(201);
+    return ((await response.json()) as { data: { id: string } }).data.id;
+  };
+  const pendingId = await postFile(`/file-drafts/${name}`);
+  const savedId = await postFile(`/files/${name}/${record.id}`);
+  await postFile(`/file/${savedId}/revisions`, 1);
+  const { DB: db, FILES: bucket } = platform.env;
+  const storageKeys = await db
+    .prepare(
+      `SELECT storage_key FROM studio_file_drafts WHERE id=?
+       UNION SELECT storage_key FROM studio_files WHERE id=?
+       UNION SELECT storage_key FROM studio_file_revisions WHERE file_id=?`,
+    )
+    .bind(pendingId, savedId, savedId)
+    .all<{ storage_key: string }>();
+  const keys = storageKeys.results.map(({ storage_key }) => storage_key).sort();
+  expect(keys).toHaveLength(3);
+  for (const key of keys) expect(await bucket.head(key)).not.toBeNull();
+
+  const { data: preview } = await json(`/objects/${name}/deletion-preview`);
+  await json(`/objects/${name}`, "DELETE", {
+    deleteRecords: true,
+    deletionToken: preview.token,
+  });
+  expect((await json("/objects")).data).not.toContainEqual(
+    expect.objectContaining({ name }),
+  );
+  expect((await request(`/file/${savedId}/download`)).status).toBe(404);
+  expect((await request(`/file/${pendingId}/download`)).status).toBe(404);
+
+  const queued = () =>
+    db
+      .prepare(
+        "SELECT storage_key FROM studio_file_deletions WHERE file_id IN (?,?) ORDER BY storage_key",
+      )
+      .bind(pendingId, savedId)
+      .all<{ storage_key: string }>();
+  expect(
+    (await queued()).results.map(({ storage_key }) => storage_key),
+  ).toEqual(keys);
+  await cleanDeletedAttachmentObjects(
+    db,
+    new Proxy(bucket, {
+      get(target, property, receiver) {
+        if (property === "delete")
+          return async () => {
+            throw new Error("R2 temporarily unavailable");
+          };
+        return Reflect.get(target, property, receiver);
+      },
+    }),
+  );
+  expect((await queued()).results).toHaveLength(3);
+  for (const key of keys) expect(await bucket.head(key)).not.toBeNull();
+
+  await db
+    .prepare(
+      "UPDATE studio_file_deletions SET next_attempt_at=0 WHERE file_id IN (?,?)",
+    )
+    .bind(pendingId, savedId)
+    .run();
+  await cleanDeletedAttachmentObjects(db, bucket);
+  expect((await queued()).results).toEqual([]);
+  for (const key of keys) expect(await bucket.head(key)).toBeNull();
 });
 
 it("previews and cascades only inbound and transitive screen dependencies", async () => {

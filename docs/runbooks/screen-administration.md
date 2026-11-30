@@ -239,9 +239,12 @@ Confirmation deletes the reviewed local screens, their records, relation links,
 and associated local metadata atomically. A changed schema, dependency set, or
 record count invalidates the preview: reload it and confirm the new scope. Cycles
 are treated as one deletion set, with no partial deletion on failure. The tenant's
-users, credentials, and unrelated screens are outside this operation. File metadata
-is removed with records; physical blobs in object storage are not purged by this
-operation.
+users, credentials, and unrelated screens are outside this operation. Studio queues
+pending uploads, saved attachments, and previous file versions for removal from
+object storage. Scheduled cleanup retries if object storage is unavailable.
+An upload still in flight when its screen is removed is rejected and cleaned up.
+Rejected Office revisions also use this queue when their uploaded bytes cannot
+be removed immediately.
 
 The API reference for the preview and deletion options is generated in the tenant's
 OpenAPI document. Both operations require tenant administration access.
