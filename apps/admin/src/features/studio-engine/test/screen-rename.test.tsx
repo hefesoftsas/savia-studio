@@ -6,7 +6,10 @@ import { render } from "./studio-test-render";
 import ScreenManager from "../screen-manager";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 import { api } from "../api";
-vi.mock("../api", () => ({ api: vi.fn() }));
+vi.mock("../api", () => {
+  const api = vi.fn();
+  return { api, createStudioRequest: () => api };
+});
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -18,13 +21,11 @@ const object: StudioObject = {
   version: 3,
   config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
 };
-it("renames only on explicit save and sends trimmed label with latest version", async () => {
+it("renames only on explicit save and sends the trimmed label with its displayed version", async () => {
   const saved = vi.fn();
-  vi.mocked(api)
-    .mockResolvedValueOnce({ data: [{ ...object, version: 4 }] })
-    .mockResolvedValueOnce({
-      data: { ...object, label: "Clientes", version: 5 },
-    });
+  vi.mocked(api).mockResolvedValueOnce({
+    data: { ...object, label: "Clientes", version: 4 },
+  });
   render(<ScreenManager objects={[object]} onSaved={saved} />);
   fireEvent.change(
     screen.getByRole("textbox", {
@@ -43,13 +44,14 @@ it("renames only on explicit save and sends trimmed label with latest version", 
   );
   expect(api).toHaveBeenCalledWith("/objects/contacts/screen", "PATCH", {
     label: "Clientes",
-    version: 4,
+    version: 3,
   });
+  expect(api).toHaveBeenCalledTimes(1);
 });
 it("rejects blank names and preserves the editable draft when saving fails", async () => {
-  vi.mocked(api)
-    .mockResolvedValueOnce({ data: [object] })
-    .mockRejectedValueOnce(new Error("Conflicto"));
+  vi.mocked(api).mockRejectedValueOnce(
+    Object.assign(new Error("Nombre inválido"), { status: 422 }),
+  );
   render(<ScreenManager objects={[object]} onSaved={vi.fn()} />);
   const input = screen.getByRole("textbox", {
     name: "Nombre de pantalla Clientes HubSpot",

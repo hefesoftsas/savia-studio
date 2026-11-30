@@ -2,7 +2,7 @@ import { useMessages } from "@/i18n/core";
 import { studioMessages } from "@/i18n/locales/studio";
 import { withScreen } from "./screen-metadata";
 export { withScreen, sortScreens } from "./screen-metadata";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -22,8 +22,12 @@ import {
   type ScreenNavigationSection,
 } from "@savia/studio-shared/metadata";
 import { type LookupIcon } from "@savia/studio-shared/request-page";
-import { api } from "./api";
+import { createStudioRequest } from "./api";
 import { LookupIconPicker } from "./lookup-icon-picker";
+import { getStudioRuntime } from "./runtime";
+import { getSessionGeneration } from "@/auth/session-scope";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { writeMayHaveCommitted } from "./write-outcome";
 
 const surfaceLabels: Record<RecordSurface, keyof typeof studioMessages> = {
   modal: "Ventana modal",
@@ -151,6 +155,7 @@ function ScreenModeSelect({
 export default function ScreenManager({
   objects,
   onSaved,
+  onCatalogRefreshed,
   initialRemoval,
   onCancel,
   variant = "table",
@@ -159,38 +164,27 @@ export default function ScreenManager({
   initialRemoval?: string;
   onCancel?: () => void;
   onSaved: (object: StudioObject) => Promise<void>;
+  onCatalogRefreshed?: (catalog: { data: StudioObject[] }) => Promise<void>;
   variant?: "table" | "detail";
 }) {
   const t = useMessages(studioMessages);
+  const displayedRuntime = useRef(getStudioRuntime()).current;
   const [drafts, setDrafts] = useState(objects);
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const [labels, setLabels] = useState<
+    Record<string, { value: string; version: number }>
+  >({});
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(
     initialRemoval ?? null,
   );
   const [error, setError] = useState("");
   useEffect(() => {
-    setDrafts((prev) => {
-      const localByName = new Map(prev.map((item) => [item.name, item]));
-      return objects.map((incoming) => {
-        const local = localByName.get(incoming.name);
-        if (!local) return incoming;
-        return withScreen(incoming, {
-          createMode: local.config.studio?.screen?.createMode,
-          editMode: local.config.studio?.screen?.editMode,
-          hidden:
-            incoming.config.studio?.screen?.hidden ??
-            local.config.studio?.screen?.hidden,
-          section:
-            incoming.config.studio?.screen?.section ??
-            local.config.studio?.screen?.section,
-          icon:
-            incoming.config.studio?.screen?.icon ??
-            local.config.studio?.screen?.icon,
-        });
-      });
-    });
+    setDrafts(objects);
   }, [objects]);
+  const labelFor = (object: StudioObject) =>
+    labels[object.name]?.version === (object.version ?? 1)
+      ? labels[object.name].value
+      : object.label;
   async function save(
     object: StudioObject,
     changes: {
@@ -203,33 +197,42 @@ export default function ScreenManager({
     },
   ) {
     if (busy) return;
-    const optimistic = withScreen(object, changes);
-    setDrafts((prev) =>
-      prev.map((item) => (item.name === object.name ? optimistic : item)),
-    );
-    setBusy(object.name);
-    setError("");
-    try {
-      const list = await api<{ data: StudioObject[] }>("/objects");
-      const latest =
-        list.data.find((item) => item.name === object.name) ?? object;
-      const result = await api(`/objects/${object.name}/screen`, "PATCH", {
-        ...changes,
-        version: latest.version ?? 1,
+    const request = createStudioRequest(displayedRuntime);
+    const sessionGeneration =
+      displayedRuntime.sessionGeneration ?? getSessionGeneration();
+    const isCurrentWorkspace = () =>
+      displayedRuntime === getStudioRuntime() &&
+      !getSessionReadsPaused() &&
+      sessionGeneration === getSessionGeneration();
+    const clearLabelDraft = () =>
+      setLabels((prev) => {
+        const next = { ...prev };
+        delete next[object.name];
+        return next;
       });
+    const changesArePresent = (latest: StudioObject) => {
+      const { label, ...screenChanges } = changes;
+      return (
+        (label === undefined || latest.label === label) &&
+        Object.entries(screenChanges).every(
+          ([key, value]) =>
+            (
+              latest.config.studio?.screen as
+                Record<string, unknown> | undefined
+            )?.[key] === value,
+        )
+      );
+    };
+    const completeSave = async (savedObject: StudioObject) => {
+      if (!isCurrentWorkspace()) return;
       setDrafts((prev) =>
         prev.map((item) =>
-          item.name === result.data.name ? result.data : item,
+          item.name === savedObject.name ? savedObject : item,
         ),
       );
-      await onSaved(result.data);
-      if (changes.label !== undefined)
-        setLabels((prev) => {
-          const next = { ...prev };
-          delete next[object.name];
-          return next;
-        });
+      if (changes.label !== undefined) clearLabelDraft();
       setRemoving(null);
+      setError("");
       toast.success(
         changes.hidden === true
           ? t("Pantalla oculta")
@@ -237,11 +240,91 @@ export default function ScreenManager({
             ? t("Pantalla recuperada")
             : t("Cambios guardados"),
       );
-    } catch (e) {
-      setDrafts((prev) =>
-        prev.map((item) => (item.name === object.name ? object : item)),
+      try {
+        await onSaved(savedObject);
+      } catch {
+        // The settings are committed even if the parent refresh fails.
+      }
+    };
+    if (!isCurrentWorkspace()) return;
+    setBusy(object.name);
+    setError("");
+    try {
+      const result = await request<{ data: StudioObject }>(
+        `/objects/${encodeURIComponent(object.name)}/screen`,
+        "PATCH",
+        {
+          ...changes,
+          version: object.version ?? 1,
+        },
       );
-      setError((e as Error).message);
+      if (!isCurrentWorkspace()) return;
+      if (result?.data?.name !== object.name)
+        throw new Error(t("No se pudo completar la operación."));
+      await completeSave(result.data);
+    } catch (e) {
+      if (!isCurrentWorkspace()) return;
+      const status =
+        e &&
+        typeof e === "object" &&
+        "status" in e &&
+        typeof e.status === "number"
+          ? e.status
+          : undefined;
+      const ambiguousWrite = writeMayHaveCommitted(e);
+      if (!ambiguousWrite && status !== 404 && status !== 409) {
+        setError((e as Error).message);
+        return;
+      }
+      try {
+        const list = await request<{ data: StudioObject[] }>(
+          "/objects",
+          "GET",
+          undefined,
+          { cache: "no-store" },
+        );
+        if (!isCurrentWorkspace()) return;
+        if (!Array.isArray(list.data))
+          throw new Error("Invalid screen catalog.");
+        await onCatalogRefreshed?.(list);
+        if (!isCurrentWorkspace()) return;
+        const latest = list.data.find((item) => item.name === object.name);
+        if (latest) {
+          setDrafts((prev) =>
+            prev.map((item) => (item.name === object.name ? latest : item)),
+          );
+          clearLabelDraft();
+          const originalCreatedAt = (
+            object as StudioObject & { created_at?: string }
+          ).created_at;
+          const latestCreatedAt = (
+            latest as StudioObject & { created_at?: string }
+          ).created_at;
+          if (
+            ambiguousWrite &&
+            typeof originalCreatedAt === "string" &&
+            latestCreatedAt === originalCreatedAt &&
+            (latest.version ?? 1) > (object.version ?? 1) &&
+            changesArePresent(latest)
+          ) {
+            await completeSave(latest);
+            return;
+          }
+        } else {
+          setDrafts((prev) => prev.filter((item) => item.name !== object.name));
+          clearLabelDraft();
+          setError(
+            t(
+              "La pantalla ya no está disponible. Recarga la lista para continuar.",
+            ),
+          );
+          return;
+        }
+        setError((e as Error).message);
+      } catch {
+        if (!isCurrentWorkspace()) return;
+        setError((e as Error).message);
+      }
     } finally {
       setBusy(null);
     }
@@ -286,7 +369,7 @@ export default function ScreenManager({
             className="screen-name-form"
             onSubmit={(event) => {
               event.preventDefault();
-              const label = (labels[object.name] ?? object.label).trim();
+              const label = labelFor(object).trim();
               if (label && label.length <= 100 && label !== object.label)
                 void save(object, { label });
             }}
@@ -298,13 +381,16 @@ export default function ScreenManager({
               <Input
                 id={`screen-name-${object.name}`}
                 aria-label={t("Nombre de pantalla %{v1}", { v1: object.label })}
-                value={labels[object.name] ?? object.label}
+                value={labelFor(object)}
                 maxLength={100}
                 disabled={!!busy}
                 onChange={(event) =>
                   setLabels((prev) => ({
                     ...prev,
-                    [object.name]: event.target.value,
+                    [object.name]: {
+                      value: event.target.value,
+                      version: object.version ?? 1,
+                    },
                   }))
                 }
               />
@@ -319,10 +405,9 @@ export default function ScreenManager({
                     })}
                     disabled={
                       !!busy ||
-                      !(labels[object.name] ?? object.label).trim() ||
-                      (labels[object.name] ?? object.label).trim() ===
-                        object.label ||
-                      (labels[object.name] ?? object.label).trim().length > 100
+                      !labelFor(object).trim() ||
+                      labelFor(object).trim() === object.label ||
+                      labelFor(object).trim().length > 100
                     }
                   >
                     <Save aria-hidden="true" />
@@ -527,9 +612,7 @@ export default function ScreenManager({
                         className="screen-name-form"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          const label = (
-                            labels[object.name] ?? object.label
-                          ).trim();
+                          const label = labelFor(object).trim();
                           if (
                             label &&
                             label.length <= 100 &&
@@ -563,13 +646,16 @@ export default function ScreenManager({
                             aria-label={t("Nombre de pantalla %{v1}", {
                               v1: object.label,
                             })}
-                            value={labels[object.name] ?? object.label}
+                            value={labelFor(object)}
                             maxLength={100}
                             disabled={!!busy}
                             onChange={(event) =>
                               setLabels((prev) => ({
                                 ...prev,
-                                [object.name]: event.target.value,
+                                [object.name]: {
+                                  value: event.target.value,
+                                  version: object.version ?? 1,
+                                },
                               }))
                             }
                           />
@@ -582,11 +668,9 @@ export default function ScreenManager({
                             })}
                             disabled={
                               !!busy ||
-                              !(labels[object.name] ?? object.label).trim() ||
-                              (labels[object.name] ?? object.label).trim() ===
-                                object.label ||
-                              (labels[object.name] ?? object.label).trim()
-                                .length > 100
+                              !labelFor(object).trim() ||
+                              labelFor(object).trim() === object.label ||
+                              labelFor(object).trim().length > 100
                             }
                           >
                             {t("Guardar")}

@@ -44,6 +44,14 @@ export function createLocalTransport(
       segments[3] === "deletion-preview"
     )
       return network(path, { ...init, cache: "no-store" });
+    if (
+      method === "GET" &&
+      segments[1] === "records" &&
+      segments.length === 4 &&
+      !["summary", "bulk"].includes(segments[3]) &&
+      init.cache === "no-store"
+    )
+      return network(path, { ...init, cache: "no-store" });
 
     if (
       method === "POST" &&
@@ -101,6 +109,34 @@ export function createLocalTransport(
           },
           { status: 409 },
         );
+      if (trashRestore) {
+        const refreshReplica = async () => {
+          if (init.signal?.aborted) return;
+          try {
+            await syncNow(collection, true);
+          } catch {
+            if (init.signal?.aborted) return;
+            try {
+              await requestSync();
+            } catch {}
+          }
+        };
+        let result: Response;
+        try {
+          result = await network(path, init);
+        } catch (error) {
+          if ((error as { name?: string } | null)?.name !== "AbortError")
+            await refreshReplica();
+          throw error;
+        }
+        if (
+          result.ok ||
+          [404, 408, 409].includes(result.status) ||
+          result.status >= 500
+        )
+          await refreshReplica();
+        return result;
+      }
       const result = await network(path, init);
       if (method !== "GET" && result.ok) {
         // Keep the server outcome if refreshing the replica fails.

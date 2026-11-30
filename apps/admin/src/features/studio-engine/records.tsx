@@ -85,6 +85,8 @@ import {
   readCollectionSummary,
 } from "./api";
 import { formatRetryTime, retryDeadlineFromError } from "@/api/retry-after";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getSessionGeneration } from "@/auth/session-scope";
 import {
   retryIsBlocked,
   useRetryBlocked,
@@ -92,6 +94,7 @@ import {
 } from "@/hooks/use-retry-blocked";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { recordDeletionPath, recordPath } from "./record-path";
+import { writeMayHaveCommitted } from "./write-outcome";
 import { getListObjectsQueryKey } from "./generated/studio";
 import { getStudioRuntime } from "./runtime";
 import { invalidateStudioRealtimeEvent } from "./studio-realtime";
@@ -2234,29 +2237,80 @@ function RecordRowAction({
 
   const record = useRecordContext<StudioRecord>();
   const { refetch } = useListContext<StudioRecord>();
+  const workspace = useRef(getStudioRuntime()).current;
+  const [pending, setPending] = useState<{
+    action: "delete" | "restore";
+    id: string;
+    version: number | undefined;
+    label: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
   if (!record) return null;
   const hubspotArchive = isHubspotArchive(
     object.config.studio?.collection?.sourceId,
     object.config.studio?.collection?.kind,
   );
   const permanent = !usesNativeRecordStorage(object);
-  const [pending, setPending] = useState<"delete" | "restore" | null>(null);
-  const [busy, setBusy] = useState(false);
   const label = recordLabel(record);
+  const isCurrent = () =>
+    workspace === getStudioRuntime() &&
+    !getSessionReadsPaused() &&
+    (workspace.sessionGeneration === undefined ||
+      workspace.sessionGeneration === getSessionGeneration());
+  const confirm = (action: "delete" | "restore") => {
+    if (!isCurrent()) return;
+    setPending({ action, id: record.id, version: record._version, label });
+  };
   const close = () => setPending(null);
+  const refreshRecords = async () => {
+    try {
+      await refetch();
+    } catch {
+      // Refresh failure does not change the outcome of the record action.
+    }
+  };
   const run = async () => {
+    if (!pending || busy || !isCurrent()) return;
+    const { action, id, version } = pending;
+    const request = createStudioRequest(workspace);
     setBusy(true);
     try {
-      if (pending === "restore") {
-        await api(`${recordPath(object.name, record.id)}/restore`, "POST", {
-          version: record._version,
-        });
+      if (action === "restore") {
+        const path = recordPath(object.name, id);
+        try {
+          await request(`${path}/restore`, "POST", { version });
+        } catch (error) {
+          if (
+            !isCurrent() ||
+            !writeMayHaveCommitted(error) ||
+            !validRecordVersion(version)
+          )
+            throw error;
+          const current = await request<{ data: StudioRecord }>(
+            path,
+            "GET",
+            undefined,
+            { cache: "no-store" },
+          ).then(
+            (response) => response?.data,
+            () => undefined,
+          );
+          if (
+            current?.id !== id ||
+            current.deleted_at !== null ||
+            !validRecordVersion(current._version) ||
+            current._version <= version
+          )
+            throw error;
+        }
+        if (!isCurrent()) return;
         toast.success(t("Registro restaurado"));
       } else {
-        const result = await api<{ local?: boolean } | undefined>(
-          recordDeletionPath(object.name, record.id, record._version),
+        const result = await request<{ local?: boolean } | undefined>(
+          recordDeletionPath(object.name, id, version),
           "DELETE",
         );
+        if (!isCurrent()) return;
         toast.success(
           result?.local === true
             ? t(
@@ -2268,28 +2322,33 @@ function RecordRowAction({
         );
       }
       close();
-      await refetch();
+      await refreshRecords();
     } catch (error) {
+      if (!isCurrent() || (error as Error | null)?.name === "AbortError")
+        return;
+      const { code, status } = (error ?? {}) as {
+        code?: string;
+        status?: number;
+      };
+      const localChangesPending = code === "LOCAL_RECORD_CHANGES_PENDING";
       const staleNativeDelete =
-        pending === "delete" &&
+        action === "delete" &&
         !permanent &&
-        validRecordVersion(record._version) &&
-        (error as { status?: number })?.status === 409;
-      if (staleNativeDelete) close();
+        validRecordVersion(version) &&
+        status === 409;
+      const staleRestore =
+        action === "restore" &&
+        !localChangesPending &&
+        (status === 404 || status === 409);
+      if (staleNativeDelete || staleRestore) close();
       toast.error(
-        (error as { code?: string })?.code === "LOCAL_RECORD_CHANGES_PENDING"
+        localChangesPending
           ? t(
               "Hay cambios locales pendientes. Sincroniza o resuelve los conflictos antes de restaurar.",
             )
           : (error as Error).message,
       );
-      if (staleNativeDelete) {
-        try {
-          await refetch();
-        } catch {
-          // Keep the conflict message visible if refreshing also fails.
-        }
-      }
+      if (staleNativeDelete || staleRestore) await refreshRecords();
     } finally {
       setBusy(false);
     }
@@ -2307,7 +2366,8 @@ function RecordRowAction({
               variant="ghost"
               size="icon"
               aria-label={t("Restaurar %{p0}", { p0: label })}
-              onClick={() => setPending("restore")}
+              disabled={busy}
+              onClick={() => confirm("restore")}
             >
               <ArchiveRestore size={15} />
             </Button>
@@ -2326,7 +2386,7 @@ function RecordRowAction({
               className="records-table-row-delete"
               aria-label={t("Eliminar %{p0}", { p0: label })}
               disabled={busy}
-              onClick={() => setPending("delete")}
+              onClick={() => confirm("delete")}
             >
               <Trash2 size={15} />
             </Button>
@@ -2337,8 +2397,8 @@ function RecordRowAction({
         </Tooltip>
       )}
       <Confirm
-        isOpen={pending === "delete"}
-        title={t("Eliminar %{p0}", { p0: label })}
+        isOpen={pending?.action === "delete"}
+        title={t("Eliminar %{p0}", { p0: pending?.label ?? label })}
         content={
           hubspotArchive
             ? "¿Archivar este registro en HubSpot?"
@@ -2361,8 +2421,8 @@ function RecordRowAction({
         onConfirm={() => void run()}
       />
       <Confirm
-        isOpen={pending === "restore"}
-        title={t("Restaurar %{p0}", { p0: label })}
+        isOpen={pending?.action === "restore"}
+        title={t("Restaurar %{p0}", { p0: pending?.label ?? label })}
         content={t(
           "El registro volverá a la lista principal si cumple la estructura actual y el servidor confirma la restauración.",
         )}

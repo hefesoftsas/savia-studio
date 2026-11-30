@@ -1045,6 +1045,12 @@ function App({
     runtime.sessionGeneration,
   ]);
   const refresh = () => activeQueryClient.invalidateQueries();
+  const replaceScreenCatalog = async (catalog: ScreenCatalog) => {
+    if (!sameWorkspace()) return;
+    const queryKey = getListObjectsQueryKey();
+    await activeQueryClient.cancelQueries({ queryKey, exact: true });
+    if (sameWorkspace()) activeQueryClient.setQueryData(queryKey, catalog);
+  };
   const updateScreenVisibility = async (
     target: StudioObject,
     hidden: boolean,
@@ -2162,6 +2168,7 @@ function App({
                         <ScreenManager
                           variant="table"
                           objects={objects}
+                          onCatalogRefreshed={replaceScreenCatalog}
                           onCancel={() => navigate(object.name, "screens")}
                           onSaved={async (updated) => {
                             activeQueryClient.setQueryData(
@@ -2217,6 +2224,7 @@ function App({
                             : objects
                       }
                       initialRemoval={removeScreen?.name}
+                      onCatalogRefreshed={replaceScreenCatalog}
                       onCancel={() =>
                         navigate(
                           object.name,

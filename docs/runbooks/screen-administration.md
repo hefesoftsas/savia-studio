@@ -52,6 +52,11 @@ If a native record changes after you open its row deletion confirmation,
 Studio closes the confirmation and refreshes the table. Review the updated row
 and open a new confirmation to move it to Trash.
 
+If a record changes while you confirm its restoration, Studio reloads Trash.
+Review the updated record before confirming again. If the restore response
+is interrupted, Studio checks the server for an active, newer version of the
+record before confirming the restoration.
+
 ## Visibilidad en la barra lateral (Sidebar Visibility)
 
 On narrow screens, each screen row places visibility and management controls
@@ -66,6 +71,11 @@ No todas las pantallas necesitan mostrarse en la barra lateral izquierda del CRM
 
 Studio retrieves the current screen version from the backend before each
 visibility change. After a conflict, another attempt starts with a fresh version.
+
+The screen settings editor saves against the version displayed when you edit.
+When another edit changes that version, Studio loads the current settings for
+you to review before applying your change again. An interrupted save is
+confirmed only after Studio verifies the new settings on the server.
 
 Menu edits use the revision of the menu Studio displayed. If another
 administrator saves first, Studio loads the latest layout. Review that layout
