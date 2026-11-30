@@ -281,6 +281,11 @@ refresh when you switch tenants; adding or installing a release stays disabled
 until the selected workspace's inventory has loaded. Reader credentials cannot
 publish.
 
+Solution package reviews and exports belong to the workspace where they started.
+If you leave that workspace while a file is being read, Studio discards the
+unfinished review. An installation already sent to the server can finish in its
+original workspace. Studio reads its updated inventory when you return.
+
 Projects are saved automatically on the server, scoped to the signed-in principal
 and workspace. **Create plugin** lists saved projects and offers a new project.
 The editor loads after you open, create, or import a project.
