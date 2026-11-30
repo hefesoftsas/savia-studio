@@ -130,6 +130,25 @@ test("new regular Admin TSX and CSS files select the frontend pair", async (t) =
   );
 });
 
+test("modified plugin project session selects only the frontend release pair", async (t) => {
+  const { cwd, commit } = releaseRepo(t);
+  commit(
+    "apps/admin/src/features/studio-engine/plugin-project-session.ts",
+    "export const session = 'base';\n",
+  );
+  const base = commit("apps/api/src/service.ts", "export const value = 1;\n");
+  const head = commit(
+    "apps/admin/src/features/studio-engine/plugin-project-session.ts",
+    "export const session = 'updated';\n",
+  );
+
+  assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+    base,
+    head,
+    targets: ["pluginEditor", "gateway"],
+  });
+});
+
 test("other additions, symlinks, binary content and removals keep the full release", async (t) => {
   const { cwd, git, commit } = releaseRepo(t);
   let base = commit("apps/admin/src/app.tsx", "export const view = null;\n");
@@ -137,6 +156,14 @@ test("other additions, symlinks, binary content and removals keep the full relea
     [
       "apps/admin/src/features/studio-engine/unknown.ts",
       "export const x = 1;\n",
+    ],
+    [
+      "apps/admin/src/features/studio-engine/unknown.js",
+      "export const x = 1;\n",
+    ],
+    [
+      "apps/admin/src/features/studio-engine/plugin-project-session.ts",
+      "export const session = 'new';\n",
     ],
     ["apps/admin/src/features/pages/known.ts", "export const x = 1;\n"],
     [
@@ -160,6 +187,14 @@ test("other additions, symlinks, binary content and removals keep the full relea
   base = head;
   git("rm", "apps/admin/src/app.tsx");
   git("commit", "-m", "Remove fixture component");
+  head = git("rev-parse", "HEAD");
+  assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
+  base = commit(
+    "apps/admin/src/features/studio-engine/plugin-project-session.ts",
+    "export const session = 'existing';\n",
+  );
+  git("rm", "apps/admin/src/features/studio-engine/plugin-project-session.ts");
+  git("commit", "-m", "Remove plugin project session module");
   head = git("rev-parse", "HEAD");
   assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
 });

@@ -333,9 +333,11 @@ it.each([false, true])(
       expect(remove).toHaveBeenCalledWith(1);
       const files = { ...initial.files, "entry.tsx": "edited during removal" };
       session.update({ ...initial, files });
+      const saving = session.flush().catch((error: unknown) => error);
       finishRemoval();
 
       await expect(removing).resolves.toBeUndefined();
+      expect(await saving).toBe(saveError);
       expect(onRemoved).toHaveBeenCalledOnce();
       expect(session.savedVersion).toBe(2);
       expect(session.isSaved).toBe(false);
@@ -443,8 +445,10 @@ it.each([false, true])(
       await vi.advanceTimersByTimeAsync(600);
       expect(save).not.toHaveBeenCalled();
 
+      const saving = session.flush().catch((error: unknown) => error);
       rejectRemoval(firstError);
       expect(await removing).toBe(firstError);
+      expect(await saving).toBe(reconciledLater ? firstError : undefined);
       if (reconciledLater) await vi.advanceTimersByTimeAsync(600);
       expect(onRemoved).not.toHaveBeenCalled();
       expect(save).toHaveBeenCalledExactlyOnceWith({ ...initial, files });

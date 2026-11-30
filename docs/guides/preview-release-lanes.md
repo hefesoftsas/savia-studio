@@ -295,8 +295,13 @@ are also eligible.
 The browser clients `personal-integrations-client.ts` and
 `user-preferences-client.ts` under `apps/admin/src/api/` are eligible for the
 same lane.
-The browser transport `apps/admin/src/features/studio-engine/api.ts` is
-eligible; other Studio Engine TypeScript keeps full CI and publication.
+The browser transport `apps/admin/src/features/studio-engine/api.ts` and
+browser-only project editor session
+`apps/admin/src/features/studio-engine/plugin-project-session.ts` are eligible
+for frontend CI. Preview code-only publication accepts modifications to these
+known paths; additions or deletions and other unlisted Studio Engine TypeScript
+files retain the full publication fallback. Other unlisted modules also keep
+full CI classification.
 The browser sidebar layout helper
 `apps/admin/src/components/admin/sidebar-navigation-layout.ts` also qualifies.
 The frontend lane also covers edits to the shared browser query helpers
