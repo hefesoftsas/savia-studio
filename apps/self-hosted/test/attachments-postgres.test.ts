@@ -173,19 +173,7 @@ live("Studio attachments on native PostgreSQL", () => {
         )
         .bind(tenant)
         .all<{ storage_key: string }>();
-      expect(queued.results.map(({ storage_key }) => storage_key)).toEqual(
-        selectedKeys,
-      );
-
-      await cleanDeletedAttachmentObjects(env.DB, env.FILES);
-
-      const remaining = await db
-        .prepare(
-          "SELECT storage_key FROM studio_file_deletions WHERE tenant_id=?",
-        )
-        .bind(tenant)
-        .all<{ storage_key: string }>();
-      expect(remaining.results).toEqual([]);
+      expect(queued.results).toEqual([]);
       expect(storeKeys).toEqual(new Set([unrelatedKey]));
       expect(store.delete).toHaveBeenCalledOnce();
       expect(new Set(store.delete.mock.calls[0][0])).toEqual(

@@ -6,7 +6,6 @@ import app, { createStudioApp } from "../src/index";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
 import { OFFICE_FORMATS } from "@savia/studio-shared/office";
-import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
 let platform: Awaited<
   ReturnType<
     typeof getPlatformProxy<{
@@ -496,12 +495,41 @@ it("retries deletion of a removed screen's draft, current file, and revisions", 
   const keys = storageKeys.results.map(({ storage_key }) => storage_key).sort();
   expect(keys).toHaveLength(3);
   for (const key of keys) expect(await bucket.head(key)).not.toBeNull();
+  const otherTenantKey = "other/temporary/due-for-cleanup";
+  await bucket.put(otherTenantKey, "Other tenant's attachment");
+  await db
+    .prepare(
+      "INSERT INTO studio_file_deletions (tenant_id,file_id,storage_key) VALUES (?,?,?)",
+    )
+    .bind("other", "cleanup-control", otherTenantKey)
+    .run();
 
-  const { data: preview } = await json(`/objects/${name}/deletion-preview`);
-  await json(`/objects/${name}`, "DELETE", {
-    deleteRecords: true,
-    deletionToken: preview.token,
+  const failDelete = vi.fn(async (_keys: string[]) => {
+    throw new Error("R2 temporarily unavailable");
   });
+  const unavailable = new Proxy(bucket, {
+    get(target, property, receiver) {
+      return property === "delete"
+        ? failDelete
+        : Reflect.get(target, property, receiver);
+    },
+  });
+  const { data: preview } = await json(`/objects/${name}/deletion-preview`);
+  const deleted = await app.request(
+    `http://localhost/api/objects/${name}`,
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deleteRecords: true,
+        deletionToken: preview.token,
+      }),
+    },
+    { ...platform.env, FILES: unavailable },
+  );
+  expect(deleted.status).toBe(200);
+  expect(failDelete).toHaveBeenCalledOnce();
+  expect([...failDelete.mock.calls[0][0]].sort()).toEqual(keys);
   expect((await json("/objects")).data).not.toContainEqual(
     expect.objectContaining({ name }),
   );
@@ -518,19 +546,6 @@ it("retries deletion of a removed screen's draft, current file, and revisions", 
   expect(
     (await queued()).results.map(({ storage_key }) => storage_key),
   ).toEqual(keys);
-  await cleanDeletedAttachmentObjects(
-    db,
-    new Proxy(bucket, {
-      get(target, property, receiver) {
-        if (property === "delete")
-          return async () => {
-            throw new Error("R2 temporarily unavailable");
-          };
-        return Reflect.get(target, property, receiver);
-      },
-    }),
-  );
-  expect((await queued()).results).toHaveLength(3);
   for (const key of keys) expect(await bucket.head(key)).not.toBeNull();
 
   await db
@@ -539,9 +554,18 @@ it("retries deletion of a removed screen's draft, current file, and revisions", 
     )
     .bind(pendingId, savedId)
     .run();
-  await cleanDeletedAttachmentObjects(db, bucket);
+  await json("/objects", "POST", {
+    name,
+    label: "Replacement screen",
+    config: makeConfig({
+      document: { type: "R2Attachment", label: "Document" },
+    }),
+  });
+  const newDraftId = await postFile(`/file-drafts/${name}`);
   expect((await queued()).results).toEqual([]);
   for (const key of keys) expect(await bucket.head(key)).toBeNull();
+  expect(await bucket.head(otherTenantKey)).not.toBeNull();
+  expect((await request(`/file/${newDraftId}/download`)).status).toBe(200);
 });
 
 it("previews and cascades only inbound and transitive screen dependencies", async () => {

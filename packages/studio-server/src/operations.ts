@@ -2,7 +2,7 @@ import { dialectFor } from "@savia/db/dialect";
 import { databaseConflict } from "@savia/db/errors";
 import {
   cleanDeletedAttachmentObjects,
-  purgeExpiredTemporaryAttachments,
+  maintainTenantAttachments,
 } from "./attachment-deletions";
 import {
   commitAttachment,
@@ -658,7 +658,7 @@ export function registerOperations(app: Hono<Env>) {
     const definition = await getObject(db, tenant, object);
     if (!c.env.FILES)
       return fail("El almacenamiento de archivos no está configurado.", 503);
-    await purgeExpiredTemporaryAttachments(db, c.env.FILES, tenant);
+    await maintainTenantAttachments(db, c.env.FILES, tenant);
     const form = await c.req.formData();
     const file = form.get("file");
     const fieldValue = form.get("field");
@@ -971,7 +971,7 @@ export function registerOperations(app: Hono<Env>) {
     const originalKey = temporaryAttachmentKey(tenant, id);
     if (!c.env.FILES)
       return fail("El almacenamiento de archivos no está configurado.", 503);
-    await purgeExpiredTemporaryAttachments(db, c.env.FILES, tenant);
+    await maintainTenantAttachments(db, c.env.FILES, tenant);
     const findSavedAttachment = () =>
       db
         .prepare(
@@ -1182,11 +1182,7 @@ export function registerOperations(app: Hono<Env>) {
       await requireAttachmentRecord(db, tenant, row, row.record_id, "read");
     else await getObject(db, tenant, row.object_name);
     if (row.expires_at && row.expires_at <= now()) {
-      await purgeExpiredTemporaryAttachments(
-        c.env.DB,
-        c.env.FILES,
-        c.get("tenant"),
-      );
+      await maintainTenantAttachments(c.env.DB, c.env.FILES, c.get("tenant"));
       return fail("El adjunto temporal expiró.", 404);
     }
     const file = await c.env.FILES.get(row.storage_key);

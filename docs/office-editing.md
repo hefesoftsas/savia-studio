@@ -21,7 +21,7 @@ tab. Use **Delete document** beside a Savia file and confirm to permanently
 remove it and all its versions. Deletion checks the displayed version so a
 concurrent edit cannot be silently discarded; reload and review before retrying.
 The document becomes inaccessible as soon as deletion succeeds. If storage is
-unavailable, scheduled maintenance retries removing the stored versions.
+unavailable, its stored versions stay queued for cleanup.
 Files are private to their owner by default and can be shared with selected
 active members of the same workspace. Document bytes stay in R2 and metadata,
 sharing permissions and immutable revision history stay in D1. Returning to the
@@ -282,7 +282,8 @@ admin HTML shell. Verify the uploaded metadata before enabling editing for users
   the current pointer, history and audit entry. Conflicts preserve the old revision;
   unreferenced failed uploads are removed when commit status can be established.
 - File deletion checks the version transactionally and records every revision
-  blob for removal. Scheduled maintenance retries pending storage cleanup.
+  blob for removal. Later Studio attachment requests retry due cleanup within
+  the same workspace.
 - Editing is single-user with optimistic conflicts, not collaborative coauthoring.
   There is no offline draft persistence or automatic recovery after closing the tab.
 - Prefer a current desktop browser. The shell is responsive, but the embedded Office
