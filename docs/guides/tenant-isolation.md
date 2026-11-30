@@ -133,6 +133,9 @@ another role or workspace while it finishes, your current draft stays open.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
+If the member list or the selected user's assignments fail to load, use
+**Retry** beside the error. Retrying the member list preserves the assignment
+draft.
 If a selected custom role disappears or is disabled, **Remove unavailable
 roles** checks the saved assignments before clearing that selection. The draft
 keeps the other selections when the saved assignments still match. If they

@@ -15,6 +15,70 @@ import type {
 } from "@/api/access-control-client";
 
 afterEach(cleanup);
+
+it.each(["members", "assignments"] as const)(
+  "retries a failed %s read independently",
+  async (failedRead) => {
+    const getMembers = vi
+      .fn()
+      .mockResolvedValue([
+        { id: "member", displayName: "Ada", email: "ada@example.test" },
+      ]);
+    const getAssignments = vi
+      .fn()
+      .mockResolvedValue({ revision: 2, roleIds: ["reader"] });
+    const replaceAssignments = vi.fn();
+    const error = new Error("Network interrupted");
+    if (failedRead === "members") getMembers.mockRejectedValueOnce(error);
+    else getAssignments.mockRejectedValueOnce(error);
+    const client = {
+      getMembers,
+      getAssignments,
+      getEffective: async () => ({ grants: [] }),
+      replaceAssignments,
+    } as unknown as AccessControlClient;
+    const roles = [
+      { id: "reader", label: "Reader", enabled: true, protected: false },
+    ] as AccessRole[];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssignmentEditor
+          scope="tenant:101"
+          client={client}
+          roles={roles}
+          onSaved={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const selectMember = async () => {
+      await screen.findByRole("option", { name: "Ada — ada@example.test" });
+      fireEvent.change(screen.getByLabelText("User"), {
+        target: { value: "member" },
+      });
+    };
+    if (failedRead === "assignments") await selectMember();
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    if (failedRead === "assignments") {
+      const save = screen.getByRole("button", { name: "Save assignments" });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(replaceAssignments).not.toHaveBeenCalled();
+    }
+    fireEvent.click(retry);
+
+    if (failedRead === "members") await selectMember();
+    const reader = await screen.findByRole("checkbox", { name: "Reader" });
+    await vi.waitFor(() => expect(reader).toBeChecked());
+    expect(reader).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(getMembers).toHaveBeenCalledTimes(failedRead === "members" ? 2 : 1);
+    expect(getAssignments).toHaveBeenCalledTimes(
+      failedRead === "assignments" ? 2 : 1,
+    );
+  },
+);
+
 it("saves multiple custom roles without editing the protected role", async () => {
   const replaceAssignments = vi.fn().mockResolvedValue({ revision: 3 });
   const client = {

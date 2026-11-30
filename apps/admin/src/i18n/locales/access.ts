@@ -153,6 +153,16 @@ export const accessMessages = {
     "Select a user",
     "Selecione um usuário",
   ],
+  "Could not load workspace members.": [
+    "No se pudieron cargar los miembros del espacio.",
+    "Could not load workspace members.",
+    "Não foi possível carregar os membros do espaço.",
+  ],
+  "Could not load assignments for this user.": [
+    "No se pudieron cargar las asignaciones de este usuario.",
+    "Could not load assignments for this user.",
+    "Não foi possível carregar as atribuições deste usuário.",
+  ],
   "Custom roles": [
     "Roles personalizados",
     "Custom roles",
