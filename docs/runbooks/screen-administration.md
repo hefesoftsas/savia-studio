@@ -38,6 +38,14 @@ from the server. The draft stays open if the server cannot supply the current
 form. A stale native draft reports a version conflict before Studio evaluates
 its field migrations against the newer schema.
 
+Deleting a screen and reusing its identifier creates a separate form history.
+Studio checks the original screen identity when previewing, publishing, or
+restoring a form. If the screen was replaced, reload it before continuing to
+edit. This check also applies to saved designs for linked collections.
+
+Saving a linked layout preserves the existing source, capabilities, and
+server-managed binding metadata.
+
 Guided record forms use the active theme for question labels, hints, review,
 and save confirmation. Text and keyboard focus remain readable in both light
 and dark mode, including workspaces with custom branding.

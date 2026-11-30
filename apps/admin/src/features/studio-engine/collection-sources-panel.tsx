@@ -2649,14 +2649,21 @@ export function CollectionLayoutDesigner({
         "PUT",
         { ...submitted, version: submittedVersion },
       );
-      const saved = response?.data;
+      const receipt = response?.data;
       if (
-        !saved ||
-        saved.name !== submitted.name ||
-        saved.version !== submittedVersion + 1 ||
-        !saved.config?.fields
+        !receipt ||
+        receipt.name !== submitted.name ||
+        receipt.version !== submittedVersion + 1 ||
+        (submitted.created_at !== undefined &&
+          receipt.created_at !== undefined &&
+          receipt.created_at !== submitted.created_at) ||
+        !receipt.config?.fields
       )
         throw new Error(t("No se pudo completar la operación."));
+      const saved = {
+        ...receipt,
+        created_at: receipt.created_at ?? submitted.created_at,
+      };
       setDraft((current) => {
         if (current === submitted) return saved;
         const fields = { ...saved.config.fields };

@@ -3,7 +3,12 @@ import { beforeAll, afterAll, describe, it, expect } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import { readFileSync, readdirSync } from "node:fs";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
-import { createObject, publishSchema } from "../src/schema";
+import {
+  createObject,
+  deleteObject,
+  previewScreenDeletion,
+  publishSchema,
+} from "../src/schema";
 import {
   createRecord,
   deleteRecord,
@@ -253,6 +258,55 @@ describe("Record and metadata integrity under interleaved writes", () => {
     expect(
       (await getRecord(db, tenant, "publish_source", source.id))._version,
     ).toBe(1);
+  });
+  it("guards schema publication against a same-version replacement before commit", async () => {
+    const original = await object("schema_identity_race");
+    await db
+      .prepare(
+        "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+      )
+      .bind("2020-01-01T00:00:00.000Z", tenant, original.name)
+      .run();
+    const authoritative = await getObject(db, tenant, original.name);
+    const replacementConfig = makeConfig({
+      replacement: { type: "Textbox", label: "Replacement" },
+    });
+    const attempted = {
+      ...authoritative,
+      label: "Stale publication",
+    };
+    const preview = await previewScreenDeletion(db, tenant, original.name);
+
+    await expect(
+      publishSchema(
+        racing(async () => {
+          await deleteObject(db, tenant, original.name, {
+            deletionToken: preview.token,
+          });
+          await createObject(db, tenant, {
+            name: original.name,
+            label: "Replacement screen",
+            config: replacementConfig,
+          });
+          await db
+            .prepare(
+              "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+            )
+            .bind("2099-01-01T00:00:00.000Z", tenant, original.name)
+            .run();
+        }),
+        tenant,
+        original.name,
+        attempted,
+      ),
+    ).rejects.toThrow("Los datos cambiaron durante la operación");
+
+    expect(await getObject(db, tenant, original.name)).toMatchObject({
+      label: "Replacement screen",
+      version: 1,
+      created_at: "2099-01-01T00:00:00.000Z",
+      config: replacementConfig,
+    });
   });
   it("keeps a record in trash if metadata changes during its restore", async () => {
     const original = await object("restore_race");

@@ -1708,7 +1708,12 @@ function Editor({
   const [newFieldId, setNewFieldId] = useState("");
   const [paletteSearch, setPaletteSearch] = useState("");
   const versions = useQuery({
-    queryKey: ["object-versions", object.name, object.version],
+    queryKey: [
+      "object-versions",
+      object.name,
+      object.created_at,
+      object.version,
+    ],
     queryFn: ({ signal }) =>
       request(`/objects/${object.name}/versions`, "GET", undefined, { signal }),
     enabled: mode === "versions",
@@ -1938,6 +1943,9 @@ function Editor({
     if (
       saved?.name !== object.name ||
       saved.version !== (object.version ?? 1) + 1 ||
+      (object.created_at !== undefined &&
+        saved.created_at !== undefined &&
+        saved.created_at !== object.created_at) ||
       !saved.config?.fields
     ) {
       throw new Error(
@@ -2263,6 +2271,7 @@ function Editor({
                       {
                         targetVersion: v.version,
                         version: object.version ?? 1,
+                        created_at: object.created_at,
                       },
                     );
                     const restored = adoptPublication(response?.data);

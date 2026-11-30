@@ -56,6 +56,22 @@ const submittedSchemaVersion = (input: unknown) => {
     ? version
     : undefined;
 };
+export function assertSchemaIdentity(
+  current: StudioObject,
+  submitted: unknown,
+) {
+  if (!submitted || typeof submitted !== "object" || Array.isArray(submitted))
+    return;
+  const submittedVersion = submittedSchemaVersion(submitted);
+  const submittedCreatedAt = (submitted as { created_at?: unknown }).created_at;
+  if (
+    (submittedVersion !== undefined &&
+      submittedVersion !== (current.version ?? 1)) ||
+    (submittedCreatedAt !== undefined &&
+      submittedCreatedAt !== current.created_at)
+  )
+    throw new SchemaVersionConflict();
+}
 async function validateMetadataRelations(
   db: D1Database,
   tenant: string,
@@ -99,7 +115,11 @@ export async function createObject(
       "Los enlaces de colección se crean mediante el registro de fuentes.",
       422,
     );
-  const object = { ...objectSchema.parse(input), version: 1 } as StudioObject;
+  const object = {
+    ...objectSchema.parse(input),
+    version: 1,
+    created_at: new Date().toISOString(),
+  } as StudioObject;
   await validateMetadataRelations(db, tenant, object);
   if (
     await db
@@ -115,7 +135,7 @@ export async function createObject(
     ),
     db
       .prepare(
-        "INSERT INTO studio_objects(tenant_id,name,label,description,config,version) VALUES (?,?,?,?,?,1)",
+        "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
       )
       .bind(
         tenant,
@@ -123,6 +143,7 @@ export async function createObject(
         object.label,
         object.description,
         JSON.stringify(object.config),
+        object.created_at,
       ),
     db
       .prepare(
@@ -157,13 +178,8 @@ export async function previewSchema(
   restoreVersion?: number,
 ) {
   await assertLocalCollection(db, tenant, name);
-  const previous = await getObject(db, tenant, name),
-    submittedVersion = submittedSchemaVersion(input);
-  if (
-    submittedVersion !== undefined &&
-    submittedVersion !== (previous.version ?? 1)
-  )
-    throw new SchemaVersionConflict();
+  const previous = await getObject(db, tenant, name);
+  assertSchemaIdentity(previous, input);
   const next = objectSchema.parse({
       ...(input as object),
       name,
@@ -335,11 +351,15 @@ export async function publishSchema(
       409,
     );
   const nextVersion = (previous.version ?? 1) + 1,
-    definition = { ...next, version: nextVersion };
+    definition = {
+      ...next,
+      version: nextVersion,
+      created_at: previous.created_at,
+    };
   const g = guard(
     db,
-    "SELECT version=? FROM studio_objects WHERE tenant_id=? AND name=?",
-    [previous.version, tenant, name],
+    "SELECT version=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
+    [previous.version, previous.created_at, tenant, name],
   );
   const count = guard(
     db,

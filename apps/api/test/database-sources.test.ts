@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 import { createCollectionSourceApp } from "../src/studio/collection-sources";
 import type { DatabaseBridgeClient } from "../src/studio/database-bridge";
+import type { StudioObject } from "@savia/studio-shared/metadata";
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
     eager: true,
@@ -441,6 +442,154 @@ it("reports a stale linked form save as a version conflict before schema validat
     data: {
       version: current.version,
       config: { fields: current.config.fields },
+    },
+  });
+});
+
+it("rejects linked designer drafts from a replaced same-version screen identity", async () => {
+  const target = createCollectionSourceApp(
+    env.DB,
+    env.DOCUMENTS,
+    "linked-identity-conflict",
+    "owner",
+    KEY,
+    undefined,
+    undefined,
+    undefined,
+    bridge,
+  );
+  const scopedCall = (path: string, method = "GET", body?: unknown) =>
+    call(path, method, body, target);
+  const source = await scopedCall("sources", "POST", {
+    id: "linked_identity_conflict_source",
+    label: "Linked identity conflict",
+    kind: "postgres",
+    host: "db.internal",
+    database: "erp",
+    username: "writer",
+    password: "private",
+    writeEnabled: true,
+  });
+  expect(source.status, await source.clone().text()).toBe(201);
+  const boundResponse = await scopedCall("collection-bindings", "POST", {
+    name: "linked_identity_conflict",
+    label: "Linked identity conflict",
+    sourceId: "linked_identity_conflict_source",
+    resource: "orders",
+    fields: {
+      id: { type: "Textbox", label: "ID" },
+      name: { type: "Textbox", label: "Name" },
+    },
+  });
+  expect(boundResponse.status, await boundResponse.clone().text()).toBe(201);
+  const bound = ((await boundResponse.json()) as any).data as StudioObject;
+
+  const path = "objects/linked_identity_conflict";
+  const originalResponse = await scopedCall(path);
+  expect(originalResponse.status).toBe(200);
+  const original = ((await originalResponse.json()) as any)
+    .data as StudioObject & {
+    created_at: string;
+  };
+  expect(bound.created_at).toBe(original.created_at);
+  const replacementCreatedAt = "2026-11-29T00:00:00.000Z";
+  await env.DB.prepare(
+    "UPDATE studio_objects SET created_at=? WHERE tenant_id=? AND name=?",
+  )
+    .bind(replacementCreatedAt, "linked-identity-conflict", original.name)
+    .run();
+  const replacementResponse = await scopedCall(path);
+  const replacement = ((await replacementResponse.json()) as any)
+    .data as StudioObject & { created_at: string };
+  expect(replacement.version).toBe(original.version);
+  expect(replacement.created_at).toBe(replacementCreatedAt);
+
+  const staleDraft = {
+    ...original,
+    config: {
+      ...original.config,
+      fields: {
+        ...original.config.fields,
+        name: { ...original.config.fields.name, label: "Stale label" },
+      },
+    },
+  };
+  const stalePreview = await scopedCall(`${path}/preview`, "POST", {
+    object: staleDraft,
+  });
+  const staleVersionlessPreviewDraft = {
+    ...staleDraft,
+    version: undefined,
+  };
+  const staleVersionlessPreview = await scopedCall(`${path}/preview`, "POST", {
+    object: staleVersionlessPreviewDraft,
+  });
+  const stalePut = await scopedCall(path, "PUT", staleDraft);
+  expect([
+    stalePreview.status,
+    staleVersionlessPreview.status,
+    stalePut.status,
+  ]).toEqual([409, 409, 409]);
+
+  const versionlessPreviewDraft = { ...replacement } as Partial<
+    typeof replacement
+  >;
+  delete versionlessPreviewDraft.version;
+  delete (
+    versionlessPreviewDraft as typeof staleDraft & { created_at?: string }
+  ).created_at;
+  const versionlessPreview = await scopedCall(`${path}/preview`, "POST", {
+    object: versionlessPreviewDraft,
+  });
+  expect(
+    versionlessPreview.status,
+    await versionlessPreview.clone().text(),
+  ).toBe(200);
+
+  const currentDraft = {
+    ...replacement,
+    config: {
+      ...replacement.config,
+      fields: {
+        ...replacement.config.fields,
+        name: {
+          ...replacement.config.fields.name,
+          label: "Current label",
+        },
+      },
+    },
+  };
+  const protectedBindingDraft = {
+    ...currentDraft,
+    config: {
+      ...currentDraft.config,
+      studio: {
+        ...currentDraft.config.studio,
+        collection: {
+          ...currentDraft.config.studio.collection,
+          resource: "other_resource",
+        },
+      },
+    },
+  };
+  const protectedBindingPreview = await scopedCall(`${path}/preview`, "POST", {
+    object: protectedBindingDraft,
+  });
+  expect(protectedBindingPreview.status).toBe(422);
+  const currentPut = await scopedCall(path, "PUT", currentDraft);
+  expect(currentPut.status, await currentPut.clone().text()).toBe(200);
+  expect(await currentPut.json()).toMatchObject({
+    data: {
+      created_at: replacementCreatedAt,
+      version: (replacement.version ?? 1) + 1,
+      config: { fields: { name: { label: "Current label" } } },
+    },
+  });
+  const persisted = await scopedCall(path);
+  expect(await persisted.json()).toMatchObject({
+    data: {
+      created_at: replacementCreatedAt,
+      config: { fields: { name: { label: "Current label" } } },
     },
   });
 });
