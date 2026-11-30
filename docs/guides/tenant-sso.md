@@ -12,6 +12,8 @@ In the tenant's identity provider, create a SAML application for Savia and colle
 
 Studio checks the email domain before saving. A domain label can contain
 hyphens between letters or digits, as in `sales-team.example`.
+The form pauses editing while a save or removal is pending. A successful save
+shows the stored settings. If a save fails, Studio keeps the draft for retry.
 
 Save the settings, then use the displayed service provider values in the identity provider:
 
