@@ -1,6 +1,17 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { IdentityClient } from "./identity-client";
 import type { ApiClient } from "./api-client";
+
+function delayed<T>() {
+  let resolve!: (result: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 describe("IdentityClient", () => {
   it("coalesces concurrent list calls into a single network request", async () => {
@@ -69,6 +80,108 @@ describe("IdentityClient", () => {
 
     expect(get).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["success", "unconfirmed failure"])(
+    "uses a new list request after an overlapping write ends with %s",
+    async (outcome) => {
+      const oldList = { data: [{ id: "p1", displayName: "Before" }] };
+      const newList = { data: [{ id: "p1", displayName: "After" }] };
+      const write = delayed<{ data: { id: string } }>();
+      const pendingRead = delayed<typeof oldList>();
+      const get = vi
+        .fn()
+        .mockReturnValueOnce(pendingRead.promise)
+        .mockResolvedValue(newList);
+      const patch = vi.fn().mockReturnValue(write.promise);
+      const client = new IdentityClient({ get, patch } as unknown as ApiClient);
+
+      const saving = client.update("p1", { firstName: "After" });
+      const duringSave = client.list(true);
+      if (outcome === "success") {
+        write.resolve({ data: { id: "p1" } });
+        await saving;
+      } else {
+        const failure = new Error("Response lost");
+        write.reject(failure);
+        await expect(saving).rejects.toBe(failure);
+      }
+
+      const afterSave = client.list(true);
+      pendingRead.resolve(oldList);
+      expect(await duringSave).toEqual(newList.data);
+      expect(await afterSave).toEqual(newList.data);
+      expect(await client.list()).toEqual(newList.data);
+      expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("keeps an initial users query current when a save finishes before its response", async () => {
+    const pending = delayed<{ data: { id: string }[] }>();
+    const current = { data: [{ id: "new" }] };
+    const get = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(current);
+    const patch = vi.fn().mockResolvedValue({ data: { id: "p1" } });
+    const client = new IdentityClient({ get, patch } as unknown as ApiClient);
+    const queryClient = new QueryClient();
+    const queryKey = ["users", "getList"];
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => client.list(true),
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(get).toHaveBeenCalledOnce();
+      await client.update("p1", { firstName: "Updated" });
+      const refresh = queryClient.invalidateQueries({ queryKey });
+      pending.resolve({ data: [{ id: "old" }] });
+      await refresh;
+
+      expect(observer.getCurrentResult().data).toEqual(current.data);
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it.each(["success", "failure"])(
+    "retains the newer list request when the superseded one ends with %s",
+    async (outcome) => {
+      const freshList = { data: [{ id: "new" }] };
+      const superseded = delayed<{ data: { id: string }[] }>();
+      const latest = delayed<typeof freshList>();
+      const get = vi
+        .fn()
+        .mockReturnValueOnce(superseded.promise)
+        .mockReturnValue(latest.promise);
+      const client = new IdentityClient({ get } as unknown as ApiClient);
+
+      const oldRead = client.list(true);
+      client.invalidateList();
+      const latestRead = client.list(true);
+      if (outcome === "success") {
+        superseded.resolve({ data: [{ id: "old" }] });
+        await Promise.resolve();
+      } else {
+        const failure = new Error("Superseded request failed");
+        superseded.reject(failure);
+        await expect(oldRead).rejects.toBe(failure);
+      }
+
+      const coalesced = client.list(true);
+      latest.resolve(freshList);
+      await expect(Promise.all([latestRead, coalesced])).resolves.toEqual([
+        freshList.data,
+        freshList.data,
+      ]);
+      if (outcome === "success")
+        await expect(oldRead).resolves.toEqual(freshList.data);
+      expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
 });
 
 it("bypasses the list TTL for realtime refetches while coalescing requests", async () => {

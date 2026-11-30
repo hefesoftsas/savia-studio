@@ -250,12 +250,16 @@ destination tenants so authorized subscribers can refresh membership data.
 The tenant administrator's users list uses these scoped updates to refresh
 its rows and active-user count. Suspending, reactivating, or deleting a user
 also publishes a scoped update to the user's tenant.
+After a user change finishes, an in-flight list request that started before
+the change finished uses a fresh result before showing the users.
 Profile and email-verification changes publish updates to the user's tenant
 and the platform list, including changes made by a tenant administrator.
 Tenant administrators also receive those updates in the user detail and
 editor. The editor preserves unsaved changes and offers to reload the record.
 Events for other users do not interrupt the current edit.
 Switching records clears the previous record's notice and any queued refresh.
+Leaving the user editor or switching records also cancels pending realtime
+reloads and transfer verification reads for the previous user.
 If the reload fails temporarily, the editor keeps the draft and the reload
 action. A successful reload discards the draft if the editor stayed untouched
 while it loaded. Edits made during the reload are preserved.

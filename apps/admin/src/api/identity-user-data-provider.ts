@@ -205,14 +205,16 @@ export function createIdentityUserDataProvider(
     },
 
     async getOne(_resource: string, params: GetOneParams) {
-      return { data: toUserRecord(await client.get(String(params.id))) };
+      return {
+        data: toUserRecord(await client.get(String(params.id), params.signal)),
+      };
     },
 
     async getMany(_resource: string, params: GetManyParams) {
       return {
         data: await Promise.all(
           params.ids.map(async (id: Identifier) =>
-            toUserRecord(await client.get(String(id))),
+            toUserRecord(await client.get(String(id), params.signal)),
           ),
         ),
       };
