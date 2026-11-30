@@ -685,3 +685,55 @@ it("ignores a late action result after the page scope switches", async () => {
     "pageName=second_page",
   );
 });
+
+it.each(["quote", "updated-quote"])(
+  "checks pending validation after a same-page metadata refresh (operation: %s)",
+  async (operationId) => {
+    const validation = deferred<void>();
+    state.formValidation = validation.promise;
+    state.formValues = { reference: "DRAFT" };
+    requestPageApi.mockResolvedValue({ data: [] });
+    executeRequestPageAction.mockResolvedValue(run("quote_page", "Cotizada"));
+    const object = page("quote_page");
+    const view = render(<RequestPage object={object} />);
+    await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+    const submit = () => screen.getByRole("button", { name: "Ejecutar" });
+    fireEvent.click(submit());
+
+    const nextObject = {
+      ...object,
+      config: {
+        ...config,
+        studio: {
+          ...config.studio,
+          requestPage: {
+            ...config.studio.requestPage,
+            actions: [
+              {
+                ...config.studio.requestPage.actions[0],
+                operationId,
+                label: "Cotización actualizada",
+              },
+            ],
+          },
+        },
+      },
+    } as unknown as StudioObject;
+    view.rerender(<RequestPage object={nextObject} />);
+    await act(async () => validation.resolve());
+    if (operationId === "updated-quote") {
+      expect(executeRequestPageAction).not.toHaveBeenCalled();
+      state.formValidation = null;
+      fireEvent.click(submit());
+    }
+    await waitFor(() =>
+      expect(executeRequestPageAction).toHaveBeenCalledExactlyOnceWith(
+        "quote_page",
+        expect.objectContaining({ id: "quote", operationId }),
+        { reference: "DRAFT" },
+        "live",
+        expect.any(String),
+      ),
+    );
+  },
+);

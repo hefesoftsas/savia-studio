@@ -164,10 +164,11 @@ offers the save action, submitting again starts a new attempt.
 Step-by-step and conversational forms also discard it when the user leaves the
 step, question, or review where it started. Returning to the final step or
 review requires a fresh confirmation to save.
-In Studio quote forms, changing the execution mode or selected products discards
-pending validation. Opening Results in the quote wizard does the same. The form
-keeps the draft and awaits a new submission. Quote executions already started
-continue and show their results.
+In Studio quote forms, changing the execution mode or selected products, opening
+Results, or refreshing action definitions discards pending validation. The form
+keeps the draft and awaits a new submission. Changes to the field schema or
+wizard settings also invalidate pending validation. Quote executions already
+started continue and show their results.
 Related-record tables load each visible row independently and refresh the
 affected row after a record notice. A deleted or inaccessible row hides its
 old values and cannot be edited until a read succeeds. Other rows stay available.

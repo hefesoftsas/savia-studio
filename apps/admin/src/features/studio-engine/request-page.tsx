@@ -199,11 +199,23 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const error = accessError || executionError || resultsError;
   const [values, setValues] = useState<Record<string, unknown>>({}),
     [formVersion, setFormVersion] = useState(0);
+  const validationSettings = canonicalJson([
+    config.actions.map(({ id, kind, operationId, input, output }) => [
+      id,
+      kind,
+      operationId,
+      input,
+      output,
+    ]),
+    object.config.fields,
+    object.config.studio?.wizard,
+  ]);
   const validation = useFormValidationScope(
     scopeKey,
     formVersion,
     formVisible,
     mode,
+    validationSettings,
     ...selected,
   );
   const [busy, setBusy] = useState(false);
