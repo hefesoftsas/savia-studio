@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { render } from "@/features/studio-engine/test/locale-test-render";
+import { PlatformConsoleContext } from "@/features/tenants/platform-console";
 import { StudioTenantCredentialsSection } from "./studio-tenant-credentials-section";
 
 afterEach(cleanup);
@@ -57,16 +58,46 @@ function credentialsFixture() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const open = (path = "/service-credentials?tenantId=101") =>
+  const open = (
+    path = "/service-credentials?tenantId=101",
+    platformConsole = false,
+  ) =>
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[path]}>
-          <StudioTenantCredentialsSection services={services} />
+          <PlatformConsoleContext.Provider value={platformConsole}>
+            <StudioTenantCredentialsSection services={services} />
+          </PlatformConsoleContext.Provider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
   return { get, request, workspaces, open };
 }
+
+it("excludes the reserved tenant from workspace credentials in the platform console", async () => {
+  const { get, open, request, workspaces } = credentialsFixture();
+  get.mockResolvedValue({
+    data: [
+      {
+        id: "tenant:0",
+        tenantId: 0,
+        label: "Plataforma",
+        kind: "platform",
+        apiBasePath: "/v1/studio/0",
+      },
+      ...workspaces,
+    ],
+  });
+  open("/service-credentials?tenantId=0&tab=sources", true);
+
+  expect(
+    await screen.findByRole("option", { name: "Workspace 101" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Plataforma" })).toBeNull();
+  expect(request.mock.calls.map(([path]) => path)).not.toEqual(
+    expect.arrayContaining([expect.stringMatching(/^\/v1\/studio\/0\//)]),
+  );
+});
 
 it("clears the Geoapify draft and reads and writes the newly selected workspace", async () => {
   const { open, request } = credentialsFixture();

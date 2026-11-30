@@ -2,6 +2,7 @@ import { useLogoutPending } from "@/auth/logout-progress";
 import { LogoutTransition } from "./logout-transition";
 import { TenantScopeBoundary } from "@/features/tenants/tenant-scope-boundary";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import { usePlatformConsole } from "@/features/tenants/platform-console";
 import { BrandingRealtimeSync } from "@/realtime/branding-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
@@ -246,7 +247,9 @@ function RouteScreenContextSync() {
 
 export const Layout = (props: CoreLayoutProps) => {
   const { pathname, search } = useLocation();
+  const platformConsole = usePlatformConsole();
   const hasModuleNavigation =
+    !platformConsole &&
     !isSaviaFlowsDisabled() &&
     (pathname === "/savia-flows" || pathname.startsWith("/savia-flows/"));
   const closingSession = useLogoutPending();
@@ -314,11 +317,14 @@ export const Layout = (props: CoreLayoutProps) => {
                 id="header-actions"
                 className="flex min-w-0 shrink-0 items-center gap-1"
               >
-                <NotificationBell />
-                {/* Keep the assistant immediately available without covering mobile form actions. */}
-                <Suspense fallback={null}>
-                  <AssistantBar />
-                </Suspense>
+                {!platformConsole && (
+                  <>
+                    <NotificationBell />
+                    <Suspense fallback={null}>
+                      <AssistantBar />
+                    </Suspense>
+                  </>
+                )}
               </div>
             </header>
             <ErrorBoundary

@@ -100,11 +100,20 @@ confirms a folder was created, Update list retries loading the tree if needed.
 
 Studio routes use `/v1/studio/<tenantId>/api/*`; navigation uses `tenantId`.
 
-The reserved platform workspace is tenant `0`. Only platform administrators can
-open it. Its detail page is read-only and links to the platform users list.
-Other workspaces require an active tenant and authorized membership or
-platform administration. Custom access policies remain tenant-scoped. Global
-`platform` administration is a privilege scope, not a separate data workspace.
+Tenant `0` is reserved for platform administration. Its detail page is
+read-only and links to the platform users list. The platform console opens at
+**Tenants** and keeps tenant, user, role, account, and shared service settings
+available. In the hosted platform console, operational links such as
+Appointments, Pages, My Day, and Office return to tenant management. Local
+deployments and branch Previews without dedicated tenant domains still support
+[same-origin Bookings links](tenant-booking.md).
+
+To configure screens or data sources for an active commercial tenant, open its
+**Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,
+Plugin Studio, and the workspace credentials selector accept commercial tenants
+only. A Studio or Plugin Studio link from the console must include a commercial
+tenant ID. Commercial workspaces require authorized membership or platform
+administration. Custom access policies remain tenant-scoped.
 
 The tenant settings editor enables saving when the name or active status has
 changed. Surrounding whitespace in the name does not count as a change.

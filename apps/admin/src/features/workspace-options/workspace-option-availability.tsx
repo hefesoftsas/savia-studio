@@ -29,16 +29,19 @@ export function useWorkspaceOptionAvailability() {
 
 export function WorkspaceOptionAvailabilityProvider({
   apiClient,
+  enabled = true,
   children,
-}: PropsWithChildren<{ apiClient: ApiClient }>) {
+}: PropsWithChildren<{ apiClient: ApiClient; enabled?: boolean }>) {
   const tenant = useCurrentTenant();
   const generation = useSessionGeneration();
   const paused = useSessionReadsPaused();
   const tenantId = tenant.id;
+  const ready =
+    enabled && !paused && (!tenant.isDedicated || tenantId !== null);
   const query = useQuery({
     queryKey: [...workspaceOptionAvailabilityKey, generation, tenantId],
-    enabled: !paused && (!tenant.isDedicated || tenantId !== null),
-    subscribed: !paused,
+    enabled: ready,
+    subscribed: enabled && !paused,
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       const { data } = await apiClient.get<AvailabilityResponse>(
@@ -56,7 +59,6 @@ export function WorkspaceOptionAvailabilityProvider({
       return data;
     },
   });
-  const ready = !paused && (!tenant.isDedicated || tenantId !== null);
   return (
     <AvailabilityContext.Provider
       value={{

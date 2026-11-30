@@ -76,6 +76,8 @@ import { ApiClientError } from "@/api/api-client";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { isOfflineError } from "@/offline/offline-error";
 import { normalizeTenantSlug } from "@savia/tenant-host";
+import { studioHref } from "@/features/studio/studio-navigation";
+import { usePlatformConsole } from "./platform-console";
 
 const tenantDeletionResultUnknown =
   "Deletion did not return a result. Refresh the tenant list to check its status before retrying.";
@@ -768,6 +770,7 @@ function TenantSettingsToolbar() {
 
 function TenantEditSections() {
   const record = useRecordContext<TenantRecord>();
+  const platformConsole = usePlatformConsole();
   const { save } = useSaveContext();
   const { apiClient } = useAppServices();
   const t = useMessages(tenantSettingsMessages);
@@ -868,6 +871,15 @@ function TenantEditSections() {
             <p className="max-w-prose text-sm text-muted-foreground">
               {t("Configure the tools available to this tenant.")}
             </p>
+            {platformConsole && record.isActive && (
+              <Button asChild variant="outline" className="justify-self-start">
+                <LinkBase
+                  to={studioHref({ tenantId: record.id, view: "admin" })}
+                >
+                  {t("Open tenant in Studio")}
+                </LinkBase>
+              </Button>
+            )}
           </header>
           <TenantOfficeSettings />
           <div className="border-t pt-6">

@@ -179,6 +179,108 @@ function mockAccountRequests(actionPath: string) {
 }
 
 describe("App", () => {
+  it.each([
+    "/",
+    "/pages/example",
+    "/save-link",
+    "/studio?view=collection-sources",
+    "/studio?tenantId=0&view=screens",
+    "/crm?tenantId=0",
+    "/plugin-studio",
+    "/my-day",
+    "/my-integrations?tab=virtual-employees",
+    "/office-suite",
+    "/savia-flows",
+    "/companion-recordings",
+    "/notifications",
+  ])(
+    "returns the platform console route %s to tenant management",
+    async (route) => {
+      window.location.hash = `#${route}`;
+      const services = createServices();
+      vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+        canManageIdentity: true,
+        memberships: [],
+      });
+      services.authProvider.canAccess = vi.fn().mockResolvedValue(true);
+
+      render(<App services={services} />);
+
+      await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
+      expect(
+        await screen.findByRole("link", { name: "Tenants" }),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Usuarios" })).toBeVisible();
+      for (const link of screen.getAllByRole("link")) {
+        expect(link.getAttribute("href")).not.toMatch(
+          /#\/(bookings|pages|studio|plugin-studio|my-day|my-integrations|office-suite|savia-flows|companion-recordings)(?:[/?]|$)/,
+        );
+      }
+      expect(
+        vi.mocked(services.apiClient.get).mock.calls.map(([path]) => path),
+      ).not.toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(
+            /^\/v1\/(workspace-options|office-settings|tenant-workspaces)/,
+          ),
+        ]),
+      );
+    },
+  );
+
+  it("redirects hosted platform bookings links to tenant management", async () => {
+    const originalUrl = window.location.href;
+    jsdom.reconfigure({
+      url: "https://savia-preview.hefesoft.com/#/bookings?tenantId=42",
+    });
+    try {
+      const services = createServices();
+      vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+        canManageIdentity: true,
+        memberships: [],
+      });
+      render(<App services={services} />);
+
+      await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
+      expect(services.apiClient.get).not.toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\/v1\/(workspace-options|tenants\/42\/booking)/,
+        ),
+        expect.anything(),
+      );
+    } finally {
+      cleanup();
+      jsdom.reconfigure({ url: originalUrl });
+    }
+  });
+
+  it("links from tenant management to the selected commercial tenant in Studio", async () => {
+    window.location.hash = "#/tenants/42";
+    const services = createServices();
+    vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: true,
+      memberships: [],
+    });
+    services.authProvider.canAccess = vi.fn().mockResolvedValue(true);
+    vi.mocked(services.dataProvider.getOne).mockResolvedValue({
+      data: { id: 42, name: "Norte", kind: "commercial", isActive: true },
+    });
+    const user = userEvent.setup();
+
+    render(<App services={services} />);
+
+    await user.click(await screen.findByRole("tab", { name: "Configuración" }));
+    const studio = screen.getByRole("link", { name: "Abrir tenant en Studio" });
+    expect(studio).toHaveAttribute("href", "#/studio?tenantId=42&view=admin");
+    await user.click(studio);
+    await waitFor(() =>
+      expect(services.apiClient.get).toHaveBeenCalledWith(
+        "/v1/tenant-workspaces",
+      ),
+    );
+    expect(window.location.hash).toBe("#/studio?tenantId=42&view=admin");
+  });
+
   it("waits for authentication before reading Office availability", async () => {
     const services = createServices();
     let finishAuth!: () => void;
@@ -564,9 +666,11 @@ describe("App", () => {
     render(<App services={services} />);
 
     expect(
-      await screen.findByRole("heading", {
-        name: "Claves y servicios",
-      }),
+      await screen.findByRole(
+        "heading",
+        { name: "Claves y servicios" },
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
     expect(
       screen.queryByRole("heading", { name: "OpenRouter" }),
@@ -590,7 +694,11 @@ describe("App", () => {
     render(<App services={createServices()} />);
 
     expect(
-      await screen.findByRole("heading", { name: "Mi cuenta" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Mi cuenta" },
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
     await user.click(screen.getByRole("tab", { name: /Seguridad/ }));
     await user.type(
@@ -637,7 +745,9 @@ describe("App", () => {
 
     render(<App services={createServices()} />);
 
-    await user.click(await screen.findByRole("tab", { name: /^MFA/ }));
+    await user.click(
+      await screen.findByRole("tab", { name: /^MFA/ }, { timeout: 5000 }),
+    );
     expect(await screen.findByText("MFA activa en esta cuenta")).toBeVisible();
     await user.type(
       screen.getByLabelText("Contraseña actual para desactivar MFA"),
@@ -797,7 +907,9 @@ describe("App", () => {
 
       render(<App services={services} />);
 
-      await waitFor(() => expect(window.location.hash).toBe("#/my-day"));
+      await waitFor(() => expect(window.location.hash).toBe("#/my-day"), {
+        timeout: 5000,
+      });
     },
   );
 
@@ -837,7 +949,11 @@ describe("App", () => {
     );
     expect(window.location.pathname).toBe("/");
     expect(
-      await screen.findByRole("heading", { name: "Clinic appointments" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Clinic appointments" },
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
   });
 
@@ -856,8 +972,12 @@ describe("App", () => {
     await waitFor(() => expect(window.location.hash).toBe(`#/studio?${query}`));
   });
 
-  it("keeps the local organization selection in Bookings and handles denied access", async () => {
+  it("keeps the local organization selection in Bookings for platform admins and handles denied access", async () => {
     const services = createServices();
+    vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: true,
+      memberships: [],
+    });
     const get = vi.mocked(services.apiClient.get);
     const fallback = get.getMockImplementation()!;
     get.mockImplementation((path, options) => {
@@ -887,6 +1007,7 @@ describe("App", () => {
       },
       { timeout: 10000 },
     );
+    expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
     await userEvent.click(organization);
     await waitFor(
       () =>

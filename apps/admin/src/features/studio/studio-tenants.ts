@@ -22,3 +22,12 @@ export function selectStudioTenant(
   }
   return tenants.length === 1 ? tenants[0] : undefined;
 }
+
+/** Tenants that can be opened as operational Studio workspaces. */
+export function operationalStudioTenants(
+  tenants: StudioTenant[],
+): StudioTenant[] {
+  return tenants.filter(
+    (tenant) => tenant.tenantId !== 0 && tenant.kind !== "platform",
+  );
+}

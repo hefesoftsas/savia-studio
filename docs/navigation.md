@@ -2,7 +2,9 @@
 
 Owner: Platform UI team. Reviewed: 2026-09-19.
 
-The default sidebar separates daily work, application building, workspace administration, and platform administration. Industry-specific pages remain configurable solution content; the platform loads them through installed packages.
+The commercial workspace sidebar separates daily work, application building,
+and administration. Industry-specific pages remain configurable solution
+content that Savia loads through installed packages.
 
 | Area           | Default destinations                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -10,6 +12,11 @@ The default sidebar separates daily work, application building, workspace admini
 | Build          | Screens, data sources, workflows, integrations/API, Savia Request, AI employees, connections, packages/extensions |
 | Administration | Users, roles and permissions, keys/services, workspace identity, domain history                                   |
 | Platform       | Tenants, when permitted                                                                                           |
+
+The platform console opens at **Tenants** and shows administration and shared
+configuration, including the Savia Request catalog. Open a commercial tenant's
+**Configuration** tab to go to its screens and data sources in Studio. See
+[tenant workspace isolation](guides/tenant-isolation.md).
 
 Personal account actions include profile, personal connections, appearance, language, installation and sign-out. Installation has one persistent location. Appearance uses the existing server-backed preferences. The data-domain selector displays the current domain name and truncates on narrow screens.
 

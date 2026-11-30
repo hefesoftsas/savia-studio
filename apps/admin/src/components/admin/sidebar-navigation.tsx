@@ -1,5 +1,9 @@
 import { useOfficeAvailability } from "@/features/office-settings/office-availability";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
+import {
+  isPlatformConsoleRoute,
+  usePlatformConsole,
+} from "@/features/tenants/platform-console";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { useMemo } from "react";
 import {
@@ -253,6 +257,7 @@ export function useVisibleSidebarNavigation(): {
   layout: SidebarNavigationLayout;
   itemsById: Partial<Record<SidebarNavigationItemId, SidebarNavigationItem>>;
 } {
+  const platformConsole = usePlatformConsole();
   const office = useOfficeAvailability();
   const availability = useWorkspaceOptionAvailability();
   const hasWorkspaceOptionProvider = availability !== null;
@@ -280,6 +285,11 @@ export function useVisibleSidebarNavigation(): {
     }
 
     const visibleItemIds = sidebarNavigationItemIds.filter((id) => {
+      if (
+        platformConsole &&
+        !isPlatformConsoleRoute(navigationDefinitions[id].route)
+      )
+        return false;
       if (id === "office-suite" && !office.enabled) return false;
       if (hasWorkspaceOptionProvider) {
         if (id === "bookings" && !workspaceOptions?.bookingTenantIds.length)
@@ -362,6 +372,7 @@ export function useVisibleSidebarNavigation(): {
     location.pathname,
     location.search,
     permissions,
+    platformConsole,
     resources,
     translate,
   ]);

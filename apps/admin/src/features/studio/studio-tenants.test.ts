@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { selectStudioTenant, type StudioTenant } from "./studio-tenants";
+import {
+  operationalStudioTenants,
+  selectStudioTenant,
+  type StudioTenant,
+} from "./studio-tenants";
 
 const tenants: StudioTenant[] = [
   {
@@ -26,5 +30,9 @@ describe("Studio tenant selection", () => {
 
   it("does not invent a tenant when the requested id is absent", () => {
     expect(selectStudioTenant(tenants, 9)).toBeUndefined();
+  });
+
+  it("omits the reserved platform workspace from operational Studio catalogs", () => {
+    expect(operationalStudioTenants(tenants)).toEqual([tenants[1]]);
   });
 });

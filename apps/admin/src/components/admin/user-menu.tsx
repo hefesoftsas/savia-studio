@@ -17,6 +17,7 @@ import {
 import { ChevronsUpDown, ExternalLink, LogOut, Plug } from "lucide-react";
 import { usePwaInstall, PwaInstallButton } from "@/pwa";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
+import { usePlatformConsole } from "@/features/tenants/platform-console";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -60,6 +61,7 @@ export function UserMenu({ children }: UserMenuProps) {
   const translate = useTranslate();
   const { isMobile } = useSidebar();
   const currentTenant = useCurrentTenant();
+  const platformConsole = usePlatformConsole();
 
   const [open, setOpen] = useState(false);
   const { isInstalled } = usePwaInstall();
@@ -174,23 +176,25 @@ export function UserMenu({ children }: UserMenuProps) {
             ) : null}
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="my-1" />
-          <DropdownMenuItem
-            asChild
-            onClick={handleClose}
-            className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium"
-          >
-            <Link to="/my-integrations?tab=connections">
-              <Plug
-                aria-hidden="true"
-                className="size-4 text-muted-foreground"
-              />
-              <span>
-                {translate("savia.userMenu.myConnections", {
-                  _: "Mis conexiones",
-                })}
-              </span>
-            </Link>
-          </DropdownMenuItem>
+          {!platformConsole && (
+            <DropdownMenuItem
+              asChild
+              onClick={handleClose}
+              className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium"
+            >
+              <Link to="/my-integrations?tab=connections">
+                <Plug
+                  aria-hidden="true"
+                  className="size-4 text-muted-foreground"
+                />
+                <span>
+                  {translate("savia.userMenu.myConnections", {
+                    _: "Mis conexiones",
+                  })}
+                </span>
+              </Link>
+            </DropdownMenuItem>
+          )}
           <AppearancePanel />
           {children}
           {Children.count(children) > 0 ? (
