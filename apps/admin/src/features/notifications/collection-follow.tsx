@@ -14,14 +14,27 @@ import {
   getSessionReadsPaused,
   useSessionReadsPaused,
 } from "@/auth/logout-progress";
-import { notificationClient, type NotificationClient } from "./client";
+import { createCollectionFollowClient } from "./client";
 import { notificationReadKey } from "./queries";
 
+type FollowClient = ReturnType<typeof createCollectionFollowClient>;
 type FollowChange = {
   sessionGeneration: number;
+  tenantId?: number;
+  client: FollowClient;
   collection: string;
   following: boolean;
 };
+
+function followKey(
+  sessionGeneration: number,
+  kind: "follow" | "follows",
+  tenantId?: number,
+) {
+  return tenantId === undefined
+    ? notificationReadKey(sessionGeneration, kind)
+    : notificationReadKey(sessionGeneration, kind, String(tenantId));
+}
 
 function canChangeFollow(sessionGeneration: number) {
   return (
@@ -31,28 +44,30 @@ function canChangeFollow(sessionGeneration: number) {
 
 export function CollectionFollow({
   collection,
-  client = notificationClient,
+  tenantId,
+  client = createCollectionFollowClient(tenantId),
 }: {
   collection: string;
-  client?: NotificationClient;
+  tenantId?: number;
+  client?: FollowClient;
 }) {
   const translate = useTranslate();
   const t = (key: string) => translate(`savia.notificationInbox.${key}`);
   const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
   const readsPaused = useSessionReadsPaused();
-  const queryKey = notificationReadKey(sessionGeneration, "follows");
-  const mutationKey = notificationReadKey(
-    sessionGeneration,
-    "follow",
+  const queryKey = followKey(sessionGeneration, "follows", tenantId);
+  const mutationKey = [
+    ...followKey(sessionGeneration, "follow", tenantId),
     collection,
-  );
+  ];
   const mutationFilter = { mutationKey, exact: true };
   const busy = useIsMutating(mutationFilter) > 0;
   const follows = useQuery({
     queryKey,
     enabled: !readsPaused,
     subscribed: !readsPaused,
+    meta: { discardOnNotFound: true },
     queryFn: ({ signal }) => client.follows(signal),
   });
   const following = follows.data?.includes(collection) ?? false;
@@ -62,15 +77,19 @@ export function CollectionFollow({
       if (!canChangeFollow(target.sessionGeneration))
         throw new Error("Follow action requires an active session");
       return target.following
-        ? client.follow(target.collection)
-        : client.unfollow(target.collection);
+        ? target.client.follow(target.collection)
+        : target.client.unfollow(target.collection);
     },
     onSettled: async (_result, error, target) => {
       const isCurrent = () =>
         target.sessionGeneration === getSessionGeneration();
       if (!isCurrent()) return;
       const filter = {
-        queryKey: notificationReadKey(target.sessionGeneration, "follows"),
+        queryKey: followKey(
+          target.sessionGeneration,
+          "follows",
+          target.tenantId,
+        ),
         exact: true,
       };
       if (!error) {
@@ -97,6 +116,7 @@ export function CollectionFollow({
   const actionFailed =
     !readsPaused &&
     mutation.isError &&
+    mutation.variables?.tenantId === tenantId &&
     mutation.variables?.collection === collection &&
     mutation.variables?.sessionGeneration === sessionGeneration;
 
@@ -106,6 +126,8 @@ export function CollectionFollow({
     if (!current || queryClient.isMutating(mutationFilter)) return;
     mutation.mutate({
       sessionGeneration,
+      tenantId,
+      client,
       collection,
       following: !current.includes(collection),
     });

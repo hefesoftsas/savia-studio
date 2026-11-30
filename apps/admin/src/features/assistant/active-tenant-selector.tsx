@@ -1,7 +1,23 @@
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { AssistantActiveTenant } from "@/api/assistant-configuration-client";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
+import { useMessages } from "@/i18n/core";
+
+const messages = {
+  loadFailed: [
+    "No fue posible cargar los tenants.",
+    "Could not load workspaces.",
+    "Não foi possível carregar os espaços de trabalho.",
+  ],
+  retry: ["Reintentar", "Retry", "Tentar novamente"],
+  retrying: ["Reintentando…", "Retrying…", "Tentando novamente…"],
+} as const;
 
 export type ActiveTenantClient = {
   activeTenant: () => Promise<AssistantActiveTenant>;
@@ -13,9 +29,43 @@ export function ActiveTenantSelector({
 }: {
   client: ActiveTenantClient;
 }) {
-  const [state, setState] = useState<AssistantActiveTenant | null>(null);
+  const t = useMessages(messages);
+  const sessionGeneration = useSessionGeneration();
+  const requestGeneration = useRef(0);
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const mounted = useRef(false);
+  const savingRef = useRef(false);
+  const [state, setState] = useState<{
+    sessionGeneration: number;
+    value: AssistantActiveTenant;
+  } | null>(null);
+  const [loadError, setLoadError] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadActiveTenant = useCallback(async () => {
+    if (savingRef.current) return;
+    const request = ++requestGeneration.current;
+    const isCurrent = () =>
+      request === requestGeneration.current &&
+      sessionGeneration === getSessionGeneration() &&
+      clientRef.current === client &&
+      mounted.current;
+    setLoading(true);
+    try {
+      const next = await client.activeTenant();
+      if (!isCurrent()) return;
+      setState({ sessionGeneration, value: next });
+      setLoadError(null);
+    } catch {
+      if (!isCurrent()) return;
+      setLoadError(sessionGeneration);
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
+  }, [client, sessionGeneration]);
 
   const updateActive = (tenantId: number) => {
     if (client.setActiveTenant) return client.setActiveTenant(tenantId);
@@ -23,46 +73,79 @@ export function ActiveTenantSelector({
   };
 
   useEffect(() => {
-    let active = true;
-    void client.activeTenant().then(
-      (next) => {
-        if (active) setState(next);
-      },
-      () => {
-        if (active) setState({ tenants: [] });
-      },
-    );
+    mounted.current = true;
+    savingRef.current = false;
+    setState(null);
+    setLoadError(null);
+    setSaving(false);
+    setError(null);
+    void loadActiveTenant();
     return () => {
-      active = false;
+      mounted.current = false;
+      requestGeneration.current++;
     };
-  }, [client]);
+  }, [loadActiveTenant]);
 
   useRealtimeRefresh({
     topics: ["account"],
     blocked: saving,
-    refresh: async () => setState(await client.activeTenant()),
+    refresh: loadActiveTenant,
   });
 
-  const tenants = state?.tenants ?? [];
-  const activeTenantId = state?.activeTenantId;
+  const currentState =
+    state?.sessionGeneration === sessionGeneration ? state.value : null;
+  const tenants = currentState?.tenants ?? [];
+  const activeTenantId = currentState?.activeTenantId;
+  const readFailed = loadError === sessionGeneration;
 
-  if (!state || tenants.length < 2) return null;
+  if (currentState && tenants.length < 2) return null;
+  if (!currentState) {
+    if (!readFailed) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3">
+        <p className="text-xs text-destructive" role="alert">
+          {t("loadFailed")}
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={loading}
+          onClick={() => void loadActiveTenant()}
+        >
+          {loading ? t("retrying") : t("retry")}
+        </Button>
+      </div>
+    );
+  }
 
   const selectTenant = async (tenantId: number) => {
-    const previous = state;
+    const scope = sessionGeneration;
+    const isCurrent = () =>
+      scope === getSessionGeneration() &&
+      clientRef.current === client &&
+      mounted.current;
+    if (savingRef.current || !isCurrent()) return;
+    requestGeneration.current++;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
-      setState(await updateActive(tenantId));
+      const next = await updateActive(tenantId);
+      if (isCurrent()) setState({ sessionGeneration: scope, value: next });
     } catch (exception) {
-      setState(previous);
-      setError(
-        exception instanceof Error
-          ? exception.message
-          : "No fue posible actualizar el tenant activo.",
-      );
+      if (isCurrent())
+        setError(
+          exception instanceof Error
+            ? exception.message
+            : "No fue posible actualizar el tenant activo.",
+        );
     } finally {
-      setSaving(false);
+      if (isCurrent()) {
+        savingRef.current = false;
+        setSaving(false);
+        setLoading(false);
+      }
     }
   };
 
