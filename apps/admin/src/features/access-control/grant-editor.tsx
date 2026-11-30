@@ -1,4 +1,6 @@
-import { useMessages } from "@/i18n/core";
+import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
+import type { AppLocale } from "@/i18n/app-locale";
+import { parseLocalizedNumber } from "@/i18n/locale-number";
 import { accessMessages } from "@/i18n/locales/access";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +20,20 @@ const isNumericField = (entry: AccessCatalog[number], field: string) =>
 const isBooleanField = (entry: AccessCatalog[number], field: string) =>
   ["Checkbox", "Switch"].includes(entry.fieldTypes[field]);
 const incompleteOperand = (): Operand => ({ literal: Number.NaN });
+
+function parseConditionNumber(text: string, locale: AppLocale): number {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.endsWith(".")) return Number.NaN;
+  const number = Number(trimmed);
+  if (
+    Number.isNaN(number) &&
+    locale !== "en" &&
+    /^[+-]?\d*,\d+$/.test(trimmed)
+  ) {
+    return parseLocalizedNumber(trimmed, intlLocale(locale)) ?? Number.NaN;
+  }
+  return number;
+}
 
 const emptyCondition = (): AccessPredicate => ({
   field: "",
@@ -87,6 +103,7 @@ function OperandEditor({
   onChange: (operand: Operand) => void;
 }) {
   const t = useMessages(accessMessages);
+  const locale = useAppLocale();
   if ("variable" in operand || operand.literal === null) {
     const valueLabel =
       "variable" in operand
@@ -144,9 +161,7 @@ function OperandEditor({
         const text = event.target.value;
         // An incomplete number fails role validation and remains editable as text.
         const next = isNumber
-          ? text.trim()
-            ? { literal: Number(text) }
-            : incompleteOperand()
+          ? { literal: parseConditionNumber(text, locale) }
           : { literal: text };
         if (isNumber) editedNumbers.set(next, text);
         onChange(next);
@@ -283,17 +298,26 @@ export function PredicateEditor({
             aria-label={t("Condition field")}
             className={selectClass}
             value={value.field}
-            onChange={(e) =>
+            onChange={(e) => {
+              const field = e.target.value;
+              const fieldType = entry.fieldTypes[field];
+              if (
+                fieldType &&
+                fieldType === entry.fieldTypes[value.field] &&
+                entry.fields.includes(value.field)
+              ) {
+                onChange({ ...value, field });
+                return;
+              }
               onChange({
-                field: e.target.value,
+                field,
                 op: "eq",
                 value:
-                  isNumericField(entry, e.target.value) ||
-                  isBooleanField(entry, e.target.value)
+                  isNumericField(entry, field) || isBooleanField(entry, field)
                     ? incompleteOperand()
                     : { literal: "" },
-              })
-            }
+              });
+            }}
           >
             <option value="">{t("Choose a field")}</option>
             {value.field === "$createdBy" && (

@@ -171,6 +171,8 @@ it("keeps an incomplete numeric condition editable and blocks saving it", async 
   expect(remaining).toHaveValue("-");
   fireEvent.change(remaining, { target: { value: "-12." } });
   expect(remaining).toHaveValue("-12.");
+  fireEvent.click(save);
+  expect(onSave).not.toHaveBeenCalled();
   fireEvent.change(remaining, { target: { value: "-12.5" } });
   fireEvent.click(save);
   await vi.waitFor(() =>
@@ -316,6 +318,69 @@ const incompleteCondition: AccessPredicate = {
   op: "eq",
   value: { literal: "" },
 };
+
+it.each<{
+  condition: AccessPredicate;
+  field: string;
+  expected: AccessPredicate;
+}>([
+  {
+    condition: threshold,
+    field: "previousScore",
+    expected: { ...threshold, field: "previousScore" },
+  },
+  {
+    condition: {
+      field: "score",
+      op: "in",
+      values: [{ literal: 0 }, { variable: "tenantId" }, { literal: null }],
+    },
+    field: "previousScore",
+    expected: {
+      field: "previousScore",
+      op: "in",
+      values: [{ literal: 0 }, { variable: "tenantId" }, { literal: null }],
+    },
+  },
+  {
+    condition: threshold,
+    field: "approved",
+    expected: { field: "approved", op: "eq", value: { literal: Number.NaN } },
+  },
+  {
+    condition: threshold,
+    field: "",
+    expected: incompleteCondition,
+  },
+])(
+  "updates a $condition.op comparison when selecting field $field",
+  ({ condition, field, expected }) => {
+    const changed = vi.fn();
+    render(
+      <PredicateEditor
+        value={condition}
+        onChange={changed}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score", "previousScore", "approved"],
+          fieldTypes: {
+            score: "Number",
+            previousScore: "Number",
+            approved: "Checkbox",
+          },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Condition field"), {
+      target: { value: field },
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(expected);
+  },
+);
 
 it.each<{
   description: string;

@@ -136,7 +136,9 @@ opens the saved role before you can save or delete it. When creating a role,
 Both **Save role** buttons are disabled during a save or while your draft needs
 an updated revision.
 Complete numeric condition values before saving a role. Clearing a numeric
-value leaves the condition incomplete.
+value leaves the condition incomplete. Enter decimals without thousands
+separators. Use a dot in any language, or a decimal comma in Spanish and
+Portuguese.
 Use **is one of** to compare a field with a list of values. Editing one value
 keeps the rest of the list. Boolean fields use **True** and **False**. Saved
 empty values and references to the current user or workspace stay visible and
@@ -145,7 +147,8 @@ Switching between **All conditions match** and **Any condition matches** keeps
 the conditions in the group. Grouping a single condition starts with that
 condition. Returning from a single-condition group to **Matching a condition**
 keeps the field comparison. A one-value list keeps its value when switching
-to a compatible comparison.
+to a compatible comparison. Selecting another field of the same configured
+type keeps the comparison and its values.
 In **Members**, editing assignments requires the saved roles for the selected
 user to finish loading. A pending save for another member reports its result
 only in the selection where it started.
