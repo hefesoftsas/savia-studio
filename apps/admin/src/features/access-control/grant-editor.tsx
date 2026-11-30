@@ -5,12 +5,19 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import type { AccessCatalog, RoleInput } from "@/api/access-control-client";
-import type { AccessPredicate } from "@savia/studio-shared/access-control";
+import type {
+  AccessPredicate,
+  Operand,
+} from "@savia/studio-shared/access-control";
 type Grant = RoleInput["grants"][number];
+type Condition = Extract<AccessPredicate, { field: string }>;
 const isNumericField = (entry: AccessCatalog[number], field: string) =>
   ["Number", "Currency", "Percentage", "Rating"].includes(
     entry.fieldTypes[field],
   );
+const isBooleanField = (entry: AccessCatalog[number], field: string) =>
+  ["Checkbox", "Switch"].includes(entry.fieldTypes[field]);
+const incompleteOperand = (): Operand => ({ literal: Number.NaN });
 
 const emptyCondition = (): AccessPredicate => ({
   field: "",
@@ -19,6 +26,114 @@ const emptyCondition = (): AccessPredicate => ({
 });
 const selectClass =
   "h-11 rounded-md border bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring sm:h-9";
+
+function changeComparison(
+  condition: Condition,
+  op: Condition["op"],
+): Condition {
+  if (op === condition.op) return condition;
+  const { field } = condition;
+  if (op === "in")
+    return {
+      field,
+      op,
+      values: condition.op === "in" ? condition.values : [condition.value],
+    };
+  const value = condition.op === "in" ? incompleteOperand() : condition.value;
+  const invalidForOrder =
+    "literal" in value &&
+    (value.literal === null || typeof value.literal === "boolean");
+  return {
+    field,
+    op,
+    value: op !== "eq" && invalidForOrder ? incompleteOperand() : value,
+  };
+}
+
+function OperandEditor({
+  operand,
+  label,
+  numeric,
+  boolean,
+  editedNumbers,
+  onChange,
+}: {
+  operand: Operand;
+  label: string;
+  numeric: boolean;
+  boolean: boolean;
+  editedNumbers: WeakMap<Operand, string>;
+  onChange: (operand: Operand) => void;
+}) {
+  const t = useMessages(accessMessages);
+  if ("variable" in operand || operand.literal === null) {
+    const valueLabel =
+      "variable" in operand
+        ? operand.variable === "tenantId"
+          ? "Current workspace ID"
+          : "Current user ID"
+        : "Empty value";
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>{t(valueLabel)}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onChange(incompleteOperand())}
+        >
+          {t("Replace value")}
+        </Button>
+      </div>
+    );
+  }
+  const { literal } = operand;
+  if (boolean || typeof literal === "boolean") {
+    return (
+      <select
+        aria-label={label}
+        className={selectClass}
+        value={typeof literal === "boolean" ? String(literal) : ""}
+        onChange={(event) =>
+          onChange(
+            event.target.value
+              ? { literal: event.target.value === "true" }
+              : incompleteOperand(),
+          )
+        }
+      >
+        <option value="">{t("Choose a value")}</option>
+        <option value="true">{t("True")}</option>
+        <option value="false">{t("False")}</option>
+      </select>
+    );
+  }
+  const isFiniteLiteral =
+    typeof literal === "number" && Number.isFinite(literal);
+  const typedNumber = editedNumbers.get(operand);
+  const isNumber = numeric || isFiniteLiteral || typedNumber !== undefined;
+  const displayLiteral =
+    typeof literal === "number" && !isFiniteLiteral ? "" : String(literal);
+  return (
+    <Input
+      aria-label={label}
+      className="w-full min-w-0 sm:w-40"
+      value={typedNumber ?? displayLiteral}
+      onChange={(event) => {
+        const text = event.target.value;
+        // An incomplete number fails role validation and remains editable as text.
+        const next = isNumber
+          ? text.trim()
+            ? { literal: Number(text) }
+            : incompleteOperand()
+          : { literal: text };
+        if (isNumber) editedNumbers.set(next, text);
+        onChange(next);
+      }}
+    />
+  );
+}
+
 export function PredicateEditor({
   value,
   onChange,
@@ -28,22 +143,14 @@ export function PredicateEditor({
   value: AccessPredicate;
   onChange: (p: AccessPredicate) => void;
   entry: AccessCatalog[number];
-  numericDrafts?: WeakMap<AccessPredicate, string>;
+  numericDrafts?: WeakMap<Operand, string>;
 }) {
   const t = useMessages(accessMessages);
   const [editedNumbers] = useState(
-    () => numericDrafts ?? new WeakMap<AccessPredicate, string>(),
+    () => numericDrafts ?? new WeakMap<Operand, string>(),
   );
   const numeric = "field" in value && isNumericField(entry, value.field);
-  const literal =
-    "value" in value && "literal" in value.value ? value.value.literal : null;
-  const displayLiteral =
-    typeof literal === "number" && !Number.isFinite(literal)
-      ? ""
-      : String(literal ?? "");
-  const inputValue = numeric
-    ? (editedNumbers.get(value) ?? displayLiteral)
-    : displayLiteral;
+  const boolean = "field" in value && isBooleanField(entry, value.field);
   const mode =
     "all" in value
       ? "all"
@@ -51,7 +158,10 @@ export function PredicateEditor({
         ? "and"
         : "or" in value
           ? "or"
-          : value.field === "$createdBy"
+          : value.field === "$createdBy" &&
+              value.op === "eq" &&
+              "variable" in value.value &&
+              value.value.variable === "principalId"
             ? "own"
             : "condition";
   return (
@@ -158,15 +268,18 @@ export function PredicateEditor({
               onChange({
                 field: e.target.value,
                 op: "eq",
-                value: {
-                  literal: isNumericField(entry, e.target.value)
-                    ? Number.NaN
-                    : "",
-                },
+                value:
+                  isNumericField(entry, e.target.value) ||
+                  isBooleanField(entry, e.target.value)
+                    ? incompleteOperand()
+                    : { literal: "" },
               })
             }
           >
             <option value="">{t("Choose a field")}</option>
+            {value.field === "$createdBy" && (
+              <option value="$createdBy">{t("Record creator")}</option>
+            )}
             {entry.fields.map((f) => (
               <option key={f}>{f}</option>
             ))}
@@ -176,41 +289,92 @@ export function PredicateEditor({
             className={selectClass}
             value={value.op}
             onChange={(e) =>
-              onChange({
-                field: value.field,
-                op: e.target.value as "eq",
-                value: { literal: numeric ? Number.NaN : "" },
-              })
+              onChange(
+                changeComparison(value, e.target.value as Condition["op"]),
+              )
             }
           >
             <option value="eq">{t("equals")}</option>
-            <option value="lt">{t("less than")}</option>
-            <option value="lte">{t("at most")}</option>
-            <option value="gt">{t("greater than")}</option>
-            <option value="gte">{t("at least")}</option>
+            <option value="in">{t("is one of")}</option>
+            <option value="lt" disabled={boolean}>
+              {t("less than")}
+            </option>
+            <option value="lte" disabled={boolean}>
+              {t("at most")}
+            </option>
+            <option value="gt" disabled={boolean}>
+              {t("greater than")}
+            </option>
+            <option value="gte" disabled={boolean}>
+              {t("at least")}
+            </option>
           </select>
-          <Input
-            aria-label={t("Condition value")}
-            className="w-full min-w-0 sm:w-40"
-            value={inputValue}
-            onChange={(e) => {
-              const text = e.target.value;
-              // An incomplete number fails role validation and remains editable as text.
-              const next: AccessPredicate = {
-                field: value.field,
-                op: value.op === "in" ? "eq" : value.op,
-                value: {
-                  literal: numeric
-                    ? text.trim()
-                      ? Number(text)
-                      : Number.NaN
-                    : text,
-                },
-              };
-              if (numeric) editedNumbers.set(next, text);
-              onChange(next);
-            }}
-          />
+          {value.op === "in" ? (
+            <fieldset className="w-full space-y-2">
+              <legend className="sr-only">{t("Condition values")}</legend>
+              {value.values.map((operand, index) => (
+                <div key={index} className="flex flex-wrap items-center gap-2">
+                  <OperandEditor
+                    operand={operand}
+                    label={t("Value %{position}", { position: index + 1 })}
+                    numeric={numeric}
+                    boolean={boolean}
+                    editedNumbers={editedNumbers}
+                    onChange={(next) =>
+                      onChange({
+                        ...value,
+                        values: value.values.map((item, position) =>
+                          position === index ? next : item,
+                        ),
+                      })
+                    }
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="max-sm:size-11"
+                    disabled={value.values.length === 1}
+                    onClick={() =>
+                      onChange({
+                        ...value,
+                        values: value.values.filter(
+                          (_, position) => position !== index,
+                        ),
+                      })
+                    }
+                  >
+                    <Trash2 aria-hidden="true" />
+                    <span className="sr-only">{t("Remove value")}</span>
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={value.values.length >= 100}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    values: [...value.values, incompleteOperand()],
+                  })
+                }
+              >
+                <Plus aria-hidden="true" />
+                {t("Add value")}
+              </Button>
+            </fieldset>
+          ) : (
+            <OperandEditor
+              operand={value.value}
+              label={t("Condition value")}
+              numeric={numeric}
+              boolean={boolean}
+              editedNumbers={editedNumbers}
+              onChange={(next) => onChange({ ...value, value: next })}
+            />
+          )}
         </div>
       )}
     </div>
@@ -226,9 +390,7 @@ export function GrantEditor({
   onChange: (grants: Grant[]) => void;
 }) {
   const t = useMessages(accessMessages);
-  const [numericDrafts] = useState(
-    () => new WeakMap<AccessPredicate, string>(),
-  );
+  const [numericDrafts] = useState(() => new WeakMap<Operand, string>());
   return (
     <section className="space-y-4 border-t py-5">
       <div>

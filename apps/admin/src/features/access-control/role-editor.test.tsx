@@ -1,5 +1,11 @@
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { expect, it, vi, afterEach } from "vitest";
+import { useState } from "react";
+import {
+  accessPredicateSchema,
+  type AccessPredicate,
+} from "@savia/studio-shared/access-control";
+import { PredicateEditor } from "./grant-editor";
 import { RoleEditor } from "./role-editor";
 afterEach(cleanup);
 it("keeps the draft after a revision conflict", async () => {
@@ -181,6 +187,118 @@ it("keeps an incomplete numeric condition editable and blocks saving it", async 
       undefined,
     ),
   );
+});
+
+it("edits one operand of a saved list without changing its comparison or other operands", () => {
+  const initial: AccessPredicate = {
+    field: "score",
+    op: "in",
+    values: [
+      { literal: 3 },
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+    ],
+  };
+  const changed = vi.fn();
+  function Editor() {
+    const [predicate, setPredicate] = useState<AccessPredicate>(initial);
+    return (
+      <PredicateEditor
+        value={predicate}
+        onChange={(next) => {
+          setPredicate(next);
+          changed(next);
+        }}
+        entry={{
+          resource: "collection:reviews",
+          label: "Reviews",
+          fields: ["score"],
+          fieldTypes: { score: "Number" },
+          actions: ["read"],
+          creatorSupported: false,
+          restricted: false,
+        }}
+      />
+    );
+  }
+  render(<Editor />);
+  expect(screen.getByLabelText("Comparison")).toHaveValue("in");
+  expect(screen.getByText("Current workspace ID")).toBeVisible();
+  expect(screen.getByText("Empty value")).toBeVisible();
+  expect(screen.getByLabelText("Value 1")).toHaveValue("3");
+  expect(screen.getByLabelText("Value 3")).toHaveValue("0");
+
+  fireEvent.change(screen.getByLabelText("Value 1"), {
+    target: { value: "-7.5" },
+  });
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initial,
+    values: [
+      { literal: -7.5 },
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+    ],
+  });
+  expect(screen.getByLabelText("Comparison")).toHaveValue("in");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add value" }));
+  expect(screen.getByLabelText("Value 5")).toHaveValue("");
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(false);
+  fireEvent.change(screen.getByLabelText("Value 5"), {
+    target: { value: "12" },
+  });
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove value" })[0]!);
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initial,
+    values: [
+      { variable: "tenantId" },
+      { literal: 0 },
+      { literal: null },
+      { literal: 12 },
+    ],
+  });
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(true);
+
+  fireEvent.change(screen.getByLabelText("Comparison"), {
+    target: { value: "eq" },
+  });
+  expect(screen.getByLabelText("Condition value")).toHaveValue("");
+  expect(
+    accessPredicateSchema.safeParse(changed.mock.lastCall?.[0]).success,
+  ).toBe(false);
+});
+
+it("edits a saved boolean condition as a boolean", () => {
+  const changed = vi.fn();
+  render(
+    <PredicateEditor
+      value={{ field: "active", op: "eq", value: { literal: true } }}
+      onChange={changed}
+      entry={{
+        resource: "collection:reviews",
+        label: "Reviews",
+        fields: ["active"],
+        fieldTypes: { active: "Checkbox" },
+        actions: ["read"],
+        creatorSupported: false,
+        restricted: false,
+      }}
+    />,
+  );
+  const field = screen.getByRole("combobox", { name: "Condition value" });
+  expect(field).toHaveValue("true");
+  fireEvent.change(field, { target: { value: "false" } });
+  expect(changed).toHaveBeenCalledWith({
+    field: "active",
+    op: "eq",
+    value: { literal: false },
+  });
 });
 
 it("submits a new role from the header action and normalizes its identifier", async () => {
