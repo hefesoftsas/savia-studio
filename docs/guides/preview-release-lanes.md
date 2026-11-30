@@ -83,6 +83,9 @@ after confirming that the hosted assembly changes frontend inputs. Every push
 with that matching pin skips standalone warmup, including changes to the public
 Admin source. A different or unset revision uses the usual planning rules. The
 deploy job checks the assembled source before accepting a standalone artifact.
+Asset verification also checks for modified or added Admin, workspace package,
+and dependency inputs. If hosted assembly changes those files, Preview builds
+the frontend from the assembled source.
 Preview still plans from the last verified deployment. If an earlier change
 needs frontend assets, the deploy job builds them from source when a warm
 artifact is unavailable. The warmup workflow receives no deployment credentials.

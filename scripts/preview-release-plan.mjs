@@ -56,6 +56,7 @@ const RUNTIME_IGNORED_PATHS = new Set([
   "scripts/flows-maintenance/worker.mjs",
   "infra/pulumi/runtime-artifact-custody.mjs",
   "infra/pulumi/prepare-release.mjs",
+  "infra/pulumi/preview-frontend-artifacts.mjs",
   "infra/pulumi/runtime-bindings.mjs",
   "infra/pulumi/runtime-publisher-code-only.mjs",
   "infra/pulumi/runtime-publisher-standard.mjs",

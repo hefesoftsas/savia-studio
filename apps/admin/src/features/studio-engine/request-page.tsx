@@ -146,6 +146,11 @@ function defaultSelectedActions(actions: RequestAction[]) {
   return submitActions.length ? [submitActions[0].id] : [];
 }
 
+type QuoteSubmission = {
+  formFingerprint: string;
+  pendingActions: Map<string, string>;
+};
+
 export default function RequestPage({ object }: { object: StudioObject }) {
   const t = useMessages(automationMessages);
   const locale = useAppLocale();
@@ -230,7 +235,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   );
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const submissions = useRef(new Map<string, Map<string, string>>());
+  const submissions = useRef(new Map<string, QuoteSubmission>());
   const latestSubmission = useRef<Map<string, string> | undefined>(undefined);
   const alive = useRef(true);
   const scopeGeneration = useRef(0);
@@ -249,6 +254,19 @@ export default function RequestPage({ object }: { object: StudioObject }) {
     setExecutionError("");
     setResultsError("");
     setAccessError(denial.message);
+  }, []);
+  const confirmSubmissionAction = useCallback((run: PageRun) => {
+    if (run.status !== "complete" && run.status !== "failed") return;
+    for (const [fingerprint, { pendingActions }] of submissions.current) {
+      if (pendingActions.get(run.actionId) !== run.id) continue;
+      pendingActions.delete(run.actionId);
+      if (pendingActions.size > 0) continue;
+      submissions.current.delete(fingerprint);
+      if (latestSubmission.current === pendingActions) {
+        latestSubmission.current = undefined;
+        setExecutionError("");
+      }
+    }
   }, []);
   const refreshRunning = useRef(false);
   const refreshAgain = useRef(false);
@@ -280,21 +298,7 @@ export default function RequestPage({ object }: { object: StudioObject }) {
         setRunsScope(scopeKey);
         setAccessError("");
         setResultsError("");
-        for (const [fingerprint, pendingActions] of submissions.current) {
-          for (const run of result.data) {
-            if (
-              (run.status === "complete" || run.status === "failed") &&
-              pendingActions.get(run.actionId) === run.id
-            )
-              pendingActions.delete(run.actionId);
-          }
-          if (pendingActions.size > 0) continue;
-          submissions.current.delete(fingerprint);
-          if (latestSubmission.current === pendingActions) {
-            latestSubmission.current = undefined;
-            setExecutionError("");
-          }
-        }
+        for (const run of result.data) confirmSubmissionAction(run);
       }
     } catch (e) {
       if (
@@ -314,7 +318,13 @@ export default function RequestPage({ object }: { object: StudioObject }) {
         queueMicrotask(() => void refreshRef.current?.());
       }
     }
-  }, [tenantId, object.name, scopeKey, hideProtectedRuns]);
+  }, [
+    tenantId,
+    object.name,
+    scopeKey,
+    hideProtectedRuns,
+    confirmSubmissionAction,
+  ]);
   refreshRef.current = refresh;
   useEffect(() => {
     alive.current = true;
@@ -572,20 +582,31 @@ export default function RequestPage({ object }: { object: StudioObject }) {
             );
             if (!selectedActions.length)
               throw new Error(t("Selecciona al menos una operación."));
+            const formFingerprint = canonicalJson([mode, data]);
             const fingerprint = canonicalJson([
-              mode,
+              formFingerprint,
               selectedActions.map((action) => action.id),
-              data,
             ]);
-            const pendingActions =
-              submissions.current.get(fingerprint) ??
-              new Map(
+            let pendingActions =
+              submissions.current.get(fingerprint)?.pendingActions;
+            if (!pendingActions) {
+              const unresolvedActions = new Map<string, string>();
+              for (const submission of submissions.current.values()) {
+                if (submission.formFingerprint !== formFingerprint) continue;
+                for (const [actionId, runId] of submission.pendingActions)
+                  unresolvedActions.set(actionId, runId);
+              }
+              pendingActions = new Map(
                 selectedActions.map((action) => [
                   action.id,
-                  crypto.randomUUID(),
+                  unresolvedActions.get(action.id) ?? crypto.randomUUID(),
                 ]),
               );
-            submissions.current.set(fingerprint, pendingActions);
+              submissions.current.set(fingerprint, {
+                formFingerprint,
+                pendingActions,
+              });
+            }
             latestSubmission.current = pendingActions;
             submitting.current = true;
             const generation = scopeGeneration.current;
@@ -598,7 +619,8 @@ export default function RequestPage({ object }: { object: StudioObject }) {
                   if (!id) return;
                   try {
                     const run = await execute(a, data, id);
-                    if (run.status !== "running") pendingActions.delete(a.id);
+                    if (generation === scopeGeneration.current)
+                      confirmSubmissionAction(run);
                   } catch (e) {
                     if (
                       alive.current &&
@@ -610,13 +632,6 @@ export default function RequestPage({ object }: { object: StudioObject }) {
                   }
                 }),
               );
-              if (
-                pendingActions.size === 0 &&
-                submissions.current.get(fingerprint) === pendingActions
-              ) {
-                submissions.current.delete(fingerprint);
-                latestSubmission.current = undefined;
-              }
               await refresh();
               if (
                 isWizard &&

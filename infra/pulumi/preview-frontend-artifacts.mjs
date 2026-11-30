@@ -76,6 +76,25 @@ async function buildIdentity({
     throw new Error(
       "The Preview frontend checkout has a different Git identity",
     );
+  // Hosted assembly can change build inputs without changing HEAD or its tree.
+  const { stdout: changedInputs } = await exec(
+    "git",
+    [
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "-z",
+      "--",
+      "apps/admin",
+      "packages",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+    ],
+    { cwd: checkout },
+  );
+  if (changedInputs)
+    throw new Error("Preview frontend build inputs differ from the Git tree");
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(pnpmVersion))
     throw new Error("The Preview frontend package manager version is invalid");
   const buildEnvironment = Object.keys(env)
