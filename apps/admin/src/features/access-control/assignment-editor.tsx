@@ -6,7 +6,7 @@ import { roleDisplayLabel, type VisibleAccessRole } from "./system-role";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { EffectivePermissions } from "./effective-permissions";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
 } from "@/auth/session-scope";
 import { MAX_CUSTOM_ROLES_PER_USER } from "@savia/studio-shared/user-access-limits";
 import { ApiClientError } from "@/api/api-client";
+import { isReadAccessDenied } from "@/queries/read-state";
 import type {
   AccessControlClient,
   AccessRole,
@@ -26,6 +27,7 @@ import type {
 type AssignmentSnapshot = Awaited<
   ReturnType<AccessControlClient["getAssignments"]>
 >;
+type Member = Awaited<ReturnType<AccessControlClient["getMembers"]>>[number];
 
 function sameRoleIds(before: string[], after: string[]) {
   const beforeIds = new Set(before);
@@ -48,11 +50,11 @@ export function AssignmentEditor({
   onSaved: () => void;
 }) {
   const t = useMessages(accessMessages);
-  const [members, setMembers] =
-    useState<Awaited<ReturnType<AccessControlClient["getMembers"]>>>();
+  const [members, setMembers] = useState<Member[]>();
   const [membersError, setMembersError] = useState(false);
   const [membersRetry, setMembersRetry] = useState(0);
-  const [principal, setPrincipal] = useState("");
+  const [member, setMember] = useState<Member>();
+  const principal = member?.id ?? "";
   const [assignmentsError, setAssignmentsError] = useState(false);
   const [assignmentsRetry, setAssignmentsRetry] = useState(0);
   const [selection, setSelection] = useState<string[]>([]),
@@ -65,10 +67,16 @@ export function AssignmentEditor({
   const online = useOnlineStatus();
   const generation = useSessionGeneration();
   const selectionVersion = useRef(0);
-  const isCurrentSession = () =>
-    generation === getSessionGeneration() && !getSessionReadsPaused();
-  const isCurrentSelection = (version: number) =>
-    isCurrentSession() && selectionVersion.current === version;
+  const rosterVersion = useRef(0);
+  const isCurrentSession = useCallback(
+    () => generation === getSessionGeneration() && !getSessionReadsPaused(),
+    [generation],
+  );
+  const isCurrentSelection = useCallback(
+    (version: number) =>
+      isCurrentSession() && selectionVersion.current === version,
+    [isCurrentSession],
+  );
   const atRoleLimit = selection.length >= MAX_CUSTOM_ROLES_PER_USER;
   const customRoles = roles.filter((role) => !role.protected);
   const enabledRoleIds = new Set(
@@ -80,6 +88,45 @@ export function AssignmentEditor({
   const hasUnavailableRoles = unavailableRoleIds.size > 0;
   const [dirty, setDirty] = useState(false);
   const [remoteVersion, setRemoteVersion] = useState(0);
+  const selectMember = useCallback((next?: Member) => {
+    selectionVersion.current += 1;
+    setDirty(false);
+    setSnapshot(undefined);
+    setSelection([]);
+    setConflict(false);
+    setMessage("");
+    setError("");
+    setAssignmentsError(false);
+    setMember(next);
+  }, []);
+  const denyRoster = useCallback(() => {
+    rosterVersion.current += 1;
+    setMembers(undefined);
+    setMembersError(true);
+    selectMember();
+  }, [selectMember]);
+  const closeUnavailableMember = useCallback(
+    (error: unknown, principalId: string) => {
+      if (isReadAccessDenied(error)) {
+        denyRoster();
+        return true;
+      }
+      if (
+        error instanceof ApiClientError &&
+        error.status === 404 &&
+        error.code === "PRINCIPAL_NOT_FOUND"
+      ) {
+        rosterVersion.current += 1;
+        setMembers((list) => list?.filter((item) => item.id !== principalId));
+        setMembersRetry((value) => value + 1);
+        selectMember();
+        setMessage("This user is no longer available in this workspace.");
+        return true;
+      }
+      return false;
+    },
+    [denyRoster, selectMember],
+  );
   const remote = useRealtimeRefresh({
     topics: ["access-control"],
     tenantId: Number(scope.slice(7)),
@@ -92,42 +139,70 @@ export function AssignmentEditor({
   });
   useEffect(() => {
     let active = true;
+    const version = ++rosterVersion.current;
+    const isCurrentRead = () =>
+      active && rosterVersion.current === version && isCurrentSession();
     setMembersError(false);
     client
       .getMembers(scope)
       .then((m) => {
-        if (active) setMembers(m);
+        if (isCurrentRead()) setMembers(m);
       })
-      .catch(() => {
-        if (active) setMembersError(true);
+      .catch((error) => {
+        if (!isCurrentRead()) return;
+        if (isReadAccessDenied(error)) denyRoster();
+        else setMembersError(true);
       });
     return () => {
       active = false;
     };
-  }, [scope, client, remoteVersion, membersRetry]);
+  }, [
+    scope,
+    client,
+    remoteVersion,
+    membersRetry,
+    denyRoster,
+    isCurrentSession,
+  ]);
   useEffect(() => {
+    if (!principal) return;
     let active = true;
+    const version = selectionVersion.current;
+    const isCurrentRead = () => active && isCurrentSelection(version);
     setSnapshot(undefined);
     setSelection([]);
     setConflict(false);
     setMessage("");
     setAssignmentsError(false);
-    if (principal)
-      client
-        .getAssignments(scope, principal)
-        .then((a) => {
-          if (active) {
-            setSelection(a.roleIds);
-            setSnapshot(a);
-          }
-        })
-        .catch(() => {
-          if (active) setAssignmentsError(true);
-        });
+    client
+      .getAssignments(scope, principal)
+      .then((a) => {
+        if (isCurrentRead()) {
+          setSelection(a.roleIds);
+          setSnapshot(a);
+        }
+      })
+      .catch((error) => {
+        if (isCurrentRead() && !closeUnavailableMember(error, principal))
+          setAssignmentsError(true);
+      });
     return () => {
       active = false;
     };
-  }, [scope, principal, client, remoteVersion, assignmentsRetry]);
+  }, [
+    scope,
+    principal,
+    client,
+    remoteVersion,
+    assignmentsRetry,
+    isCurrentSelection,
+    closeUnavailableMember,
+  ]);
+  // The roster is capped. Only an explicit assignment response can confirm removal.
+  const selectableMembers =
+    member && !members?.some((item) => item.id === principal)
+      ? [member, ...(members ?? [])]
+      : members;
   async function reviewUnavailableRoles() {
     if (
       !snapshot ||
@@ -167,7 +242,10 @@ export function AssignmentEditor({
         "Some selected roles are no longer available and were removed.",
       );
     } catch (e) {
-      if (isCurrentSelection(originSelection)) {
+      if (
+        isCurrentSelection(originSelection) &&
+        !closeUnavailableMember(e, principal)
+      ) {
         setError(
           e instanceof Error ? e.message : t("Unable to load tenant roles."),
         );
@@ -210,20 +288,14 @@ export function AssignmentEditor({
         <select
           className="h-10 rounded-md border bg-background px-3"
           value={principal}
-          onChange={(e) => {
-            selectionVersion.current += 1;
-            setDirty(false);
-            setSnapshot(undefined);
-            setSelection([]);
-            setConflict(false);
-            setMessage("");
-            setError("");
-            setAssignmentsError(false);
-            setPrincipal(e.target.value);
-          }}
+          onChange={(e) =>
+            selectMember(
+              selectableMembers?.find((item) => item.id === e.target.value),
+            )
+          }
         >
           <option value="">{t("Select a user")}</option>
-          {members?.map((m) => (
+          {selectableMembers?.map((m) => (
             <option key={m.id} value={m.id}>
               {m.displayName} — {m.email}
             </option>

@@ -358,10 +358,14 @@ export function registerAccessControlRoutes(
       const actor = actorFromContext(c),
         s = scope(c.req.valid("query").scope);
       await accessAuthority(db, actor, s, true);
+      const principalId = c.req.valid("param").principalId;
+      const tenantId =
+        s === "platform" ? null : Number(s.slice("tenant:".length));
       const rows = await db
         .prepare(
           `SELECT snapshot.revision, assignments.role_id
-          FROM (
+          FROM identity_principal principal
+          CROSS JOIN (
             SELECT COALESCE((SELECT revision FROM access_revisions WHERE scope=?),0) AS revision
           ) snapshot
           LEFT JOIN (
@@ -369,10 +373,22 @@ export function registerAccessControlRoutes(
             FROM access_assignments a
             JOIN access_roles r ON r.scope=a.scope AND r.id=a.role_id AND r.protected=0
             WHERE a.scope=? AND a.principal_id=?
-          ) assignments ON 1=1`,
+          ) assignments ON 1=1
+          WHERE principal.id=? AND principal.is_active=1
+            AND (CAST(? AS TEXT) IS NULL OR EXISTS (
+              SELECT 1 FROM identity_tenant_membership membership
+              WHERE membership.principal_id=principal.id
+                AND membership.tenant_id=? AND membership.is_active=1
+            ))`,
         )
-        .bind(s, s, c.req.valid("param").principalId)
+        .bind(s, s, principalId, principalId, tenantId, tenantId)
         .all<{ revision: number; role_id: string | null }>();
+      if (rows.results.length === 0)
+        throw new AccessControlError(
+          404,
+          "PRINCIPAL_NOT_FOUND",
+          "User not found.",
+        );
       const snapshot = rows.results[0]!;
       return c.json(
         {

@@ -1,6 +1,8 @@
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { useQuery } from "@tanstack/react-query";
+import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import type { AccessControlClient } from "@/api/access-control-client";
 export function EffectivePermissions({
   client,
@@ -14,6 +16,7 @@ export function EffectivePermissions({
   revision?: number;
 }) {
   const t = useMessages(accessMessages);
+  const online = useOnlineStatus();
   const policy = useQuery({
     queryKey: ["access-control", "effective", scope, principalId, revision],
     queryFn: () => client.getEffective(scope, principalId),
@@ -31,11 +34,12 @@ export function EffectivePermissions({
           {t("Loading current permissions…")}
         </p>
       )}
-      {policy.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {policy.error.message}
-        </p>
-      )}
+      <ReadRefreshStatus
+        refreshing={policy.isFetching && !policy.isPending}
+        error={policy.error?.message}
+        onRetry={() => void policy.refetch()}
+        retryDisabled={!online}
+      />
       {policy.data && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

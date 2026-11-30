@@ -136,12 +136,19 @@ only in the selection where it started.
 If the member list or the selected user's assignments fail to load, use
 **Retry** beside the error. Retrying the member list preserves the assignment
 draft.
+If the workspace denies the read, the member editor clears its selection and
+list. If the selected user has left the workspace or is inactive, the editor
+closes that user's assignments when it refreshes. Select another member to
+continue.
 If a selected custom role disappears or is disabled, **Remove unavailable
 roles** checks the saved assignments before clearing that selection. The draft
 keeps the other selections when the saved assignments still match. If they
 changed, **Reload and discard draft** opens the latest assignments for review.
 Concurrent PostgreSQL saves use the same assignment recovery action after a
 transaction conflict.
+If **Effective permissions** fails to load or refresh, select **Retry** to
+update that member's permissions. The last successful result stays visible
+during temporary failures while access is still authorized.
 
 The workspace options editor refreshes saved rules when another session makes
 a change. Saving an edit requires the active rule to match the rule you started
