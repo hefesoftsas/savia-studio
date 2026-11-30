@@ -169,6 +169,7 @@ export class ApiClient {
     path: string,
     init: RequestInit = {},
     timeoutMs = REQUEST_TIMEOUT_MS,
+    { expectedSuccessStatus }: { expectedSuccessStatus?: number } = {},
   ): Promise<T> {
     let rejectedResponse:
       { status: number; statusText: string; retryAt?: number } | undefined;
@@ -177,6 +178,18 @@ export class ApiClient {
       return await withRequestTimeout(
         async (signal) => {
           const response = await this.fetchResponse(path, init, signal, token);
+          if (
+            response.ok &&
+            expectedSuccessStatus !== undefined &&
+            response.status !== expectedSuccessStatus
+          ) {
+            void response.body?.cancel().catch(() => undefined);
+            throw new ApiClientError(
+              response.status,
+              "UNEXPECTED_SUCCESS_RESPONSE",
+              "The API returned an unexpected success response.",
+            );
+          }
           const mediaType = responseMediaType(response);
           const retryAt = retryDeadline(response);
           if (!response.ok)

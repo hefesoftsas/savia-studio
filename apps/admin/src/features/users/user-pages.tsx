@@ -788,6 +788,8 @@ function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
     code === "TENANT_NOT_FOUND"
   )
     return "Selecciona un tenant comercial activo y un rol.";
+  if (code === "PLATFORM_ADMIN_REQUIRES_REVOCATION")
+    return "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.";
   if (code === "REQUEST_TIMEOUT" || isOfflineError(error))
     return "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.";
   return "No fue posible guardar los cambios del usuario.";
@@ -1291,27 +1293,31 @@ function UserPlatformAccessFields() {
         })}
         className="md:col-span-2"
       />
-      <ReferenceInput
-        source="tenantId"
-        reference="tenants"
-        perPage={100}
-        filter={{ kind: "commercial", isActive: true }}
-      >
-        <AutocompleteInput
-          label={translate("savia.users.fields.commercialTenantRemove", {
-            _: "Tenant comercial al retirar acceso global",
-          })}
-          validate={demoting ? requiredField : undefined}
-        />
-      </ReferenceInput>
-      <SelectInput
-        source="agencyRole"
-        label={translate("savia.users.fields.tenantRoleRemove", {
-          _: "Rol al retirar acceso global",
-        })}
-        choices={getTenantRoleChoices(translate)}
-        validate={demoting ? requiredField : undefined}
-      />
+      {demoting && (
+        <>
+          <ReferenceInput
+            source="tenantId"
+            reference="tenants"
+            perPage={100}
+            filter={{ kind: "commercial", isActive: true }}
+          >
+            <AutocompleteInput
+              label={translate("savia.users.fields.commercialTenantRemove", {
+                _: "Tenant comercial al retirar acceso global",
+              })}
+              validate={requiredField}
+            />
+          </ReferenceInput>
+          <SelectInput
+            source="agencyRole"
+            label={translate("savia.users.fields.tenantRoleRemove", {
+              _: "Rol al retirar acceso global",
+            })}
+            choices={getTenantRoleChoices(translate)}
+            validate={requiredField}
+          />
+        </>
+      )}
     </UserSection>
   );
 }
@@ -1453,12 +1459,16 @@ function UserMembershipEditor() {
   const [role, setRole] = useState<AgencyAccessRole>("viewer");
   const [pending, setPending] = useState(false);
   const [transferError, setTransferError] = useState<UserSubmissionError>();
-  const { data: tenants = [] } = useGetList<TenantRecord>("tenants", {
-    // The tenants endpoint already delivers the full authorized catalog.
-    pagination: { page: 1, perPage: Number.MAX_SAFE_INTEGER },
-    sort: { field: "name", order: "ASC" },
-    filter: { kind: "commercial", isActive: true },
-  });
+  const { data: tenants = [] } = useGetList<TenantRecord>(
+    "tenants",
+    {
+      // The tenants endpoint already delivers the full authorized catalog.
+      pagination: { page: 1, perPage: Number.MAX_SAFE_INTEGER },
+      sort: { field: "name", order: "ASC" },
+      filter: { kind: "commercial", isActive: true },
+    },
+    { enabled: Boolean(record && !record.platformAdmin) },
+  );
   const membership = record?.memberships[0];
   const assignedTenantId = membership ? String(membership.tenantId) : "";
   const savedRole = membership?.role;
@@ -1472,14 +1482,18 @@ function UserMembershipEditor() {
     fixedTenant ?? tenants.find((tenant) => String(tenant.id) === tenantId);
   const destinationId = Number(selectedTenant?.id);
   const canTransfer =
-    !pending && Number.isSafeInteger(destinationId) && destinationId > 0;
+    !record?.platformAdmin &&
+    !pending &&
+    Number.isSafeInteger(destinationId) &&
+    destinationId > 0;
 
   useEffect(() => {
     setRole(
       savedRole === "agency_admin" ? "tenant_admin" : (savedRole ?? "viewer"),
     );
     setTenantId(assignedTenantId);
-  }, [record?.id, savedRole, assignedTenantId]);
+    setTransferError(undefined);
+  }, [record?.id, record?.platformAdmin, savedRole, assignedTenantId]);
 
   if (!record) return null;
 
@@ -1517,9 +1531,13 @@ function UserMembershipEditor() {
       title={translate("savia.users.sections.assignedTenant", {
         _: "Tenant asignado",
       })}
-      description={translate("savia.users.sections.assignedTenantDesc", {
-        _: "Cada usuario pertenece a un tenant. Usa la transferencia para cambiarlo sin dejarlo sin acceso.",
-      })}
+      description={
+        record.platformAdmin
+          ? undefined
+          : translate("savia.users.sections.assignedTenantDesc", {
+              _: "Cada usuario pertenece a un tenant. Usa la transferencia para cambiarlo sin dejarlo sin acceso.",
+            })
+      }
     >
       <div className="space-y-3 md:col-span-2">
         {record.memberships.slice(0, 1).map((membership) => (
@@ -1538,66 +1556,79 @@ function UserMembershipEditor() {
           </div>
         ))}
       </div>
-      <div className="grid gap-3 rounded-lg border p-3 md:col-span-2 md:grid-cols-[1fr_220px_auto] md:items-end">
-        <label className="grid gap-2 text-sm font-medium">
-          {tenantLabel}
-          {fixedTenant ? (
-            <span className="rounded-md border px-3 py-2 font-normal">
-              {fixedTenant.name}
-            </span>
-          ) : (
-            <TenantTransferPicker
-              label={tenantLabel}
-              tenants={tenants}
-              selected={selectedTenant}
-              onSelect={setTenantId}
+      {record.platformAdmin ? (
+        <div className="flex items-start gap-2 text-sm text-muted-foreground md:col-span-2">
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            {t(
+              "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+            )}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-3 rounded-lg border p-3 md:col-span-2 md:grid-cols-[1fr_220px_auto] md:items-end">
+          <label className="grid gap-2 text-sm font-medium">
+            {tenantLabel}
+            {fixedTenant ? (
+              <span className="rounded-md border px-3 py-2 font-normal">
+                {fixedTenant.name}
+              </span>
+            ) : (
+              <TenantTransferPicker
+                label={tenantLabel}
+                tenants={tenants}
+                selected={selectedTenant}
+                onSelect={setTenantId}
+                disabled={pending}
+              />
+            )}
+          </label>
+          <label className="grid gap-2 text-sm font-medium">
+            {translate("savia.users.fields.role", { _: "Rol" })}
+            <Select
+              value={role}
               disabled={pending}
-            />
-          )}
-        </label>
-        <label className="grid gap-2 text-sm font-medium">
-          {translate("savia.users.fields.role", { _: "Rol" })}
-          <Select
-            value={role}
-            disabled={pending}
-            onValueChange={(value) => {
-              const choice = roleChoices.find(
-                (candidate) => candidate.id === value,
-              );
-              if (choice) setRole(choice.id);
-            }}
+              onValueChange={(value) => {
+                const choice = roleChoices.find(
+                  (candidate) => candidate.id === value,
+                );
+                if (choice) setRole(choice.id);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {roleChoices.map((choice) => (
+                  <SelectItem key={choice.id} value={choice.id}>
+                    {choice.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <Button
+            type="button"
+            disabled={!canTransfer}
+            onClick={() => void transferMembership()}
+            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {roleChoices.map((choice) => (
-                <SelectItem key={choice.id} value={choice.id}>
-                  {choice.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </label>
-        <Button
-          type="button"
-          disabled={!canTransfer}
-          onClick={() => void transferMembership()}
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-        >
-          <Plus className="size-4" />
-          <span className="sr-only sm:not-sr-only">
-            {record.memberships.length
-              ? translate("savia.users.actions.transfer", {
-                  _: "Transferir usuario",
-                })
-              : translate("savia.users.actions.assignTenant", {
-                  _: "Asignar tenant",
-                })}
-          </span>
-        </Button>
-      </div>
-      <UserSubmissionAlert error={transferError} className="md:col-span-2" />
+            <Plus className="size-4" />
+            <span className="sr-only sm:not-sr-only">
+              {record.memberships.length
+                ? translate("savia.users.actions.transfer", {
+                    _: "Transferir usuario",
+                  })
+                : translate("savia.users.actions.assignTenant", {
+                    _: "Asignar tenant",
+                  })}
+            </span>
+          </Button>
+        </div>
+      )}
+      {!record.platformAdmin && (
+        <UserSubmissionAlert error={transferError} className="md:col-span-2" />
+      )}
     </UserSection>
   );
 }
@@ -1744,13 +1775,15 @@ function UserSection({
   children,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
 }) {
   return (
     <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
       <h3 className="font-semibold">{title}</h3>
-      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      {description && (
+        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      )}
       <div className="mt-6 grid gap-5 md:grid-cols-2">{children}</div>
     </section>
   );

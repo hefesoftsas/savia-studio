@@ -14,6 +14,7 @@ import { App } from "@/app";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { invalidateTenantWorkspaces } from "@/api/tenant-workspaces-client";
+import { createAdminQueryClient } from "@/queries/query-policy";
 
 const originalElementScrollTo = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -420,6 +421,118 @@ describe("generic tenant pages", () => {
     await user.click(screen.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(window.location.hash).toBe("#/users"));
     expect(appServices.dataProvider.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps persisted platform administrators on the platform access assignment flow", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: {
+        id: "principal-one",
+        displayName: "Persona Uno",
+        firstName: "Persona",
+        lastName: "Uno",
+        email: "person@example.test",
+        platformAdmin: true,
+        isActive: true,
+        memberships: [
+          {
+            id: "membership-one",
+            tenantId: 0,
+            agencyId: 0,
+            role: "viewer",
+            isActive: true,
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+
+    expect(await screen.findByText("Organización #0")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Tenant" })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /transferir usuario|asignar tenant/i,
+      }),
+    ).toBeNull();
+    expect(
+      vi
+        .mocked(appServices.dataProvider.getList)
+        .mock.calls.filter(([resource]) => resource === "tenants"),
+    ).toHaveLength(0);
+  });
+
+  it("explains a concurrent platform-role conflict and clears it when the saved role changes", async () => {
+    open("/users/principal-one");
+    const appServices = services();
+    const queryClient = createAdminQueryClient();
+    appServices.queryClient = queryClient;
+    const member = {
+      id: "principal-one",
+      displayName: "Persona Uno",
+      firstName: "Persona",
+      lastName: "Uno",
+      email: "person@example.test",
+      platformAdmin: false,
+      isActive: true,
+      memberships: [],
+    };
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: member,
+    });
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [tenant],
+      total: 1,
+    });
+    const grantMembership = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiClientError(
+          409,
+          "PLATFORM_ADMIN_REQUIRES_REVOCATION",
+          "Revoke platform administration before assigning this user.",
+        ),
+      );
+    Object.assign(appServices.dataProvider, { grantMembership });
+    const user = userEvent.setup();
+    await renderApp(appServices);
+    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    await user.click(screen.getByRole("button", { name: "Asignar tenant" }));
+
+    expect(grantMembership).toHaveBeenCalledWith("principal-one", {
+      tenantId: 101,
+      role: "viewer",
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+    );
+
+    const reflectPlatformRole = async (platformAdmin: boolean) => {
+      vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+        data: { ...member, platformAdmin },
+      });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["users", "getOne"] });
+      });
+    };
+    await reflectPlatformRole(true);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "Asignar tenant" }),
+      ).not.toBeInTheDocument();
+    });
+    await reflectPlatformRole(false);
+    expect(
+      await screen.findByRole("button", { name: "Asignar tenant" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -1589,6 +1702,15 @@ describe("generic tenant pages", () => {
     },
     {
       error: new ApiClientError(502, "HTTP_502", "Bad Gateway"),
+      message:
+        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+    },
+    {
+      error: new ApiClientError(
+        202,
+        "UNEXPECTED_SUCCESS_RESPONSE",
+        "The API returned an unexpected success response.",
+      ),
       message:
         "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
     },

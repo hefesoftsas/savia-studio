@@ -111,6 +111,7 @@ function tenantCascadeDeleteErrorMessage(
     return "This tenant no longer exists. Return to the tenant list and refresh it.";
   if (
     code === "REQUEST_TIMEOUT" ||
+    code === "UNEXPECTED_SUCCESS_RESPONSE" ||
     candidate.status === 408 ||
     isOfflineError(error)
   )

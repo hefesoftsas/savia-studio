@@ -135,6 +135,12 @@ export const settingsMessages = {
     "Select an active commercial tenant and a role.",
     "Selecione um tenant comercial ativo e uma função.",
   ],
+  "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.":
+    [
+      "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
+      "To assign an organization to this user, remove their administrator role in the Platform access tab.",
+      "Para atribuir uma organização a este usuário, remova a função de administrador na aba Acesso de plataforma.",
+    ],
   "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.":
     [
       "No se pudo confirmar el guardado. Verifica el acceso actual del usuario antes de reintentar.",

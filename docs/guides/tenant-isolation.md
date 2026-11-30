@@ -194,9 +194,10 @@ An in-progress branding image upload blocks deletion before cleanup starts.
 The confirmation dialog identifies the upload so the administrator knows when
 to retry.
 The full deletion can take up to two minutes before the browser stops waiting.
-The confirmation dialog keeps the failure message visible. If the connection
-drops or the result is otherwise unknown, refresh the tenant list to verify its
-state before retrying.
+The confirmation dialog keeps the failure message visible. The API confirms a
+completed deletion with HTTP 204. If the connection drops or another success
+status arrives, the dialog refreshes the tenant and shows that the result is
+unknown. Check the tenant list before retrying.
 
 The tenant and user lists remove deleted rows when they receive a realtime
 event. Paginated results fetch fresh rows and totals, including when a
@@ -261,6 +262,10 @@ The user editor waits for the server to confirm changes. A rejected change
 keeps the editor open with its selections and shows the error there.
 Saving identity details only sends a platform access change if the platform
 administrator toggle was changed. Tenant transfers use the assigned-tenant tab.
+For a platform administrator, that tab shows the current assignment without
+transfer controls. Turn off the administrator switch in the Platform access tab
+to choose a commercial tenant and role. Saving then removes the platform role
+and assigns the tenant together.
 An access or verification change preserves the current name when the name
 fields are untouched. Saving requires a change to an editable field.
 Changing only the first name or surname sends just that field.
