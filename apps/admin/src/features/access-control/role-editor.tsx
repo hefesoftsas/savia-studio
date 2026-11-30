@@ -3,6 +3,7 @@ import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { accessPredicateSchema } from "@savia/studio-shared/access-control";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,8 @@ import type {
   RoleInput,
 } from "@/api/access-control-client";
 import { GrantEditor } from "./grant-editor";
+
+const roleEditorFormId = "access-role-editor";
 
 function makeRoleDraft(
   scope: string,
@@ -46,6 +49,7 @@ export function RoleEditor({
   onSave,
   onDelete,
   onReload,
+  headerSaveTarget,
   unavailable = false,
 }: {
   unavailable?: boolean;
@@ -53,6 +57,7 @@ export function RoleEditor({
   revision: number;
   role?: AccessRole;
   catalog: AccessCatalog;
+  headerSaveTarget?: HTMLElement | null;
   onDelete?: (id: string, revision: number) => Promise<void>;
   onReload?: () => Promise<{ revision: number; role?: AccessRole } | undefined>;
   onSave: (input: RoleInput, id?: string) => Promise<unknown>;
@@ -111,9 +116,17 @@ export function RoleEditor({
   }
   if (role?.protected)
     return <SystemRoleDetails role={role} catalog={catalog} />;
+  const saveContent = (
+    <>
+      <Save aria-hidden="true" />
+      <span className="sr-only sm:not-sr-only">
+        {t(busy ? "Saving…" : "Save role")}
+      </span>
+    </>
+  );
   return (
     <form
-      id="access-role-editor"
+      id={roleEditorFormId}
       className="space-y-6"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -137,6 +150,19 @@ export function RoleEditor({
         }
       }}
     >
+      {headerSaveTarget &&
+        createPortal(
+          <Button
+            type="submit"
+            form={roleEditorFormId}
+            size="sm"
+            disabled={writeBlocked}
+            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+          >
+            {saveContent}
+          </Button>,
+          headerSaveTarget,
+        )}
       {unavailable && (
         <p role="alert">
           {t(
@@ -194,6 +220,7 @@ export function RoleEditor({
             <Label htmlFor="role-name">{t("Role name")}</Label>
             <Input
               id="role-name"
+              autoFocus={!role && !unavailable}
               required
               pattern="[a-z][a-z0-9_-]{0,63}"
               maxLength={64}
@@ -279,10 +306,7 @@ export function RoleEditor({
             disabled={writeBlocked}
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           >
-            <Save aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {busy ? t("Saving…") : t("Save role")}
-            </span>
+            {saveContent}
           </Button>
         )}
       </fieldset>

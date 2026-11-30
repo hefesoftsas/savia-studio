@@ -157,13 +157,31 @@ it.each(["save", "delete"] as const)(
 );
 
 it("keeps a new role draft after reloading from a conflict via the header action", async () => {
+  let finishReload!: () => void;
   accessClient.listRoles
     .mockResolvedValueOnce({ roles: [], revision: 1 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishReload = () => resolve({ roles: [], revision: 2 });
+        }),
+    )
     .mockResolvedValue({ roles: [], revision: 2 });
   accessClient.getCatalog.mockResolvedValue([]);
+  let rejectSave!: () => void;
   accessClient.saveRole
-    .mockRejectedValueOnce(
-      new ApiClientError(409, "ACCESS_CHANGED", "Reload before saving."),
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSave = () =>
+            reject(
+              new ApiClientError(
+                409,
+                "ACCESS_CHANGED",
+                "Reload before saving.",
+              ),
+            );
+        }),
     )
     .mockResolvedValue({ id: "new-role", revision: 3 });
   const apiClient = {
@@ -178,7 +196,9 @@ it("keeps a new role draft after reloading from a conflict via the header action
     </QueryClientProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Create role" }));
-  fireEvent.change(screen.getByLabelText("Role name"), {
+  const roleName = screen.getByLabelText("Role name");
+  expect(roleName).toHaveFocus();
+  fireEvent.change(roleName, {
     target: { value: "new-role" },
   });
   fireEvent.change(screen.getByLabelText("Display name"), {
@@ -188,15 +208,21 @@ it("keeps a new role draft after reloading from a conflict via the header action
     .getAllByRole("button", { name: "Save role" })
     .find((button) => button.getAttribute("form") === "access-role-editor")!;
   fireEvent.click(headerSave);
+  expect(headerSave).toBeDisabled();
+  await act(async () => rejectSave());
   const reload = await screen.findByRole("button", {
     name: "Reload permissions",
   });
+  expect(headerSave).toBeDisabled();
   fireEvent.click(headerSave);
   expect(accessClient.saveRole).toHaveBeenCalledOnce();
   fireEvent.click(reload);
+  expect(headerSave).toBeDisabled();
+  await act(async () => finishReload());
   await waitFor(() =>
     expect(screen.queryByText(/Permissions changed elsewhere/)).toBeNull(),
   );
+  expect(headerSave).toBeEnabled();
   expect(screen.getByLabelText("Display name")).toHaveValue("New draft");
   fireEvent.click(headerSave);
   await waitFor(() =>
