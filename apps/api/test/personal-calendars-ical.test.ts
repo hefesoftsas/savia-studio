@@ -64,6 +64,25 @@ describe("iCalendar expansion", () => {
     });
   });
 
+  it("can filter a moved all-day occurrence by its source zone without changing its dates", () => {
+    const content = calendar(
+      `BEGIN:VEVENT\r\nUID:moved-day\r\nDTSTART;VALUE=DATE:20261001\r\nDTEND;VALUE=DATE:20261002\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:moved-day\r\nRECURRENCE-ID;VALUE=DATE:20261002\r\nDTSTART;VALUE=DATE:20261004\r\nDTEND;VALUE=DATE:20261005\r\nEND:VEVENT`,
+    );
+    const input = {
+      sourceId: "source",
+      from: "2026-10-03T16:00:00Z",
+      to: "2026-10-03T17:00:00Z",
+      timeZone: "Asia/Tokyo",
+    };
+
+    expect(expandCalendar(content, input)).toEqual([]);
+    expect(
+      expandCalendar(content, { ...input, allDayInSourceTimeZone: true }),
+    ).toMatchObject([
+      { startsAt: "2026-10-04", endsAt: "2026-10-05", allDay: true },
+    ]);
+  });
+
   it("moves detached exceptions into the requested range and preserves the recurrence identity", () => {
     const result = expandCalendar(
       calendar(
@@ -112,6 +131,34 @@ describe("iCalendar expansion", () => {
     expect(result).toEqual([]);
   });
 
+  it("filters a moved occurrence using its own time zone", () => {
+    const content = calendar(
+      `BEGIN:VEVENT\r\nUID:moved-zone\r\nDTSTART;TZID=Asia/Tokyo:20261003T090000\r\nDTEND;TZID=Asia/Tokyo:20261003T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:moved-zone\r\nRECURRENCE-ID;TZID=Asia/Tokyo:20261004T090000\r\nDTSTART:20261004T170000Z\r\nDTEND:20261004T180000Z\r\nEND:VEVENT`,
+    );
+    const input = { sourceId: "source", timeZone: "Asia/Tokyo" };
+
+    expect(
+      expandCalendar(content, {
+        ...input,
+        from: "2026-10-04T08:00:00Z",
+        to: "2026-10-04T09:00:00Z",
+      }),
+    ).toEqual([]);
+    expect(
+      expandCalendar(content, {
+        ...input,
+        from: "2026-10-04T17:00:00Z",
+        to: "2026-10-04T18:00:00Z",
+      }),
+    ).toMatchObject([
+      {
+        id: "source:moved-zone:2026-10-04T09:00:00",
+        startsAt: "2026-10-04T17:00:00.000Z",
+        endsAt: "2026-10-04T18:00:00.000Z",
+      },
+    ]);
+  });
+
   it("includes a zero-duration event whose start is on the range boundary", () => {
     const result = expandCalendar(
       calendar(
@@ -148,6 +195,69 @@ describe("iCalendar expansion", () => {
       endsAt: "2026-03-08T14:00:00.000Z",
       timeZone: "America/New_York",
     });
+  });
+
+  it("resolves start and end times in their own zones", () => {
+    const result = expandCalendar(
+      calendar(
+        `BEGIN:VEVENT\r\nUID:cross-zone\r\nDTSTART;TZID=America/Los_Angeles:20261004T090000\r\nDTEND;TZID=America/New_York:20261004T123000\r\nEND:VEVENT`,
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-04T00:00:00Z",
+        to: "2026-10-05T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-10-04T16:00:00.000Z",
+        endsAt: "2026-10-04T16:30:00.000Z",
+        timeZone: "America/Los_Angeles",
+      },
+    ]);
+  });
+
+  it("preserves a recurring event's explicit elapsed duration across a clock change", () => {
+    const result = expandCalendar(
+      calendar(
+        `BEGIN:VEVENT\r\nUID:clock-change\r\nDTSTART;TZID=America/New_York:20260308T013000\r\nDTEND;TZID=America/New_York:20260308T033000\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT`,
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-08T00:00:00Z",
+        to: "2026-03-16T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-08T06:30:00.000Z",
+        endsAt: "2026-03-08T07:30:00.000Z",
+      },
+      {
+        startsAt: "2026-03-15T05:30:00.000Z",
+        endsAt: "2026-03-15T06:30:00.000Z",
+      },
+    ]);
+  });
+
+  it("rejects an explicit end before the start after resolving both zones", () => {
+    expect(() =>
+      expandCalendar(
+        calendar(
+          `BEGIN:VEVENT\r\nUID:inverted-interval\r\nDTSTART;TZID=America/Los_Angeles:20261004T090000\r\nDTEND;TZID=America/New_York:20261004T113000\r\nEND:VEVENT`,
+        ),
+        {
+          sourceId: "source",
+          from: "2026-10-04T00:00:00Z",
+          to: "2026-10-05T00:00:00Z",
+          timeZone: "UTC",
+        },
+      ),
+    ).toThrow("An event ends before it starts.");
   });
 
   it("uses an embedded VTIMEZONE definition for event instants", () => {

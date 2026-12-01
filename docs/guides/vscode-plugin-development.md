@@ -133,6 +133,10 @@ Repository/editor execution configuration and dependency trees (`.git`, `.vscode
 `node_modules`, `.savia`) cannot be supplied by a published source archive. Choose
 physical folders for user-created symlink aliases. Multi-file projects expose their
 actual entry modules rather than an unused wrapper file.
+In new checkouts, root imports such as `@savia/example` resolve the archived
+`src/index` entry whether it uses TypeScript or JavaScript, including JSX.
+The generated TypeScript configuration also accepts explicit `.ts` and `.tsx`
+imports for archived source files.
 
 Filesystem guards reject symlinks from published archives and verify opened file
 identity before returning source bytes. They are not an operating-system sandbox

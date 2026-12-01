@@ -42,6 +42,8 @@ import {
   type InferredColumn,
 } from "@savia/studio-shared/spreadsheet-inference";
 import {
+  COLLECTION_CREATION_KEY_HEADER,
+  objectSchema,
   screenNavigationSections,
   type RecordSurface,
   type ScreenNavigationIcon,
@@ -290,6 +292,9 @@ export function CollectionImportWizard({
       })
     : undefined;
   const [createdObject, setCreatedObject] = useState<StudioObject | null>(null);
+  const collectionCreationAttempts = useRef(
+    new Map<string, { key: string; ambiguous: boolean }>(),
+  );
   const [importOutcome, setImportOutcome] = useState<ImportOutcome | null>(
     null,
   );
@@ -448,20 +453,45 @@ export function CollectionImportWizard({
       fieldOrder,
       studio,
     };
-    const res = await api<{ data: StudioObject }>("/objects", "POST", {
+    const payload = {
       name: collectionName,
       label: collectionLabel,
       description: collectionDescription,
       config: createdConfig,
-    });
-    return (
-      res?.data ?? {
-        name: collectionName,
-        label: collectionLabel,
-        description: collectionDescription,
-        config: createdConfig,
+    };
+    const fingerprint = JSON.stringify(payload);
+    let attempt = collectionCreationAttempts.current.get(fingerprint);
+    if (!attempt) {
+      attempt = { key: crypto.randomUUID(), ambiguous: false };
+      collectionCreationAttempts.current.set(fingerprint, attempt);
+    }
+    const expected = objectSchema.parse(payload);
+    let res: { data: StudioObject };
+    try {
+      res = await api<{ data: StudioObject }>("/objects", "POST", payload, {
+        headers: { [COLLECTION_CREATION_KEY_HEADER]: attempt.key },
+      });
+      const received = objectSchema.safeParse(res?.data);
+      if (
+        !received.success ||
+        received.data.name !== expected.name ||
+        received.data.label !== expected.label ||
+        received.data.description !== expected.description ||
+        JSON.stringify(received.data.config) !== JSON.stringify(expected.config)
+      )
+        throw new Error(t("Ocurrió un error al crear la colección."));
+    } catch (error) {
+      const status = (error as { status?: unknown })?.status;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        if (!attempt.ambiguous)
+          collectionCreationAttempts.current.delete(fingerprint);
+      } else {
+        attempt.ambiguous = true;
       }
-    );
+      throw error;
+    }
+    collectionCreationAttempts.current.delete(fingerprint);
+    return res.data;
   };
 
   const handleCreate = async () => {

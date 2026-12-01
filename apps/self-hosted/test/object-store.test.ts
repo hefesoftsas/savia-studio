@@ -179,7 +179,10 @@ test("uploads multipart objects with R2 metadata and normalized S3 ETags", async
     customMetadata: { Owner: "Sofía" },
   });
   assert.equal(upload.key, "folder/offer.zip");
-  assert.equal(upload.uploadId, "upload-1");
+  assert.match(
+    upload.uploadId,
+    /^savia-r2-multipart:v1:[0-9a-f-]{36}:dXBsb2FkLTE$/,
+  );
   assert.equal(requests[0].headers["x-amz-meta-savia-r2-version"]?.length, 36);
   assert.equal(
     requests[0].headers["x-amz-meta-savia-r2-custom"],
@@ -197,6 +200,10 @@ test("uploads multipart objects with R2 metadata and normalized S3 ETags", async
   const secondPart = await upload.uploadPart(2, new Blob(["xy"]));
   const completed = await upload.complete([secondPart, part]);
   assert.equal(requests[3].method, "POST");
+  assert.equal(
+    new URL(requests[3].url!, "http://localhost").searchParams.get("uploadId"),
+    "upload-1",
+  );
   const completionBody = requests[3].body.toString();
   assert.ok(
     completionBody.indexOf("<PartNumber>1</PartNumber>") <
@@ -221,6 +228,28 @@ test("uploads multipart objects with R2 metadata and normalized S3 ETags", async
   await resumed.abort();
   assert.equal(requests[5].method, "DELETE");
   assert.match(requests[5].url ?? "", /uploadId=upload-2/);
+});
+
+test("aborts a newly-created upload using its raw provider ID", async (t) => {
+  const providerUploadId = "provider:id/segment";
+  const store = await storage(t, (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        `<InitiateMultipartUploadResult><UploadId>${providerUploadId}</UploadId></InitiateMultipartUploadResult>`,
+      );
+    } else if (req.method === "DELETE" && url.searchParams.has("uploadId")) {
+      assert.equal(url.searchParams.get("uploadId"), providerUploadId);
+      res.writeHead(204);
+      res.end();
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+  const upload = await store.createMultipartUpload("abort.bin");
+  assert.notEqual(upload.uploadId, providerUploadId);
+  await upload.abort();
 });
 
 test("completes versioned uploads against the native S3 version ID", async (t) => {
@@ -278,6 +307,7 @@ test("retains multipart upload IDs after part failures and rejects unsupported S
         "<InitiateMultipartUploadResult><UploadId>retryable-upload</UploadId></InitiateMultipartUploadResult>",
       );
     } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      assert.equal(url.searchParams.get("uploadId"), "retryable-upload");
       xmlError(res, 503, "SlowDown");
     } else {
       xmlError(res, 400, "UnexpectedRequest");
@@ -287,7 +317,7 @@ test("retains multipart upload IDs after part failures and rejects unsupported S
   await assert.rejects(upload.uploadPart(1, new Uint8Array([1])), /SlowDown/);
   assert.equal(
     store.resumeMultipartUpload("retry.bin", upload.uploadId).uploadId,
-    "retryable-upload",
+    upload.uploadId,
   );
   await assert.rejects(
     store.createMultipartUpload("encrypted.bin", { ssecKey: "secret" }),
@@ -348,6 +378,56 @@ test("does not trust HEAD metadata when resumed completion has no ETag", async (
   await assert.rejects(
     upload.complete([{ partNumber: 1, etag: "part-etag" }]),
     /did not return a completion ETag/,
+  );
+});
+
+test("resumed newly-created uploads reject a same-ETag overwrite", async (t) => {
+  let version: string | undefined;
+  const providerUploadId = "provider:id/segment";
+  const store = await storage(t, async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      version = String(req.headers["x-amz-meta-savia-r2-version"]);
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        `<InitiateMultipartUploadResult><UploadId>${providerUploadId}</UploadId></InitiateMultipartUploadResult>`,
+      );
+    } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      assert.equal(url.searchParams.get("uploadId"), providerUploadId);
+      res.writeHead(200, { ETag: '"part-etag"' });
+      res.end();
+    } else if (req.method === "POST" && url.searchParams.has("uploadId")) {
+      assert.equal(url.searchParams.get("uploadId"), providerUploadId);
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        '<CompleteMultipartUploadResult><ETag>"same-content-etag"</ETag></CompleteMultipartUploadResult>',
+      );
+    } else if (req.method === "HEAD") {
+      res.writeHead(200, {
+        ETag: '"same-content-etag"',
+        "Content-Length": "3",
+        "x-amz-meta-savia-r2-version": "concurrent-overwrite-version",
+      });
+      res.end();
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+  const created = await store.createMultipartUpload("same-content.bin");
+  assert.ok(version);
+  assert.equal(
+    created.uploadId,
+    `savia-r2-multipart:v1:${version}:${Buffer.from(providerUploadId, "utf8").toString("base64url")}`,
+  );
+  const resumed = store.resumeMultipartUpload(
+    "same-content.bin",
+    created.uploadId,
+  );
+  assert.equal(resumed.uploadId, created.uploadId);
+  const part = await resumed.uploadPart(1, new Uint8Array([1, 2, 3]));
+  await assert.rejects(
+    resumed.complete([part]),
+    /changed before metadata could be read/,
   );
 });
 

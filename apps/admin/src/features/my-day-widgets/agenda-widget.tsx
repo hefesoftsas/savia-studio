@@ -232,7 +232,7 @@ type AgendaSnapshot = {
 type AgendaCacheRecord = {
   snapshot: AgendaSnapshot;
   revision: number;
-  inFlight: boolean;
+  pendingRead: { deletedEvents: CalendarEvent[] } | null;
   listeners: Map<(snapshot: AgendaSnapshot) => void, () => void>;
 };
 type AgendaCache = {
@@ -280,7 +280,7 @@ function agendaRecord(cache: AgendaCache, dayKey: string): AgendaCacheRecord {
     record = {
       snapshot: emptyAgendaSnapshot(),
       revision: 0,
-      inFlight: false,
+      pendingRead: null,
       listeners: new Map(),
     };
     cache.ranges.set(dayKey, record);
@@ -356,7 +356,7 @@ function clearCalendarEvents(
   for (const record of cache.ranges.values()) {
     if (!provider) {
       record.revision += 1;
-      record.inFlight = false;
+      record.pendingRead = null;
       publishAgenda(record, {
         ...emptyAgendaSnapshot(),
         loading: false,
@@ -388,7 +388,7 @@ function clearAgendaCache() {
   for (const cache of agendaCache.values()) {
     for (const record of cache.ranges.values()) {
       record.revision += 1;
-      record.inFlight = false;
+      record.pendingRead = null;
       publishAgenda(record, emptyAgendaSnapshot());
     }
   }
@@ -674,7 +674,7 @@ export function useMyDayAgenda(
       }
       const cache = agendaCacheFor(personalIntegrations);
       const target = agendaRecord(cache, dayKey);
-      if (background && target.inFlight) return;
+      if (background && target.pendingRead) return;
       const generation = agendaSessionGeneration;
       generationRef.current = generation;
       const requestRevision = ++target.revision;
@@ -689,7 +689,8 @@ export function useMyDayAgenda(
         generation === agendaSessionGeneration &&
         generationRef.current === generation &&
         target.revision === requestRevision;
-      target.inFlight = true;
+      const deletedEvents: CalendarEvent[] = [];
+      target.pendingRead = { deletedEvents };
       const initialRead =
         target.snapshot.loading && !target.snapshot.events.length;
       publishAgenda(target, {
@@ -764,13 +765,20 @@ export function useMyDayAgenda(
                   !startedWithEventIds.has(`${event.provider}:${event.id}`),
               );
               const refreshedEvents = [
-                ...providerEvents.map((event) => ({
-                  ...event,
-                  provider,
-                  connectionId: connection.id,
-                  connectionUpdatedAt: connection.updatedAt,
-                  accessRevision: providerAccess[provider],
-                })),
+                ...providerEvents
+                  .map((event) => ({
+                    ...event,
+                    provider,
+                    connectionId: connection.id,
+                    connectionUpdatedAt: connection.updatedAt,
+                    accessRevision: providerAccess[provider],
+                  }))
+                  .filter(
+                    (event) =>
+                      !deletedEvents.some((deleted) =>
+                        samePersonalCalendarEvent(event, deleted),
+                      ),
+                  ),
                 ...addedWhilePending,
               ];
               const uniqueRefreshedEvents = refreshedEvents.filter(
@@ -843,7 +851,7 @@ export function useMyDayAgenda(
           });
         }
       } finally {
-        if (isCurrent()) target.inFlight = false;
+        if (isCurrent()) target.pendingRead = null;
       }
     },
     [dayKey, range, personalIntegrations],
@@ -968,6 +976,22 @@ export function useMyDayAgenda(
     personalIntegrations,
     events,
     setEvents,
+    removeDeletedEvent: (event: CalendarEvent) => {
+      if (!personalIntegrations || snapshotSession !== agendaSessionGeneration)
+        return;
+      const cache = agendaCache.get(personalIntegrations);
+      if (!cache) return;
+      for (const record of cache.ranges.values()) {
+        // A read already in progress can still contain the removed event.
+        record.pendingRead?.deletedEvents.push(event);
+        const snapshot = record.snapshot;
+        const events = snapshot.events.filter(
+          (candidate) => !samePersonalCalendarEvent(candidate, event),
+        );
+        if (events.length !== snapshot.events.length)
+          publishAgenda(record, { ...snapshot, events });
+      }
+    },
     isCalendarConnectionCurrent: (event: CalendarEvent) => {
       const cache =
         personalIntegrations && agendaCache.get(personalIntegrations);

@@ -9,10 +9,15 @@ import {
   requireWriteAccess,
 } from "./access-authorization";
 import type { AccessAction } from "@savia/studio-shared/access-control";
-export const parseObject = (row: any): StudioObject => ({
-  ...row,
-  config: JSON.parse(row.config),
-});
+export const parseObject = (row: any): StudioObject => {
+  const object = Object.fromEntries(
+    Object.entries(row).filter(([key]) => key !== "creation_id"),
+  ) as any;
+  return {
+    ...object,
+    config: JSON.parse(object.config),
+  };
+};
 export const parseRecord = (row: any): StudioRecord => ({
   ...JSON.parse(row.data),
   id: row.id,

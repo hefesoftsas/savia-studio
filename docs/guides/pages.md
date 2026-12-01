@@ -98,6 +98,11 @@ Links from a page to Studio preserve punctuation in supported record identifiers
 If a board's grouping field is hidden or removed, the block uses an available pipeline field or dropdown. It displays a table if no grouping field is available. Empty group values appear under **No group**, independently of named groups.
 
 **Image or file** uploads PNG, JPEG, GIF, WebP, PDF or plain text, up to 10 MB, through the authenticated API into the configured document bucket. Access to attachments follows the page permissions. Signing out or switching accounts cancels pending attachment requests and clears open attachment previews.
+
+If the database reply is lost during attachment upload, Savia checks whether
+the file was registered and can complete the upload when it confirms the write.
+When the outcome remains unconfirmed, Savia retains the uploaded file to protect
+any committed attachment metadata.
 If a private attachment download stalls, use **Retry** in that block to try again.
 
 ## Saving, sharing and history
@@ -120,6 +125,9 @@ pages are not overwritten. Importing the same archive again creates another
 copy. Historical revisions, member permissions and public links are not
 transferred. Imported pages start with a new revision history.
 
+If an import says its result could not be confirmed, return to Pages and check
+whether the new copies are present before importing the archive again.
+
 Collection records, saved collection views and record bindings belong to the
 source instance and are not transferred. Collection blocks become explanatory
 text, and record bindings are removed, so matching identifiers in the destination
@@ -138,13 +146,17 @@ partial page tree.
 
 Deployment CPU, memory, database and storage quotas also apply, so a large
 archive can fail below the file-size limit on a constrained instance. The
-database import stays atomic instead of exposing a partially imported tree;
-uploaded blobs are cleaned up on a handled failure. See the deployment's
+database import stays atomic instead of exposing a partially imported tree.
+Definite database rollbacks clean up uploaded blobs. An unconfirmed import
+retains the blobs in case committed pages reference them. An unconfirmed
+import, process termination, or a failed deletion can leave unreferenced blobs
+for operational cleanup. See the deployment's
 [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) when running
-on Cloudflare. Process termination or storage-cleanup failures may leave
-unreferenced blobs for operational cleanup.
+on Cloudflare.
 
 Autosave waits briefly after an edit and sends sequential versioned updates.
+If a database reply is lost after a save, Savia can confirm the write against
+the saved version before responding to the editor.
 After a timeout or another temporary failure, **Retry save** sends the latest
 open draft with the last confirmed version. If the response was lost after a
 save, the editor checks the current version before continuing. When it finds
@@ -191,6 +203,10 @@ rejects the deletion rather than deleting versions against a stale page version.
 Public links never expose history. Linked issue previews and collection data
 remain live references; revision snapshots preserve the note's blocks, not a
 historical copy of external provider data. This release does not merge simultaneous edits. Delete subpages before deleting their parent.
+
+If a new attachment is registered during deletion, the page stays in place.
+Review it before trying again. If a database reply is lost after deletion,
+Savia checks whether the page still exists before cleaning up its attachments.
 
 ## Operations and limits
 

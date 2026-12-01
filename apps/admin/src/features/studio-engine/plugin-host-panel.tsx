@@ -39,7 +39,7 @@ export function PluginHostPanel({
   onDiscard: () => void;
   onKeep: () => void;
   closeRef: RefObject<HTMLButtonElement | null>;
-  onFocusEditor: (backwards: boolean) => void;
+  onFocusEditor: (backwards: boolean) => boolean;
   children: ReactNode;
 }) {
   const t = useMessages(messages);
@@ -130,10 +130,12 @@ export function PluginHostPanel({
               aria-disabled={busy}
               onClick={onClose}
               onKeyDown={(event) => {
-                if (event.key === "Tab" && !confirming) {
+                if (
+                  event.key === "Tab" &&
+                  !confirming &&
+                  onFocusEditor(event.shiftKey)
+                )
                   event.preventDefault();
-                  onFocusEditor(event.shiftKey);
-                }
               }}
             >
               {t("Close")}

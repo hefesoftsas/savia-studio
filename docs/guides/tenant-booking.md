@@ -301,7 +301,11 @@ Unpublishing stops new public bookings. Existing management links continue to su
 To avoid conflicts with the rest of your My Day agenda, use **Bookings → Availability → My Day availability → Use My Day to block busy times**. Each professional grants access to their own current Google and Outlook connections and imported or subscribed calendars. Only occupied time intervals influence public availability; meeting names, attendees, links and calendar credentials remain private. Hidden calendars remain conflict sources: hiding a calendar is a display preference, not a release of its occupied time. Events explicitly marked free and cancelled events do not block slots. All-day events use the source time zone and exclusive end date; recurring events retain their exceptions.
 
 When a clock change skips midnight, an all-day event starts at the first
-available time on its local date.
+available time on its local date. Availability, confirmation, and rescheduling
+all use these local boundaries, including when an event spans a UTC date change.
+If a recurring event is moved to a time in another zone, that occurrence uses
+the updated time and zone. Calendar reminders with zero duration leave
+booking availability open.
 
 Authorization is tenant-scoped and snapshots source identities. Use **Update calendar access** after adding a calendar or reconnecting an account, or **Stop using My Day** to revoke this additional access. Administrators cannot authorize another professional's agenda. The separate calendar choice below still controls where appointment events are created.
 
@@ -409,7 +413,7 @@ in the target environment.
 
 Confirmation, rescheduling, cancellation and optional reminder messages use the tenant's configured outbound mail first, or the existing global SMTP/transactional fallback when tenant mail is unconfigured. Mail setup is optional for booking: without a transport, the reservation is confirmed and delivery is marked skipped with `BOOKING_EMAIL_NOT_CONFIGURED`. A configuration-read or delivery failure remains retryable and does not undo the reservation. Configure mail under the existing tenant email settings; a contact address alone is not a sending transport. Messages include the customer, service, professional, start/end, duration, time zone and private management link. The customer locale is saved as English, Spanish or Portuguese at creation; older reservations default to English. Delivery and calendar status appear separately from reservation status: a reservation remains confirmed while delivery is pending or failed. Calendar labels use the provider saved on that reservation, not the professional's current connected account.
 
-The scheduler processes a durable outbox, leases work and retries transient errors up to five times. A per-reservation lock orders delivery across concurrent schedulers. Reservation changes return a retryable conflict while an active delivery lease is held. Reminder jobs for an old revision or a cancelled appointment are skipped. SMTP delivery is at least once: a crash after SMTP acceptance but before persistence can produce a duplicate message. Terminal failures remain visible and require correcting the provider configuration and operational intervention.
+The scheduler processes a durable outbox, leases work and allows up to five attempts per job. A per-reservation lock orders delivery across concurrent schedulers. Reservation changes return a retryable conflict while an active delivery lease is held. Reminder jobs for an old revision or a cancelled appointment are skipped. If the final attempt is interrupted, Savia records a terminal failure after the lease expires and preserves the reservation and any saved calendar event ID. SMTP delivery is at least once: a crash after SMTP acceptance but before persistence can produce a duplicate message. Terminal failures remain visible and require correcting the provider configuration and operational intervention.
 
 ## Deployment and verification
 

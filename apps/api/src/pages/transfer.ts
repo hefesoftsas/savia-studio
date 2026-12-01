@@ -1,5 +1,6 @@
 import type { PagesArchive, PlateNode } from "@savia/studio-shared/pages";
 import type { AppActor } from "../auth/types";
+import { isDefiniteBatchRollback } from "../lib/database-errors";
 import {
   activeTenant,
   activeTenantScope,
@@ -498,6 +499,28 @@ function textContent(nodes: PlateNode[]): string {
   return pieces.join(" ").replace(/\s+/g, " ").trim();
 }
 
+async function importIsCommitted(
+  db: D1Database,
+  tenantId: number,
+  ownerId: string,
+  markerPageId: string | undefined,
+): Promise<boolean> {
+  if (!markerPageId) return false;
+  try {
+    const row = await db
+      .prepare(
+        "SELECT 1 AS committed FROM pages WHERE id=? AND tenant_id=? AND owner_id=?",
+      )
+      .bind(markerPageId, tenantId, ownerId)
+      .first();
+    // Page IDs are generated for this import and the full page/file batch is atomic.
+    return row !== null;
+  } catch {
+    // An inconclusive verification must not delete blobs that may be referenced.
+    return false;
+  }
+}
+
 export async function importPages(
   db: D1Database,
   actor: AppActor,
@@ -521,6 +544,15 @@ export async function importPages(
   const roots = new Map<string, string>();
   const timestamp = new Date().toISOString();
   const insertedBlobKeys: string[] = [];
+  const result = {
+    pages: validated.pages.filter((page) => page.kind === "page").length,
+    folders: validated.pages.filter((page) => page.kind === "folder").length,
+    files: validated.files.length,
+  };
+  const markerPageId = validated.order[0]
+    ? generatedIds.get(validated.order[0].id)
+    : undefined;
+  let batchStarted = false;
   try {
     for (const file of validated.files) {
       const newFileId = generatedFileIds.get(file.id)!;
@@ -607,16 +639,27 @@ export async function importPages(
     statements.push(
       db.prepare("DELETE FROM studio_write_guards WHERE id=?").bind(guardId),
     );
-    if (statements.length) await db.batch(statements);
+    if (statements.length) {
+      batchStarted = true;
+      await db.batch(statements);
+    }
   } catch (failure) {
+    if (batchStarted) {
+      if (
+        await importIsCommitted(db, tenantId, actor.principal.id, markerPageId)
+      )
+        return result;
+      if (!isDefiniteBatchRollback(failure))
+        throw new PagesError(
+          503,
+          "PAGE_IMPORT_UNCONFIRMED",
+          "Check Pages before importing the archive again.",
+        );
+    }
     await Promise.allSettled(
       insertedBlobKeys.map((key) => bucket!.delete(key)),
     );
     throw failure;
   }
-  return {
-    pages: validated.pages.filter((page) => page.kind === "page").length,
-    folders: validated.pages.filter((page) => page.kind === "folder").length,
-    files: validated.files.length,
-  };
+  return result;
 }

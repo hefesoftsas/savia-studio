@@ -3,6 +3,7 @@ import {
   calendarLimits,
   type CalendarOccurrence,
 } from "@savia/studio-shared/calendar-contracts";
+import { localDayStart } from "../lib/local-time";
 
 export class CalendarIcalError extends Error {
   constructor(message: string) {
@@ -16,13 +17,10 @@ export type ExpandCalendarInput = {
   from: string;
   to: string;
   timeZone: string;
+  allDayInSourceTimeZone?: boolean;
 };
 
 const encoder = new TextEncoder();
-
-function isDateOnly(time: ICAL.Time): boolean {
-  return time.isDate;
-}
 
 function wallTimeToInstant(time: ICAL.Time, timeZone: string): Date {
   // Convert a calendar wall time through Intl. Iteration is bounded and also
@@ -119,6 +117,32 @@ function overlapsRange(
   to: number,
 ): boolean {
   return start < to && (end > from || (start === end && start >= from));
+}
+
+function occurrenceOverlapsRange(
+  startsAt: string,
+  endsAt: string,
+  allDay: boolean,
+  from: number,
+  to: number,
+  allDayTimeZone: string | undefined,
+): boolean {
+  if (!allDay)
+    return overlapsRange(Date.parse(startsAt), Date.parse(endsAt), from, to);
+
+  const utcStart = Date.parse(`${startsAt}T00:00:00.000Z`);
+  const utcEnd = Date.parse(`${endsAt}T00:00:00.000Z`);
+  if (!allDayTimeZone) return overlapsRange(utcStart, utcEnd, from, to);
+
+  // A day's UTC offset is less than 24 hours. Skip time zone conversion for
+  // recurrence instances that cannot reach the requested range.
+  const dayMs = 86_400_000;
+  if (!overlapsRange(utcStart, utcEnd, from - dayMs, to + dayMs)) return false;
+  const start = localDayStart(startsAt, allDayTimeZone);
+  const end = localDayStart(endsAt, allDayTimeZone);
+  if (start === null || end === null)
+    throw new CalendarIcalError("An all-day event date cannot be resolved.");
+  return overlapsRange(start, end, from, to);
 }
 
 function occurrenceId(
@@ -240,6 +264,57 @@ export function expandCalendar(
   );
   const masterByUid = new Map(masters.map((event) => [event.uid, event]));
   const output = new Map<string, CalendarOccurrence>();
+  const allDayTimeZone = input.allDayInSourceTimeZone
+    ? input.timeZone
+    : undefined;
+  const explicitDurations = new WeakMap<ICAL.Event, number>();
+  const instant = (time: ICAL.Time, zone: string | undefined) =>
+    toInstant(time, input.timeZone, embeddedTimeZones, zone);
+
+  function occurrenceTimes(
+    event: ICAL.Event,
+    start: ICAL.Time,
+    end: ICAL.Time,
+  ) {
+    if (start.isDate) {
+      return {
+        startsAt: start.toString(),
+        endsAt: end.toString(),
+        allDay: true,
+        timeZone: input.timeZone,
+      };
+    }
+
+    const startZone = event.component
+      .getFirstProperty("dtstart")
+      ?.getParameter("tzid") as string | undefined;
+    const startsAt = instant(start, startZone);
+    const endProperty = event.component.getFirstProperty("dtend");
+    let endsAt: string;
+    if (endProperty) {
+      // DTEND defines the elapsed duration of this event and its recurrences.
+      let duration = explicitDurations.get(event);
+      if (duration === undefined) {
+        const endZone = endProperty.getParameter("tzid") as string | undefined;
+        duration =
+          Date.parse(instant(event.endDate, endZone)) -
+          Date.parse(instant(event.startDate, startZone));
+        if (duration < 0)
+          throw new CalendarIcalError("An event ends before it starts.");
+        explicitDurations.set(event, duration);
+      }
+      endsAt = new Date(Date.parse(startsAt) + duration).toISOString();
+    } else {
+      endsAt = instant(end, startZone);
+    }
+
+    const timeZone =
+      startZone ||
+      (start.zone?.tzid === "floating"
+        ? input.timeZone
+        : start.zone?.tzid || input.timeZone);
+    return { startsAt, endsAt, allDay: false, timeZone };
+  }
   let steps = 0;
 
   for (const master of masters) {
@@ -256,45 +331,29 @@ export function expandCalendar(
       const details = master.getOccurrenceDetails(original);
       const item = details.item as ICAL.Event;
       if (propertyText(item, "status") === "CANCELLED") continue;
-      const start = details.startDate as ICAL.Time;
-      const end = details.endDate as ICAL.Time;
-      const allDay = isDateOnly(start);
-      const eventZone = master.component
-        .getFirstProperty("dtstart")
-        ?.getParameter("tzid") as string | undefined;
-      const startsAt = allDay
-        ? start.toString()
-        : toInstant(start, input.timeZone, embeddedTimeZones, eventZone);
-      const endsAt = allDay
-        ? end.toString()
-        : toInstant(end, input.timeZone, embeddedTimeZones, eventZone);
-      const startMs = allDay
-        ? Date.parse(`${startsAt}T00:00:00.000Z`)
-        : Date.parse(startsAt);
-      const endMs = allDay
-        ? Date.parse(`${endsAt}T00:00:00.000Z`)
-        : Date.parse(endsAt);
-      if (overlapsRange(startMs, endMs, from, to)) {
+      const times = occurrenceTimes(item, details.startDate, details.endDate);
+      if (
+        occurrenceOverlapsRange(
+          times.startsAt,
+          times.endsAt,
+          times.allDay,
+          from,
+          to,
+          allDayTimeZone,
+        )
+      ) {
         const link = propertyText(item, "url");
         const safeLink = link && /^https:\/\//i.test(link) ? link : null;
         const value: CalendarOccurrence = {
           id: occurrenceId(input.sourceId, master.uid, original),
           sourceId: input.sourceId,
           title: propertyText(item, "summary"),
-          startsAt,
-          endsAt,
-          allDay,
+          ...times,
           busy:
             (
               propertyText(item, "transp") ?? propertyText(master, "transp")
             )?.toUpperCase() !== "TRANSPARENT",
           webLink: safeLink,
-          timeZone: allDay
-            ? input.timeZone
-            : eventZone ||
-              (start.zone?.tzid === "floating"
-                ? input.timeZone
-                : start.zone?.tzid || input.timeZone),
         };
         output.set(value.id, value);
       }
@@ -307,45 +366,29 @@ export function expandCalendar(
     if (propertyText(event, "status") === "CANCELLED") continue;
     const master = masterByUid.get(event.uid);
     const recurrence = event.recurrenceId;
-    const start = event.startDate;
-    const end = event.endDate;
-    const allDay = isDateOnly(start);
-    const eventZone = event.component
-      .getFirstProperty("dtstart")
-      ?.getParameter("tzid") as string | undefined;
-    const startsAt = allDay
-      ? start.toString()
-      : toInstant(start, input.timeZone, embeddedTimeZones, eventZone);
-    const endsAt = allDay
-      ? end.toString()
-      : toInstant(end, input.timeZone, embeddedTimeZones, eventZone);
-    const startMs = allDay
-      ? Date.parse(`${startsAt}T00:00:00.000Z`)
-      : Date.parse(startsAt);
-    const endMs = allDay
-      ? Date.parse(`${endsAt}T00:00:00.000Z`)
-      : Date.parse(endsAt);
-    if (overlapsRange(startMs, endMs, from, to)) {
+    const times = occurrenceTimes(event, event.startDate, event.endDate);
+    if (
+      occurrenceOverlapsRange(
+        times.startsAt,
+        times.endsAt,
+        times.allDay,
+        from,
+        to,
+        allDayTimeZone,
+      )
+    ) {
       const link = propertyText(event, "url");
       const value: CalendarOccurrence = {
         id: occurrenceId(input.sourceId, event.uid, recurrence),
         sourceId: input.sourceId,
         title: propertyText(event, "summary"),
-        startsAt,
-        endsAt,
-        allDay,
+        ...times,
         busy:
           (
             propertyText(event, "transp") ??
             (master ? propertyText(master, "transp") : null)
           )?.toUpperCase() !== "TRANSPARENT",
         webLink: link && /^https:\/\//i.test(link) ? link : null,
-        timeZone: allDay
-          ? input.timeZone
-          : eventZone ||
-            (start.zone?.tzid === "floating"
-              ? input.timeZone
-              : start.zone?.tzid || input.timeZone),
       };
       output.set(value.id, value);
     }

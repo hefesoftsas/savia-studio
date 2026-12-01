@@ -633,3 +633,69 @@ it("keeps the newer Studio catalog when a cached message and an older request ar
     result.current.children.find((child) => child.group === "objects")?.label,
   ).toBe(published.label);
 });
+
+it.each([false, true])(
+  "uses current catalog evidence for refresh failures (fresh update before failure=%s)",
+  async (freshBeforeFailure) => {
+    const cached = { name: "claims", label: "Saved screen" };
+    const fresh = { ...cached, label: "Updated screen" };
+    studioTenants.mockResolvedValue([tenant]);
+    mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+      data: [cached],
+    });
+    let rejectRead!: (error: ApiClientError) => void;
+    const pending = new Promise<never>((_, reject) => {
+      rejectRead = reject;
+    });
+    mockedServices.apiClient.get.mockReturnValueOnce(pending);
+    const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+          {children}
+        </MemoryRouter>
+      ),
+    });
+    const label = () =>
+      result.current.children.find((item) => item.id === "object:claims")
+        ?.label;
+    const send = (object: typeof cached, objectsUpdatedAt: number) =>
+      act(() =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: {
+              type: "savia-studio-navigation",
+              tenantId: 42,
+              sessionGeneration: getSessionGeneration(),
+              objects: [object],
+              objectsUpdatedAt,
+            },
+          }),
+        ),
+      );
+
+    await waitFor(() => expect(label()).toBe(cached.label));
+    const connection = transport.mock.calls
+      .map(([options]) => options)
+      .find((options) => options.enabled && options.tenantId === 42);
+    act(() => connection?.onConnected?.());
+    await waitFor(() =>
+      expect(mockedServices.apiClient.get).toHaveBeenCalledOnce(),
+    );
+    const freshAt = Date.now() + 1;
+    if (freshBeforeFailure) send(fresh, freshAt);
+    await act(async () =>
+      rejectRead(new ApiClientError(503, "read_failed", "Unavailable")),
+    );
+
+    if (!freshBeforeFailure) {
+      expect(result.current.loadFailure?.resource).toBe("screens");
+      send(cached, freshAt - 1_000);
+      expect(result.current.loadFailure?.resource).toBe("screens");
+      expect(label()).toBe(cached.label);
+      send(fresh, freshAt);
+    }
+    expect(result.current.loadFailure).toBeUndefined();
+    expect(label()).toBe(fresh.label);
+  },
+);

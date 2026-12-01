@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CustomPluginFrame } from "../custom-plugin-frame";
 import { setStudioRuntime } from "../runtime";
@@ -1743,6 +1744,48 @@ it("offers retry immediately when a prepared shell fails before activation", () 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(document.querySelector('iframe[src*="standby=1"]')).not.toBe(editor);
 });
+it.each([
+  { mode: "standard", retained: false },
+  { mode: "prepared", retained: true },
+])(
+  "can retry a failed $mode editor with the keyboard",
+  async ({ retained }) => {
+    const user = userEvent.setup();
+    render(<CustomPluginFrame pluginId="custom.editor" title="List" />);
+    const owner = screen.getByTitle("List") as HTMLIFrameElement;
+    const host = handshake(owner);
+    if (retained) uiMessage(owner, { type: "prepare", session: host.session });
+    uiMessage(owner, {
+      type: "open",
+      id: "keyboard-retry",
+      session: host.session,
+      request: { view: "record-editor", title: "Editor", params: {} },
+    });
+    const editor = screen.getByTitle("Editor") as HTMLIFrameElement;
+    fireEvent.load(editor);
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        source: editor.contentWindow,
+        data: { ns: "savia-plugin", type: "error" },
+      }),
+    );
+
+    const close = screen.getByRole("button", { name: "Close" });
+    const retry = screen.getByRole("button", { name: "Retry" });
+    close.focus();
+    await user.tab();
+    expect(retry).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(retry).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByTitle("Editor")).not.toBe(editor);
+    expect(close).toHaveFocus();
+  },
+);
 it("removes both frames and cached rendered content on workspace authorization revocation", () => {
   let change!: (event: any) => void;
   setStudioRuntime({

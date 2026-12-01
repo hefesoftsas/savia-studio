@@ -201,6 +201,143 @@ describe("CollectionImportWizard Component", () => {
     });
   });
 
+  it("retries collection creation with the same idempotency key after a lost response", async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    const api = vi.mocked(apiModule.api);
+    let savedCollection: ReturnType<typeof objectSchema.parse> | undefined;
+    let creationKey: string | undefined;
+    let savedPayload: unknown;
+    const createCalls: { key: string | undefined; body: unknown }[] = [];
+    api.mockImplementation(async (path, method, body, options) => {
+      if (path === "/objects" && method === "POST") {
+        const key =
+          new Headers(options?.headers).get("X-Savia-Collection-Create-Key") ??
+          undefined;
+        createCalls.push({ key, body });
+        if (!savedCollection) {
+          savedCollection = objectSchema.parse(body);
+          savedPayload = body;
+          creationKey = key;
+          throw new Error("Connection interrupted after collection creation");
+        }
+        if (
+          !creationKey ||
+          key !== creationKey ||
+          JSON.stringify(body) !== JSON.stringify(savedPayload)
+        )
+          throw Object.assign(new Error("Collection already exists"), {
+            status: 409,
+          });
+        return { data: savedCollection };
+      }
+      if (path.endsWith("/preview")) return { importId: "retry-import" };
+      if (path.endsWith("/commit"))
+        return { data: [], summary: { created: 1, skipped: 0, errors: 0 } };
+      return { data: [] };
+    });
+
+    render(<CollectionImportWizard onClose={vi.fn()} onCreated={onCreated} />);
+    const file = new File(["Nombre\nAna\n"], "clientes.csv", {
+      type: "text/csv",
+    });
+    await user.upload(
+      document.querySelector<HTMLInputElement>('input[type="file"]')!,
+      file,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Continuar a Pantalla/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /Revisar Campos/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Confirmar e Importar/i }),
+    );
+
+    const create = screen.getByRole("button", {
+      name: /Crear e Importar 1 registros/i,
+    });
+    await user.click(create);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Connection interrupted after collection creation",
+    );
+    expect(savedCollection).toBeDefined();
+
+    await user.click(
+      screen.getByRole("button", { name: /Crear e Importar 1 registros/i }),
+    );
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(createCalls).toHaveLength(2);
+    expect(createCalls[0].key).toEqual(expect.any(String));
+    expect(createCalls[1].key).toBe(createCalls[0].key);
+    expect(createCalls[1].body).toEqual(createCalls[0].body);
+    expect(api.mock.calls.some(([path]) => path.endsWith("/preview"))).toBe(
+      true,
+    );
+    expect(api.mock.calls.some(([path]) => path.endsWith("/commit"))).toBe(
+      true,
+    );
+  });
+
+  it("uses a new key when collection metadata changes after an ambiguous create", async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    const api = vi.mocked(apiModule.api);
+    const createCalls: { key: string | undefined; body: any }[] = [];
+    api.mockImplementation(async (path, method, body, options) => {
+      if (path === "/objects" && method === "POST") {
+        const key =
+          new Headers(options?.headers).get("X-Savia-Collection-Create-Key") ??
+          undefined;
+        createCalls.push({ key, body });
+        if (createCalls.length === 1)
+          throw new Error("Connection interrupted after collection creation");
+        throw Object.assign(new Error("Collection already exists"), {
+          status: 409,
+        });
+      }
+      return { data: [] };
+    });
+
+    render(<CollectionImportWizard onClose={vi.fn()} onCreated={onCreated} />);
+    await user.upload(
+      document.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File(["Nombre\nAna\n"], "clientes.csv", { type: "text/csv" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Continuar a Pantalla/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /Revisar Campos/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Confirmar e Importar/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /Crear e Importar/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Connection interrupted after collection creation",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Anterior" }));
+    await user.click(screen.getByRole("button", { name: "Anterior" }));
+    const label = screen.getByLabelText("Nombre visible de la Colección");
+    await user.clear(label);
+    await user.type(label, "Clientes modificados");
+    await user.click(screen.getByRole("button", { name: /Revisar Campos/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Confirmar e Importar/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /Crear e Importar/i }));
+
+    await waitFor(() => expect(createCalls).toHaveLength(2));
+    expect(createCalls[0].key).not.toBe(createCalls[1].key);
+    expect(createCalls[0].body.label).not.toBe(createCalls[1].body.label);
+    expect(api.mock.calls.some(([path]) => path.endsWith("/preview"))).toBe(
+      false,
+    );
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Collection already exists",
+    );
+  });
+
   it.each([false, true])("imports sheet date1904=%s", async (date1904) => {
     const user = userEvent.setup();
     const onCreated = vi.fn();
@@ -409,9 +546,12 @@ describe("CollectionImportWizard Component", () => {
     await user.click(createBtn);
 
     await waitFor(() => {
-      expect(apiModule.api).toHaveBeenCalledWith(
-        "/objects",
-        "POST",
+      const createCall = vi
+        .mocked(apiModule.api)
+        .mock.calls.find(
+          ([path, method]) => path === "/objects" && method === "POST",
+        );
+      expect(createCall?.[2]).toEqual(
         expect.objectContaining({
           name: "cotizaciones",
           label: "Cotizaciones",
@@ -437,6 +577,11 @@ describe("CollectionImportWizard Component", () => {
           }),
         }),
       );
+      expect(
+        new Headers(createCall?.[3]?.headers).get(
+          "X-Savia-Collection-Create-Key",
+        ),
+      ).toEqual(expect.any(String));
       expect(onCreated).toHaveBeenCalledWith(
         "cotizaciones",
         expect.objectContaining({ name: "cotizaciones" }),
@@ -741,15 +886,14 @@ describe("CollectionImportWizard Component", () => {
 
     const previewCalls: any[] = [];
     const commitCalls: any[] = [];
-    const createCollection = vi
-      .fn()
-      .mockResolvedValueOnce({ data: { name: "grandes_contracts" } })
-      .mockRejectedValue(new Error("Collection already exists"));
+    const createCollection = vi.fn(async (body: unknown) => ({
+      data: objectSchema.parse(body),
+    }));
 
     (apiModule.api as any).mockImplementation(
       (path: string, method: string, body: any) => {
         if (path === "/objects" && method === "POST") {
-          return createCollection();
+          return createCollection(body);
         }
         if (path.includes("/import") && path.includes("/preview")) {
           previewCalls.push({ path, body });

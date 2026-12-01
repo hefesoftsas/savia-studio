@@ -61,7 +61,7 @@ function actor(id: string, tenantId?: number): AppActor {
   };
 }
 
-function appFor(user: AppActor, documents?: R2Bucket) {
+function appFor(user: AppActor, documents?: R2Bucket, db = env.DB) {
   const app = new OpenAPIHono();
   const auth: Authenticator = {
     async authenticate() {
@@ -69,7 +69,7 @@ function appFor(user: AppActor, documents?: R2Bucket) {
     },
   };
   app.use("*", authenticationMiddleware(env.DB, auth));
-  registerPagesRoutes(app, env.DB, documents);
+  registerPagesRoutes(app, db, documents);
   return app;
 }
 
@@ -466,6 +466,64 @@ describe("Pages API", () => {
     });
     expect(stale.status).toBe(409);
   });
+
+  it.each([true, false])(
+    "checks the actual saved revision when the database reply is lost (submitted version committed: %s)",
+    async (committedSubmission) => {
+      const owner = actor("page-owner", 9201);
+      const app = appFor(owner);
+      const created = await app.request("/v1/pages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Starting draft" }),
+      });
+      expect(created.status).toBe(201);
+      const { data: page } = (await created.json()) as { data: { id: string } };
+      const draft = {
+        title: "Updated title",
+        content: [{ type: "p", children: [{ text: "Updated body" }] }],
+        version: 1,
+      };
+      const db = new Proxy(env.DB, {
+        get(target, property) {
+          if (property === "batch")
+            return async (statements: D1PreparedStatement[]) => {
+              if (committedSubmission) await target.batch(statements);
+              else
+                await new PagesService(target, owner).save(page.id, {
+                  ...draft,
+                  content: [{ type: "p", children: [{ text: "Other edit" }] }],
+                });
+              throw new Error("Database reply lost during page save");
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const url = `/v1/pages/${page.id}`;
+      const saved = await appFor(owner, undefined, db).request(url, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(draft),
+      });
+      if (committedSubmission) {
+        expect(saved.status).toBe(200);
+        expect(await saved.json()).toMatchObject({
+          data: { title: draft.title, content: draft.content, version: 2 },
+        });
+      } else {
+        expect(saved.status).toBe(409);
+        expect(await saved.json()).toMatchObject({
+          error: { code: "VERSION_CONFLICT" },
+        });
+      }
+
+      const history = await app.request(`${url}/revisions`);
+      expect(await history.json()).toMatchObject({
+        data: [{ version: 2 }, { version: 1 }],
+      });
+    },
+  );
 
   it("returns bounded literal-match excerpts only for authorized queried pages", async () => {
     const searchText = `${"earlier text ".repeat(80)}Literal [needle]%_\\ match ${"later text ".repeat(80)}`;
@@ -965,6 +1023,171 @@ describe("Pages API", () => {
       .all();
     expect(records.results).toHaveLength(0);
   });
+
+  it("returns a downloadable attachment when file registration commits but its reply is lost", async () => {
+    const owner = actor("page-owner", 9201);
+    const created = await appFor(owner).request("/v1/pages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Recovered attachment" }),
+    });
+    expect(created.status).toBe(201);
+    const { data: page } = (await created.json()) as { data: { id: string } };
+    const db = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            await target.batch(statements);
+            throw new Error("Database reply lost after attachment commit");
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const app = appFor(owner, env.DOCUMENTS, db);
+    const root = `/v1/pages/${page.id}/files`;
+    const form = new FormData();
+    form.append(
+      "file",
+      new File(["attachment"], "brief.txt", { type: "text/plain" }),
+    );
+
+    const uploaded = await app.request(root, { method: "POST", body: form });
+    expect(uploaded.status).toBe(201);
+    const { data: file } = (await uploaded.json()) as { data: { id: string } };
+    const download = await app.request(`${root}/${file.id}`);
+    expect(download.status).toBe(200);
+    expect(await download.text()).toBe("attachment");
+  });
+
+  it("keeps the uploaded blob when file registration cannot be confirmed", async () => {
+    const owner = actor("page-owner", 9201);
+    const created = await appFor(owner).request("/v1/pages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Unconfirmed attachment" }),
+    });
+    expect(created.status).toBe(201);
+    const { data: page } = (await created.json()) as { data: { id: string } };
+    const db = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "batch")
+          return async () => {
+            throw new Error("File registration outcome is unknown");
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const uploadedKeys = new Set<string>();
+    const bucket = {
+      async put(key: string) {
+        uploadedKeys.add(key);
+      },
+      async delete(key: string) {
+        uploadedKeys.delete(key);
+      },
+    } as unknown as R2Bucket;
+    const form = new FormData();
+    form.append(
+      "file",
+      new File(["attachment"], "brief.txt", { type: "text/plain" }),
+    );
+
+    const uploaded = await appFor(owner, bucket, db).request(
+      `/v1/pages/${page.id}/files`,
+      { method: "POST", body: form },
+    );
+    expect(uploaded.status).toBe(503);
+    expect(await uploaded.json()).toMatchObject({
+      error: { code: "PAGE_FILE_UPLOAD_UNCONFIRMED" },
+    });
+    expect(uploadedKeys.size).toBe(1);
+  });
+
+  it.each(["lost database reply", "concurrent attachment", "revoked access"])(
+    "only cleans attachment blobs for a confirmed page deletion (%s)",
+    async (scenario) => {
+      const owner = actor("page-owner", 9201);
+      const bucket = env.DOCUMENTS;
+      const app = appFor(owner, bucket);
+      const created = await app.request("/v1/pages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Page with attachments" }),
+      });
+      expect(created.status).toBe(201);
+      const { data: page } = (await created.json()) as { data: { id: string } };
+      const url = `/v1/pages/${page.id}`;
+      const upload = async (name: string) => {
+        const form = new FormData();
+        form.append("file", new File([name], name, { type: "text/plain" }));
+        const response = await app.request(`${url}/files`, {
+          method: "POST",
+          body: form,
+        });
+        expect(response.status).toBe(201);
+        const { data } = (await response.json()) as { data: { id: string } };
+        return `pages/${data.id}`;
+      };
+      const keys = [await upload("existing.txt")];
+      let intercepted = false;
+      const db = new Proxy(env.DB, {
+        get(target, property) {
+          if (property === "batch")
+            return async (statements: D1PreparedStatement[]) => {
+              intercepted = true;
+              if (scenario === "concurrent attachment") {
+                keys.push(await upload("new.txt"));
+                return target.batch(statements);
+              }
+              if (scenario === "revoked access") {
+                await target
+                  .prepare(
+                    "UPDATE identity_tenant_membership SET is_active=0 WHERE tenant_id=? AND principal_id=?",
+                  )
+                  .bind(9201, owner.principal.id)
+                  .run();
+              } else {
+                await target.batch(statements);
+              }
+              throw new Error("Database reply lost during page deletion");
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const deleteRequest = { method: "DELETE" };
+      let deleted = await appFor(owner, bucket, db).request(
+        `${url}?version=1`,
+        deleteRequest,
+      );
+      expect(intercepted).toBe(true);
+      if (scenario === "revoked access") {
+        expect(deleted.status).toBe(404);
+        expect(
+          await env.DB.prepare("SELECT 1 FROM pages WHERE id=?")
+            .bind(page.id)
+            .first(),
+        ).not.toBeNull();
+        expect(await bucket.get(keys[0])).not.toBeNull();
+        return;
+      }
+      if (scenario === "concurrent attachment") {
+        expect(deleted.status).toBe(409);
+        expect(await deleted.json()).toMatchObject({
+          error: { code: "VERSION_CONFLICT" },
+        });
+        expect((await app.request(url)).status).toBe(200);
+        for (const key of keys) expect(await bucket.get(key)).not.toBeNull();
+        deleted = await app.request(`${url}?version=1`, deleteRequest);
+      }
+      expect(deleted.status).toBe(200);
+      expect(await deleted.json()).toEqual({ data: { deleted: true } });
+      expect((await app.request(url)).status).toBe(404);
+      for (const key of keys) expect(await bucket.get(key)).toBeNull();
+    },
+  );
 
   it("supports page history, restore and same-tenant member lookup", async () => {
     const app = appFor(actor("page-owner", 9201));

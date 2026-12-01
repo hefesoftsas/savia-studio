@@ -26,6 +26,8 @@ type Job = {
   kind: "confirmation" | "change" | "cancellation" | "reminder" | "calendar";
   attempts: number;
 };
+const maxDeliveryAttempts = 5;
+
 /** A per-booking lock orders calendar revisions and notices across schedulers. */
 export async function runBookingJobs(
   db: D1Database,
@@ -41,7 +43,7 @@ export async function runBookingJobs(
   await cleanupBookingAdmissions(db, started);
   const pending = await db
     .prepare(
-      "SELECT j.* FROM tenant_booking_jobs j JOIN tenants t ON t.id=j.tenant_id WHERE t.is_active=1 AND j.attempts<5 AND ((j.status IN ('pending','failed') AND j.due_at<=?) OR (j.status='processing' AND j.lease_until<=?)) ORDER BY j.due_at,j.id LIMIT 20",
+      `SELECT j.* FROM tenant_booking_jobs j JOIN tenants t ON t.id=j.tenant_id WHERE t.is_active=1 AND ((j.status IN ('pending','failed') AND j.attempts<${maxDeliveryAttempts} AND j.due_at<=?) OR (j.status='processing' AND j.lease_until<=?)) ORDER BY j.due_at,j.id LIMIT 20`,
     )
     .bind(started, started)
     .all<Job>();
@@ -66,18 +68,32 @@ export async function runBookingJobs(
     const lock = locked[1].results[0];
     if (!lock || lock.lease_token !== lease) continue;
     try {
+      const attemptsExhausted = candidate.attempts >= maxDeliveryAttempts;
       const job = await db
         .prepare(
-          "UPDATE tenant_booking_jobs SET status='processing',attempts=attempts+1,lease_until=?,lease_token=? WHERE id=? AND tenant_id=? AND attempts<5 AND ((status IN ('pending','failed') AND due_at<=?) OR (status='processing' AND lease_until<=?)) RETURNING *",
+          `UPDATE tenant_booking_jobs SET status='processing',attempts=attempts+?,lease_until=?,lease_token=? WHERE id=? AND tenant_id=? AND attempts=? AND ((status IN ('pending','failed') AND attempts<${maxDeliveryAttempts} AND due_at<=?) OR (status='processing' AND lease_until<=?)) RETURNING *`,
         )
-        .bind(until, lease, candidate.id, candidate.tenant_id, current, current)
+        .bind(
+          attemptsExhausted ? 0 : 1,
+          until,
+          lease,
+          candidate.id,
+          candidate.tenant_id,
+          candidate.attempts,
+          current,
+          current,
+        )
         .first<Job>();
       if (!job) continue;
+      const deliveryError =
+        job.kind === "calendar"
+          ? "BOOKING_CALENDAR_UNAVAILABLE"
+          : "BOOKING_EMAIL_UNAVAILABLE";
       const finish = async (
         status: "completed" | "failed" | "skipped",
         error: string | null = null,
       ) => {
-        await db
+        const updateJob = db
           .prepare(
             "UPDATE tenant_booking_jobs SET status=?,error_code=?,due_at=?,lease_until=NULL,lease_token=NULL WHERE id=? AND tenant_id=? AND lease_token=? AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)",
           )
@@ -93,8 +109,30 @@ export async function runBookingJobs(
             job.tenant_id,
             job.booking_id,
             lease,
-          )
-          .run();
+          );
+        if (
+          status === "failed" &&
+          job.kind === "calendar" &&
+          job.attempts >= maxDeliveryAttempts
+        ) {
+          await db.batch([
+            db
+              .prepare(
+                "UPDATE tenant_bookings SET conference_status='failed',conference_url=NULL WHERE tenant_id=? AND id=? AND version=? AND (conference_status IS NULL OR conference_status='pending') AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)",
+              )
+              .bind(
+                job.tenant_id,
+                job.booking_id,
+                job.revision,
+                job.tenant_id,
+                job.booking_id,
+                lease,
+              ),
+            updateJob,
+          ]);
+        } else {
+          await updateJob.run();
+        }
         report[status]++;
       };
       const booking = await readBooking(db, job.tenant_id, job.booking_id);
@@ -107,6 +145,10 @@ export async function runBookingJobs(
         (job.kind === "reminder" && Date.parse(booking.starts_at) <= clock())
       ) {
         await finish("skipped");
+        continue;
+      }
+      if (attemptsExhausted) {
+        await finish("failed", deliveryError);
         continue;
       }
       try {
@@ -222,7 +264,8 @@ export async function runBookingJobs(
                 )
               : null;
           const conferenceStatus =
-            conference?.status === "pending" && job.attempts >= 5
+            conference?.status === "pending" &&
+            job.attempts >= maxDeliveryAttempts
               ? "failed"
               : conference?.status === "ready" && !joinUrl
                 ? "failed"
@@ -281,27 +324,7 @@ export async function runBookingJobs(
         }
         await finish("completed");
       } catch {
-        if (job.kind === "calendar" && job.attempts >= 5) {
-          await db
-            .prepare(
-              "UPDATE tenant_bookings SET conference_status='failed',conference_url=NULL WHERE tenant_id=? AND id=? AND version=? AND (conference_status IS NULL OR conference_status='pending') AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)",
-            )
-            .bind(
-              job.tenant_id,
-              booking.id,
-              job.revision,
-              job.tenant_id,
-              booking.id,
-              lease,
-            )
-            .run();
-        }
-        await finish(
-          "failed",
-          job.kind === "calendar"
-            ? "BOOKING_CALENDAR_UNAVAILABLE"
-            : "BOOKING_EMAIL_UNAVAILABLE",
-        );
+        await finish("failed", deliveryError);
       }
     } finally {
       await db

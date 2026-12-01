@@ -112,7 +112,7 @@ export class PersonalCalendarService {
   async events(
     principalId: string,
     sourceId: string,
-    range: CalendarRange,
+    range: CalendarRange & { allDayInSourceTimeZone?: boolean },
   ): Promise<CalendarSourceEvents> {
     if (
       Date.parse(range.to) - Date.parse(range.from) >
@@ -203,6 +203,7 @@ export class PersonalCalendarService {
         from: range.from,
         to: range.to,
         timeZone: sourceTimeZone,
+        allDayInSourceTimeZone: range.allDayInSourceTimeZone,
       });
       return { data, stale, error, lastSyncedAt };
     } catch (cause) {

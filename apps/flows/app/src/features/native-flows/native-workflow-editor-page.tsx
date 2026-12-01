@@ -492,16 +492,30 @@ function NativeWorkflowEditor({ orgId, id }: { orgId: string; id: string }) {
     setSelectedNode(next.nodes[0].id);
   };
 
+  const executionKey = (runId: string) =>
+    `/savia/native/${orgId}/workflow-executions/${runId}`;
   const selectedExecution = useSWR(
-    selectedRun
-      ? `/savia/native/${orgId}/workflow-executions/${selectedRun}`
-      : null,
+    selectedRun ? executionKey(selectedRun) : null,
     () =>
       nativeWorkflowRequest<{ data: NativeRun }>(
         orgId,
         `/workflow-executions/${selectedRun}`,
       ),
   );
+  const run = selectedExecution.data?.data;
+  const changeExecution = (runId: string, operation: "cancel" | "retry") =>
+    action(async () => {
+      await globalMutate(
+        executionKey(runId),
+        () =>
+          nativeWorkflowRequest<{ data: NativeRun }>(
+            orgId,
+            `/workflow-executions/${runId}/${operation}`,
+            "POST",
+          ),
+        { revalidate: false },
+      );
+    });
 
   if (workflowQuery.isLoading || objectsQuery.isLoading)
     return (
@@ -952,28 +966,12 @@ function NativeWorkflowEditor({ orgId, id }: { orgId: string; id: string }) {
           {historyQuery.data?.data.length === 0 ? (
             <p className="wf-muted">No runs yet.</p>
           ) : null}
-          {selectedExecution.data?.data ? (
+          {run ? (
             <NativeRunDetails
-              run={selectedExecution.data.data}
+              run={run}
               busy={busy}
-              onCancel={() =>
-                void action(async () => {
-                  await nativeWorkflowRequest(
-                    orgId,
-                    `/workflow-executions/${selectedRun}/cancel`,
-                    "POST",
-                  );
-                })
-              }
-              onRetry={() =>
-                void action(async () => {
-                  await nativeWorkflowRequest(
-                    orgId,
-                    `/workflow-executions/${selectedRun}/retry`,
-                    "POST",
-                  );
-                })
-              }
+              onCancel={() => void changeExecution(run.id, "cancel")}
+              onRetry={() => void changeExecution(run.id, "retry")}
             />
           ) : null}
         </div>

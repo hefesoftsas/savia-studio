@@ -887,9 +887,17 @@ describe("explicit tenant cascade deletion", () => {
       .run();
     for (const tenantScope of [scope, otherScope]) {
       await env.DB.prepare(
-        "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES(?,'items','Items','{}')",
+        "INSERT INTO studio_objects(tenant_id,name,label,config,creation_id) VALUES(?,'items','Items','{}',?)",
       )
-        .bind(tenantScope)
+        .bind(tenantScope, crypto.randomUUID())
+        .run();
+      await env.DB.prepare(
+        `INSERT INTO studio_object_creation_receipts
+           (tenant_id,principal_id,request_key,request_hash,object_name,object_creation_id)
+         SELECT tenant_id,?,'create-items','fixture-hash',name,creation_id
+         FROM studio_objects WHERE tenant_id=? AND name='items'`,
+      )
+        .bind(`principal-${id}`, tenantScope)
         .run();
       await env.DB.prepare(
         "INSERT INTO studio_records(tenant_id,id,object_name,data) VALUES(?,'record','items','{}')",
@@ -940,6 +948,7 @@ describe("explicit tenant cascade deletion", () => {
     expect(response.status, await response.clone().text()).toBe(204);
     for (const table of [
       "studio_objects",
+      "studio_object_creation_receipts",
       "studio_records",
       "crm_sync_changes",
       "studio_file_drafts",
@@ -980,6 +989,13 @@ describe("explicit tenant cascade deletion", () => {
     ).not.toBeNull();
     expect(
       await env.DB.prepare("SELECT 1 FROM studio_records WHERE tenant_id=?")
+        .bind(otherScope)
+        .first(),
+    ).not.toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM studio_object_creation_receipts WHERE tenant_id=?",
+      )
         .bind(otherScope)
         .first(),
     ).not.toBeNull();

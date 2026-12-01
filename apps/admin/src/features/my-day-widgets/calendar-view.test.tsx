@@ -15,7 +15,10 @@ import {
   useMyDayAgenda,
   type PersonalIntegrationsLike,
 } from "./agenda-widget";
-import type { CalendarSourcesClient } from "@/api/personal-integrations-client";
+import type {
+  CalendarSourcesClient,
+  PersonalCalendarEvent,
+} from "@/api/personal-integrations-client";
 import { ApiClientError } from "@/api/api-client";
 import type {
   CalendarOccurrence,
@@ -94,8 +97,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 9, 3, 12));
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Let Radix restore focus before the test runner tears down the DOM.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   window.dispatchEvent(new Event("savia:session-cleared"));
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -217,6 +222,66 @@ describe("My Day calendar views", () => {
       }),
     );
     await waitFor(() => expect(client.listEvents).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a deleted event out of cached views and their pending reads", async () => {
+    const user = userEvent.setup();
+    const client = service(0);
+    const planning = {
+      id: "planning",
+      title: "Planning",
+      startsAt: "2026-10-03T14:00:00.000Z",
+      endsAt: "2026-10-03T14:30:00.000Z",
+      webLink: null,
+    };
+    const anotherEvent = { ...planning, id: "review", title: "Review" };
+    vi.mocked(client.listConnections).mockResolvedValue([
+      {
+        id: "calendar-connection-1",
+        status: "connected",
+        provider: "google_calendar",
+      },
+    ]);
+    const listEvents = vi.mocked(client.listEvents);
+    listEvents.mockResolvedValue([planning]);
+    render(<Harness client={client} />);
+
+    const eventButton = { name: /^Planning,/ };
+    await screen.findByRole("button", eventButton);
+    await user.click(screen.getByRole("button", { name: "Mes" }));
+    await screen.findByRole("button", eventButton);
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+
+    let finishMonthRead!: (events: PersonalCalendarEvent[]) => void;
+    listEvents.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishMonthRead = resolve;
+      }),
+    );
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(3));
+
+    await user.click(screen.getByRole("button", { name: "Día" }));
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(4));
+    listEvents.mockResolvedValue([anotherEvent]);
+    await user.click(screen.getByRole("button", eventButton));
+    await user.click(screen.getByRole("button", { name: "Eliminar evento" }));
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar eliminación" }),
+    );
+    await screen.findByRole("button", { name: /^Review,/ });
+    expect(client.deleteCalendarEvent).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Mes" }));
+    const showedDeletedEventFromCache = Boolean(
+      screen.queryByRole("button", eventButton),
+    );
+    await act(async () => finishMonthRead([planning, anotherEvent]));
+    expect(
+      await screen.findByRole("button", { name: /^Review,/ }),
+    ).toBeVisible();
+    expect(showedDeletedEventFromCache).toBe(false);
+    expect(screen.queryByRole("button", eventButton)).not.toBeInTheDocument();
   });
 
   it("keeps a provider event visible and reports the error when deletion fails", async () => {

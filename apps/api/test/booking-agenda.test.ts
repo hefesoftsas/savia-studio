@@ -132,6 +132,40 @@ it("combines authorized Google, Outlook and owned calendar imports without meeti
   expect(await agenda.busy(input)).toEqual([]);
 });
 
+it("blocks booking times until an imported all-day event ends in its source time zone", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "All-day schedule",
+    content: content
+      .replace("DTSTART:20261004T120000Z", "DTSTART;VALUE=DATE:20261004")
+      .replace("DTEND:20261004T130000Z", "DTEND;VALUE=DATE:20261005"),
+    timeZone: "America/Los_Angeles",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-10-05T05:00:00.000Z",
+      to: "2026-10-05T05:30:00.000Z",
+      refresh: true,
+    }),
+  ).resolves.toEqual([
+    { start: "2026-10-04T07:00:00.000Z", end: "2026-10-05T07:00:00.000Z" },
+  ]);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-10-05T07:00:00.000Z",
+      to: "2026-10-05T07:30:00.000Z",
+    }),
+  ).resolves.toEqual([]);
+});
+
 it("refuses stale subscription availability when refreshing a booking confirmation fails", async () => {
   const input = await owner();
   let unavailable = false;

@@ -180,7 +180,8 @@ const importRoute = createRoute({
     },
     503: {
       content: { "application/json": { schema: errorResponse } },
-      description: "Attachment storage is unavailable",
+      description:
+        "Attachment storage is unavailable or the import outcome is unconfirmed",
     },
   },
 });
@@ -414,6 +415,11 @@ const uploadFileRoute = createRoute({
     201: {
       content: { "application/json": { schema: envelope(pageFileSchema) } },
       description: "Uploaded attachment",
+    },
+    503: {
+      content: { "application/json": { schema: errorResponse } },
+      description:
+        "Attachment storage is unavailable or the upload outcome is unconfirmed",
     },
   },
 });
@@ -656,19 +662,17 @@ export function registerPagesRoutes(
         httpMetadata: { contentType: mimeType },
         customMetadata: { pageId },
       });
-      let saved;
-      try {
-        saved = await current.saveFile(pageId, {
+      const saved = await current.saveFile(
+        pageId,
+        {
           id: fileId,
           storageKey,
           name: file.name.slice(0, 200),
           mimeType,
           size: file.size,
-        });
-      } catch (failure) {
-        await fileBucket.delete(storageKey);
-        throw failure;
-      }
+        },
+        () => fileBucket.delete(storageKey),
+      );
       return json(saved, 201);
     } catch (failure) {
       if (failure instanceof PagesError) return error(failure);

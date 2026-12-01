@@ -683,6 +683,59 @@ it("ends bounded conference polling without leaving an appointment permanently p
   ).toEqual({ attempts: 5, status: "completed" });
 });
 
+it("finalizes an interrupted last calendar attempt after its lease expires", async () => {
+  const { readBooking, reservationView } =
+    await import("../src/bookings/repository");
+  const f = await seedCalendar();
+  const leaseUntil = f.now + 90_000;
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE tenant_bookings SET conference_provider='google_meet',conference_status='pending',external_id='saved-event' WHERE id=?",
+    ).bind(f.id),
+    env.DB.prepare(
+      "UPDATE tenant_booking_jobs SET status='processing',attempts=5,lease_until=?,lease_token='interrupted' WHERE booking_id=?",
+    ).bind(leaseUntil, f.id),
+    env.DB.prepare(
+      "INSERT INTO tenant_booking_delivery_locks(tenant_id,booking_id,lease_until,lease_token) VALUES(?,?,?,'interrupted')",
+    ).bind(f.tenantId, f.id, leaseUntil),
+  ]);
+  let now = leaseUntil - 1;
+  const sync = vi.fn(async () => ({ externalId: "unexpected-event" }));
+  const options = {
+    now: () => now,
+    publicOrigin: "https://example.test",
+    calendar: { busy: async () => [], sync },
+  };
+  const getJob = () =>
+    env.DB.prepare(
+      "SELECT status,attempts,error_code,lease_token FROM tenant_booking_jobs WHERE booking_id=?",
+    )
+      .bind(f.id)
+      .first();
+
+  await runBookingJobs(env.DB, options);
+  expect(await getJob()).toMatchObject({ status: "processing", attempts: 5 });
+
+  now = leaseUntil;
+  await runBookingJobs(env.DB, options);
+  await runBookingJobs(env.DB, options);
+
+  expect(sync).not.toHaveBeenCalled();
+  expect(await getJob()).toEqual({
+    status: "failed",
+    attempts: 5,
+    error_code: "BOOKING_CALENDAR_UNAVAILABLE",
+    lease_token: null,
+  });
+  const booking = await readBooking(env.DB, f.tenantId, f.id);
+  expect(booking?.external_id).toBe("saved-event");
+  expect(await reservationView(env.DB, booking!)).toMatchObject({
+    status: "confirmed",
+    calendarStatus: "failed",
+    conference: { status: "failed", joinUrl: null },
+  });
+});
+
 it("does not attach an old revision's conference when the booking changes during calendar I/O", async () => {
   const { readBooking, reservationView } =
     await import("../src/bookings/repository");

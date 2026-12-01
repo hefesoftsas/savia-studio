@@ -16,7 +16,7 @@ export function projectTypeConfig(paths: string[]) {
   for (const path of paths) {
     const module = /^packages\/([^/]+)\/src\//.exec(path)?.[1];
     if (module) {
-      aliases[`@savia/${module}`] = [`packages/${module}/src/index.ts`];
+      aliases[`@savia/${module}`] = [`packages/${module}/src/index`];
       aliases[`@savia/${module}/*`] = [`packages/${module}/src/*`];
     }
   }
@@ -30,6 +30,7 @@ export function projectTypeConfig(paths: string[]) {
           moduleResolution: "Bundler",
           jsx: "react",
           allowJs: true,
+          allowImportingTsExtensions: true,
           noEmit: true,
           skipLibCheck: true,
           strict: true,

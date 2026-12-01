@@ -6,6 +6,7 @@ import { streamingRequest } from "../lib/streaming-request";
 import { publishRecordBundleChanges } from "../studio/record-bundle-realtime";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { ExtensionActionExecutor } from "@savia/studio-shared/extension-runtime";
+import { COLLECTION_CREATION_KEY_HEADER } from "@savia/studio-shared/metadata";
 import type { SaviaRequestService } from "@savia/studio-shared/savia-request-quotes";
 import { actorFromContext } from "../auth/middleware";
 import { hasCustomAccess } from "../auth/access-context";
@@ -286,6 +287,7 @@ export function registerStudioRoutes(
     for (const name of [
       "content-type",
       "idempotency-key",
+      COLLECTION_CREATION_KEY_HEADER,
       "x-savia-sync-principal",
       "x-savia-policy-revision",
     ]) {

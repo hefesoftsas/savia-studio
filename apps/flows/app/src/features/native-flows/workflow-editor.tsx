@@ -646,6 +646,7 @@ export function StepEditor({
       ) : null}
       {node.type === "webhook" ? (
         <WorkflowDestinationPicker
+          key={node.id}
           organizationId={organizationId}
           value={node}
           onChange={patch}

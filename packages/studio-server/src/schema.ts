@@ -109,16 +109,77 @@ export async function createObject(
   db: D1Database,
   tenant: string,
   input: unknown,
+  options: { requestKey?: string; principalId?: string } = {},
 ) {
   if ((input as any)?.config?.studio?.collection)
     return fail(
       "Los enlaces de colección se crean mediante el registro de fuentes.",
       422,
     );
+  const normalized = objectSchema.parse(input);
+  const requestKey = options.requestKey?.toLowerCase();
+  if (requestKey && !(await tableExists(db, "studio_object_creation_receipts")))
+    return fail(
+      "Este entorno aún no soporta reintentos de creación (migración pendiente).",
+      428,
+    );
+  const principalId = options.principalId ?? "";
+  const canonical = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(canonical)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([left], [right]) =>
+                left < right ? -1 : left > right ? 1 : 0,
+              )
+              .map(([key, nested]) => [key, canonical(nested)]),
+          )
+        : value;
+  const requestHash = requestKey
+    ? await sha256(canonical(normalized))
+    : undefined;
+  const replay = async () => {
+    if (!requestKey || !requestHash) return undefined;
+    const receipt = await db
+      .prepare(
+        `SELECT request_hash,object_name,object_creation_id
+           FROM studio_object_creation_receipts
+          WHERE tenant_id=? AND principal_id=? AND request_key=?`,
+      )
+      .bind(tenant, principalId, requestKey)
+      .first<{
+        request_hash: string;
+        object_name: string;
+        object_creation_id: string;
+      }>();
+    if (!receipt) return undefined;
+    if (receipt.request_hash !== requestHash)
+      return fail("La clave de creación ya se usó con otros datos.", 409);
+    const row = await db
+      .prepare(
+        `SELECT name,label,description,config,created_at,version
+           FROM studio_objects
+          WHERE tenant_id=? AND name=? AND creation_id=?`,
+      )
+      .bind(tenant, receipt.object_name, receipt.object_creation_id)
+      .first();
+    if (!row)
+      return fail(
+        "La colección creada por esta solicitud ya no está disponible.",
+        409,
+      );
+    return parseObject(row);
+  };
+  const prior = await replay();
+  if (prior) return prior;
+
+  const createdAt = new Date().toISOString();
+  const creationId = requestKey ? crypto.randomUUID() : undefined;
   const object = {
-    ...objectSchema.parse(input),
+    ...normalized,
     version: 1,
-    created_at: new Date().toISOString(),
+    created_at: createdAt,
   } as StudioObject;
   await validateMetadataRelations(db, tenant, object);
   if (
@@ -126,25 +187,31 @@ export async function createObject(
       .prepare("SELECT 1 FROM studio_objects WHERE tenant_id=? AND name=?")
       .bind(tenant, object.name)
       .first()
-  )
+  ) {
+    const concurrentReplay = await replay();
+    if (concurrentReplay) return concurrentReplay;
     return fail("Ya existe un objeto con ese identificador.", 409);
-  await transaction(db, [
+  }
+  const objectValues = [
+    tenant,
+    object.name,
+    object.label,
+    object.description,
+    JSON.stringify(object.config),
+    object.created_at,
+  ];
+  const statements = [
     ...recordSummaryConfigurationLock(
       db,
       Boolean(object.config.performance?.summaries.length),
     ),
     db
       .prepare(
-        "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
+        creationId
+          ? "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version,creation_id) VALUES (?,?,?,?,?,?,1,?)"
+          : "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
       )
-      .bind(
-        tenant,
-        object.name,
-        object.label,
-        object.description,
-        JSON.stringify(object.config),
-        object.created_at,
-      ),
+      .bind(...objectValues, ...(creationId ? [creationId] : [])),
     db
       .prepare(
         "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,1,?)",
@@ -166,7 +233,32 @@ export async function createObject(
           object.config.performance.summaries,
         )
       : []),
-  ]);
+    ...(requestKey && requestHash && creationId
+      ? [
+          db
+            .prepare(
+              `INSERT INTO studio_object_creation_receipts
+                 (tenant_id,principal_id,request_key,request_hash,object_name,object_creation_id)
+               VALUES (?,?,?,?,?,?)`,
+            )
+            .bind(
+              tenant,
+              principalId,
+              requestKey,
+              requestHash,
+              object.name,
+              creationId,
+            ),
+        ]
+      : []),
+  ];
+  try {
+    await transaction(db, statements);
+  } catch (error) {
+    const concurrentReplay = await replay();
+    if (concurrentReplay) return concurrentReplay;
+    throw error;
+  }
   return object;
 }
 export async function previewSchema(

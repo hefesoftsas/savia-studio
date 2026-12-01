@@ -9,6 +9,7 @@ import { registerDialect } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
 import { makeConfig } from "../../../packages/studio-shared/src/metadata";
 import { createStudioApp } from "@savia/studio-server";
+import { persistParsedStoreArtifact } from "@savia/studio-server/plugin-store";
 import { CollectionEventOutbox } from "@savia/studio-server/collection-event-outbox";
 import { historyDatabase } from "@savia/studio-server/record-history-storage";
 import { createObject } from "@savia/studio-server/schema";
@@ -43,6 +44,118 @@ async function nativeFixture(run: (db: PostgresDatabase) => Promise<void>) {
 (postgresTestUrl ? describe : describe.skip)(
   "native PostgreSQL workflow and relation release contracts",
   () => {
+    it("replays concurrent native PostgreSQL collection creation by request key", async () => {
+      await nativeFixture(async (db) => {
+        const tenant = "native-collection-create";
+        const request = {
+          requestKey: crypto.randomUUID(),
+          principalId: "owner-native",
+        };
+        const definition = {
+          name: "items",
+          label: "Items",
+          config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+        };
+        const [first, replay] = await Promise.all([
+          createObject(db, tenant, definition, request),
+          createObject(db, tenant, definition, request),
+        ]);
+        expect(replay).toMatchObject({
+          name: first.name,
+          version: 1,
+          created_at: first.created_at,
+        });
+        expect(replay).not.toHaveProperty("creation_id");
+        const receipts = await db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM studio_object_creation_receipts WHERE tenant_id=?",
+          )
+          .bind(tenant)
+          .first<number>("count");
+        expect(receipts).toBe(1);
+      });
+    });
+
+    it("persists native PostgreSQL plugin artifacts and their matching sources", async () => {
+      await nativeFixture(async (db) => {
+        const tenant = "native-plugin-artifacts";
+        const artifact = (version: string, source = false) => {
+          const manifest = {
+            format: "savia.extension" as const,
+            formatVersion: 1 as const,
+            id: "custom.native-postgres",
+            version,
+            label: "Native Postgres",
+            description: "Native Postgres artifact persistence.",
+            requires: [] as string[],
+            apiVersion: 1 as const,
+          };
+          return {
+            manifest,
+            entryJs: "export function render() {}",
+            store: null,
+            ...(source
+              ? {
+                  sourceFiles: {
+                    "entry.tsx": "export function render() {}",
+                    "savia-extension.json": JSON.stringify(manifest),
+                    "store.json": "{}",
+                    "preview.json": JSON.stringify({
+                      collections: {},
+                      settings: {},
+                    }),
+                  },
+                }
+              : {}),
+            sha256:
+              version === "9007199254740992.0.0"
+                ? "a".repeat(64)
+                : "b".repeat(64),
+            sizeBytes: 100,
+          };
+        };
+
+        await persistParsedStoreArtifact(
+          db,
+          tenant,
+          "owner-native",
+          artifact("9007199254740992.0.0"),
+        );
+        await persistParsedStoreArtifact(
+          db,
+          tenant,
+          "owner-native",
+          artifact("9007199254740993.0.0", true),
+        );
+
+        const artifacts = await db
+          .prepare(
+            "SELECT version FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
+          )
+          .bind(tenant, "custom.native-postgres")
+          .all<{ version: string }>();
+        const sources = await db
+          .prepare(
+            "SELECT version,files FROM plugin_store_sources WHERE tenant_id=? AND id=?",
+          )
+          .bind(tenant, "custom.native-postgres")
+          .all<{ version: string; files: string }>();
+
+        expect(artifacts.results.map(({ version }) => version)).toEqual([
+          "9007199254740992.0.0",
+          "9007199254740993.0.0",
+        ]);
+        expect(sources.results.map(({ version }) => version)).toEqual([
+          "9007199254740993.0.0",
+        ]);
+        expect(JSON.parse(sources.results[0]!.files)).toMatchObject({
+          "savia-extension.json": expect.stringContaining(
+            "custom.native-postgres",
+          ),
+        });
+      });
+    });
+
     it("reads and claims captured collection events with native JSON and timestamps", async () => {
       await nativeFixture(async (db) => {
         const workspace = "domain:postgres-collection-events";
@@ -883,6 +996,33 @@ async function nativeFixture(run: (db: PostgresDatabase) => Promise<void>) {
         });
       },
     );
+
+    it("keeps ordinary collection creation available before the receipt migration", async () => {
+      await nativeFixture(async (db) => {
+        await db.batch([
+          db.prepare("DROP TABLE studio_object_creation_receipts"),
+          db.prepare("ALTER TABLE studio_objects DROP COLUMN creation_id"),
+        ]);
+        const tenant = "legacy-collection-creation";
+        const collection = {
+          name: "requests",
+          label: "Requests",
+          config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+        };
+
+        await expect(
+          createObject(db, tenant, collection, {
+            requestKey: crypto.randomUUID(),
+            principalId: "owner",
+          }),
+        ).rejects.toMatchObject({ status: 428 });
+        await expect(
+          createObject(db, tenant, collection),
+        ).resolves.toMatchObject({
+          name: "requests",
+        });
+      });
+    });
 
     it.each([
       [

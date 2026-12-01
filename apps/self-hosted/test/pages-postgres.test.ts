@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { inheritDialect } from "@savia/db/dialect";
 import type { AppActor } from "../../api/src/auth/types";
 import { PagesError, PagesService } from "../../api/src/pages/service";
 import { migratePostgres } from "../src/postgres/migrations.js";
@@ -292,7 +293,20 @@ live("Pages on native PostgreSQL", () => {
         code: "PAGE_HAS_CHILDREN",
       });
 
-      const saved = await owner.save(root.id, {
+      const lostReply = new Proxy(db, {
+        get(target, property) {
+          if (property === "batch")
+            return async (statements: D1PreparedStatement[]) => {
+              await target.batch(statements);
+              throw new Error("Database reply lost after commit");
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      inheritDialect(db, lostReply);
+      const recoveringOwner = new PagesService(lostReply, actor("page-owner"));
+      const saved = await recoveringOwner.save(root.id, {
         title: "Quarterly notes updated",
         version: 1,
         content: [{ type: "p", children: [{ text: "First snapshot" }] }],
@@ -340,7 +354,7 @@ live("Pages on native PostgreSQL", () => {
         saveFailure.reason.code === "VERSION_CONFLICT";
       const winner = await owner.get(root.id);
 
-      const file = await owner.saveFile(child.id, {
+      const file = await recoveringOwner.saveFile(child.id, {
         id: "page-file-one",
         name: "report.txt",
         mimeType: "text/plain",
@@ -421,7 +435,48 @@ live("Pages on native PostgreSQL", () => {
         "Plan_ahead",
       ]);
 
-      await owner.remove(child.id, child.version);
+      const concurrentStorageKey = "pages/page-file-during-delete";
+      const concurrentUpload = new Proxy(db, {
+        get(target, property) {
+          if (property === "batch")
+            return async (statements: D1PreparedStatement[]) => {
+              await owner.saveFile(child.id, {
+                id: "page-file-during-delete",
+                name: "latest.txt",
+                mimeType: "text/plain",
+                size: 6,
+                storageKey: concurrentStorageKey,
+              });
+              return target.batch(statements);
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      inheritDialect(db, concurrentUpload);
+      const deletingOwner = new PagesService(
+        concurrentUpload,
+        actor("page-owner"),
+      );
+      await expect(
+        deletingOwner.remove(child.id, child.version),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "VERSION_CONFLICT",
+      });
+      expect(await owner.file(child.id, file.id)).toMatchObject({
+        storage_key: "pages/page-file-one",
+      });
+      expect(
+        await owner.file(child.id, "page-file-during-delete"),
+      ).toMatchObject({
+        storage_key: concurrentStorageKey,
+      });
+      const removedKeys = await recoveringOwner.remove(child.id, child.version);
+      expect(removedKeys.sort()).toEqual([
+        concurrentStorageKey,
+        "pages/page-file-one",
+      ]);
       await owner.remove(root.id, winner.version);
       await expect(owner.get(root.id)).rejects.toMatchObject({ status: 404 });
 

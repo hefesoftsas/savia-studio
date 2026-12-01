@@ -333,6 +333,7 @@ export function useCalendarSources(
     if (session !== generation) return;
     if (active.current.client !== client) return;
     if (client) cache.delete(client);
+    const interruptedRead = pending.current;
     revision.current++;
     pending.current = null;
     const errors = { ...current.current.errors };
@@ -344,6 +345,7 @@ export function useCalendarSources(
       errors,
       loading: false,
     });
+    if (interruptedRead) void latestRefresh.current(interruptedRead.force);
   };
   const refreshSource = (id: string) =>
     mutate(() => requireClient().refreshCalendarSource(id));

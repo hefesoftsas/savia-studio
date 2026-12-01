@@ -1352,48 +1352,56 @@ it("rejects malformed and oversized archives before making an import request", a
   expect(importRequests).toBe(0);
 });
 
-it("allows the same file to be selected again after an import request fails", async () => {
-  let importRequests = 0;
-  const archive = {
-    format: "savia-pages",
-    version: 1,
-    exportedAt: "2026-10-02T10:00:00.000Z",
-    pages: [],
-    files: [],
-  };
-  renderPagesHome(async (input, init) => {
-    if (
-      new URL(String(input)).pathname === "/v1/pages/import" &&
-      init?.method === "POST"
-    ) {
-      importRequests++;
-      if (importRequests === 1)
-        return Response.json(
-          { error: { code: "UNAVAILABLE" } },
-          { status: 503 },
-        );
-      return Response.json({ data: { pages: 0, folders: 0, files: 0 } });
+it.each([
+  ["UNAVAILABLE", "Could not import pages"],
+  [
+    "PAGE_IMPORT_UNCONFIRMED",
+    "The import could not be confirmed. Check Pages before importing the archive again.",
+  ],
+])(
+  "shows the import outcome for %s and allows reselection",
+  async (code, message) => {
+    let importRequests = 0;
+    let listRequests = 0;
+    const archive = {
+      format: "savia-pages",
+      version: 1,
+      exportedAt: "2026-10-02T10:00:00.000Z",
+      pages: [],
+      files: [],
+    };
+    renderPagesHome(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v1/pages") listRequests++;
+      if (path === "/v1/pages/import" && init?.method === "POST") {
+        importRequests++;
+        if (importRequests === 1)
+          return Response.json({ error: { code } }, { status: 503 });
+        return Response.json({ data: { pages: 0, folders: 0, files: 0 } });
+      }
+      return Response.json({ data: [] });
+    });
+    const user = userEvent.setup();
+    await openPagesOptions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
+    const input = screen.getByLabelText("Choose archive");
+    const file = new File([JSON.stringify(archive)], "retry.savia-pages.json", {
+      type: "application/json",
+    });
+    await user.upload(input, file);
+    const beforeImport = listRequests;
+    await user.click(screen.getByRole("button", { name: "Import archive" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    if (code === "PAGE_IMPORT_UNCONFIRMED") {
+      await waitFor(() => expect(listRequests).toBeGreaterThan(beforeImport));
     }
-    return Response.json({ data: [] });
-  });
-  const user = userEvent.setup();
-  await openPagesOptions(user);
-  await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
-  const input = screen.getByLabelText("Choose archive");
-  const file = new File([JSON.stringify(archive)], "retry.savia-pages.json", {
-    type: "application/json",
-  });
-  await user.upload(input, file);
-  await user.click(screen.getByRole("button", { name: "Import archive" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Could not import pages",
-  );
-  expect(input).toHaveValue("");
-  await user.upload(input, file);
-  await user.click(screen.getByRole("button", { name: "Import archive" }));
-  await screen.findByText(/Pages: 0; folders: 0; attachments: 0/);
-  expect(importRequests).toBe(2);
-});
+    expect(input).toHaveValue("");
+    await user.upload(input, file);
+    await user.click(screen.getByRole("button", { name: "Import archive" }));
+    await screen.findByText(/Pages: 0; folders: 0; attachments: 0/);
+    expect(importRequests).toBe(2);
+  },
+);
 
 it("shows the size limit when the server rejects a large export", async () => {
   renderPagesHome(async (input) =>
