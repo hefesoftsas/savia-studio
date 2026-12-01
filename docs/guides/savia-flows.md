@@ -242,6 +242,9 @@ workflows** to reach older ones. Drafts, published versions and node positions
 live in the backend. Save the draft and publish when ready. Changing a draft
 preserves the active revision and existing runs. The Studio operations entry
 opens this catalog with the same tenant, so authoring has one module entry point.
+The catalog accepts one create submission at a time. Switching organizations
+closes the form, and a creation completed for the previous organization leaves
+the current catalog open.
 In both native editors, edits made while a draft save, publication, or
 activation change is pending stay unsaved after the request completes.
 If another session saves a newer revision, the Flows editor keeps your local

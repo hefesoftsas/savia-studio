@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import useSWRInfinite from "swr/infinite";
 import type { SWRInfiniteKeyLoader } from "swr/infinite";
 import { GitBranch, Plus, Workflow as WorkflowIcon } from "lucide-react";
@@ -28,17 +28,26 @@ export function filterNativeWorkflows(
   );
 }
 
-export function NativeFlowsCatalog({
-  searchTerm = "",
-  onWorkflowCountChange,
-}: {
+type NativeFlowsCatalogProps = {
   searchTerm?: string;
   onWorkflowCountChange?: (count: number) => void;
-}) {
+};
+
+export function NativeFlowsCatalog(props: NativeFlowsCatalogProps) {
   const { organizationId } = useParams();
   const { organization } = useAuth();
-  const navigate = useNavigate();
   const orgId = organizationId || organization?.id || "";
+  return (
+    <NativeFlowsCatalogForOrganization key={orgId} orgId={orgId} {...props} />
+  );
+}
+
+function NativeFlowsCatalogForOrganization({
+  orgId,
+  searchTerm = "",
+  onWorkflowCountChange,
+}: NativeFlowsCatalogProps & { orgId: string }) {
+  const navigate = useNavigate();
   type PageKey = readonly ["native-workflows", string, string | null];
   const getPageKey: SWRInfiniteKeyLoader<NativeWorkflowPage, PageKey | null> = (
     index,
@@ -72,8 +81,17 @@ export function NativeFlowsCatalog({
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [createError, setCreateError] = useState("");
+  const createInFlight = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      createInFlight.current = false;
+    },
+    [],
+  );
   const create = async () => {
-    if (!name.trim()) return;
+    const workflowName = name.trim();
+    if (!orgId || !workflowName || createInFlight.current) return;
+    createInFlight.current = true;
     setSaving(true);
     setCreateError("");
     try {
@@ -82,19 +100,27 @@ export function NativeFlowsCatalog({
         "/workflows",
         "POST",
         {
-          name: name.trim(),
+          name: workflowName,
           definition: {
             trigger: { type: "manual" },
             nodes: [{ id: "step_1", type: "transform", values: {} }],
           },
         },
       );
+      if (!createInFlight.current) return;
       await mutate();
-      navigate(`/org/${orgId}/native-flows/${result.data.id}`);
+      if (createInFlight.current) {
+        navigate(`/org/${orgId}/native-flows/${result.data.id}`);
+      }
     } catch (cause) {
-      setCreateError(cause instanceof Error ? cause.message : String(cause));
+      if (createInFlight.current) {
+        setCreateError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      setSaving(false);
+      if (createInFlight.current) {
+        createInFlight.current = false;
+        setSaving(false);
+      }
     }
   };
 
