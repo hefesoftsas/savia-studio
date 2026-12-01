@@ -215,6 +215,9 @@ refresh fails. If a create with attachments loses its confirmation, the open
 editor refreshes this list to offer the original record when the server
 committed the save. If an upload expires in the meantime, retrying the original
 create recovers the record before Studio uploads the selected file again.
+If a record is deleted during an attachment upload or association, Studio
+rejects the write. Bytes from a new upload are queued for cleanup. A file
+that was already staged remains a temporary draft with its original expiry.
 When the last attachment slot is filled, the editor still lets users remove
 files waiting to be attached. A confirmed deletion frees the slot and removes
 the file from the record's attachment lists even if a refresh fails. The saved

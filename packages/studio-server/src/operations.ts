@@ -170,6 +170,31 @@ async function attachmentUploadFingerprint(
   return btoa(String.fromCharCode(...new Uint8Array(fingerprint)));
 }
 
+function attachmentRecordGuard(
+  db: D1Database,
+  tenant: string,
+  object: string,
+  record: StudioRecord,
+) {
+  const scoped = Boolean(policyFor(db));
+  const version = scoped ? " AND version=?" : "";
+  const lock = dialectFor(db).name === "postgres" ? " FOR UPDATE" : "";
+  return guard(
+    db,
+    `SELECT EXISTS (
+      SELECT 1 FROM studio_records
+      WHERE tenant_id=? AND object_name=? AND id=? AND created_at=? AND deleted_at IS NULL${version}${lock}
+    )`,
+    [
+      tenant,
+      object,
+      record.id,
+      record.created_at,
+      ...(scoped ? [record._version] : []),
+    ],
+  );
+}
+
 function attachmentLimits(
   db: D1Database,
   tenant: string,
@@ -698,6 +723,7 @@ export function registerOperations(app: Hono<Env>) {
     });
     const access = policyFor(db);
     const principalId = access?.principalId ?? (c.get("principalId") || null);
+    const target = { object_name: object, field_name: field };
     if (access) {
       if (
         definition.config.studio?.business ||
@@ -705,14 +731,14 @@ export function registerOperations(app: Hono<Env>) {
       )
         accessDenied();
       await assertLocalCollection(db, tenant, object);
-      const target = { object_name: object, field_name: field };
-      if (recordId)
-        await requireAttachmentRecord(db, tenant, target, recordId, "update");
-      else {
+      if (!recordId) {
         if (!createRequestKey) accessDenied();
         requireAttachmentCreateGrant(access, target);
       }
     }
+    const record = recordId
+      ? await requireAttachmentRecord(db, tenant, target, recordId, "update")
+      : null;
     const fieldDefinition = definition.config.fields[field];
     if (fieldDefinition?.type !== R2_ATTACHMENT_TYPE)
       return fail("El campo no admite archivos R2.", 422);
@@ -826,8 +852,11 @@ export function registerOperations(app: Hono<Env>) {
       "SELECT count(*)=1 FROM studio_objects WHERE tenant_id=? AND name=? AND version=? AND created_at=?",
       [tenant, object, definition.version, objectCreatedAt],
     );
+    const recordGuard =
+      record && attachmentRecordGuard(db, tenant, object, record);
     const uploadStatements = [
       objectGuard.start,
+      ...(recordGuard ? [recordGuard.start] : []),
       ...(createGuard ? [createGuard.start] : []),
       db
         .prepare(
@@ -854,6 +883,7 @@ export function registerOperations(app: Hono<Env>) {
         expiresAt,
       }),
       ...(createGuard ? [createGuard.end] : []),
+      ...(recordGuard ? [recordGuard.end] : []),
       objectGuard.end,
     ];
     if (requestKey) {
@@ -888,7 +918,7 @@ export function registerOperations(app: Hono<Env>) {
       object = c.req.param("object"),
       recordId = c.req.param("recordId");
     const definition = await getObject(db, tenant, object);
-    await getRecord(db, tenant, object, recordId);
+    const record = await getRecord(db, tenant, object, recordId);
     if (!c.env.FILES)
       return fail("El almacenamiento de archivos no está configurado.", 503);
     const form = await c.req.formData();
@@ -935,6 +965,7 @@ export function registerOperations(app: Hono<Env>) {
       file.name.replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || "adjunto";
     const id = crypto.randomUUID(),
       key = `${tenant}/${recordId}/${id}`;
+    const recordGuard = attachmentRecordGuard(db, tenant, object, record);
     const limitGuard = limits.writeGuard();
     try {
       await uploadAttachment(
@@ -948,6 +979,7 @@ export function registerOperations(app: Hono<Env>) {
           mime,
         },
         [
+          recordGuard.start,
           limitGuard.start,
           db
             .prepare(
@@ -970,6 +1002,7 @@ export function registerOperations(app: Hono<Env>) {
             size: file.size,
           }),
           limitGuard.end,
+          recordGuard.end,
         ],
       );
     } catch (error) {
@@ -1075,13 +1108,12 @@ export function registerOperations(app: Hono<Env>) {
       input.recordId,
       principalId,
     );
-    const recordGuard =
-      policyFor(db) &&
-      guard(
-        db,
-        "SELECT version=? AND deleted_at IS NULL FROM studio_records WHERE tenant_id=? AND object_name=? AND id=?",
-        [record._version, tenant, row.object_name, input.recordId],
-      );
+    const recordGuard = attachmentRecordGuard(
+      db,
+      tenant,
+      row.object_name,
+      record,
+    );
     const policy = r2AttachmentPolicy(
       fieldDefinition.config as Record<string, unknown>,
     );
@@ -1110,7 +1142,7 @@ export function registerOperations(app: Hono<Env>) {
       await commitAttachment(db, [
         lockDraft,
         draftGuard.start,
-        ...(recordGuard ? [recordGuard.start] : []),
+        recordGuard.start,
         limitGuard.start,
         db
           .prepare(
@@ -1141,7 +1173,7 @@ export function registerOperations(app: Hono<Env>) {
           temporaryId: row.id,
         }),
         limitGuard.end,
-        ...(recordGuard ? [recordGuard.end] : []),
+        recordGuard.end,
         draftGuard.end,
       ]);
     } catch (error) {

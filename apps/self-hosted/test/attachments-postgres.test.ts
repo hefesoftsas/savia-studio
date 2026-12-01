@@ -262,22 +262,19 @@ live("Studio attachments on native PostgreSQL", () => {
         expect(replay.status).toBe(201);
         expect(await replay.json()).toEqual({ data: draft });
 
-        // Let both transactions read capacity before either writes its attachment.
-        let releaseChecks = () => {};
-        const checksComplete = new Promise<void>((resolve) => {
-          releaseChecks = resolve;
+        // Start both write batches before either can acquire the record lock.
+        let releaseWrites = () => {};
+        const writesReady = new Promise<void>((resolve) => {
+          releaseWrites = resolve;
         });
-        let checks = 0;
-        const query = db.query.bind(db);
-        const gatedQuery = vi
-          .spyOn(db, "query")
-          .mockImplementation(async (statement, client) => {
-            const result = await query(statement, client);
-            if (client && statement.sql.includes("AS attachment_counts")) {
-              if (++checks === 2) releaseChecks();
-              await checksComplete;
-            }
-            return result;
+        let writes = 0;
+        const batch = db.batch.bind(db);
+        const gatedBatch = vi
+          .spyOn(db, "batch")
+          .mockImplementation(async (statements) => {
+            if (++writes === 2) releaseWrites();
+            await writesReady;
+            return batch(statements);
           });
         const filePath = `/api/files/${object}/${recordId}`;
         try {
@@ -295,7 +292,7 @@ live("Studio attachments on native PostgreSQL", () => {
           ];
           const responses = await Promise.all(
             requests.map((request) =>
-              Promise.resolve(request).finally(releaseChecks),
+              Promise.resolve(request).finally(releaseWrites),
             ),
           );
           const statuses = await Promise.all(
@@ -304,7 +301,7 @@ live("Studio attachments on native PostgreSQL", () => {
               body: await response.json(),
             })),
           );
-          expect(checks).toBeGreaterThanOrEqual(2);
+          expect(writes).toBeGreaterThanOrEqual(2);
           if (maxFiles === 2) {
             expect(
               statuses.map(({ status }) => status),
@@ -359,7 +356,7 @@ live("Studio attachments on native PostgreSQL", () => {
             expect(objects.size).toBe(1);
           }
         } finally {
-          gatedQuery.mockRestore();
+          gatedBatch.mockRestore();
         }
       });
     },
