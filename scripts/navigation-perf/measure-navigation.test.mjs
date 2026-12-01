@@ -4,6 +4,7 @@ import {
   summarizePerfEntries,
   summarizeRequests,
   totpNow,
+  usefulDurationMs,
 } from "./measure-navigation.mjs";
 
 describe("navigation-perf aggregation", () => {
@@ -24,6 +25,25 @@ describe("navigation-perf aggregation", () => {
       { entryType: "resource", name: "b.css", transferSize: 999 },
     ]);
     assert.equal(jsBytes, 100);
+  });
+
+  it("uses the captured useful timestamp, independent of later settling time", () => {
+    assert.equal(
+      usefulDurationMs({
+        fromNavStart: false,
+        usefulTimeMs: 825,
+        navStartTimeMs: 300,
+      }),
+      525,
+    );
+    assert.equal(
+      usefulDurationMs({ fromNavStart: true, usefulTimeMs: 825 }),
+      825,
+    );
+    assert.equal(
+      usefulDurationMs({ fromNavStart: false, usefulTimeMs: 825 }),
+      null,
+    );
   });
 
   it("computes stable TOTP codes per 30s window", () => {

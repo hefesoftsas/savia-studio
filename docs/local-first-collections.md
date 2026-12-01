@@ -169,6 +169,18 @@ Committed IndexedDB key ranges drive refreshes for changed collections, includin
 same-count edits and other database connections. Unchanged sync heartbeats and
 outbox-only status changes do not refresh record queries.
 
+A recent sync can skip a pull only when the manifest does not report a sequence
+or the saved cursor already covers that sequence. A newer server sequence
+triggers a pull from the saved cursor even within the recent-sync window.
+
+When Studio needs to bootstrap and already has a complete replica of a native
+list, it waits for the server manifest to confirm the principal, policy, and
+collection availability. It can then render the local rows while schema
+bootstrap and incremental pulls finish. If the new manifest invalidates the
+projection, Studio discards the retained workspace queries before opening
+the list from the server. If the manifest endpoint is unavailable, Studio
+continues through its existing offline bootstrap path.
+
 Studio administration, screen/menu editors and form configuration panels load on
 first use. The production service worker precaches list/detail/create-edit static
 dependency closures; optional studio panels and icon catalogs remain on demand.

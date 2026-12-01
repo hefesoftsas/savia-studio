@@ -4,7 +4,10 @@ import type { StudioRecord } from "@savia/studio-shared/metadata";
 import type { CollectionManifest, PullBatch, SyncTransport } from "./contracts";
 import type { LocalStore } from "./store";
 async function json<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(`Local sync HTTP ${response.status}`);
+  if (!response.ok)
+    throw Object.assign(new Error(`Local sync HTTP ${response.status}`), {
+      status: response.status,
+    });
   return response.json() as Promise<T>;
 }
 export class SyncAuthorizationError extends Error {}
@@ -57,6 +60,7 @@ export async function syncOnce(
   transport: SyncTransport,
   expectedPrincipalId?: string,
   requestedCollection?: string,
+  onManifest?: () => Promise<void>,
 ) {
   const blocked = await store.authorizationError();
   if (blocked) throw new SyncAuthorizationError(blocked);
@@ -95,6 +99,7 @@ export async function syncOnce(
       ]),
     );
   await store.refreshManifest(manifest.collections);
+  await onManifest?.();
   const bundleCollections = await pushQueuedBundles(
     store,
     transport,
@@ -168,17 +173,11 @@ export async function syncOnce(
       } catch {}
     }
     const upToDate =
-      typeof collection.latestSequence === "number" &&
-      currentSequence >= collection.latestSequence;
-    const recentlySynced =
-      typeof state?.lastSyncedAt === "number" &&
-      Date.now() - state.lastSyncedAt < 60_000;
-    if (
-      !requestedCollection &&
-      !hadMutations &&
-      state?.hydrated &&
-      (upToDate || recentlySynced)
-    ) {
+      typeof collection.latestSequence === "number"
+        ? currentSequence >= collection.latestSequence
+        : typeof state?.lastSyncedAt === "number" &&
+          Date.now() - state.lastSyncedAt < 60_000;
+    if (!requestedCollection && !hadMutations && state?.hydrated && upToDate) {
       continue;
     }
     let more = true;
@@ -260,7 +259,11 @@ export function createSyncCoordinator(
   let generation = 0;
   let backgroundController: AbortController | undefined;
   const foreground = new Map<string, Promise<void>>();
-  const synchronize = async (collection?: string, background = false) => {
+  const synchronize = async (
+    collection?: string,
+    background = false,
+    onManifest?: () => Promise<void>,
+  ) => {
     const controller = new AbortController();
     controllers.add(controller);
     if (background) backgroundController = controller;
@@ -279,6 +282,7 @@ export function createSyncCoordinator(
         },
         expectedPrincipalId,
         collection,
+        onManifest,
       );
       if (!collection) {
         await store.db.syncState.put({
@@ -393,7 +397,11 @@ export function createSyncCoordinator(
     subscription?.unsubscribe();
     globalThis.removeEventListener?.("online", requestSync);
   };
-  const syncNow = (collection?: string, force = false): Promise<void> => {
+  const syncNow = (
+    collection?: string,
+    force = false,
+    onManifest?: () => Promise<void>,
+  ): Promise<void> => {
     const key = `${collection ?? "$all"}:${force ? "refresh" : "provision"}`;
     const existing = foreground.get(key);
     // A forced refresh follows a committed write and must not reuse an older pull.
@@ -413,9 +421,9 @@ export function createSyncCoordinator(
         );
       };
       if (await ready()) return;
-      // Foreground provisioning takes priority over a background pass. Aborted
-      // pushes keep their durable mutation IDs and are safe to retry.
-      if (collection) backgroundController?.abort();
+      // Provisioning and the initial access check take priority over polling.
+      // Aborted pushes keep their durable mutation IDs and are safe to retry.
+      if (collection || onManifest) backgroundController?.abort();
       const resumeAfterRecovery = Boolean((await store.status()).syncError);
       await navigator.locks.request(
         `savia-sync:${store.scope}`,
@@ -425,7 +433,7 @@ export function createSyncCoordinator(
             throw new DOMException("Synchronization stopped", "AbortError");
           // Another reader/tab may have provisioned it while the lock was held.
           if (await ready()) return;
-          await synchronize(collection);
+          await synchronize(collection, false, onManifest);
         },
       );
       if (resumeAfterRecovery && !started) start();

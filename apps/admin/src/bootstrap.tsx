@@ -50,6 +50,20 @@ const PublicBookingManage = lazy(async () => {
     await import("./features/bookings/public-booking-manage-page");
   return { default: PublicBookingManagePage };
 });
+/** Start the same-origin token refresh while the private app imports. */
+export async function prepareApplicationSession(
+  pathname = window.location.pathname,
+): Promise<void> {
+  if (pathname !== "/" || navigator.onLine === false) return;
+  try {
+    const { prepareDefaultAdminSession } =
+      await import("./auth/default-admin-session");
+    await prepareDefaultAdminSession();
+  } catch {
+    // The normal session check handles refresh and connection errors.
+  }
+}
+
 /** Public visitors never initialize authenticated services or the admin replica. */
 export function ApplicationRoot({
   pathname = window.location.pathname,

@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { objectSchema } from "./metadata";
+import { solutionIdSchema } from "./solution-id";
 
-export const solutionIdSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/)
-  .max(100);
+export { solutionIdSchema } from "./solution-id";
 export const solutionLabelsSchema = z
   .object({
     es: z.string().trim().min(1).max(100).optional(),

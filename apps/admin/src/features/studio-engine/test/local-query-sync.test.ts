@@ -1,6 +1,13 @@
+import "fake-indexeddb/auto";
 import { QueryClient } from "@tanstack/react-query";
-import { expect, it } from "vitest";
+import { QueryObserver } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { openLocalStore, type LocalStore } from "@/local-data/store";
 import { reconcileLocalQueries } from "../local-query-sync";
+const stores: LocalStore[] = [];
+afterEach(async () => {
+  for (const store of stores.splice(0)) await store.destroy();
+});
 it("clears cached records and open detail after collection access is revoked", async () => {
   const client = new QueryClient();
   client.setQueryData(["accounts", "getList"], { data: [{ id: "private" }] });
@@ -80,4 +87,107 @@ it("refreshes only changed collections and their relation labels", async () => {
   for (const key of changedKeys)
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   expect(client.getQueryState(untouched)?.isInvalidated).toBe(false);
+});
+
+it("refetches the active collection query when another connection applies a delta", async () => {
+  const scope = crypto.randomUUID();
+  const store = await openLocalStore(scope);
+  stores.push(store);
+  await store.refreshManifest(
+    ["people", "policies"].map((name) => ({
+      name,
+      object: { config: { fields: {} } } as never,
+      capability: "read-write" as const,
+      schemaVersion: 1,
+    })),
+  );
+  await store.applyPull("people", {
+    documents: [
+      { id: "changed", name: "Before", _version: 1 },
+      { id: "unchanged", name: "Keep", _version: 1 },
+    ],
+    cursor: "1",
+    hasMore: false,
+  });
+  await store.applyPull("policies", {
+    documents: [{ id: "policy", name: "Policy", _version: 1 }],
+    cursor: "1",
+    hasMore: false,
+  });
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const peopleKey = ["people", "getList"] as const;
+  const policiesKey = ["policies", "getList"] as const;
+  const readCollection = async (name: string) =>
+    (await store.db.records.where("collection").equals(name).toArray()).map(
+      (row) => row.document,
+    );
+  let peopleReads = 0;
+  const peopleObserver = new QueryObserver(client, {
+    queryKey: peopleKey,
+    queryFn: async () => {
+      peopleReads++;
+      return readCollection("people");
+    },
+  });
+  const policiesObserver = new QueryObserver(client, {
+    queryKey: policiesKey,
+    queryFn: () => readCollection("policies"),
+  });
+  const unsubscribePeople = peopleObserver.subscribe(() => {});
+  const unsubscribePolicies = policiesObserver.subscribe(() => {});
+  await peopleObserver.refetch();
+  await policiesObserver.refetch();
+
+  const reconciliations: Promise<void>[] = [];
+  const unsubscribeChanges = store.subscribeQueryChanges((change) => {
+    if (!change.changed.size) return;
+    reconciliations.push(
+      reconcileLocalQueries(
+        client,
+        change.current,
+        change.current,
+        change.changed,
+      ),
+    );
+  });
+  const other = await openLocalStore(scope);
+  stores.push(other);
+  try {
+    await vi.waitFor(() => expect(reconciliations).toHaveLength(1));
+    await Promise.all(reconciliations);
+    reconciliations.length = 0;
+    const readsBeforeDelta = peopleReads;
+    await other.applyPull("people", {
+      documents: [{ id: "changed", name: "After", _version: 2 }],
+      cursor: "2",
+      hasMore: false,
+    });
+    await vi.waitFor(() => expect(reconciliations).toHaveLength(1));
+    await Promise.all(reconciliations);
+    await vi.waitFor(() =>
+      expect(
+        client
+          .getQueryData<Array<{ id: string; name: string }>>(peopleKey)
+          ?.find((row) => row.id === "changed")?.name,
+      ).toBe("After"),
+    );
+
+    expect(peopleReads).toBeGreaterThan(readsBeforeDelta);
+    expect(client.getQueryData(policiesKey)).toEqual([
+      { id: "policy", name: "Policy", _version: 1 },
+    ]);
+    expect(client.getQueryState(policiesKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryData(peopleKey)).toEqual([
+      { id: "changed", name: "After", _version: 2 },
+      { id: "unchanged", name: "Keep", _version: 1 },
+    ]);
+  } finally {
+    unsubscribeChanges();
+    unsubscribePeople();
+    unsubscribePolicies();
+    client.clear();
+  }
 });

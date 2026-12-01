@@ -66,7 +66,6 @@ import {
   type ScreenMenuLayout,
 } from "@savia/studio-shared/screen-menu-layout";
 import { collectionCapabilities } from "./collection-capabilities";
-import CollectionOperationsPanel from "./collection-operations-panel";
 import { sortScreens } from "./screen-metadata";
 import {
   pluginLookupFields,
@@ -74,9 +73,12 @@ import {
   isStorePluginScreen,
   type StoreScreenInstallation,
 } from "./extension-screens";
-import PluginStoreManager from "./plugin-store";
-import SolutionManager from "./solution-manager";
 import "./screen-administration.css";
+
+const StudioExtensionsTab = lazy(() => import("./studio-extensions-tab"));
+const CollectionOperationsPanel = lazy(
+  () => import("./collection-operations-panel"),
+);
 
 const screenDragType = "application/x-savia-screen-order";
 const sectionDragType = "application/x-savia-menu-section";
@@ -902,11 +904,15 @@ export default function ScreenAdministration({
           ))}
         </div>
         {operations && (
-          <CollectionOperationsPanel
-            name={screen.name}
-            label={screen.label}
-            onClose={() => setOperations(false)}
-          />
+          <Suspense
+            fallback={<p role="status">{t("Cargando operaciones…")}</p>}
+          >
+            <CollectionOperationsPanel
+              name={screen.name}
+              label={screen.label}
+              onClose={() => setOperations(false)}
+            />
+          </Suspense>
         )}
       </section>
     );
@@ -1260,12 +1266,9 @@ export default function ScreenAdministration({
           value="extensions"
           className="m-0 space-y-6 focus-visible:outline-none"
         >
-          <SolutionManager onChanged={onSolutionsChanged ?? (() => {})} />
-          <PluginStoreManager
-            key={getStudioRuntime().tenantId}
-            hideBundledPlugins
-            onChanged={onSolutionsChanged ?? (() => {})}
-          />
+          <Suspense fallback={<div aria-busy="true" role="status" />}>
+            <StudioExtensionsTab onChanged={onSolutionsChanged} />
+          </Suspense>
         </TabsContent>
       </Tabs>
       {permanentDeleteTarget ? (

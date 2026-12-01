@@ -6,6 +6,14 @@ returning to the page can show the last result while it refreshes from the
 server. This copy is discarded when the session is cleared or the authenticated
 identity changes; it is never written to browser storage.
 
+On opening My Day, widgets that read the same workspace catalog share the
+in-flight `/api/objects` request. Startup catalog results are kept briefly in
+memory for the same API client and signed-in session; an aborted widget stops
+waiting without cancelling a request another widget is using. Explicit catalog
+refreshes read from the server. The add-widget dialog and plugin widget body
+load only when needed. The Assistant conversation code also loads when the
+Assistant opens.
+
 Calendar providers load independently after the connected calendars are known.
 As each provider responds, its events appear without waiting for slower
 providers. The day view keeps its loading indicator while any calendar is still

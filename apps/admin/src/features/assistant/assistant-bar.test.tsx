@@ -204,6 +204,8 @@ describe("AssistantBar History & Thread Switching", () => {
     await user.click(screen.getByRole("button", { name: "Abrir asistente" }));
     const generalComposer = await screen.findByLabelText(
       "Mensaje para el asistente",
+      {},
+      { timeout: 5_000 },
     );
     await user.type(generalComposer, "Keep my unsent question");
 

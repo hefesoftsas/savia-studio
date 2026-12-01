@@ -177,3 +177,49 @@ it("keeps a focused record mounted when an update moves it outside the viewport"
     ),
   );
 });
+
+it("updates changed records in place while preserving row identity and selection", async () => {
+  const table = (data: typeof rows) => (
+    <CoreAdminContext>
+      <ListContextProvider
+        value={
+          {
+            data,
+            total: data.length,
+            isPending: false,
+            isLoading: false,
+            selectedIds: [2],
+            onSelect: () => {},
+            onToggleItem: () => {},
+            sort: { field: "id", order: "ASC" },
+            setSort: () => {},
+            resource: "people",
+          } as never
+        }
+      >
+        <DataTable resource="people" bulkActionButtons>
+          <DataTable.Col source="name" />
+        </DataTable>
+      </ListContextProvider>
+    </CoreAdminContext>
+  );
+  const initialRows = rows.slice(0, 3);
+  const { rerender } = render(table(initialRows));
+  const changedRow = (await screen.findByText("Person 2")).closest("tr")!;
+  const unchangedRow = screen.getByText("Person 1").closest("tr")!;
+  const selected = screen.getAllByRole("checkbox")[3];
+  expect(selected).toBeChecked();
+
+  rerender(
+    table([
+      initialRows[0],
+      initialRows[1],
+      { ...initialRows[2], name: "Updated Person 2" },
+    ]),
+  );
+
+  expect(await screen.findByText("Updated Person 2")).toBeInTheDocument();
+  expect(screen.getByText("Updated Person 2").closest("tr")).toBe(changedRow);
+  expect(screen.getByText("Person 1").closest("tr")).toBe(unchangedRow);
+  expect(screen.getAllByRole("checkbox")[3]).toBeChecked();
+});

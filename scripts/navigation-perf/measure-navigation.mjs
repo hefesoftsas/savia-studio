@@ -101,6 +101,17 @@ export function summarizePerfEntries(entries) {
   return { jsBytes: Math.round(jsBytes), jsMs: Math.round(jsMs) };
 }
 
+export function usefulDurationMs({
+  fromNavStart,
+  usefulTimeMs,
+  navStartTimeMs,
+}) {
+  if (typeof usefulTimeMs !== "number") return null;
+  const start = fromNavStart ? 0 : navStartTimeMs;
+  if (typeof start !== "number") return null;
+  return Math.round(usefulTimeMs - start);
+}
+
 /** TOTP RFC 6238 (SHA-1, 30 s, 6 dígitos) con la clave como bytes UTF-8. */
 export function totpNow(secret, at = Date.now()) {
   const counter = Math.floor(at / 1000 / 30);
@@ -201,54 +212,36 @@ function beginStepCapture(page, requests) {
   };
 }
 
-async function armInPageMeasurement(page, clear) {
-  await page.evaluate((shouldClear) => {
-    window.__saviaPerf = { longTasks: 0, longTaskMs: 0 };
-    try {
-      const obs = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          window.__saviaPerf.longTasks += 1;
-          window.__saviaPerf.longTaskMs += entry.duration;
-        }
-      });
-      obs.observe({ entryTypes: ["longtask"] });
-      window.__saviaPerfObserver = obs;
-    } catch {
-      // PerformanceObserver/longtask no disponible: se reporta en cero.
-    }
-    if (shouldClear) {
-      try {
-        performance.clearResourceTimings();
-      } catch {
-        // ignore
+function armInPageMeasurement(clearResourceTimings) {
+  window.__saviaPerfObserver?.disconnect();
+  window.__saviaPerf = {
+    longTasks: 0,
+    longTaskMs: 0,
+    usefulTimeMs: null,
+  };
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        window.__saviaPerf.longTasks += 1;
+        window.__saviaPerf.longTaskMs += entry.duration;
       }
-    }
-    performance.mark("savia-nav-start");
-  }, clear);
+    });
+    observer.observe({ entryTypes: ["longtask"] });
+    window.__saviaPerfObserver = observer;
+  } catch {
+    // Long-task timing is optional in browsers that do not support it.
+  }
+  if (clearResourceTimings) performance.clearResourceTimings();
+  performance.clearMarks("savia-nav-start");
+  performance.mark("savia-nav-start");
 }
 
 async function readInPageMeasurement(page, fromNavStart, cachedMs) {
-  const measured = await page.evaluate((fromStart) => {
-    let timeToUsefulMs = null;
-    try {
-      if (fromStart) {
-        // Recarga completa: performance.now() cubre desde el inicio del
-        // documento (las marcas previas se pierden con la navegación).
-        timeToUsefulMs = performance.now();
-      } else {
-        performance.mark("savia-useful-content");
-        performance.measure(
-          "savia-time-to-useful",
-          "savia-nav-start",
-          "savia-useful-content",
-        );
-        timeToUsefulMs =
-          performance.getEntriesByName("savia-time-to-useful").at(-1)
-            ?.duration ?? null;
-      }
-    } catch {
-      // ignore
-    }
+  const measured = await page.evaluate(() => {
+    const usefulTimeMs = window.__saviaPerf?.usefulTimeMs;
+    const navStartTimeMs = performance
+      .getEntriesByName("savia-nav-start")
+      .at(-1)?.startTime;
     const resources = performance.getEntriesByType("resource").map((r) => ({
       entryType: "resource",
       initiatorType: r.initiatorType,
@@ -263,12 +256,19 @@ async function readInPageMeasurement(page, fromNavStart, cachedMs) {
       // ignore
     }
     return {
-      timeToUsefulMs:
-        timeToUsefulMs == null ? null : Math.round(timeToUsefulMs),
+      usefulTimeMs,
+      navStartTimeMs,
       resources,
       longTasks: window.__saviaPerf ?? { longTasks: 0, longTaskMs: 0 },
     };
-  }, fromNavStart);
+  });
+  measured.timeToUsefulMs = usefulDurationMs({
+    fromNavStart,
+    usefulTimeMs: measured.usefulTimeMs,
+    navStartTimeMs: measured.navStartTimeMs,
+  });
+  delete measured.usefulTimeMs;
+  delete measured.navStartTimeMs;
   measured.timeToCachedMs = cachedMs;
   return measured;
 }
@@ -313,7 +313,7 @@ async function waitCached(page, route, previousH1) {
       return location.hash.includes("studio") || location.hash.includes("crm");
     },
     { current: route, previous: previousH1 },
-    { timeout: 60000, polling: 250 },
+    { timeout: 60000 },
   );
 }
 
@@ -342,42 +342,55 @@ async function waitUseful(page, route) {
   await page.waitForFunction(
     (current) => {
       const h1 = (document.querySelector("main h1")?.textContent ?? "").trim();
+      let useful = false;
       if (current.includes("savia-request")) {
-        return (
+        useful =
           location.hash.includes("savia-request") &&
           location.hash.includes("flow=") &&
           h1.length > 3 &&
-          h1 !== "Savia request"
-        );
+          h1 !== "Savia request";
+      } else if (current.includes("my-day")) {
+        useful = location.hash.includes("my-day") && h1.includes("Mi día");
+      } else {
+        useful =
+          (location.hash.includes("studio") || location.hash.includes("crm")) &&
+          !h1.startsWith("Cargando") &&
+          (h1.length > 3 ||
+            document.querySelector("main table, main [role=grid]") != null);
       }
-      if (current.includes("my-day")) {
-        return location.hash.includes("my-day") && h1.includes("Mi día");
+      if (useful) {
+        // Capture in the browser predicate itself, before Playwright returns
+        // and before the settling delay used to collect background requests.
+        if (window.__saviaPerf && window.__saviaPerf.usefulTimeMs == null) {
+          window.__saviaPerf.usefulTimeMs = performance.now();
+        }
+        return true;
       }
-      return (
-        (location.hash.includes("studio") || location.hash.includes("crm")) &&
-        !h1.startsWith("Cargando") &&
-        (h1.length > 3 ||
-          document.querySelector("main table, main [role=grid]") != null)
-      );
+      return false;
     },
     route,
-    { timeout: 60000, polling: 250 },
+    { timeout: 60000 },
   );
 }
 
 async function measureFullLoad(page, base, route, label) {
   const requests = [];
   const stop = beginStepCapture(page, requests);
+  await page.addInitScript(armInPageMeasurement, false);
+  const inspector = await page.context().newCDPSession(page);
+  try {
+    // Login initializes the application in the same browser context.
+    await inspector.send("Network.clearBrowserCache");
+  } finally {
+    await inspector.detach();
+  }
   // El query `cold` fuerza una recarga completa del documento: solo con el
   // hash el navegador no recargaría y la "primera visita" sería ficticia.
   await page.goto(`${base}/?cold=${encodeURIComponent(label)}#${route}`, {
     waitUntil: "domcontentloaded",
     timeout: 60000,
   });
-  // Se arma DESPUÉS de navegar: el documento nuevo pierde marcas,
-  // observadores y timings previos. No se limpia el buffer para conservar
-  // las descargas desde el inicio del documento.
-  await armInPageMeasurement(page, false);
+  // The init script installs the observer and start mark before app code runs.
   await waitCached(page, route, "");
   const cachedMs = await readClock(page, true);
   await waitUseful(page, route);
@@ -397,7 +410,7 @@ async function measureSpaNav(page, target, label) {
     .$eval("main h1", (el) => (el.textContent ?? "").trim())
     .catch(() => "");
   // Mismo documento: se limpia el buffer para atribuir descargas al paso.
-  await armInPageMeasurement(page, true);
+  await page.evaluate(armInPageMeasurement, true);
   // El regreso vuelve a la URL exacta de la primera visita (los enlaces
   // reales conservan dominio y vista); la intermedia usa la ruta base.
   await page.evaluate((hash) => {
@@ -408,7 +421,8 @@ async function measureSpaNav(page, target, label) {
   await waitCached(page, route, previousH1);
   const cachedMs = await readClock(page, false, "savia-cached-content");
   await waitUseful(page, route);
-  // Deja un margen para peticiones de revalidación en segundo plano.
+  // Deja un margen para capturar revalidaciones y normalización de URL. El
+  // tiempo útil ya quedó fijado dentro del predicado del navegador.
   await page.waitForTimeout(1500);
   const measured = await readInPageMeasurement(page, false, cachedMs);
   const hash = await page.evaluate(() => location.hash);
@@ -458,7 +472,7 @@ async function main() {
       // ventana TOTP límite; cada intento usa un contexto frío propio.
       let done = false;
       for (let attempt = 0; attempt < 2 && !done; attempt++) {
-        const context = await browser.newContext();
+        const context = await browser.newContext({ serviceWorkers: "block" });
         const page = await context.newPage();
         const steps = [];
         try {

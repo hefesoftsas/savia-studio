@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { solutionIdSchema } from "./solution-package";
+import { solutionIdSchema } from "./solution-id";
 
 export const extensionConnectionIdSchema = solutionIdSchema;
 

@@ -10,7 +10,7 @@ import { PwaInstallBanner } from "@/pwa";
 import { CookieConsentBanner } from "@/consent/cookie-consent-banner";
 import { hasCookieConsent } from "@/consent/cookie-consent-storage";
 import type { ErrorInfo } from "react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { bookingOrganizationPickerHref } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
@@ -27,6 +27,7 @@ import {
 } from "react-router-dom";
 import { useRegisterScreenContext } from "@/features/assistant/active-screen-context";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
+import { AssistantBar } from "@/features/assistant/assistant-bar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Notification } from "@/components/admin/notification";
@@ -38,11 +39,6 @@ import { NotificationBell } from "@/features/notifications/notification-bell";
 import { ArrowLeft, ArrowRight, Building2, ExternalLink } from "lucide-react";
 import { hostedPlatformHostname } from "@/features/tenants/tenant-workspace-url";
 import { platformConsoleHome } from "@/features/tenants/platform-console";
-
-const AssistantBar = lazy(async () => {
-  const module = await import("@/features/assistant/assistant-bar");
-  return { default: module.AssistantBar };
-});
 
 function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
   const translate = useTranslate();
@@ -374,9 +370,7 @@ export const Layout = (props: CoreLayoutProps) => {
                 {!platformConsole && (
                   <>
                     <NotificationBell />
-                    <Suspense fallback={null}>
-                      <AssistantBar />
-                    </Suspense>
+                    <AssistantBar />
                   </>
                 )}
               </div>

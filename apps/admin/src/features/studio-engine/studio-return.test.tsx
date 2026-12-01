@@ -1,7 +1,9 @@
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { render } from "./test/locale-test-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeConfig } from "@savia/studio-shared/metadata";
 import Root from "./app";
+import { getListObjectsQueryKey } from "./generated/studio";
 import { setStudioRuntime } from "./runtime";
 import {
   clearStudioQueryCache,
@@ -12,6 +14,14 @@ import {
 } from "./studio-query-cache";
 
 const OWNER = studioCacheOwner("test-env", "user-1");
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 function bootstrapTransport(calls: string[]) {
   return async (path: string) => {
@@ -34,6 +44,109 @@ afterEach(() => {
 });
 
 describe("Studio regreso al mismo dominio", () => {
+  it("shows local records after access is validated while bootstrap is still pending", async () => {
+    const access = deferred<"ready">();
+    const bootstrap = deferred<Response>();
+    const prepareCachedRecords = vi.fn(() => access.promise);
+    const object = {
+      name: "contacts",
+      label: "Contacts",
+      description: "",
+      config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+    };
+    const transport = vi.fn(async (path: string) => {
+      if (path === "/api/bootstrap") return bootstrap.promise;
+      if (path === "/api/objects") return Response.json({ data: [object] });
+      if (path.startsWith("/api/records/contacts?"))
+        return Response.json({
+          data: [{ id: "r1", name: "Cached contact" }],
+          total: 1,
+        });
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 0,
+      transport,
+      localWorkspace: {
+        prepareCachedRecords,
+        store: { subscribeQueryChanges: () => () => {} },
+      } as never,
+    });
+    const client = getStudioQueryClient("tenant:0", OWNER);
+    render(
+      <Root
+        embedded
+        queryClient={client}
+        search="object=contacts&view=records"
+      />,
+    );
+
+    await waitFor(() =>
+      expect(prepareCachedRecords).toHaveBeenCalledWith("contacts"),
+    );
+    expect(screen.queryByText("Cached contact")).toBeNull();
+    access.resolve("ready");
+    expect(await screen.findByText("Cached contact")).toBeVisible();
+    expect(isStudioBootstrapped("tenant:0", OWNER)).toBe(false);
+    bootstrap.resolve(Response.json({ ok: true }));
+    await waitFor(() =>
+      expect(isStudioBootstrapped("tenant:0", OWNER)).toBe(true),
+    );
+  });
+
+  it("drops retained workspace queries after the replica is invalidated", async () => {
+    const bootstrap = deferred<Response>();
+    const client = getStudioQueryClient("tenant:0", OWNER);
+    const queryKey = getListObjectsQueryKey();
+    client.setQueryData(queryKey, {
+      data: [
+        {
+          name: "old-collection",
+          label: "Previously visible collection",
+          description: "",
+          config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+        },
+      ],
+    });
+    const transport = vi.fn(async (path: string) => {
+      if (path === "/api/bootstrap") return bootstrap.promise;
+      return Response.json({ data: [] });
+    });
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 0,
+      transport,
+      localWorkspace: {
+        prepareCachedRecords: async () => "invalidated",
+        store: { subscribeQueryChanges: () => () => {} },
+      } as never,
+    });
+    render(
+      <Root
+        embedded
+        queryClient={client}
+        search="object=contacts&view=records"
+      />,
+    );
+
+    await waitFor(() =>
+      expect(transport).toHaveBeenCalledWith("/api/bootstrap", {
+        method: "POST",
+      }),
+    );
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+    expect(transport.mock.calls.some(([path]) => path === "/api/objects")).toBe(
+      false,
+    );
+    bootstrap.resolve(Response.json({}));
+    await waitFor(() =>
+      expect(
+        transport.mock.calls.some(([path]) => path === "/api/objects"),
+      ).toBe(true),
+    );
+  });
+
   it("reutiliza el cliente conservado y no repite /bootstrap", async () => {
     const calls: string[] = [];
     setStudioRuntime({

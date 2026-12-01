@@ -64,6 +64,55 @@ it("publishes authenticated scoped manifest and durable paginated changes", asyn
   );
   expect(response.status).not.toBe(200);
 });
+it("advertises an ordinary record edit and pulls only the changed row", async () => {
+  await request("/objects", {
+    name: "delta_list",
+    label: "Delta list",
+    config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+  });
+  const first = (await (
+    await request("/records/delta_list", { name: "Before" })
+  ).json()) as {
+    data: { id: string; _version: number };
+  };
+  await request("/records/delta_list", { name: "Unchanged" });
+  const initial = (await (
+    await request("/local-sync/pull/delta_list")
+  ).json()) as {
+    cursor: string;
+    documents: Array<{ id: string }>;
+  };
+  expect(initial.documents).toHaveLength(2);
+  const update = await app.request(
+    "http://localhost/api/records/delta_list/" + first.data.id,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "After", _version: first.data._version }),
+    },
+    platform.env,
+  );
+  expect(update.status).toBe(200);
+  const manifest = (await (await request("/local-sync/manifest")).json()) as {
+    collections: Array<{ name: string; latestSequence: number }>;
+  };
+  const sequence = JSON.parse(atob(initial.cursor)).sequence;
+  expect(
+    manifest.collections.find((item) => item.name === "delta_list")
+      ?.latestSequence,
+  ).toBeGreaterThan(sequence);
+  const delta = await (
+    await request(
+      "/local-sync/pull/delta_list?cursor=" +
+        encodeURIComponent(initial.cursor),
+    )
+  ).json();
+  expect(delta).toMatchObject({
+    hasMore: false,
+    documents: [{ id: first.data.id, name: "After", _version: 2 }],
+  });
+  expect((delta as { documents: unknown[] }).documents).toHaveLength(1);
+});
 it("replays lost acknowledgements atomically for create update delete and reports conflicts", async () => {
   await request("/objects", {
     name: "sync_item",

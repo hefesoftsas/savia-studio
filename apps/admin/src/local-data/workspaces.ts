@@ -2,19 +2,19 @@ import Dexie from "dexie";
 import type { AuthSession } from "@/auth/auth-session";
 import type { ApiClient } from "@/api/api-client";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
-import { openLocalStore } from "./store";
-import { createSyncCoordinator } from "./sync";
-import { createLocalTransport } from "./transport";
+import type { openLocalStore } from "./store";
 import {
   readWorkspaceMetadata,
   writeWorkspaceMetadata,
   removeWorkspacePluginMetadata,
 } from "./session";
 import { isOfflineError } from "@/offline/offline-error";
+import { loadLocalWorkspaceRuntime } from "@/route-modules";
 
 export type LocalWorkspace = Awaited<
   ReturnType<ReturnType<typeof createWorkspaceManager>["open"]>
 >;
+export type CachedRecordsPreparation = "ready" | "invalidated" | "unavailable";
 const revalidatedWorkspaceMetadata = new Map<string, number>();
 
 export function createWorkspaceManager(
@@ -60,10 +60,18 @@ export function createWorkspaceManager(
     },
     async open(apiBasePath: string) {
       const expected = generation;
-      const principal = await principalScope();
-      const permissions = await session.getPermissions();
+      const authorization = principalScope().then(async (principal) => ({
+        principal,
+        permissions: await session.getPermissions(),
+      }));
+      const [{ principal, permissions }, runtime] = await Promise.all([
+        authorization,
+        loadLocalWorkspaceRuntime(),
+      ]);
       // Permission changes create a new authorized scope; old data is never reused.
       const scope = JSON.stringify([principal, apiBasePath, permissions]);
+      const { openLocalStore, createSyncCoordinator, createLocalTransport } =
+        runtime;
       const store = await openLocalStore(scope);
       if (expected !== generation) {
         store.close();
@@ -76,6 +84,68 @@ export function createWorkspaceManager(
         String(JSON.parse(principal)[1]),
       );
       let closed = false;
+      const opening = new Map<string, Promise<CachedRecordsPreparation>>();
+      const hasCachedRecords = async (collection: string) => {
+        if (closed || expected !== generation) return false;
+        return store.db.transaction(
+          "r",
+          [store.db.collections, store.db.syncState],
+          async () => {
+            const [definition, state, blocked] = await Promise.all([
+              store.db.collections.get(collection),
+              store.db.syncState.get(collection),
+              store.authorizationError(),
+            ]);
+            return Boolean(
+              !blocked &&
+              definition &&
+              definition.capability !== "remote" &&
+              state?.hydrated,
+            );
+          },
+        );
+      };
+      const prepareCachedRecords = (collection: string) => {
+        const pending = opening.get(collection);
+        if (pending) return pending;
+        const check = (async () => {
+          if (
+            navigator.onLine === false ||
+            !navigator.locks ||
+            !permissions.canReadDocuments ||
+            !(await hasCachedRecords(collection))
+          )
+            return "unavailable" as const;
+
+          // A single sync pass verifies policy first and pulls record deltas
+          // afterward. Only the manifest and local reads gate the first paint.
+          let checkedManifest = false;
+          return new Promise<CachedRecordsPreparation>((resolve, reject) => {
+            void coordinator
+              .syncNow(undefined, true, async () => {
+                checkedManifest = true;
+                resolve(
+                  (await hasCachedRecords(collection))
+                    ? "ready"
+                    : "invalidated",
+                );
+              })
+              .then(
+                () => {
+                  if (!checkedManifest) resolve("unavailable");
+                },
+                (error: unknown) => {
+                  if (isOfflineError(error)) resolve("unavailable");
+                  else reject(error);
+                },
+              );
+          });
+        })();
+        opening.set(collection, check);
+        const clear = () => opening.delete(collection);
+        void check.then(clear, clear);
+        return check;
+      };
       const syncNow = async (collection?: string, force = false) => {
         if (closed || expected !== generation) return;
         if (await store.authorizationError()) {
@@ -112,6 +182,7 @@ export function createWorkspaceManager(
           await coordinator.resolveBundle(mutationId, mode);
         },
         requestSync: coordinator.requestSync,
+        prepareCachedRecords,
         syncNow,
         close: () => {
           if (closed) return;
@@ -145,6 +216,7 @@ export function createWorkspaceManager(
         if (!matches) continue;
         let store: Awaited<ReturnType<typeof openLocalStore>> | undefined;
         try {
+          const { openLocalStore } = await loadLocalWorkspaceRuntime();
           store = await openLocalStore(scope);
           const pending = await store.db.outbox.count();
           if (!pending) await store.destroy();

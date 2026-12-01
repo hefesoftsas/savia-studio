@@ -57,9 +57,10 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import type { QueryClient } from "@tanstack/react-query";
 import { LocalSyncStatus } from "@/local-data/sync-status";
 import type { LocalWorkspace } from "@/local-data/workspaces";
+import { loadStudioEngine } from "@/route-modules";
 import "./embedded.css";
 
-const StudioRoot = lazy(() => import("@/features/studio-engine/app"));
+const StudioRoot = lazy(loadStudioEngine);
 const PluginProjectWorkspace = lazy(
   () => import("@/features/studio-engine/plugin-project-workspace"),
 );

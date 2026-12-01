@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ExternalAssistantConversation } from "./assistant-bar";
+import { ExternalAssistantConversation } from "./assistant-conversation";
 import { OfficeAvailabilityContext } from "@/features/office-settings/office-availability";
 import type {
   PluginAssistantProvider,

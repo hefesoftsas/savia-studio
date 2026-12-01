@@ -15,29 +15,13 @@ import type {
   WidgetSummaryGroup,
 } from "./types";
 
-export type ObjectsResponse = {
-  data: Array<{
-    name?: unknown;
-    label?: unknown;
-    version?: unknown;
-    created_at?: unknown;
-    count?: unknown;
-    hidden?: unknown;
-    config?: {
-      fields?: Record<string, { type?: unknown; label?: unknown }>;
-      studio?: {
-        screen?: { hidden?: unknown };
-        requestPage?: unknown;
-        business?: unknown;
-        collection?: {
-          kind?: unknown;
-          sourceId?: unknown;
-          capabilities?: { sort?: unknown };
-        };
-      };
-    };
-  }>;
-};
+import {
+  readWidgetObjects,
+  type CatalogReadOptions,
+  type ObjectsResponse,
+} from "./catalog-read";
+
+export type { ObjectsResponse } from "./catalog-read";
 
 type RecordsResponse = {
   data: WidgetRecord[];
@@ -133,7 +117,9 @@ export function normalizeSchema(
     name: collection,
     label: objectLabel(row),
     ...(typeof row.version === "number" ? { version: row.version } : {}),
-    ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
+    ...(typeof row.created_at === "string"
+      ? { createdAt: row.created_at }
+      : {}),
     fields,
     ...(hubspot ? { hubspot: true } : {}),
     ...(source?.kind === "crm" || source?.capabilities?.sort === false
@@ -159,10 +145,9 @@ export async function listWidgetTenants(
 export async function listWidgetCollections(
   apiClient: ApiClient,
   apiBasePath: string,
+  options?: CatalogReadOptions,
 ): Promise<WidgetCollection[]> {
-  const response = await apiClient.get<ObjectsResponse>(
-    `${apiBasePath}/api/objects`,
-  );
+  const response = await readWidgetObjects(apiClient, apiBasePath, options);
   return normalizeCollections(apiBasePath, response);
 }
 
@@ -170,12 +155,9 @@ export async function describeWidgetCollection(
   apiClient: ApiClient,
   apiBasePath: string,
   collection: string,
-  options?: { signal?: AbortSignal },
+  options?: CatalogReadOptions,
 ): Promise<WidgetCollectionSchema | undefined> {
-  const response = await apiClient.get<ObjectsResponse>(
-    `${apiBasePath}/api/objects`,
-    options,
-  );
+  const response = await readWidgetObjects(apiClient, apiBasePath, options);
   return normalizeSchema(apiBasePath, response, collection);
 }
 

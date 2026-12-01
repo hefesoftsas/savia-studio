@@ -165,6 +165,8 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private refreshPromise: Promise<void> | null = null;
 
+  private initialRefresh: Promise<void> | null = null;
+
   private authenticationRequests = new AbortController();
 
   private refreshAllowed = true;
@@ -257,6 +259,7 @@ export class BetterAuthOAuthSession implements AuthSession {
     this.scopes.clear();
     this.callbackPromise = null;
     this.refreshPromise = null;
+    this.initialRefresh = null;
     this.identityPromise = null;
     this.identitySettled = false;
     this.avatarPromise = null;
@@ -282,8 +285,24 @@ export class BetterAuthOAuthSession implements AuthSession {
     return await callbackPromise;
   }
 
+  async prepareInitialRefresh(): Promise<void> {
+    if (!this.refreshAllowed || this.accessToken || this.isOAuthCallbackUrl())
+      return;
+    this.initialRefresh ??= this.refreshAccessToken();
+    await this.initialRefresh;
+  }
+
   async getAccessToken(): Promise<string | null> {
     const { signal } = this.authenticationRequests;
+    const initial = this.initialRefresh;
+    if (initial) {
+      try {
+        await initial;
+      } finally {
+        if (this.initialRefresh === initial) this.initialRefresh = null;
+      }
+      if (signal.aborted) return null;
+    }
     if (!this.accessToken && this.refreshAllowed && this.isOAuthCallbackUrl()) {
       await this.handleCallback();
     } else if (
@@ -377,7 +396,9 @@ export class BetterAuthOAuthSession implements AuthSession {
     this.avatarPromise = null;
     this.cachedAvatar = undefined;
     this.avatarLoaded = false;
-    await this.saviaIdentity(token);
+    const identity = this.saviaIdentity(token);
+    if (this.principalId === undefined) void this.sessionAvatar();
+    await identity;
   }
 
   private async exchangeCallback(signal: AbortSignal): Promise<CallbackResult> {

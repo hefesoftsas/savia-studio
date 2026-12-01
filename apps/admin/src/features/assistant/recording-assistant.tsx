@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { MessageSquare } from "lucide-react";
 import { useMessages } from "@/i18n/core";
-import { AssistantConversation } from "./assistant-bar";
+import { AssistantConversation } from "./assistant-conversation";
 import { AssistantSyncStatus } from "./assistant-sync-status";
 import { assistantSyncMessages } from "./assistant-sync-messages";
 import { useAssistantThreads } from "./use-assistant-threads";

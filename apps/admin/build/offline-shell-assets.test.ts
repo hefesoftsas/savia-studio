@@ -60,7 +60,15 @@ it("precaches record routes and their static closure without traversing optional
       "crm.js",
       "/studio/studio-page.tsx",
       [],
-      ["records.js", "studio.js"],
+      ["records.js", "studio.js", "replica.js", "spreadsheet.js"],
+    ),
+    "replica.js": chunk("replica.js", "/local-data/workspace-runtime.ts", [
+      "store.js",
+    ]),
+    "store.js": chunk("store.js", "/local-data/store.ts"),
+    "spreadsheet.js": chunk(
+      "spreadsheet.js",
+      "/studio-engine/collection-import-wizard.tsx",
     ),
     "records.js": chunk(
       "records.js",
@@ -89,6 +97,8 @@ it("precaches record routes and their static closure without traversing optional
       "private-app.js",
       "registration.js",
       "crm.js",
+      "replica.js",
+      "store.js",
       "records.js",
       "detail.js",
       "form.js",

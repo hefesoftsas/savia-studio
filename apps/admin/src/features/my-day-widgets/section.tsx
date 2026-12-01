@@ -9,7 +9,7 @@ import {
   useRealtimeRefresh,
   RemoteChangesNotice,
 } from "@/realtime/use-realtime-refresh";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   closestCenter,
   DndContext,
@@ -45,7 +45,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AddWidgetDialog } from "./add-widget-dialog";
 import {
   AgendaWidgetBody,
   QuickTaskWidgetBody,
@@ -57,8 +56,11 @@ import { listWidgetCollections } from "./data";
 import { useMyDayWidgets } from "./use-my-day-widgets";
 import { WidgetCard } from "./widgets";
 import type { MyDayWidget } from "@savia/studio-shared/my-day-widgets";
-import { useEffect } from "react";
 import { widgetMessages } from "./widget-messages";
+
+const AddWidgetDialog = lazy(async () => ({
+  default: (await import("./add-widget-dialog")).AddWidgetDialog,
+}));
 
 const MAX_WIDGETS = 12;
 
@@ -81,13 +83,17 @@ function useCollectionLabels(
     if (!apiClient) return;
     const apiBasePaths = JSON.parse(workspaceKey) as string[];
     if (apiBasePaths.length === 0) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void Promise.allSettled(
       apiBasePaths.map((apiBasePath) =>
-        listWidgetCollections(apiClient, apiBasePath),
+        listWidgetCollections(apiClient, apiBasePath, {
+          signal,
+          shareOpeningRead: readRevision <= 1,
+        }),
       ),
     ).then((results) => {
-      if (!active) return;
+      if (signal.aborted) return;
       const next: Record<string, string> = {};
       for (const result of results) {
         if (result.status !== "fulfilled") continue;
@@ -98,9 +104,7 @@ function useCollectionLabels(
       }
       setLabels(next);
     });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [apiClient, workspaceKey, readRevision]);
   return labels;
 }
@@ -161,7 +165,7 @@ export function MyDayWidgetsSection({
   const locale = useAppLocale();
   const uiLocale = intlLocale(locale);
   const t = useMessages(widgetMessages);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState<boolean>();
   const {
     layout,
     readRevision,
@@ -625,15 +629,19 @@ export function MyDayWidgetsSection({
           sessionRevision={mail.sessionRevision}
         />
       ) : null}
-      <AddWidgetDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        apiClient={apiClient}
-        onAdd={add}
-        saving={saving}
-        existingKinds={existingKinds}
-        mailAvailable={mail.connections.length > 0}
-      />
+      {dialogOpen !== undefined && (
+        <Suspense fallback={null}>
+          <AddWidgetDialog
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+            apiClient={apiClient}
+            onAdd={add}
+            saving={saving}
+            existingKinds={existingKinds}
+            mailAvailable={mail.connections.length > 0}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

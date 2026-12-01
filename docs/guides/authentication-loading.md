@@ -8,6 +8,16 @@ loading state. The static first-paint splash in `apps/admin/index.html` mirrors
 this appearance. If the OAuth callback fails, the admin keeps its error message
 and return-home action.
 
+On an online load of the same-origin Admin home, the entry point starts the
+existing session refresh while the application modules load. The session check
+joins that refresh and handles its result, including a failure that arrives
+before the application loads. Identity, workspace permissions, and the offline
+lease still go through the normal checks before the workspace opens. Public
+links, password reset, OAuth callback, and cross-origin API configurations use
+their usual entry flows. On the first identity verification, the optional
+profile-photo request runs alongside the identity request and the profile still
+waits for proof of identity.
+
 OAuth keeps its form mounted while a request is pending. It shows the loading
 state until navigation begins, or restores the form when credentials fail,
 second-factor input is needed, or MFA enrollment requires another step. Existing

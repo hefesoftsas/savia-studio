@@ -4,6 +4,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createWorkspaceManager } from "./workspaces";
 import type { AuthSession } from "@/auth/auth-session";
 import { ApiClient } from "@/api/api-client";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 afterEach(async () => {
   await Dexie.delete("savia-offline");
   Reflect.deleteProperty(navigator, "locks");
@@ -80,4 +89,205 @@ it("unlocks revoked workspaces only after an authenticated tenant manifest succe
   expect(await workspace.store.authorizationError()).toBeUndefined();
   workspace.close();
   await manager.clear();
+});
+
+it.each([
+  {
+    state: "current policy",
+    status: 200,
+    policyRevision: 1,
+    manifest: "present",
+    expected: "ready",
+  },
+  {
+    state: "changed policy",
+    status: 200,
+    policyRevision: 2,
+    manifest: "present",
+    expected: "invalidated",
+  },
+  {
+    state: "removed collection",
+    status: 200,
+    policyRevision: 1,
+    manifest: "removed",
+    expected: "invalidated",
+  },
+  {
+    state: "remote collection",
+    status: 200,
+    policyRevision: 1,
+    manifest: "remote",
+    expected: "invalidated",
+  },
+  {
+    state: "unavailable server",
+    status: 503,
+    policyRevision: 1,
+    manifest: "present",
+    expected: "unavailable",
+  },
+  {
+    state: "denied access",
+    status: 403,
+    policyRevision: 1,
+    manifest: "present",
+    expected: "error",
+  },
+] as const)(
+  "checks the manifest before opening an existing replica ($state)",
+  async ({ status, policyRevision, manifest: manifestState, expected }) => {
+    const locks = {
+      request: async (
+        _name: string,
+        _options: unknown,
+        callback: () => Promise<void>,
+      ) => callback(),
+    };
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: locks,
+    });
+    const { openLocalStore } = await import("./store");
+    const environment = crypto.randomUUID();
+    const permissions = {
+      canReadDocuments: true,
+      canExecuteCommands: true,
+      canManageIdentity: false,
+      memberships: [],
+    };
+    const session = {
+      getIdentity: async () => ({ id: "user" }),
+      getPermissions: async () => permissions,
+    } as unknown as AuthSession;
+    const scope = JSON.stringify([
+      JSON.stringify([environment, "user"]),
+      "/embedded",
+      permissions,
+    ]);
+    const object = { name: "people", version: 1, config: { fields: {} } };
+    const collection = {
+      name: "people",
+      object: object as never,
+      capability: "read-write" as const,
+      schemaVersion: 1,
+      latestSequence: 2,
+    };
+    const cursor = btoa(JSON.stringify({ sequence: 1 }));
+    const seed = await openLocalStore(scope);
+    await seed.acceptPolicy(JSON.stringify(["user", "tenant:1", 1]));
+    await seed.refreshManifest([collection]);
+    await seed.applyPull("people", {
+      documents: [{ id: "a", name: "Cached record" } as never],
+      cursor,
+      hasMore: false,
+    });
+    seed.close();
+
+    const manifestRequested = deferred<void>();
+    const manifest = deferred<Response>();
+    const pullRequested = deferred<string | null>();
+    const pull = deferred<Response>();
+    const client = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/manifest")) {
+          manifestRequested.resolve();
+          return manifest.promise;
+        }
+        pullRequested.resolve(url.searchParams.get("cursor"));
+        return pull.promise;
+      },
+    });
+    const manager = createWorkspaceManager(session, client, environment);
+    const workspace = await manager.open("/embedded");
+    try {
+      const ready = workspace.prepareCachedRecords("people");
+      const outcome = ready.then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      await manifestRequested.promise;
+      const stillWaiting = Symbol();
+      expect(await Promise.race([outcome, stillWaiting])).toBe(stillWaiting);
+      manifest.resolve(
+        status === 200
+          ? Response.json({
+              collections:
+                manifestState === "removed"
+                  ? []
+                  : manifestState === "remote"
+                    ? [{ ...collection, capability: "remote" }]
+                    : [collection],
+              principalId: "user",
+              policyScope: "tenant:1",
+              policyRevision,
+            })
+          : new Response(null, { status }),
+      );
+      if (expected === "error") {
+        expect(await outcome).toEqual({ error: expect.any(Error) });
+        expect(await workspace.store.get("people", "a")).toBeUndefined();
+        return;
+      }
+      if (expected === "unavailable") {
+        expect(await outcome).toEqual({ value: "unavailable" });
+        expect((await workspace.store.get("people", "a"))?.name).toBe(
+          "Cached record",
+        );
+        return;
+      }
+      if (expected === "invalidated") {
+        expect(await outcome).toEqual({ value: "invalidated" });
+        expect(await workspace.store.get("people", "a")).toBeUndefined();
+        if (manifestState === "present") {
+          expect(await pullRequested.promise).toBeNull();
+          pull.resolve(
+            Response.json({ documents: [], cursor, hasMore: false }),
+          );
+        }
+        return;
+      }
+      expect(await outcome).toEqual({ value: "ready" });
+      expect((await workspace.store.get("people", "a"))?.name).toBe(
+        "Cached record",
+      );
+      expect(await pullRequested.promise).toBe(cursor);
+      pull.resolve(Response.json({ documents: [], cursor, hasMore: false }));
+    } finally {
+      workspace.close();
+      await manager.clear();
+    }
+  },
+);
+
+it("does not claim an authoritative cached result when no replica is hydrated", async () => {
+  const environment = crypto.randomUUID();
+  const permissions = {
+    canReadDocuments: true,
+    canExecuteCommands: true,
+    canManageIdentity: false,
+    memberships: [],
+  };
+  const session = {
+    getIdentity: async () => ({ id: "user" }),
+    getPermissions: async () => permissions,
+  } as unknown as AuthSession;
+  const client = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: vi.fn(),
+  });
+  const manager = createWorkspaceManager(session, client, environment);
+  const workspace = await manager.open("/embedded");
+  try {
+    await expect(workspace.prepareCachedRecords("people")).resolves.toBe(
+      "unavailable",
+    );
+  } finally {
+    workspace.close();
+    await manager.clear();
+  }
 });

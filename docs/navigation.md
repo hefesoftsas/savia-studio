@@ -72,6 +72,22 @@ access. The API stays the source of truth; compare returns with
 `scripts/navigation-perf/measure-navigation.mjs` and
 the local baseline emitted by the same command.
 
+## Loading a workspace
+
+On entry to an authorized Studio or Savia Request route, the shell starts
+loading the workspace code in parallel with the route wrapper. Workspace
+requests continue to wait for the existing tenant and authorization checks.
+Studio loads collection tools when an administrator opens **API operations**.
+The assistant conversation loads when a user or plugin opens it.
+
+## Measuring navigation readiness
+
+The navigation benchmark uses a signed-in Chromium context with the service
+worker blocked. It clears the HTTP cache before the cold load and keeps the
+document and cache for in-app navigation. The browser records when the route
+first meets its content condition. The separate observation window collects
+background requests without adding their delay to the readiness time.
+
 ## Direct destinations
 
 Domain tool links retain the current domain. Workflows and reports open specific operations tabs, packages open their administration tab, and AI employees open their integrations tab. Tab selection is URL-addressable and browser Back/Forward restores it. See [screen administration](runbooks/screen-administration.md#addressable-navigation-tabs) for supported query parameters.

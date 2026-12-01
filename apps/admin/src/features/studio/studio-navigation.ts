@@ -2,7 +2,7 @@ import {
   screenNavigationIconSchema,
   screenNavigationSectionSchema,
   type ScreenNavigationSection,
-} from "@savia/studio-shared/metadata";
+} from "@savia/studio-shared/screen-navigation";
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 
 export const STUDIO_NAVIGATION_MESSAGE = "savia-studio-navigation";

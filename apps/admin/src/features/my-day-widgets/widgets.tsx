@@ -3,6 +3,8 @@ import type { MailState } from "./use-my-day-mail";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { matchTenantApiBasePath } from "@/features/studio/studio-navigation";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -51,7 +53,6 @@ import {
   recordStatus,
   recordTitle,
 } from "./summarize";
-import { PluginWidgetBody } from "./plugin-widget";
 import { parsePluginKind, pluginContributionFor } from "./plugins";
 import { AgendaWidgetBody, QuickTaskWidgetBody } from "./agenda-widget";
 import { OfficeDocumentsWidgetBody } from "./office-documents-widget";
@@ -61,6 +62,10 @@ import type {
   WidgetSummaryGroup,
 } from "./types";
 import { widgetMessages } from "./widget-messages";
+
+const PluginWidgetBody = lazy(async () => ({
+  default: (await import("./plugin-widget")).PluginWidgetBody,
+}));
 
 function formatCount(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
@@ -240,6 +245,11 @@ function useWidgetSchema(
     enabled: tenantId !== undefined,
     blocked: retryDisabled,
     refreshScope: scope,
+    accepts: (event) =>
+      event.topic === "studio" &&
+      ["objects", "fields", "relations", "sources", "views"].includes(
+        event.collection ?? "",
+      ),
     refresh: retry,
   });
   useEffect(() => {
@@ -256,6 +266,7 @@ function useWidgetSchema(
     const { signal } = controller;
     void describeWidgetCollection(apiClient, apiBasePath, collection, {
       signal,
+      shareOpeningRead: revision === 0,
     }).then(
       (schema) => {
         if (signal.aborted) return;
@@ -1225,7 +1236,9 @@ export function WidgetCard({
         ) : widget.kind === "office_documents" ? (
           <OfficeDocumentsWidgetBody apiClient={apiClient} />
         ) : isPlugin && isCollectionWidget(widget) ? (
-          <PluginWidgetBody apiClient={apiClient} widget={widget} />
+          <Suspense fallback={<Skeleton className="h-24 w-full" />}>
+            <PluginWidgetBody apiClient={apiClient} widget={widget} />
+          </Suspense>
         ) : widget.kind === "summary" && isCollectionWidget(widget) ? (
           <SummaryWidgetBody apiClient={apiClient} widget={widget} />
         ) : widget.kind === "items" && isCollectionWidget(widget) ? (
