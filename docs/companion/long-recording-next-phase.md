@@ -71,17 +71,19 @@ before saving from keychain write/read failure and audio-helper startup failure.
 ## Upload and workspace isolation
 
 A recording session has a stable UUID, owner, selected workspace, sources and an
-immutable timeline. Upload requires consent and `recordings:upload`. Create is
-idempotent for identical metadata; clients compare saved segment identities and
-send only pending audio. Each independently validated Ogg or M4A segment has an
-actual byte count, SHA-256, source, sequence, start and duration. Conflicting retries
-are rejected. An exact retry still succeeds if the session was finalized in the
-meantime. A new segment racing with finalization is discarded if the finalized
-session has no reference to its audio. If storage cleanup fails, retrying the
-segment can finish cleanup. Finalization checks declared counts, contiguous
-sequences and non-overlap within each source. M4A timelines tolerate at most 100 ms of AAC
-container padding at a boundary; Ogg tolerance is 1 ms. Declared session duration
-never exceeds 3,600 seconds. Incomplete uploads cannot be processed.
+immutable timeline. Upload requires consent and `recordings:upload`. Retrying
+with the same session UUID and source list in the same owner and workspace scope
+returns the saved title and upload progress, even after a rename. Clients compare
+saved segment identities and send only pending audio. Each independently validated
+Ogg or M4A segment has an actual byte count, SHA-256, source, sequence, start and
+duration. Conflicting retries are rejected. An exact retry still succeeds if the
+session was finalized in the meantime. A new segment racing with finalization is
+discarded if the finalized session has no reference to its audio. If storage
+cleanup fails, retrying the segment can finish cleanup. Finalization checks declared
+counts, contiguous sequences and non-overlap within each source. M4A timelines
+tolerate at most 100 ms of AAC container padding at a boundary; Ogg tolerance is
+1 ms. Declared session duration never exceeds 3,600 seconds. Incomplete uploads
+cannot be processed.
 
 R2 is authoritative for session manifests, immutable audio and job results.
 Owner/workspace namespaces and scopes apply to every read and write. No public

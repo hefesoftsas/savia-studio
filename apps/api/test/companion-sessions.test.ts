@@ -750,13 +750,14 @@ describe("private Companion sessions", () => {
       service,
       async () => ({}) as EffectiveAssistantConfiguration,
     );
+    const creation = {
+      id,
+      name: "Recording fee82c71",
+      sources: ["microphone"],
+      consent: true,
+    } satisfies Parameters<CompanionSessions["create"]>[1];
     try {
-      await repo.create(access, {
-        id,
-        name: "Recording fee82c71",
-        sources: ["microphone"],
-        consent: true,
-      });
+      await repo.create(access, creation);
       await repo.putChunk(access, id, chunk());
       await repo.finalize(access, id, {
         expectedChunks: 1,
@@ -768,6 +769,7 @@ describe("private Companion sessions", () => {
       const done = await repo.get(access, id);
       expect(done.job.status).toBe("complete");
       expect(done.name).toBe("Launch date decision");
+      await expect(repo.create(access, creation)).resolves.toEqual(done);
     } finally {
       const session = await repo.get(access, id).catch(() => null);
       if (session) await repo.deleteSchedule(access, id, session.job.runId);

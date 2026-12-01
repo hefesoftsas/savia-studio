@@ -97,6 +97,70 @@ const tenantHeaders = (tenantId: number) => ({
 });
 
 describe("Companion long recording routes", () => {
+  it("confirms an existing upload after its title changes without requiring read scope", async () => {
+    const instance = app(new CompanionService(), ["recordings:upload"]);
+    const sessions = new CompanionSessions(env.DOCUMENTS);
+    const access = {
+      ownerId: "session-route-member",
+      tenantId: 101,
+      requireTenant: true,
+    };
+    const input = {
+      id: crypto.randomUUID(),
+      name: "Draft on device",
+      sources: ["microphone"],
+      consent: true,
+    };
+    const create = (body = input) =>
+      instance.request("/v1/companion/sessions", {
+        method: "POST",
+        headers: { ...tenantHeaders(101), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    try {
+      expect((await create()).status).toBe(200);
+      await sessions.rename(access, input.id, { name: "Budget review" });
+      const retry = await create();
+      expect(retry.status).toBe(200);
+      await expect(retry.json()).resolves.toMatchObject({
+        id: input.id,
+        name: "Budget review",
+        state: "uploading",
+      });
+
+      const data = btoa(
+        Array.from(opusFixture(), (byte) => String.fromCharCode(byte)).join(""),
+      );
+      await sessions.putChunk(access, input.id, {
+        source: "microphone",
+        sequence: 0,
+        startSeconds: 0,
+        audio: { data, format: "ogg" },
+      });
+      await sessions.finalize(access, input.id, {
+        expectedChunks: 1,
+        durationSeconds: 1,
+      });
+      const recovery = await create();
+      expect(recovery.status).toBe(200);
+      const body = await recovery.json();
+      expect(body).toMatchObject({
+        id: input.id,
+        name: "Budget review",
+        state: "ready",
+        chunks: [{ source: "microphone", sequence: 0 }],
+      });
+      expect(body).not.toHaveProperty("job");
+      const conflict = await create({ ...input, sources: ["system"] });
+      expect(conflict.status).toBe(409);
+      await expect(conflict.json()).resolves.toMatchObject({
+        error: { code: "SESSION_CONFLICT" },
+      });
+    } finally {
+      await sessions.remove(access, input.id);
+    }
+  });
+
   it("queues, persists transcript and summary, answers with evidence, and enforces tenant access", async () => {
     const fixture = opusFixture();
     const audioData = btoa(

@@ -373,7 +373,6 @@ export class CompanionSessions {
         );
       if (
         existing.manifest &&
-        existing.manifest.name === parsed.data.name &&
         JSON.stringify(existing.manifest.sources) ===
           JSON.stringify(parsed.data.sources)
       )
