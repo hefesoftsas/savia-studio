@@ -30,6 +30,7 @@ export function projectTypeConfig(paths: string[]) {
           moduleResolution: "Bundler",
           jsx: "react",
           allowJs: true,
+          allowImportingTsExtensions: true,
           noEmit: true,
           skipLibCheck: true,
           strict: true,

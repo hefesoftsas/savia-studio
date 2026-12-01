@@ -128,18 +128,23 @@ it("does not overwrite a nonempty folder or make compiled-only releases editable
   expect(await fs.readdir(root)).toEqual([]);
 });
 
-it("resolves archived package roots from the generated TypeScript config", async () => {
+it("resolves archived package roots and explicit TypeScript imports from the generated config", async () => {
   await checkoutProject(
     uri(root),
     snapshot({
       "packages/example/src/entry.tsx": `
 import { label } from "@savia/cards";
+import { variant } from "@savia/cards/variant.ts";
 import { suffix } from "@savia/toolkit";
 import { prefix } from "@savia/shared";
+import { format } from "./format.tsx";
 export function render(element: HTMLElement) {
-  element.textContent = prefix + label + suffix;
+  element.textContent = format(prefix + variant + label + suffix);
 }`,
+      "packages/example/src/format.tsx":
+        "export function format(value: string) { return value.trim(); }",
       "packages/cards/src/index.tsx": 'export const label = "Card";',
+      "packages/cards/src/variant.ts": 'export const variant = "New ";',
       "packages/toolkit/src/index.js": 'export const suffix = "!";',
       "packages/shared/src/index.ts": 'export const prefix = "Example ";',
     }),
