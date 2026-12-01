@@ -918,6 +918,8 @@ export const configSchema = z
         issue("Las etapas ganadas/perdidas deben existir.");
     }
   });
+export const COLLECTION_CREATION_KEY_HEADER = "X-Savia-Collection-Create-Key";
+
 export const objectSchema = z.object({
   name: identifier,
   label: z.string().min(1).max(80),

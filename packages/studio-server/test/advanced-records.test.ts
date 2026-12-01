@@ -2,7 +2,7 @@ import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import { readFileSync, readdirSync } from "node:fs";
-import app from "../src/index";
+import app, { createStudioApp } from "../src/index";
 import {
   makeConfig,
   validateRecord,
@@ -75,6 +75,125 @@ it("idempotency replays the same create, rejects key reuse and unique collisions
     (await request("/records/unique_item", "POST", { name: " alpha " })).status,
   ).toBe(409);
   expect((await json("/records/unique_item")).total).toBe(1);
+});
+it("replays an object creation receipt only for the same payload and incarnation", async () => {
+  const name = "creation_receipt_item";
+  const key = crypto.randomUUID();
+  const payload = {
+    name,
+    label: "Receipt item",
+    config: makeConfig({ value: { type: "Textbox", label: "Value" } }),
+  };
+  const headers = { "X-Savia-Collection-Create-Key": key };
+  const created = (await json("/objects", "POST", payload, headers)).data;
+  const replayed = (await json("/objects", "POST", payload, headers)).data;
+  expect(replayed).toMatchObject({
+    name: created.name,
+    created_at: created.created_at,
+    version: created.version,
+  });
+  expect(created).not.toHaveProperty("creation_id");
+
+  expect(
+    (
+      await request(
+        "/objects",
+        "POST",
+        { ...payload, label: "Different payload" },
+        headers,
+      )
+    ).status,
+  ).toBe(409);
+
+  const deletionPreview = (await json(`/objects/${name}/deletion-preview`))
+    .data;
+  await json(`/objects/${name}`, "DELETE", {
+    deletionToken: deletionPreview.token,
+  });
+  const replacement = (await json("/objects", "POST", payload)).data;
+  expect(replacement).not.toHaveProperty("creation_id");
+  expect((await request("/objects", "POST", payload, headers)).status).toBe(
+    409,
+  );
+});
+it("replays a keyed collection create after its concurrent transaction commits", async () => {
+  const payload = {
+    name: "concurrent_creation_receipt",
+    label: "Concurrent receipt",
+    config: makeConfig({ value: { type: "Textbox", label: "Value" } }),
+  };
+  const headers = { "X-Savia-Collection-Create-Key": crypto.randomUUID() };
+  const [first, second] = await Promise.all([
+    request("/objects", "POST", payload, headers),
+    request("/objects", "POST", payload, headers),
+  ]);
+  const [firstBody, secondBody] = await Promise.all([
+    first.json() as Promise<any>,
+    second.json() as Promise<any>,
+  ]);
+  expect([first.status, second.status]).toEqual([201, 201]);
+  expect(secondBody.data.created_at).toBe(firstBody.data.created_at);
+});
+it("does not adopt a preexisting same-shaped collection without a receipt", async () => {
+  const payload = {
+    name: "preexisting_creation_target",
+    label: "Existing target",
+    config: makeConfig({ value: { type: "Textbox", label: "Value" } }),
+  };
+  const existing = (await json("/objects", "POST", payload)).data;
+  const response = await request("/objects", "POST", payload, {
+    "X-Savia-Collection-Create-Key": crypto.randomUUID(),
+  });
+  expect(response.status).toBe(409);
+  expect(
+    await platform.env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM studio_object_creation_receipts WHERE tenant_id=? AND object_name=?",
+    )
+      .bind("demo", existing.name)
+      .first(),
+  ).toEqual({ count: 0 });
+});
+it("checks collection authorization before replaying an existing creation receipt", async () => {
+  const payload = {
+    name: "creation_receipt_access_check",
+    label: "Receipt access check",
+    config: makeConfig({ value: { type: "Textbox", label: "Value" } }),
+  };
+  const key = crypto.randomUUID();
+  await json("/objects", "POST", payload, {
+    "X-Savia-Collection-Create-Key": key,
+  });
+  await platform.env.DB.prepare(
+    `INSERT INTO studio_object_creation_receipts
+       (tenant_id,principal_id,request_key,request_hash,object_name,object_creation_id)
+     SELECT tenant_id,?,request_key,request_hash,object_name,object_creation_id
+       FROM studio_object_creation_receipts WHERE request_key=? LIMIT 1`,
+  )
+    .bind("operator", key)
+    .run();
+
+  const protectedApp = createStudioApp("demo", {
+    principalId: "operator",
+    accessPolicy: {
+      principalId: "operator",
+      scope: "tenant:demo",
+      revision: 1,
+      grants: [],
+    },
+  });
+  const response = await protectedApp.request(
+    "http://localhost/api/objects",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Savia-Collection-Create-Key": key,
+      },
+      body: JSON.stringify(payload),
+    },
+    platform.env,
+  );
+  expect(response.status).toBe(403);
 });
 it("concurrent edits cannot overwrite one another; stale deletion cannot erase newer edits", async () => {
   const first = (await json("/records/unique_item")).data[0];

@@ -84,6 +84,7 @@ import {
   type StudioObject,
   getPipeline,
   MAX_BULK_RECORDS,
+  COLLECTION_CREATION_KEY_HEADER,
 } from "@savia/studio-shared/metadata";
 import { registerIntegrations } from "./integrations";
 import { registerGeocoding } from "./geocoding";
@@ -395,14 +396,28 @@ export function createStudioApp(
       ...(pluginNavigation ? { pluginNavigation } : {}),
     });
   });
-  app.post("/api/objects", async (c) =>
-    c.json(
+  app.post("/api/objects", async (c) => {
+    const key = c.req.header(COLLECTION_CREATION_KEY_HEADER);
+    if (key && !z.string().uuid().safeParse(key).success)
+      return c.json(
+        { error: `${COLLECTION_CREATION_KEY_HEADER} must be a UUID.` },
+        400,
+      );
+    return c.json(
       {
-        data: await createObject(c.env.DB, c.get("tenant"), await c.req.json()),
+        data: await createObject(
+          c.env.DB,
+          c.get("tenant"),
+          await c.req.json(),
+          {
+            ...(key ? { requestKey: key } : {}),
+            principalId: c.get("principalId") || "",
+          },
+        ),
       },
       201,
-    ),
-  );
+    );
+  });
   registerMenuLayout(app);
   app.get("/api/objects/:name/versions", async (c) => {
     await getObject(c.env.DB, c.get("tenant"), c.req.param("name"));

@@ -341,6 +341,10 @@
     {
       "filename": "0081_notification_audience_progress.sql",
       "sha256": "aef3d065f35092d155f92279860d9f1f37da4ced3b8d31147302da5cad3af5ec"
+    },
+    {
+      "filename": "0082_studio_object_creation_receipts.sql",
+      "sha256": "cdda1aab6291d8dbdd27322c26a9fccba9d3202d3dfb5af526d33018bba2696d"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2261,6 +2265,11 @@
       "type": "table",
       "name": "workspace_options",
       "table": "workspace_options"
+    },
+    {
+      "type": "table",
+      "name": "studio_object_creation_receipts",
+      "table": "studio_object_creation_receipts"
     }
   ],
   "tables": [
@@ -10673,6 +10682,14 @@
           "type": "INTEGER",
           "notnull": 1,
           "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "creation_id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
           "pk": 0
         }
       ],
@@ -19322,6 +19339,72 @@
         }
       ],
       "checkCount": 3
+    },
+    {
+      "name": "studio_object_creation_receipts",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "request_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "request_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "object_name",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "object_creation_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "principal_id",
+            "request_key"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
     }
   ],
   "mappingNotes": [

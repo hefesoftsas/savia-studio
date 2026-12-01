@@ -208,6 +208,38 @@ describe("CRM inside Savia", () => {
   });
 });
 
+it.each(["studio", "dynamic-crm"])(
+  "replays a collection creation through the %s API route",
+  async (route) => {
+    const app = admin();
+    const api = `/v1/${route}/101/api`;
+    const body = JSON.stringify({
+      name: `create_retry_${route.replace("-", "_")}`,
+      label: "Collection retry",
+      config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+    });
+    const headers = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "integration-record",
+      "X-Savia-Collection-Create-Key": crypto.randomUUID(),
+    };
+
+    const created = await app.request(api + "/objects", {
+      method: "POST",
+      headers,
+      body,
+    });
+    expect(created.status).toBe(201);
+    const replay = await app.request(api + "/objects", {
+      method: "POST",
+      headers,
+      body,
+    });
+    expect(replay.status).toBe(201);
+    expect(await replay.json()).toEqual(await created.json());
+  },
+);
+
 it("persists records across requests, checks versions, and isolates exports and attachments", async () => {
   const app = admin();
   await app.request(prefix + "/bootstrap", { method: "POST" });
@@ -215,7 +247,7 @@ it("persists records across requests, checks versions, and isolates exports and 
     "content-type": "application/json",
     "idempotency-key": "integration-record",
   };
-  await app.request(prefix + "/objects", {
+  const collection = await app.request(prefix + "/objects", {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -228,6 +260,7 @@ it("persists records across requests, checks versions, and isolates exports and 
       },
     }),
   });
+  expect(collection.status).toBe(201);
   const response = await app.request(prefix + "/records/account", {
     method: "POST",
     headers,

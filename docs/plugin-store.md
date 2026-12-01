@@ -196,6 +196,10 @@ servidor quedan fuera de esta versión.
 4. **Ver** renderiza el plugin en su iframe aislado.
 5. **Eliminar** exige desactivar primero; nunca borra registros.
 
+Self-hosted PostgreSQL uses the same semantic version ordering for Store
+uploads as D1. When a package includes its original source files, PostgreSQL
+stores them with the corresponding artifact in a single write.
+
 Plugin screens report their natural content height through the sandbox bridge.
 Admin resizes the iframe when content or viewport width changes, so the page
 has one vertical scroll area in the host. Widgets and frames with an explicit

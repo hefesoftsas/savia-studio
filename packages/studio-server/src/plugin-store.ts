@@ -495,15 +495,25 @@ export async function persistParsedStoreArtifact(
     fail("Este entorno aún no soporta store.json (migración pendiente).", 428);
   const [major, minor, patch] = parsed.manifest.version.split(".");
   const nextVersionParts = [major, minor, patch] as const;
-  const versionPart = (index: number) =>
-    `substr(substr(version,instr(version,'.')+1),${index === 1 ? `1,instr(substr(version,instr(version,'.')+1),'.')-1` : `instr(substr(version,instr(version,'.')+1),'.')+1`})`;
-  const existingMajor = "substr(version,1,instr(version,'.')-1)";
+  const postgres = dialectFor(db).name === "postgres";
+  const versionPart = (index: 1 | 2) =>
+    postgres
+      ? `split_part(version,'.',${index + 1})`
+      : `substr(substr(version,instr(version,'.')+1),${index === 1 ? `1,instr(substr(version,instr(version,'.')+1),'.')-1` : `instr(substr(version,instr(version,'.')+1),'.')+1`})`;
+  const existingMajor = postgres
+    ? "split_part(version,'.',1)"
+    : "substr(version,1,instr(version,'.')-1)";
   const existingMinor = versionPart(1);
   const existingPatch = versionPart(2);
   // Versions are validated decimal triplets (up to 30 chars total). Compare
-  // zero-padded text so SQLite never rounds a large component through INTEGER.
-  const padded = (part: string) =>
-    `substr('000000000000000000000000000000'||${part},-30)`;
+  // zero-padded text so neither SQLite INTEGER nor PostgreSQL numeric limits
+  // can round or overflow a valid component.
+  const padded = postgres
+    ? (part: string) => `(lpad(${part},30,'0') COLLATE "C")`
+    : (part: string) => `substr('000000000000000000000000000000'||${part},-30)`;
+  const candidateParts = postgres
+    ? "candidate(p0,p1,p2) AS (VALUES (?::text,?::text,?::text))"
+    : "candidate(p0,p1,p2) AS (VALUES (?,?,?))";
   const artifactColumns = hasConfigColumn
     ? "tenant_id,id,version,manifest,entry_js,store_json,sha256,size_bytes,created_by"
     : "tenant_id,id,version,manifest,entry_js,sha256,size_bytes,created_by";
@@ -529,27 +539,44 @@ export async function persistParsedStoreArtifact(
         parsed.sizeBytes,
         principalId,
       ];
-  const artifactStatement = db
-    .prepare(
-      `WITH candidate(p0,p1,p2) AS (VALUES (?,?,?)),
-       existing_parts AS (
-         SELECT ${existingMajor} AS p0, ${existingMinor} AS p1, ${existingPatch} AS p2
-         FROM plugin_store_artifacts WHERE tenant_id=? AND id=?
-       )
-       INSERT INTO plugin_store_artifacts(${artifactColumns})
+  const artifactInsert = `INSERT INTO plugin_store_artifacts(${artifactColumns})
        SELECT ${artifactValues.map(() => "?").join(",")} FROM candidate c
        WHERE NOT EXISTS (
          SELECT 1 FROM existing_parts e
          WHERE ${padded("e.p0")} > ${padded("c.p0")}
             OR (${padded("e.p0")} = ${padded("c.p0")} AND ${padded("e.p1")} > ${padded("c.p1")})
             OR (${padded("e.p0")} = ${padded("c.p0")} AND ${padded("e.p1")} = ${padded("c.p1")} AND ${padded("e.p2")} >= ${padded("c.p2")})
-       )`,
+       )`;
+  const postgresSourceInsert =
+    postgres && parsed.sourceFiles
+      ? `, inserted_artifact AS (
+         ${artifactInsert}
+         RETURNING tenant_id,id,version
+       )
+       INSERT INTO plugin_store_sources(tenant_id,id,version,files)
+       SELECT tenant_id,id,version,? FROM inserted_artifact`
+      : artifactInsert;
+  const artifactStatement = db
+    .prepare(
+      `WITH ${candidateParts},
+       existing_parts AS (
+         SELECT ${existingMajor} AS p0, ${existingMinor} AS p1, ${existingPatch} AS p2
+         FROM plugin_store_artifacts WHERE tenant_id=? AND id=?
+       )
+       ${postgresSourceInsert}`,
     )
-    .bind(...nextVersionParts, tenant, parsed.manifest.id, ...artifactValues);
+    .bind(
+      ...nextVersionParts,
+      tenant,
+      parsed.manifest.id,
+      ...artifactValues,
+      ...(postgres && parsed.sourceFiles ? [storedSourceFiles] : []),
+    );
   const statements = [artifactStatement];
-  // D1 batch is transactional; only attach authored sources if the guarded
-  // artifact statement inserted its row.
-  if (parsed.sourceFiles)
+  // D1's changes() ties source insertion to the artifact statement in its
+  // transactional batch. PostgreSQL folds both inserts into one data-modifying
+  // CTE, so a skipped artifact cannot attach source files to another upload.
+  if (parsed.sourceFiles && !postgres)
     statements.push(
       db
         .prepare(
