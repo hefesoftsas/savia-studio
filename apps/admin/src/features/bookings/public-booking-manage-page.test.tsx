@@ -1534,6 +1534,62 @@ it("refreshes a pending conference link from the private management endpoint", a
   expect(fetchMock.mock.calls[1][1]?.credentials).toBe("omit");
 });
 
+it("translates a failed appointment refresh without retrying when the language changes", async () => {
+  function SwitchLanguage() {
+    const setLocale = useSetLocale();
+    return <button onClick={() => setLocale("es")}>Spanish</button>;
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: manageData(
+          confirmedReservation({
+            conference: {
+              provider: "google_meet",
+              joinUrl: null,
+              status: "pending",
+            },
+          }),
+        ),
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: manageData(
+          confirmedReservation({
+            conference: {
+              provider: "google_meet",
+              joinUrl: "https://meet.google.com/abc-defg-hij",
+              status: "ready",
+            },
+          }),
+        ),
+      }),
+    );
+  vi.stubGlobal("fetch", request);
+  renderManagePage(manageToken, <SwitchLanguage />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh appointment" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The appointment could not be refreshed. Try again.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Spanish" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No se pudo actualizar la cita. Inténtalo de nuevo.",
+  );
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Actualizar cita" }));
+  expect(
+    await screen.findByRole("link", { name: /Google Meet/ }),
+  ).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
 it.each([200, 404])("ignores stale refreshes (%s)", async (status) => {
   let refreshReads = 0;
   let resolveRefresh!: (response: Response) => void;

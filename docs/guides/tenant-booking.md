@@ -192,6 +192,7 @@ the public form offers to retry loading the settings.
 Private management links also let customers retry incomplete appointment
 details. If a cancellation or reschedule response does not confirm the change,
 the page reads the saved appointment before offering another change.
+The private link's refresh and change errors follow the selected language.
 If an availability request reaches the rate limit, the calendar keeps the
 selected month and display time zone. It pauses availability requests until
 the server's retry time, then prompts the customer to retry. The public booking

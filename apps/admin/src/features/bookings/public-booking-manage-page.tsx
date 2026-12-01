@@ -47,6 +47,7 @@ const managementBootstrap = z.object({
   canReschedule: z.boolean().default(false),
 });
 type ManageBootstrap = z.infer<typeof managementBootstrap>;
+type BookingMessage = keyof typeof bookingMessages;
 
 async function readManagedBooking(path: string, init?: RequestInit) {
   return managementBootstrap.parse(await publicRequest<unknown>(path, init));
@@ -90,16 +91,15 @@ export function PublicBookingManagePage({ token }: { token: string }) {
 
 function PublicBookingManagementLink({ token }: { token: string }) {
   const t = useMessages(bookingMessages);
-  const appointmentMoved = t(
-    "This appointment was rescheduled. Review the updated time before making another change.",
-  );
+  const appointmentMoved =
+    "This appointment was rescheduled. Review the updated time before making another change.";
   const locale = useAppLocale();
   const managePath = `/api/public/bookings/manage/${encodeURIComponent(token)}`;
   const [bootstrap, setBootstrap] = useState<ManageBootstrap>();
   const [loading, setLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [canRetryLoad, setCanRetryLoad] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<BookingMessage>();
   const [readLimit, setReadLimit] = useState<ApiError>();
   const {
     retryAt: readRetryAt,
@@ -111,7 +111,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   const writeBlocked = useRetryBlocked(writeLimit?.retryAt);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshError, setRefreshError] = useState("");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [changeToVerify, setChangeToVerify] = useState<ChangeToVerify>();
   const needsVerification = changeToVerify !== undefined;
   const [closedDeadline, setClosedDeadline] = useState<number>();
@@ -227,7 +227,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     invalidateRefresh();
     setBusy(true);
     setWriteLimit(undefined);
-    setError("");
+    setError(undefined);
   }
 
   function finishChange() {
@@ -235,7 +235,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     setBusy(false);
   }
 
-  function closeRescheduleReview(message = "") {
+  function closeRescheduleReview(message?: BookingMessage) {
     setSelection(undefined);
     setReviewing(false);
     setRescheduling(false);
@@ -254,7 +254,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
 
   function requireVerification(change: ChangeToVerify) {
     closeRescheduleReview();
-    setRefreshError("");
+    setRefreshFailed(false);
     setChangeToVerify(change);
   }
 
@@ -294,7 +294,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     const request = ++refreshSequence.current;
     setRefreshing(true);
     setReadLimit(undefined);
-    setRefreshError("");
+    setRefreshFailed(false);
     try {
       const data = await readManagedBooking(managePath);
       if (request !== refreshSequence.current) return;
@@ -325,17 +325,14 @@ function PublicBookingManagementLink({ token }: { token: string }) {
         !data.canReschedule ||
         data.reservation.status !== "confirmed"
       )
-        closeRescheduleReview(moved ? appointmentMoved : "");
+        closeRescheduleReview(moved ? appointmentMoved : undefined);
     } catch (reason) {
       const limit = rateLimitError(reason);
       rememberReadDeadline(limit?.retryAt);
       if (request !== refreshSequence.current) return;
       if (isAppointmentUnavailable(reason)) showUnavailableAppointment();
       else if (limit) setReadLimit(limit);
-      else
-        setRefreshError(
-          t("The appointment could not be refreshed. Try again."),
-        );
+      else setRefreshFailed(true);
     } finally {
       if (request === refreshSequence.current) setRefreshing(false);
     }
@@ -433,9 +430,8 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       closeRescheduleReview();
     } catch (reason) {
       if (deferThrottledWrite(reason)) return;
-      const failureMessage = t(
-        "This booking could not be cancelled. Refresh the page and retry.",
-      );
+      const failureMessage =
+        "This booking could not be cancelled. Refresh the page and retry.";
       const current = await verifyAppointmentAfterChange(
         bootstrap.reservation,
         {
@@ -509,9 +505,8 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       const apiError = requestError as ApiError | undefined;
       const status = apiError?.status;
       const conflict = status === 404 || status === 409;
-      const failureMessage = t(
-        "This booking could not be rescheduled. Refresh the times and retry.",
-      );
+      const failureMessage =
+        "This booking could not be rescheduled. Refresh the times and retry.";
       if (status !== undefined && status < 500 && status !== 408 && !conflict) {
         setError(failureMessage);
         return;
@@ -550,7 +545,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
         currentStart - Date.now() >= current.cancellationMinutes * 60000;
       if (!canContinueRescheduling) {
         closeRescheduleReview(
-          t("To change this appointment, contact the booking business."),
+          "To change this appointment, contact the booking business.",
         );
         return;
       }
@@ -565,11 +560,9 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       setReviewing(false);
       setAvailabilityRefreshKey((key) => key + 1);
       setError(
-        t(
-          apiError?.code === "BOOKING_TIME_CONFLICT"
-            ? "That time conflicts with another meeting or appointment. Choose another available time."
-            : "That time is no longer available. Choose another available time.",
-        ),
+        apiError?.code === "BOOKING_TIME_CONFLICT"
+          ? "That time conflicts with another meeting or appointment. Choose another available time."
+          : "That time is no longer available. Choose another available time.",
       );
     } finally {
       finishChange();
@@ -619,12 +612,13 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     needsVerification ||
     (reservation.status === "confirmed" &&
       (refreshing ||
-        refreshError ||
+        refreshFailed ||
         readLimit !== undefined ||
         reservation.conference?.status === "pending"));
   const refreshMessage =
     (showRefresh && readLimitMessage) ||
-    refreshError ||
+    (refreshFailed &&
+      t("The appointment could not be refreshed. Try again.")) ||
     (needsVerification &&
       t(
         "We could not verify the change. Refresh the appointment before making another change.",
@@ -716,7 +710,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
               onClick={() => {
                 setSelection(undefined);
                 setDisplayTimeZone(bootstrap.timeZone);
-                setError("");
+                setError(undefined);
                 setRescheduleConfirmation(undefined);
                 setReviewing(false);
                 setRescheduling(true);
@@ -743,7 +737,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       {reservation.status === "confirmed" &&
         !bootstrap.canReschedule &&
         error !==
-          t("To change this appointment, contact the booking business.") && (
+          "To change this appointment, contact the booking business." && (
           <p className="text-sm text-muted-foreground">
             {t("To change this appointment, contact the booking business.")}
           </p>
@@ -794,7 +788,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
                   onClick={() => {
                     setRescheduling(false);
                     setSelection(undefined);
-                    setError("");
+                    setError(undefined);
                   }}
                 >
                   {t("Stop rescheduling")}
@@ -860,7 +854,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       )}
       {(writeLimitMessage || error) && (
         <p role="alert" className="text-sm text-destructive">
-          {writeLimitMessage || error}
+          {writeLimitMessage || (error && t(error))}
         </p>
       )}
       {bootstrap.publicUrl && (
