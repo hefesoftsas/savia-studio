@@ -14,6 +14,7 @@ import { dialectFor } from "@savia/db/dialect";
 import { ticketSummaryConfigSchema } from "@savia/studio-shared/ticket-summary";
 import { parseIssueLink } from "@savia/studio-shared/issue-links";
 import type { AppActor } from "../auth/types";
+import { isDefiniteBatchRollback } from "../lib/database-errors";
 import { makePageExcerpt } from "./excerpt";
 
 type PageRow = {
@@ -1226,6 +1227,8 @@ export class PagesService {
         "FOLDER_CONTENT_NOT_ALLOWED",
         "Folders cannot contain page content",
       );
+    const serializedContent = JSON.stringify(content);
+    const searchText = extractText(content);
     const version = row.version + 1;
     const updatedAt = now();
     const writeGuard = id();
@@ -1252,8 +1255,8 @@ export class PagesService {
           )
           .bind(
             title,
-            JSON.stringify(content),
-            extractText(content),
+            serializedContent,
+            searchText,
             version,
             updatedAt,
             pageId,
@@ -1263,7 +1266,7 @@ export class PagesService {
           .prepare(
             "INSERT INTO page_revisions(page_id,version,title,content_json,created_at) VALUES(?,?,?,?,?)",
           )
-          .bind(pageId, version, title, JSON.stringify(content), updatedAt),
+          .bind(pageId, version, title, serializedContent, updatedAt),
         this.db
           .prepare("DELETE FROM studio_write_guards WHERE id=?")
           .bind(writeGuard),
@@ -1271,6 +1274,14 @@ export class PagesService {
     } catch (error) {
       try {
         const current = await this.load(pageId, "editor");
+        if (
+          !isDefiniteBatchRollback(error) &&
+          current.row.version === version &&
+          current.row.updated_at === updatedAt &&
+          current.row.title === title &&
+          current.row.content_json === serializedContent
+        )
+          return this.document(current.row, current.role);
         if (current.row.version !== input.version)
           throw versionConflict("Page changed since it was loaded");
       } catch (accessError) {
@@ -1290,8 +1301,8 @@ export class PagesService {
       {
         ...row,
         title,
-        content_json: JSON.stringify(content),
-        search_text: extractText(content),
+        content_json: serializedContent,
+        search_text: searchText,
         version,
         updated_at: updatedAt,
       },
@@ -1317,12 +1328,20 @@ export class PagesService {
         "PAGE_HAS_CHILDREN",
         "Delete child pages before deleting this page",
       );
-    const storedFiles = await this.db
-      .prepare("SELECT storage_key FROM page_files WHERE page_id=?")
-      .bind(pageId)
-      .all<{ storage_key: string }>();
+    const fileKeys = (
+      await this.db
+        .prepare("SELECT storage_key FROM page_files WHERE page_id=?")
+        .bind(pageId)
+        .all<{ storage_key: string }>()
+    ).results.map((file) => file.storage_key);
     const guard = id();
-    const condition = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.version=? AND p.owner_id=actor.id AND NOT EXISTS(SELECT 1 FROM pages child WHERE child.parent_id=p.id) AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)})`;
+    // Attachments can be added to a live page without changing its version.
+    // They are only removed with the page, so this count protects the snapshot.
+    const condition = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1
+      WHERE p.id=? AND p.version=? AND p.owner_id=actor.id
+      AND NOT EXISTS(SELECT 1 FROM pages child WHERE child.parent_id=p.id)
+      AND (SELECT COUNT(*) FROM page_files f WHERE f.page_id=p.id)=?
+      AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)})`;
     let results: D1Result[];
     try {
       results = await this.db.batch([
@@ -1330,7 +1349,13 @@ export class PagesService {
           .prepare(
             `INSERT INTO studio_write_guards(id,valid) SELECT ?,CASE WHEN ${condition} THEN 1 ELSE 0 END`,
           )
-          .bind(guard, this.actor.principal.id, pageId, row.version),
+          .bind(
+            guard,
+            this.actor.principal.id,
+            pageId,
+            row.version,
+            fileKeys.length,
+          ),
         this.db
           .prepare(
             "DELETE FROM pages WHERE id=? AND version=? AND NOT EXISTS(SELECT 1 FROM pages child WHERE child.parent_id=pages.id)",
@@ -1341,6 +1366,13 @@ export class PagesService {
           .bind(guard),
       ]);
     } catch (error) {
+      if (!isDefiniteBatchRollback(error)) {
+        const remaining = await this.db
+          .prepare("SELECT 1 FROM pages WHERE id=? AND tenant_id=?")
+          .bind(pageId, row.tenant_id)
+          .first();
+        if (remaining === null) return fileKeys;
+      }
       const current = await this.load(pageId, "owner");
       const remainingChildren = await this.db
         .prepare("SELECT 1 FROM pages WHERE parent_id=? LIMIT 1")
@@ -1354,6 +1386,14 @@ export class PagesService {
         );
       if (current.row.version !== row.version)
         throw versionConflict("Page changed since it was loaded");
+      const attachmentCount = await this.db
+        .prepare("SELECT COUNT(*) AS count FROM page_files WHERE page_id=?")
+        .bind(pageId)
+        .first<number | string>("count");
+      if (Number(attachmentCount) !== fileKeys.length)
+        throw versionConflict(
+          "Page attachments changed while it was being deleted",
+        );
       if (isPostgresSerializationFailure(error))
         throw versionConflict("Page changed while it was being deleted");
       throw error;
@@ -1364,7 +1404,7 @@ export class PagesService {
         "VERSION_CONFLICT",
         "Page changed since it was loaded",
       );
-    return (storedFiles.results ?? []).map((file) => file.storage_key);
+    return fileKeys;
   }
 
   async revisions(pageId: string): Promise<PageRevision[]> {
@@ -1624,13 +1664,12 @@ export class PagesService {
     return result.results ?? [];
   }
 
-  async file(pageId: string, fileId: string) {
-    const { row } = await this.load(pageId);
-    const file = await this.db
+  private async findFile(row: PageRow, fileId: string) {
+    return this.db
       .prepare(
         "SELECT id,page_id,root_id,tenant_id,storage_key,file_name,mime_type,size FROM page_files WHERE id=? AND page_id=? AND root_id=? AND tenant_id=?",
       )
-      .bind(fileId, pageId, row.root_id, row.tenant_id)
+      .bind(fileId, row.id, row.root_id, row.tenant_id)
       .first<{
         id: string;
         page_id: string;
@@ -1641,17 +1680,27 @@ export class PagesService {
         mime_type: string;
         size: number;
       }>();
+  }
+
+  async file(pageId: string, fileId: string) {
+    const { row } = await this.load(pageId);
+    const file = await this.findFile(row, fileId);
     if (!file) throw new PagesError(404, "FILE_NOT_FOUND", "File not found");
     return file;
   }
 
-  async saveFile(pageId: string, file: PageFile & { storageKey: string }) {
-    const { row } = await this.load(pageId, "editor");
+  async saveFile(
+    pageId: string,
+    file: PageFile & { storageKey: string },
+    discardBlob?: () => Promise<void>,
+  ) {
     const guard = id();
     const authorization = `EXISTS(SELECT 1 FROM pages p JOIN identity_principal actor ON actor.id=? AND actor.is_active=1 WHERE p.id=? AND p.tenant_id=? AND ${activeTenantScope("actor.id", "p.tenant_id", this.actor.workspaceTenantId)} AND
       (p.owner_id=actor.id OR EXISTS(SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN tenants t ON t.id=m.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=actor.id AND s.role='editor' AND s.tenant_id=p.tenant_id)))`;
+    let batchStarted = false;
     try {
-      await this.db.batch([
+      const { row } = await this.load(pageId, "editor");
+      const statements = [
         this.db
           .prepare(
             `INSERT INTO studio_write_guards(id,valid) SELECT ?,CASE WHEN ${authorization} THEN 1 ELSE 0 END`,
@@ -1675,16 +1724,35 @@ export class PagesService {
         this.db
           .prepare("DELETE FROM studio_write_guards WHERE id=?")
           .bind(guard),
-      ]);
-    } catch (error) {
+      ];
+      batchStarted = true;
+      await this.db.batch(statements);
+    } catch (failure) {
+      const rolledBack = !batchStarted || isDefiniteBatchRollback(failure);
+      if (rolledBack) await discardBlob?.().catch(() => {});
+      if (!batchStarted) throw failure;
+
+      let accessible: PageRow | undefined;
       try {
-        await this.load(pageId, "editor");
+        accessible = (await this.load(pageId, "editor")).row;
       } catch (accessError) {
         if (accessError instanceof PagesError) throw accessError;
       }
-      if (isPostgresSerializationFailure(error))
-        throw versionConflict("Page changed while the file was being saved");
-      throw error;
+      if (rolledBack) {
+        if (isPostgresSerializationFailure(failure))
+          throw versionConflict("Page changed while the file was being saved");
+        throw failure;
+      }
+
+      const committed = accessible
+        ? await this.findFile(accessible, file.id).catch(() => null)
+        : null;
+      if (committed?.storage_key !== file.storageKey)
+        throw new PagesError(
+          503,
+          "PAGE_FILE_UPLOAD_UNCONFIRMED",
+          "The attachment upload could not be confirmed.",
+        );
     }
     return {
       id: file.id,

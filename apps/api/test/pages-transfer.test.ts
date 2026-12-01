@@ -87,7 +87,11 @@ function memoryBucket() {
   return bucket as unknown as R2Bucket & { contents: Map<string, Uint8Array> };
 }
 
-function appFor(user: AppActor, documents: R2Bucket) {
+function appFor(
+  user: AppActor,
+  documents: R2Bucket,
+  routeDb: D1Database = env.DB,
+) {
   const app = new OpenAPIHono();
   const auth: Authenticator = {
     async authenticate() {
@@ -95,7 +99,7 @@ function appFor(user: AppActor, documents: R2Bucket) {
     },
   };
   app.use("*", authenticationMiddleware(env.DB, auth));
-  registerPagesRoutes(app, env.DB, documents);
+  registerPagesRoutes(app, routeDb, documents);
   return app;
 }
 
@@ -143,6 +147,41 @@ async function seed() {
 }
 
 const json = (response: Response) => response.json() as Promise<any>;
+
+function archiveWithAttachment(title: string) {
+  return {
+    format: "savia-pages",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    pages: [
+      {
+        id: "copy",
+        parentId: null,
+        title,
+        kind: "page",
+        content: [
+          {
+            type: "attachment",
+            fileId: "f",
+            name: "a.txt",
+            mimeType: "text/plain",
+            children: [],
+          },
+        ],
+      },
+    ],
+    files: [
+      {
+        id: "f",
+        pageId: "copy",
+        name: "a.txt",
+        mimeType: "text/plain",
+        size: 1,
+        data: "YQ==",
+      },
+    ],
+  };
+}
 
 describe("Pages portable transfer API", () => {
   beforeAll(applyMigrations);
@@ -671,38 +710,7 @@ describe("Pages portable transfer API", () => {
 
   it("cleans uploaded blobs when the import database batch fails", async () => {
     const bucket = memoryBucket();
-    const archive = {
-      format: "savia-pages",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      pages: [
-        {
-          id: "copy",
-          parentId: null,
-          title: "Copy",
-          kind: "page",
-          content: [
-            {
-              type: "attachment",
-              fileId: "f",
-              name: "a.txt",
-              mimeType: "text/plain",
-              children: [],
-            },
-          ],
-        },
-      ],
-      files: [
-        {
-          id: "f",
-          pageId: "copy",
-          name: "a.txt",
-          mimeType: "text/plain",
-          size: 1,
-          data: "YQ==",
-        },
-      ],
-    };
+    const archive = archiveWithAttachment("Copy");
     const app = appFor(baseActor("transfer-target", 9302), bucket);
     await env.DB.prepare(
       "CREATE TRIGGER fail_transfer_page BEFORE INSERT ON pages WHEN NEW.owner_id='transfer-target' BEGIN SELECT RAISE(ABORT,'forced failure'); END",
@@ -715,6 +723,84 @@ describe("Pages portable transfer API", () => {
     await env.DB.prepare("DROP TRIGGER fail_transfer_page").run();
     expect(response.status).toBe(500);
     expect(bucket.contents.size).toBe(0);
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM pages WHERE owner_id='transfer-target'",
+        ).first<any>()
+      ).count,
+    ).toBe(0);
+  });
+
+  it("confirms an imported archive when the batch commits but its reply is lost", async () => {
+    const bucket = memoryBucket();
+    const archive = archiveWithAttachment("Copy after lost reply");
+    const batch = env.DB.batch.bind(env.DB);
+    const routeDb = new Proxy(env.DB, {
+      get(target, property, receiver) {
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            await batch(statements);
+            throw new Error("Database reply lost after commit");
+          };
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const response = await appFor(
+      baseActor("transfer-target", 9302),
+      bucket,
+      routeDb,
+    ).request("/v1/pages/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(archive),
+    });
+
+    expect(response.status).toBe(200);
+    expect((await json(response)).data).toEqual({
+      pages: 1,
+      folders: 0,
+      files: 1,
+    });
+    const stored = await env.DB.prepare(
+      "SELECT storage_key FROM page_files WHERE tenant_id=9302 AND file_name='a.txt'",
+    ).first<{ storage_key: string }>();
+    expect(stored).not.toBeNull();
+    expect(bucket.contents.get(stored!.storage_key)).toEqual(
+      new TextEncoder().encode("a"),
+    );
+    await env.DB.prepare(
+      "DELETE FROM pages WHERE owner_id='transfer-target'",
+    ).run();
+  });
+
+  it("preserves uploaded blobs when a failed batch cannot be authoritatively verified", async () => {
+    const bucket = memoryBucket();
+    const archive = archiveWithAttachment("Copy with unknown commit state");
+    const routeDb = new Proxy(env.DB, {
+      get(target, property, receiver) {
+        if (property === "batch")
+          return async () => {
+            throw new Error("Database outcome is unknown");
+          };
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const response = await appFor(
+      baseActor("transfer-target", 9302),
+      bucket,
+      routeDb,
+    ).request("/v1/pages/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(archive),
+    });
+
+    expect(response.status).toBe(503);
+    expect((await json(response)).error.code).toBe("PAGE_IMPORT_UNCONFIRMED");
+    expect(bucket.contents.size).toBe(1);
     expect(
       (
         await env.DB.prepare(

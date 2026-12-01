@@ -484,6 +484,11 @@ export const pagesMessages = {
     "Could not import pages. Try again.",
     "Não foi possível importar as páginas. Tente novamente.",
   ],
+  "Pages import unconfirmed": [
+    "No se pudo confirmar la importación. Revisa Páginas antes de volver a importar el archivo.",
+    "The import could not be confirmed. Check Pages before importing the archive again.",
+    "Não foi possível confirmar a importação. Confira Páginas antes de importar o arquivo novamente.",
+  ],
   "Import pages description": [
     "El archivo añade páginas y carpetas como copias privadas; no reemplaza contenido existente. Incluye bloques y archivos adjuntos. No conserva historial, permisos, enlaces públicos ni vínculos a colecciones; tampoco incluye datos de colecciones.",
     "The archive adds pages and folders as private copies; it never replaces existing content. It includes rich blocks and attachments. History, sharing, public links, collection bindings, and collection data are not included.",

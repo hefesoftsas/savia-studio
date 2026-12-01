@@ -531,15 +531,23 @@ export function PagesPage({
       publishPageChange({ api: services.apiClient });
     } catch (failure) {
       if (!isCurrent()) return;
-      setArchiveError(
+      if (
         failure instanceof ApiClientError &&
-          (failure.status === 413 || failure.code === "ARCHIVE_TOO_LARGE")
-          ? t("Archive too large")
-          : failure instanceof ApiClientError &&
-              failure.code === "INVALID_ARCHIVE"
-            ? t("Invalid archive format")
-            : t("Could not import pages"),
-      );
+        failure.code === "PAGE_IMPORT_UNCONFIRMED"
+      ) {
+        setArchiveError(t("Pages import unconfirmed"));
+        publishPageChange({ api: services.apiClient });
+      } else {
+        setArchiveError(
+          failure instanceof ApiClientError &&
+            (failure.status === 413 || failure.code === "ARCHIVE_TOO_LARGE")
+            ? t("Archive too large")
+            : failure instanceof ApiClientError &&
+                failure.code === "INVALID_ARCHIVE"
+              ? t("Invalid archive format")
+              : t("Could not import pages"),
+        );
+      }
       if (archiveInput.current) archiveInput.current.value = "";
     } finally {
       if (isCurrent()) setArchiveBusy(false);
