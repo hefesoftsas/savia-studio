@@ -328,6 +328,8 @@ export function expandCalendar(
     return { startsAt, endsAt, allDay: false, timeZone };
   }
   let steps = 0;
+  // The iterator yields Unix seconds. Allow for the source timezone offset.
+  const originalStartCutoffSeconds = to / 1_000 + 2 * 86_400;
 
   for (const master of masters) {
     if (propertyText(master, "status") === "CANCELLED") continue;
@@ -339,7 +341,7 @@ export function expandCalendar(
         throw new CalendarIcalError(
           "Calendar recurrence exceeds the 100,000 step limit.",
         );
-      if (original.toUnixTime() >= to + 2 * 86_400) break;
+      if (original.toUnixTime() >= originalStartCutoffSeconds) break;
       const details = master.getOccurrenceDetails(original);
       const item = details.item as ICAL.Event;
       if (propertyText(item, "status") === "CANCELLED") continue;
@@ -372,8 +374,12 @@ export function expandCalendar(
     }
   }
   for (const event of exceptions) {
-    if (propertyText(event, "status") === "CANCELLED") continue;
     const master = masterByUid.get(event.uid);
+    if (
+      propertyText(event, "status") === "CANCELLED" ||
+      (master && propertyText(master, "status") === "CANCELLED")
+    )
+      continue;
     const recurrence = event.recurrenceId;
     const times = occurrenceTimes(event, event.startDate, event.endDate);
     if (

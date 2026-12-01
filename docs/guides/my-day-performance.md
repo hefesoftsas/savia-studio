@@ -158,7 +158,9 @@ Imported event start and end times use their declared zones. When an event
 supplies an explicit end time, recurrences retain its elapsed duration across
 clock changes. Each detached change or cancellation applies to its own series.
 The newest revision of an occurrence takes precedence. When copies share a
-sequence number, `DTSTAMP` determines which copy wins.
+sequence number, `DTSTAMP` determines which copy wins. Cancelling a whole
+series removes its moved occurrences from the agenda and frees their time in
+Bookings. Ongoing series expand only as far as needed for the requested range.
 
 Visible online pages refresh calendars every five minutes and refresh on focus
 or connectivity recovery. Timers pause reads while hidden/offline and are removed

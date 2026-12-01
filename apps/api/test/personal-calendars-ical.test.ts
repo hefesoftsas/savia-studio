@@ -41,6 +41,33 @@ describe("iCalendar expansion", () => {
     expect(new Set(result.map((event) => event.id)).size).toBe(3);
   });
 
+  it("stops an ongoing daily series after the requested range", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:ongoing",
+          "DTSTART:20261001T090000Z",
+          "DTEND:20261001T100000Z",
+          "RRULE:FREQ=DAILY",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-03T00:00:00Z",
+        to: "2026-10-04T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        id: "source:ongoing:2026-10-03T09:00:00Z",
+        startsAt: "2026-10-03T09:00:00.000Z",
+      },
+    ]);
+  });
+
   it("keeps all-day dates exclusive and includes events overlapping the range", () => {
     const result = expandCalendar(
       calendar(
@@ -101,6 +128,85 @@ describe("iCalendar expansion", () => {
     expect(result[0].id).toContain("2026-10-02T09:00:00Z");
   });
 
+  it("keeps an exception moved into the range from beyond the iteration cutoff", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:advanced",
+          "DTSTART:20261020T090000Z",
+          "DTEND:20261020T100000Z",
+          "RRULE:FREQ=DAILY;COUNT=4",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:advanced",
+          "RECURRENCE-ID:20261022T090000Z",
+          "DTSTART:20261005T120000Z",
+          "DTEND:20261005T130000Z",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T00:00:00Z",
+        to: "2026-10-06T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        id: "source:advanced:2026-10-22T09:00:00Z",
+        startsAt: "2026-10-05T12:00:00.000Z",
+      },
+    ]);
+  });
+  it("keeps a cancelled series out of the agenda, including its moved exceptions", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:series",
+          "SEQUENCE:2",
+          "STATUS:CANCELLED",
+          "DTSTART:20261001T090000Z",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:series",
+          "SEQUENCE:1",
+          "STATUS:CONFIRMED",
+          "DTSTART:20261001T090000Z",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:series",
+          "SEQUENCE:1",
+          "RECURRENCE-ID:20261002T090000Z",
+          "DTSTART:20261003T100000Z",
+          "DTEND:20261003T110000Z",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:standalone-exception",
+          "RECURRENCE-ID:20260926T090000Z",
+          "DTSTART:20261003T120000Z",
+          "DTEND:20261003T130000Z",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-03T00:00:00Z",
+        to: "2026-10-04T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        id: "source:standalone-exception:2026-09-26T09:00:00Z",
+        startsAt: "2026-10-03T12:00:00.000Z",
+      },
+    ]);
+  });
   it("applies a cancellation only to its own recurring series", () => {
     const result = expandCalendar(
       calendar(

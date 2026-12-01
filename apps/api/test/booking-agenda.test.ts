@@ -166,6 +166,47 @@ it("blocks booking times until an imported all-day event ends in its source time
   ).resolves.toEqual([]);
 });
 
+it("releases booking time previously occupied by a moved occurrence of a cancelled series", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Team calendar",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:cancelled-series",
+      "STATUS:CANCELLED",
+      "SEQUENCE:2",
+      "DTSTART:20261001T090000Z",
+      "DTEND:20261001T100000Z",
+      "RRULE:FREQ=DAILY;COUNT=2",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:cancelled-series",
+      "RECURRENCE-ID:20261002T090000Z",
+      "DTSTART:20261004T120000Z",
+      "DTEND:20261004T130000Z",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:other-meeting",
+      "DTSTART:20261004T140000Z",
+      "DTEND:20261004T150000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+
+  await expect(agenda.busy(input)).resolves.toEqual([
+    { start: "2026-10-04T14:00:00.000Z", end: "2026-10-04T15:00:00.000Z" },
+  ]);
+});
+
 it("refuses stale subscription availability when refreshing a booking confirmation fails", async () => {
   const input = await owner();
   let unavailable = false;
