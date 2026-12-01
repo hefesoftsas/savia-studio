@@ -23,7 +23,6 @@ import {
 } from "./public-booking-request";
 import {
   publicBookingSlotSchema,
-  type BookingLinkScope,
   type BookingSelection,
 } from "./booking-types";
 import {
@@ -31,30 +30,56 @@ import {
   type BookingConferenceState,
 } from "./booking-conference";
 
-type PublicCatalog = {
-  id: string;
-  title: string;
-  description: string;
-  timeZone: string;
-  cancellationMinutes: number;
-  horizonDays: number;
-  leadMinutes: number;
-  linkScope: BookingLinkScope;
-  fixedProfessionalId: string | null;
-  fixedServiceId: string | null;
-  services: Array<{
-    id: string;
-    name: string;
-    description: string;
-    durationMinutes: number;
-    professionalIds: string[];
-  }>;
-  professionals: Array<{ id: string; name: string }>;
-  captcha: {
-    captchaProvider: "turnstile" | "altcha" | "disabled";
-    siteKey?: string;
-  };
-};
+const publicBookingCatalog = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  timeZone: z.string().refine((timeZone) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone });
+      return true;
+    } catch {
+      return false;
+    }
+  }),
+  cancellationMinutes: z.number().int().nonnegative(),
+  horizonDays: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullish()
+    .transform((value) => value ?? 30),
+  leadMinutes: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullish()
+    .transform((value) => value ?? 0),
+  linkScope: z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("team") }),
+      z.object({ kind: z.literal("professional"), professionalId: z.string() }),
+    ])
+    .nullish()
+    .transform((value) => value ?? { kind: "team" as const }),
+  fixedProfessionalId: z.string().nullable().default(null),
+  fixedServiceId: z.string().nullable().default(null),
+  services: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      durationMinutes: z.number().int().positive(),
+      professionalIds: z.array(z.string()),
+    }),
+  ),
+  professionals: z.array(z.object({ id: z.string(), name: z.string() })),
+  captcha: z.object({
+    captchaProvider: z.enum(["turnstile", "altcha", "disabled"]),
+    siteKey: z.string().optional(),
+  }),
+});
+type PublicCatalog = z.infer<typeof publicBookingCatalog>;
 const createIdempotencyKey = () =>
   globalThis.crypto?.randomUUID?.() ??
   `booking-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -164,17 +189,13 @@ function PublicBookingLink({ token }: { token: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void publicRequest<PublicCatalog>(
+    void publicRequest<unknown>(
       `/api/public/bookings/${encodeURIComponent(token)}`,
       { signal: controller.signal },
     )
-      .then((data) => {
+      .then((payload) => {
         if (controller.signal.aborted) return;
-        data.linkScope ??= { kind: "team" };
-        data.fixedProfessionalId ??= null;
-        data.fixedServiceId ??= null;
-        data.horizonDays ??= 30;
-        data.leadMinutes ??= 0;
+        const data = publicBookingCatalog.parse(payload);
         setCatalog(data);
         setDisplayTimeZone(data.timeZone);
         const nextServiceId =
