@@ -13,6 +13,8 @@ import { ApiClientError } from "@/api/api-client";
 import { App } from "@/app";
 import type { SidebarNavigationLayout } from "@/api/user-preferences-client";
 import { defaultSidebarNavigationLayout } from "./sidebar-navigation-layout";
+import { STUDIO_NAVIGATION_MESSAGE } from "@/features/studio/studio-navigation";
+import { getSessionGeneration } from "@/auth/session-scope";
 
 const sidebarPresetSections = vi.hoisted(
   () =>
@@ -371,6 +373,100 @@ describe("AppSidebar navigation preferences", () => {
     );
     expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
     expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
+  });
+
+  it("removes plugin sections, submenus, and empty saved preset blocks when plugin screens are removed", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
+      ...defaultLayout,
+      blocks: [
+        ...defaultLayout.blocks,
+        {
+          kind: "custom",
+          id: "custom:preset-101-stale",
+          label: "Obsoleta",
+          items: [],
+          collapsed: false,
+        },
+      ],
+    });
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path === "/v1/studio/101/api/objects") {
+        return Promise.resolve({
+          data: [
+            { name: "account", label: "Empresas", count: 0, config: {} },
+            { name: "task", label: "Tareas", count: 0, config: {} },
+          ],
+          pluginNavigation: {
+            sections: [
+              {
+                id: "finance",
+                label: "Finanzas",
+                submenus: [
+                  { id: "accounts", label: "Cuentas", screens: ["account"] },
+                ],
+              },
+            ],
+            pluginGroups: [],
+          },
+        }) as ReturnType<typeof get>;
+      }
+      return fallback(path, options);
+    });
+
+    render(<App services={services} />);
+
+    const financeSection = await screen.findByRole(
+      "button",
+      { name: "Expandir Finanzas" },
+      { timeout: 10_000 },
+    );
+    expect(financeSection).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: /Expandir Obsoleta|Colapsar Obsoleta/,
+      }),
+    ).toBeNull();
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: STUDIO_NAVIGATION_MESSAGE,
+          tenantId: 101,
+          sessionGeneration: getSessionGeneration(),
+          pluginNavigation: null,
+          objects: [
+            {
+              name: "task",
+              label: "Tareas",
+              count: 2,
+              config: {
+                version: 2,
+                fields: {},
+                studio: { screen: { section: "operation" } },
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", {
+          name: /Expandir Finanzas|Colapsar Finanzas/,
+        }),
+      ).toBeNull();
+    });
+    expect(screen.queryByText("Cuentas")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Organizar menú" }));
+    expect(screen.queryByDisplayValue("Finanzas")).toBeNull();
+    expect(screen.queryByDisplayValue("Obsoleta")).toBeNull();
   });
 
   it("hides disabled options while showing other workspace options", async () => {
