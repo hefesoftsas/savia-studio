@@ -332,6 +332,27 @@ export function createBookingCalendarAdapter(
     }
   }
 
+  async function* outlookEventPages(
+    connection: ActivePersonalIntegrationConnection,
+    firstPath: string,
+  ): AsyncGenerator<unknown[]> {
+    const seen = new Set<string>();
+    let path: string | null = firstPath;
+    while (path) {
+      if (seen.has(path) || seen.size >= 100) throw unavailable();
+      seen.add(path);
+      const response = await proxy(connection, {
+        method: "GET",
+        path,
+        upstreamHeaders: outlookUtcPreference,
+      });
+      const payload = record(await response.json().catch(() => undefined));
+      if (!Array.isArray(payload?.value)) throw unavailable();
+      yield payload.value;
+      path = nextGraphPath(payload["@odata.nextLink"]);
+    }
+  }
+
   async function findOutlookEvent(
     connection: ActivePersonalIntegrationConnection,
     bookingId: string,
@@ -344,31 +365,30 @@ export function createBookingCalendarAdapter(
       $select: "id",
       $expand: expand,
     })}`;
-    const response = await proxy(connection, {
-      method: "GET",
-      path,
-      upstreamHeaders: outlookUtcPreference,
-    });
-    const payload = record(await response.json().catch(() => undefined));
-    if (!Array.isArray(payload?.value)) throw unavailable();
-    if (payload.value.length === 0) return null;
-    if (payload.value.length !== 1) throw unavailable();
-    const event = record(payload.value[0]);
-    if (typeof event?.id !== "string" || !event.id) throw unavailable();
-    if (!Array.isArray(event.singleValueExtendedProperties))
-      throw unavailable();
-    const matchingProperties = event.singleValueExtendedProperties.filter(
-      (property: unknown) => {
-        const item = record(property);
-        return item?.id === outlookBookingPropertyId;
-      },
-    );
-    if (
-      matchingProperties.length !== 1 ||
-      record(matchingProperties[0])?.value !== bookingId
-    )
-      throw unavailable();
-    return event.id;
+    let found: string | null = null;
+    for await (const events of outlookEventPages(connection, path)) {
+      for (const value of events) {
+        const event = record(value);
+        if (
+          found !== null ||
+          typeof event?.id !== "string" ||
+          !event.id ||
+          !Array.isArray(event.singleValueExtendedProperties)
+        )
+          throw unavailable();
+        const matchingProperties = event.singleValueExtendedProperties.filter(
+          (property: unknown) =>
+            record(property)?.id === outlookBookingPropertyId,
+        );
+        if (
+          matchingProperties.length !== 1 ||
+          record(matchingProperties[0])?.value !== bookingId
+        )
+          throw unavailable();
+        found = event.id;
+      }
+    }
+    return found;
   }
 
   async function conferenceCapability(
@@ -536,25 +556,15 @@ export function createBookingCalendarAdapter(
         return periods as BusyPeriod[];
       }
 
-      let path = `/v1.0/me/calendarView?${new URLSearchParams({
+      const path = `/v1.0/me/calendarView?${new URLSearchParams({
         startDateTime: from,
         endDateTime: to,
         $top: "1000",
         $select: "id,start,end,showAs,isCancelled,isAllDay",
       })}`;
       const periods: BusyPeriod[] = [];
-      const seen = new Set<string>();
-      while (path) {
-        if (seen.has(path) || seen.size >= 100) throw unavailable();
-        seen.add(path);
-        const response = await proxy(connection, {
-          method: "GET",
-          path,
-          upstreamHeaders: outlookUtcPreference,
-        });
-        const payload = record(await response.json().catch(() => undefined));
-        if (!Array.isArray(payload?.value)) throw unavailable();
-        for (const rawEvent of payload.value) {
+      for await (const events of outlookEventPages(connection, path)) {
+        for (const rawEvent of events) {
           const event = record(rawEvent);
           if (
             !event ||
@@ -571,7 +581,6 @@ export function createBookingCalendarAdapter(
           if (!period) throw unavailable();
           periods.push(period);
         }
-        path = nextGraphPath(payload["@odata.nextLink"]) ?? "";
       }
       return periods;
     },

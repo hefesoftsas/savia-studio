@@ -1196,11 +1196,12 @@ describe("booking calendar adapter", () => {
     expect(requests[2]?.body).not.toHaveProperty("attendees");
   });
 
-  it("recovers an Outlook create whose response was lost by finding its booking marker", async () => {
+  it("recovers an Outlook create whose response was lost when its marker is on a later page", async () => {
     await seedConnection("outlook");
     const requests: Array<{ method: string; path: string; body?: unknown }> =
       [];
     let lookupCount = 0;
+    const nextPath = "/v1.0/me/events?$skiptoken=next";
     const nango = fakeNango(async ({ method, path, body }) => {
       requests.push({ method, path, body });
       if (path.startsWith("/v1.0/me/calendar?"))
@@ -1208,9 +1209,14 @@ describe("booking calendar adapter", () => {
           allowedOnlineMeetingProviders: ["teamsForBusiness"],
         });
       if (method === "POST") throw new Error("simulated lost create response");
-      if (method === "GET" && lookupCount++ === 0)
-        return Response.json({ value: [] });
-      if (method === "GET" && path.includes("filter"))
+      if (method === "GET" && path.includes("filter")) {
+        if (lookupCount++ === 0) return Response.json({ value: [] });
+        return Response.json({
+          value: [],
+          "@odata.nextLink": `https://graph.microsoft.com${nextPath}`,
+        });
+      }
+      if (method === "GET" && path === nextPath)
         return Response.json({
           value: [
             {
@@ -1251,9 +1257,11 @@ describe("booking calendar adapter", () => {
       "GET",
       "GET",
       "GET",
+      "GET",
       "PATCH",
     ]);
-    expect(requests[5]?.path).toContain(
+    expect(requests[5]?.path).toBe(nextPath);
+    expect(requests[6]?.path).toContain(
       "/v1.0/me/events/recovered-outlook-event?",
     );
     expect(decodeURIComponent(requests[1]?.path ?? "")).toContain(input.id);
@@ -1283,11 +1291,17 @@ describe("booking calendar adapter", () => {
     }
   });
 
-  it("cancels an Outlook event recovered by its marker when its ID was not persisted", async () => {
+  it("cancels an Outlook event whose marker is on a later page when its ID was not persisted", async () => {
     await seedConnection("outlook");
     const requests: Array<{ method: string; path: string }> = [];
+    const nextPath = "/v1.0/me/events?$skiptoken=next";
     const nango = fakeNango(async ({ method, path }) => {
       requests.push({ method, path });
+      if (method === "GET" && path !== nextPath)
+        return Response.json({
+          value: [],
+          "@odata.nextLink": `https://graph.microsoft.com${nextPath}`,
+        });
       if (method === "GET")
         return Response.json({
           value: [
@@ -1318,9 +1332,58 @@ describe("booking calendar adapter", () => {
       externalId: "lost-outlook-event",
       conference: null,
     });
-    expect(requests.map(({ method }) => method)).toEqual(["GET", "DELETE"]);
-    expect(requests[1]?.path).toBe("/v1.0/me/events/lost-outlook-event");
+    expect(requests.map(({ method }) => method)).toEqual([
+      "GET",
+      "GET",
+      "DELETE",
+    ]);
+    expect(requests[1]?.path).toBe(nextPath);
+    expect(requests[2]?.path).toBe("/v1.0/me/events/lost-outlook-event");
   });
+
+  it.each(["duplicate", "repeated page"])(
+    "avoids cancelling a recovered Outlook event when the lookup has a %s",
+    async (scenario) => {
+      await seedConnection("outlook");
+      const nextPath = "/v1.0/me/events?$skiptoken=next";
+      const nextLink = `https://graph.microsoft.com${nextPath}`;
+      const candidate = {
+        id: "first-event",
+        singleValueExtendedProperties: [
+          {
+            id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+            value: "booking-ambiguous",
+          },
+        ],
+      };
+      const nango = fakeNango(async ({ method, path }) => {
+        if (method === "DELETE") return new Response(null, { status: 204 });
+        if (path !== nextPath)
+          return Response.json({
+            value: [candidate],
+            "@odata.nextLink": nextLink,
+          });
+        return scenario === "duplicate"
+          ? Response.json({ value: [{ ...candidate, id: "second-event" }] })
+          : Response.json({ value: [], "@odata.nextLink": nextLink });
+      });
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).sync({
+          ...calendarInput,
+          provider: "outlook",
+          id: "booking-ambiguous",
+          title: "Service",
+          startsAt: "2026-03-01T09:00:00Z",
+          endsAt: "2026-03-01T10:00:00Z",
+          externalId: null,
+          cancelled: true,
+        }),
+      ).rejects.toThrow(/unavailable/i);
+      expect(nango.proxy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    },
+  );
 
   it("writes a Zoom join link into the booking calendar event", async () => {
     await seedConnection();

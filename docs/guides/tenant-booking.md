@@ -322,6 +322,10 @@ Availability checks the Google primary calendar or the user's Outlook calendar. 
 
 Calendar jobs create, update or cancel a corresponding event. Google events use a deterministic identifier; Outlook events use a transaction identifier and a persistent booking marker to recover an event when a creation response is lost. Revoked grants do not authorize further external writes. Rescheduling ignores only this appointment's saved event in the same connected account; other meetings still block the requested interval. External calendar providers do not participate in Savia's database transaction, so simultaneous changes made outside Savia can still conflict and require review.
 
+Outlook recovery reads every result page before deciding whether a booking
+marker identifies a single event. If the search is incomplete or more than one
+event matches, the job reports a calendar synchronization failure.
+
 The authenticated **Reservations** list shows each reservation's saved calendar provider and its current delivery state. A completed calendar job is shown as saved only when Savia also has evidence of the provider event; otherwise the list reports that no event was saved. Pending and failed calendar writes remain visible, and a reservation without a calendar request is marked **Not requested**. Cancelling requires confirmation; the reservation remains in history as cancelled, and Savia requests cancellation of the linked provider event and video meeting when a calendar grant was saved. Calendar cancellation remains pending or failed until its job completes.
 
 ### Video calls
