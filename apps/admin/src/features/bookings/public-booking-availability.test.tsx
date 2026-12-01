@@ -158,21 +158,32 @@ it.each([
   });
 });
 
-it.each(["offline", "rate-limited"])(
+it.each(["offline", "rate-limited", "malformed"])(
   "keeps the selection pending when availability cannot be verified (%s)",
   async (failure) => {
     const retryAt = new Date("2026-10-03T12:01:00Z");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        if (failure === "rate-limited")
-          return new Response(null, {
-            status: 429,
-            headers: { "Retry-After": retryAt.toUTCString() },
-          });
-        throw new Error("offline");
-      }),
-    );
+    const request = vi.fn(async () => {
+      if (failure === "rate-limited")
+        return new Response(null, {
+          status: 429,
+          headers: { "Retry-After": retryAt.toUTCString() },
+        });
+      if (failure === "malformed")
+        return Response.json({
+          data: {
+            days: [
+              {
+                date: "2026-10-05",
+                slots: [
+                  { startsAt: "2026-10-05T14:00:00Z", endsAt: "unknown" },
+                ],
+              },
+            ],
+          },
+        });
+      throw new Error("offline");
+    });
+    vi.stubGlobal("fetch", request);
     const onChange = vi.fn();
     const onReadyChange = vi.fn();
     render(
@@ -221,6 +232,21 @@ it.each(["offline", "rate-limited"])(
     expect(onReadyChange).not.toHaveBeenCalledWith(true);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByText("No available times")).not.toBeInTheDocument();
+    if (failure === "malformed") {
+      const slot = {
+        startsAt: "2026-10-05T14:00:00Z",
+        endsAt: "2026-10-05T14:30:00Z",
+      };
+      request.mockResolvedValueOnce(
+        Response.json({
+          data: { days: [{ date: "2026-10-05", slots: [slot] }] },
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByRole("button", { name: "9:00 AM" });
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ slot }));
+      expect(onReadyChange).toHaveBeenLastCalledWith(true);
+    }
   },
 );
 

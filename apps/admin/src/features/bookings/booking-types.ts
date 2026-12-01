@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type Period = { day: number; start: string; end: string };
 export type Exception = {
   date: string;
@@ -51,7 +53,11 @@ export type BookingPublicLink = {
   shortUrl?: string | null;
 };
 
-export type PublicBookingSlot = { startsAt: string; endsAt: string };
+export const publicBookingSlotSchema = z.object({
+  startsAt: z.iso.datetime({ offset: true }),
+  endsAt: z.iso.datetime({ offset: true }),
+});
+export type PublicBookingSlot = z.infer<typeof publicBookingSlotSchema>;
 export type BookingSelection = {
   professionalId: string;
   serviceId: string;

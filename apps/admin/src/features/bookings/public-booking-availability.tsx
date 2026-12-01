@@ -5,20 +5,24 @@ import { useAppLocale, useMessages, intlLocale } from "@/i18n/core";
 import { DayPicker } from "react-day-picker";
 import { enUS, es, ptBR } from "react-day-picker/locale";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import { bookingMessages } from "./booking-messages";
 import {
   publicBookingRequest,
   type PublicBookingApiError,
 } from "./public-booking-request";
 import { publicBookingWizardMessages } from "./public-booking-wizard-messages";
-import type { BookingSelection, PublicBookingSlot } from "./booking-types";
+import {
+  publicBookingSlotSchema,
+  type BookingSelection,
+} from "./booking-types";
 
-type AvailabilityDay = { date: string; slots: PublicBookingSlot[] };
-type AvailabilityResult = {
-  displayTimeZone: string;
-  businessTimeZone: string;
-  days: AvailabilityDay[];
-};
+const availabilityDaySchema = z.object({
+  date: z.iso.date(),
+  slots: z.array(publicBookingSlotSchema),
+});
+const availabilitySchema = z.object({ days: z.array(availabilityDaySchema) });
+type AvailabilityDay = z.infer<typeof availabilityDaySchema>;
 type Props = {
   token: string;
   mode?: "booking" | "management";
@@ -226,11 +230,12 @@ export function PublicBookingAvailability({
       mode === "management"
         ? `/api/public/bookings/manage/${encodeURIComponent(token)}/availability`
         : `/api/public/bookings/${encodeURIComponent(token)}/availability`;
-    void publicBookingRequest<AvailabilityResult>(`${endpoint}?${query}`, {
+    void publicBookingRequest<unknown>(`${endpoint}?${query}`, {
       signal: controller.signal,
     })
-      .then((result) => {
+      .then((payload) => {
         if (controller.signal.aborted || requestId.current !== id) return;
+        const result = availabilitySchema.parse(payload);
         const bookableDays =
           excludedStart === null
             ? result.days

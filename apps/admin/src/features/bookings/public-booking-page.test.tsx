@@ -127,29 +127,58 @@ it.each(["expired-callback", "timeout-callback"] as const)(
   },
 );
 
-it("retries a temporarily unavailable booking link in place", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
-  let catalogReads = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), "https://savia.test").pathname;
-      if (path.endsWith("/availability")) return availabilityResponse();
-      if (++catalogReads === 1) return new Response(null, { status: 503 });
-      return Response.json({
-        data: { ...catalog, captcha: { captchaProvider: "disabled" } },
-      });
-    }),
-  );
+it.each(["server error", "incomplete catalog", "invalid time zone"])(
+  "retries a public booking link in place after a response with %s",
+  async (failure) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    let catalogReads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "https://savia.test").pathname;
+        if (path.endsWith("/availability")) return availabilityResponse();
+        if (++catalogReads === 1) {
+          if (failure === "server error")
+            return new Response(null, { status: 503 });
+          return Response.json({
+            data: {
+              ...catalog,
+              services:
+                failure === "incomplete catalog" ? undefined : catalog.services,
+              timeZone:
+                failure === "invalid time zone"
+                  ? "Unavailable/Zone"
+                  : catalog.timeZone,
+              captcha: { captchaProvider: "disabled" },
+            },
+          });
+        }
+        return Response.json({
+          data: {
+            ...catalog,
+            linkScope: undefined,
+            fixedProfessionalId: undefined,
+            fixedServiceId: undefined,
+            horizonDays: undefined,
+            leadMinutes: undefined,
+            captcha: { captchaProvider: "disabled" },
+          },
+        });
+      }),
+    );
 
-  mountPage();
-  expect(await screen.findByRole("alert")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await chooseAvailability();
-  expect(screen.getByLabelText("Your name")).toBeVisible();
-  expect(catalogReads).toBe(2);
-});
+    mountPage();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Choose a day and time" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await chooseAvailability();
+    expect(screen.getByLabelText("Your name")).toBeVisible();
+    expect(catalogReads).toBe(2);
+  },
+);
 
 it.each([
   {
