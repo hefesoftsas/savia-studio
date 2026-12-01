@@ -22,6 +22,8 @@ versioned schema. Files go to R2.
 - **Screens**: lists, forms (designer with drag-and-drop, selectors backed by
   registered collections), presentation. **Manage screens** configures
   presentation; the **form designer** publishes fields.
+- **Quote wizard**: the request page displays its configured screen description
+  below the title when a description is provided.
 
 ## Three runtime pieces
 

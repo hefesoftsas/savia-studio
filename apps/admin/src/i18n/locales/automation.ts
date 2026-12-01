@@ -2200,11 +2200,6 @@ export const automationMessages = {
     "Simulação — respostas de teste",
   ],
   Real: ["Real", "Live", "Real"],
-  "Cotiza auto liviano en tres pasos.": [
-    "Cotiza auto liviano en tres pasos.",
-    "Quote a light vehicle in three steps.",
-    "Cote um veículo leve em três passos.",
-  ],
   "Completa los datos y selecciona las operaciones que deseas ejecutar.": [
     "Completa los datos y selecciona las operaciones que deseas ejecutar.",
     "Complete the details and select the operations to execute.",

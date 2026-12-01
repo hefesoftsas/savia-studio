@@ -49,11 +49,16 @@ function render(ui: ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  return baseRender(ui, {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    ),
-  });
+  return {
+    queryClient,
+    ...baseRender(ui, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    }),
+  };
 }
 
 const apiUrl = "https://api.savia.test";
@@ -62,13 +67,13 @@ const originalAvatar =
 const updatedAvatar =
   "https://api.savia.test/v1/account/avatar?v=22222222-2222-4222-8222-222222222222";
 
-function sessionResponse(image: string | null) {
+function sessionResponse(image: string | null, twoFactorEnabled = false) {
   return Response.json({
     user: {
       email: "savia.admin@example.test",
       image,
       name: "Savia Local Administrator",
-      twoFactorEnabled: false,
+      twoFactorEnabled,
     },
   });
 }
@@ -281,6 +286,54 @@ describe("AccountPage", () => {
         name: "Avatar de Savia Local Administrator",
       }),
     ).toHaveAttribute("src", updatedAvatar);
+  });
+
+  it("keeps MFA disabled when an older account refresh completes after the change", async () => {
+    const user = userEvent.setup();
+    let resolveRefresh!: (response: Response) => void;
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse(null, true))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(Response.json({ status: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const { queryClient } = render(<AccountPage apiUrl={apiUrl} />);
+
+    await user.click(screen.getByRole("tab", { name: /^MFA/ }));
+    await user.type(
+      await screen.findByLabelText("Contraseña actual para desactivar MFA"),
+      "test password for disabled MFA",
+    );
+    let refresh: unknown;
+    act(() => {
+      refresh = realtime.refreshes.account?.();
+    });
+    expect(resolveRefresh).toBeTypeOf("function");
+
+    await user.click(screen.getByRole("button", { name: "Desactivar MFA" }));
+    expect(
+      await screen.findByText("MFA no activa en esta cuenta."),
+    ).toBeVisible();
+
+    await act(async () => {
+      resolveRefresh(sessionResponse(null, true));
+      await refresh;
+    });
+
+    expect(queryClient.getQueriesData({ queryKey: ["savia-read"] })).toEqual([
+      [expect.any(Array), expect.objectContaining({ twoFactorEnabled: false })],
+    ]);
+    expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: "Desactivar MFA" })).toBeNull();
+    expect(screen.getByText("MFA no activa en esta cuenta.")).toBeVisible();
+    expect(
+      fetcher.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(1);
   });
 
   it("hides cached profile data after an access-denied session refresh", async () => {

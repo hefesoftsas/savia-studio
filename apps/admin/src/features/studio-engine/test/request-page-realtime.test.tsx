@@ -133,6 +133,26 @@ function quoteWizard(): StudioObject {
   };
 }
 
+it.each([
+  [
+    "  Review the quantities and delivery dates.  ",
+    "quote_pageReview the quantities and delivery dates.",
+  ],
+  ["   ", "quote_page"],
+])(
+  "describes a generic quote wizard with page description %j",
+  async (description, headingText) => {
+    requestPageApi.mockResolvedValue({ data: [] });
+    render(<RequestPage object={{ ...quoteWizard(), description }} />);
+
+    await waitFor(() => expect(requestPageApi).toHaveBeenCalledOnce());
+    expect(
+      screen.getByRole("heading", { name: "quote_page" }).parentElement
+        ?.textContent,
+    ).toBe(headingText);
+  },
+);
+
 it.each([false, true])(
   "discards quote validation after opening results (returned to form: %s)",
   async (returnedToForm) => {

@@ -188,6 +188,9 @@ export default function RequestPage({ object }: { object: StudioObject }) {
   const currentConfig = useRef(config);
   currentConfig.current = config;
   const isWizard = !!object.config.studio?.wizard?.enabled;
+  const subtitle = isWizard
+    ? object.description?.trim()
+    : t("Completa los datos y selecciona las operaciones que deseas ejecutar.");
   const [surface, setSurface] = useState<"form" | "results">("form");
   const formVisible = !isWizard || surface === "form";
   const tenantId = String(getStudioRuntime().tenantId ?? 0);
@@ -455,19 +458,17 @@ export default function RequestPage({ object }: { object: StudioObject }) {
           >
             {object.label}
           </h1>
-          <p
-            className={
-              isWizard
-                ? "request-wizard-subtitle"
-                : "mt-1.5 text-sm text-muted-foreground"
-            }
-          >
-            {isWizard
-              ? t("Cotiza auto liviano en tres pasos.")
-              : t(
-                  "Completa los datos y selecciona las operaciones que deseas ejecutar.",
-                )}
-          </p>
+          {subtitle && (
+            <p
+              className={
+                isWizard
+                  ? "request-wizard-subtitle"
+                  : "mt-1.5 text-sm text-muted-foreground"
+              }
+            >
+              {subtitle}
+            </p>
+          )}
         </div>
         {isWizard ? (
           <div className="request-wizard-toolbar">
