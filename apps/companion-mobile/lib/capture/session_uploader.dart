@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import '../recordings/session_models.dart';
@@ -105,34 +104,11 @@ class CapturedSessionUploader {
         0,
         (sum, segment) => sum + segment.bytes,
       );
-      final existing = <int>{};
-      for (final chunk in created.chunks) {
-        _throwIfCancelled(cancellation);
-        if (chunk.source != 'microphone' ||
-            chunk.format != 'm4a' ||
-            chunk.sequence < 0 ||
-            chunk.sequence >= segments.length ||
-            existing.contains(chunk.sequence)) {
-          throw const FormatException('Server session has unexpected chunks.');
-        }
-        final segment = segments[chunk.sequence];
-        if ((chunk.startSeconds - segment.startSeconds).abs() > 0.1 ||
-            (chunk.durationSeconds - segment.durationSeconds).abs() > 0.1 ||
-            chunk.bytes != segment.bytes ||
-            chunk.sha256 == null) {
-          throw const FormatException(
-            'Server chunk does not match this draft.',
-          );
-        }
-        final file = await _checkedSegment(segment);
-        final digest = await sha256.bind(file.openRead()).single;
-        if (digest.toString() != chunk.sha256) {
-          throw const FormatException(
-            'Server chunk does not match this draft.',
-          );
-        }
-        existing.add(chunk.sequence);
-      }
+      final existing = await files.verifySavedSessionChunks(
+        segments,
+        created.chunks,
+        checkCancelled: () => _throwIfCancelled(cancellation),
+      );
       _throwIfCancelled(cancellation);
       if (created.state == RecordingSessionState.ready) {
         if (existing.length != segments.length) {

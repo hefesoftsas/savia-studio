@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../recordings/models.dart';
+import '../recordings/session_models.dart';
 import 'draft.dart';
 import 'document_import.dart';
 import 'native_capture.dart';
@@ -259,9 +260,58 @@ class CaptureController extends ChangeNotifier {
         }
       });
 
-  /// Called only after the server lists this draft ID as a confirmed recording.
-  Future<void> reconcile(Set<String> savedIds) async {
-    if (draft != null && savedIds.contains(draft!.id) && !busy) await discard();
+  /// Confirm a saved upload against the current app-owned draft.
+  Future<void> reconcile({
+    required Iterable<Recording> recordings,
+    required Iterable<RecordingSession> sessions,
+  }) async {
+    final current = draft;
+    final generation = _generation;
+    if (current == null || busy) return;
+    final confirmed = current.isCapture
+        ? await _matchesSavedSession(current, sessions)
+        : await _matchesSavedRecording(current, recordings);
+    if (confirmed && generation == _generation && identical(draft, current)) {
+      await discard();
+    }
+  }
+
+  Future<bool> _matchesSavedRecording(
+    RecordingDraft current,
+    Iterable<Recording> recordings,
+  ) async {
+    final saved = recordings.where((item) => item.id == current.id).firstOrNull;
+    if (saved == null ||
+        saved.source != 'upload' ||
+        saved.format.name != current.format ||
+        saved.bytes != current.bytes) {
+      return false;
+    }
+    return files.matchesAudio(current.path, current.bytes, saved.sha256);
+  }
+
+  Future<bool> _matchesSavedSession(
+    RecordingDraft current,
+    Iterable<RecordingSession> sessions,
+  ) async {
+    final saved = sessions.where((item) => item.id == current.id).firstOrNull;
+    if (saved == null || saved.state != RecordingSessionState.ready) {
+      return false;
+    }
+    final segments = await files.loadDraftSegments(
+      draftId: current.id,
+      sourcePath: current.path,
+      sourceBytes: current.bytes,
+    );
+    if (segments == null || segments.length != saved.chunks.length) {
+      return false;
+    }
+    try {
+      await files.verifySavedSessionChunks(segments, saved.chunks);
+      return true;
+    } on FormatException {
+      return false;
+    }
   }
 
   Future<void> discard() async {

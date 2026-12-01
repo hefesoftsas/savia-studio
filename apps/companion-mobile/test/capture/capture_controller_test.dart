@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:companion_mobile/capture/audio_segmenter.dart';
 import 'package:companion_mobile/recordings/models.dart';
+import 'package:companion_mobile/recordings/session_models.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:companion_mobile/capture/capture_controller.dart';
 import 'package:companion_mobile/capture/native_capture.dart';
@@ -191,7 +194,7 @@ void main() {
     expect(capture.phase, CapturePhase.idle);
     expect(await File(path).exists(), isFalse);
   });
-  test('uncertain upload retains UUID until the server confirms it', () async {
+  test('uncertain upload keeps the draft until audio is verified', () async {
     var calls = 0;
     final uncertain = CaptureController(
       native: mic,
@@ -204,8 +207,9 @@ void main() {
     );
     await uncertain.start();
     await uncertain.stop();
-    final id = uncertain.draft!.id;
-    final path = uncertain.draft!.path;
+    final draft = uncertain.draft!;
+    final id = draft.id;
+    final path = draft.path;
     await uncertain.upload(consent: true);
     expect(uncertain.phase, CapturePhase.unknownOutcome);
     expect(uncertain.draft!.id, id);
@@ -214,11 +218,111 @@ void main() {
     expect(uncertain.draft!.name, originalName);
     expect(await File(path).exists(), true);
     expect(calls, 1);
-    await uncertain.reconcile({id});
+
+    RecordingSession saved(List<int> data) => RecordingSession(
+      id: id,
+      name: 'Saved meeting',
+      createdAt: DateTime.utc(2026, 10, 3),
+      state: RecordingSessionState.ready,
+      durationSeconds: 1,
+      chunks: [
+        RecordingSessionChunk(
+          source: 'microphone',
+          format: 'm4a',
+          sequence: 0,
+          startSeconds: 0,
+          durationSeconds: 1,
+          bytes: data.length,
+          sha256: sha256.convert(data).toString(),
+        ),
+      ],
+      job: const RecordingSessionJob(
+        status: SessionJobStatus.idle,
+        completedChunks: 0,
+        totalChunks: 0,
+        transcripts: {},
+        summary: null,
+      ),
+    );
+    await uncertain.reconcile(
+      recordings: [],
+      sessions: [
+        saved([4, 5, 6]),
+      ],
+    );
+    expect(uncertain.draft?.id, id);
+
+    final part = File('${root.path}/$id-segment-000.m4a');
+    await part.writeAsBytes([4, 5, 6]);
+    await files.saveDraftSegments(
+      draftId: id,
+      sourcePath: path,
+      sourceBytes: draft.bytes,
+      segments: [
+        AudioSegment(
+          path: part.path,
+          startSeconds: 0,
+          durationSeconds: 1,
+          bytes: 3,
+        ),
+      ],
+    );
+    await uncertain.reconcile(
+      recordings: [],
+      sessions: [
+        saved([7, 8, 9]),
+      ],
+    );
+    expect(uncertain.draft?.id, id);
+    expect(await File(path).exists(), true);
+    expect(await part.exists(), true);
+
+    await uncertain.reconcile(
+      recordings: [],
+      sessions: [
+        saved([4, 5, 6]),
+      ],
+    );
     expect(uncertain.draft, isNull);
     expect(await File(path).exists(), false);
+    expect(await part.exists(), false);
     await uncertain.shutdown();
     uncertain.dispose();
+  });
+  test('library refresh confirms an import by audio content', () async {
+    final source = File('${root.path}/source.wav');
+    await source.writeAsBytes([1, 2, 3]);
+    picker.pending.complete(PickedAudio(path: source.path, name: 'source.wav'));
+    await capture.importAudio();
+    final draft = capture.draft!;
+    Recording saved(List<int> data) => Recording(
+      id: draft.id,
+      source: 'upload',
+      format: AudioFormat.wav,
+      bytes: data.length,
+      durationSeconds: null,
+      createdAt: DateTime.utc(2026, 10, 3),
+      sha256: sha256.convert(data).toString(),
+    );
+
+    await capture.reconcile(
+      recordings: [
+        saved([7, 8, 9]),
+      ],
+      sessions: [],
+    );
+    expect(capture.draft, isNotNull);
+    expect(await File(draft.path).exists(), isTrue);
+
+    await capture.reconcile(
+      recordings: [
+        saved([1, 2, 3]),
+      ],
+      sessions: [],
+    );
+    expect(capture.draft, isNull);
+    expect(await File(draft.path).exists(), isFalse);
+    expect(await source.exists(), isTrue);
   });
   test(
     'oversized import is rejected before copying and preserves source',
