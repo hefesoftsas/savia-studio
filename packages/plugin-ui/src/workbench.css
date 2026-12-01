@@ -1530,7 +1530,23 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
   background: var(--iw-bg);
   color: var(--iw-ink);
   font-weight: 600;
+}
+
+.iw-embedded-editor
+  .iw-editor-tabs
+  button[aria-pressed="true"]:not(:focus-visible) {
   box-shadow: var(--iw-shadow-xs);
+}
+
+:is(
+    .iw-filters,
+    nav.iw-finance.iw-controls,
+    .iw-embedded-editor .iw-editor-tabs
+  )
+  button:focus-visible {
+  outline: 2px solid var(--iw-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--iw-accent) 24%, transparent);
 }
 
 .iw-embedded-editor fieldset {
