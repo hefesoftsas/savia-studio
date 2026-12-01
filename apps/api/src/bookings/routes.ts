@@ -588,12 +588,13 @@ export function registerBookingRoutes(
       ? await readBooking(db, tenantId, exceptId)
       : null;
     const excludeEvent =
-      currentBooking?.calendar_provider &&
-      currentBooking.external_id &&
+      currentBooking?.principal_id === principalId &&
+      currentBooking.calendar_provider &&
       currentBooking.calendar_connection_id
         ? {
+            bookingId: currentBooking.id,
             provider: currentBooking.calendar_provider,
-            id: currentBooking.external_id,
+            externalId: currentBooking.external_id,
             connectionId: currentBooking.calendar_connection_id,
           }
         : undefined;
@@ -607,10 +608,7 @@ export function registerBookingRoutes(
             connectionId: grant.connection_id,
             from,
             to,
-            ...(excludeEvent?.provider === grant.provider &&
-            excludeEvent.connectionId === grant.connection_id
-              ? { excludeExternalId: excludeEvent.id }
-              : {}),
+            excludeEvent,
           })),
         );
       } catch {

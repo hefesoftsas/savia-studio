@@ -12,10 +12,17 @@ type BookingCalendarInput = {
   provider: BookingProvider;
   connectionId: string;
 };
+export type BookingCalendarExclusion = {
+  bookingId: string;
+  externalId: string | null;
+  provider: BookingProvider;
+  connectionId: string;
+};
 type BusyInput = BookingCalendarInput & {
   from: string;
   to: string;
   excludeExternalId?: string;
+  excludeEvent?: BookingCalendarExclusion;
 };
 type SyncInput = BookingCalendarInput & {
   id: string;
@@ -476,8 +483,21 @@ export function createBookingCalendarAdapter(
       const to = validInstant(input.to);
       if (!from || !to || to <= from) throw unavailable();
       const connection = await connectionFor(input);
+      const exclusion = input.excludeEvent;
+      let excludeExternalId = input.excludeExternalId ?? null;
+      if (
+        !excludeExternalId &&
+        exclusion?.provider === input.provider &&
+        exclusion.connectionId === connection.id
+      ) {
+        excludeExternalId =
+          exclusion.externalId ??
+          (input.provider === "google_calendar"
+            ? await bookingEventId(exclusion.bookingId)
+            : await findOutlookEvent(connection, exclusion.bookingId));
+      }
       if (input.provider === "google_calendar") {
-        if (input.excludeExternalId) {
+        if (excludeExternalId) {
           const periods: BusyPeriod[] = [];
           const tokens = new Set<string>();
           let pageToken: string | undefined;
@@ -506,7 +526,7 @@ export function createBookingCalendarAdapter(
               )
                 throw unavailable();
               if (
-                event.id === input.excludeExternalId ||
+                event.id === excludeExternalId ||
                 event.status === "cancelled" ||
                 event.transparency === "transparent"
               )
@@ -573,9 +593,9 @@ export function createBookingCalendarAdapter(
           )
             throw unavailable();
           if (event.isCancelled || event.showAs === "free") continue;
-          if (input.excludeExternalId) {
+          if (excludeExternalId) {
             if (typeof event.id !== "string") throw unavailable();
-            if (event.id === input.excludeExternalId) continue;
+            if (event.id === excludeExternalId) continue;
           }
           const period = outlookPeriod(event);
           if (!period) throw unavailable();

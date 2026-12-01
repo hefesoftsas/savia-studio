@@ -354,6 +354,56 @@ describe("booking calendar adapter", () => {
     });
   });
 
+  it("recovers the Outlook event to exclude for a booking without a saved external ID", async () => {
+    await seedConnection("outlook");
+    const nango = fakeNango(async ({ path }) => {
+      if (path.startsWith("/v1.0/me/events?"))
+        return Response.json({
+          value: [
+            {
+              id: "own-outlook-event",
+              singleValueExtendedProperties: [
+                {
+                  id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+                  value: "booking-outlook-move",
+                },
+              ],
+            },
+          ],
+        });
+      const busy = {
+        isCancelled: false,
+        showAs: "busy",
+        start: { dateTime: "2026-03-01T10:00:00", timeZone: "UTC" },
+        end: { dateTime: "2026-03-01T10:30:00", timeZone: "UTC" },
+      };
+      return Response.json({
+        value: [
+          { ...busy, id: "own-outlook-event" },
+          {
+            ...busy,
+            id: "another-outlook-event",
+            start: { dateTime: "2026-03-01T10:15:00", timeZone: "UTC" },
+          },
+        ],
+      });
+    });
+    await expect(
+      createBookingCalendarAdapter(env.DB, nango).busy({
+        ...calendarInput,
+        provider: "outlook",
+        excludeEvent: {
+          provider: "outlook",
+          connectionId: localConnectionId,
+          bookingId: "booking-outlook-move",
+          externalId: null,
+        },
+      }),
+    ).resolves.toEqual([
+      { start: "2026-03-01T10:15:00.000Z", end: "2026-03-01T10:30:00.000Z" },
+    ]);
+  });
+
   it("ignores interval details for Outlook events that cannot block a booking", async () => {
     await seedConnection("outlook");
     const nango = fakeNango(async () =>

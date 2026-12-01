@@ -2,7 +2,10 @@ import { z } from "@hono/zod-openapi";
 import { PersonalCalendarService } from "../personal-calendars/service";
 import { createPersonalIntegrationRepository } from "../personal-integrations/repository";
 import type { PersonalIntegrationNangoClient } from "../personal-integrations/contracts";
-import { createBookingCalendarAdapter } from "./calendar";
+import {
+  createBookingCalendarAdapter,
+  type BookingCalendarExclusion,
+} from "./calendar";
 import { localDayStart } from "../lib/local-time";
 import type { BusyInterval } from "./contracts";
 
@@ -107,11 +110,7 @@ export class BookingAgenda {
     to: string;
     refresh?: boolean;
     skipConnectionId?: string;
-    excludeEvent?: {
-      provider: "google_calendar" | "outlook";
-      id: string;
-      connectionId: string;
-    };
+    excludeEvent?: BookingCalendarExclusion;
   }): Promise<BusyInterval[]> {
     const grant = await this.read(input.tenantId, input.principalId);
     if (!grant) return [];
@@ -126,10 +125,7 @@ export class BookingAgenda {
           principalId: input.principalId,
           from: input.from,
           to: input.to,
-          ...(input.excludeEvent?.provider === connection.provider &&
-          input.excludeEvent.connectionId === connection.connectionId
-            ? { excludeExternalId: input.excludeEvent.id }
-            : {}),
+          excludeEvent: input.excludeEvent,
         })),
       );
     }
