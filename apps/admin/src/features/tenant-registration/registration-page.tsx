@@ -55,7 +55,7 @@ export function RegistrationPage() {
       : undefined;
   const [captcha, setCaptcha] = useState(""),
     [verificationFailed, setVerificationFailed] = useState(false),
-    [error, setError] = useState<string>(""),
+    [error, setError] = useState<keyof typeof registrationMessages>(),
     [pending, setPending] = useState(false),
     [accepted, setAccepted] = useState(false),
     [widgetVersion, setWidgetVersion] = useState(0),
@@ -104,25 +104,32 @@ export function RegistrationPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeSubmission.current || retryIsBlocked(retryAt)) return;
-    setError("");
+    setError(undefined);
     if (!submitted.current) {
       const data = new FormData(event.currentTarget),
+        name = String(data.get("name") ?? "").trim(),
         password = String(data.get("password") ?? ""),
         confirmation = String(data.get("passwordConfirmation") ?? "");
+      if (!name) {
+        const input = event.currentTarget.elements.namedItem("name");
+        if (input instanceof HTMLInputElement) input.focus();
+        setError("Enter your name.");
+        return;
+      }
       if (password !== confirmation) {
-        setError(t("Passwords do not match."));
+        setError("Passwords do not match.");
         return;
       }
       if (password.length < 12) {
-        setError(t("Use at least 12 characters."));
+        setError("Use at least 12 characters.");
         return;
       }
       if (!captcha) {
-        setError(t("Complete verification to continue."));
+        setError("Complete verification to continue.");
         return;
       }
       submitted.current = {
-        name: String(data.get("name") ?? "").trim(),
+        name,
         email: String(data.get("email") ?? "").trim(),
         password,
         passwordConfirmation: confirmation,
@@ -160,18 +167,14 @@ export function RegistrationPage() {
       }
       if (res.status >= 500) {
         setUncertain(true);
-        setError(
-          t("We could not confirm your request. Retry with the same details."),
-        );
         return;
       }
       const rateLimited = res.status === 429;
       if (rateLimited) {
         setRetryAt(retryDeadline(res) ?? Date.now() + RATE_LIMIT_RETRY_MS);
-        setError(t("Wait before trying again."));
         if (uncertain) return;
       } else {
-        setError(t("Check the fields and complete verification again."));
+        setError("Check the fields and complete verification again.");
       }
       submitted.current = null;
       setUncertain(false);
@@ -179,14 +182,18 @@ export function RegistrationPage() {
     } catch {
       if (abort.signal.aborted) return;
       setUncertain(true);
-      setError(
-        t("We could not confirm your request. Retry with the same details."),
-      );
     } finally {
       activeSubmission.current = null;
       if (!abort.signal.aborted) setPending(false);
     }
   }
+  const formError = retryBlocked
+    ? "Wait before trying again."
+    : (error ??
+      (uncertain && !pending
+        ? "We could not confirm your request. Retry with the same details."
+        : undefined));
+  const invalidName = formError === "Enter your name.";
   const loginUrl =
     config?.loginUrl.startsWith("/") && !config.loginUrl.startsWith("//")
       ? config.loginUrl
@@ -262,7 +269,24 @@ export function RegistrationPage() {
                         autoComplete="name"
                         required
                         maxLength={100}
+                        aria-invalid={invalidName || undefined}
+                        aria-describedby={
+                          invalidName ? "registration-name-error" : undefined
+                        }
+                        onChange={(event) => {
+                          if (invalidName && event.target.value.trim())
+                            setError(undefined);
+                        }}
                       />
+                      {invalidName && (
+                        <p
+                          id="registration-name-error"
+                          role="alert"
+                          className="text-sm text-destructive"
+                        >
+                          {t(formError)}
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="registration-email">{t("Email")}</Label>
@@ -339,9 +363,9 @@ export function RegistrationPage() {
                       </Button>
                     </div>
                   )}
-                  {error && (
+                  {formError && !invalidName && (
                     <p role="alert" className="text-sm text-destructive">
-                      {error}
+                      {t(formError)}
                     </p>
                   )}
                   <Button

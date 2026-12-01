@@ -30,6 +30,9 @@ Challenges expire after five minutes and are bound to the trusted tenant hostnam
 
 Visitors open `/register` on their tenant hostname, enter their name, email and a password of 12–128 characters, confirm it and complete CAPTCHA. The canonical Savia hostname does not allow registration. Caller-supplied tenant, role, verification and redirect values are rejected.
 
+The registration form asks for a name if the field contains only spaces.
+Correcting the name keeps the verification already completed.
+
 If CAPTCHA fails to load or complete, **Retry verification** reloads the
 challenge and keeps the details already entered.
 
@@ -39,7 +42,9 @@ visitors can choose **Retry**. If a submission times out or the response lacks
 a valid confirmation, the visitor can retry with the same details, verification
 proof and request ID. If that retry is rate limited, the page keeps the original
 request and enables retry after the server deadline or after 15 seconds if the
-server does not specify a deadline.
+server does not specify a deadline. The wait message disappears when the
+deadline passes. If the previous result is still unknown, the page prompts
+the visitor to retry with the same details.
 
 A successful submission displays the same email confirmation for new and existing addresses. New accounts start unverified with the authentication role `user`, no session and no tenant membership. Existing accounts are neither modified nor given a new membership. The native email verification link lasts 15 minutes; verification alone does not create a session.
 

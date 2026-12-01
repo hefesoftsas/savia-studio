@@ -11,6 +11,11 @@ export const registrationMessages = {
     "Entre na equipe após verificar seu email.",
   ],
   Name: ["Nombre", "Name", "Nome"],
+  "Enter your name.": [
+    "Escribe tu nombre.",
+    "Enter your name.",
+    "Digite seu nome.",
+  ],
   Email: ["Correo electrónico", "Email", "Email"],
   Password: ["Contraseña", "Password", "Senha"],
   "Confirm password": [
