@@ -640,7 +640,8 @@ function PublicBookingLink({ token }: { token: string }) {
       ? t(
           "Go back to retry the previous booking with its original contact details.",
         )
-      : submissionLimit
+      : submissionLimit &&
+          (submissionLimit.retryAt === undefined || submissionBlocked)
         ? bookingLimitMessage(submissionLimit)
         : error;
   return (
@@ -953,7 +954,7 @@ function PublicBookingLink({ token }: { token: string }) {
                 >
                   {busy
                     ? t("Loading booking settings…")
-                    : visibleError
+                    : visibleError || submissionLimit
                       ? t("Retry booking")
                       : t("Book appointment")}
                 </Button>

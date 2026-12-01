@@ -179,6 +179,8 @@ appointment times, and management link. An incomplete response keeps the
 original request available for retry with the same booking details.
 When verification is rejected or the daily booking limit is reached, the form
 requires fresh verification for a retry with the same booking details.
+The booking wait message clears when the server's retry deadline passes. The
+retry action keeps the selected time and contact details.
 After a timeout or server error, retrying from the review step also uses fresh
 verification and preserves the original request key.
 

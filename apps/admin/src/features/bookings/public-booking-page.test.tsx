@@ -796,6 +796,7 @@ it.each([
     expect(posts).toHaveLength(1);
     act(() => vi.advanceTimersByTime(1));
     expect(retry).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(posts).toHaveLength(1);
     await act(async () => {
       fireEvent.click(retry);
