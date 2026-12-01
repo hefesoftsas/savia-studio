@@ -152,6 +152,9 @@ leading zeros. Their end remains exclusive in My Day and in booking availability
 Recurring imports use Gregorian month lengths and weekdays, including for
 historical dates. Leap-day series count only February 29 dates in Gregorian
 leap years.
+Rules with `BYSETPOS` select positions within their recurrence period before
+applying `COUNT` or `UNTIL`. Internal candidates count toward the same expansion
+limit as returned occurrences.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.

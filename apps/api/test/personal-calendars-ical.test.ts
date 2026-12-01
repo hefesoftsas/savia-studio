@@ -167,6 +167,176 @@ describe("iCalendar expansion", () => {
     ]);
   });
 
+  it.each([
+    {
+      start: "20260130T090000Z",
+      limit: "COUNT=4",
+      expected: ["2026-03-30T09:00:00.000Z", "2026-04-30T09:00:00.000Z"],
+    },
+    {
+      start: "20260130T090000Z",
+      limit: "UNTIL=20260329T090000Z",
+      expected: [],
+    },
+  ])(
+    "selects a monthly position before applying $limit",
+    ({ start, limit, expected }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:month-position",
+            `DTSTART:${start}`,
+            `RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1;${limit}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: "2026-03-01T00:00:00Z",
+          to: "2026-05-01T00:00:00Z",
+          timeZone: "UTC",
+        },
+      );
+      expect(result.map((entry) => entry.startsAt)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    {
+      start: "DTSTART:20260202T090000Z",
+      rule: "FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=1,-1;COUNT=4",
+      from: "2026-02-01T00:00:00Z",
+      to: "2026-02-15T00:00:00Z",
+      expected: [
+        "2026-02-02T09:00:00.000Z",
+        "2026-02-06T09:00:00.000Z",
+        "2026-02-09T09:00:00.000Z",
+        "2026-02-13T09:00:00.000Z",
+      ],
+    },
+    {
+      start: "DTSTART;TZID=Europe/Berlin:20260328T090000",
+      rule: "FREQ=DAILY;BYHOUR=9,12,17;BYSETPOS=1,-1;COUNT=4",
+      from: "2026-03-28T00:00:00Z",
+      to: "2026-03-31T00:00:00Z",
+      expected: [
+        "2026-03-28T08:00:00.000Z",
+        "2026-03-28T16:00:00.000Z",
+        "2026-03-29T07:00:00.000Z",
+        "2026-03-29T15:00:00.000Z",
+      ],
+    },
+    {
+      start: "DTSTART:20260103T090000Z",
+      rule: "FREQ=YEARLY;BYMONTH=1,2;BYDAY=SA;BYSETPOS=1,-1;COUNT=2",
+      from: "2026-01-01T00:00:00Z",
+      to: "2026-03-01T00:00:00Z",
+      expected: ["2026-01-03T09:00:00.000Z", "2026-02-28T09:00:00.000Z"],
+    },
+    {
+      start: "DTSTART:20260101T090000Z",
+      rule: "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1;BYHOUR=9,17;COUNT=2",
+      from: "2026-01-01T00:00:00Z",
+      to: "2026-01-02T00:00:00Z",
+      expected: ["2026-01-01T09:00:00.000Z", "2026-01-01T17:00:00.000Z"],
+    },
+  ])(
+    "selects each period's recurrence candidates for $rule",
+    ({ start, rule, from, to, expected }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:period-positions",
+            start,
+            `RRULE:${rule}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        { sourceId: "source", from, to, timeZone: "UTC" },
+      );
+      expect(result.map((entry) => entry.startsAt)).toEqual(expected);
+    },
+  );
+
+  function densePositionRule() {
+    const hours = Array.from({ length: 24 }, (_, index) => index).join(",");
+    const parts = Array.from({ length: 60 }, (_, index) => index).join(",");
+    return (
+      `RRULE:FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1,2;BYHOUR=${hours};` +
+      `BYMINUTE=${parts};BYSECOND=${parts};BYSETPOS=-1;COUNT=1`
+    );
+  }
+
+  it("counts unselected recurrence candidates against the existing expansion limit", () => {
+    const content = calendar(
+      [
+        "BEGIN:VEVENT",
+        "UID:dense-position",
+        "DTSTART:20260102T235959Z",
+        densePositionRule(),
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+    expect(() =>
+      expandCalendar(content, {
+        sourceId: "source",
+        from: "2026-01-01T00:00:00Z",
+        to: "2026-01-03T00:00:00Z",
+        timeZone: "UTC",
+      }),
+    ).toThrow("Calendar recurrence exceeds the 100,000 step limit.");
+  });
+
+  it("reads explicit dates before a position rule starts", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:dense-future-position",
+          "DTSTART:20260102T235959Z",
+          "RDATE:20251202T090000Z",
+          densePositionRule(),
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2025-12-01T00:00:00Z",
+        to: "2025-12-03T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "2025-12-02T09:00:00.000Z",
+    ]);
+  });
+
+  it("preserves sparse timed rules without a position filter", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:sparse-seconds",
+          "DTSTART:20260301T095959Z",
+          "RRULE:FREQ=SECONDLY;BYHOUR=9;COUNT=2",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-01T00:00:00Z",
+        to: "2026-03-03T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "2026-03-01T09:59:59.000Z",
+      "2026-03-02T09:00:00.000Z",
+    ]);
+  });
+
   it("stops an ongoing daily series after the requested range", () => {
     const result = expandCalendar(
       calendar(

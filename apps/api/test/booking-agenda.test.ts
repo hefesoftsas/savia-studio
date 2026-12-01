@@ -361,6 +361,39 @@ it("reads timed booking intervals across Gregorian February in a non-leap centur
   ]);
 });
 
+it("blocks only dates selected by the monthly recurrence position", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Month-end schedule",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:month-end-schedule",
+      "DTSTART:20260130T090000Z",
+      "DURATION:PT30M",
+      "RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1;COUNT=4",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-03-28T00:00:00.000Z",
+      to: "2026-04-01T00:00:00.000Z",
+    }),
+  ).resolves.toEqual([
+    { start: "2026-03-30T09:00:00.000Z", end: "2026-03-30T09:30:00.000Z" },
+  ]);
+});
+
 it("blocks the UTC interval of an explicitly added recurrence period", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });

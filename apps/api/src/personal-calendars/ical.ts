@@ -350,6 +350,28 @@ export function expandCalendar(
   content: string,
   input: ExpandCalendarInput,
 ): CalendarOccurrence[] {
+  let steps = 0;
+  function countStep(): void {
+    if (++steps > calendarLimits.maxRecurrenceSteps)
+      throw new CalendarIcalError(
+        "Calendar recurrence exceeds the 100,000 step limit.",
+      );
+  }
+
+  const previous = ICAL.RecurIterator.countBySetPosStep;
+  ICAL.RecurIterator.countBySetPosStep = countStep;
+  try {
+    return expandCalendarOccurrences(content, input, countStep);
+  } finally {
+    ICAL.RecurIterator.countBySetPosStep = previous;
+  }
+}
+
+function expandCalendarOccurrences(
+  content: string,
+  input: ExpandCalendarInput,
+  countStep: () => void,
+): CalendarOccurrence[] {
   const from = Date.parse(input.from);
   const to = Date.parse(input.to);
   if (
@@ -591,13 +613,6 @@ export function expandCalendar(
 
   // Compare wall times with enough margin to cover any source timezone offset.
   const originalStartCutoff = to + 2 * dayMs;
-  let steps = 0;
-  function countStep(): void {
-    if (++steps > calendarLimits.maxRecurrenceSteps)
-      throw new CalendarIcalError(
-        "Calendar recurrence exceeds the 100,000 step limit.",
-      );
-  }
 
   for (const master of masterByUid.values()) {
     if (propertyText(master, "status") === "CANCELLED") continue;
@@ -653,33 +668,36 @@ export function expandCalendar(
       );
     }
 
-    const withinLimit = prepareRecurrenceLimit(
-      master,
-      embeddedTimeZones,
-      originalStartCutoff,
-      instant,
-    );
-    const iterator = master.iterator();
-    while (true) {
-      const original = iterator.next();
-      if (!original) break;
-      countStep();
-      const wall = wallTimeEpoch(original);
-      if (wall >= originalStartCutoff) break;
-      if (withinLimit && !withinLimit(original, wall)) continue;
-      const id = occurrenceId(input.sourceId, master.uid, original);
-      const key = hasDatesToMatch
-        ? recurrenceKey(original, startZone)
-        : undefined;
-      const addition = key === undefined ? undefined : additions.get(key);
-      if (key !== undefined && addition) additions.delete(key);
-      // An equivalent simple date keeps the generated occurrence's identity and zone.
-      addSeriesOccurrence(
-        original,
-        id,
-        key,
-        addition?.period ? addition : undefined,
+    // Explicit dates and detached changes can precede the rule's start.
+    if (wallTimeEpoch(master.startDate) < originalStartCutoff) {
+      const withinLimit = prepareRecurrenceLimit(
+        master,
+        embeddedTimeZones,
+        originalStartCutoff,
+        instant,
       );
+      const iterator = master.iterator();
+      while (true) {
+        const original = iterator.next();
+        if (!original) break;
+        countStep();
+        const wall = wallTimeEpoch(original);
+        if (wall >= originalStartCutoff) break;
+        if (withinLimit && !withinLimit(original, wall)) continue;
+        const id = occurrenceId(input.sourceId, master.uid, original);
+        const key = hasDatesToMatch
+          ? recurrenceKey(original, startZone)
+          : undefined;
+        const addition = key === undefined ? undefined : additions.get(key);
+        if (key !== undefined && addition) additions.delete(key);
+        // An equivalent simple date keeps the generated occurrence's identity and zone.
+        addSeriesOccurrence(
+          original,
+          id,
+          key,
+          addition?.period ? addition : undefined,
+        );
+      }
     }
     for (const [key, date] of additions) {
       addSeriesOccurrence(
