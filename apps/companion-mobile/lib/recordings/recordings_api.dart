@@ -109,6 +109,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
     required String id,
     required String name,
     required bool consent,
+    CancelToken? cancellation,
   }) {
     if (!consent) throw const CompanionFailure('CONSENT_REQUIRED');
     return _requestJson(
@@ -120,6 +121,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
         'sources': ['microphone'],
         'consent': true,
       },
+      cancellation: cancellation,
       mutation: true,
       decode: RecordingSession.fromJson,
     );
@@ -198,6 +200,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
     required String id,
     required int expectedChunks,
     required double durationSeconds,
+    CancelToken? cancellation,
   }) => _requestJson(
     'POST',
     '/v1/companion/sessions/${Uri.encodeComponent(id)}/finalize',
@@ -205,6 +208,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
       'expectedChunks': expectedChunks,
       'durationSeconds': durationSeconds,
     },
+    cancellation: cancellation,
     mutation: true,
     decode: RecordingSession.fromJson,
   );

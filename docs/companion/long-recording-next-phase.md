@@ -79,6 +79,9 @@ Ogg or M4A segment has an actual byte count, SHA-256, source, sequence, start an
 duration. When resuming, the desktop and mobile apps check the SHA-256 of every
 saved segment against the local draft before sending pending audio. A mismatch
 stops the upload and leaves the draft available locally.
+The mobile app shares one cancellation signal across creation, segment upload
+and finalization. A cancelled request can be reconciled on an explicit retry
+using the same session UUID.
 
 Conflicting retries are rejected. An exact retry still succeeds if the
 session was finalized in the meantime. A new segment racing with finalization is

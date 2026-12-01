@@ -237,6 +237,45 @@ void main() {
     );
   }
 
+  test('cancellation while finalizing preserves the cached segments', () async {
+    const id = '8b87d175-a584-4e3d-95cb-e96c84248e15';
+    final path = '${temp.path}/capture.m4a';
+    await File(path).writeAsBytes([9, 8, 7]);
+    final draft = RecordingDraft(
+      id: id,
+      path: path,
+      name: 'Meeting',
+      format: 'm4a',
+      bytes: 3,
+      durationSeconds: 12,
+      isCapture: true,
+    );
+    final segmenter = FakeSegmenter(files, [
+      (start: 0.0, duration: 12.0, data: [1, 2, 3]),
+    ]);
+    final cancellation = CancelToken();
+    final api = FakeSessionUploadApi()
+      ..onFinalize = () => cancellation.cancel('account changed');
+    final uploader = CapturedSessionUploader(
+      api: api,
+      segmenter: segmenter,
+      files: files,
+    );
+
+    await expectLater(
+      uploader.upload(draft, cancellation: cancellation),
+      throwsA(isA<DioException>()),
+    );
+    expect(api.finalizeCall, (count: 1, duration: 12.0));
+    expect(api.createCancellation, same(cancellation));
+    expect(api.finalizeCancellation, same(cancellation));
+    expect(
+      segmenter.outputPaths.every((part) => File(part).existsSync()),
+      isTrue,
+    );
+    expect(File(path).existsSync(), isTrue);
+  });
+
   test('cancellation does not finalize when all parts already exist', () async {
     final sourcePath = '${temp.path}/capture.m4a';
     await File(sourcePath).writeAsBytes([9, 8, 7]);
@@ -392,13 +431,18 @@ class FakeSessionUploadApi implements RecordingSessionUploadApi {
   ({int count, double duration})? finalizeCall;
   bool failUpload = false;
   void Function()? onCreate;
+  void Function()? onFinalize;
+  CancelToken? createCancellation;
+  CancelToken? finalizeCancellation;
 
   @override
   Future<RecordingSession> createSession({
     required String id,
     required String name,
     required bool consent,
+    CancelToken? cancellation,
   }) async {
+    createCancellation = cancellation;
     createIds.add(id);
     onCreate?.call();
     expect(name.trim().isNotEmpty, isTrue);
@@ -441,8 +485,11 @@ class FakeSessionUploadApi implements RecordingSessionUploadApi {
     required String id,
     required int expectedChunks,
     required double durationSeconds,
+    CancelToken? cancellation,
   }) async {
+    finalizeCancellation = cancellation;
     finalizeCall = (count: expectedChunks, duration: durationSeconds);
+    onFinalize?.call();
     return recordingSession(
       state: RecordingSessionState.ready,
       durationSeconds: durationSeconds,

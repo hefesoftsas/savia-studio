@@ -13,6 +13,7 @@ abstract interface class RecordingSessionUploadApi {
     required String id,
     required String name,
     required bool consent,
+    CancelToken? cancellation,
   });
 
   Future<RecordingSession> uploadSessionChunk({
@@ -29,6 +30,7 @@ abstract interface class RecordingSessionUploadApi {
     required String id,
     required int expectedChunks,
     required double durationSeconds,
+    CancelToken? cancellation,
   });
 }
 
@@ -72,6 +74,7 @@ class CapturedSessionUploader {
       id: draft.id,
       name: draft.name,
       consent: true,
+      cancellation: cancellation,
     );
     if (created.id != draft.id) throw const FormatException();
     _throwIfCancelled(cancellation);
@@ -182,7 +185,9 @@ class CapturedSessionUploader {
         id: draft.id,
         expectedChunks: segments.length,
         durationSeconds: duration,
+        cancellation: cancellation,
       );
+      _throwIfCancelled(cancellation);
       if (finalized.state != RecordingSessionState.ready) {
         throw const FormatException('Session finalization was not confirmed.');
       }
