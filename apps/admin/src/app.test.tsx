@@ -3,6 +3,7 @@
 import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { defaultTenantBranding } from "@savia/tenant-host/branding";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "./app-services";
 import { App } from "./app";
@@ -1050,6 +1051,97 @@ describe("App", () => {
         { timeout: 5000 },
       ),
     ).toBeVisible();
+  });
+
+  it("retries the organization after sign-in and opens the requested Bookings date", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    const bookingQuery = "tab=reservations&date=2026-11-25";
+    services.authSession.handleCallback = vi.fn().mockResolvedValue({
+      returnOrigin: window.location.origin,
+      returnRoute: "bookings",
+      returnBookingQuery: bookingQuery,
+    });
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const pathname = new URL(String(input), window.location.origin).pathname;
+      if (pathname === "/api/public/tenant-branding")
+        return Response.json({
+          data: defaultTenantBranding("Demo Organization"),
+        });
+      if (pathname === "/api/notifications/count")
+        return Response.json({ data: { count: 0 } });
+      throw new Error(`Unexpected app request: ${pathname}`);
+    });
+    const bookingPath = "/v1/tenants/42/booking";
+    const readOrganization = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiClientError(403, "AUTHORIZATION_FORBIDDEN", "Access denied"),
+      );
+    vi.mocked(services.apiClient.get).mockImplementation(async (path) => {
+      if (path === "/v1/tenants/current") return readOrganization();
+      if (path.startsWith("/v1/workspace-options"))
+        return {
+          data: {
+            bookingTenantIds: [42],
+            pages: true,
+            "companion-recordings": false,
+          },
+        };
+      if (path.startsWith("/v1/savia-request/api/")) return [];
+      if (path === bookingPath)
+        return {
+          data: {
+            settings: {
+              title: "Citas de la organización",
+              timeZone: "UTC",
+              professionals: [],
+              services: [],
+              enabled: true,
+              published: false,
+            },
+            candidates: [],
+            canManage: false,
+          },
+        };
+      return { data: [] };
+    });
+    window.history.replaceState({}, "", "/auth/callback?code=code&state=state");
+
+    render(<App services={services} />);
+
+    await waitFor(() => expect(readOrganization).toHaveBeenCalled());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No se pudo identificar la organización.",
+    );
+    expect(services.apiClient.get).not.toHaveBeenCalledWith(
+      bookingPath,
+      expect.anything(),
+    );
+    readOrganization.mockResolvedValue({
+      data: { id: 42, kind: "commercial", name: "Demo Organization" },
+    });
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(window.location.hash).toBe(`#/bookings?${bookingQuery}`);
+    await waitFor(() =>
+      expect(services.apiClient.get).toHaveBeenCalledWith(bookingPath, {
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Citas de la organización" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reservas" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await waitFor(() =>
+      expect(services.apiClient.get).toHaveBeenCalledWith(
+        `${bookingPath}/reservations?from=2026-11-25T00%3A00%3A00.000Z&to=2026-11-26T00%3A00%3A00.000Z`,
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+    expect(window.location.hash).toBe(`#/bookings?${bookingQuery}`);
   });
 
   it("keeps a Bookings draft through a temporary options failure and clears it when access is denied", async () => {
