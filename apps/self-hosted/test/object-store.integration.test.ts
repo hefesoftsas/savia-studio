@@ -47,6 +47,53 @@ test.skipIf(!endpoint)(
       customMetadata: { User: "José" },
     });
     assert.ok(saved);
+
+    const firstPart = new Uint8Array(5 * 1024 * 1024).fill(0x5a);
+    const finalPart = new Uint8Array([0, 1, 2, 255]);
+    const multipart = await store.createMultipartUpload(
+      "folder/multipart.bin",
+      {
+        httpMetadata: {
+          contentType: "application/octet-stream",
+          cacheControl: "private",
+        },
+        customMetadata: { Source: "multipart test" },
+      },
+    );
+    const uploadedParts = [
+      await multipart.uploadPart(1, firstPart),
+      await multipart.uploadPart(2, finalPart),
+    ];
+    const multipartObject = await multipart.complete(uploadedParts);
+    assert.equal(
+      multipartObject.size,
+      firstPart.byteLength + finalPart.byteLength,
+    );
+    assert.equal(
+      multipartObject.httpMetadata?.contentType,
+      "application/octet-stream",
+    );
+    assert.equal(multipartObject.httpMetadata?.cacheControl, "private");
+    assert.deepEqual(multipartObject.customMetadata, {
+      Source: "multipart test",
+    });
+    const multipartRead = await store.get("folder/multipart.bin");
+    assert.ok(multipartRead && "body" in multipartRead);
+    const multipartBytes = new Uint8Array(await multipartRead.arrayBuffer());
+    assert.equal(
+      multipartBytes.byteLength,
+      firstPart.byteLength + finalPart.byteLength,
+    );
+    assert.equal(multipartBytes[0], 0x5a);
+    assert.equal(multipartBytes[firstPart.byteLength - 1], 0x5a);
+    assert.deepEqual(multipartBytes.slice(firstPart.byteLength), finalPart);
+
+    const abandoned = await store.createMultipartUpload("folder/aborted.bin");
+    await abandoned.uploadPart(1, new Uint8Array([7, 8, 9]));
+    await store
+      .resumeMultipartUpload("folder/aborted.bin", abandoned.uploadId)
+      .abort();
+    assert.equal(await store.get("folder/aborted.bin"), null);
     const signedUrl = await presignR2Object(config, {
       method: "GET",
       objectKey: "folder/hello.txt",
