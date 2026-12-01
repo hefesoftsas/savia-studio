@@ -9,6 +9,7 @@ import {
   useRetryDeadline,
 } from "@/hooks/use-retry-blocked";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { z } from "zod";
 import { loadCaptcha } from "../public-forms/public-form-submission";
 import { mountAltcha } from "../public-forms/altcha-widget";
 import { bookingMessages } from "./booking-messages";
@@ -69,6 +70,22 @@ type BookingSubmission = {
 };
 type UnconfirmedBooking = BookingSubmission & { needsVerification: boolean };
 type BookingLimit = { daily: boolean; retryAt?: number };
+
+const bookingConfirmation = z.object({
+  reservation: z.object({
+    startsAt: z.iso.datetime({ offset: true }),
+    endsAt: z.iso.datetime({ offset: true }),
+    status: z.enum(["confirmed", "cancelled"]),
+    conference: z
+      .object({
+        provider: z.enum(["google_meet", "teams", "jitsi", "zoom"]).nullable(),
+        joinUrl: z.string().nullable(),
+        status: z.enum(["ready", "pending", "unsupported", "failed"]),
+      })
+      .nullish(),
+  }),
+  managementUrl: z.url({ protocol: /^https?$/ }),
+});
 
 export function PublicBookingPage({ token }: { token: string }) {
   return <PublicBookingLink key={token} token={token} />;
@@ -218,14 +235,18 @@ function PublicBookingLink({ token }: { token: string }) {
         setCaptchaError("");
       }
     };
-    const failed = () => {
+    const reportIssue = (message: keyof typeof bookingMessages) => {
       if (active) {
         setCaptchaToken("");
-        setCaptchaError(
-          t("Verification could not load. Check your connection and retry."),
-        );
+        setCaptchaError(t(message));
       }
     };
+    const failed = () =>
+      reportIssue(
+        "Verification could not load. Check your connection and retry.",
+      );
+    const expired = () =>
+      reportIssue("Verification expired. Retry to continue.");
     async function mountCaptcha() {
       if (!captchaElement.current) return;
       if (activeCatalog.captcha.captchaProvider === "altcha") {
@@ -234,8 +255,9 @@ function PublicBookingLink({ token }: { token: string }) {
           `/api/public/bookings/${encodeURIComponent(token)}/challenge`,
           verified,
           (state) => {
-            if (active && state !== "verified") setCaptchaToken("");
             if (state === "error") failed();
+            else if (state === "expired") expired();
+            else if (active && state !== "verified") setCaptchaToken("");
           },
           locale,
         );
@@ -251,7 +273,8 @@ function PublicBookingLink({ token }: { token: string }) {
           language: locale,
           size: "flexible",
           callback: verified,
-          "expired-callback": () => verified(""),
+          "expired-callback": expired,
+          "timeout-callback": expired,
           "error-callback": failed,
         });
         widget = { remove: () => api.remove(id) };
@@ -374,22 +397,19 @@ function PublicBookingLink({ token }: { token: string }) {
     setSubmissionLimit(undefined);
     setError("");
     try {
-      const result = await publicRequest<{
-        reservation: {
-          startsAt: string;
-          endsAt: string;
-          status: "confirmed" | "cancelled";
-          conference?: BookingConferenceState;
-        };
-        managementUrl: string;
-      }>(`/api/public/bookings/${encodeURIComponent(token)}/reservations`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": submission.key,
-        },
-        body: JSON.stringify(submission.body),
-      });
+      const result = bookingConfirmation.parse(
+        await publicRequest<unknown>(
+          `/api/public/bookings/${encodeURIComponent(token)}/reservations`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": submission.key,
+            },
+            body: JSON.stringify(submission.body),
+          },
+        ),
+      );
       setReservation({
         selection: {
           ...submission.selection,

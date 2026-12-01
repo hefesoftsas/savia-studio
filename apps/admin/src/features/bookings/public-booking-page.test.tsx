@@ -75,6 +75,58 @@ async function chooseAvailability() {
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
+it.each(["expired-callback", "timeout-callback"] as const)(
+  "can retry verification after %s while keeping booking details",
+  async (event) => {
+    const renderWidget = vi
+      .fn<NonNullable<Window["turnstile"]>["render"]>()
+      .mockReturnValueOnce("first-widget")
+      .mockReturnValueOnce("second-widget");
+    const remove = vi.fn();
+    vi.stubGlobal("turnstile", {
+      render: renderWidget,
+      remove,
+      reset: vi.fn(),
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "https://savia.test").pathname;
+      if (path.endsWith("/availability")) return availabilityResponse();
+      return Response.json({
+        data: {
+          ...catalog,
+          captcha: { captchaProvider: "turnstile", siteKey: "test-site" },
+        },
+      });
+    });
+    mountPage();
+    await chooseAvailability();
+    const name = screen.getByLabelText("Your name");
+    const email = screen.getByLabelText("Email");
+    fireEvent.change(name, { target: { value: "Casey" } });
+    fireEvent.change(email, { target: { value: "casey@example.test" } });
+    const submit = screen.getByRole("button", { name: "Book appointment" });
+    await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(1));
+    const options = renderWidget.mock.calls[0]![1];
+    act(() => (options.callback as (proof: string) => void)("original-proof"));
+    expect(submit).toBeEnabled();
+    act(() => (options[event] as () => void)());
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Verification expired.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
+    expect(name).toHaveValue("Casey");
+    expect(email).toHaveValue("casey@example.test");
+    await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(2));
+    expect(remove).toHaveBeenCalledWith("first-widget");
+    const freshOptions = renderWidget.mock.calls[1]![1];
+    act(() =>
+      (freshOptions.callback as (proof: string) => void)("fresh-proof"),
+    );
+    expect(submit).toBeEnabled();
+  },
+);
+
 it("retries a temporarily unavailable booking link in place", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
@@ -98,6 +150,78 @@ it("retries a temporarily unavailable booking link in place", async () => {
   expect(screen.getByLabelText("Your name")).toBeVisible();
   expect(catalogReads).toBe(2);
 });
+
+it.each([
+  {
+    missing: "confirmed status",
+    response: {
+      reservation: { ...slot, status: "pending" },
+      managementUrl: "https://savia.test/manage/private-token",
+    },
+  },
+  {
+    missing: "management link",
+    response: { reservation: { ...slot, status: "confirmed" } },
+  },
+])(
+  "retries an incomplete booking confirmation missing $missing with the same request",
+  async ({ response }) => {
+    const posts: Array<{ key: string | null; body: string }> = [];
+    const managementUrl = "http://localhost:5173/public/bookings/manage/test";
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "https://savia.test").pathname;
+        if (path.endsWith("/availability")) return availabilityResponse();
+        if (path.endsWith("/reservations")) {
+          posts.push({
+            key: new Headers(init?.headers).get("Idempotency-Key"),
+            body: String(init?.body),
+          });
+          return Response.json({
+            data:
+              posts.length === 1
+                ? response
+                : {
+                    reservation: { ...slot, status: "confirmed" },
+                    managementUrl,
+                  },
+          });
+        }
+        return Response.json({
+          data: { ...catalog, captcha: { captchaProvider: "disabled" } },
+        });
+      },
+    );
+
+    mountPage();
+    await chooseAvailability();
+    fireEvent.change(screen.getByLabelText("Your name"), {
+      target: { value: "Casey" },
+    });
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "casey@example.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Book appointment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your booking could not be confirmed. Retry with the same request.",
+    );
+    expect(screen.getByLabelText("Email")).toHaveValue("casey@example.test");
+    expect(
+      screen.queryByRole("heading", { name: "Appointment confirmed" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry booking" }));
+    expect(
+      await screen.findByRole("heading", { name: "Appointment confirmed" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Manage or cancel this appointment" }),
+    ).toHaveAttribute("href", managementUrl);
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.key).toBeTruthy();
+    expect(posts[1]).toEqual(posts[0]);
+  },
+);
 
 it.each([404, 410])(
   "rechecks booking options when availability reports %s",

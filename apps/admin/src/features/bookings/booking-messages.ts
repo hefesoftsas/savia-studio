@@ -954,6 +954,11 @@ export const bookingMessages = {
     "Retry verification",
     "Tentar verificação novamente",
   ],
+  "Verification expired. Retry to continue.": [
+    "La verificación caducó. Vuelve a intentarlo para continuar.",
+    "Verification expired. Retry to continue.",
+    "A verificação expirou. Tente novamente para continuar.",
+  ],
   "Complete verification again to retry your booking.": [
     "Completa la verificación de nuevo para reintentar la reserva.",
     "Complete verification again to retry your booking.",
