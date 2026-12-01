@@ -2670,6 +2670,89 @@ it("disables private rescheduling after its cutoff while retaining management de
   ).toBe(409);
 });
 
+it("keeps the original reservation when its cutoff passes during a calendar check", async () => {
+  let currentTime = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => currentTime);
+  let checkedAt: number | undefined;
+  const proxy = vi.fn(async ({ path }: { path: string }) => {
+    if (path !== "/calendar/v3/freeBusy" || checkedAt === undefined)
+      throw new Error("Unexpected calendar request");
+    currentTime = checkedAt;
+    return Response.json({ calendars: { primary: { busy: [] } } });
+  });
+  try {
+    const f = await fixture(undefined, env.DB, {
+      createConnectSession: vi.fn(),
+      createReconnectSession: vi.fn(),
+      getConnection: vi.fn(),
+      deleteConnection: vi.fn(),
+      proxy,
+    });
+    const cancellationMinutes = 30;
+    const settings = await f.app.request(f.base, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...f.settings, cancellationMinutes }),
+    });
+    expect(settings.status).toBe(200);
+    const created = await f.reserve();
+    expect(created.status).toBe(201);
+    const { data } = (await created.json()) as {
+      data: { managementUrl: string; reservation: unknown };
+    };
+    const reservation = reservationSchema.parse(data.reservation);
+    const connectionId = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO personal_integration_connections(id,principal_id,provider,nango_connection_id,nango_integration_id,status,scopes,created_at,updated_at) VALUES(?,?,'google_calendar',?,'calendar','connected','[]','now','now')",
+      ).bind(connectionId, f.principalId, connectionId),
+      env.DB.prepare(
+        "INSERT INTO tenant_booking_calendar_grants(tenant_id,principal_id,provider,connection_id) VALUES(?,?,'google_calendar',?)",
+      ).bind(f.tenantId, f.principalId, connectionId),
+    ]);
+    const startsAt = Date.parse(reservation.startsAt);
+    const deadline = startsAt - cancellationMinutes * 60000;
+    currentTime = deadline - 1;
+    checkedAt = deadline + 1;
+    const manage = new URL(data.managementUrl).pathname.replace(
+      "/public/",
+      "/api/public/",
+    );
+    const changed = await f.app.request(`${manage}/reschedule`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        version: reservation.version,
+        startsAt: new Date(startsAt + 3600000).toISOString(),
+      }),
+    });
+    expect(proxy).toHaveBeenCalledOnce();
+    expect.soft(changed.status).toBe(409);
+    expect
+      .soft(await changed.text())
+      .toContain("The cancellation or rescheduling deadline has passed");
+    expect(
+      await env.DB.prepare(
+        "SELECT starts_at,version FROM tenant_bookings WHERE tenant_id=? AND id=?",
+      )
+        .bind(f.tenantId, reservation.id)
+        .first(),
+    ).toEqual({
+      starts_at: reservation.startsAt,
+      version: reservation.version,
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM tenant_booking_jobs WHERE tenant_id=? AND booking_id=? AND revision>?",
+      )
+        .bind(f.tenantId, reservation.id, reservation.version)
+        .first(),
+    ).toEqual({ count: 0 });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("keeps cancellation available when changed service rules prevent rescheduling", async () => {
   const f = await fixture();
   const data = ((await (await f.reserve()).json()) as any).data;

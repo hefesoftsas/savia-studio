@@ -1899,16 +1899,17 @@ export function registerBookingRoutes(
         return c.json({ data: await reservationView(db, row) });
       const startsAt = new Date(requestedStart).toISOString();
       const result = await slots(
-          { tenantId: row.tenant_id, settings: state.settings },
-          {
-            serviceId: row.service_id,
-            professionalId: row.professional_id,
-            date: dateInZone(startsAt, state.settings.timeZone),
-          },
-          row,
-          true,
-        ),
-        selected = result.slots.find((s) => s.startsAt === startsAt);
+        { tenantId: row.tenant_id, settings: state.settings },
+        {
+          serviceId: row.service_id,
+          professionalId: row.professional_id,
+          date: dateInZone(startsAt, state.settings.timeZone),
+        },
+        row,
+        true,
+      );
+      cutoff(row, state.settings);
+      const selected = result.slots.find((s) => s.startsAt === startsAt);
       if (!selected) {
         const start = Date.parse(startsAt);
         const end =
