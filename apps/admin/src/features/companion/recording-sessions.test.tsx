@@ -108,6 +108,93 @@ it("refreshes pending recording status on focus without polling", async () => {
   expect(detailCalls).toBe(initialDetailCalls + 1);
 });
 
+it.each(["session details", "session list", "failed session details"])(
+  "keeps confirmed cancellation when a stale %s response arrives",
+  async (staleSource) => {
+    const queued: RecordingSession = {
+      ...session("one"),
+      job: { ...session("one").job, status: "queued" },
+    };
+    const cancelled: RecordingSession = {
+      ...queued,
+      job: { ...queued.job, status: "cancelled" },
+    };
+    const stale = deferred<Response>();
+    const fresh = deferred<Response>();
+    const staleList = staleSource === "session list";
+    let staleStarted = false;
+    let listed = false;
+    let didCancel = false;
+    const api = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/cancel") && init?.method === "POST") {
+          didCancel = true;
+          return Response.json(cancelled);
+        }
+        if (path === "/v1/companion/sessions") {
+          if (staleList && listed) {
+            staleStarted = true;
+            return stale.promise;
+          }
+          listed = true;
+          return Response.json({ sessions: [queued], cursor: null });
+        }
+        if (!staleList && !staleStarted) {
+          staleStarted = true;
+          return stale.promise;
+        }
+        return didCancel ? fresh.promise : Response.json(queued);
+      },
+    });
+    render(
+      <StoreContextProvider value={memoryStore({ locale: "en" })}>
+        <RecordingSessions api={api} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel processing",
+    });
+    if (staleList)
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(staleStarted).toBe(true));
+    await user.click(cancel);
+    const acknowledgment = "I accept that retrying may incur another charge.";
+    expect(await screen.findByLabelText(acknowledgment)).toBeVisible();
+
+    await act(async () => {
+      stale.resolve(
+        staleList
+          ? Response.json({ sessions: [queued], cursor: null })
+          : staleSource === "failed session details"
+            ? Response.json(
+                { error: { code: "STORAGE_UNAVAILABLE" } },
+                { status: 503 },
+              )
+            : Response.json(queued),
+      );
+    });
+    try {
+      expect(screen.getByLabelText(acknowledgment)).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Cancel processing" }),
+      ).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      await act(async () =>
+        fresh.resolve(Response.json({ ...cancelled, name: "Updated detail" })),
+      );
+    }
+    if (staleList)
+      expect(
+        await screen.findByRole("heading", { name: "Updated detail" }),
+      ).toBeVisible();
+  },
+);
+
 it("hides sessions from the prior API scope while the new list is loading", async () => {
   let oldListCalls = 0;
   let resolveOldRefresh!: (response: Response) => void;

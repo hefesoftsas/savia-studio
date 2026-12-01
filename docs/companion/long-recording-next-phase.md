@@ -135,6 +135,8 @@ Transcripts persist after each segment. Summaries reduce bounded transcript grou
 and preserve structured decisions, actions and open questions before final output.
 Progress survives browser closure and backend restarts. Cancellation stops future
 submissions, preserves saved results and does not undo a request already submitted.
+The admin review keeps a confirmed start or cancellation visible when an earlier
+refresh arrives late.
 A provider timeout or crash after submission enters `needs_attention`; the system
 does not automatically repeat a possibly billable request. A new explicit retry
 requires renewed consent and acknowledgment of possible additional charges.

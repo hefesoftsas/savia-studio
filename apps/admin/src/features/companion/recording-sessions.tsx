@@ -4,6 +4,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -350,34 +351,14 @@ function SessionDetail({
   const [retranscribeAck, setRetranscribeAck] = useState(false);
   const inFlight = useRef(false),
     mounted = useRef(true);
-  const nameRevision = useRef(0);
+  const detailRevision = useRef(0);
+  const isProcessing = useEffectEvent(() => active(session));
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    const abort = new AbortController();
-    const revision = nameRevision.current;
-    setSession(initial);
-    setEditing(false);
-    setDraftName(initial.name);
-    setRenameError(false);
-    void client
-      .get(initial.id, abort.signal)
-      .then((next) => {
-        if (!abort.signal.aborted && revision === nameRevision.current)
-          setSession(next);
-      })
-      .catch((error) => {
-        if (!abort.signal.aborted) {
-          if (isReadAccessDenied(error)) onReadDenied();
-          else setError(true);
-        }
-      });
-    return () => abort.abort();
-  }, [initial, client, onReadDenied]);
   useEffect(() => {
     if (!editing) setDraftName(session.name);
   }, [session.name, editing]);
@@ -390,38 +371,39 @@ function SessionDetail({
   const switchLanguage =
     savedTranscripts > 0 && language !== currentJobLanguage;
   useEffect(() => {
-    if (!running) return;
     const abort = new AbortController();
-    let inFlight = false;
+    let pendingRevision: number | undefined;
     const refresh = async () => {
-      if (abort.signal.aborted || inFlight) return;
-      inFlight = true;
+      const revision = detailRevision.current;
+      if (abort.signal.aborted || pendingRevision === revision) return;
+      pendingRevision = revision;
       try {
         const next = await client.get(initial.id, abort.signal);
-        if (!abort.signal.aborted) {
+        if (!abort.signal.aborted && revision === detailRevision.current) {
           setSession(next);
           setError(false);
         }
       } catch (error) {
-        if (!abort.signal.aborted) {
-          if (isReadAccessDenied(error)) {
-            onReadDenied();
-            return;
-          }
-          setError(true);
-        }
+        if (abort.signal.aborted) return;
+        if (isReadAccessDenied(error)) onReadDenied();
+        else if (revision === detailRevision.current) setError(true);
       } finally {
-        inFlight = false;
+        if (pendingRevision === revision) pendingRevision = undefined;
       }
     };
     const refreshVisible = () => {
-      if (document.visibilityState !== "hidden" && navigator.onLine)
+      if (
+        isProcessing() &&
+        document.visibilityState !== "hidden" &&
+        navigator.onLine
+      )
         void refresh();
     };
-    // A row already active when opened gets one catch-up read. A status
-    // returned directly from the user's own process/cancel action is current
-    // and should not be immediately overwritten by a racing GET.
-    if (active(initial)) void refresh();
+    // An updated list row triggers a fresh detail read. Keep the displayed
+    // detail until that read completes because the list may predate an action.
+    setEditing(false);
+    setRenameError(false);
+    void refresh();
     window.addEventListener("focus", refreshVisible);
     window.addEventListener("online", refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
@@ -431,7 +413,7 @@ function SessionDetail({
       window.removeEventListener("online", refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
-  }, [client, initial, onReadDenied, running]);
+  }, [client, initial, onReadDenied]);
   async function run(cancel: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -447,6 +429,7 @@ function SessionDetail({
             switchLanguage && retranscribeAck,
           );
       if (mounted.current) {
+        detailRevision.current++;
         setSession(next);
       }
     } catch {
@@ -488,7 +471,7 @@ function SessionDetail({
       const next = await client.rename(session.id, trimmed);
       onRenamed(next.id, next.name);
       if (mounted.current) {
-        nameRevision.current++;
+        detailRevision.current++;
         setSession(next);
         setDraftName(next.name);
         setEditing(false);
