@@ -10,6 +10,8 @@ import React, {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   apiOrigin as validateApiOrigin,
   companionRequest,
@@ -536,31 +538,79 @@ function App() {
         sessionNameDirty.current = false;
       }
       const session = await companionRequest<{
-        state: string;
-        chunks: { source: string; sequence: number }[];
+        id: string;
+        state: "uploading" | "ready";
+        chunks: {
+          source: Source;
+          sequence: number;
+          startSeconds: number;
+          bytes: number;
+          format: string;
+          sha256: string;
+        }[];
       }>(apiOrigin, token, "sessioncreate", {
         id: meetingId,
         name: trimmedName,
         sources: [...new Set(meeting.chunks.map((chunk) => chunk.source))],
         consent: true,
       });
+      const savedAudioConflict = () =>
+        localizedOperationError(
+          "Saved audio differs from this draft. Review the saved session in Savia.",
+        );
+      if (session.id !== meetingId) throw savedAudioConflict();
+      const chunkKey = ({
+        source,
+        sequence,
+      }: {
+        source: Source;
+        sequence: number;
+      }) => `${source}:${sequence}`;
+      const readChunk = ({
+        source,
+        sequence,
+      }: LocalMeeting["chunks"][number]) =>
+        native<{ base64: string; format: "ogg" }>("read_capture_chunk", {
+          sessionId: meetingId,
+          source,
+          sequence,
+        });
+      const localChunks = new Map(
+        meeting.chunks.map((chunk) => [chunkKey(chunk), chunk]),
+      );
+      const savedChunks = new Set<string>();
+      // Confirm the previously saved part of the recording before appending audio.
+      for (const saved of session.chunks) {
+        const key = chunkKey(saved);
+        const local = localChunks.get(key);
+        if (
+          !local ||
+          savedChunks.has(key) ||
+          local.startSeconds !== saved.startSeconds ||
+          local.bytes !== saved.bytes
+        )
+          throw savedAudioConflict();
+        const audio = await readChunk(local);
+        const bytes = Uint8Array.from(atob(audio.base64), (character) =>
+          character.charCodeAt(0),
+        );
+        if (
+          audio.format !== saved.format ||
+          bytes.length !== saved.bytes ||
+          bytesToHex(sha256(bytes)) !== saved.sha256
+        )
+          throw savedAudioConflict();
+        savedChunks.add(key);
+      }
+      if (
+        session.state === "ready" &&
+        savedChunks.size !== meeting.chunks.length
+      )
+        throw savedAudioConflict();
       let uploaded = 0;
       for (const chunk of meeting.chunks) {
-        if (
-          !session.chunks.some(
-            (saved) =>
-              saved.source === chunk.source &&
-              saved.sequence === chunk.sequence,
-          )
-        ) {
-          const audio = await native<{ base64: string; format: "ogg" }>(
-            "read_capture_chunk",
-            {
-              sessionId: meetingId,
-              source: chunk.source,
-              sequence: chunk.sequence,
-            },
-          );
+        if (!savedChunks.has(chunkKey(chunk))) {
+          const audio = await readChunk(chunk);
           await companionRequest(apiOrigin, token, "sessionchunk", {
             sessionId: meetingId,
             payload: {

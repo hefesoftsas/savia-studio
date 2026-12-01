@@ -577,6 +577,9 @@ importers:
 
   apps/companion:
     dependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@tauri-apps/api':
         specifier: 2.12.1
         version: 2.12.1

@@ -270,6 +270,11 @@ const messages = {
     en: "No recoverable audio is available to upload.",
     pt: "Não há áudio recuperável para enviar.",
   },
+  "Saved audio differs from this draft. Review the saved session in Savia.": {
+    es: "El audio guardado difiere de este borrador. Revisa la sesión guardada en Savia.",
+    en: "Saved audio differs from this draft. Review the saved session in Savia.",
+    pt: "O áudio salvo é diferente deste rascunho. Revise a sessão salva no Savia.",
+  },
   "Audio saved privately in Savia.": {
     es: "Audio guardado en privado en Savia.",
     en: "Audio saved privately in Savia.",

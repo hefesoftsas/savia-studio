@@ -327,7 +327,7 @@ test("production app requires a one-time permission notice before explicit per-m
             privacyRouting: "test",
           };
         if (args.operation === "sessioncreate")
-          return { state: "uploading", chunks: [] };
+          return { id: args.body.id, state: "uploading", chunks: [] };
         if (args.operation === "sessionchunk") return { accepted: true };
         if (args.operation === "sessionfinalize") {
           finalizeAttempts++;
@@ -439,6 +439,76 @@ test("production app requires a one-time permission notice before explicit per-m
       events.some((event) => event.command === "meeting_remove"),
       false,
     );
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("confirms the bytes of saved segments before resuming a desktop upload", async () => {
+  const chunks = [0, 1].map((sequence) => ({
+    source: "microphone",
+    sequence,
+    startSeconds: sequence,
+    durationSeconds: 1,
+    bytes: 3,
+    sampleRate: 48_000,
+  }));
+  const meeting = localMeeting(meetingId, "Quarterly review", 20, chunks);
+  let storedHash =
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  const sentSegments = [];
+  let finalizations = 0;
+  let markedUploaded = false;
+  const dom = await renderProduction(async (command, args = {}) => {
+    if (command === "capture_status") return { ...meeting, tracks: [] };
+    if (command === "meeting_list") return [meeting];
+    if (command === "credential_load")
+      return { origin: "https://savia.example", token: "savia_pat_test_only" };
+    if (command === "read_capture_chunk")
+      return { base64: args.sequence === 0 ? "YWJj" : "ZGVm", format: "ogg" };
+    if (command === "meeting_mark_uploaded") {
+      markedUploaded = true;
+      return;
+    }
+    if (command === "companion_request") {
+      if (args.operation === "capabilities") return { storageAvailable: true };
+      if (args.operation === "sessioncreate")
+        return {
+          id: meetingId,
+          state: "uploading",
+          chunks: [{ ...chunks[1], format: "ogg", sha256: storedHash }],
+        };
+      if (args.operation === "sessionchunk") {
+        sentSegments.push(args.body.payload.sequence);
+        return { accepted: true };
+      }
+      if (args.operation === "sessionfinalize") {
+        finalizations++;
+        return { id: meetingId, state: "ready" };
+      }
+    }
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  try {
+    const upload = () =>
+      dom.window.document.querySelector(".meeting-row__upload");
+    await until(() => upload() && !upload().disabled);
+    upload().click();
+    await until(() =>
+      dom.window.document.body.textContent.includes(
+        "Saved audio differs from this draft. Review the saved session in Savia.",
+      ),
+    );
+    assert.deepEqual(sentSegments, []);
+    assert.equal(finalizations, 0);
+    assert.equal(markedUploaded, false);
+
+    storedHash =
+      "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
+    upload().click();
+    await until(() => markedUploaded);
+    assert.deepEqual(sentSegments, [0]);
+    assert.equal(finalizations, 1);
   } finally {
     dom.window.close();
   }
