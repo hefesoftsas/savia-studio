@@ -333,6 +333,9 @@ exclude the booking's own event from availability. Outlook recovery reads every
 result page before accepting a single match. If the search is incomplete or
 more than one event matches, the check or synchronization fails.
 
+If a video-link request attaches a calendar while an appointment is being
+rescheduled or cancelled, calendar synchronization follows the new revision.
+
 The authenticated **Reservations** list shows each reservation's saved calendar provider and its current delivery state. A completed calendar job is shown as saved only when Savia also has evidence of the provider event; otherwise the list reports that no event was saved. Pending and failed calendar writes remain visible, and a reservation without a calendar request is marked **Not requested**. Cancelling requires confirmation; the reservation remains in history as cancelled, and Savia requests cancellation of the linked provider event and video meeting when a calendar grant was saved. Calendar cancellation remains pending or failed until its job completes.
 
 ### Video calls

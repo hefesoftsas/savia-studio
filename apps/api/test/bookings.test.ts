@@ -3,7 +3,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { PersonalCalendarService } from "../src/personal-calendars/service";
 import { createPersonalIntegrationProviderRegistry } from "../src/personal-integrations/providers";
-import { bootstrapSchema } from "../src/bookings/contracts";
+import { bootstrapSchema, reservationSchema } from "../src/bookings/contracts";
 import { digest } from "../src/bookings/domain";
 import {
   AuthenticationError,
@@ -571,6 +571,118 @@ it("queues video-link generation once for the assigned professional and keeps th
       .first(),
   ).toEqual({ count: 1 });
 });
+
+it.each(["reschedule", "cancel"] as const)(
+  "keeps calendar sync when video generation commits during %s",
+  async (action) => {
+    let beforeChange: (() => Promise<void>) | undefined;
+    let changingReservation = false;
+    const database = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "prepare")
+          return (sql: string) => {
+            if (sql.startsWith("DELETE FROM tenant_booking_occupancy"))
+              changingReservation = true;
+            return target.prepare(sql);
+          };
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (changingReservation) {
+              changingReservation = false;
+              await beforeChange?.();
+            }
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const f = await fixture(undefined, database, {
+      createConnectSession: vi.fn(),
+      createReconnectSession: vi.fn(),
+      getConnection: vi.fn(),
+      deleteConnection: vi.fn(),
+      proxy: vi.fn(async ({ path }) => {
+        if (path !== "/calendar/v3/freeBusy")
+          throw new Error("Unexpected calendar request");
+        return Response.json({ calendars: { primary: { busy: [] } } });
+      }),
+    });
+    const created = await f.reserve();
+    expect(created.status).toBe(201);
+    const { data } = (await created.json()) as {
+      data: { managementUrl: string; reservation: unknown };
+    };
+    const reservation = reservationSchema.parse(data.reservation);
+    expect(reservation.calendarProvider).toBeNull();
+    const connectionId = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO personal_integration_connections(id,principal_id,provider,nango_connection_id,nango_integration_id,status,scopes,created_at,updated_at) VALUES(?,?,'google_calendar',?,'calendar','connected','[]','now','now')",
+    )
+      .bind(connectionId, f.principalId, connectionId)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO tenant_booking_calendar_grants(tenant_id,principal_id,provider,connection_id) VALUES(?,?,'google_calendar',?)",
+    )
+      .bind(f.tenantId, f.principalId, connectionId)
+      .run();
+
+    const post = (url: string, body: Record<string, unknown>) =>
+      f.app.request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    beforeChange = async () => {
+      const link = await post(
+        `${f.base}/reservations/${reservation.id}/conference`,
+        { version: reservation.version },
+      );
+      expect(link.status).toBe(200);
+      expect(await link.json()).toMatchObject({
+        data: {
+          calendarProvider: "google_calendar",
+          calendarStatus: "pending",
+          version: reservation.version,
+        },
+      });
+    };
+    const manage = new URL(data.managementUrl).pathname.replace(
+      "/public/",
+      "/api/public/",
+    );
+    const newStart = new Date(
+      Date.parse(reservation.startsAt) + 3600000,
+    ).toISOString();
+    const updated = await post(`${manage}/${action}`, {
+      version: reservation.version,
+      ...(action === "reschedule" ? { startsAt: newStart } : {}),
+    });
+    expect(updated.status).toBe(200);
+    expect.soft(await updated.json()).toMatchObject({
+      data: {
+        version: reservation.version + 1,
+        status: action === "reschedule" ? "confirmed" : "cancelled",
+        startsAt: action === "reschedule" ? newStart : reservation.startsAt,
+        calendarProvider: "google_calendar",
+        calendarStatus: "pending",
+        conference:
+          action === "reschedule"
+            ? { provider: "google_meet", status: "pending" }
+            : null,
+      },
+    });
+    const calendarJobs = await env.DB.prepare(
+      "SELECT revision,status FROM tenant_booking_jobs WHERE tenant_id=? AND booking_id=? AND kind='calendar' ORDER BY revision",
+    )
+      .bind(f.tenantId, reservation.id)
+      .all();
+    expect(calendarJobs.results).toEqual([
+      { revision: reservation.version, status: "skipped" },
+      { revision: reservation.version + 1, status: "pending" },
+    ]);
+  },
+);
 
 it("queues Zoom conference generation only from the assigned professional's pinned account", async () => {
   const f = await fixture();

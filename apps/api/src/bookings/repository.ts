@@ -48,12 +48,12 @@ const conflict = () =>
   new HTTPException(409, {
     message: "The slot or settings changed. Refresh and try again.",
   });
-export async function atomic(
+export async function atomic<T = unknown>(
   db: D1Database,
   statements: D1PreparedStatement[],
 ) {
   try {
-    return await db.batch(statements);
+    return await db.batch<T>(statements);
   } catch (e) {
     if (
       /tenant_booking_occupancy|tenant_bookings|studio_write_guards|CHECK constraint|UNIQUE constraint|duplicate key/i.test(
@@ -277,7 +277,6 @@ export function jobStatements(
   now = Date.now(),
 ) {
   const jobs: Array<{ kind: string; due: number }> = [{ kind, due: now }];
-  if (row.calendar_provider) jobs.push({ kind: "calendar", due: now });
   if (
     row.status === "confirmed" &&
     settings.reminderMinutes > 0 &&
@@ -287,7 +286,7 @@ export function jobStatements(
       kind: "reminder",
       due: Date.parse(row.starts_at) - settings.reminderMinutes * 60000,
     });
-  return jobs.map((j) =>
+  const statements = jobs.map((j) =>
     db
       .prepare(
         "INSERT INTO tenant_booking_jobs(id,tenant_id,booking_id,revision,kind,due_at) VALUES(?,?,?,?,?,?)",
@@ -301,6 +300,15 @@ export function jobStatements(
         j.due,
       ),
   );
+  // A conference request can attach a calendar without changing the version.
+  statements.push(
+    db
+      .prepare(
+        "INSERT INTO tenant_booking_jobs(id,tenant_id,booking_id,revision,kind,due_at) SELECT ?,tenant_id,id,version,'calendar',? FROM tenant_bookings WHERE tenant_id=? AND id=? AND version=? AND calendar_provider IS NOT NULL",
+      )
+      .bind(crypto.randomUUID(), now, row.tenant_id, row.id, row.version),
+  );
+  return statements;
 }
 export async function createReservation(
   db: D1Database,
@@ -398,7 +406,7 @@ export async function changeReservation(
   const member = input.cancel
     ? null
     : memberGuard(db, row.tenant_id, row.principal_id);
-  await atomic(db, [
+  const results = await atomic<BookingRow>(db, [
     g.start,
     settingGuard.start,
     ...(member ? [member.start] : []),
@@ -435,8 +443,15 @@ export async function changeReservation(
     ...(member ? [member.end] : []),
     settingGuard.end,
     g.end,
+    db
+      .prepare(
+        "SELECT * FROM tenant_bookings WHERE tenant_id=? AND id=? AND version=?",
+      )
+      .bind(row.tenant_id, row.id, changed.version),
   ]);
-  return changed;
+  const saved = results.at(-1)?.results[0];
+  if (!saved) throw conflict();
+  return saved;
 }
 export async function reservationView(
   db: D1Database,
