@@ -96,10 +96,34 @@ export function R2AttachmentField({
   async function remove(file: StudioFileAttachment) {
     setRemoving(true);
     setError("");
+    const fieldFiles = { queryKey: filesKey };
+    const recordFiles = {
+      queryKey: ["record-files", object, recordId],
+      exact: true,
+    };
+    const affectedLists = [fieldFiles, recordFiles];
     try {
       await api(`/file/${encodeURIComponent(file.id)}`, "DELETE", {
         version: file.version,
       });
+      await Promise.all(
+        affectedLists.map((filters) => client.cancelQueries(filters)),
+      );
+      const cache = client.getQueryCache();
+      for (const cached of cache.findAll(fieldFiles)) {
+        const files = cached.state.data as StudioFileAttachment[] | undefined;
+        if (files)
+          cached.setState({ data: files.filter(({ id }) => id !== file.id) });
+      }
+      const details = cache.find<{ data: StudioFileAttachment[] }>(recordFiles);
+      const response = details?.state.data;
+      if (response)
+        details.setState({
+          data: {
+            ...response,
+            data: response.data.filter(({ id }) => id !== file.id),
+          },
+        });
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message
@@ -109,7 +133,8 @@ export function R2AttachmentField({
     } finally {
       setRemoving(false);
       // A lost response can hide a deletion that committed.
-      void client.invalidateQueries({ queryKey: filesKey });
+      for (const filters of affectedLists)
+        void client.invalidateQueries(filters);
     }
   }
 

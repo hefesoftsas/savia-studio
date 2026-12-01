@@ -209,15 +209,18 @@ the original receipt first and uses the confirmed record for the new upload.
 Studio keeps temporary files that were submitted with a save when the editor
 closes. On reopening the record, the uploader can associate or discard the
 pending files before they expire. A new editor can also show pending files from
-confirmed creates in that collection and open their saved records. If a create
-with attachments loses its confirmation, the open editor refreshes this list
-to offer the original record when the server committed the save. If an upload
-expires in the meantime, retrying the original create recovers the record
-before Studio uploads the selected file again.
+confirmed creates in that collection and open their saved records. A confirmed
+association or discard removes that file from both pending lists even if a
+refresh fails. If a create with attachments loses its confirmation, the open
+editor refreshes this list to offer the original record when the server
+committed the save. If an upload expires in the meantime, retrying the original
+create recovers the record before Studio uploads the selected file again.
 When the last attachment slot is filled, the editor still lets users remove
-files waiting to be attached. The saved file list keeps its entries through a
-temporary error, then clears them if the record becomes unavailable or access
-is denied. Retry restores the list once the record is readable again.
+files waiting to be attached. A confirmed deletion frees the slot and removes
+the file from the record's attachment lists even if a refresh fails. The saved
+file list keeps its other entries through a temporary error, then clears them
+if the record becomes unavailable or access is denied. Retry restores the list
+once the record is readable again.
 
 ## Controlled browser evidence
 

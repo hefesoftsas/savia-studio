@@ -247,3 +247,31 @@ it("refreshes the attachment list after an interrupted deletion confirmation", a
     pending.close();
   }
 });
+
+it("frees a slot after a confirmed deletion even when the saved list cannot refresh", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: [savedAttachment] }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockRejectedValueOnce(new Error("File list unavailable"));
+  vi.stubGlobal("fetch", fetcher);
+  const client = mountAttachmentField("record-1");
+  const recordFilesKey = ["record-files", "contracts", "record-1"];
+  const other = { ...savedAttachment, id: "attachment-2", field: "evidence" };
+  client.setQueryData(recordFilesKey, { data: [savedAttachment, other] });
+
+  const remove = await screen.findByRole("button", {
+    name: "Eliminar contract.pdf",
+  });
+  const input = screen.getByTestId("file-picker-input");
+  expect(input).toBeDisabled();
+  fireEvent.click(remove);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "File list unavailable",
+  );
+  expect(screen.queryByText(savedAttachment.name)).not.toBeInTheDocument();
+  expect(input).toBeEnabled();
+  expect(client.getQueryData(recordFilesKey)).toEqual({ data: [other] });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
