@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CalendarSourcesClient } from "@/api/personal-integrations-client";
 import type {
   CalendarOccurrence,
+  CalendarPreferences,
   CalendarSource,
   CalendarSourceEvents,
 } from "@savia/studio-shared/calendar-contracts";
@@ -130,6 +131,61 @@ describe("shared calendar lifecycle", () => {
       refresh: false,
     });
   });
+  it.each(["old data", "error"])(
+    "preserves a confirmed visibility change when a pending read returns %s",
+    async (outcome) => {
+      const service = client();
+      vi.mocked(service.getCalendarPreferences).mockRejectedValueOnce(
+        new Error("Initial preferences read failed"),
+      );
+      const { result } = renderHook(() => useCalendarSources(service, range));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.errors._preferences).toBeTruthy();
+
+      let finishRead!: () => void;
+      vi.mocked(service.getCalendarPreferences).mockImplementationOnce(
+        () =>
+          new Promise<CalendarPreferences>((resolve, reject) => {
+            finishRead = () =>
+              outcome === "error"
+                ? reject(new Error("Late preferences read failed"))
+                : resolve({ google_calendar: true, outlook: true });
+          }),
+      );
+      const updatedEvent = { ...event, title: "Updated meeting" };
+      vi.mocked(service.listCalendarSourceEvents).mockResolvedValue({
+        data: [updatedEvent],
+        stale: false,
+        error: null,
+        lastSyncedAt: null,
+      });
+      let refresh!: Promise<void>;
+      act(() => {
+        refresh = result.current.refresh();
+      });
+      expect(finishRead).toBeTypeOf("function");
+
+      const saved = { google_calendar: false, outlook: true };
+      vi.mocked(service.saveCalendarPreferences).mockResolvedValue(saved);
+      await act(() => result.current.savePreferences(saved));
+      expect(result.current.preferences).toEqual(saved);
+      const warningAfterSave = result.current.errors._preferences;
+
+      await act(async () => {
+        finishRead();
+        await refresh;
+      });
+      expect(result.current.preferences).toEqual(saved);
+      expect(result.current.errors._preferences).toBeUndefined();
+      expect(warningAfterSave).toBeUndefined();
+      expect(result.current.events).toEqual([updatedEvent]);
+
+      const latest = { google_calendar: false, outlook: false };
+      vi.mocked(service.getCalendarPreferences).mockResolvedValue(latest);
+      await act(() => result.current.refresh());
+      expect(result.current.preferences).toEqual(latest);
+    },
+  );
   it("clears private rows after denied source access", async () => {
     const service = client();
     const { result } = renderHook(() => useCalendarSources(service, range));

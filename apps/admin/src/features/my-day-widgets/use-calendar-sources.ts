@@ -87,6 +87,7 @@ export function useCalendarSources(
   const active = useRef({ client, key, generation });
   active.current = { client, key, generation };
   const revision = useRef(0);
+  const preferencesRevision = useRef(0);
   const pending = useRef<{
     key: string;
     force: boolean;
@@ -130,6 +131,7 @@ export function useCalendarSources(
         return pending.current.promise;
       const request = ++revision.current,
         session = generation;
+      const readPreferencesRevision = preferencesRevision.current;
       const isCurrent = () =>
         revision.current === request &&
         session === generation &&
@@ -166,16 +168,20 @@ export function useCalendarSources(
           const visible = (event: CalendarOccurrence) =>
             ids.has(event.sourceId);
           pruneCachedEvents(client, visible);
+          const currentPreferencesResult =
+            readPreferencesRevision === preferencesRevision.current
+              ? preferencesResult
+              : undefined;
           publish({
             ...current.current,
             sources,
             preferences:
-              preferencesResult.status === "fulfilled"
-                ? preferencesResult.value
+              currentPreferencesResult?.status === "fulfilled"
+                ? currentPreferencesResult.value
                 : current.current.preferences,
             events: current.current.events.filter(visible),
             errors:
-              preferencesResult.status === "rejected"
+              currentPreferencesResult?.status === "rejected"
                 ? {
                     _preferences: {
                       key: "No pudimos cargar la visibilidad de tus calendarios.",
@@ -353,8 +359,11 @@ export function useCalendarSources(
     const session = generation;
     const saved = await requireClient().saveCalendarPreferences(preferences);
     if (session === generation && active.current.client === client) {
+      preferencesRevision.current++;
       if (client) cache.delete(client);
-      latestPublish.current({ ...current.current, preferences: saved });
+      const errors = { ...current.current.errors };
+      delete errors._preferences;
+      latestPublish.current({ ...current.current, preferences: saved, errors });
     }
   };
   return {

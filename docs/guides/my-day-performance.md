@@ -137,8 +137,11 @@ timezone and keep at most sixteen ranges per client. Switching ranges cannot
 display a previous range's rows while the new range loads. Removing or modifying
 a source invalidates cached source ranges. When a refresh finds that a shared
 source is hidden, removed, or no longer accessible, its events are dropped from
-all cached ranges. Events from other sources remain available. Session/identity
-events clear private state and obsolete responses cannot restore it.
+all cached ranges. Events from other sources remain available. A confirmed
+Google Calendar or Outlook visibility change stays in effect while an earlier
+preference request finishes. Calendar events from that refresh can still
+update. Session/identity events clear private state and obsolete responses
+cannot restore it.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.
