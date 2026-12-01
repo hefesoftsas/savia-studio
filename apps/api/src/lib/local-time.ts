@@ -22,14 +22,13 @@ function wallFormatter(zone: string) {
 export const localDateTime = (instant: number, zone: string) => {
   const p = wallFormatter(zone).formatToParts(instant);
   const get = (key: string) => p.find((v) => v.type === key)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
+  return `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
 };
-export function localInstants(
-  date: string,
-  time: string,
+export function localDateTimeInstants(
+  dateTime: string,
   zone: string,
 ): number[] {
-  const wall = Date.parse(`${date}T${time}:00Z`),
+  const wall = Date.parse(`${dateTime}Z`),
     offsets = new Set<number>();
   for (let h = -36; h <= 36; h += 6) {
     const sample = wall + h * 3600000;
@@ -37,7 +36,15 @@ export function localInstants(
   }
   return [...offsets]
     .map((o) => wall - o)
-    .filter((v) => localDateTime(v, zone) === `${date}T${time}:00`);
+    .filter((v) => localDateTime(v, zone) === dateTime);
+}
+
+export function localInstants(
+  date: string,
+  time: string,
+  zone: string,
+): number[] {
+  return localDateTimeInstants(`${date}T${time}:00`, zone);
 }
 
 /** Reject both missing and repeated wall times rather than choosing a DST side. */

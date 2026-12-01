@@ -406,6 +406,86 @@ describe("iCalendar expansion", () => {
     });
   });
 
+  it.each([
+    {
+      zone: "Europe/Berlin",
+      start: "20261025T023000",
+      end: "20261025T030000",
+      from: "2026-10-25T00:00:00Z",
+      to: "2026-10-26T00:00:00Z",
+      firstStart: "2026-10-25T00:30:00.000Z",
+      firstEnd: "2026-10-25T02:00:00.000Z",
+    },
+    {
+      zone: "Australia/Lord_Howe",
+      start: "20260405T014515",
+      end: "20260405T015030",
+      from: "2026-04-04T12:00:00Z",
+      to: "2026-04-05T12:00:00Z",
+      firstStart: "2026-04-04T14:45:15.000Z",
+      firstEnd: "2026-04-04T14:50:30.000Z",
+    },
+  ])(
+    "uses the first instance of a repeated wall time in $zone",
+    ({ zone, start, end, from, to, firstStart, firstEnd }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:overlap",
+            `DTSTART;TZID=${zone}:${start}`,
+            `DTEND;TZID=${zone}:${end}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        { sourceId: "source", from, to, timeZone: "UTC" },
+      );
+      expect(result).toMatchObject([
+        { startsAt: firstStart, endsAt: firstEnd, timeZone: zone },
+      ]);
+    },
+  );
+
+  it("uses the first instance of a repeated wall time in an embedded timezone", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VTIMEZONE",
+          "TZID:Custom/Seasonal",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:20260329T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "END:DAYLIGHT",
+          "BEGIN:STANDARD",
+          "DTSTART:20261025T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "END:STANDARD",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:embedded-overlap",
+          "DTSTART;TZID=Custom/Seasonal:20261025T023000",
+          "DTEND;TZID=Custom/Seasonal:20261025T030000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-25T00:00:00Z",
+        to: "2026-10-26T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-10-25T00:30:00.000Z",
+        endsAt: "2026-10-25T02:00:00.000Z",
+        timeZone: "Custom/Seasonal",
+      },
+    ]);
+  });
+
   it("resolves start and end times in their own zones", () => {
     const result = expandCalendar(
       calendar(

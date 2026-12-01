@@ -166,6 +166,46 @@ it("blocks booking times until an imported all-day event ends in its source time
   ).resolves.toEqual([]);
 });
 
+it("blocks booking time when a moved occurrence starts at a repeated wall time", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Team calendar",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:moved-occurrence",
+      "DTSTART;TZID=Europe/Berlin:20261011T023000",
+      "DTEND;TZID=Europe/Berlin:20261011T030000",
+      "RRULE:FREQ=WEEKLY;COUNT=2",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:moved-occurrence",
+      "RECURRENCE-ID;TZID=Europe/Berlin:20261018T023000",
+      "DTSTART;TZID=Europe/Berlin:20261025T023000",
+      "DTEND;TZID=Europe/Berlin:20261025T030000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-10-25T00:00:00.000Z",
+      to: "2026-10-25T01:00:00.000Z",
+    }),
+  ).resolves.toEqual([
+    { start: "2026-10-25T00:30:00.000Z", end: "2026-10-25T02:00:00.000Z" },
+  ]);
+});
+
 it("releases booking time previously occupied by a moved occurrence of a cancelled series", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });

@@ -3,7 +3,7 @@ import {
   calendarLimits,
   type CalendarOccurrence,
 } from "@savia/studio-shared/calendar-contracts";
-import { localDayStart } from "../lib/local-time";
+import { localDateTimeInstants, localDayStart } from "../lib/local-time";
 
 export class CalendarIcalError extends Error {
   constructor(message: string) {
@@ -23,57 +23,45 @@ export type ExpandCalendarInput = {
 const encoder = new TextEncoder();
 
 function wallTimeToInstant(time: ICAL.Time, timeZone: string): Date {
-  // Convert a calendar wall time through Intl. Iteration is bounded and also
-  // detects nonexistent local times at a daylight-saving transition.
-  const target = [
-    time.year,
-    time.month,
-    time.day,
-    time.hour,
-    time.minute,
-    time.second,
-  ];
-  let guess = Date.UTC(
-    time.year,
-    time.month - 1,
-    time.day,
-    time.hour,
-    time.minute,
-    time.second,
-  );
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  for (let i = 0; i < 4; i++) {
-    const parts = Object.fromEntries(
-      formatter
-        .formatToParts(new Date(guess))
-        .map(({ type, value }) => [type, Number(value)]),
-    );
-    const shown = [
-      parts.year,
-      parts.month,
-      parts.day,
-      parts.hour,
-      parts.minute,
-      parts.second,
-    ];
-    const asUtc = ([year, month, day, hour, minute, second]: number[]) =>
-      Date.UTC(year, month - 1, day, hour, minute, second);
-    const difference = asUtc(shown) - asUtc(target);
-    if (difference === 0) return new Date(guess);
-    guess -= difference;
-  }
+  const dateTime = time
+    .toString()
+    .replace(/^\d+/, (year) => year.padStart(4, "0"))
+    .replace(/Z$/, "");
+  const matches = localDateTimeInstants(dateTime, timeZone);
+  if (matches.length) return new Date(Math.min(...matches));
   throw new CalendarIcalError(
-    `An event uses a nonexistent or ambiguous local time in ${timeZone}.`,
+    `An event uses a nonexistent local time in ${timeZone}.`,
   );
+}
+
+type EmbeddedZoneChange = Pick<
+  ICAL.Time,
+  "year" | "month" | "day" | "hour" | "minute" | "second"
+> & { utcOffset: number; prevUtcOffset: number };
+
+function embeddedWallTimeToInstant(time: ICAL.Time): Date {
+  const date = time.toJSDate();
+  const instant = date.getTime();
+  // ICAL.js expands the embedded timezone into transitions with UTC fields.
+  // Its selected instant can fall in the second copy of a repeated interval.
+  const changes = time.zone.changes as EmbeddedZoneChange[];
+  for (let index = changes.length - 1; index >= 0; index--) {
+    const change = changes[index];
+    const transition = Date.UTC(
+      change.year,
+      change.month - 1,
+      change.day,
+      change.hour,
+      change.minute,
+      change.second,
+    );
+    if (instant < transition) continue;
+    const overlap = (change.prevUtcOffset - change.utcOffset) * 1_000;
+    return overlap > 0 && instant < transition + overlap
+      ? new Date(instant - overlap)
+      : date;
+  }
+  return date;
 }
 
 function toInstant(
@@ -93,7 +81,7 @@ function toInstant(
   if (tzid && (tzid === "UTC" || tzid === "Z" || tzid === "GMT")) {
     date = time.toJSDate();
   } else if (tzid && embeddedTimeZones.has(tzid)) {
-    date = time.toJSDate();
+    date = embeddedWallTimeToInstant(time);
   } else {
     const zone = tzid || fallbackZone;
     try {
