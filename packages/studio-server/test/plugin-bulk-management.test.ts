@@ -775,4 +775,313 @@ describe("plugin bulk deactivation and tenant removal", () => {
     );
     expect(res.status).toBe(403);
   });
+
+  it("preserves pre-existing workspace collections and records when deleting an unused upload or plugin that reused them", async () => {
+    const tenant = "bulk-preexisting-collection";
+    const createManual = await studioApp(tenant).request(
+      "http://localhost/api/objects",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "manual_records",
+          label: "Manual Records",
+          description: "Created by workspace admin",
+          config: {
+            version: 2,
+            fields: {
+              name: {
+                type: "Textbox",
+                label: "Nombre",
+                required: true,
+              },
+            },
+            fieldOrder: ["name"],
+          },
+        }),
+      },
+      platform.env,
+    );
+    expect(createManual.status).toBe(201);
+
+    const createRecord = await studioApp(tenant).request(
+      "http://localhost/api/records/manual_records",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Keep me" }),
+      },
+      platform.env,
+    );
+    expect(createRecord.status).toBe(201);
+
+    // Uninstalled upload declaring manual_records
+    await uploadAndInstall(
+      tenant,
+      {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: "custom.unused-upload",
+        version: "1.0.0",
+        label: "Unused",
+        description: "Unused",
+        requires: [],
+        apiVersion: 1,
+      },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [collectionRequirement("manual_records", "Manual")],
+      },
+      false,
+    );
+
+    const delUnused = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/custom.unused-upload",
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(delUnused.status).toBe(200);
+
+    // Installed plugin reusing manual_records without provisioning it
+    await uploadAndInstall(
+      tenant,
+      {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: "custom.reuser",
+        version: "1.0.0",
+        label: "Reuser",
+        description: "Reuser",
+        requires: [],
+        apiVersion: 1,
+      },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [
+          collectionRequirement("manual_records", "Manual"),
+          collectionRequirement("reuser_owned", "Reuser Owned"),
+        ],
+      },
+      true,
+    );
+
+    const bulkDel = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/bulk",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          ids: ["custom.reuser"],
+        }),
+      },
+      platform.env,
+    );
+    expect(bulkDel.status).toBe(200);
+    const bulkBody = (await bulkDel.json()) as {
+      data: { deletedObjects: string[] };
+    };
+    expect(bulkBody.data.deletedObjects).toEqual(["reuser_owned"]);
+
+    expect((await getObjects(tenant)).data.map((o) => o.name)).toContain(
+      "manual_records",
+    );
+    const recordsRes = await studioApp(tenant).request(
+      "http://localhost/api/records/manual_records",
+      {},
+      platform.env,
+    );
+    const recordsJson = (await recordsRes.json()) as {
+      data: Array<{ name: string }>;
+    };
+    expect(recordsJson.data.map((r) => r.name)).toEqual(["Keep me"]);
+  });
+
+  it("rejects deletion with 409 when a surviving collection references a provisioned target, while allowing co-deleted related plugins", async () => {
+    const tenant = "bulk-surviving-relations";
+    await uploadAndInstall(
+      tenant,
+      {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: "custom.target-plugin",
+        version: "1.0.0",
+        label: "Target",
+        description: "Target",
+        requires: [],
+        apiVersion: 1,
+      },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [collectionRequirement("target_col", "Target")],
+      },
+      true,
+    );
+
+    // A second plugin provisions child_col with a relation field to target_col.
+    await uploadAndInstall(
+      tenant,
+      {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: "custom.child-plugin",
+        version: "1.0.0",
+        label: "Child",
+        description: "Child",
+        requires: [],
+        apiVersion: 1,
+      },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [
+          {
+            object: {
+              name: "child_col",
+              label: "Child",
+              description: "Child collection",
+              config: {
+                version: 2,
+                fields: {
+                  name: {
+                    type: "Textbox",
+                    label: "Nombre",
+                    labels: {},
+                    required: true,
+                  },
+                  parent: {
+                    type: "Dropdown",
+                    label: "Parent",
+                    labels: {},
+                    config: { relation: "target_col" },
+                  },
+                },
+                fieldOrder: ["name", "parent"],
+              },
+            },
+            requiredFields: {
+              name: { types: ["Textbox"], required: true },
+            },
+          },
+        ],
+      },
+      true,
+    );
+
+    const blockedBulk = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/bulk",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          ids: ["custom.target-plugin"],
+        }),
+      },
+      platform.env,
+    );
+    expect(blockedBulk.status).toBe(409);
+
+    // Ensure custom.target-plugin and target_col remain completely intact after 409.
+    expect((await getObjects(tenant)).data.map((o) => o.name)).toContain(
+      "target_col",
+    );
+
+    // Disabling custom.target-plugin then trying single DELETE also rejects with 409.
+    await studioApp(tenant).request(
+      "http://localhost/api/extensions/custom.target-plugin",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      },
+      platform.env,
+    );
+    const blockedSingle = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/custom.target-plugin",
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(blockedSingle.status).toBe(409);
+
+    // Deleting BOTH related plugins together succeeds because child_col is also deleted.
+    const coDelete = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/bulk",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          ids: ["custom.target-plugin", "custom.child-plugin"],
+        }),
+      },
+      platform.env,
+    );
+    expect(coDelete.status, await coDelete.text()).toBe(200);
+    expect((await getObjects(tenant)).data).toEqual([]);
+  });
+
+  it("cleans up collections provisioned by an older version once remaining versions no longer claim them", async () => {
+    const tenant = "version-split-cleanup";
+    const manifestBase = {
+      format: "savia.extension",
+      formatVersion: 1,
+      id: "custom.split-ver",
+      label: "Split",
+      description: "Split",
+      requires: [],
+      apiVersion: 1,
+    };
+    await uploadAndInstall(
+      tenant,
+      { ...manifestBase, version: "1.0.0" },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [collectionRequirement("ver_col_a", "Version A")],
+      },
+      true,
+    );
+    await uploadAndInstall(
+      tenant,
+      { ...manifestBase, version: "2.0.0" },
+      {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [collectionRequirement("ver_col_b", "Version B")],
+      },
+      true,
+    );
+
+    const deleteV1 = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/custom.split-ver?version=1.0.0",
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(deleteV1.status, await deleteV1.text()).toBe(200);
+
+    const afterV1 = (await getObjects(tenant)).data.map((o) => o.name);
+    expect(afterV1).not.toContain("ver_col_a");
+    expect(afterV1).toContain("ver_col_b");
+
+    await studioApp(tenant).request(
+      "http://localhost/api/extensions/custom.split-ver",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      },
+      platform.env,
+    );
+    const deleteV2 = await studioApp(tenant).request(
+      "http://localhost/api/plugin-store/custom.split-ver?version=2.0.0",
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(deleteV2.status).toBe(200);
+    expect((await getObjects(tenant)).data).toEqual([]);
+  });
 });

@@ -1440,6 +1440,93 @@ export async function deleteObject(
 }
 
 /**
+ * Ensure collections provisioned by deleted plugins can be removed safely
+ * without breaking surviving workspace collections or managed screens.
+ */
+export async function assertPluginObjectsCanBeDeleted(
+  db: D1Database,
+  tenant: string,
+  objectNames: readonly string[],
+): Promise<void> {
+  const uniqueNames = [
+    ...new Set(
+      objectNames.filter((name) => typeof name === "string" && name.length > 0),
+    ),
+  ];
+  if (!uniqueNames.length) return;
+
+  const candidateSet = new Set(uniqueNames);
+  const existing = await db
+    .prepare("SELECT name,config FROM studio_objects WHERE tenant_id=?")
+    .bind(tenant)
+    .all<{ name: string; config: string }>();
+  const deletionSet = new Set(
+    existing.results
+      .filter((row) => candidateSet.has(row.name))
+      .map((row) => row.name),
+  );
+  if (!deletionSet.size) return;
+
+  for (const row of existing.results) {
+    let config: StudioObject["config"] | undefined;
+    try {
+      config = JSON.parse(row.config) as StudioObject["config"];
+    } catch {
+      config = undefined;
+    }
+    if (!config) continue;
+    if (deletionSet.has(row.name)) {
+      if (config.studio?.collection)
+        return fail(
+          "Desvincula la colección desde Fuentes y colecciones antes de eliminar el plugin.",
+          422,
+        );
+      if (
+        ["managed-agency", "managed-customer"].includes(
+          config.studio?.business ?? "",
+        )
+      )
+        return fail(
+          "Esta pantalla administrada no se puede eliminar al borrar el plugin.",
+          422,
+        );
+      continue;
+    }
+    for (const field of Object.values(config.fields ?? {})) {
+      if (
+        typeof field?.config?.relation === "string" &&
+        deletionSet.has(field.config.relation)
+      ) {
+        return fail(
+          `Quita la relación en «${row.name}» antes de eliminar el plugin.`,
+          409,
+        );
+      }
+    }
+  }
+
+  if (await tableExists(db, "studio_collection_relations")) {
+    const relations = await db
+      .prepare(
+        "SELECT source_object,target_object FROM studio_collection_relations WHERE tenant_id=?",
+      )
+      .bind(tenant)
+      .all<{ source_object: string; target_object: string }>();
+    for (const relation of relations.results) {
+      if (
+        deletionSet.has(relation.target_object) &&
+        !deletionSet.has(relation.source_object)
+      ) {
+        return fail(
+          `Quita la relación en «${relation.source_object}» antes de eliminar el plugin.`,
+          409,
+        );
+      }
+    }
+  }
+}
+
+/**
  * Remove collections owned exclusively by deleted Store plugins from a tenant
  * in bounded chunks so full-tenant plugin cleanups stay within D1 limits.
  */

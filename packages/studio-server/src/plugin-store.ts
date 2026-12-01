@@ -53,7 +53,10 @@ import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
 import { dialectFor } from "@savia/db/dialect";
 import { type Env, fail } from "./context";
-import { removePluginOwnedObjects } from "./schema";
+import {
+  assertPluginObjectsCanBeDeleted,
+  removePluginOwnedObjects,
+} from "./schema";
 import { audit, transaction } from "./services";
 import {
   encodePluginFilesJson,
@@ -2383,6 +2386,20 @@ export function registerPluginStore(
       return fail("No se encontraron plugins para eliminar.", 404);
     }
 
+    const deletedArtifactKeys = new Set<string>();
+    for (const id of existingIds) {
+      for (const release of artifactsById.get(id) ?? []) {
+        deletedArtifactKeys.add(`${id}\0${release.version}`);
+      }
+    }
+    const ownedToDelete = await computeDeletableOwnedObjects(
+      c.env.DB,
+      tenant,
+      new Set(existingIds),
+      deletedArtifactKeys,
+    );
+    await assertPluginObjectsCanBeDeleted(c.env.DB, tenant, ownedToDelete);
+
     if (deleteFromRegistry) {
       try {
         for (const id of existingIds) {
@@ -2401,13 +2418,6 @@ export function registerPluginStore(
             403,
           );
         return fail("No se pudo eliminar la versión del registro.", 502);
-      }
-    }
-
-    const deletedStoreJsons: Array<string | null> = [];
-    for (const id of existingIds) {
-      for (const release of artifactsById.get(id) ?? []) {
-        deletedStoreJsons.push(release.store_json);
       }
     }
 
@@ -2443,12 +2453,6 @@ export function registerPluginStore(
       await c.env.DB.batch(batchStatements);
     }
 
-    const ownedToDelete = await computeDeletableOwnedObjects(
-      c.env.DB,
-      tenant,
-      deletedStoreJsons,
-      new Set(existingIds),
-    );
     const deletedObjects = await removePluginOwnedObjects(
       c.env.DB,
       tenant,
@@ -2508,10 +2512,6 @@ export function registerPluginStore(
         ? allVersions
         : allVersions.filter((release) => release.version === version);
     if (!targetVersions.length) return fail("La versión no existe.", 404);
-    const remainingVersions =
-      version === undefined
-        ? []
-        : allVersions.filter((release) => release.version !== version);
 
     const installations = await c.env.DB.prepare(
       "SELECT version,enabled FROM studio_extension_installations WHERE tenant_id=? AND id=?",
@@ -2526,6 +2526,17 @@ export function registerPluginStore(
       )
     )
       return fail("Desactiva el plugin antes de eliminar su artefacto.", 409);
+
+    const deletedArtifactKeys = new Set(
+      targetVersions.map((release) => `${id}\0${release.version}`),
+    );
+    const ownedToDelete = await computeDeletableOwnedObjects(
+      c.env.DB,
+      tenant,
+      new Set([id]),
+      deletedArtifactKeys,
+    );
+    await assertPluginObjectsCanBeDeleted(c.env.DB, tenant, ownedToDelete);
 
     if (deleteFromRegistry) {
       try {
@@ -2604,15 +2615,7 @@ export function registerPluginStore(
         : fail("La versión no existe.", 404);
     }
 
-    if (remainingVersions.length === 0) {
-      const ownedToDelete = await computeDeletableOwnedObjects(
-        c.env.DB,
-        tenant,
-        targetVersions.map((release) => release.store_json),
-        new Set([id]),
-      );
-      await removePluginOwnedObjects(c.env.DB, tenant, ownedToDelete);
-    }
+    await removePluginOwnedObjects(c.env.DB, tenant, ownedToDelete);
 
     return c.json({ data: { id, deleted: true } });
   });
@@ -2769,24 +2772,70 @@ function sortPluginsDependentsFirst(
   return ordered;
 }
 
+async function provisionedObjectsByExtensions(
+  db: D1Database,
+  tenant: string,
+  extensionIds: ReadonlySet<string>,
+): Promise<string[]> {
+  if (!extensionIds.size) return [];
+  try {
+    const rows = await db
+      .prepare(
+        "SELECT object_name,action,detail FROM studio_audit WHERE tenant_id=? AND action IN ('extension.collection.provisioned','object.created','object.deleted') ORDER BY created_at ASC,id ASC",
+      )
+      .bind(tenant)
+      .all<{ object_name: string; action: string; detail: string }>();
+    const latestOwner = new Map<string, string | null>();
+    for (const row of rows.results) {
+      if (row.action === "extension.collection.provisioned") {
+        try {
+          const parsed = JSON.parse(row.detail) as { extensionId?: unknown };
+          latestOwner.set(
+            row.object_name,
+            typeof parsed?.extensionId === "string" && parsed.extensionId
+              ? parsed.extensionId
+              : null,
+          );
+        } catch {
+          latestOwner.set(row.object_name, null);
+        }
+      } else {
+        latestOwner.set(row.object_name, null);
+      }
+    }
+    return [...latestOwner.entries()]
+      .filter(([, owner]) => owner !== null && extensionIds.has(owner))
+      .map(([name]) => name);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      /(?:no such table:\s*studio_audit|table ["']?studio_audit["']? does not exist)/i.test(
+        message,
+      )
+    ) {
+      return [];
+    }
+    throw error;
+  }
+}
+
 async function computeDeletableOwnedObjects(
   db: D1Database,
   tenant: string,
-  deletedStoreJsons: ReadonlyArray<string | null>,
-  excludedPluginIds: ReadonlySet<string>,
+  targetPluginIds: ReadonlySet<string>,
+  deletedArtifactKeys: ReadonlySet<string>,
 ): Promise<string[]> {
-  const candidates = new Set<string>();
-  for (const storeJson of deletedStoreJsons) {
-    for (const name of extractStoreCollectionNames(storeJson)) {
-      candidates.add(name);
-    }
-  }
-  if (!candidates.size) return [];
+  const candidates = await provisionedObjectsByExtensions(
+    db,
+    tenant,
+    targetPluginIds,
+  );
+  if (!candidates.length) return [];
 
   const preserved = new Set<string>();
-  const remainingArtifacts = await selectTenantStoreArtifacts(db, tenant);
-  for (const row of remainingArtifacts) {
-    if (excludedPluginIds.has(row.id)) continue;
+  const allArtifacts = await selectTenantStoreArtifacts(db, tenant);
+  for (const row of allArtifacts) {
+    if (deletedArtifactKeys.has(`${row.id}\0${row.version}`)) continue;
     for (const name of extractStoreCollectionNames(row.store_json)) {
       preserved.add(name);
     }
@@ -2806,5 +2855,5 @@ async function computeDeletableOwnedObjects(
     // Table unavailable in isolated fixture databases without solution tables.
   }
 
-  return [...candidates].filter((name) => !preserved.has(name));
+  return candidates.filter((name) => !preserved.has(name));
 }
