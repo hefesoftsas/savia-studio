@@ -504,6 +504,10 @@ function PublicBookingLink({ token }: { token: string }) {
       : t("Too many booking requests. Try again shortly.");
   }
 
+  const catalogRetryReady =
+    catalogLoadError === "rate-limited" &&
+    readRetryAt !== undefined &&
+    !readBlocked;
   if (loading)
     return (
       <main className="mx-auto grid max-w-2xl gap-4 px-4 py-10" role="status">
@@ -515,16 +519,22 @@ function PublicBookingLink({ token }: { token: string }) {
   if (!catalog)
     return (
       <main className="mx-auto grid max-w-2xl gap-3 px-4 py-10">
-        <p role="alert" className="text-sm text-destructive">
+        <p
+          role={catalogRetryReady ? "status" : "alert"}
+          className={
+            catalogRetryReady
+              ? "text-sm text-muted-foreground"
+              : "text-sm text-destructive"
+          }
+        >
           {catalogLoadError === "unavailable"
             ? t(
                 "This booking link is no longer available. Ask the booking owner for a new link.",
               )
             : catalogLoadError === "rate-limited"
-              ? bookingLimitMessage({
-                  daily: false,
-                  retryAt: readBlocked ? readRetryAt : undefined,
-                })
+              ? catalogRetryReady
+                ? t("Retry to load booking settings.")
+                : bookingLimitMessage({ daily: false, retryAt: readRetryAt })
               : t("Booking settings could not be loaded.")}
         </p>
         {(catalogLoadError === "retryable" ||
@@ -640,7 +650,8 @@ function PublicBookingLink({ token }: { token: string }) {
       ? t(
           "Go back to retry the previous booking with its original contact details.",
         )
-      : submissionLimit
+      : submissionLimit &&
+          (submissionLimit.retryAt === undefined || submissionBlocked)
         ? bookingLimitMessage(submissionLimit)
         : error;
   return (
@@ -953,7 +964,7 @@ function PublicBookingLink({ token }: { token: string }) {
                 >
                   {busy
                     ? t("Loading booking settings…")
-                    : visibleError
+                    : visibleError || submissionLimit
                       ? t("Retry booking")
                       : t("Book appointment")}
                 </Button>

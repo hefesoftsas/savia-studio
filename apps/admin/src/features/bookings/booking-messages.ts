@@ -907,6 +907,16 @@ export const bookingMessages = {
     "Too many booking requests. Try again after %{time}.",
     "Há muitas solicitações de agendamento. Tente novamente após %{time}.",
   ],
+  "Retry to load booking settings.": [
+    "Vuelve a intentar cargar la configuración de la reserva.",
+    "Retry to load booking settings.",
+    "Tente carregar as configurações de agendamento novamente.",
+  ],
+  "Retry to check available times.": [
+    "Vuelve a intentar consultar los horarios disponibles.",
+    "Retry to check available times.",
+    "Tente consultar os horários disponíveis novamente.",
+  ],
   "Appointment confirmed": [
     "Cita confirmada",
     "Appointment confirmed",
