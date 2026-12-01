@@ -90,13 +90,14 @@ export function createNotificationPolicy(db: D1Database): NotificationPolicy {
         db
           .prepare(
             `SELECT principal_id FROM notification_subscriptions
-             WHERE workspace_id=? AND collection=?
+             WHERE workspace_id=? AND collection=? AND created_at<=?
                ${cursorWhere}
              ORDER BY ${principal} LIMIT ?`,
           )
           .bind(
             event.scope.id,
             event.audience.collection,
+            event.createdAt,
             ...(after === null ? [] : [after]),
             limit + 1,
           ),

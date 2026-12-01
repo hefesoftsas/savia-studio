@@ -1639,6 +1639,9 @@ function NavigationSection({
                   const submenu = submenuForItem.get(item.id);
                   if (!submenu) return renderItem(item, index);
                   const entries = visibleSubmenus.get(submenu.id)!;
+                  if (block.kind === "builtin" && entries.length === 1) {
+                    return renderItem(item, index);
+                  }
                   if (entries[0].item.id !== item.id) return null;
                   return (
                     <SidebarSubmenu

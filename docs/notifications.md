@@ -10,7 +10,8 @@ administrator messages, and supported authentication events.
   `0021_notification_collection_triggers.sql` /
   `0004_notification_collection_triggers.sql` capture writes and fan out to
   collection followers, excluding the acting user. Actor attribution reuses
-  `crm_record_history_context`.
+  `crm_record_history_context`. Queued activity delivery considers follows
+  already in effect when the activity was recorded.
 - **Workflow tasks**: `processWorkflows` appends a notice alongside each task
   insertion in the same checkpoint transaction, so a failed checkpoint rolls
   back both. Delivery checks that the task is still assigned to the recipient
@@ -26,9 +27,15 @@ administrator messages, and supported authentication events.
   A send with zero deliveries remains visible for the workspace's read
   retention period. Reusing its audited key after cleanup returns a conflict.
 - **Authentication**: `apps/auth` persists `email-verified` and
-  `two-factor-enabled` transitions as source events; `apps/api` imports them
-  across the service boundary (`importAuthNoticeEvents`) with an explicit
+  `two-factor-enabled` transitions as source events. Each activation has its
+  own event ID, including repeated activations that share `updatedAt`.
+  `apps/api` imports the events across the service boundary
+  (`importAuthNoticeEvents`) with an explicit
   bridge key (`SAVIA_INTERNAL_BRIDGE_KEY`) and idempotent acknowledgement.
+  Both scheduler modes import up to 100 events per tick when the private
+  Auth bridge is configured. The import advances past accounts awaiting a
+  principal mapping and revisits them after the last page. Auth bridge
+  failures leave the delivery of previously queued notices running.
 
 ## Delivery
 
@@ -36,6 +43,8 @@ Events are captured transactionally; a bounded, leased dispatcher
 (`processNotifications`, 60s leases, fencing tokens) fans out recipient rows.
 Invalid queued events are marked failed so delivery can continue for later
 events.
+An event's expiry stops new deliveries, including when a permission check
+finishes after the deadline. Previously committed deliveries stay in the inbox.
 Retry schedule after a failed attempt: ~1, 5, 15, 60, 240 minutes with jitter;
 five failures persist until a manual retry. A retry is cleared when the
 recipient leaves the audience or the dispatcher confirms loss of access.
@@ -46,6 +55,8 @@ If an audience lookup fails, the dispatcher saves progress, reschedules that
 notice from the last recipient processed, and continues with other notices.
 Due retries behind the audience cursor are revisited on a subsequent pass.
 Ready recipients continue in subsequent batches while another recipient waits.
+The dispatcher picks queued notices in ready-time order, so new activity cannot
+continually overtake an unfinished notice or a due retry.
 Member and follower audiences load one page of principal IDs at a time.
 Budgets per tick: 50 events, 100 recipients per event, 1,000 recipient attempts,
 20s soft budget. The dispatcher checks time between recipients and commits its
@@ -83,11 +94,19 @@ worker is no longer part of the scheduler.
   tasks. A notice whose task is missing or assigned to someone else remains
   in **All** without a completion action. Task status and pending counts use
   the workspace that issued the notice and its current task assignment.
+  Reading a task notice clears its unread status. It stays in **Pending**
+  until you resolve the task or archive the notice.
 - **Load older notifications** adds the next page in the current filter.
   If it fails, you can retry while the loaded notices stay visible.
-  Inbox reads use bounded batches, including when pending notices are sparse.
+  Reading, archiving, or resolving a notice while an older page loads lets
+  that page finish before the inbox refreshes.
+  Pending reads select matching notices before applying the page limit.
+  The pending count also skips notices with incomplete content or a
+  mismatched workspace or account.
 - A notice with incomplete stored content appears as **Notification
-  unavailable** and can still be marked read or archived.
+  unavailable** and can still be marked read or archived. Direct action
+  lookup reports no action for incomplete notices or a mismatched scope,
+  and attempting to resolve one returns HTTP 409.
 - Actions resolve only assigned workflow tasks and administrator
   acknowledgements. Retrying completion of an already completed assigned task
   returns success. Account security notices link to account settings.
@@ -118,14 +137,17 @@ worker is no longer part of the scheduler.
 - Failed deliveries: inspect `GET /api/notifications/admin/:eventId/status`,
   retry with `POST .../retry`. Both actions require administrator permission
   in the workspace that sent the notice. A manual retry reopens completed
-  notices with failures without redelivering to existing recipients.
+  notices for failed recipients who are still eligible, even after earlier
+  deliveries leave the inbox through retention. An unfinished notice keeps
+  its place in the audience while its failed recipients are rescheduled.
   Retention: read/archived 90 days, unread
   180 days (configurable per workspace, unresolved tasks and pending security
   requests are protected). Bounded cleanup batches continue past protected
   notices and verify open tasks in their original workspace using only the
   current delivery batch. Migration `0064_notification_delivery_retention.sql`
-  adds the cursor index in both SQLite and PostgreSQL. If the read state
-  changes during cleanup, the next scan applies the updated retention period.
+  adds the cursor index in both SQLite and PostgreSQL. Cleanup rechecks the
+  current workspace retention setting before deleting a notice. If the read
+  state changes during cleanup, the next scan evaluates the notice again.
   Cleanup keeps
   events with recipient retry records so failed deliveries remain available
   for inspection and retry. Disabling dispatch pauses delivery without
@@ -136,8 +158,9 @@ worker is no longer part of the scheduler.
 Apply host/standalone/auth schema changes before deploying producers
 (`0060`/`0020`/`0003`, then `0061`/`0021`/`0004`). Deploy consumer APIs and
 the dispatcher, then producers and UI; run the workflow backfill after capture
-is active. Rollback preserves new tables and source events until compatible
-consumers resume.
+is active. Apply `0081_notification_audience_progress.sql` before upgrading
+the dispatcher and administrator retry API. Rollback preserves new tables
+and source events until compatible consumers resume.
 
 Latency is roughly one scheduler interval plus up to 30s of UI polling.
 Database capacity: recipient fan-out is bounded per tick; large audiences drain

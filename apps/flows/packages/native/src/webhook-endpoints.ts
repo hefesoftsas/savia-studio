@@ -1,4 +1,5 @@
 import { HTTPException } from "hono/http-exception";
+import { retryDatabaseConflicts } from "@savia/db/errors";
 import { WorkflowRepository } from "./repository";
 import type { WorkflowAuthorization } from "./runtime";
 import { guard, transaction } from "@savia/studio-server/services";
@@ -201,11 +202,11 @@ export async function acceptWorkflowWebhook(
     [endpoint.id, digest, row.published_version],
   );
   try {
-    await transaction(db, [
+    const statements = [
       g.start,
       db
         .prepare(
-          "INSERT INTO workflow_webhook_admissions(endpoint_id,minute,count) VALUES (?,?,1) ON CONFLICT(endpoint_id,minute) DO UPDATE SET count=count+1",
+          "INSERT INTO workflow_webhook_admissions(endpoint_id,minute,count) VALUES (?,?,1) ON CONFLICT(endpoint_id,minute) DO UPDATE SET count=workflow_webhook_admissions.count+1",
         )
         .bind(endpoint.id, minute),
       db
@@ -243,7 +244,8 @@ export async function acceptWorkflowWebhook(
         )
         .bind(endpoint.id, minute),
       g.end,
-    ]);
+    ];
+    await retryDatabaseConflicts(() => transaction(db, statements));
   } catch (error) {
     const duplicate = await receipt();
     if (duplicate) return duplicate;

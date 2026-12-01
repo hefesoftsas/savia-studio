@@ -104,10 +104,48 @@ describe("execution policy", () => {
     await policy.release("stable", false);
     expect((await policy.admit(input)).allowed).toBe(true);
     await policy.release("stable", true);
+    await policy.release("stable", false);
     expect((await policy.admit(input)).allowed).toBe(false);
     expect(
       await policyStatus({ DB: bindings.DB, ...baseConfig }),
     ).toMatchObject({ activeRuns: 0 });
+  });
+
+  it("reopens only a matching native reservation within capacity and the original step count", async () => {
+    const policy = makePolicy();
+    const native = {
+      executionId: "native:org:retry",
+      organizationId: "org",
+      workflowId: "wf",
+      nodeCount: 1,
+    };
+    const other = { ...native, executionId: "custom" };
+    const options = { resumeNative: true };
+    const finished = {
+      allowed: false,
+      reason: "Execution has already finished",
+    };
+    expect(await policy.admit(native)).toEqual({ allowed: true });
+    await policy.consumeStep(native.executionId);
+    await policy.release(native.executionId, true);
+
+    expect(await policy.admit(native)).toEqual(finished);
+    expect(
+      await policy.admit({ ...native, workflowId: "different" }, options),
+    ).toEqual(finished);
+    expect(await policy.admit(other)).toEqual({ allowed: true });
+    expect(await policy.admit(native, options)).toEqual({
+      allowed: false,
+      reason: "Concurrent execution limit reached",
+    });
+    await policy.release(other.executionId, true);
+    expect(await policy.admit(other, options)).toEqual(finished);
+
+    expect(await policy.admit(native, options)).toEqual({ allowed: true });
+    await policy.consumeStep(native.executionId);
+    await expect(policy.consumeStep(native.executionId)).rejects.toThrow(
+      /step limit/i,
+    );
   });
 
   it("reclaims a crashed reservation after its bounded lease expires", async () => {

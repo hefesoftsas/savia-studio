@@ -553,3 +553,83 @@ it("reads pluginNavigation from /api/objects and updates or clears it via naviga
   });
   expect(result.current.pluginNavigation).toBeUndefined();
 });
+
+it("keeps the newer Studio catalog when a cached message and an older request arrive late", async () => {
+  studioTenants.mockResolvedValue([tenant]);
+  const previous = { name: "claims", label: "Previous screen" };
+  const published = { name: "payments", label: "Published screen" };
+  const previousNavigation = {
+    sections: [{ id: "old", label: "Old", screens: [previous.name] }],
+    pluginGroups: [],
+  };
+  const publishedNavigation = {
+    sections: [{ id: "new", label: "New", screens: [published.name] }],
+    pluginGroups: [],
+  };
+  mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+    data: [previous],
+    pluginNavigation: previousNavigation,
+  });
+  let finishRead!: (response: {
+    data: (typeof previous)[];
+    pluginNavigation: typeof previousNavigation;
+  }) => void;
+  mockedServices.apiClient.get.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRead = resolve;
+    }),
+  );
+  const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+        {children}
+      </MemoryRouter>
+    ),
+  });
+  await waitFor(() =>
+    expect(result.current.pluginNavigation).toEqual(previousNavigation),
+  );
+  const connection = transport.mock.calls
+    .map(([options]) => options)
+    .find((options) => options.enabled && options.tenantId === 42);
+  act(() => connection?.onConnected?.());
+  await waitFor(() =>
+    expect(mockedServices.apiClient.get).toHaveBeenCalledOnce(),
+  );
+
+  const timestamp = Date.now() + 1;
+  const send = (
+    object: typeof previous,
+    pluginNavigation: typeof previousNavigation,
+    objectsUpdatedAt?: number,
+  ) =>
+    act(() =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "savia-studio-navigation",
+            tenantId: 42,
+            sessionGeneration: getSessionGeneration(),
+            objects: [object],
+            pluginNavigation,
+            objectsUpdatedAt,
+          },
+        }),
+      ),
+    );
+  send(published, publishedNavigation, timestamp);
+  send(previous, previousNavigation, timestamp - 1000);
+  expect(result.current.pluginNavigation).toEqual(publishedNavigation);
+  send(previous, previousNavigation);
+  expect(result.current.pluginNavigation).toEqual(publishedNavigation);
+
+  await act(async () =>
+    finishRead({ data: [previous], pluginNavigation: previousNavigation }),
+  );
+
+  expect(result.current.pluginNavigation).toEqual(publishedNavigation);
+  expect(
+    result.current.children.find((child) => child.group === "objects")?.label,
+  ).toBe(published.label);
+});

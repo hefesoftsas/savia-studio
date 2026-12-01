@@ -1,0 +1,1 @@
+export const PLUGIN_STORE_MAX_BULK_PLUGINS = 200;

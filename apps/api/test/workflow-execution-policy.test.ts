@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { processWorkflows } from "@savia/flows-native/runtime";
+import {
+  processWorkflows,
+  type NativeExecutionPolicy,
+} from "@savia/flows-native/runtime";
 import { nativeExecutionPolicyFromEnvironment } from "../src/workflows";
 
 const bounds = {
@@ -213,6 +216,31 @@ describe("native workflow execution policy configuration", () => {
         nodeCount: 1,
       }),
     ).resolves.toEqual({ allowed: true });
+  });
+
+  it("retains the HTTP status when policy admission receives an error response", async () => {
+    const policy = nativeExecutionPolicyFromEnvironment({
+      CLOUDFLARE_ENV: "preview",
+      SAVIA_FLOWS_EXECUTION_ENABLED: "true",
+      SAVIA_FLOWS_QUOTAS_ENABLED: "true",
+      ...bounds,
+      SAVIA_FLOWS: {
+        fetch: () =>
+          Response.json(
+            { error: "Policy database unavailable" },
+            { status: 503 },
+          ),
+      },
+      SAVIA_FLOWS_BRIDGE_SECRET: "local-test-secret",
+    });
+    await expect(
+      policy?.admit({
+        executionId: "run",
+        organizationId: "org",
+        workflowId: "flow",
+        nodeCount: 1,
+      }),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it("allows cloud execution only with bounded quota enforcement", async () => {

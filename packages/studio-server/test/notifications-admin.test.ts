@@ -269,7 +269,7 @@ it("reports delivery status after dispatch", async () => {
   expect(after.delivered).toBe(2);
 });
 
-it("reopens a completed notice with a failed delivery and clears the retry on success", async () => {
+it("reopens a legacy completed notice with a failed delivery and clears the retry on success", async () => {
   const sentAt = now + 122_000;
   const { eventId } = await sendAdminNotice(
     fixture.db,
@@ -306,6 +306,10 @@ it("reopens a completed notice with a failed delivery and clears the retry on su
     pendingRetries: 0,
   });
 
+  await fixture.db
+    .prepare("UPDATE notification_events SET audience_complete=0 WHERE id=?")
+    .bind(eventId)
+    .run();
   const retriedAt = sentAt + 1000;
   expect(
     await retryAdminEvent(
@@ -337,4 +341,90 @@ it("reopens a completed notice with a failed delivery and clears the retry on su
     failed: 0,
     pendingRetries: 0,
   });
+});
+
+it("retries only failed deliveries after retention and membership changes", async () => {
+  const workspace = {
+    kind: "workspace",
+    id: "domain:retry-retention",
+  } as const;
+  const members = ["alice", "bob"];
+  const memberPolicy: NotificationPolicy = {
+    ...policy,
+    async recipients(event, after, limit) {
+      if (event.scope.id !== workspace.id)
+        return policy.recipients(event, after, limit);
+      const remaining = members.filter((id) => after === null || id > after);
+      const ids = remaining.slice(0, limit);
+      return { ids, nextCursor: remaining.length > limit ? ids.at(-1)! : null };
+    },
+  };
+  const { eventId } = await sendAdminNotice(
+    fixture.db,
+    memberPolicy,
+    "admin",
+    workspace,
+    "retry-after-retention",
+    { ...payload(), audience: { kind: "workspace-members" } },
+    now,
+  );
+  await fixture.db
+    .prepare(
+      "INSERT INTO notification_recipient_retries(event_id,recipient_id,attempts,next_retry,error,status) VALUES(?,'bob',4,0,'Temporary failure','pending')",
+    )
+    .bind(eventId)
+    .run();
+  await processNotifications(
+    fixture.db,
+    {
+      ...memberPolicy,
+      async canReadSource(recipient) {
+        if (recipient === "bob") throw new Error("Temporarily unavailable");
+        return true;
+      },
+    },
+    { now: () => now, workerId: "retained-failure" },
+  );
+  const recipients = async () =>
+    (
+      await fixture.db
+        .prepare(
+          "SELECT recipient_id FROM notification_deliveries WHERE event_id=? ORDER BY recipient_id",
+        )
+        .bind(eventId)
+        .all()
+    ).results;
+  expect(await recipients()).toEqual([{ recipient_id: "alice" }]);
+
+  const retriedAt = now + 181 * 86_400_000;
+  await maintainNotifications(fixture.db, retriedAt);
+  expect(await recipients()).toEqual([]);
+  members.push("carol");
+  await expect(
+    retryAdminEvent(
+      fixture.db,
+      memberPolicy,
+      "admin",
+      workspace.id,
+      eventId,
+      retriedAt,
+    ),
+  ).resolves.toEqual({ retried: 1 });
+  for (let page = 0; page < members.length; page += 1) {
+    await processNotifications(fixture.db, memberPolicy, {
+      now: () => retriedAt,
+      workerId: "retry-after-retention",
+      maxRecipients: 1,
+    });
+  }
+  expect(await recipients()).toEqual([{ recipient_id: "bob" }]);
+  expect(
+    await adminEventStatus(
+      fixture.db,
+      memberPolicy,
+      "admin",
+      workspace.id,
+      eventId,
+    ),
+  ).toMatchObject({ status: "completed", delivered: 1, pendingRetries: 0 });
 });

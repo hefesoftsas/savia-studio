@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationRepository } from "@savia/studio-server/notifications/repository";
+import { WorkflowRepository } from "@savia/studio-server/workflows/repository";
 import type { NoticeScope } from "@savia/studio-shared/notifications";
 import { createApp } from "../src/app";
 import { publicAuthUrls } from "../src/public-origin";
@@ -114,15 +115,17 @@ function request(
 async function seedDelivery(
   principalId: string,
   title: string,
-  kind: "admin-message" | "security-request" = "admin-message",
+  kind:
+    "admin-message" | "security-request" | "workflow-task" = "admin-message",
   scope: NoticeScope = { kind: "account", id: principalId },
+  sourceId = "m1",
 ) {
   const repository = new NotificationRepository(env.DB);
   const { id: eventId } = await repository.accept({
     scope,
     key: `inbox-${principalId}-${title}`,
     actor: { kind: "user", id: "admin" },
-    source: { kind, id: "m1" },
+    source: { kind, id: sourceId },
     title,
     body: "World",
     audience: { kind: "explicit", principals: [principalId] },
@@ -484,6 +487,64 @@ describe("notification inbox routes", () => {
         )
       ).status,
     ).toBe(200);
+  });
+
+  it("refreshes the workflow inbox when its task is resolved in Notifications", async () => {
+    const principal = "principal-inbox";
+    const tenantId = 880091;
+    const scope = { kind: "workspace", id: `tenant:${tenantId}` } as const;
+    await seedWorkspace(tenantId, "notice-task-resolution");
+    const repo = new WorkflowRepository(env.DB, scope.id);
+    const draft = await repo.create(
+      {
+        name: "Task workflow",
+        definition: {
+          trigger: { type: "manual" },
+          nodes: [{ id: "finish", type: "transform", values: {} }],
+        },
+      },
+      principal,
+    );
+    await repo.publish(draft.id, draft.revision, principal);
+    const run = await repo.start(draft.id, {}, principal, "notification-task");
+    await env.DB.prepare(
+      "INSERT INTO workflow_tasks(workspace_id,id,execution_id,node_id,kind,title,assignee) VALUES(?,'notice-task',?,'task','task','Task notice',?)",
+    )
+      .bind(scope.id, run.id, principal)
+      .run();
+    const title = "Linked workflow task";
+    await seedDelivery(principal, title, "workflow-task", scope, "notice-task");
+    const publish = vi.fn();
+    const app = createTestApp({
+      auth: authenticator(principal, [tenantId]),
+      realtime: { publish, issue: vi.fn(), forward: vi.fn() },
+    });
+    const complete = (id: string) =>
+      request(
+        app,
+        `https://savia.test/api/notifications/${encodeURIComponent(id)}/resolve`,
+        { method: "POST" },
+      );
+
+    expect((await complete("missing")).status).toBe(404);
+    expect(publish).not.toHaveBeenCalled();
+    expect((await complete(`delivery-${principal}-${title}`)).status).toBe(200);
+    expect(await repo.inbox(principal)).toMatchObject([
+      { id: "notice-task", status: "done" },
+    ]);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledWith(
+      scope.id,
+      expect.objectContaining({
+        topic: "workflows",
+        collection: "inbox",
+        type: "updated",
+      }),
+    );
+    expect(publish).toHaveBeenCalledWith(
+      `principal:${principal}`,
+      expect.objectContaining({ topic: "notifications", collection: "inbox" }),
+    );
   });
 
   it("returns account navigation for the owner of a security notice", async () => {

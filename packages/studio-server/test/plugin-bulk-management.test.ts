@@ -183,6 +183,16 @@ beforeAll(async () => {
       await platform.env.DB.prepare(sql).run();
     }
   }
+  const relationsTable = migrationStatements(
+    readFileSync("../db/migrations/0001_initial.sql", "utf8"),
+  ).find((statement) =>
+    statement.startsWith('CREATE TABLE "studio_collection_relations"'),
+  );
+  if (!relationsTable)
+    throw new Error(
+      "Collection relationships are missing from the database baseline.",
+    );
+  await platform.env.DB.prepare(relationsTable).run();
 });
 
 afterAll(async () => {
@@ -273,7 +283,7 @@ describe("plugin bulk deactivation and tenant removal", () => {
     expect(recordsBody.data.map((r) => r.name)).toEqual(["FAC-001"]);
   });
 
-  it("keeps collections visible when another enabled plugin owns the same collection", async () => {
+  it("preserves shared plugin collections until the last declaring plugin is removed", async () => {
     const tenant = "bulk-shared-collection";
     const sharedCollection = collectionRequirement(
       "shared_policies",
@@ -338,6 +348,17 @@ describe("plugin bulk deactivation and tenant removal", () => {
       "alpha_only",
     );
 
+    const sharedRecord = await studioApp(tenant).request(
+      "/api/records/shared_policies",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Shared record" }),
+      },
+      platform.env,
+    );
+    expect(sharedRecord.status, await sharedRecord.text()).toBe(201);
+
     const deleted = await studioApp(tenant).request(
       "http://localhost/api/plugin-store/custom.alpha",
       { method: "DELETE" },
@@ -352,7 +373,242 @@ describe("plugin bulk deactivation and tenant removal", () => {
     expect(objectsAfterDelete.data.map((o) => o.name)).not.toContain(
       "alpha_only",
     );
+
+    const records = await studioApp(tenant).request(
+      "/api/records/shared_policies",
+      {},
+      platform.env,
+    );
+    expect(records.status).toBe(200);
+    expect(await records.json()).toMatchObject({
+      data: [{ name: "Shared record" }],
+    });
+
+    const deletedLast = await studioApp(tenant).request(
+      "/api/plugin-store/bulk",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "delete", ids: ["custom.beta"] }),
+      },
+      platform.env,
+    );
+    expect(deletedLast.status).toBe(200);
+    expect(await deletedLast.json()).toMatchObject({
+      data: { deletedObjects: ["shared_policies"] },
+    });
+    expect((await getObjects(tenant)).data).toEqual([]);
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT COUNT(*) AS total FROM studio_records WHERE tenant_id=? AND object_name=?",
+      )
+        .bind(tenant, "shared_policies")
+        .first(),
+    ).toEqual({ total: 0 });
   });
+
+  it("rechecks collection ownership after overlapping plugin deletions", async () => {
+    const tenant = "delete-shared-collection-overlap";
+    const collection = "overlapping_records";
+    for (const id of ["custom.first", "custom.second"]) {
+      await uploadAndInstall(
+        tenant,
+        {
+          format: "savia.extension",
+          formatVersion: 1,
+          id,
+          version: "1.0.0",
+          label: id,
+          description: "Shared collection fixture",
+          requires: [],
+          apiVersion: 1,
+        },
+        {
+          format: "savia.store",
+          formatVersion: 1,
+          collections: [collectionRequirement(collection, "Shared records")],
+        },
+      );
+    }
+    const localApp = studioApp(tenant);
+    const disabled = await localApp.request(
+      "/api/extensions/custom.first",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      },
+      platform.env,
+    );
+    expect(disabled.status).toBe(200);
+
+    const fetchMock = vi.fn(async (): Promise<Response> => {
+      const removedSecond = await localApp.request(
+        "/api/plugin-store/bulk",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "delete", ids: ["custom.second"] }),
+        },
+        platform.env,
+      );
+      expect(removedSecond.status).toBe(200);
+      expect(await removedSecond.json()).toMatchObject({
+        data: { deletedObjects: [] },
+      });
+      return Response.json({
+        data: { id: "custom.first", version: "1.0.0", deleted: true },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const overlapping = await studioApp(tenant, {
+        pluginRegistry: {
+          url: "https://registry.example",
+          token: "fixture-reader",
+          publishToken: "fixture-writer",
+        },
+        canManageExtension: () => true,
+      }).request(
+        "/api/plugin-store/custom.first?registry=true",
+        { method: "DELETE" },
+        platform.env,
+      );
+      expect(overlapping.status, await overlapping.text()).toBe(409);
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const retry = await localApp.request(
+      "/api/plugin-store/custom.first",
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(retry.status, await retry.text()).toBe(200);
+    expect((await getObjects(tenant)).data).toEqual([]);
+  });
+
+  it.each(["single", "bulk"])(
+    "preserves a collection recreated during %s plugin deletion",
+    async (mode) => {
+      const tenant = `plugin-delete-recreation-${mode}`;
+      const plugin = "custom.recreated";
+      const collection = "recreated_records";
+      const app = studioApp(tenant);
+      const manifest = {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: plugin,
+        version: "1.0.0",
+        label: "Original",
+        description: "Recreation fixture",
+        requires: [],
+        apiVersion: 1,
+      };
+      await uploadAndInstall(tenant, manifest, {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [collectionRequirement(collection, "Original")],
+      });
+      if (mode === "single")
+        await uploadAndInstall(
+          tenant,
+          { ...manifest, version: "2.0.0" },
+          {
+            format: "savia.store",
+            formatVersion: 1,
+            collections: [],
+          },
+        );
+
+      const deletePlugin = (deleteFromRegistry = false) => {
+        const host = deleteFromRegistry
+          ? studioApp(tenant, {
+              pluginRegistry: {
+                url: "https://registry.example",
+                token: "fixture-reader",
+                publishToken: "fixture-writer",
+              },
+              canManageExtension: () => true,
+            })
+          : app;
+        return mode === "single"
+          ? host.request(
+              `/api/plugin-store/${plugin}?version=1.0.0${deleteFromRegistry ? "&registry=true" : ""}`,
+              { method: "DELETE" },
+              platform.env,
+            )
+          : host.request(
+              "/api/plugin-store/bulk",
+              {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  action: "delete",
+                  ids: [plugin],
+                  deleteFromRegistry,
+                }),
+              },
+              platform.env,
+            );
+      };
+      const fetchMock = vi.fn(async () => {
+        const removed = await app.request(
+          `/api/objects/${collection}`,
+          { method: "DELETE" },
+          platform.env,
+        );
+        expect(removed.status, await removed.text()).toBe(200);
+        const recreated = await app.request(
+          "/api/objects",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(
+              collectionRequirement(collection, "Replacement").object,
+            ),
+          },
+          platform.env,
+        );
+        expect(recreated.status, await recreated.text()).toBe(201);
+        const record = await app.request(
+          `/api/records/${collection}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "Keep the replacement" }),
+          },
+          platform.env,
+        );
+        expect(record.status, await record.text()).toBe(201);
+        return Response.json({
+          data: { id: plugin, version: "1.0.0", deleted: true },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const stale = await deletePlugin(true);
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await fetchMock.mock.results[0].value;
+        expect(stale.status, await stale.text()).toBe(409);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const retry = await deletePlugin();
+      expect(retry.status, await retry.text()).toBe(200);
+      const records = await app.request(
+        `/api/records/${collection}`,
+        {},
+        platform.env,
+      );
+      expect(records.status).toBe(200);
+      expect(await records.json()).toMatchObject({
+        data: [{ name: "Keep the replacement" }],
+      });
+    },
+  );
 
   it("removes owned studio_objects only when the last version is deleted via single DELETE", async () => {
     const tenant = "single-delete-versions";
@@ -669,6 +925,128 @@ describe("plugin bulk deactivation and tenant removal", () => {
     expect(objects.pluginNavigation).toBeUndefined();
   });
 
+  it.each(["bulk", "single"])(
+    "rolls back %s tenant plugin deletion when collection cleanup fails",
+    async (mode) => {
+      const tenant = `plugin-delete-rollback-${mode}`;
+      const plugin = "custom.rollback";
+      const collection = "rollback_records";
+      const db = platform.env.DB;
+      const app = studioApp(tenant);
+      await uploadAndInstall(
+        tenant,
+        {
+          format: "savia.extension",
+          formatVersion: 1,
+          id: plugin,
+          version: "1.0.0",
+          label: "Rollback fixture",
+          description: "Verifies that collection cleanup is atomic",
+          requires: [],
+          apiVersion: 1,
+        },
+        {
+          format: "savia.store",
+          formatVersion: 1,
+          collections: [collectionRequirement(collection, "Records")],
+        },
+      );
+      const record = await app.request(
+        `/api/records/${collection}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "Keep on failure" }),
+        },
+        platform.env,
+      );
+      expect(record.status, await record.text()).toBe(201);
+      if (mode === "single") {
+        const disabled = await app.request(
+          `/api/extensions/${plugin}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled: false }),
+          },
+          platform.env,
+        );
+        expect(disabled.status, await disabled.text()).toBe(200);
+      }
+      const deletePlugin = () =>
+        mode === "bulk"
+          ? app.request(
+              "/api/plugin-store/bulk",
+              {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ action: "delete", ids: [plugin] }),
+              },
+              platform.env,
+            )
+          : app.request(
+              `/api/plugin-store/${plugin}`,
+              { method: "DELETE" },
+              platform.env,
+            );
+      await db
+        .prepare(
+          `CREATE TRIGGER reject_plugin_collection_delete BEFORE DELETE ON studio_objects
+           WHEN OLD.tenant_id='${tenant}' AND OLD.name='rollback_records'
+           BEGIN SELECT RAISE(ABORT, 'fixture collection cleanup failure'); END`,
+        )
+        .run();
+      try {
+        const failed = await deletePlugin();
+        expect(failed.status, await failed.text()).toBe(500);
+        expect(
+          await db
+            .prepare(
+              "SELECT version FROM plugin_store_artifacts WHERE tenant_id=? AND id=?",
+            )
+            .bind(tenant, plugin)
+            .first(),
+        ).toEqual({ version: "1.0.0" });
+        expect(
+          await db
+            .prepare(
+              "SELECT enabled FROM studio_extension_installations WHERE tenant_id=? AND id=?",
+            )
+            .bind(tenant, plugin)
+            .first(),
+        ).toEqual({ enabled: mode === "bulk" ? 1 : 0 });
+        expect(
+          await db
+            .prepare(
+              "SELECT count(*) AS total FROM studio_records WHERE tenant_id=? AND object_name=?",
+            )
+            .bind(tenant, collection)
+            .first(),
+        ).toEqual({ total: 1 });
+        expect(
+          await db
+            .prepare(
+              "SELECT count(*) AS total FROM studio_audit WHERE tenant_id=? AND action='plugin.deleted'",
+            )
+            .bind(tenant)
+            .first(),
+        ).toEqual({ total: 0 });
+      } finally {
+        await db.prepare("DROP TRIGGER reject_plugin_collection_delete").run();
+      }
+      const retried = await deletePlugin();
+      expect(retried.status, await retried.text()).toBe(200);
+      expect(
+        await db
+          .prepare(
+            "SELECT name FROM studio_objects WHERE tenant_id=? AND name=?",
+          )
+          .bind(tenant, collection)
+          .first(),
+      ).toBeNull();
+    },
+  );
+
   it("blocks bulk action with 409 when an unselected active plugin or solution depends on a selection", async () => {
     const tenant = "bulk-dependency-conflict";
     await uploadAndInstall(
@@ -759,6 +1137,249 @@ describe("plugin bulk deactivation and tenant removal", () => {
     );
     expect(conflictSol.status).toBe(409);
   });
+
+  it.each(["extension", "solution"])(
+    "preserves a plugin when an active %s starts depending on it during deletion",
+    async (dependentType) => {
+      const tenant = `bulk-new-${dependentType}-dependency`;
+      const plugin = "custom.provider";
+      const dependent = "custom.consumer";
+      const app = studioApp(tenant);
+      const manifest = {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: plugin,
+        version: "1.0.0",
+        label: "Provider",
+        description: "Dependency fixture",
+        requires: [],
+        apiVersion: 1,
+      };
+      const store = {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [],
+      };
+      await uploadAndInstall(tenant, manifest, store);
+      const requestDeletion = (
+        host: ReturnType<typeof studioApp>,
+        deleteFromRegistry: boolean,
+      ) =>
+        host.request(
+          "/api/plugin-store/bulk",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "delete",
+              ids: [plugin],
+              deleteFromRegistry,
+            }),
+          },
+          platform.env,
+        );
+      const fetchMock = vi.fn(async () => {
+        if (dependentType === "extension") {
+          await uploadAndInstall(
+            tenant,
+            {
+              ...manifest,
+              id: dependent,
+              label: "Consumer",
+              requires: [plugin],
+            },
+            store,
+          );
+        } else {
+          const installed = await app.request(
+            "/api/solutions/install",
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                format: "savia.solution",
+                formatVersion: 1,
+                id: dependent,
+                version: "1.0.0",
+                label: "Consumer",
+                description: "Solution dependency fixture",
+                requires: [plugin],
+                objects: [
+                  collectionRequirement("solution_object", "Solution object")
+                    .object,
+                ],
+              }),
+            },
+            platform.env,
+          );
+          expect(installed.status, await installed.text()).toBe(200);
+        }
+        return Response.json({
+          data: { id: plugin, version: "1.0.0", deleted: true },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const overlapping = await requestDeletion(
+          studioApp(tenant, {
+            pluginRegistry: {
+              url: "https://registry.example",
+              token: "fixture-reader",
+              publishToken: "fixture-writer",
+            },
+            canManageExtension: () => true,
+          }),
+          true,
+        );
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await fetchMock.mock.results[0].value;
+        expect(overlapping.status, await overlapping.text()).toBe(409);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      const installedProvider = await platform.env.DB.prepare(
+        "SELECT enabled FROM studio_extension_installations WHERE tenant_id=? AND id=?",
+      )
+        .bind(tenant, plugin)
+        .first();
+      expect(installedProvider).toEqual({ enabled: 1 });
+      const retry = await requestDeletion(app, false);
+      expect(retry.status).toBe(409);
+      expect(await retry.text()).toContain(dependent);
+    },
+  );
+
+  it("does not treat a compiled dependent as a Store plugin selected for deletion", async () => {
+    const tenant = "bulk-delete-compiled-dependent";
+    const provider = "custom.provider";
+    const dependent = "compiled.consumer";
+    await uploadAndInstall(
+      tenant,
+      {
+        format: "savia.extension",
+        formatVersion: 1,
+        id: provider,
+        version: "1.0.0",
+        label: "Provider",
+        description: "Store plugin fixture",
+        requires: [],
+        apiVersion: 1,
+      },
+      { format: "savia.store", formatVersion: 1, collections: [] },
+    );
+    // Compiled extensions have an installation but no tenant Store artifact.
+    await platform.env.DB.prepare(
+      `INSERT INTO studio_extension_installations(tenant_id,id,version,enabled,manifest)
+       VALUES(?,?,'1.0.0',1,?)`,
+    )
+      .bind(tenant, dependent, JSON.stringify({ requires: [provider] }))
+      .run();
+    const deletion = await studioApp(tenant).request(
+      "/api/plugin-store/bulk",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "delete", ids: [provider, dependent] }),
+      },
+      platform.env,
+    );
+    expect(deletion.status).toBe(409);
+    expect(await deletion.text()).toContain(dependent);
+  });
+
+  it.each(["bulk", "single", "all-versions"])(
+    "preserves versions uploaded while a %s deletion is pending",
+    async (mode) => {
+      const tenant = `plugin-delete-new-version-${mode}`;
+      const id = "custom.version-race";
+      const app = studioApp(tenant);
+      const manifest = {
+        format: "savia.extension",
+        formatVersion: 1,
+        id,
+        version: "1.0.0",
+        label: "Original",
+        description: "Version race fixture",
+        requires: [],
+        apiVersion: 1,
+      };
+      const store = {
+        format: "savia.store",
+        formatVersion: 1,
+        collections: [],
+      };
+      await uploadAndInstall(tenant, manifest, store, false);
+      const currentVersions = () =>
+        platform.env.DB.prepare(
+          "SELECT version,sha256 FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
+        )
+          .bind(tenant, id)
+          .all<{ version: string; sha256: string }>();
+      const original = (await currentVersions()).results[0];
+      const newVersion = mode === "single" ? "1.0.0" : "2.0.0";
+      let expected: (typeof original)[] = [];
+      const fetchMock = vi.fn(async () => {
+        if (mode === "single") {
+          const removedOriginal = await app.request(
+            `/api/plugin-store/${id}?version=1.0.0`,
+            { method: "DELETE" },
+            platform.env,
+          );
+          expect(removedOriginal.status, await removedOriginal.text()).toBe(
+            200,
+          );
+        }
+        await uploadAndInstall(
+          tenant,
+          { ...manifest, version: newVersion, label: "New upload" },
+          store,
+          false,
+        );
+        expected = (await currentVersions()).results;
+        expect(
+          expected.find(({ version }) => version === newVersion)?.sha256,
+        ).not.toBe(original.sha256);
+        return Response.json({ data: { id, version: "1.0.0", deleted: true } });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const host = studioApp(tenant, {
+          pluginRegistry: {
+            url: "https://registry.example",
+            token: "fixture-reader",
+            publishToken: "fixture-writer",
+          },
+          canManageExtension: () => true,
+        });
+        const stale =
+          mode === "bulk"
+            ? await host.request(
+                "/api/plugin-store/bulk",
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    action: "delete",
+                    ids: [id],
+                    deleteFromRegistry: true,
+                  }),
+                },
+                platform.env,
+              )
+            : await host.request(
+                `/api/plugin-store/${id}?registry=true${mode === "single" ? "&version=1.0.0" : ""}`,
+                { method: "DELETE" },
+                platform.env,
+              );
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await fetchMock.mock.results[0].value;
+        expect(stale.status, await stale.text()).toBe(409);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect((await currentVersions()).results).toEqual(expected);
+    },
+  );
 
   it("rejects unauthorized bulk mutations with 403", async () => {
     const tenant = "bulk-auth";
@@ -898,6 +1519,113 @@ describe("plugin bulk deactivation and tenant removal", () => {
     };
     expect(recordsJson.data.map((r) => r.name)).toEqual(["Keep me"]);
   });
+
+  it.each(["field", "relationship"])(
+    "preserves a collection when a %s starts referencing it during deletion",
+    async (kind) => {
+      const tenant = `plugin-delete-new-${kind}`;
+      const target = "plugin_target";
+      const source = "workspace_source";
+      const id = "custom.target";
+      const app = studioApp(tenant);
+      await uploadAndInstall(
+        tenant,
+        {
+          format: "savia.extension",
+          formatVersion: 1,
+          id,
+          version: "1.0.0",
+          label: "Target",
+          description: "Collection relation fixture",
+          requires: [],
+          apiVersion: 1,
+        },
+        {
+          format: "savia.store",
+          formatVersion: 1,
+          collections: [collectionRequirement(target, "Target")],
+        },
+      );
+      const removePlugin = (
+        host: ReturnType<typeof studioApp>,
+        registry: boolean,
+      ) =>
+        host.request(
+          "/api/plugin-store/bulk",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "delete",
+              ids: [id],
+              deleteFromRegistry: registry,
+            }),
+          },
+          platform.env,
+        );
+      const fetchMock = vi.fn(async () => {
+        const object = collectionRequirement(source, "User collection").object;
+        const config =
+          kind === "field"
+            ? {
+                ...object.config,
+                fields: {
+                  ...object.config.fields,
+                  target: {
+                    type: "Dropdown",
+                    label: "Reference",
+                    config: { relation: target },
+                  },
+                },
+                fieldOrder: [...object.config.fieldOrder, "target"],
+              }
+            : object.config;
+        const created = await app.request(
+          "/api/objects",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ...object, config }),
+          },
+          platform.env,
+        );
+        expect(created.status, await created.text()).toBe(201);
+        if (kind === "relationship")
+          await platform.env.DB.prepare(
+            `INSERT INTO studio_collection_relations(tenant_id,id,source_object,target_object,source_label,target_label,cardinality)
+             VALUES(?,'relation-created-during-deletion',?,?,'Source','Target','many-to-many')`,
+          )
+            .bind(tenant, source, target)
+            .run();
+        return Response.json({ data: { id, version: "1.0.0", deleted: true } });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const stale = await removePlugin(
+          studioApp(tenant, {
+            pluginRegistry: {
+              url: "https://registry.example",
+              token: "fixture-reader",
+              publishToken: "fixture-writer",
+            },
+            canManageExtension: () => true,
+          }),
+          true,
+        );
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await fetchMock.mock.results[0].value;
+        expect(stale.status, await stale.text()).toBe(409);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(
+        (await getObjects(tenant)).data.map(({ name }) => name).sort(),
+      ).toEqual([target, source].sort());
+      const retried = await removePlugin(app, false);
+      expect(retried.status).toBe(409);
+      expect(await retried.text()).toContain(source);
+    },
+  );
 
   it("rejects deletion with 409 when a surviving collection references a provisioned target, while allowing co-deleted related plugins", async () => {
     const tenant = "bulk-surviving-relations";

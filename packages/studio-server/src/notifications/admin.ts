@@ -184,7 +184,10 @@ export async function retryAdminEvent(
     db
       .prepare(
         `UPDATE notification_events
-         SET status='pending',cursor=NULL,next_retry=?,lease_token=NULL,lease_until=0,error=NULL
+         SET status='pending',
+             cursor=CASE WHEN status='completed' OR audience_complete=1 THEN NULL ELSE cursor END,
+             audience_complete=CASE WHEN status='completed' THEN 1 ELSE audience_complete END,
+             next_retry=?,lease_token=NULL,lease_until=0,error=NULL
          WHERE id=? AND status<>'processing'
            AND (status='failed' OR EXISTS (
              SELECT 1 FROM notification_recipient_retries

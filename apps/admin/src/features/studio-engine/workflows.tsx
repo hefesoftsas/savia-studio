@@ -1,8 +1,13 @@
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import { WorkflowWebhookSettings } from "./workflow-webhooks";
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +28,7 @@ import {
   workflowDraftSchema,
   type WorkflowDefinition,
   type WorkflowNode,
+  type WorkflowTriggerSummary,
   type WorkflowValue,
 } from "@savia/studio-shared/workflows";
 import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
@@ -45,7 +51,15 @@ type Draft = {
   definition: WorkflowDefinition;
   enabled: number;
   published_version?: string | null;
+  published_trigger?: WorkflowTriggerSummary | null;
 };
+type DraftEditor = {
+  session: symbol;
+  draft: Draft;
+  dirty: boolean;
+  notice?: string;
+};
+type WorkflowPage = { data: Draft[]; nextCursor?: string | null };
 type Run = {
   id: string;
   status: string;
@@ -181,17 +195,19 @@ function WorkspaceWorkflows({
       o.config.studio.collection.kind === "crm",
   );
   const client = useQueryClient(),
-    [draft, setDraft] = useState<Draft | null>(null),
+    [editor, setEditor] = useState<DraftEditor | null>(null),
     [selected, setSelected] = useState("step_1"),
-    [dirty, setDirty] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [kind, setKind] = useState<WorkflowNode["type"]>("transform"),
     [runId, setRunId] = useState<string | null>(null),
-    [manualData, setManualData] = useState<Record<string, WorkflowValue>>({}),
-    [notice, setNotice] = useState(""),
-    [remoteDraft, setRemoteDraft] = useState<Draft | null>(null),
-    [remoteDeleted, setRemoteDeleted] = useState(false);
+    [manualInputValues, setManualInputValues] = useState<{
+      version: Draft["published_version"];
+      values: Record<string, WorkflowValue>;
+    } | null>(null),
+    [notice, setNotice] = useState("");
+  const draft = editor?.draft ?? null;
+  const dirty = editor?.dirty ?? false;
   const bundles = useQuery({
     queryKey: ["workflow-bundles", scope],
     queryFn: () =>
@@ -205,10 +221,20 @@ function WorkspaceWorkflows({
         }[];
       }>("/workflow-bundles"),
   });
-  const list = useQuery({
-    queryKey: ["workflows", scope],
-    queryFn: () => api<{ data: Draft[] }>("/workflows"),
+  const listKey = ["workflows", scope] as const;
+  const list = useInfiniteQuery({
+    queryKey: listKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api<WorkflowPage>(
+        pageParam
+          ? `/workflows?${new URLSearchParams({ cursor: pageParam })}`
+          : "/workflows",
+      ),
+    getNextPageParam: (page) => page.nextCursor ?? null,
   });
+  const flows = list.data?.pages.flatMap((page) => page.data);
+  const flowCount = flows && `${flows.length}${list.hasNextPage ? "+" : ""}`;
   const history = useQuery({
     queryKey: ["workflow-history", scope, draft?.id],
     enabled: !!draft?.id,
@@ -226,27 +252,72 @@ function WorkspaceWorkflows({
         data: { id: string; title: string; kind: string; status: string }[];
       }>("/workflow-inbox"),
   });
-  useEffect(() => {
-    if (!draft?.id || !list.data) {
-      setRemoteDraft(null);
-      setRemoteDeleted(false);
-      return;
-    }
-    const latest = list.data.data.find((flow) => flow.id === draft.id);
-    if (!latest) {
-      setRemoteDraft(null);
-      setRemoteDeleted(true);
-    } else if (latest.revision > draft.revision) {
-      setRemoteDraft(latest);
-      setRemoteDeleted(false);
-    } else {
-      setRemoteDraft(null);
-      setRemoteDeleted(false);
-    }
-  }, [draft?.id, draft?.revision, list.data]);
-  const change = (next: Draft) => {
-    setDraft(next);
-    setDirty(true);
+  const listed = draft?.id
+    ? flows?.find((flow) => flow.id === draft.id)
+    : undefined;
+  const remoteDraft =
+    draft && listed && listed.revision > draft.revision ? listed : undefined;
+  const remoteDeleted = Boolean(
+    draft?.id &&
+    !listed &&
+    list.isSuccess &&
+    !list.hasNextPage &&
+    !list.isFetching &&
+    !busy,
+  );
+  const lifecycle =
+    draft && listed && listed.revision >= draft.revision ? listed : draft;
+  const enabled = Boolean(lifecycle?.enabled);
+  const publishedVersion = lifecycle?.published_version;
+  const change = (edit: (draft: Draft) => Draft) => {
+    setEditor((current) => {
+      if (!current || current.session !== editor?.session) return current;
+      const next = edit(current.draft);
+      return next === current.draft
+        ? current
+        : { ...current, draft: next, dirty: true, notice: undefined };
+    });
+    setNotice("");
+  };
+  const acceptDraft = async (
+    saved: Draft,
+    acceptedRevision: number,
+    message?: string,
+  ) => {
+    // An earlier list read may have started before this write committed.
+    await client.cancelQueries({ queryKey: listKey, exact: true });
+    client.setQueryData<InfiniteData<WorkflowPage>>(
+      listKey,
+      (cached) =>
+        cached && {
+          ...cached,
+          pages: cached.pages.map((page) => ({
+            ...page,
+            data: page.data.map((flow) =>
+              flow.id === saved.id && flow.revision <= saved.revision
+                ? saved
+                : flow,
+            ),
+          })),
+        },
+    );
+    setEditor((current) => {
+      if (!current || current.session !== editor?.session) return current;
+      if (current.draft === draft)
+        return { ...current, draft: saved, dirty: false, notice: message };
+
+      return {
+        ...current,
+        draft: {
+          ...saved,
+          // A later server revision can contain another editor's saved changes.
+          revision: Math.min(saved.revision, acceptedRevision),
+          name: current.draft.name,
+          definition: current.draft.definition,
+        },
+        notice: undefined,
+      };
+    });
     setNotice("");
   };
   const request = async (action: () => Promise<void>) => {
@@ -254,7 +325,7 @@ function WorkspaceWorkflows({
     setBusy(true);
     try {
       await action();
-      await client.invalidateQueries({ queryKey: ["workflows", scope] });
+      await client.invalidateQueries({ queryKey: listKey });
       await client.invalidateQueries({ queryKey: ["workflow-history", scope] });
       await client.invalidateQueries({
         queryKey: ["workflow-execution", scope],
@@ -283,37 +354,47 @@ function WorkspaceWorkflows({
         draft!.id ? "PUT" : "POST",
         { ...parsed.data, ...(draft!.id ? { revision: draft!.revision } : {}) },
       );
-      setDraft(response.data);
-      setDirty(false);
-      setNotice(t("Borrador guardado. Publica cuando esté listo."));
+      await acceptDraft(
+        response.data,
+        draft!.revision + 1,
+        t("Borrador guardado. Publica cuando esté listo."),
+      );
     });
   const choose = (next: Draft) => {
     manualAttempt.current = null;
-    setDraft(next);
+    setEditor({ session: Symbol(), draft: next, dirty: !next.id });
     setSelected(next.definition.nodes[0]?.id ?? "");
-    setDirty(!next.id);
     setError("");
     setNotice("");
     setRunId(null);
-    setManualData({});
-    setRemoteDraft(null);
-    setRemoteDeleted(false);
+    setManualInputValues(null);
   };
   const node = draft?.definition.nodes.find((n) => n.id === selected);
-  const trigger = draft?.definition.trigger;
-  const manualObject =
-    trigger?.type === "manual"
-      ? objects.find((o) => o.name === trigger.collection)
-      : undefined;
+  // Older hosts omit the summary. The saved trigger is usable only
+  // when the saved revision is itself published.
+  const triggerSummary = lifecycle?.published_trigger;
+  const publishedTrigger =
+    triggerSummary === undefined &&
+    publishedVersion === `${lifecycle?.id}:${lifecycle?.revision}`
+      ? lifecycle?.definition.trigger
+      : triggerSummary;
+  const runTrigger = publishedVersion
+    ? publishedTrigger
+    : draft?.definition.trigger;
+  const manualInput = runTrigger?.type === "manual" ? runTrigger : null;
+  const manualObject = objects.find((o) => o.name === manualInput?.collection);
+  const manualData =
+    manualInputValues && manualInputValues.version === publishedVersion
+      ? manualInputValues.values
+      : {};
   return (
     <section className="wf-root" aria-label={t("Flujos de trabajo")}>
       <header className="wf-toolbar">
         <div className="wf-title">
           <h2>
             {t("Flujos de trabajo")}
-            {typeof list.data?.data.length === "number" &&
-            list.data.data.length > 0 ? (
-              <span className="wf-count">{list.data.data.length}</span>
+            {flows?.length ? (
+              <span className="wf-count">{flowCount}</span>
             ) : null}
           </h2>
           <p className="wf-muted">
@@ -326,27 +407,26 @@ function WorkspaceWorkflows({
         </Button>
       </header>
       <WorkflowError
-        error={error || errorText(list.error)}
+        error={
+          error || (list.isFetchNextPageError ? "" : errorText(list.error))
+        }
         retryLabel={t("Reintentar")}
         onRetry={() => {
           setError("");
           void list.refetch();
         }}
       />
-      {notice ? (
+      {notice || editor?.notice ? (
         <p role="status" className="wf-notice">
-          {notice}
+          {notice || editor?.notice}
         </p>
       ) : null}
       <RemoteChangesNotice
         changed={Boolean(remoteDraft || remoteDeleted)}
+        disabled={busy}
         reload={() => {
           if (remoteDraft) choose(remoteDraft);
-          else {
-            setDraft(null);
-            setDirty(false);
-            setRemoteDeleted(false);
-          }
+          else setEditor(null);
         }}
       />
       {list.isPending ? (
@@ -430,14 +510,12 @@ function WorkspaceWorkflows({
         <aside className="wf-list" aria-label={t("Flujos guardados")}>
           <div className="wf-list-head">
             <span className="wf-list-title">{t("Flujos guardados")}</span>
-            {typeof list.data?.data.length === "number" ? (
-              <span className="wf-count">{list.data.data.length}</span>
-            ) : null}
+            {flows ? <span className="wf-count">{flowCount}</span> : null}
           </div>
           {list.isPending ? (
             <FlowListSkeleton label={t("Cargando flujos…")} />
           ) : null}
-          {!list.isPending && !list.error && list.data?.data.length === 0 ? (
+          {!list.isPending && !list.error && flows?.length === 0 ? (
             <div className="wf-list-empty">
               <span className="wf-list-empty-icon" aria-hidden="true">
                 <GitBranch size={18} />
@@ -449,7 +527,7 @@ function WorkspaceWorkflows({
               </p>
             </div>
           ) : null}
-          {list.data?.data.map((flow) => {
+          {flows?.map((flow) => {
             const active = draft?.id === flow.id;
             return (
               <button
@@ -488,6 +566,26 @@ function WorkspaceWorkflows({
               </button>
             );
           })}
+          {list.isFetchNextPageError && !list.isFetchingNextPage ? (
+            <WorkflowError
+              error={list.error}
+              retryLabel={t("Reintentar")}
+              onRetry={() => void list.fetchNextPage()}
+            />
+          ) : list.hasNextPage ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="w-full"
+              disabled={busy || list.isFetching}
+              aria-busy={list.isFetchingNextPage}
+              onClick={() => void list.fetchNextPage()}
+            >
+              {list.isFetchingNextPage
+                ? t("Cargando flujos…")
+                : t("Cargar más flujos")}
+            </Button>
+          ) : null}
         </aside>
         {draft ? (
           <div className="wf-detail">
@@ -496,7 +594,10 @@ function WorkspaceWorkflows({
                 {t("Nombre del flujo")}
                 <Input
                   value={draft.name}
-                  onChange={(e) => change({ ...draft, name: e.target.value })}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    change((current) => ({ ...current, name }));
+                  }}
                 />
               </label>
               <div className="wf-actions">
@@ -509,14 +610,9 @@ function WorkspaceWorkflows({
                     variant="ghost"
                     disabled={busy}
                     onClick={() => {
-                      const saved = list.data?.data.find(
-                        (f) => f.id === draft.id,
-                      );
+                      const saved = flows?.find((f) => f.id === draft.id);
                       if (saved) choose(saved);
-                      else {
-                        setDraft(null);
-                        setDirty(false);
-                      }
+                      else setEditor(null);
                     }}
                   >
                     {t("Descartar cambios")}
@@ -532,14 +628,17 @@ function WorkspaceWorkflows({
                         "POST",
                         { revision: draft.revision },
                       );
-                      setDraft(result.data);
-                      setNotice(t("Versión publicada y activa."));
+                      await acceptDraft(
+                        result.data,
+                        draft.revision,
+                        t("Versión publicada y activa."),
+                      );
                     })
                   }
                 >
                   {t("Publicar")}
                 </Button>
-                {draft.published_version ? (
+                {publishedVersion ? (
                   <Button
                     variant="outline"
                     disabled={busy || dirty}
@@ -548,13 +647,13 @@ function WorkspaceWorkflows({
                         const result = await api<{ data: Draft }>(
                           `/workflows/${draft.id}/enabled`,
                           "POST",
-                          { enabled: !draft.enabled },
+                          { enabled: !enabled },
                         );
-                        setDraft(result.data);
+                        await acceptDraft(result.data, draft.revision);
                       })
                     }
                   >
-                    {draft.enabled ? t("Desactivar") : t("Activar")}
+                    {enabled ? t("Desactivar") : t("Activar")}
                   </Button>
                 ) : null}
               </div>
@@ -569,14 +668,12 @@ function WorkspaceWorkflows({
               </span>
               <span
                 className={
-                  draft.enabled
-                    ? "wf-badge wf-badge-ok"
-                    : "wf-badge wf-badge-muted"
+                  enabled ? "wf-badge wf-badge-ok" : "wf-badge wf-badge-muted"
                 }
               >
-                {draft.enabled ? t("Versión publicada activa") : t("Inactivo")}
+                {enabled ? t("Versión publicada activa") : t("Inactivo")}
               </span>
-              {draft.published_version ? (
+              {publishedVersion ? (
                 <span className="wf-badge wf-badge-muted">
                   {t("Publicado")}
                 </span>
@@ -592,9 +689,15 @@ function WorkspaceWorkflows({
             <TriggerEditor
               definition={draft.definition}
               objects={native}
-              onChange={(definition) => change({ ...draft, definition })}
+              onChange={({ trigger }) =>
+                change((current) => ({
+                  ...current,
+                  definition: { ...current.definition, trigger },
+                }))
+              }
             />
-            {draft.definition.trigger.type === "webhook" ? (
+            {draft.definition.trigger.type === "webhook" ||
+            publishedTrigger?.type === "webhook" ? (
               draft.id ? (
                 <WorkflowWebhookSettings key={draft.id} workflowId={draft.id} />
               ) : (
@@ -678,17 +781,20 @@ function WorkspaceWorkflows({
                         `step_${n}`,
                         native[0]?.name ?? "",
                       );
-                      const nodes = draft.definition.nodes.map((s, i) =>
-                        i === draft.definition.nodes.length - 1 && !s.next
-                          ? { ...s, next: added.id }
-                          : s,
-                      );
-                      change({
-                        ...draft,
-                        definition: {
-                          ...draft.definition,
-                          nodes: [...nodes, added],
-                        },
+                      change((current) => {
+                        const existing = current.definition.nodes;
+                        const nodes = existing.map((step, index) =>
+                          index === existing.length - 1 && !step.next
+                            ? { ...step, next: added.id }
+                            : step,
+                        );
+                        return {
+                          ...current,
+                          definition: {
+                            ...current.definition,
+                            nodes: [...nodes, added],
+                          },
+                        };
                       });
                       setSelected(added.id);
                     }}
@@ -705,15 +811,25 @@ function WorkspaceWorkflows({
                       node={node}
                       definition={draft.definition}
                       objects={native}
-                      onChange={(next) =>
-                        change({
-                          ...draft,
-                          definition: {
-                            ...draft.definition,
-                            nodes: draft.definition.nodes.map((n) =>
-                              n.id === node.id ? next : n,
-                            ),
-                          },
+                      onChange={(patch) =>
+                        change((current) => {
+                          if (
+                            !current.definition.nodes.some(
+                              (step) => step.id === node.id,
+                            )
+                          )
+                            return current;
+                          return {
+                            ...current,
+                            definition: {
+                              ...current.definition,
+                              nodes: current.definition.nodes.map((step) =>
+                                step.id === node.id
+                                  ? ({ ...step, ...patch } as WorkflowNode)
+                                  : step,
+                              ),
+                            },
+                          };
                         })
                       }
                     />
@@ -721,21 +837,28 @@ function WorkspaceWorkflows({
                       variant="ghost"
                       disabled={draft.definition.nodes.length === 1}
                       onClick={() => {
-                        const nodes = draft.definition.nodes
-                          .filter((n) => n.id !== node.id)
-                          .map((n) => ({
-                            ...n,
-                            ...(n.next === node.id ? { next: node.next } : {}),
-                            ...(n.type === "condition" &&
-                            n.otherwise === node.id
-                              ? { otherwise: node.next }
-                              : {}),
-                          }));
-                        change({
-                          ...draft,
-                          definition: { ...draft.definition, nodes },
+                        change((current) => {
+                          const nodes = current.definition.nodes
+                            .filter((n) => n.id !== node.id)
+                            .map((n) => ({
+                              ...n,
+                              ...(n.next === node.id
+                                ? { next: node.next }
+                                : {}),
+                              ...(n.type === "condition" &&
+                              n.otherwise === node.id
+                                ? { otherwise: node.next }
+                                : {}),
+                            }));
+                          return {
+                            ...current,
+                            definition: { ...current.definition, nodes },
+                          };
                         });
-                        setSelected(nodes[0].id);
+                        setSelected(
+                          draft.definition.nodes.find((n) => n.id !== node.id)!
+                            .id,
+                        );
                       }}
                     >
                       {t("Quitar paso")}
@@ -744,7 +867,7 @@ function WorkspaceWorkflows({
                 ) : null}
               </div>
             </div>
-            {draft.definition.trigger.type === "manual" ? (
+            {manualInput ? (
               <section className="wf-manual">
                 <h3>{t("Ejecución manual")}</h3>
                 <p className="wf-muted">
@@ -760,18 +883,21 @@ function WorkspaceWorkflows({
                         value={manualData[key] ?? ""}
                         variables={[]}
                         onChange={(v) =>
-                          setManualData({ ...manualData, [key]: v })
+                          setManualInputValues({
+                            version: publishedVersion,
+                            values: { ...manualData, [key]: v },
+                          })
                         }
                       />
                     ))
                   : null}
                 <Button
-                  disabled={busy || dirty || !draft.enabled}
+                  disabled={busy || dirty || !enabled}
                   onClick={() =>
                     request(async () => {
                       const fingerprint = JSON.stringify([
                         draft.id,
-                        draft.published_version,
+                        publishedVersion,
                         manualData,
                       ]);
                       if (manualAttempt.current?.fingerprint !== fingerprint)
@@ -782,7 +908,14 @@ function WorkspaceWorkflows({
                       const result = await api<{ data: Run }>(
                         `/workflows/${draft.id}/start`,
                         "POST",
-                        { data: manualData, key: manualAttempt.current.key },
+                        {
+                          data: manualData,
+                          key: manualAttempt.current.key,
+                          ...(triggerSummary?.type === "manual" &&
+                          publishedVersion
+                            ? { expectedVersion: publishedVersion }
+                            : {}),
+                        },
                       );
                       manualAttempt.current = null;
                       setRunId(result.data.id);

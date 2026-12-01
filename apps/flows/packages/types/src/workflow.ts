@@ -415,6 +415,8 @@ export interface WorkflowExecution {
   workflowName?: string;
   status: WorkflowExecutionStatus;
   error?: string;
+  /** The execution policy rejected admission before any workflow nodes ran. */
+  admissionRejected?: true;
   nodeExecutions: NodeExecution[];
   /** Timestamp when execution actually started */
   startedAt?: Date;

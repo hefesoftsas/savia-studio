@@ -14,6 +14,7 @@ import { WorkflowStore } from "./stores/workflow-store";
 import { isCreditExhausted } from "./utils/credits";
 import {
   flushSaviaCollectionEventBatch,
+  SAVIA_COLLECTION_BATCH_MAX_RETRY_MS,
   SAVIA_COLLECTION_BATCH_WAKEUP,
 } from "./services/collection-event-batches";
 
@@ -24,8 +25,22 @@ const TERMINAL_EXECUTION_STATUSES = new Set([
   "exhausted",
 ]);
 
-function retryMessage(message: Message, reason: string): void {
-  const delaySeconds = queueRetryDelaySeconds(message.attempts);
+function retryMessage(
+  message: Message,
+  reason: string,
+  retryAt?: number,
+): void {
+  const batchDelay =
+    retryAt === undefined
+      ? 0
+      : Math.ceil(
+          Math.min(retryAt - Date.now(), SAVIA_COLLECTION_BATCH_MAX_RETRY_MS) /
+            1000,
+        );
+  const delaySeconds = Math.max(
+    queueRetryDelaySeconds(message.attempts),
+    batchDelay,
+  );
   console.warn(
     `Retrying Flows queue message ${message.id} in ${delaySeconds}s: ${reason}`,
   );
@@ -168,25 +183,35 @@ export async function handleQueueMessages(
   try {
     for (const message of batch.messages) {
       try {
+        const wakeup = message.body as {
+          type?: unknown;
+          groupKey?: unknown;
+          retryFailedAt?: unknown;
+        } | null;
         if (
-          message.body &&
-          typeof message.body === "object" &&
-          (message.body as { type?: unknown }).type ===
-            SAVIA_COLLECTION_BATCH_WAKEUP &&
-          typeof (message.body as { groupKey?: unknown }).groupKey ===
-            "string" &&
-          /^[a-f0-9]{64}:\d+$/.test(
-            (message.body as { groupKey: string }).groupKey,
-          )
+          wakeup &&
+          typeof wakeup === "object" &&
+          wakeup.type === SAVIA_COLLECTION_BATCH_WAKEUP &&
+          typeof wakeup.groupKey === "string" &&
+          /^[a-f0-9]{64}:\d+$/.test(wakeup.groupKey)
         ) {
           const result = await flushSaviaCollectionEventBatch(env, {
-            groupKey: (message.body as { groupKey: string }).groupKey,
+            groupKey: wakeup.groupKey,
+            retryFailedAt:
+              typeof wakeup.retryFailedAt === "number" &&
+              Number.isSafeInteger(wakeup.retryFailedAt)
+                ? wakeup.retryFailedAt
+                : undefined,
           });
           if (
-            result.skipped === "retry-scheduled" ||
+            result.retryAt !== undefined ||
             result.skipped === "executions-paused"
           ) {
-            retryMessage(message, `collection batch ${result.skipped}`);
+            retryMessage(
+              message,
+              `collection batch ${result.skipped}`,
+              result.retryAt,
+            );
           } else {
             message.ack();
           }

@@ -528,6 +528,43 @@ describe("scheduled trigger occurrence claims", () => {
     });
   });
 
+  it("does not let a stale policy rejection release a newer Worker dispatch", async () => {
+    const input = {
+      workflowId: "workflow-123",
+      workflowFingerprint: "test-workflow-v1",
+      scheduledTime: 1_730_000_000_000,
+      now: 100_000,
+      leaseMs: 60_000,
+    };
+    const first = await claimScheduledTriggerOccurrence(bindings, input);
+    const replacementAt = input.now + input.leaseMs;
+    const replacement = await claimScheduledTriggerOccurrence(bindings, {
+      ...input,
+      now: replacementAt,
+    });
+    expect(
+      await markScheduledTriggerOccurrenceDispatched(bindings, {
+        ...input,
+        runtime: "worker",
+        leaseToken: replacement.leaseToken,
+        now: replacementAt,
+      }),
+    ).toBe(true);
+
+    await releaseScheduledTriggerOccurrence(bindings, {
+      ...input,
+      leaseToken: first.leaseToken,
+      now: replacementAt + 1,
+      admissionRejected: true,
+    });
+    expect(
+      await claimScheduledTriggerOccurrence(bindings, {
+        ...input,
+        now: replacementAt + 2,
+      }),
+    ).toMatchObject({ status: "leased", leaseToken: replacement.leaseToken });
+  });
+
   it("does not let a stale owner complete an occurrence after lease takeover", async () => {
     const input = {
       workflowId: "workflow-123",

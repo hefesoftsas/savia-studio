@@ -159,6 +159,11 @@ import { buildRecordPageSelection } from "../../../packages/studio-server/src/re
         registerDialect(db, postgresDialect);
         const directory = resolve("../../packages/db/postgres");
         const migration = "0066_studio_json_sort_keys.sql";
+        const migrations = (await readdir(directory))
+          .filter((file) => file.endsWith(".sql"))
+          .sort();
+        const upgrade = migrations.filter((file) => file >= migration);
+        expect(upgrade[0]).toBe(migration);
         const legacyDirectory = await mkdtemp(
           join(tmpdir(), "savia-pg-legacy-index-"),
         );
@@ -168,9 +173,7 @@ import { buildRecordPageSelection } from "../../../packages/studio-server/src/re
           seed: false,
         };
         try {
-          const legacyFiles = (await readdir(directory)).filter(
-            (file) => file.endsWith(".sql") && file < migration,
-          );
+          const legacyFiles = migrations.filter((file) => file < migration);
           await Promise.all(
             legacyFiles.map((file) =>
               copyFile(join(directory, file), join(legacyDirectory, file)),
@@ -230,9 +233,9 @@ import { buildRecordPageSelection } from "../../../packages/studio-server/src/re
           ]),
         );
 
-        expect(await migratePostgres({ ...options, directory })).toEqual([
-          migration,
-        ]);
+        expect(await migratePostgres({ ...options, directory })).toEqual(
+          upgrade,
+        );
         expect((await readIndexes()).results).toEqual([
           { indexname: dateIndex, indexdef: before.get(dateIndex) },
         ]);

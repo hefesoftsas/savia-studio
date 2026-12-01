@@ -108,6 +108,67 @@ it("delivers once per recipient with two concurrent workers", async () => {
   expect(count).toBe(2);
 });
 
+it("keeps committed deliveries and skips an unfinished batch when an event expires", async () => {
+  const repository = new NotificationRepository(fixture.db);
+  const expiresAt = now + 10;
+  const expiring = await repository.accept({
+    ...input("expires-during-delivery", ["alice", "bob", "carol", "dave"]),
+    expiresAt,
+  });
+  const initial = await processNotifications(fixture.db, stubPolicy(), {
+    ...options,
+    maxEvents: 1,
+    maxRecipients: 1,
+  });
+  expect(initial.delivered).toBe(1);
+
+  const following = await repository.accept(
+    input("still-deliverable", ["ellen"]),
+  );
+  const checked: string[] = [];
+  const delivered: string[] = [];
+  const statusUpdates: string[] = [];
+  const policy = {
+    ...stubPolicy(),
+    async canReadSource(principal: string) {
+      checked.push(principal);
+      if (principal === "carol") now = expiresAt;
+      return true;
+    },
+  };
+  const report = await processNotifications(fixture.db, policy, options, {
+    onDelivery: (principal) => delivered.push(principal),
+    onEventStatus: (_principal, id) => statusUpdates.push(id),
+  });
+  expect(report.delivered).toBe(1);
+  expect(report.failed).toBe(1);
+  expect(checked).not.toContain("dave");
+  expect(delivered).toEqual(["ellen"]);
+  expect(statusUpdates.sort()).toEqual([expiring.id, following.id].sort());
+  expect(
+    (
+      await fixture.db
+        .prepare(
+          "SELECT recipient_id FROM notification_deliveries WHERE event_id=? ORDER BY recipient_id",
+        )
+        .bind(expiring.id)
+        .all()
+    ).results,
+  ).toEqual([{ recipient_id: "alice" }]);
+  expect(
+    await fixture.db
+      .prepare(
+        "SELECT status,error,lease_token FROM notification_events WHERE id=?",
+      )
+      .bind(expiring.id)
+      .first(),
+  ).toEqual({
+    status: "failed",
+    error: "Event expired before delivery",
+    lease_token: null,
+  });
+});
+
 it("emits delivery callbacks only after the delivery rows are committed", async () => {
   const repository = new NotificationRepository(fixture.db);
   const { id } = await repository.accept(input("realtime-delivery", ["alice"]));
@@ -360,6 +421,59 @@ it("retries transient failures and delivers on the next tick", async () => {
   const second = await processNotifications(fixture.db, policy, options);
   expect(second.delivered).toBe(1);
 });
+
+it.each([
+  {
+    work: "an unfinished audience",
+    principals: ["alice", "bob"],
+    failOnce: [],
+    elapsed: 1,
+  },
+  {
+    work: "a due recipient retry",
+    principals: ["alice"],
+    failOnce: ["alice"],
+    elapsed: 60_001,
+  },
+])(
+  "processes $work before newer activity",
+  async ({ principals, failOnce, elapsed }) => {
+    const repository = new NotificationRepository(fixture.db);
+    const older = await repository.accept(input("older-notice", principals));
+    const budget = { ...options, maxEvents: 1, maxRecipients: 1 };
+    const policy = stubPolicy({ failOnce: new Set(failOnce) });
+    expect(
+      await processNotifications(fixture.db, policy, budget),
+    ).toMatchObject({
+      claimed: 1,
+      delivered: failOnce.length ? 0 : 1,
+      retried: failOnce.length,
+    });
+
+    now += elapsed;
+    const newer = await repository.accept(input("newer-notice", ["carol"]));
+    expect(
+      await processNotifications(fixture.db, policy, budget),
+    ).toMatchObject({
+      claimed: 1,
+      delivered: 1,
+    });
+    const eventStatus = (id: string) =>
+      fixture.db
+        .prepare("SELECT status FROM notification_events WHERE id=?")
+        .bind(id)
+        .first("status");
+    expect(await eventStatus(older.id)).toBe("completed");
+    expect(await eventStatus(newer.id)).toBe("pending");
+    expect(
+      await processNotifications(fixture.db, policy, budget),
+    ).toMatchObject({
+      claimed: 1,
+      delivered: 1,
+    });
+    expect(await eventStatus(newer.id)).toBe("completed");
+  },
+);
 
 it("clears a retry when its recipient no longer has permission", async () => {
   const repository = new NotificationRepository(fixture.db);

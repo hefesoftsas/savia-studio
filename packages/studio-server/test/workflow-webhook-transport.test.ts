@@ -79,6 +79,41 @@ it("classifies retries, clamps Retry-After and bounds streamed responses", async
   expect(huge.truncated).toBe(true);
   expect(JSON.stringify(huge).length).toBeLessThan(33500);
 });
+it.each([
+  [200, false, null],
+  [400, false, null],
+  [429, true, 45_000],
+])(
+  "preserves HTTP %s when the response stream breaks",
+  async (status, retryable, retryAfterMs) => {
+    const result = await sendWorkflowWebhook(input, {
+      fetcher: transport(() => {
+        let read = false;
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (read) controller.error(new Error("Connection reset"));
+            else {
+              read = true;
+              controller.enqueue(new TextEncoder().encode("private-to"));
+            }
+          },
+        });
+        return new Response(body, {
+          status,
+          headers: status === 429 ? { "retry-after": "45" } : {},
+        });
+      }),
+    });
+    expect(result).toMatchObject({
+      status,
+      retryable,
+      retryAfterMs,
+      error: status === 200 ? null : `Webhook returned HTTP ${status}`,
+      output: { status, body: "[response truncated]", truncated: true },
+    });
+    expect(JSON.stringify(result)).not.toContain("private-to");
+  },
+);
 it("blocks private DNS and redirects", async () => {
   const requests: Request[] = [];
   expect(

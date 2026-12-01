@@ -171,6 +171,19 @@ async function dispatchScheduledOccurrence(
       executionId: claim.executionId,
       env,
     });
+    if (execution.execution.admissionRejected) {
+      await releaseScheduledTriggerOccurrence(env, {
+        workflowId: workflow.id,
+        scheduledTime,
+        leaseToken: claim.leaseToken,
+        admissionRejected: true,
+      });
+      console.warn(
+        `Scheduled workflow admission declined workflow=${workflow.id} occurrence=${scheduledTime}`,
+        execution.execution.error,
+      );
+      return;
+    }
     console.log(
       `[Execution] ${execution.executionId} workflow=${workflow.id} runtime=${runtime} trigger=scheduled`,
     );

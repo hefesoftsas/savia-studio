@@ -8,7 +8,20 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { LocalSyncStatus } from "./sync-status";
 import type { LocalWorkspace } from "./workspaces";
-afterEach(cleanup);
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function simulateOfflineBrowser() {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  // The connectivity check can override the browser's offline hint.
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(
+    new TypeError("Network unavailable"),
+  );
+}
+
 it("surfaces storage failure and prevents retrying a server-deleted record", async () => {
   const mutation = {
     mutationId: "m",
@@ -110,13 +123,12 @@ for (const state of ["error", "conflict"] as const) {
     );
     expect(workspace.store.acceptMaster).not.toHaveBeenCalled();
     expect(workspace.store.retryWithLocal).not.toHaveBeenCalled();
-    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    simulateOfflineBrowser();
     fireEvent(window, new Event("offline"));
     await waitFor(() =>
       expect(screen.getByText("Conservar mis cambios")).toBeDisabled(),
     );
     expect(screen.getByText("Usar versión del servidor")).toBeDisabled();
-    vi.restoreAllMocks();
   });
 }
 
@@ -185,27 +197,23 @@ it("hides quarantined bundles from recovery and exported changes", async () => {
 });
 
 it("keeps pending work visible offline and shows the last successful check", async () => {
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  simulateOfflineBrowser();
   const workspace = statusWorkspace({
     pending: 3,
     lastSyncedAt: 1789812000000,
   });
-  try {
-    render(<LocalSyncStatus workspace={workspace} />);
-    await screen.findByText("3 cambios pendientes");
-    const control = screen.getByRole("button", { name: /Sin conexión/ });
-    expect(control).toHaveAttribute(
-      "title",
-      expect.stringContaining("Sin conexión"),
-    );
-    expect(control).toHaveAttribute(
-      "title",
-      expect.stringContaining("Última comprobación"),
-    );
-    expect(control).toBeDisabled();
-  } finally {
-    vi.restoreAllMocks();
-  }
+  render(<LocalSyncStatus workspace={workspace} />);
+  await screen.findByText("3 cambios pendientes");
+  const control = screen.getByRole("button", { name: /Sin conexión/ });
+  expect(control).toHaveAttribute(
+    "title",
+    expect.stringContaining("Sin conexión"),
+  );
+  expect(control).toHaveAttribute(
+    "title",
+    expect.stringContaining("Última comprobación"),
+  );
+  expect(control).toBeDisabled();
 });
 it("shows background activity and avoids starting a duplicate manual pass", async () => {
   render(<LocalSyncStatus workspace={statusWorkspace({ syncing: true })} />);

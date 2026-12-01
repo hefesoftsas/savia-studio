@@ -68,16 +68,23 @@ export function nativeExecutionPolicyFromEnvironment(environment: {
     if (!environment.SAVIA_FLOWS || !secret) {
       throw new Error("Savia Flows execution policy bridge is unavailable");
     }
-    const response = await environment.SAVIA_FLOWS.fetch(
-      new Request(EXECUTION_POLICY_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-savia-bridge-key": secret,
-        },
-        body: JSON.stringify(body),
-      }),
-    );
+    let response: Response;
+    try {
+      response = await environment.SAVIA_FLOWS.fetch(
+        new Request(EXECUTION_POLICY_URL, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-savia-bridge-key": secret,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    } catch (cause) {
+      throw new Error("Savia Flows execution policy bridge is unavailable", {
+        cause,
+      });
+    }
     const result: unknown = await response.json().catch(() => null);
     if (!result || typeof result !== "object") {
       throw new Error(
@@ -99,13 +106,24 @@ export function nativeExecutionPolicyFromEnvironment(environment: {
         };
       }
       if (!quotasEnabled) return { allowed: true };
-      const { response, result } = await request({ action: "admit", ...input });
-      if (typeof result.allowed !== "boolean") {
-        throw new Error("Execution policy admission response is malformed");
-      }
-      if (!response.ok && result.allowed) {
-        throw new Error(
-          `Execution policy admission failed (${response.status})`,
+      // Core only admits executions it has claimed from its own queue.
+      const { response, result } = await request({
+        action: "admit",
+        ...input,
+        resumeNative: true,
+      });
+      if (
+        response.status >= 500 ||
+        typeof result.allowed !== "boolean" ||
+        (!response.ok && result.allowed)
+      ) {
+        throw Object.assign(
+          new Error(
+            typeof result.error === "string"
+              ? result.error
+              : `Execution policy returned an invalid response (${response.status})`,
+          ),
+          { status: response.status },
         );
       }
       return {
@@ -157,6 +175,23 @@ export const workflowAuthorizer =
     if (!principal?.isActive) return false;
     return canManageSharedCrm(await loadActor(db, principal), workspace);
   };
+export function publishWorkflowInboxHint(
+  realtime: RealtimeHubClient | undefined,
+  workspace: string,
+  actor: string,
+): void {
+  const match = /^tenant:(0|[1-9]\d*)$/.exec(workspace);
+  if (!match) return;
+  const tenantId = Number(match[1]);
+  if (!Number.isSafeInteger(tenantId)) return;
+  publishRealtime(realtime, tenantRoom(tenantId), {
+    topic: "workflows",
+    type: "updated",
+    collection: "inbox",
+    actor,
+  });
+}
+
 export async function runScheduledWorkflows(
   db: D1Database,
   encryptionKey?: string,

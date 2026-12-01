@@ -37,13 +37,30 @@ export function matchesSaviaCollectionSubscription(
     return false;
   return (subscription.conditions ?? []).every((condition) => {
     const record = condition.source === "before" ? event.before : event.after;
-    if (!record || !(condition.field in record)) return false;
+    if (!record || !Object.hasOwn(record, condition.field)) return false;
     return jsonEqual(record[condition.field], condition.equals);
   });
 }
 
 function jsonEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (left === undefined || right === undefined) return false;
-  return JSON.stringify(left) === JSON.stringify(right);
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => jsonEqual(value, right[index]))
+    );
+  }
+  if (!left || !right || typeof left !== "object" || typeof right !== "object")
+    return false;
+  const entries = Object.entries(left);
+  const rightObject = right as Record<string, unknown>;
+  return (
+    entries.length === Object.keys(rightObject).length &&
+    entries.every(
+      ([key, value]) =>
+        Object.hasOwn(rightObject, key) && jsonEqual(value, rightObject[key]),
+    )
+  );
 }

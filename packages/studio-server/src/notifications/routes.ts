@@ -38,6 +38,7 @@ export const notificationRequests = {
 
 export interface NotificationRouteOptions {
   policy?: NotificationPolicy;
+  onWorkflowTaskResolved?: (workspace: string, principalId: string) => void;
 }
 
 const denyPolicy: NotificationPolicy = {
@@ -167,12 +168,19 @@ export function registerNotifications(
   });
   app.post("/api/notifications/:id/resolve", async (c) => {
     const { principalId, tenant } = session(c, options);
-    await resolveTaskNotice(
+    const workspace = await resolveTaskNotice(
       c.env.DB,
       principalId,
       scopes(tenant, principalId),
       c.req.param("id"),
     );
+    if (workspace) {
+      try {
+        options.onWorkflowTaskResolved?.(workspace, principalId);
+      } catch {
+        // The refresh hint cannot fail a committed task resolution.
+      }
+    }
     return c.json({ data: { resolved: true } });
   });
   app.get("/api/notifications/action/:id", async (c) => {

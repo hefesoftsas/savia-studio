@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { SignJWT } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
+import { WorkflowRepository } from "@savia/flows-native/repository";
 import { registerSaviaNativeHostRoutes } from "../src/savia-flows/native-host";
 import { createTestApp } from "./test-app";
 
@@ -49,6 +50,7 @@ async function request(
     tokenTenant?: string;
     signedBody?: string;
     body?: unknown;
+    cursor?: string;
     app?: ReturnType<typeof createTestApp>;
   } = {},
 ) {
@@ -56,6 +58,7 @@ async function request(
     method,
     path,
     ...(options.body === undefined ? {} : { body: options.body }),
+    ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
   });
   const digestInput = options.signedBody ?? body;
   const digest = await crypto.subtle.digest(
@@ -97,6 +100,111 @@ describe("private native workflow host", () => {
     const response = await request("GET", "/workflows");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ data: [] });
+  });
+
+  it("forwards the signed workflow catalog cursor to Core", async () => {
+    const cursor = btoa(
+      encodeURIComponent(JSON.stringify(["2025-01-01", "flow-id"])),
+    );
+    const page = await request("GET", "/workflows", { cursor });
+    expect(page.status).toBe(200);
+    expect(await page.json()).toEqual({ data: [], nextCursor: null });
+    expect(
+      (await request("GET", "/workflows", { cursor: "invalid-cursor" })).status,
+    ).toBe(422);
+    expect((await request("GET", "/objects", { cursor })).status).toBe(400);
+  });
+
+  it("publishes task and notification inbox hints only when a task is resolved", async () => {
+    const repository = new WorkflowRepository(env.DB, tenant);
+    const suffix = crypto.randomUUID();
+    const nodeId = "task_node";
+    const draft = await repository.create(
+      {
+        name: "Resolve hint fixture",
+        definition: {
+          trigger: { type: "manual" },
+          nodes: [
+            {
+              id: nodeId,
+              type: "task",
+              title: "Resolve this item",
+              assignee: principalId,
+              dueDays: 1,
+            },
+          ],
+        },
+      },
+      principalId,
+    );
+    const published = await repository.publish(
+      draft.id,
+      draft.revision,
+      principalId,
+    );
+    const execution = await repository.start(
+      draft.id,
+      {},
+      principalId,
+      `resolve-hint-${suffix}`,
+      published.published_version!,
+    );
+    const taskId = `native-host-task-${suffix}`;
+    await env.DB.prepare(
+      "INSERT INTO workflow_tasks(workspace_id,id,execution_id,node_id,kind,title,assignee) VALUES(?,?,?,?,?,?,?)",
+    )
+      .bind(
+        tenant,
+        taskId,
+        execution.id,
+        nodeId,
+        "task",
+        "Resolve this item",
+        principalId,
+      )
+      .run();
+
+    const realtime = {
+      publish: vi.fn(),
+      issue: vi.fn(),
+      forward: vi.fn(),
+    };
+    const app = createTestApp({
+      saviaFlows: { bridgeSecret: secret },
+      realtime,
+    });
+    const resolved = await request(
+      "POST",
+      `/workflow-inbox/${taskId}/resolve`,
+      { app },
+    );
+    expect(resolved.status).toBe(200);
+    expect(realtime.publish).toHaveBeenCalledWith(
+      "tenant:1101",
+      expect.objectContaining({
+        topic: "workflows",
+        collection: "inbox",
+        type: "updated",
+      }),
+    );
+    expect(realtime.publish).toHaveBeenCalledWith(
+      `principal:${principalId}`,
+      expect.objectContaining({
+        topic: "notifications",
+        collection: "inbox",
+        type: "updated",
+      }),
+    );
+    expect(realtime.publish).toHaveBeenCalledTimes(2);
+
+    realtime.publish.mockClear();
+    const missing = await request(
+      "POST",
+      `/workflow-inbox/missing-${suffix}/resolve`,
+      { app },
+    );
+    expect(missing.status).toBe(404);
+    expect(realtime.publish).not.toHaveBeenCalled();
   });
 
   it("uses the compiled extension registry when listing enabled workflow bundles", async () => {

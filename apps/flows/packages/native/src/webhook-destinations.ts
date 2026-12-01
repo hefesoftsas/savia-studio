@@ -104,6 +104,7 @@ export class WebhookDestinationRepository {
         r.auth_header !== r.credential_header)
     )
       fail("Webhook credentials unavailable", 409);
+    return r.url;
   }
   async create(input: unknown) {
     const v = webhookDestinationSchema.parse(input);

@@ -23,6 +23,10 @@ import { toast } from "sonner";
 import { openLocalStore } from "@/local-data/store";
 import { createLocalTransport } from "@/local-data/transport";
 
+// Studio route changes can wait for data and a Suspense boundary before the
+// destination is interactive. These assertions check behavior, not latency.
+const studioViewWait = { timeout: 5000 };
+
 afterEach(async () => {
   cleanup();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -188,9 +192,11 @@ it.each(["table", "editor"])(
 
       if (surface === "table") {
         fireEvent.click(
-          await screen.findByRole("button", {
-            name: "Eliminar Registro de prueba",
-          }),
+          await screen.findByRole(
+            "button",
+            { name: "Eliminar Registro de prueba" },
+            studioViewWait,
+          ),
         );
         const confirm = await screen.findByRole("dialog", {
           name: "Eliminar Registro de prueba",
@@ -926,7 +932,9 @@ it("opens a record link with punctuation without changing its identifier", async
   const search = new URLSearchParams({ object: "orders", record: record.id });
   render(<Root embedded search={search.toString()} />);
 
-  expect(await screen.findByText("Order from Pages")).toBeVisible();
+  expect(
+    await screen.findByText("Order from Pages", {}, studioViewWait),
+  ).toBeVisible();
   expect(
     transport.mock.calls.some(([path]) =>
       path.startsWith("/api/record-detail/orders/order%232026?"),
@@ -4902,9 +4910,11 @@ it.each([true, false])(
     );
 
     fireEvent.click(
-      await screen.findByRole("button", {
-        name: `Eliminar pantalla ${target.label}`,
-      }),
+      await screen.findByRole(
+        "button",
+        { name: `Eliminar pantalla ${target.label}` },
+        studioViewWait,
+      ),
     );
     const rowConfirmation = await screen.findByText(
       `¿Eliminar «${target.label}» del menú? Los registros se conservarán.`,
@@ -5054,9 +5064,11 @@ it.each(["conflict", "committed", "unchanged"] as const)(
       );
 
       const renameSection = async (previous: string, next: string) => {
-        const input = await screen.findByRole("textbox", {
-          name: `Nombre de la sección ${previous}`,
-        });
+        const input = await screen.findByRole(
+          "textbox",
+          { name: `Nombre de la sección ${previous}` },
+          studioViewWait,
+        );
         fireEvent.change(input, { target: { value: next } });
         fireEvent.blur(input);
       };

@@ -170,6 +170,75 @@ it("appends older notices and retries a failed page without losing the inbox", a
   ).toBeNull();
 });
 
+it("finishes loading older notices when an inbox action refreshes the list", async () => {
+  const first: NoticeItem = {
+    id: "newer",
+    title: "Current task",
+    body: "",
+    createdAt: 3,
+    readAt: null,
+    archivedAt: null,
+    source: { kind: "workflow-task", id: "task-1" },
+    actionState: "pending",
+  };
+  const boundary = {
+    ...first,
+    id: "boundary",
+    title: "Another task",
+    createdAt: 2,
+  };
+  const older = { ...first, id: "older", title: "Older task", createdAt: 1 };
+  const olderPage = { items: [older], nextCursor: null, cutoff: "last" };
+  const pendingPage =
+    deferred<Awaited<ReturnType<NotificationClient["inbox"]>>>();
+  let olderSignal: AbortSignal | undefined;
+  let archived = false;
+  const archive = vi.fn(async () => {
+    archived = true;
+  });
+  const inbox = vi.fn<NotificationClient["inbox"]>(
+    async (_filter, cursor, signal) => {
+      if (cursor === undefined)
+        return {
+          items: archived ? [boundary] : [first, boundary],
+          nextCursor: "older-cursor",
+          cutoff: "older-cursor",
+        };
+      if (!olderSignal) {
+        olderSignal = signal;
+        return pendingPage.promise;
+      }
+      return olderPage;
+    },
+  );
+  setupNoRetry({ inbox, archive });
+
+  const notice = await screen.findByRole("listitem", { name: first.title });
+  fireEvent.click(
+    screen.getByRole("button", { name: "savia.notificationInbox.loadMore" }),
+  );
+  expect(olderSignal).toBeDefined();
+  await act(async () => {
+    fireEvent.click(
+      within(notice).getByRole("button", {
+        name: "savia.notificationInbox.archive",
+      }),
+    );
+  });
+  expect(archive).toHaveBeenCalledWith(first.id);
+  expect(olderSignal?.aborted).toBe(false);
+
+  await act(async () => pendingPage.resolve(olderPage));
+  expect(await screen.findByText(older.title)).toBeVisible();
+  await waitFor(() => expect(screen.queryByText(first.title)).toBeNull());
+  expect(inbox.mock.calls.map(([, cursor]) => cursor)).toEqual([
+    undefined,
+    "older-cursor",
+    undefined,
+    "older-cursor",
+  ]);
+});
+
 it("marks every page of notifications as read from a single action", async () => {
   let unread = 201;
   const readAll = vi.fn(async (cursor?: string) => {

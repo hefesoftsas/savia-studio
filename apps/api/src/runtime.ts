@@ -30,6 +30,7 @@ import { PersonalActionPayloadCipher } from "./assistant/personal-action-payload
 import { SaviaAssistantService } from "./assistant/service";
 import type { AuthService } from "./auth/better-auth";
 import { oauthResourceAuthenticator } from "./auth/runtime";
+import { importAuthNoticeEvents } from "./auth/notification-events";
 import {
   crmRoutesFromEnvironment,
   nangoConfigurationFromEnvironment,
@@ -602,11 +603,26 @@ const runtime = {
               { status: 503 },
             )) as typeof fetch)
         : undefined);
-    await dispatchSaviaCollectionEvents(environment.DB, {
-      service: environment.SAVIA_FLOWS,
-      bridgeSecret: environment.SAVIA_FLOWS_BRIDGE_SECRET,
-    });
+    const runCollectionEvents = () =>
+      dispatchSaviaCollectionEvents(environment.DB, {
+        service: environment.SAVIA_FLOWS,
+        bridgeSecret: environment.SAVIA_FLOWS_BRIDGE_SECRET,
+      });
     const realtime = createRealtimeHubClient(environment.REALTIME_HUB);
+    const runAuthNotices = async () => {
+      if (!environment.AUTH) return;
+      const bridgeKey = await identityAdministrationBridgeKey(
+        environment.SAVIA_INTERNAL_BRIDGE_KEY,
+        environment.SAVIA_MCP_SHARED_SECRET,
+      );
+      if (!bridgeKey) return;
+      const report = await importAuthNoticeEvents(
+        environment.AUTH,
+        environment.DB,
+        { bridgeKey },
+      );
+      console.info(JSON.stringify({ event: "auth_notice_import", ...report }));
+    };
     const runAttachmentCleanup = () =>
       environment.DOCUMENTS &&
       Promise.all([
@@ -788,6 +804,7 @@ const runtime = {
     };
     if (environment.SAVIA_WORKFLOW_ONLY_SCHEDULE === "true") {
       const results = await Promise.allSettled([
+        runCollectionEvents(),
         repairRealtimeOutbox(environment.DB, realtime),
         runBookings(),
         runCompanion(),
@@ -807,6 +824,7 @@ const runtime = {
             JSON.stringify({ event: "plugin_monitor_batch", ...report }),
           );
         }),
+        runAuthNotices(),
         runScheduledNotifications(environment.DB, realtime),
         runScheduledAuditRetention(environment.DB),
         runAttachmentCleanup(),
@@ -828,6 +846,7 @@ const runtime = {
       return;
     }
     const results = await Promise.allSettled([
+      runCollectionEvents(),
       repairRealtimeOutbox(environment.DB, realtime),
       runBookings(),
       runCompanion(),
@@ -847,6 +866,7 @@ const runtime = {
           JSON.stringify({ event: "plugin_monitor_batch", ...report }),
         );
       }),
+      runAuthNotices(),
       runScheduledNotifications(environment.DB, realtime),
       runScheduledAuditRetention(environment.DB),
       runAttachmentCleanup(),

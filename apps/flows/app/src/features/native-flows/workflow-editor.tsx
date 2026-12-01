@@ -5,10 +5,11 @@ import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
-import type {
-  WorkflowDefinition,
-  WorkflowNode,
-  WorkflowValue,
+import {
+  workflowScheduleStartFromInput,
+  type WorkflowDefinition,
+  type WorkflowNode,
+  type WorkflowValue,
 } from "@savia/studio-shared/workflows";
 
 export const stepLabels: Record<WorkflowNode["type"], string> = {
@@ -432,14 +433,15 @@ export function TriggerEditor({
             {t("Inicio (UTC)")}
             <Input
               type="datetime-local"
+              required
+              aria-invalid={!trigger.startAt}
               value={trigger.startAt.slice(0, 16)}
-              onChange={(e) => {
-                if (e.target.value)
-                  set({
-                    ...trigger,
-                    startAt: new Date(`${e.target.value}Z`).toISOString(),
-                  });
-              }}
+              onChange={(e) =>
+                set({
+                  ...trigger,
+                  startAt: workflowScheduleStartFromInput(e.target.value),
+                })
+              }
             />
           </label>
         </>
@@ -516,18 +518,16 @@ export function StepEditor({
   definition,
   objects,
   organizationId,
-  onChange,
+  onChange: patch,
 }: {
   node: WorkflowNode;
   definition: WorkflowDefinition;
   objects: StudioObject[];
   organizationId: string;
-  onChange: (v: WorkflowNode) => void;
+  onChange: (patch: Partial<WorkflowNode>) => void;
 }) {
   const t = useNativeMessages();
 
-  const patch = (value: Partial<WorkflowNode>) =>
-    onChange({ ...node, ...value } as WorkflowNode);
   const object =
     "collection" in node
       ? objects.find((o) => o.name === node.collection)

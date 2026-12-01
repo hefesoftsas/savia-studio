@@ -2884,6 +2884,11 @@ export const automationMessages = {
     "Loading workflows…",
     "Carregando fluxos…",
   ],
+  "Cargar más flujos": [
+    "Cargar más flujos",
+    "Load more workflows",
+    "Carregar mais fluxos",
+  ],
   "Conectar colecciones con plantillas": [
     "Conectar colecciones con plantillas",
     "Connect collections with templates",

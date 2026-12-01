@@ -340,7 +340,7 @@ export async function claimScheduledTriggerOccurrence(
   };
 }
 
-/** Release only a claim that failed before runtime dispatch. */
+/** Release a claim when the caller knows the Worker did not start. */
 export async function releaseScheduledTriggerOccurrence(
   env: ScheduledTriggerClaimEnvironment,
   input: {
@@ -348,20 +348,23 @@ export async function releaseScheduledTriggerOccurrence(
     scheduledTime: number;
     leaseToken: string;
     now?: number;
+    admissionRejected?: true;
   },
 ): Promise<void> {
+  const now = input.now ?? Date.now();
   await env.DB.prepare(
     `UPDATE ${TABLE}
-        SET lease_until = ?, updated_at = ?
-      WHERE workflow_id = ? AND scheduled_time = ? AND status = 'claimed'
-        AND lease_token = ?`,
+        SET status = 'claimed', runtime = NULL, lease_until = ?, updated_at = ?
+      WHERE workflow_id = ? AND scheduled_time = ? AND lease_token = ?
+        AND status = ? AND (status = 'claimed' OR runtime = 'worker')`,
   )
     .bind(
-      input.now ?? Date.now(),
-      input.now ?? Date.now(),
+      now,
+      now,
       input.workflowId,
       input.scheduledTime,
       input.leaseToken,
+      input.admissionRejected ? "dispatched" : "claimed",
     )
     .run();
 }

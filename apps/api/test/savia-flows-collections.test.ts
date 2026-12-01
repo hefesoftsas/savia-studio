@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { SignJWT, jwtVerify } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestApp } from "./test-app";
 import { agencyAdministratorAuthenticator } from "./auth-fixtures";
 import { dispatchSaviaCollectionEvents } from "../src/savia-flows/event-dispatch";
@@ -140,7 +140,7 @@ describe("native Savia collection host", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ enabled: true, claimed: 0 });
   });
-  it("keeps events pending while Flows is unavailable, then retries with a signed body", async () => {
+  it("starts backoff when Flows fails, then retries with a signed body", async () => {
     const response = await call(
       {
         action: "create",
@@ -158,22 +158,41 @@ describe("native Savia collection host", () => {
       .first<{ id: string }>();
     expect(event?.id).toBeTruthy();
     const now = Date.now() + 100;
+    const failedAt = now + 5000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const failed = await dispatchSaviaCollectionEvents(
       env.DB,
       {
         bridgeSecret: secret,
-        service: { fetch: () => new Response("Unavailable", { status: 503 }) },
+        service: {
+          fetch() {
+            clock.mockReturnValue(failedAt);
+            return new Response("Unavailable", { status: 503 });
+          },
+        },
       },
       now,
-    );
+    ).finally(() => clock.mockRestore());
     expect(failed.failed).toBeGreaterThan(0);
     const pending = await env.DB.prepare(
-      "SELECT status,last_error FROM savia_flows_collection_event_outbox WHERE id=?",
+      "SELECT status,last_error,available_at FROM savia_flows_collection_event_outbox WHERE id=?",
     )
       .bind(event!.id)
       .first<any>();
     expect(pending.status).toBe("pending");
     expect(pending.last_error).toBeTruthy();
+    expect(pending.available_at).toBe(failedAt + 1000);
+    const earlyFetch = vi.fn(() => Response.json({ accepted: 1 }));
+    const early = await dispatchSaviaCollectionEvents(
+      env.DB,
+      {
+        bridgeSecret: secret,
+        service: { fetch: earlyFetch },
+      },
+      failedAt,
+    );
+    expect(early.claimed).toBe(0);
+    expect(earlyFetch).not.toHaveBeenCalled();
     const delivered = await dispatchSaviaCollectionEvents(
       env.DB,
       {
@@ -194,7 +213,7 @@ describe("native Savia collection host", () => {
           },
         },
       },
-      now + 2000,
+      failedAt + 1000,
     );
     expect(delivered.delivered).toBe(1);
     expect(
@@ -218,7 +237,7 @@ describe("native Savia collection host", () => {
               },
             },
           },
-          now + 4000,
+          failedAt + 2000,
         )
       ).claimed,
     ).toBe(0);

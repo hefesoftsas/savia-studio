@@ -93,10 +93,8 @@ it("retains unread longer than read and protects open tasks", async () => {
   expect(remaining.map((row) => row.recipient_id)).toEqual(["bob"]);
 });
 
-it("preserves a delivery marked unread after the cleanup scan", async () => {
-  await seedDelivery("alice", now - 100 * dayMs, now - 99 * dayMs);
-  await seedDelivery("bob", now - 190 * dayMs, null);
-  const db = new Proxy(fixture.db, {
+function afterRetentionScan(update: () => Promise<unknown>): D1Database {
+  return new Proxy(fixture.db, {
     get(target, key, receiver) {
       if (key !== "prepare") return Reflect.get(target, key, receiver);
       return (sql: string) => {
@@ -106,11 +104,7 @@ it("preserves a delivery marked unread after the cleanup scan", async () => {
           bind: (...values: unknown[]) => ({
             async all() {
               const result = await prepared.bind(...values).all();
-              await target
-                .prepare(
-                  "UPDATE notification_deliveries SET read_at=NULL WHERE recipient_id='alice'",
-                )
-                .run();
+              await update();
               return result;
             },
           }),
@@ -118,11 +112,47 @@ it("preserves a delivery marked unread after the cleanup scan", async () => {
       };
     },
   });
+}
+
+it("preserves a delivery marked unread after the cleanup scan", async () => {
+  await seedDelivery("alice", now - 100 * dayMs, now - 99 * dayMs);
+  await seedDelivery("bob", now - 190 * dayMs, null);
+  const db = afterRetentionScan(() =>
+    fixture.db
+      .prepare(
+        "UPDATE notification_deliveries SET read_at=NULL WHERE recipient_id='alice'",
+      )
+      .run(),
+  );
   expect((await maintainNotifications(db, now, 100)).cleanedDeliveries).toBe(1);
   const remaining = await fixture.db
     .prepare("SELECT recipient_id,read_at FROM notification_deliveries")
     .all();
   expect(remaining.results).toEqual([{ recipient_id: "alice", read_at: null }]);
+});
+
+it("honors read and unread retention extensions committed after the scan", async () => {
+  await seedDelivery("read-near-cutoff", now - 100 * dayMs, now - 99 * dayMs);
+  await seedDelivery("read-expired", now - 130 * dayMs, now - 129 * dayMs);
+  await seedDelivery("unread-near-cutoff", now - 190 * dayMs, null);
+  await seedDelivery("unread-expired", now - 230 * dayMs, null);
+  const db = afterRetentionScan(() =>
+    saveRetentionSettings(fixture.db, tenant, {
+      readDays: 120,
+      unreadDays: 220,
+    }),
+  );
+
+  expect((await maintainNotifications(db, now, 100)).cleanedDeliveries).toBe(2);
+  const remaining = await fixture.db
+    .prepare(
+      "SELECT recipient_id FROM notification_deliveries ORDER BY recipient_id",
+    )
+    .all();
+  expect(remaining.results).toEqual([
+    { recipient_id: "read-near-cutoff" },
+    { recipient_id: "unread-near-cutoff" },
+  ]);
 });
 
 async function seedOpenTask(workspace: string) {

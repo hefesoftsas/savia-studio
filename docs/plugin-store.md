@@ -728,7 +728,8 @@ An installed plugin can optionally declare `navigation.sections` in `store.json`
 
 - **Contract limits:** Section IDs match `^[a-z0-9_-]{1,32}$`, section labels (and `labels.{es,en,pt}`) are up to 40 characters, submenu IDs match `^[a-z0-9_-]{1,48}$`, submenu labels are up to 60 characters, and each section must declare at least one screen or submenu. Sections sharing an `id` across enabled plugins merge their submenus in `order` sequence.
 - **Permission filtering:** `GET /api/objects` filters all declared screens, submenus, and sections strictly to the current user's visible authorized screens, omitting empty submenus and empty sections.
-- **Automatic multi-collection fallback:** If an enabled plugin omits `navigation` (or leaves two or more visible screens unassigned) and exposes at least two visible collections/screens, the server automatically groups those remaining screens into a collapsible submenu under **Work** using the plugin's localized manifest label.
+- **Older installations:** The collection catalog remains available in D1 and PostgreSQL when the database schema does not yet have the Store tables or the configuration column used for plugin navigation.
+- **Automatic multi-collection fallback:** If an enabled plugin omits `navigation` (or leaves two or more visible screens unassigned) and exposes at least two visible collections/screens, the server automatically groups those remaining screens into a collapsible submenu under **Work** using the plugin's localized manifest label. The generated submenu ID uses the full manifest ID so it stays distinct and stable as plugins are enabled or disabled.
 
 ## Bulk deactivation and tenant removal
 
@@ -737,3 +738,17 @@ Workspace administrators can select multiple plugins—or use **Select all** / *
 - **Disable selected (`POST /api/plugin-store/bulk` with `action: "disable"`):** Deactivates active selections in dependency order (dependents before their dependencies). Disabled Store plugins hide their owned collections from `/api/objects`, `pluginNavigation`, and the sidebar (pruning any now-empty sections and submenus) while preserving tenant data if re-enabled later.
 - **Delete from workspace (`POST /api/plugin-store/bulk` with `action: "delete"`):** Automatically deactivates selected plugins if needed, removes all workspace versions and installations in dependency order, deletes collections owned exclusively by the deleted plugins from `studio_objects`, and removes their screens, submenus, and empty preset sections from the sidebar. Collections also claimed by another remaining plugin or active solution are preserved.
 - **Shared R2 catalog preservation:** Bulk tenant deletion leaves packages in the shared R2 registry intact by default so workspaces can cleanly re-import them later; deleting from R2 requires explicit opt-in in the confirmation dialog (`deleteFromRegistry: true`). Single-plugin `DELETE /api/plugin-store/:id` also removes exclusively owned collections when the last workspace version is deleted.
+
+Single and bulk deletion commit workspace artifacts, installations, and collection cleanup in one database transaction. If collection cleanup fails, workspace versions and data are preserved for a retry. Shared registry deletion is a separate operation.
+
+A collection provisioned by a plugin survives as long as another workspace version or solution still claims it. Deleting the last plugin that claims it can remove the collection even if the original plugin was deleted earlier. User-created collections remain in the workspace. If another deletion changes the inventory during cleanup, reload and retry.
+
+If you recreate a collection with the same name while a plugin deletion is in progress, the deletion stops before changing the workspace. You can retry to remove the plugin and keep the new collection.
+
+Deletion also checks for relationships from surviving collections at commit time. If a new relationship blocks removal, remove that relationship or include its source plugin in the same operation when appropriate.
+
+Bulk disable and delete also recheck enabled extensions and solutions before committing. An extension without a workspace Store artifact stays installed during bulk deletion, so it can still block deletion of a required plugin.
+
+If someone uploads an additional release during an all-versions deletion or replaces a selected release while deletion is pending, Savia keeps the current workspace artifacts. Reload the plugin list to review the current versions before retrying.
+
+Bulk actions accept up to 200 plugins. In larger workspaces, filter the inventory or select up to 200 plugins manually. Select all and delete all are available when their full selection fits in one request.

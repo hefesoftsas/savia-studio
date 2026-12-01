@@ -1037,6 +1037,7 @@ function App({
         type: STUDIO_NAVIGATION_MESSAGE,
         tenantId: runtime.tenantId,
         sessionGeneration: runtime.sessionGeneration,
+        objectsUpdatedAt: objectsQuery.dataUpdatedAt,
         hubspotCount:
           hubspotTotal === undefined
             ? undefined
@@ -1067,6 +1068,7 @@ function App({
   }, [
     objects,
     objectsQuery.isSuccess,
+    objectsQuery.dataUpdatedAt,
     objectsResponse?.pluginNavigation,
     ready,
     resolvedObjectName,

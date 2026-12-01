@@ -9,6 +9,7 @@ beforeEach(() => vi.stubGlobal("fetch", fetchMock));
 afterEach(() => vi.unstubAllGlobals());
 
 import {
+  fetchNativeWorkflowPage,
   nativeWebhookCacheKey,
   nativeWebhookDestinationsCacheKey,
   publishNativeWorkflow,
@@ -89,5 +90,28 @@ describe("publishNativeWorkflow", () => {
       status: 409,
       code: "REVISION_CONFLICT",
     });
+  });
+});
+
+describe("fetchNativeWorkflowPage", () => {
+  beforeEach(() => fetchMock.mockReset());
+
+  it("requests the next page with a URL-encoded cursor", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ data: [], nextCursor: null }), {
+        status: 200,
+      }),
+    );
+
+    await fetchNativeWorkflowPage("tenant:101", "opaque +cursor/=");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/__savia_flows_api/tenant:101/savia/native/workflows?cursor=opaque+%2Bcursor%2F%3D",
+      {
+        method: "GET",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+      },
+    );
   });
 });

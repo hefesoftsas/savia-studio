@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { scheduleReadInvalidation } from "@/realtime/read-invalidation";
 import {
   notificationClient,
   type InboxFilter,
@@ -86,18 +87,27 @@ export function NotificationInbox({
     ) !== undefined;
 
   const refresh = () => {
-    const refetchType = getSessionReadsPaused() ? "none" : "active";
-    return Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: notificationReadKey(sessionGeneration, "unread-count"),
-        exact: true,
-        refetchType,
-      }),
-      queryClient.invalidateQueries({
-        queryKey: notificationReadKey(sessionGeneration, "inbox"),
-        refetchType,
-      }),
-    ]);
+    const queryKeys = [
+      notificationReadKey(sessionGeneration, "unread-count"),
+      ...queryClient
+        .getQueryCache()
+        .findAll({ queryKey: notificationReadKey(sessionGeneration, "inbox") })
+        .map(({ queryKey }) => queryKey),
+    ];
+    if (getSessionReadsPaused())
+      return Promise.all(
+        queryKeys.map((queryKey) =>
+          queryClient.invalidateQueries({
+            queryKey,
+            exact: true,
+            refetchType: "none",
+          }),
+        ),
+      );
+    // Query failures have their own retry controls. A successful action stays successful.
+    return scheduleReadInvalidation(queryClient, queryKeys, {
+      immediate: true,
+    }).catch(() => undefined);
   };
 
   const run = async (id: string, action: () => Promise<unknown>) => {

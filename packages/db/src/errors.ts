@@ -16,6 +16,19 @@ export function databaseConflict(error: unknown): boolean {
   }
   return false;
 }
+/** Retry a transaction after PostgreSQL has rolled it back. */
+export async function retryDatabaseConflicts<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  const maxAttempts = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (attempt === maxAttempts || !databaseConflict(error)) throw error;
+    }
+  }
+}
 export function databaseInputFailure(error: unknown): boolean {
   const visited = new Set<unknown>();
   let current = error;

@@ -32,6 +32,8 @@ Menu search includes authorized, personally hidden destinations. These results a
 
 When the workspace screens fail to load, the sidebar keeps the links it already
 has for that workspace. Select **Retry** to reload the screen links.
+A late catalog response or an older Studio update cannot replace newer screen
+links or plugin groups already shown in the sidebar.
 If the workspace list cannot load, **Retry** rechecks the list and loads the
 screens for the selected workspace when it is available again.
 
@@ -55,7 +57,7 @@ The historical section IDs remain stable: `operation` = Work, `productivity` = B
 Enabled workspace Store plugins and hosted release catalog presets can organize screens into collapsible sections and nested submenus so large suites do not clutter the top-level menu:
 
 - **Explicit plugin or catalog sections:** Sections declared in `store.json` (`navigation.sections`) or `@savia/release-catalog/sidebar-presets` place newly visible screens into collapsed application sections with optional nested submenus. Saved user placements and section customizations always take precedence; users can explicitly re-apply the application grouping via **Organize menu → Group by application**.
-- **Automatic multi-collection plugin submenus:** When an enabled Store plugin exposes two or more visible screens that are not already assigned to an explicit section, Savia groups them automatically under a collapsible submenu inside **Work** (`operation`) using the plugin's localized manifest label.
+- **Automatic multi-collection plugin submenus:** Savia groups two or more visible screens from an enabled Store plugin under a collapsible submenu in **Work** (`operation`) using the plugin's localized manifest label. Screens assigned to an explicit section follow that section's rules. A single matching screen in **Work** appears as a direct link, including when the member has hidden or moved the other screens. Search still matches the plugin label and finds personally hidden screens.
 - **Authorization and search:** The backend resolves and filters plugin sections, submenus, and auto-groups against the signed-in user's authorized visible screens before returning `/api/objects`. Sidebar search indexes section and submenu labels alongside screen names and expands matching groups automatically.
 
 ## Return speed (in-memory only)

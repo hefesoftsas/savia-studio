@@ -224,6 +224,14 @@ done
 
 ## Run local tests
 
+Install the workspace and the separate Pulumi dependencies used by the release
+contract tests. The Pulumi package has its own lockfile.
+
+```sh
+pnpm install --frozen-lockfile
+npm ci --prefix infra/pulumi --ignore-scripts
+```
+
 Run the core unit tests and release contracts with the dedicated Flows tests
 disabled by setting the same flag used by CI.
 

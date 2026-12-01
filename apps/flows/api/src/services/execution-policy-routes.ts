@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import type { ApiContext } from "../context";
 import {
   createExecutionPolicy,
   policyStatus,
@@ -7,7 +6,9 @@ import {
 } from "./execution-policy";
 
 /** Signed internal RPC mounted by the Savia host at /internal/savia/execution-policy. */
-export const executionPolicyRoutes = new Hono<ApiContext>();
+export const executionPolicyRoutes = new Hono<{
+  Bindings: ExecutionPolicyEnvironment & { SAVIA_FLOWS_BRIDGE_SECRET?: string };
+}>();
 
 executionPolicyRoutes.post("/", async (c) => {
   const secret = c.env.SAVIA_FLOWS_BRIDGE_SECRET;
@@ -30,7 +31,7 @@ executionPolicyRoutes.post("/", async (c) => {
     return c.json({ error: "Invalid execution policy request" }, 400);
   }
 
-  const env = c.env as typeof c.env & ExecutionPolicyEnvironment;
+  const env = c.env;
   try {
     switch (body.action) {
       case "admit": {
@@ -46,12 +47,15 @@ executionPolicyRoutes.post("/", async (c) => {
         ) {
           return c.json({ error: "Invalid execution admission" }, 400);
         }
-        const result = await createExecutionPolicy(env).admit({
-          executionId: body.executionId,
-          organizationId: body.organizationId,
-          workflowId: body.workflowId,
-          nodeCount: body.nodeCount as number,
-        });
+        const result = await createExecutionPolicy(env).admit(
+          {
+            executionId: body.executionId,
+            organizationId: body.organizationId,
+            workflowId: body.workflowId,
+            nodeCount: body.nodeCount as number,
+          },
+          { resumeNative: body.resumeNative === true },
+        );
         return c.json(result, result.allowed ? 200 : 429);
       }
       case "step": {

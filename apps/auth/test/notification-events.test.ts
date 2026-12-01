@@ -53,6 +53,94 @@ describe("auth notice source events", () => {
     await env.AUTH_DB.prepare(`DELETE FROM "user" WHERE id=?`).bind("u1").run();
   });
 
+  it("captures repeated security transitions when the user timestamp is unchanged", async () => {
+    const subject = "unchanged-update-time";
+    await env.AUTH_DB.prepare(
+      `INSERT INTO "user"(id,name,email,emailVerified,createdAt,updatedAt,role,twoFactorEnabled)
+       VALUES (?,'Test','unchanged-time@example.test',0,'2026-09-20','2026-09-20','user',0)`,
+    )
+      .bind(subject)
+      .run();
+    try {
+      for (const enabled of [1, 1, 0, 1]) {
+        await env.AUTH_DB.prepare(
+          `UPDATE "user" SET emailVerified=?,twoFactorEnabled=? WHERE id=?`,
+        )
+          .bind(enabled, enabled, subject)
+          .run();
+      }
+      const events = (await readAuthNoticeEvents(env.AUTH_DB, null, 10)).filter(
+        (event) => event.subject === subject,
+      );
+      expect(events.map(({ kind }) => kind).sort()).toEqual([
+        "email-verified",
+        "email-verified",
+        "two-factor-enabled",
+        "two-factor-enabled",
+      ]);
+      expect(new Set(events.map(({ id }) => id)).size).toBe(4);
+    } finally {
+      await env.AUTH_DB.batch([
+        env.AUTH_DB.prepare('DELETE FROM "user" WHERE id=?').bind(subject),
+        env.AUTH_DB.prepare(
+          "DELETE FROM auth_notice_events WHERE subject=?",
+        ).bind(subject),
+      ]);
+    }
+  });
+
+  it("captures the first two-factor activation for a user with a null flag", async () => {
+    const subject = "initial-null-mfa";
+    await env.AUTH_DB.prepare(
+      `INSERT INTO "user"(id,name,email,emailVerified,createdAt,updatedAt,role,twoFactorEnabled)
+       VALUES (?,'Test','initial-null-mfa@example.test',0,'2026-09-20','2026-09-20','user',NULL)`,
+    )
+      .bind(subject)
+      .run();
+    try {
+      await env.AUTH_DB.prepare(
+        'UPDATE "user" SET twoFactorEnabled=1 WHERE id=?',
+      )
+        .bind(subject)
+        .run();
+      const events = await readAuthNoticeEvents(env.AUTH_DB, null, 10);
+      expect(events.filter((event) => event.subject === subject)).toMatchObject(
+        [{ kind: "two-factor-enabled" }],
+      );
+    } finally {
+      await env.AUTH_DB.batch([
+        env.AUTH_DB.prepare('DELETE FROM "user" WHERE id=?').bind(subject),
+        env.AUTH_DB.prepare(
+          "DELETE FROM auth_notice_events WHERE subject=?",
+        ).bind(subject),
+      ]);
+    }
+  });
+
+  it("acknowledges one full page and leaves excess events pending", async () => {
+    const ids = Array.from(
+      { length: 101 },
+      (_, index) => `full-ack-page-${String(index).padStart(3, "0")}`,
+    );
+    await env.AUTH_DB.batch(
+      ids.map((id) =>
+        env.AUTH_DB.prepare(
+          "INSERT INTO auth_notice_events(id,subject,kind,created_at) VALUES (?,'notice-test','email-verified',1000)",
+        ).bind(id),
+      ),
+    );
+    try {
+      expect(await ackAuthNoticeEvents(env.AUTH_DB, ids)).toBe(100);
+      expect(await readAuthNoticeEvents(env.AUTH_DB, null, 100)).toMatchObject([
+        { id: ids[100] },
+      ]);
+    } finally {
+      await env.AUTH_DB.prepare(
+        "DELETE FROM auth_notice_events WHERE subject='notice-test'",
+      ).run();
+    }
+  });
+
   it("allows concurrent cold starts to install notice triggers", async () => {
     await env.AUTH_DB.prepare(
       `INSERT INTO auth_notice_events(id,subject,kind,created_at,expires_at,request_id)

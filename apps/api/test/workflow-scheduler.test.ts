@@ -52,6 +52,8 @@ vi.mock("../src/whatsapp/queue", async (importOriginal) => {
 });
 import { cleanupChannelState } from "../src/whatsapp/channel-cleanup";
 import { runJiraPrivacyMaintenance } from "../src/personal-integrations/jira-privacy-runtime";
+import { upsertPrincipal } from "../src/auth/identity-repository";
+import { runScheduledNotifications } from "../src/notifications";
 import worker from "../src/index";
 import { runScheduledWorkflows } from "../src/workflows";
 const migrations = Object.entries(
@@ -100,6 +102,68 @@ it("ticks workflows in preview without activating external CRM synchronization",
   expect(runBookingJobs).toHaveBeenCalledTimes(1);
   expect(runScheduledWorkflows).toHaveBeenCalledTimes(1);
   expect(runPluginMonitors).toHaveBeenCalledTimes(1);
+});
+
+it.each(["true", "false"])(
+  "imports and acknowledges auth notices in scheduler mode %s",
+  async (mode) => {
+    const subject = `scheduled-auth-${mode}`;
+    const eventId = `auth_${subject}_email`;
+    const bridgeKey = "test-auth-notice-bridge";
+    const principal = await upsertPrincipal(env.DB, {
+      issuer: "savia:better-auth",
+      subject,
+      email: `${subject}@example.test`,
+      displayName: "Scheduled Auth Notice",
+    });
+    const authFetch = vi.fn(async (request: Request) => {
+      expect(request.headers.get("x-savia-bridge-key")).toBe(bridgeKey);
+      if (new URL(request.url).pathname.endsWith("/read")) {
+        return Response.json({
+          events: [
+            {
+              id: eventId,
+              subject,
+              kind: "email-verified",
+              createdAt: 1000,
+              expiresAt: null,
+              requestId: null,
+            },
+          ],
+        });
+      }
+      expect(await request.json()).toEqual({ ids: [eventId] });
+      expect(
+        await env.DB.prepare(
+          "SELECT scope_id FROM notification_events WHERE event_key=?",
+        )
+          .bind(`auth:${eventId}`)
+          .first("scope_id"),
+      ).toBe(principal.id);
+      return Response.json({ acknowledged: 1 });
+    });
+    await worker.scheduled({} as ScheduledController, {
+      ...localSchedulerEnv,
+      SAVIA_WORKFLOW_ONLY_SCHEDULE: mode,
+      SAVIA_INTERNAL_BRIDGE_KEY: bridgeKey,
+      AUTH: { fetch: authFetch },
+    });
+    expect(authFetch).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("still dispatches queued notices while the auth bridge is unavailable", async () => {
+  vi.clearAllMocks();
+  const authFetch = vi.fn(async () => new Response(null, { status: 503 }));
+  await expect(
+    worker.scheduled({} as ScheduledController, {
+      ...localSchedulerEnv,
+      SAVIA_INTERNAL_BRIDGE_KEY: "test-auth-notice-bridge",
+      AUTH: { fetch: authFetch },
+    }),
+  ).rejects.toThrow("Scheduled jobs failed");
+  expect(authFetch).toHaveBeenCalledTimes(1);
+  expect(runScheduledNotifications).toHaveBeenCalledTimes(1);
 });
 
 import { createApiRuntime } from "../src/runtime";
@@ -335,6 +399,40 @@ it("surfaces booking job failures while other scheduled jobs still run", async (
   expect(runScheduledWorkflows).toHaveBeenCalledTimes(1);
   expect(runJiraPrivacyMaintenance).toHaveBeenCalledTimes(1);
 });
+
+it.each(["true", "false"])(
+  "keeps other scheduled jobs running when the collection outbox fails in mode %s",
+  async (mode) => {
+    vi.clearAllMocks();
+    const outboxFailure = new Error("Collection outbox unavailable");
+    const database = new Proxy(env.DB, {
+      get(target, property, receiver) {
+        if (property === "prepare") {
+          return (sql: string) => {
+            if (sql.includes("DELETE FROM savia_flows_collection_event_outbox"))
+              throw outboxFailure;
+            return target.prepare(sql);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const flowsFetch = vi.fn(async () => Response.json({ accepted: true }));
+    const result = worker.scheduled({} as ScheduledController, {
+      ...localSchedulerEnv,
+      DB: database,
+      SAVIA_WORKFLOW_ONLY_SCHEDULE: mode,
+      SAVIA_FLOWS: { fetch: flowsFetch },
+      SAVIA_FLOWS_BRIDGE_SECRET: "test-collection-outbox-bridge-secret",
+    });
+    await expect(result).rejects.toMatchObject({ errors: [outboxFailure] });
+    expect(flowsFetch).not.toHaveBeenCalled();
+    expect(runScheduledWorkflows).toHaveBeenCalledTimes(1);
+    expect(runScheduledNotifications).toHaveBeenCalledTimes(1);
+    expect(runBookingJobs).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("cleans private WhatsApp media even after webhook secrets are removed", async () => {
   vi.clearAllMocks();

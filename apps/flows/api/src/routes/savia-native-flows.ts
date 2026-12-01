@@ -16,16 +16,23 @@ saviaNativeFlowsRoutes.all("*", async (c) => {
   if (isApiKey) return c.json({ error: "A user session is required" }, 403);
   const url = new URL(c.req.url);
   const matched = /^\/[^/]+\/savia\/native(\/.*)$/.exec(url.pathname);
-  const query = [...url.searchParams.entries()];
-  const hostTenantQuery =
-    query.length === 1 &&
-    query[0]![0] === "tenant" &&
-    query[0]![1] === organizationId;
-  if (!matched || (query.length > 0 && !hostTenantQuery))
+  const tenants = url.searchParams.getAll("tenant");
+  const cursors = url.searchParams.getAll("cursor");
+  if (
+    !matched ||
+    tenants.length > 1 ||
+    tenants.some((tenant) => tenant !== organizationId) ||
+    cursors.length > 1 ||
+    url.searchParams.size !== tenants.length + cursors.length
+  )
     return c.json({ error: "Invalid native flow operation" }, 404);
   const path = matched[1]!;
   const method = c.req.method as NativeFlowsCall["method"];
-  const call: NativeFlowsCall = { method, path };
+  const call: NativeFlowsCall = {
+    method,
+    path,
+    ...(cursors.length ? { cursor: cursors[0] } : {}),
+  };
   if (method !== "GET") {
     let raw = "";
     const reader = c.req.raw.body?.getReader();

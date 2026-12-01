@@ -1,6 +1,12 @@
 import { dialectFor } from "@savia/db/dialect";
+import { databaseConflict } from "@savia/db/errors";
 import { nativeFlowWriteCause } from "@savia/studio-shared/flow-causation";
-import { executeWebhookNode } from "./webhook-delivery";
+import { executeWebhookNode, validateWebhookStep } from "./webhook-delivery";
+import {
+  CONTEXT_TOO_LARGE,
+  exceedsUtf8Limit,
+  MAX_WORKFLOW_CONTEXT_BYTES,
+} from "./limits";
 import type { WebhookDependencies } from "./webhook-destinations";
 import { workflowResumeAt } from "@savia/studio-shared/workflows";
 import { workflowTaskNotice } from "@savia/studio-server/notifications/collection-events";
@@ -10,6 +16,7 @@ import {
   resolveWorkflowValue,
   workflowDefinitionSchema,
   type WorkflowContext,
+  type WorkflowDefinition,
   type WorkflowNode,
 } from "@savia/studio-shared/workflows";
 import {
@@ -39,11 +46,13 @@ export interface NativeExecutionPolicy {
   release(executionId: string, terminal: boolean): Promise<void>;
 }
 const json = (value: unknown) => JSON.stringify(value);
+const activeLease =
+  "workspace_id=? AND id=? AND lease_token=? AND status='running' AND lease_until>?";
 
 async function schedule(db: D1Database, now: number) {
   const due = await db
     .prepare(
-      "SELECT w.*,v.definition AS published_definition,v.owner_id FROM workflows w JOIN workflow_versions v ON v.workspace_id=w.workspace_id AND v.id=w.published_version WHERE w.enabled=1 AND w.next_run_at<=? LIMIT 50",
+      "SELECT w.*,v.definition AS published_definition,v.owner_id FROM workflows w JOIN workflow_versions v ON v.workspace_id=w.workspace_id AND v.id=w.published_version WHERE w.enabled=1 AND w.next_run_at<=? ORDER BY w.next_run_at,w.workspace_id,w.id LIMIT 50",
     )
     .bind(now)
     .all<{
@@ -55,10 +64,35 @@ async function schedule(db: D1Database, now: number) {
       next_run_at: number;
     }>();
   for (const row of due.results) {
-    const definition = workflowDefinitionSchema.parse(
-      JSON.parse(row.published_definition),
+    let definition: WorkflowDefinition | undefined;
+    try {
+      definition = workflowDefinitionSchema.parse(
+        JSON.parse(row.published_definition),
+      );
+    } catch {
+      // An invalid stored version cannot produce a scheduled execution.
+    }
+    if (definition?.trigger.type !== "schedule") {
+      const result = await db
+        .prepare(
+          "UPDATE workflows SET next_run_at=NULL WHERE workspace_id=? AND id=? AND published_version=? AND next_run_at=? AND enabled=1",
+        )
+        .bind(row.workspace_id, row.id, row.published_version, row.next_run_at)
+        .run();
+      if (result.meta.changes) {
+        console.error(
+          `[NativeWorkflow] Suspended schedule with an invalid published definition: workspace=${row.workspace_id} workflow=${row.id} version=${row.published_version}`,
+        );
+      }
+      continue;
+    }
+    const startAt = Date.parse(definition.trigger.startAt);
+    const intervalMs = definition.trigger.intervalMinutes * 60_000;
+    const nextInterval = Math.max(
+      0,
+      Math.floor((now - startAt) / intervalMs) + 1,
     );
-    if (definition.trigger.type !== "schedule") continue;
+    const nextRunAt = startAt + nextInterval * intervalMs;
     const g = guard(
       db,
       "SELECT enabled=1 AND next_run_at=? AND published_version=? FROM workflows WHERE workspace_id=? AND id=?",
@@ -91,23 +125,16 @@ async function schedule(db: D1Database, now: number) {
           .prepare(
             "UPDATE workflows SET next_run_at=? WHERE workspace_id=? AND id=?",
           )
-          .bind(
-            Math.max(
-              row.next_run_at + definition.trigger.intervalMinutes * 60000,
-              now + definition.trigger.intervalMinutes * 60000,
-            ),
-            row.workspace_id,
-            row.id,
-          ),
+          .bind(nextRunAt, row.workspace_id, row.id),
         g.end,
       ]);
     } catch (error) {
       if (
-        !(error instanceof Error) ||
-        !("status" in error) ||
-        error.status !== 409
+        databaseConflict(error) ||
+        (error instanceof Error && "status" in error && error.status === 409)
       )
-        throw error;
+        continue;
+      throw error;
     }
   }
 }
@@ -131,22 +158,36 @@ export async function processWorkflows(
       // Realtime is advisory and must not affect workflow execution.
     }
   };
-  const now = options.now ?? Date.now();
+  const currentTime = () => options.now ?? Date.now();
   if (options.executionPolicy?.paused()) return;
-  await schedule(db, now);
+  await schedule(db, currentTime());
+  // PostgreSQL must lock the candidate before updating its lease. SQLite's
+  // single write statement already serializes the candidate selection and claim.
+  const claimLock =
+    dialectFor(db).name === "postgres" ? " FOR UPDATE SKIP LOCKED" : "";
   for (let step = 0; step < Math.min(options.maxSteps ?? 100, 200); step++) {
     const token = crypto.randomUUID();
+    const claimAt = currentTime();
     const run = await db
       .prepare(
-        "UPDATE workflow_executions SET status='running',lease_token=?,lease_until=?,attempts=attempts+1 WHERE (workspace_id,id)=(SELECT workspace_id,id FROM workflow_executions WHERE (status IN ('queued','waiting') AND wake_at<=?) OR (status='running' AND lease_until<=?) ORDER BY created_at,id LIMIT 1) RETURNING *",
+        `UPDATE workflow_executions SET status='running',lease_token=?,lease_until=?,attempts=attempts+1 WHERE (workspace_id,id)=(SELECT workspace_id,id FROM workflow_executions WHERE (status IN ('queued','waiting') AND wake_at<=?) OR (status='running' AND lease_until<=?) ORDER BY created_at,id LIMIT 1${claimLock}) RETURNING *`,
       )
-      .bind(token, Date.now() + 30000, now, now)
+      .bind(token, Date.now() + 30000, claimAt, claimAt)
       .first<ExecutionRow>();
     if (!run) break;
+    const activeLeaseArgs = () => [run.workspace_id, run.id, token, Date.now()];
+    const attemptsBeforeClaim = Math.max(0, run.attempts - 1);
     notifyTransition(run.workspace_id, run.id);
     const policyExecutionId = `native:${run.workspace_id}:${run.id}`;
+    const readLease = () =>
+      db
+        .prepare(
+          "SELECT status,lease_token,lease_until FROM workflow_executions WHERE workspace_id=? AND id=?",
+        )
+        .bind(run.workspace_id, run.id)
+        .first<Pick<ExecutionRow, "status" | "lease_token" | "lease_until">>();
     let policyReserved = false;
-    let policyTerminal = false;
+    let requestingPolicy = false;
     try {
       if (
         !(await authorize({
@@ -154,14 +195,13 @@ export async function processWorkflows(
           principalId: run.owner_id,
         }))
       ) {
-        await db
+        const updated = await db
           .prepare(
-            "UPDATE workflow_executions SET status='blocked',error='Execution permission revoked',lease_token=NULL WHERE workspace_id=? AND id=? AND lease_token=?",
+            `UPDATE workflow_executions SET status='blocked',error='Execution permission revoked',lease_token=NULL WHERE ${activeLease}`,
           )
-          .bind(run.workspace_id, run.id, token)
+          .bind(...activeLeaseArgs())
           .run();
-        policyTerminal = true;
-        notifyTransition(run.workspace_id, run.id);
+        if (updated.meta.changes) notifyTransition(run.workspace_id, run.id);
         continue;
       }
       const version = await db
@@ -174,58 +214,72 @@ export async function processWorkflows(
       const definition = workflowDefinitionSchema.parse(
         JSON.parse(version.definition),
       );
-      await new WorkflowRepository(db, run.workspace_id).validate(definition);
+      await new WorkflowRepository(db, run.workspace_id).validateCollections(
+        definition,
+      );
 
+      const node = definition.nodes.find((n) => n.id === run.node_id);
+      const webhookConfirmation =
+        node?.type === "webhook"
+          ? await validateWebhookStep(db, run, node)
+          : null;
       if (options.executionPolicy) {
+        requestingPolicy = true;
         const admission = await options.executionPolicy.admit({
           executionId: policyExecutionId,
           organizationId: run.workspace_id,
           workflowId: run.workflow_id,
           nodeCount: definition.nodes.length,
         });
+        requestingPolicy = false;
         if (!admission.allowed) {
-          const deferIndefinitely =
-            /workflow executions are paused|policy bridge is unavailable/i.test(
+          const deferred =
+            /workflow executions are paused|policy bridge is unavailable|concurrent execution limit/i.test(
               admission.reason ?? "",
             );
-          const deferred =
-            deferIndefinitely ||
-            admission.reason?.includes("Concurrent execution limit");
-          await db
+          const updated = await db
             .prepare(
-              "UPDATE workflow_executions SET status=?,error=?,wake_at=?,attempts=?,lease_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=? AND lease_token=? AND status='running'",
+              `UPDATE workflow_executions SET status=?,error=?,wake_at=?,attempts=?,lease_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE ${activeLease}`,
             )
             .bind(
               deferred ? "queued" : "blocked",
               admission.reason ?? "Execution rejected by policy",
-              deferred ? now + 30_000 : null,
-              deferIndefinitely ? 0 : run.attempts,
-              run.workspace_id,
-              run.id,
-              token,
+              deferred ? currentTime() + 30_000 : 0,
+              deferred ? attemptsBeforeClaim : run.attempts,
+              ...activeLeaseArgs(),
             )
             .run();
-          policyTerminal = !deferred;
-          notifyTransition(run.workspace_id, run.id);
+          if (updated.meta.changes) notifyTransition(run.workspace_id, run.id);
           continue;
         }
         policyReserved = true;
-        await options.executionPolicy.consumeStep(policyExecutionId);
+        const lease = await readLease();
+        if (
+          lease?.status !== "running" ||
+          lease.lease_token !== token ||
+          lease.lease_until <= Date.now()
+        )
+          continue;
+        // A terminal delay has already recorded its step before waiting.
+        if (node) {
+          requestingPolicy = true;
+          await options.executionPolicy.consumeStep(policyExecutionId);
+          requestingPolicy = false;
+        }
       }
 
-      const context = JSON.parse(run.context) as WorkflowContext;
-      const node = definition.nodes.find((n) => n.id === run.node_id);
       if (!node) {
-        await db
+        const updated = await db
           .prepare(
-            "UPDATE workflow_executions SET status='completed',lease_token=NULL WHERE workspace_id=? AND id=? AND lease_token=?",
+            `UPDATE workflow_executions SET status='completed',wake_at=0,attempts=0,error=NULL,lease_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE ${activeLease}`,
           )
-          .bind(run.workspace_id, run.id, token)
+          .bind(...activeLeaseArgs())
           .run();
-        policyTerminal = true;
-        notifyTransition(run.workspace_id, run.id);
+        if (updated.meta.changes) notifyTransition(run.workspace_id, run.id);
         continue;
       }
+      const context = JSON.parse(run.context) as WorkflowContext;
+      const stepStartedAt = currentTime();
       if (node.type === "webhook")
         await executeWebhookNode(
           db,
@@ -233,61 +287,61 @@ export async function processWorkflows(
           node,
           context,
           token,
-          now,
+          stepStartedAt,
           options.webhooks ?? {},
+          webhookConfirmation,
         );
-      else await executeNode(db, run, node, context, token, now);
-      const after = await db
-        .prepare(
-          "SELECT status FROM workflow_executions WHERE workspace_id=? AND id=?",
-        )
-        .bind(run.workspace_id, run.id)
-        .first<{ status: string }>();
-      policyTerminal = ["completed", "failed", "blocked"].includes(
-        after?.status ?? "",
-      );
+      else await executeNode(db, run, node, context, token, stepStartedAt);
       notifyTransition(run.workspace_id, run.id);
     } catch (error) {
+      const message = String(error);
       const status =
         error && typeof error === "object" && "status" in error
           ? Number(error.status)
           : 0;
       const permanentQuotaFailure =
-        /step limit|execution quota configuration/i.test(String(error));
-      const retryableConcurrency = /concurrent execution limit/i.test(
-        String(error),
-      );
+        /step limit|execution (?:quota|policy) configuration/i.test(message);
+      const retryableConcurrency = /concurrent execution limit/i.test(message);
       const retryablePolicyAvailability =
-        /workflow executions are paused|execution policy bridge is unavailable|execution policy returned an invalid response/i.test(
-          String(error),
-        );
+        !permanentQuotaFailure &&
+        ((requestingPolicy &&
+          (retryableConcurrency ||
+            /execution reservation is not active/i.test(message) ||
+            (status >= 500 && status < 600))) ||
+          /workflow executions are paused|execution policy bridge is unavailable|execution policy returned an invalid response/i.test(
+            message,
+          ));
       const retry =
         (!status || retryableConcurrency || retryablePolicyAvailability) &&
         !permanentQuotaFailure &&
         (retryablePolicyAvailability || run.attempts < 3);
-      await db
+      const updated = await db
         .prepare(
-          "UPDATE workflow_executions SET status=?,error=?,wake_at=?,attempts=?,lease_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=? AND lease_token=? AND status='running'",
+          `UPDATE workflow_executions SET status=?,error=?,wake_at=?,attempts=?,lease_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE ${activeLease}`,
         )
         .bind(
           retry ? "queued" : "failed",
-          String(error).slice(0, 1000),
-          now + run.attempts * 5000,
-          retryablePolicyAvailability ? 0 : run.attempts,
-          run.workspace_id,
-          run.id,
-          token,
+          message.slice(0, 1000),
+          currentTime() +
+            (retryablePolicyAvailability ? 30_000 : run.attempts * 5000),
+          retryablePolicyAvailability ? attemptsBeforeClaim : run.attempts,
+          ...activeLeaseArgs(),
         )
         .run();
-      policyTerminal = !retry;
-      notifyTransition(run.workspace_id, run.id);
+      if (updated.meta.changes) notifyTransition(run.workspace_id, run.id);
     } finally {
       if (policyReserved) {
         try {
-          await options.executionPolicy?.release(
-            policyExecutionId,
-            policyTerminal,
-          );
+          const lease = await readLease();
+          // A replacement worker owns the reservation for the same execution ID.
+          if (lease?.status !== "running" || lease.lease_token === token) {
+            const terminal =
+              !lease ||
+              ["completed", "failed", "blocked", "cancelled"].includes(
+                lease.status,
+              );
+            await options.executionPolicy?.release(policyExecutionId, terminal);
+          }
         } catch (error) {
           console.error(
             `[NativeWorkflow] Failed to release execution policy reservation for execution=${policyExecutionId}`,
@@ -326,17 +380,17 @@ async function executeNode(
     );
   const g = guard(
     db,
-    "SELECT EXISTS(SELECT 1 FROM workflow_executions WHERE workspace_id=? AND id=? AND status='running' AND lease_token=? AND lease_until>?)",
+    `SELECT EXISTS(SELECT 1 FROM workflow_executions WHERE ${activeLease})`,
     [run.workspace_id, run.id, token, Date.now()],
   );
   let next = node.next ?? null;
   const finish = (output: unknown) => {
-    const updated = {
+    const updated = json({
       ...context,
       steps: { ...context.steps, [node.id]: output },
-    };
-    if (json(updated).length > 256000)
-      throw new Error("Execution context exceeds 256 KB");
+    });
+    if (exceedsUtf8Limit(updated, MAX_WORKFLOW_CONTEXT_BYTES))
+      throw new Error(CONTEXT_TOO_LARGE);
     return [
       db
         .prepare(
@@ -358,7 +412,7 @@ async function executeNode(
         )
         .bind(
           next,
-          json(updated),
+          updated,
           node.type === "delay" ? "waiting" : next ? "queued" : "completed",
           node.type === "delay" ? workflowResumeAt(node, context, now) : 0,
           run.workspace_id,
@@ -476,23 +530,27 @@ async function executeNode(
         !["string", "number", "boolean"].includes(typeof expected)
       )
         throw new Error("Query value must be scalar");
+      const dialect = dialectFor(db);
+      const path = `$.${node.field}`;
       const comparison =
         node.field === "id"
-          ? {
-              sql: `id ${dialectFor(db).nullSafeEqual} ?`,
-              parameters: [
-                typeof expected === "boolean" ? Number(expected) : expected,
-              ],
-            }
-          : dialectFor(db).jsonCompare(
-              "data",
-              `$.${node.field}`,
-              "eq",
-              expected,
-            );
+          ? typeof expected === "string"
+            ? { sql: "id=?", parameters: [expected] }
+            : { sql: "FALSE", parameters: [] }
+          : dialect.jsonCompare("data", path, "eq", expected);
+      const scalarTypes =
+        typeof expected === "number"
+          ? "'integer','real'"
+          : typeof expected === "boolean"
+            ? "'true','false'"
+            : "'text'";
+      const typeFilter =
+        node.field === "id" || expected === null
+          ? ""
+          : ` AND ${dialect.jsonType("data", path)} IN (${scalarTypes})`;
       const rows = await db
         .prepare(
-          `SELECT * FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL AND ${comparison.sql} LIMIT ?`,
+          `SELECT * FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL AND ${comparison.sql}${typeFilter} ORDER BY updated_at DESC,id ASC LIMIT ?`,
         )
         .bind(
           run.workspace_id,
