@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
+import { localAuthOptions } from "./dev-auth-runtime.mjs";
 
 const executeFile = promisify(execFile);
 
@@ -48,7 +49,7 @@ async function localDevelopmentCommands({
   );
   await writeFile(
     join(secrets, "auth.dev.env"),
-    "BETTER_AUTH_SECRET=auth-test-secret\n",
+    "BETTER_AUTH_SECRET=auth-test-secret\nSAVIA_SMTP_USERNAME=fixture-user\nSAVIA_SMTP_PASSWORD=fixture-password\n",
   );
   await writeFile(
     join(secrets, "connector-gateway.dev.env"),
@@ -74,6 +75,14 @@ printf 'jira-reporting=%s\\n' "$NANGO_JIRA_REPORTING_CONNECTION_ID" >> "$TMPDIR/
 printf 'bridge=%s|%s\\n' "$SAVIA_INTERNAL_BRIDGE_KEY" "$*" >> "$TMPDIR/commands.txt"
 printf 'local-admin-api=%s|%s\\n' "$SAVIA_DEV_USE_LOCAL_API" "$*" >> "$TMPDIR/commands.txt"
 printf 'local-origins=%s|%s|%s\\n' "$SAVIA_DEV_HOST" "$SAVIA_PUBLIC_ORIGIN" "$*" >> "$TMPDIR/commands.txt"
+case "$*" in
+  *scripts/dev-auth-runtime.mjs*)
+    printf 'auth-redirect=%s\\n' "$SAVIA_ADMIN_REDIRECT_URI" >> "$TMPDIR/commands.txt"
+    if [ "$SAVIA_SMTP_USERNAME" = fixture-user ] && [ "$SAVIA_SMTP_PASSWORD" = fixture-password ]; then
+      printf 'auth-smtp=fixture\\n' >> "$TMPDIR/commands.txt"
+    fi
+    ;;
+esac
 stay_running() {
   trap 'exit 0' TERM
   while :; do sleep 0.05; done
@@ -103,7 +112,7 @@ case "$*" in
     echo admin-started
     while :; do sleep 0.05; done
     ;;
-  *"exec wrangler dev"*|*"@savia/mcp start"|flows:dev) stay_running ;;
+  *"exec wrangler dev"*|*scripts/dev-auth-runtime.mjs*|*"@savia/mcp start"|flows:dev) stay_running ;;
 esac
 `,
   );
@@ -235,7 +244,7 @@ test("interrupts an active preparation command when the user presses Ctrl+C", as
 
 test("finishes local preparation before starting the first service", async () => {
   const commands = await localDevelopmentCommands();
-  const startAuth = commands.indexOf("--filter @savia/auth exec wrangler dev");
+  const startAuth = commands.indexOf("exec node scripts/dev-auth-runtime.mjs");
   assert.ok(startAuth >= 0);
   for (const preparation of [
     "--filter @savia/admin run build:downloads",
@@ -257,7 +266,7 @@ test("does not start local services when the Flows build fails", async () => {
       assert.match(error.startedCommands, /flows:build/);
       assert.doesNotMatch(
         error.startedCommands,
-        /wrangler dev|@savia\/mcp start/,
+        /wrangler dev|dev-auth-runtime|@savia\/mcp start/,
       );
       return true;
     },
@@ -268,6 +277,32 @@ test("starts Admin with no Flows build or runtime when Flows is disabled", async
   const commands = await localDevelopmentCommands({ flowsEnabled: false });
   assert.match(commands, /@savia\/admin exec vite/);
   assert.doesNotMatch(commands, /flows:(build|dev)|:8796\/health/);
+});
+
+test("connects local Auth to Mailpit by default and passes configured credentials as secret bindings", () => {
+  const defaults = localAuthOptions({});
+  assert.deepEqual(defaults.dev.server, { hostname: "127.0.0.1", port: 8788 });
+  assert.equal(defaults.bindings.SAVIA_SMTP_HOST.value, "127.0.0.1");
+  assert.equal(defaults.bindings.SAVIA_SMTP_PORT.value, "1025");
+  assert.equal(defaults.bindings.SAVIA_SMTP_SECURITY.value, "plain");
+  assert.equal(defaults.bindings.SAVIA_SMTP_ALLOW_INSECURE.value, "true");
+  assert.equal(defaults.bindings.BETTER_AUTH_SECRET, undefined);
+
+  const { bindings } = localAuthOptions({
+    SAVIA_SMTP_HOST: "mail.example.test",
+    SAVIA_SMTP_PASSWORD: "fixture-password",
+    BETTER_AUTH_SECRET: "fixture-signing-key",
+    SAVIA_INTERNAL_BRIDGE_KEY: "fixture-bridge-key",
+  });
+  assert.equal(bindings.SAVIA_SMTP_PORT.value, "465");
+  assert.equal(bindings.SAVIA_SMTP_SECURITY.value, "tls");
+  assert.equal(bindings.SAVIA_SMTP_ALLOW_INSECURE.value, "false");
+  assert.deepEqual(bindings.SAVIA_SMTP_PASSWORD, {
+    type: "secret_text",
+    value: "fixture-password",
+  });
+  assert.equal(bindings.BETTER_AUTH_SECRET.type, "secret_text");
+  assert.equal(bindings.SAVIA_INTERNAL_BRIDGE_KEY.type, "secret_text");
 });
 
 test("starts the application locally with the private Savia request Worker", async () => {
@@ -283,9 +318,17 @@ test("starts the application locally with the private Savia request Worker", asy
   );
   assert.match(
     commands,
-    /\|\|\|http:\/\/127\.0\.0\.1:8789\/mcp\|\|\|--filter @savia\/auth exec wrangler dev --local --ip 127\.0\.0\.1 --port 8788 --inspector-port 9230 --config wrangler\.jsonc --var SAVIA_ADMIN_REDIRECT_URI:http:\/\/127\.0\.0\.1:5174\/auth\/callback/,
+    /\|exec node scripts\/dev-auth-runtime\.mjs\|auth-secret=auth-test-secret$/m,
   );
-  assert.match(commands, /--var BETTER_AUTH_SECRET:auth-test-secret/);
+  assert.match(
+    commands,
+    /^auth-redirect=http:\/\/127\.0\.0\.1:5174\/auth\/callback$/m,
+  );
+  assert.match(commands, /^auth-smtp=fixture$/m);
+  assert.doesNotMatch(
+    commands,
+    /--var (?:BETTER_AUTH_SECRET|SAVIA_INTERNAL_BRIDGE_KEY|SAVIA_SMTP_USERNAME|SAVIA_SMTP_PASSWORD):/,
+  );
   assert.match(
     commands,
     /http\|127\.0\.0\.1\|http:\/\/127\.0\.0\.1:8787\|\|\|test-mcp-secret\|--filter @savia\/mcp start/,
@@ -541,7 +584,7 @@ test("uses the next free Admin port for both Vite and OAuth", async () => {
 
   assert.match(
     commands,
-    /--config wrangler\.jsonc --var SAVIA_ADMIN_REDIRECT_URI:http:\/\/127\.0\.0\.1:5174\/auth\/callback/,
+    /^auth-redirect=http:\/\/127\.0\.0\.1:5174\/auth\/callback$/m,
   );
   assert.match(
     commands,
@@ -567,7 +610,7 @@ test("tests the ephemeral Auth bridge key independently of the caller's credenti
 
   const commands = await localDevelopmentCommands({ mcpEnabled: false });
   const authKey = commands.match(
-    /--var SAVIA_INTERNAL_BRIDGE_KEY:([a-f0-9]{64})/,
+    /^bridge=([a-f0-9]{64})\|exec node scripts\/dev-auth-runtime\.mjs$/m,
   )?.[1];
   assert.ok(authKey);
   assert.ok(
@@ -585,12 +628,9 @@ test("exposes Admin inside a container while preserving browser OAuth URLs", asy
   assert.match(commands, /vite --host 0\.0\.0\.0 --port 5173 --strictPort/);
   assert.match(
     commands,
-    /SAVIA_ADMIN_REDIRECT_URI:http:\/\/127\.0\.0\.1:5173\/auth\/callback/,
+    /^auth-redirect=http:\/\/127\.0\.0\.1:5173\/auth\/callback$/m,
   );
-  assert.match(
-    commands,
-    /@savia\/auth exec wrangler dev --local --ip 127\.0\.0\.1/,
-  );
+  assert.match(commands, /exec node scripts\/dev-auth-runtime\.mjs/);
 });
 
 test("uses localhost for Admin and OAuth while the API proxy stays on IPv4 loopback", async () => {
@@ -602,7 +642,7 @@ test("uses localhost for Admin and OAuth while the API proxy stays on IPv4 loopb
   assert.match(commands, /vite --host localhost --port 5187 --strictPort/);
   assert.match(
     commands,
-    /SAVIA_ADMIN_REDIRECT_URI:http:\/\/localhost:5187\/auth\/callback/,
+    /^auth-redirect=http:\/\/localhost:5187\/auth\/callback$/m,
   );
   assert.match(
     commands,

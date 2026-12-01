@@ -6,8 +6,8 @@ inputs:
     required: true
 outputs:
   frontend_overlaid:
-    description: Whether hosted compatibility files change frontend inputs
-    value: ${{ steps.assemble.outputs.frontend_overlaid }}
+    description: Whether hosted assembly changed the checkout used for the frontend build
+    value: ${{ steps.frontend.outputs.frontend_overlaid }}
 runs:
   using: composite
   steps:
@@ -30,15 +30,26 @@ runs:
         ssh-key: ${{ inputs.ssh-key }}
         persist-credentials: false
 
-    - name: Assemble first-party plugins
-      id: assemble
+    - name: Check pinned plugin compatibility
+      id: compatibility
       shell: bash
       env:
         PLUGIN_REVISION: ${{ steps.release.outputs.revision }}
       run: |
         set -euo pipefail
-        test "$(git -C .hosted-plugins rev-parse HEAD)" = "$PLUGIN_REVISION"
-        git apply --check .hosted-plugins/hosted/studio-compatibility.patch
+        if [[ "$(git -C .hosted-plugins rev-parse HEAD)" != "$PLUGIN_REVISION" ]]; then
+          echo "::error::The hosted plugin checkout does not match the pinned revision." >&2
+          exit 1
+        fi
+        if ! git apply --check .hosted-plugins/hosted/studio-compatibility.patch >/dev/null 2>&1; then
+          echo "::error::The pinned hosted compatibility patch does not apply to this Studio commit. Refresh and verify the patch in the private plugin repository." >&2
+          exit 1
+        fi
+
+    - name: Assemble first-party plugins
+      shell: bash
+      run: |
+        set -euo pipefail
         git apply .hosted-plugins/hosted/studio-compatibility.patch
         ruby scripts/compose-hosted-plugins.rb .hosted-plugins
         cp -R .hosted-plugins/packages/. packages/
@@ -51,5 +62,12 @@ runs:
         cp -R .hosted-plugins/deployment/. deployment/
         mkdir -p solutions
         cp -R .hosted-plugins/solutions/. solutions/
-        git diff --quiet -- apps/admin/src packages/studio-shared/src && frontend_overlaid=false || frontend_overlaid=true
+
+    - name: Check whether public frontend assets can be reused
+      id: frontend
+      shell: bash
+      run: |
+        set -euo pipefail
+        changes="$(git status --porcelain=v1 --untracked-files=normal)"
+        if [[ -n "$changes" ]]; then frontend_overlaid=true; else frontend_overlaid=false; fi
         echo "frontend_overlaid=$frontend_overlaid" >> "$GITHUB_OUTPUT"

@@ -12,6 +12,14 @@ test("keeps Workers together instead of introducing separate network services", 
   );
 });
 
+test("enables Flows by default and forwards a local override to the dev container", () => {
+  const dev = compose.split(/^  postgres:/m)[0];
+  assert.match(
+    dev,
+    /^      SAVIA_FLOWS_ENABLED: "\$\{SAVIA_FLOWS_ENABLED:-1\}"$/m,
+  );
+});
+
 test("makes the legacy PostgreSQL source opt-in", () => {
   assert.match(
     compose,
