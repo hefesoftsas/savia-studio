@@ -168,17 +168,11 @@ export async function syncOnce(
       } catch {}
     }
     const upToDate =
-      typeof collection.latestSequence === "number" &&
-      currentSequence >= collection.latestSequence;
-    const recentlySynced =
-      typeof state?.lastSyncedAt === "number" &&
-      Date.now() - state.lastSyncedAt < 60_000;
-    if (
-      !requestedCollection &&
-      !hadMutations &&
-      state?.hydrated &&
-      (upToDate || recentlySynced)
-    ) {
+      typeof collection.latestSequence === "number"
+        ? currentSequence >= collection.latestSequence
+        : typeof state?.lastSyncedAt === "number" &&
+          Date.now() - state.lastSyncedAt < 60_000;
+    if (!requestedCollection && !hadMutations && state?.hydrated && upToDate) {
       continue;
     }
     let more = true;

@@ -6,6 +6,38 @@ let store: LocalStore;
 afterEach(async () => {
   await store?.destroy();
 });
+it("pulls a known change immediately after a recent sync using the saved cursor", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const collection = {
+    name: "people",
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+  };
+  const cursor = btoa(JSON.stringify({ sequence: 1 }));
+  await store.refreshManifest([collection]);
+  await store.applyPull("people", {
+    documents: [],
+    cursor,
+    hasMore: false,
+  });
+  const pulls: string[] = [];
+  await syncOnce(store, async (path) => {
+    if (path.endsWith("/manifest"))
+      return Response.json({
+        collections: [{ ...collection, latestSequence: 2 }],
+      });
+    pulls.push(path);
+    return Response.json({
+      documents: [],
+      cursor: btoa(JSON.stringify({ sequence: 2 })),
+      hasMore: false,
+    });
+  });
+  expect(pulls).toEqual([
+    `/api/local-sync/pull/people?limit=250&cursor=${encodeURIComponent(cursor)}`,
+  ]);
+});
 it("retries the exact mutation after a lost ACK then delivers dependent updates", async () => {
   store = await openLocalStore(crypto.randomUUID());
   await store.refreshManifest([
