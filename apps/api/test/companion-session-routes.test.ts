@@ -56,7 +56,11 @@ function workspaceAuthenticator(
   };
 }
 
-function app(service: CompanionService, scopes?: string[]) {
+function app(
+  service: CompanionService,
+  scopes?: string[],
+  storage = env.DOCUMENTS,
+) {
   const result = new OpenAPIHono();
   result.onError((error) =>
     error instanceof AuthenticationError
@@ -69,7 +73,7 @@ function app(service: CompanionService, scopes?: string[]) {
   );
   registerCompanionRoutes(result, {
     enabled: true,
-    storage: env.DOCUMENTS,
+    storage,
     service,
     configuration: {
       effectiveConfigurationFor: async () => ({
@@ -336,11 +340,113 @@ describe("Companion long recording routes", () => {
       headers: tenantHeaders(101),
     });
     expect(repeat.status).toBe(404);
-    const orphaned = await env.DOCUMENTS.list();
-    expect(
-      orphaned.objects.filter((object) => object.key.includes(id)),
-    ).toEqual([]);
+    const listed = await instance.request("/v1/companion/sessions", {
+      headers: tenantHeaders(101),
+    });
+    const { sessions: visible } = (await listed.json()) as {
+      sessions: Array<{ id: string }>;
+    };
+    expect(visible).not.toContainEqual(expect.objectContaining({ id }));
+    const reuse = await instance.request("/v1/companion/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        id,
+        name: "New recording",
+        sources: ["microphone"],
+        consent: true,
+      }),
+    });
+    expect(reuse.status).toBe(409);
+    const remaining = (await env.DOCUMENTS.list()).objects.filter((object) =>
+      object.key.includes(`/${id}/`),
+    );
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].key).toMatch(/\/manifest\.json$/);
+    expect(await (await env.DOCUMENTS.get(remaining[0].key))?.json()).toEqual({
+      deleted: true,
+      runId: null,
+    });
+    await env.DOCUMENTS.delete(remaining[0].key);
   });
+
+  it.each(["legacy deletion", "interrupted cleanup"])(
+    "resumes a partially applied %s only in the original workspace",
+    async (mode) => {
+      const id = crypto.randomUUID();
+      const access = {
+        ownerId: "session-route-member",
+        tenantId: 101,
+        requireTenant: true,
+      };
+      const repository = new CompanionSessions(env.DOCUMENTS);
+      await repository.create(access, {
+        id,
+        name: "Partially deleted recording",
+        sources: ["microphone"],
+        consent: true,
+      });
+      const audioData = btoa(
+        Array.from(opusFixture(), (byte) => String.fromCharCode(byte)).join(""),
+      );
+      await repository.putChunk(access, id, {
+        source: "microphone",
+        sequence: 0,
+        startSeconds: 0,
+        audio: { data: audioData, format: "ogg" },
+      });
+
+      const objects = (await env.DOCUMENTS.list()).objects.filter((object) =>
+        object.key.includes(`/${id}/`),
+      );
+      const manifestKey = objects.find((object) =>
+        object.key.endsWith("/manifest.json"),
+      )!.key;
+      const chunkKey = objects.find((object) =>
+        object.key.includes("/chunks/"),
+      )!.key;
+      let interrupt = mode === "interrupted cleanup";
+      const storage = new Proxy(env.DOCUMENTS, {
+        get(target, property) {
+          if (property === "delete")
+            return async (keys: string | string[]) => {
+              if (interrupt && Array.isArray(keys) && keys.includes(chunkKey)) {
+                interrupt = false;
+                throw new Error(
+                  "Storage interrupted before removing the audio",
+                );
+              }
+              return target.delete(keys);
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const instance = app(
+        {} as CompanionService,
+        ["recordings:delete"],
+        storage,
+      );
+      const remove = (tenantId: number) =>
+        instance.request(`/v1/companion/sessions/${id}`, {
+          method: "DELETE",
+          headers: tenantHeaders(tenantId),
+        });
+
+      try {
+        if (mode === "legacy deletion") await env.DOCUMENTS.delete(manifestKey);
+        else expect((await remove(101)).status).toBe(503);
+        expect(await env.DOCUMENTS.head(chunkKey)).not.toBeNull();
+        expect((await remove(202)).status).toBe(404);
+        expect(await env.DOCUMENTS.head(chunkKey)).not.toBeNull();
+        expect((await remove(101)).status).toBe(204);
+        expect(await env.DOCUMENTS.head(chunkKey)).toBeNull();
+        expect((await remove(101)).status).toBe(404);
+      } finally {
+        await env.DOCUMENTS.delete([manifestKey, chunkKey]);
+      }
+    },
+  );
 
   it("maps route operations to their required recording scopes", () => {
     const request = new Request("https://savia.test/v1/companion/sessions", {

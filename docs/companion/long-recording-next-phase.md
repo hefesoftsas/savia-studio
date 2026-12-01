@@ -223,10 +223,16 @@ external messages automatically.
 Any owner with `recordings:delete` can permanently delete a session with
 `DELETE /v1/companion/sessions/{id}` (see the generated OpenAPI/Scalar
 Companion group for the exact contract); the admin review screen exposes a
-delete action with confirmation. Deletion removes the manifest, every audio
-chunk and the pending job-schedule entry for that owner/workspace namespace;
-cross-workspace deletes return 404. It does not discard the local Companion
-draft or revoke provider usage already billed.
+delete action with confirmation. Deletion removes the recording data, every
+audio chunk and the pending job-schedule entry for that owner/workspace.
+Cross-workspace deletes return 404. The local Companion draft and billed
+provider usage are unaffected.
+
+Retry an interrupted deletion from the review screen. Savia resumes cleaning
+up any audio still stored for the session in that workspace. If the session
+was already removed, the screen closes the dialog and updates the list. Savia
+retains a small deletion marker that prevents reuse of the old session ID.
+To upload a local recording again, create a session with a new ID.
 
 ## Validation and limits
 

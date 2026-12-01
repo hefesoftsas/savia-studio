@@ -41,13 +41,16 @@ const clean = async (owner: string, tenantId?: number) => {
       const stored = await env.DOCUMENTS.get(object.key);
       const manifest = await stored?.json<{
         id: string;
-        job: { runId: string | null };
+        job?: { runId: string | null };
+        runId?: string | null;
       }>();
-      if (manifest?.job.runId)
+      const runId = manifest?.job?.runId ?? manifest?.runId;
+      const id = manifest?.id ?? stored?.customMetadata?.id;
+      if (runId && id)
         await new CompanionSessions(env.DOCUMENTS).deleteSchedule(
           ownerAccess(owner, tenantId),
-          manifest.id,
-          manifest.job.runId,
+          id,
+          runId,
         );
     }
     if (result.objects.length)
@@ -62,6 +65,50 @@ const ownerAccess = (ownerId: string, tenantId?: number): RecordingAccess => ({
 });
 
 describe("private Companion sessions", () => {
+  it("keeps a session created after an interrupted deletion checks its manifest", async () => {
+    const owner = crypto.randomUUID();
+    const access = ownerAccess(owner, 76);
+    const id = crypto.randomUUID();
+    const repository = new CompanionSessions(env.DOCUMENTS);
+    let created = false;
+    const storage = new Proxy(env.DOCUMENTS, {
+      get(target, property) {
+        if (property === "get")
+          return async (key: string) => {
+            const object = await target.get(key);
+            if (!object && key.endsWith("/manifest.json") && !created) {
+              created = true;
+              await repository.create(access, {
+                id,
+                name: "Newly created recording",
+                sources: ["microphone"],
+                consent: true,
+              });
+              await repository.putChunk(access, id, chunk());
+            }
+            return object;
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    try {
+      await expect(
+        new CompanionSessions(storage).remove(access, id),
+      ).rejects.toMatchObject({
+        code: "SESSION_BUSY",
+        status: 409,
+      });
+      expect(await repository.get(access, id)).toMatchObject({
+        name: "Newly created recording",
+        chunks: [expect.objectContaining({ sequence: 0 })],
+      });
+    } finally {
+      await clean(owner, 76);
+    }
+  });
+
   it("loads long audio chunks concurrently without rereading the manifest", async () => {
     const owner = crypto.randomUUID();
     const access = ownerAccess(owner, 76);

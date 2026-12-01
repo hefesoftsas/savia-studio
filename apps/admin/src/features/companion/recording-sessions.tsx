@@ -168,7 +168,6 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       setList((previous) =>
         next
           ? {
-              ...previous,
               sessions: [
                 ...previous.sessions,
                 ...currentRows.filter(
@@ -176,6 +175,9 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
                     !previous.sessions.some((old) => old.id === item.id),
                 ),
               ],
+              selected: previous.sessions.length
+                ? previous.selected
+                : (currentRows[0]?.id ?? null),
             }
           : {
               sessions: currentRows,
@@ -240,7 +242,7 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       )}
       {!hasCurrentScope || (loading && !sessions.length) ? (
         <p role="status">{t("Loading recordings…")}</p>
-      ) : !hasSuccessfulList ? null : !sessions.length ? (
+      ) : !hasSuccessfulList ? null : !sessions.length && !cursor ? (
         <div className="border-t py-12">
           <AudioLines
             className="mb-4 size-8 text-muted-foreground"

@@ -932,6 +932,51 @@ it("deletes a session after confirmation and removes it from the list", async ()
   expect(await screen.findByText("No recording sessions yet")).toBeVisible();
 });
 
+it("finishes a deletion retry when the first response was lost", async () => {
+  let deleteAttempts = 0;
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "DELETE") {
+        if (++deleteAttempts === 1)
+          throw new TypeError("Connection interrupted");
+        return Response.json(
+          {
+            error: { code: "SESSION_NOT_FOUND", message: "Session not found." },
+          },
+          { status: 404 },
+        );
+      }
+      return Response.json(
+        path === "/v1/companion/sessions"
+          ? { sessions: [session("one")], cursor: null }
+          : session("one"),
+      );
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Delete session" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Unable to delete this session",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+
+  expect(await screen.findByText("No recording sessions yet")).toBeVisible();
+  expect(deleteAttempts).toBe(2);
+});
+
 it.each(["deletion", "refresh"])(
   "keeps the refreshed list accurate when the %s finishes first",
   async (first) => {
@@ -1006,6 +1051,36 @@ it.each(["deletion", "refresh"])(
     ).toBeVisible();
   },
 );
+
+it("can load a recording after an empty page of deleted sessions", async () => {
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/v1/companion/sessions")
+        return Response.json(session("one"));
+      return Response.json(
+        url.searchParams.has("cursor")
+          ? { sessions: [session("one")], cursor: null }
+          : { sessions: [], cursor: "next-page" },
+      );
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Load more" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Interview one" }),
+  ).toBeVisible();
+});
 
 it("opens the desktop review link directly on recording sessions", async () => {
   const { MemoryRouter } = await import("react-router-dom");
