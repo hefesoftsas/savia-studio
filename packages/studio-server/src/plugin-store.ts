@@ -1607,7 +1607,7 @@ addEventListener("message", (event) => {
     return;
   }
   if (message?.ns === "savia-plugin" && message.type === "theme") {
-    const allowed = ["--background", "--foreground", "--card", "--border", "--input", "--muted", "--muted-foreground", "--primary", "--primary-foreground", "--accent", "--destructive", "--ring"];
+    const allowed = ["--background", "--foreground", "--card", "--card-foreground", "--border", "--input", "--muted", "--muted-foreground", "--primary", "--primary-foreground", "--secondary", "--secondary-foreground", "--accent", "--accent-foreground", "--radius", "--destructive", "--ring"];
     for (const name of allowed) {
       const value = message.vars?.[name];
       if (typeof value === "string" && value.length < 200)
@@ -1862,8 +1862,9 @@ function shellHtml(
 ): string {
   const safeLabel = label.replace(/[<>&"]/g, "");
   const initialTheme = dark
-    ? "color-scheme:dark;--background:oklch(0.145 0 0);--foreground:oklch(0.985 0 0);--card:oklch(0.205 0 0);--border:oklch(1 0 0 / 10%);--input:oklch(1 0 0 / 15%);--muted:oklch(0.269 0 0);--muted-foreground:oklch(0.708 0 0);--primary:oklch(0.922 0 0);--primary-foreground:oklch(0.205 0 0);--accent:oklch(0.269 0 0);--destructive:oklch(0.704 0.191 22.216);--ring:oklch(0.556 0 0)"
-    : "color-scheme:light;--background:#fff;--foreground:#171717;--card:#fff;--border:#e5e5e5;--input:#e5e5e5;--muted:#f5f5f5;--muted-foreground:#737373;--primary:#0f766e;--primary-foreground:#fff;--accent:#f5f5f5;--destructive:#dc2626;--ring:#0f766e";
+    ? "color-scheme:dark;--background:oklch(0.145 0 0);--foreground:oklch(0.985 0 0);--card:oklch(0.205 0 0);--card-foreground:oklch(0.985 0 0);--border:oklch(1 0 0 / 10%);--input:oklch(1 0 0 / 15%);--muted:oklch(0.269 0 0);--muted-foreground:oklch(0.708 0 0);--primary:oklch(0.922 0 0);--primary-foreground:oklch(0.205 0 0);--secondary:oklch(0.269 0 0);--secondary-foreground:oklch(0.985 0 0);--accent:oklch(0.269 0 0);--accent-foreground:oklch(0.985 0 0);--radius:0.5rem;--destructive:oklch(0.704 0.191 22.216);--ring:oklch(0.556 0 0)"
+    : "color-scheme:light;--background:#fff;--foreground:#171717;--card:#fff;--card-foreground:#171717;--border:#e5e5e5;--input:#e5e5e5;--muted:#f5f5f5;--muted-foreground:#737373;--primary:#0f766e;--primary-foreground:#fff;--secondary:#f5f5f5;--secondary-foreground:#171717;--accent:#f5f5f5;--accent-foreground:#171717;--radius:0.5rem;--destructive:#dc2626;--ring:#0f766e";
+  const rootPadding = extra?.panel === "1" || extra?.screen ? "0" : "16px";
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -1872,7 +1873,7 @@ function shellHtml(
 <meta http-equiv="Content-Security-Policy" content="${SHELL_CSP}">
 <link rel="modulepreload" href="${entryUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}" crossorigin="anonymous">
 <title>${safeLabel}</title>
-<style>:root{${initialTheme}}body{margin:0;font-family:system-ui,sans-serif;background:var(--background);color:var(--foreground)}#root{padding:${extra?.panel === "1" ? "0" : "16px"}}.plugin-error{color:#b91c1c;white-space:pre-wrap}</style>
+<style>:root{${initialTheme}}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5;background:var(--background);color:var(--foreground)}#root{padding:${rootPadding}}.plugin-error{color:#b91c1c;white-space:pre-wrap}</style>
 </head>
 <body>
 <div id="root"></div>

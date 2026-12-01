@@ -85,7 +85,12 @@ const THEME_VARIABLES = [
   "--muted-foreground",
   "--primary",
   "--primary-foreground",
+  "--secondary",
+  "--secondary-foreground",
   "--accent",
+  "--accent-foreground",
+  "--card-foreground",
+  "--radius",
   "--destructive",
   "--ring",
 ] as const;
@@ -1040,6 +1045,10 @@ export function CustomPluginFrame({
     };
   }, [frameKey, readyFrame]);
 
+  const frameChromeClass = screen
+    ? "bg-background"
+    : "rounded-md border bg-background";
+
   return accessEnded ? (
     <div role="alert" className="rounded-md border p-6 text-sm">
       {t("Plugin session ended. Reload to reconnect.")}
@@ -1047,7 +1056,7 @@ export function CustomPluginFrame({
   ) : (
     <>
       <div
-        className={`relative w-full overflow-hidden rounded-md border bg-background ${frameHeightClass}`}
+        className={`relative w-full overflow-hidden ${frameChromeClass} ${frameHeightClass}`}
       >
         {failedFrame === frameKey ? (
           <div
