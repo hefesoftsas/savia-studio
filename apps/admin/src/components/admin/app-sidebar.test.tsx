@@ -14,6 +14,19 @@ import { App } from "@/app";
 import type { SidebarNavigationLayout } from "@/api/user-preferences-client";
 import { defaultSidebarNavigationLayout } from "./sidebar-navigation-layout";
 
+const sidebarPresetSections = vi.hoisted(
+  () =>
+    [] as Array<{
+      id: string;
+      label: string;
+      submenus: Array<{ id: string; label: string; screens: string[] }>;
+    }>,
+);
+vi.mock("@savia/release-catalog/sidebar-presets", () => ({
+  sidebarPresetSections,
+  sidebarPresetAnchorScreens: [],
+}));
+
 const defaultLayout: SidebarNavigationLayout = {
   ...defaultSidebarNavigationLayout(),
   blocks: defaultSidebarNavigationLayout().blocks.map((block) =>
@@ -163,6 +176,7 @@ function sidebarGroup(label: string): HTMLElement {
 
 describe("AppSidebar navigation preferences", () => {
   beforeEach(() => {
+    sidebarPresetSections.length = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;
       if (path !== "/api/public/tenant-branding")
@@ -178,6 +192,185 @@ describe("AppSidebar navigation preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("groups authorized plugin screens into collapsible submenus and searches inside them", async () => {
+    sidebarPresetSections.push({
+      id: "finance",
+      label: "Finanzas",
+      submenus: [
+        { id: "accounts", label: "Cuentas", screens: ["account"] },
+        { id: "private", label: "Reservado", screens: ["unauthorized"] },
+      ],
+    });
+    const user = userEvent.setup();
+    const services = createServices();
+    vi.mocked(
+      services.userPreferences.saveSidebarNavigation,
+    ).mockImplementation(async (layout) => layout);
+    render(<App services={services} />);
+    const section = await screen.findByRole(
+      "button",
+      {
+        name: "Expandir Finanzas",
+      },
+      { timeout: 10_000 },
+    );
+    expect(screen.queryByRole("link", { name: /Empresas/ })).toBeNull();
+    await user.click(section);
+    const submenu = await screen.findByRole("button", { name: "Cuentas" });
+    expect(submenu).toHaveAttribute("aria-expanded", "false");
+    await user.click(submenu);
+    expect(submenu).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /Empresas/ })).toHaveAttribute(
+      "href",
+      "#/studio?tenantId=101&object=account",
+    );
+    await user.click(submenu);
+    await user.type(
+      screen.getByRole("searchbox", { name: "Buscar en el menú" }),
+      "Cuentas",
+    );
+    expect(screen.getByRole("link", { name: /Empresas/ })).toBeVisible();
+    expect(screen.queryByText("Reservado")).toBeNull();
+    expect(screen.queryByText(/No encontramos herramientas/)).toBeNull();
+  });
+
+  it("only moves an explicitly placed screen when the user applies the preset", async () => {
+    sidebarPresetSections.push({
+      id: "finance",
+      label: "Finanzas",
+      submenus: [{ id: "accounts", label: "Cuentas", screens: ["account"] }],
+    });
+    const services = createServices();
+    vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
+      ...defaultLayout,
+      blocks: [
+        ...defaultLayout.blocks,
+        {
+          kind: "custom",
+          id: "custom:personal",
+          label: "Personal",
+          items: ["page:101:account", "page:101:task"],
+          collapsed: false,
+        },
+      ],
+    });
+    vi.mocked(
+      services.userPreferences.saveSidebarNavigation,
+    ).mockImplementation(async (layout) => layout);
+    const user = userEvent.setup();
+    render(<App services={services} />);
+    await screen.findByText("Personal", {}, { timeout: 10_000 });
+    expect(
+      within(sidebarGroup("Personal")).getByRole("link", { name: /Empresas/ }),
+    ).toBeVisible();
+    expect(screen.queryByText("Finanzas")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Organizar menú" }));
+    await user.click(
+      screen.getByRole("button", { name: "Agrupar según la aplicación" }),
+    );
+    await waitFor(() =>
+      expect(
+        services.userPreferences.saveSidebarNavigation,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          blocks: expect.arrayContaining([
+            expect.objectContaining({
+              id: "custom:personal",
+              items: ["page:101:task"],
+            }),
+            expect.objectContaining({
+              id: "custom:preset-101-finance",
+              items: ["page:101:account"],
+            }),
+          ]),
+        }),
+      ),
+    );
+  });
+
+  it("groups Store plugin sections and auto-grouped multi-collection plugins into collapsible submenus", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    vi.mocked(
+      services.userPreferences.saveSidebarNavigation,
+    ).mockImplementation(async (layout) => layout);
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path === "/v1/studio/101/api/objects") {
+        return Promise.resolve({
+          data: [
+            { name: "account", label: "Empresas", count: 0, config: {} },
+            { name: "activity", label: "Actividades", count: 0, config: {} },
+            { name: "contact", label: "Contactos", count: 0, config: {} },
+            { name: "task", label: "Tareas", count: 0, config: {} },
+          ],
+          pluginNavigation: {
+            sections: [
+              {
+                id: "crm_suite",
+                label: "Gestión comercial",
+                submenus: [
+                  {
+                    id: "entities",
+                    label: "Directorio",
+                    screens: ["account", "contact"],
+                  },
+                ],
+              },
+            ],
+            pluginGroups: [
+              {
+                id: "plugin-custom-work",
+                label: "Suite operativa",
+                screens: ["activity", "task"],
+              },
+            ],
+          },
+        }) as ReturnType<typeof get>;
+      }
+      return fallback(path, options);
+    });
+
+    render(<App services={services} />);
+
+    // Explicit plugin section with submenu
+    const pluginSection = await screen.findByRole(
+      "button",
+      {
+        name: "Expandir Gestión comercial",
+      },
+      { timeout: 10_000 },
+    );
+    await user.click(pluginSection);
+    const directorySubmenu = await screen.findByRole("button", {
+      name: "Directorio",
+    });
+    expect(directorySubmenu).toHaveAttribute("aria-expanded", "false");
+    await user.click(directorySubmenu);
+    expect(screen.getByRole("link", { name: /Empresas/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Contactos/ })).toBeVisible();
+
+    // Auto-grouped plugin submenu inside Operación
+    const autoGroupButton = screen.getByRole("button", {
+      name: "Suite operativa",
+    });
+    expect(autoGroupButton).toHaveAttribute("aria-expanded", "false");
+    await user.click(autoGroupButton);
+    expect(autoGroupButton).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
+
+    // Searching by auto-group plugin name reveals its screens
+    await user.click(autoGroupButton);
+    await user.type(
+      screen.getByRole("searchbox", { name: "Buscar en el menú" }),
+      "Suite operativa",
+    );
+    expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
   });
 
   it("hides disabled options while showing other workspace options", async () => {

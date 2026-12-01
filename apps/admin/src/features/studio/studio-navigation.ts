@@ -3,6 +3,7 @@ import {
   screenNavigationSectionSchema,
   type ScreenNavigationSection,
 } from "@savia/studio-shared/metadata";
+import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 
 export const STUDIO_NAVIGATION_MESSAGE = "savia-studio-navigation";
 /** Legacy alias from Fase 1 (savia-crm-navigation); accepted during rollout. */
@@ -111,6 +112,7 @@ export function isStudioNavigationMessage(data: unknown): data is {
   accessDenied?: boolean;
   objects: StudioNavigationObject[];
   hubspotCount?: { name: string; total: number };
+  pluginNavigation?: PluginSidebarNavigation | null;
 } {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   const message = data as {

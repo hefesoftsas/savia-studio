@@ -28,6 +28,10 @@ import { publishRealtime } from "../realtime/hub-client";
 import { tenantRoom } from "../realtime/protocol";
 import { isExtensionAvailable } from "@savia/studio-server/extensions";
 import { storeConfigFor } from "@savia/studio-server/plugin-store";
+import {
+  filterPluginSidebarNavigation,
+  type PluginSidebarNavigation,
+} from "@savia/studio-shared/sidebar-preset";
 import { solutionOptions } from "../solutions/catalog";
 import {
   DocumentAnalysisError,
@@ -627,13 +631,21 @@ export function registerStudioRoutes(
       }
     }
     if (sharedNames && path === "/api/objects" && response.ok) {
-      const body = (await response.json()) as { data: Array<{ name: string }> };
+      const body = (await response.json()) as {
+        data: Array<{ name: string }>;
+        pluginNavigation?: PluginSidebarNavigation;
+      };
+      const pluginNavigation = filterPluginSidebarNavigation(
+        body.pluginNavigation,
+        sharedNames,
+      );
       return Response.json(
         {
           data: body.data
             .filter((object) => sharedNames!.has(object.name))
             .map((object) => ({ ...object, exportFields: [] })),
           menuLayout: null,
+          ...(pluginNavigation ? { pluginNavigation } : {}),
         },
         { headers: { "cache-control": "no-store" } },
       );

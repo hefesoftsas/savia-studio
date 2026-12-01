@@ -50,6 +50,14 @@ The layout schema remains version 2 and accepts optional `presetVersion: 2`. A l
 
 The historical section IDs remain stable: `operation` = Work, `productivity` = Build, `administration` = Administration, `management` = Platform. Screen configuration and spreadsheet import use the same display labels.
 
+## Plugin sections and collapsible submenus
+
+Enabled workspace Store plugins and hosted release catalog presets can organize screens into collapsible sections and nested submenus so large suites do not clutter the top-level menu:
+
+- **Explicit plugin or catalog sections:** Sections declared in `store.json` (`navigation.sections`) or `@savia/release-catalog/sidebar-presets` place newly visible screens into collapsed application sections with optional nested submenus. Saved user placements and section customizations always take precedence; users can explicitly re-apply the application grouping via **Organize menu → Group by application**.
+- **Automatic multi-collection plugin submenus:** When an enabled Store plugin exposes two or more visible screens that are not already assigned to an explicit section, Savia groups them automatically under a collapsible submenu inside **Work** (`operation`) using the plugin's localized manifest label.
+- **Authorization and search:** The backend resolves and filters plugin sections, submenus, and auto-groups against the signed-in user's authorized visible screens before returning `/api/objects`. Sidebar search indexes section and submenu labels alongside screen names and expands matching groups automatically.
+
 ## Return speed (in-memory only)
 
 Studio keeps one query client in memory per session+domain and reuses it when

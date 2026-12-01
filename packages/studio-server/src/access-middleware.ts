@@ -31,6 +31,7 @@ import { buildWhere } from "./query";
 import { csvLine } from "@savia/studio-shared/csv";
 import { parseCsvExportColumns } from "@savia/studio-shared/records-csv-export";
 import { disabledSolutionObjects } from "./solution-state";
+import { storePluginSidebarNavigation } from "./plugin-store";
 
 function exportAccessFields(policy: AccessPolicy, name: string): string[] {
   const grants = policy.grants.filter(
@@ -175,7 +176,21 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
           count,
         });
       }
-      return c.json({ data, menuLayout: null });
+      const visibleNames = new Set(
+        data
+          .filter((object) => !object.config.studio?.screen?.hidden)
+          .map((object) => object.name),
+      );
+      const pluginNavigation = await storePluginSidebarNavigation(
+        db,
+        tenant,
+        visibleNames,
+      );
+      return c.json({
+        data,
+        menuLayout: null,
+        ...(pluginNavigation ? { pluginNavigation } : {}),
+      });
     }
     if (path.startsWith("/api/local-sync/")) return next();
     // The history reader rechecks record access and stable historical field grants.
