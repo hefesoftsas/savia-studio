@@ -932,6 +932,81 @@ it("deletes a session after confirmation and removes it from the list", async ()
   expect(await screen.findByText("No recording sessions yet")).toBeVisible();
 });
 
+it.each(["deletion", "refresh"])(
+  "keeps the refreshed list accurate when the %s finishes first",
+  async (first) => {
+    const refresh = deferred<Response>();
+    const deletion = deferred<Response>();
+    let listRequests = 0;
+    let deletionStarted = false;
+    const api = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (request.method === "DELETE") {
+          deletionStarted = true;
+          expect(path).toBe("/v1/companion/sessions/one");
+          return deletion.promise;
+        }
+        if (path === "/v1/companion/sessions") {
+          if (++listRequests === 1)
+            return Response.json({
+              sessions: [session("one"), session("two")],
+              cursor: null,
+            });
+          return refresh.promise;
+        }
+        return Response.json(session(path.split("/").at(-1)!));
+      },
+    });
+    render(
+      <StoreContextProvider value={memoryStore({ locale: "en" })}>
+        <RecordingSessions api={api} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "Interview one" });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listRequests).toBe(2));
+    await user.click(screen.getByRole("button", { name: "Delete session" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete permanently" }),
+    );
+    await waitFor(() => expect(deletionStarted).toBe(true));
+
+    const finishRefresh = () =>
+      act(async () =>
+        refresh.resolve(
+          Response.json({
+            sessions: [session("one"), session("two"), session("three")],
+            cursor: null,
+          }),
+        ),
+      );
+    const finishDeletion = () =>
+      act(async () => deletion.resolve(new Response(null, { status: 204 })));
+
+    if (first === "deletion") {
+      await finishDeletion();
+      await finishRefresh();
+    } else {
+      await finishRefresh();
+      expect(screen.getByText("Interview three")).toBeInTheDocument();
+      await finishDeletion();
+    }
+
+    expect(screen.queryByRole("button", { name: /Interview one/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Interview three/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Interview two" }),
+    ).toBeVisible();
+  },
+);
+
 it("opens the desktop review link directly on recording sessions", async () => {
   const { MemoryRouter } = await import("react-router-dom");
   const { CompanionRecordingsPage } = await import("./recordings-page");

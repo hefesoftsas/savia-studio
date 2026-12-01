@@ -153,6 +153,7 @@ see the generated OpenAPI/Scalar Companion group for the exact contract);
 admin and mobile review screens expose a rename action.
 In the admin review screen, a completed rename updates the session list even if
 you switch to another session while the save is in progress.
+A completed deletion also updates the list if a refresh is still in progress.
 
 When summary processing completes, a session whose name is still a generic
 default (`Recording <hex>`, localized variants, or `Recording.m4a`) is

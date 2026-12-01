@@ -74,9 +74,11 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       return value;
     }
   };
-  const [sessions, setSessions] = useState<RecordingSession[]>([]);
+  const [{ sessions, selected }, setList] = useState<{
+    sessions: RecordingSession[];
+    selected: string | null;
+  }>({ sessions: [], selected: null });
   const [cursor, setCursor] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
   const [loadedListClient, setLoadedListClient] =
     useState<CompanionSessionsClient | null>(null);
   const [successfulListClient, setSuccessfulListClient] =
@@ -88,8 +90,8 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
     client,
     sessionGeneration,
     mounted: true,
-    renameRevision: 0,
-    renamed: new Map<string, { name: string; revision: number }>(),
+    revision: 0,
+    changes: new Map<string, { name: string | null; revision: number }>(),
   });
   if (
     scope.current.client !== client ||
@@ -99,8 +101,8 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       client,
       sessionGeneration,
       mounted: scope.current.mounted,
-      renameRevision: 0,
-      renamed: new Map(),
+      revision: 0,
+      changes: new Map(),
     };
   useEffect(() => {
     scope.current.mounted = true;
@@ -111,33 +113,42 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
   const hasCurrentScope = loadedListClient === client;
   const hasSuccessfulList = successfulListClient === client;
   const handleDetailDenied = useCallback(() => {
-    setSelected(null);
+    setList((previous) => ({ ...previous, selected: null }));
     setError(true);
   }, []);
-  const publishRenamed = (
-    sourceClient: CompanionSessionsClient,
-    sourceGeneration: number,
-    id: string,
-    name: string,
-  ) => {
+  const renderScope = scope.current;
+  const publishChange = (id: string, name: string | null) => {
     if (
-      !scope.current.mounted ||
-      scope.current.client !== sourceClient ||
-      scope.current.sessionGeneration !== sourceGeneration ||
-      getSessionGeneration() !== sourceGeneration
+      !renderScope.mounted ||
+      scope.current !== renderScope ||
+      getSessionGeneration() !== sessionGeneration
     )
       return;
-    const revision = ++scope.current.renameRevision;
-    scope.current.renamed.set(id, { name, revision });
-    setSessions((previous) =>
-      previous.map((item) => (item.id === id ? { ...item, name } : item)),
-    );
+    if (name !== null && renderScope.changes.get(id)?.name === null) return;
+    renderScope.changes.set(id, { name, revision: ++renderScope.revision });
+    setList((previous) => {
+      if (name !== null)
+        return {
+          ...previous,
+          sessions: previous.sessions.map((item) =>
+            item.id === id ? { ...item, name } : item,
+          ),
+        };
+      const remaining = previous.sessions.filter((item) => item.id !== id);
+      return {
+        sessions: remaining,
+        selected:
+          previous.selected === id
+            ? (remaining[0]?.id ?? null)
+            : previous.selected,
+      };
+    });
   };
   async function load(next?: string) {
     const version = ++generation.current;
     const hadCurrentScope = loadedListClient === client;
     const requestScope = scope.current;
-    const renameRevisionAtStart = requestScope.renameRevision;
+    const revisionAtStart = requestScope.revision;
     const isCurrent = () =>
       version === generation.current &&
       scope.current === requestScope &&
@@ -147,38 +158,42 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
     try {
       const result = await client.list(next);
       if (!isCurrent()) return;
-      const currentRows = result.sessions.map((item) => {
-        const renamed = requestScope.renamed.get(item.id);
-        return renamed && renamed.revision > renameRevisionAtStart
-          ? { ...item, name: renamed.name }
-          : item;
+      // Keep changes that completed after this request started.
+      const currentRows = result.sessions.flatMap((item) => {
+        const change = requestScope.changes.get(item.id);
+        if (!change || change.revision <= revisionAtStart) return [item];
+        return change.name === null ? [] : [{ ...item, name: change.name }];
       });
       setSuccessfulListClient(client);
-      setSessions((previous) =>
+      setList((previous) =>
         next
-          ? [
+          ? {
               ...previous,
-              ...currentRows.filter(
-                (item) => !previous.some((old) => old.id === item.id),
-              ),
-            ]
-          : currentRows,
+              sessions: [
+                ...previous.sessions,
+                ...currentRows.filter(
+                  (item) =>
+                    !previous.sessions.some((old) => old.id === item.id),
+                ),
+              ],
+            }
+          : {
+              sessions: currentRows,
+              selected: currentRows.some(
+                (item) => item.id === previous.selected,
+              )
+                ? previous.selected
+                : (currentRows[0]?.id ?? null),
+            },
       );
-      requestScope.renamed.clear();
+      requestScope.changes.clear();
       setCursor(result.cursor);
-      if (!next)
-        setSelected((current) =>
-          result.sessions.some((item) => item.id === current)
-            ? current
-            : (result.sessions[0]?.id ?? null),
-        );
     } catch (error) {
       if (isCurrent()) {
         setError(true);
         if (!hadCurrentScope || isReadAccessDenied(error)) {
-          setSessions([]);
+          setList({ sessions: [], selected: null });
           setCursor(null);
-          setSelected(null);
           setSuccessfulListClient(null);
         }
       }
@@ -251,7 +266,10 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
                     aria-current={selected === item.id ? "true" : undefined}
                     onClick={() => {
                       setError(false);
-                      setSelected(item.id);
+                      setList((previous) => ({
+                        ...previous,
+                        selected: item.id,
+                      }));
                     }}
                   >
                     <span className="block break-words font-medium">
@@ -291,16 +309,8 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
               initial={session}
               client={client}
               onReadDenied={handleDetailDenied}
-              onRenamed={(id, name) =>
-                publishRenamed(client, sessionGeneration, id, name)
-              }
-              onDeleted={(id) => {
-                const remaining = sessions.filter((item) => item.id !== id);
-                setSessions(remaining);
-                setSelected((current) =>
-                  current === id ? (remaining[0]?.id ?? null) : current,
-                );
-              }}
+              onRenamed={publishChange}
+              onDeleted={(id) => publishChange(id, null)}
             />
           )}
         </div>
@@ -493,10 +503,8 @@ function SessionDetail({
     setDeleteError(false);
     try {
       await client.remove(session.id);
-      if (mounted.current) {
-        setDeleteOpen(false);
-        onDeleted(session.id);
-      }
+      if (mounted.current) setDeleteOpen(false);
+      onDeleted(session.id);
     } catch {
       if (mounted.current) setDeleteError(true);
     } finally {
