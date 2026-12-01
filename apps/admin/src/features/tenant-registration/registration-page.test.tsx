@@ -100,6 +100,41 @@ it("checks password confirmation without sending the signup", async () => {
     "Las contraseñas no coinciden",
   );
 });
+it("lets a visitor correct a blank name without repeating verification", async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(config))
+    .mockResolvedValueOnce(Response.json({ accepted: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  renderRegistration();
+  await fill();
+
+  const name = screen.getByLabelText("Nombre");
+  const submit = screen.getByRole("button", { name: "Crear cuenta" });
+  const verification = screen.getByRole("button", {
+    name: "Complete verification",
+  });
+  fireEvent.change(name, { target: { value: " \u00a0 " } });
+  fireEvent.click(submit);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Escribe tu nombre.",
+  );
+  expect(name).toHaveFocus();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(verification).toBeInTheDocument();
+
+  fireEvent.change(name, { target: { value: "  New Member  " } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(submit);
+  expect(
+    await screen.findByRole("heading", { name: "Revisa tu correo" }),
+  ).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toMatchObject({
+    name: "New Member",
+    captchaToken: "verified-proof",
+  });
+});
 it("retries a failed verification without clearing the registration form", async () => {
   setup();
   await fill();

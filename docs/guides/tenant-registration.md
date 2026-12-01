@@ -30,6 +30,9 @@ Challenges expire after five minutes and are bound to the trusted tenant hostnam
 
 Visitors open `/register` on their tenant hostname, enter their name, email and a password of 12–128 characters, confirm it and complete CAPTCHA. The canonical Savia hostname does not allow registration. Caller-supplied tenant, role, verification and redirect values are rejected.
 
+The registration form asks for a name if the field contains only spaces.
+Correcting the name keeps the verification already completed.
+
 If CAPTCHA fails to load or complete, **Retry verification** reloads the
 challenge and keeps the details already entered.
 
