@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -159,7 +159,130 @@ test("Preview frontend warmup runs from main without deployment credentials", as
   assert.match(runtime, /github\.event\.workflow_run\.conclusion == 'success'/);
   assert.match(
     runtime,
+    /steps\.hosted_plugins\.outputs\.frontend_overlaid == 'false'/,
+  );
+  assert.match(
+    runtime,
     /SAVIA_PREVIEW_FRONTEND_ARTIFACT_DIR: \$\{\{ steps\.warmed_frontend\.outputs\.directory \}\}/,
+  );
+});
+
+async function hostedActionStep(t, id) {
+  const action = await readFile(
+    new URL(
+      "../.github/actions/prepare-hosted-plugins/action.yml",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const step = action
+    .split(/^    - name: /m)
+    .find((part) => part.includes(`\n      id: ${id}\n`));
+  assert.ok(step, `Missing hosted action step: ${id}`);
+  const body = step.split("      run: |\n")[1];
+  assert.ok(body, `Missing shell script for step: ${id}`);
+  const cwd = await mkdtemp(join(tmpdir(), "hosted-action-test-"));
+  t.after(() => rm(cwd, { force: true, recursive: true }));
+  const output = join(cwd, ".git", "action-output");
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  return {
+    cwd,
+    output,
+    git,
+    run: (env = {}) =>
+      spawnSync("bash", ["-c", body], {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, ...env, GITHUB_OUTPUT: output },
+      }),
+  };
+}
+
+test("hosted compatibility reports an incompatible patch without publishing its contents", async (t) => {
+  const { cwd, git, run } = await hostedActionStep(t, "compatibility");
+  const upstream = join(cwd, ".hosted-plugins");
+  await mkdir(join(upstream, "hosted"), { recursive: true });
+  git("-C", upstream, "init", "--quiet");
+  git(
+    "-C",
+    upstream,
+    "-c",
+    "user.name=Release Test",
+    "-c",
+    "user.email=release@example.test",
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+  const revision = git("-C", upstream, "rev-parse", "HEAD");
+  const path = join(upstream, "hosted", "studio-compatibility.patch");
+  await writeFile(
+    path,
+    [
+      "diff --git a/PRIVATE_PATCH_FIXTURE b/PRIVATE_PATCH_FIXTURE",
+      "--- a/PRIVATE_PATCH_FIXTURE",
+      "+++ b/PRIVATE_PATCH_FIXTURE",
+      "@@ -1 +1 @@",
+      "-expected",
+      "+assembled",
+      "",
+    ].join("\n"),
+  );
+
+  const result = run({ PLUGIN_REVISION: revision });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /compatibility patch does not apply/);
+  assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_PATCH_FIXTURE/);
+
+  const source = join(cwd, "PRIVATE_PATCH_FIXTURE");
+  await writeFile(source, "expected\n");
+  assert.equal(run({ PLUGIN_REVISION: revision }).status, 0);
+  assert.equal(await readFile(source, "utf8"), "expected\n");
+});
+
+test("hosted frontend equivalence detects dependency changes and new files", async (t) => {
+  const { cwd, output, git, run } = await hostedActionStep(t, "frontend");
+  await writeFile(join(cwd, "pnpm-lock.yaml"), "original\n");
+  await writeFile(join(cwd, ".git", "info", "exclude"), "/.hosted-plugins/\n");
+  await mkdir(join(cwd, ".hosted-plugins"));
+  await writeFile(join(cwd, ".hosted-plugins", "fixture.txt"), "private\n");
+  git("add", "pnpm-lock.yaml");
+  git(
+    "-c",
+    "user.name=Release Test",
+    "-c",
+    "user.email=release@example.test",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
+
+  assert.equal(run().status, 0);
+  assert.equal(await readFile(output, "utf8"), "frontend_overlaid=false\n");
+
+  await writeFile(join(cwd, "pnpm-lock.yaml"), "assembled\n");
+  git("add", "pnpm-lock.yaml");
+  const changed = run();
+  assert.equal(changed.status, 0);
+  assert.equal(
+    await readFile(output, "utf8"),
+    "frontend_overlaid=false\nfrontend_overlaid=true\n",
+  );
+  assert.doesNotMatch(changed.stdout + changed.stderr, /pnpm-lock\.yaml/);
+
+  git("restore", "--source=HEAD", "--staged", "--worktree", "pnpm-lock.yaml");
+  const catalog = join(cwd, "packages", "release-catalog", "src");
+  await mkdir(catalog, { recursive: true });
+  await writeFile(join(catalog, "fixture.ts"), "export {};\n");
+  assert.equal(run().status, 0);
+  assert.match(
+    await readFile(output, "utf8"),
+    /frontend_overlaid=true\nfrontend_overlaid=true\n$/,
   );
 });
 
