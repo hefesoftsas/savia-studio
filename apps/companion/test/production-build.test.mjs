@@ -332,7 +332,12 @@ test("production app requires a one-time permission notice before explicit per-m
         if (args.operation === "sessionfinalize") {
           finalizeAttempts++;
           if (finalizeAttempts === 1) throw new Error("finalize failed");
-          return { state: "completed" };
+          return {
+            id: finalizeAttempts === 2 ? other.sessionId : meetingId,
+            state: "ready",
+            durationSeconds: args.body.payload.durationSeconds,
+            chunks: [chunk],
+          };
         }
       }
       throw new Error(`Unexpected command: ${command}`);
@@ -412,6 +417,15 @@ test("production app requires a one-time permission notice before explicit per-m
     );
 
     rowUpload().click();
+    await until(() => finalizeAttempts === 2);
+    await until(() => uploadedMeeting !== null || !rowUpload().disabled);
+    assert.equal(
+      uploadedMeeting,
+      null,
+      "a different session acknowledgment must leave the draft available",
+    );
+
+    rowUpload().click();
     await until(() => uploadedMeeting !== null);
     assert.equal(uploadedMeeting.sessionId, meetingId);
     const created = events.filter(
@@ -420,7 +434,7 @@ test("production app requires a one-time permission notice before explicit per-m
     );
     assert.equal(
       created.length,
-      2,
+      3,
       "only the explicitly selected meeting is retried",
     );
     assert.equal(created[0].args.body.id, meetingId);
@@ -484,7 +498,7 @@ test("confirms the bytes of saved segments before resuming a desktop upload", as
       }
       if (args.operation === "sessionfinalize") {
         finalizations++;
-        return { id: meetingId, state: "ready" };
+        return { id: meetingId, state: "ready", durationSeconds: 2, chunks };
       }
     }
     throw new Error(`Unexpected command: ${command}`);

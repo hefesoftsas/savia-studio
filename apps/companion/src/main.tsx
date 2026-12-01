@@ -50,6 +50,20 @@ const empty: CaptureStatus = {
 const DEFAULT_API_ORIGIN = "https://savia-preview.hefesoft.com";
 const DEFAULT_APP_ORIGIN = "https://savia-preview.hefesoft.com";
 
+type SessionUploadResponse = {
+  id: string;
+  state: "uploading" | "ready";
+  durationSeconds: number | null;
+  chunks: {
+    source: Source;
+    sequence: number;
+    startSeconds: number;
+    bytes: number;
+    format: string;
+    sha256: string;
+  }[];
+};
+
 function recordingReviewHref(value: string): string | null {
   try {
     return `${validateApiOrigin(value)}/#/companion-recordings?tab=sessions`;
@@ -537,23 +551,17 @@ function App() {
         });
         sessionNameDirty.current = false;
       }
-      const session = await companionRequest<{
-        id: string;
-        state: "uploading" | "ready";
-        chunks: {
-          source: Source;
-          sequence: number;
-          startSeconds: number;
-          bytes: number;
-          format: string;
-          sha256: string;
-        }[];
-      }>(apiOrigin, token, "sessioncreate", {
-        id: meetingId,
-        name: trimmedName,
-        sources: [...new Set(meeting.chunks.map((chunk) => chunk.source))],
-        consent: true,
-      });
+      const session = await companionRequest<SessionUploadResponse>(
+        apiOrigin,
+        token,
+        "sessioncreate",
+        {
+          id: meetingId,
+          name: trimmedName,
+          sources: [...new Set(meeting.chunks.map((chunk) => chunk.source))],
+          consent: true,
+        },
+      );
       const savedAudioConflict = () =>
         localizedOperationError(
           "Saved audio differs from this draft. Review the saved session in Savia.",
@@ -629,20 +637,38 @@ function App() {
           }),
         );
       }
-      await companionRequest(apiOrigin, token, "sessionfinalize", {
-        sessionId: meetingId,
-        payload: {
-          expectedChunks: meeting.chunks.length,
-          durationSeconds: Math.min(
-            3600,
-            Math.max(
-              ...meeting.chunks.map(
-                (chunk) => chunk.startSeconds + chunk.durationSeconds,
-              ),
-            ),
+      const durationSeconds = Math.min(
+        3600,
+        Math.max(
+          ...meeting.chunks.map(
+            (chunk) => chunk.startSeconds + chunk.durationSeconds,
           ),
+        ),
+      );
+      const finalized = await companionRequest<SessionUploadResponse>(
+        apiOrigin,
+        token,
+        "sessionfinalize",
+        {
+          sessionId: meetingId,
+          payload: {
+            expectedChunks: meeting.chunks.length,
+            durationSeconds,
+          },
         },
-      });
+      );
+      if (
+        !finalized ||
+        finalized.id !== meetingId ||
+        finalized.state !== "ready" ||
+        finalized.durationSeconds !== durationSeconds ||
+        !Array.isArray(finalized.chunks) ||
+        finalized.chunks.length !== meeting.chunks.length
+      ) {
+        throw localizedOperationError(
+          "Upload confirmation is incomplete. Review the session in Savia before retrying.",
+        );
+      }
       await native<void>("meeting_mark_uploaded", {
         sessionId: meetingId,
         origin: validateApiOrigin(apiOrigin),

@@ -65,6 +65,8 @@ Authenticated playback files are deleted after decoder disposal. An uncertain
 upload keeps the same draft UUID. Refresh the library before an explicit retry.
 The library clears a draft only after matching the saved audio by SHA-256.
 For long recordings, it checks every cached segment.
+Upload confirmation must identify the submitted recording. An unexpected
+confirmation keeps the draft available for review and retry.
 There are no automatic write or paid-provider retries. A summary failure rereads
 notes so a saved transcript remains visible. Errors expose only safe descriptors,
 not response bodies or credentials, and are translated at render time.

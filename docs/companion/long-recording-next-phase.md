@@ -82,6 +82,8 @@ stops the upload and leaves the draft available locally.
 The mobile app shares one cancellation signal across creation, segment upload
 and finalization. A cancelled request can be reconciled on an explicit retry
 using the same session UUID.
+Desktop and mobile keep the local draft until Savia confirms the submitted
+session, its segment count and its duration.
 
 Conflicting retries are rejected. An exact retry still succeeds if the
 session was finalized in the meantime. A new segment racing with finalization is

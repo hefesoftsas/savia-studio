@@ -275,6 +275,12 @@ const messages = {
     en: "Saved audio differs from this draft. Review the saved session in Savia.",
     pt: "O áudio salvo é diferente deste rascunho. Revise a sessão salva no Savia.",
   },
+  "Upload confirmation is incomplete. Review the session in Savia before retrying.":
+    {
+      es: "La confirmación de carga está incompleta. Revisa la sesión en Savia antes de reintentar.",
+      en: "Upload confirmation is incomplete. Review the session in Savia before retrying.",
+      pt: "A confirmação do envio está incompleta. Revise a sessão no Savia antes de tentar novamente.",
+    },
   "Audio saved privately in Savia.": {
     es: "Audio guardado en privado en Savia.",
     en: "Audio saved privately in Savia.",
