@@ -284,12 +284,16 @@ An in-progress branding image upload blocks deletion before cleanup starts.
 The confirmation dialog identifies the upload so the administrator knows when
 to retry.
 The full deletion can take up to two minutes before the browser stops waiting.
-The confirmation dialog keeps the failure message visible. The API confirms a
-completed deletion with HTTP 204. If the connection drops or another success
-status arrives, the dialog checks whether the tenant is still available.
-Savia opens the tenant list if the API confirms the tenant is missing. If the
-check fails temporarily or the tenant is still present, the dialog keeps the
-unknown-result message and offers a link to check the list before retrying.
+The API confirms a completed deletion with HTTP 204. If the connection drops or
+the server returns an unexpected success status or an unclassified server error,
+the dialog checks whether the tenant is still available. Savia opens the tenant
+list if the API confirms the tenant is missing. If the check fails or the response
+cannot confirm that the tenant is missing, deletion stays locked until a status
+check succeeds. The dialog keeps the unresolved result when closed and reopened
+and lets the administrator retry the check. When the check confirms the tenant
+is still present, the dialog reports whether it is active or inactive and
+requires the current tenant name before retrying deletion. Known cleanup errors
+keep their specific message and allow retry after refreshing the tenant details.
 
 The tenant and user lists remove deleted rows when they receive a realtime
 event. Paginated results fetch fresh rows and totals, including when a

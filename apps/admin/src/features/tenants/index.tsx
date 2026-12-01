@@ -85,9 +85,12 @@ import { useCurrentTenant } from "./use-current-tenant";
 import { tenantWorkspaceUrl } from "./tenant-workspace-url";
 
 const tenantDeletionResultUnknown =
-  "Deletion did not return a result. Refresh the tenant list to check its status before retrying.";
+  "The server did not confirm the deletion. Check the tenant status before retrying.";
 // A failed verification must not trigger Edit's missing-record redirect.
 const tenantDeletionOutcomeMeta = { purpose: "cascade-delete-outcome" };
+
+type TenantDeletionStatus =
+  "unverified" | "unavailable" | "active" | "inactive" | "cleanup-failed";
 
 function tenantCascadeDeleteErrorMessage(
   error: unknown,
@@ -1046,6 +1049,7 @@ function TenantCascadeDelete() {
   const [confirmation, setConfirmation] = useState("");
   const [deletionError, setDeletionError] =
     useState<keyof typeof tenantSettingsMessages>();
+  const [deletionStatus, setDeletionStatus] = useState<TenantDeletionStatus>();
   const {
     isFetching: isVerifyingDeletionOutcome,
     refetch: verifyDeletionOutcome,
@@ -1061,7 +1065,7 @@ function TenantCascadeDelete() {
   useEffect(() => {
     if (
       !isOpen ||
-      deletionError !== tenantDeletionResultUnknown ||
+      deletionStatus !== "unverified" ||
       record?.id === undefined ||
       isPending ||
       !permissions?.canManageIdentity
@@ -1080,6 +1084,7 @@ function TenantCascadeDelete() {
           setIsOpen(false);
           setConfirmation("");
           setDeletionError(undefined);
+          setDeletionStatus(undefined);
           void queryClient.invalidateQueries({
             queryKey: ["tenants", "getList"],
           });
@@ -1088,20 +1093,31 @@ function TenantCascadeDelete() {
         }
         if (error) {
           if (isReadAccessDenied(error)) refresh();
+          setDeletionStatus("unavailable");
           return;
         }
-        if (!data || String(data.id) !== tenantId) return;
+        if (
+          !data ||
+          String(data.id) !== tenantId ||
+          typeof data.isActive !== "boolean"
+        ) {
+          setDeletionStatus("unavailable");
+          return;
+        }
         queryClient.setQueryData(["tenants", "getOne", { id: tenantId }], data);
+        setConfirmation("");
+        setDeletionError(undefined);
+        setDeletionStatus(data.isActive ? "active" : "inactive");
       })
       .catch(() => {
-        // The unknown-result message stays visible when verification fails.
+        if (active) setDeletionStatus("unavailable");
       });
 
     return () => {
       active = false;
     };
   }, [
-    deletionError,
+    deletionStatus,
     isPending,
     isOpen,
     permissions?.canManageIdentity,
@@ -1121,20 +1137,28 @@ function TenantCascadeDelete() {
     return null;
   }
 
+  const unresolved =
+    deletionStatus === "unverified" || deletionStatus === "unavailable";
+  const isChecking = isVerifyingDeletionOutcome;
   const canDelete =
     confirmation === record.name &&
     !isDeleting &&
     !isFetching &&
-    !isVerifyingDeletionOutcome;
+    !isVerifyingDeletionOutcome &&
+    !unresolved;
   const close = () => {
     if (isDeleting) return;
     setIsOpen(false);
     setConfirmation("");
-    setDeletionError(undefined);
+    if (!unresolved) {
+      setDeletionError(undefined);
+      setDeletionStatus(undefined);
+    }
   };
   const handleDelete = () => {
     if (!canDelete) return;
     setDeletionError(undefined);
+    setDeletionStatus(undefined);
     deleteTenant(
       "tenants",
       {
@@ -1151,17 +1175,24 @@ function TenantCascadeDelete() {
         onError: (error: unknown) => {
           const message = tenantCascadeDeleteErrorMessage(error);
           setDeletionError(message);
+          if (message === tenantDeletionResultUnknown) {
+            setDeletionStatus("unverified");
+            return;
+          }
           const code = tenantMutationErrorCode(error);
           if (code === "TENANT_CONFIRMATION_REQUIRED") setConfirmation("");
           const status =
             typeof error === "object" && error !== null && "status" in error
               ? error.status
               : undefined;
-          if (
+          const cleanupFailed =
             code === "TENANT_CLEANUP_UNAVAILABLE" ||
             code === "TENANT_REQUEST_CLEANUP_UNAVAILABLE" ||
             code === "TENANT_FILE_CLEANUP_UNAVAILABLE" ||
-            code === "TENANT_AUTH_CLEANUP_UNAVAILABLE" ||
+            code === "TENANT_AUTH_CLEANUP_UNAVAILABLE";
+          if (cleanupFailed) setDeletionStatus("cleanup-failed");
+          if (
+            cleanupFailed ||
             code === "TENANT_CONFIRMATION_REQUIRED" ||
             status === 409
           ) {
@@ -1213,23 +1244,42 @@ function TenantCascadeDelete() {
               autoComplete="off"
               value={confirmation}
               onChange={(event) => setConfirmation(event.target.value)}
-              disabled={isDeleting || isFetching}
+              disabled={isDeleting || isFetching || unresolved}
             />
           </div>
+          {isChecking && unresolved && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("Checking status…")}
+            </p>
+          )}
+          {(deletionStatus === "active" || deletionStatus === "inactive") && (
+            <p role="status" className="text-sm">
+              {t(
+                deletionStatus === "active"
+                  ? "The tenant is still active."
+                  : "The tenant is still inactive.",
+              )}
+            </p>
+          )}
           {deletionError && (
             <Alert variant="destructive">
               <CircleAlert aria-hidden="true" />
               <AlertDescription>
                 <p>{t(deletionError)}</p>
                 {deletionError === tenantDeletionResultUnknown && (
-                  <LinkBase
-                    to={createPath({ resource: "tenants", type: "list" })}
-                    target="_blank"
-                    rel="noopener"
-                    className="font-medium underline underline-offset-4"
-                  >
-                    {t("View tenants in a new tab")}
-                  </LinkBase>
+                  <>
+                    <LinkBase
+                      to={createPath({ resource: "tenants", type: "list" })}
+                      target="_blank"
+                      rel="noopener"
+                      className="font-medium underline underline-offset-4"
+                    >
+                      {t("View tenants in a new tab")}
+                    </LinkBase>
+                    {deletionStatus === "unavailable" && (
+                      <p>{t("Could not check the status. Try again.")}</p>
+                    )}
+                  </>
                 )}
               </AlertDescription>
             </Alert>
@@ -1243,6 +1293,15 @@ function TenantCascadeDelete() {
             >
               {translate("ra.action.cancel", { _: "Cancelar" })}
             </Button>
+            {unresolved && (
+              <Button
+                type="button"
+                onClick={() => setDeletionStatus("unverified")}
+                disabled={isChecking || deletionStatus !== "unavailable"}
+              >
+                {isChecking ? t("Checking status…") : t("Retry status check")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="destructive"
@@ -1250,7 +1309,13 @@ function TenantCascadeDelete() {
               disabled={!canDelete}
             >
               <Trash2 className="size-4" aria-hidden="true" />
-              {isDeleting ? t("Deleting…") : t("Delete permanently")}
+              {isDeleting
+                ? t("Deleting…")
+                : deletionStatus === "active" ||
+                    deletionStatus === "inactive" ||
+                    deletionStatus === "cleanup-failed"
+                  ? t("Retry deletion")
+                  : t("Delete permanently")}
             </Button>
           </DialogFooter>
         </DialogContent>
