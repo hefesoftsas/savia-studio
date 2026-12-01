@@ -125,7 +125,6 @@ export class PersonalCalendarService {
     // This owner-scoped lookup deliberately precedes any decryption or fetch.
     const stored = await this.repository.readPrivate(principalId, sourceId);
     let payload = stored.payload;
-    let validators = stored.validators;
     let lastSyncedAt = stored.row.last_synced_at;
     let sourceTimeZone = stored.row.time_zone;
     let stale = false;
@@ -143,7 +142,7 @@ export class PersonalCalendarService {
           );
         const fetched = await fetchCalendar({
           url: payload.url,
-          validators,
+          validators: stored.validators,
           fetcher: this.options.fetcher,
         });
         const refreshed =
@@ -172,21 +171,29 @@ export class PersonalCalendarService {
               });
         if (saved) {
           payload = refreshed;
-          validators = fetched.validators;
           lastSyncedAt = syncedAt;
         } else {
-          const currentRow = await this.repository.get(principalId, sourceId);
-          if (!currentRow) throw new CalendarSourceNotFoundError();
           const current = await this.repository.readPrivate(
             principalId,
             sourceId,
           );
           payload = current.payload;
-          validators = current.validators;
           lastSyncedAt = current.row.last_synced_at;
           sourceTimeZone = current.row.time_zone;
-          stale = true;
-          error = "The calendar source changed during synchronization.";
+          // Both successful refresh paths reseal the validators, even for
+          // unchanged data or timestamps. Metadata edits leave them intact.
+          const refreshedMeanwhile =
+            lastSyncedAt !== null &&
+            current.row.encrypted_validators !==
+              stored.row.encrypted_validators;
+          const matchesVerifiedFeed =
+            payload.url === refreshed.url &&
+            payload.content === refreshed.content &&
+            sourceTimeZone === stored.row.time_zone;
+          if (!refreshedMeanwhile || !matchesVerifiedFeed) {
+            stale = true;
+            error = "The calendar source changed during synchronization.";
+          }
         }
       } catch (cause) {
         if (cause instanceof CalendarSourceNotFoundError) throw cause;

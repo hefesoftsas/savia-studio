@@ -75,18 +75,88 @@ describe("calendar subscription transport", () => {
     expect(feedCalls[1].headers.has("if-none-match")).toBe(false);
   });
 
-  it("keeps a 304 as a successful conditional response", async () => {
-    const fetcher = publicDnsAnd((request) => {
-      const url = new URL(String(request));
-      return url.hostname === "cloudflare-dns.com"
-        ? Response.json({
-            Status: 0,
-            Answer: [{ type: 1, data: "93.184.216.34" }],
-          })
-        : new Response(null, { status: 304, headers: { etag: '"same"' } });
+  it("does not attach a prior validator to a replacement body", async () => {
+    const fetcher = publicDnsAnd(
+      () =>
+        new Response("BEGIN:VCALENDAR\r\nEND:VCALENDAR", {
+          headers: { etag: '"new"' },
+        }),
+    );
+    const result = await fetchCalendar({
+      url: "https://feeds.example.org/calendar",
+      validators: {
+        etag: '"old"',
+        lastModified: "Sat, 03 Oct 2026 12:00:00 GMT",
+      },
+      fetcher,
     });
+    expect(result).toEqual({
+      status: 200,
+      content: "BEGIN:VCALENDAR\r\nEND:VCALENDAR",
+      validators: { etag: '"new"' },
+    });
+  });
+
+  it.each([undefined, 'W/"same"'])(
+    "keeps a 304 as a successful conditional response with ETag %s",
+    async (etag) => {
+      const lastModified = "Sat, 03 Oct 2026 12:00:00 GMT";
+      const fetcher = publicDnsAnd((_request, init) => {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("if-none-match")).toBe('"same"');
+        expect(headers.get("if-modified-since")).toBe(lastModified);
+        return new Response(null, {
+          status: 304,
+          headers: etag ? { etag } : undefined,
+        });
+      });
+      await expect(
+        fetchCalendar({
+          url: "https://feeds.example.org/calendar",
+          validators: { etag: '"same"', lastModified },
+          fetcher,
+        }),
+      ).resolves.toEqual({
+        status: 304,
+        validators: { etag: etag ?? '"same"', lastModified },
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "rejects an unconditional 304 with redirect=%s",
+    async (redirect) => {
+      const fetcher = publicDnsAnd((request) => {
+        if (
+          redirect &&
+          new URL(String(request)).hostname === "feeds.example.org"
+        )
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://cdn.example.org/calendar" },
+          });
+        return new Response(null, { status: 304 });
+      });
+      await expect(
+        fetchCalendar({
+          url: "https://feeds.example.org/calendar",
+          validators: redirect ? { etag: '"original"' } : undefined,
+          fetcher,
+        }),
+      ).rejects.toThrow("The calendar feed returned an unexpected HTTP 304.");
+    },
+  );
+
+  it("rejects a 304 for a different entity tag", async () => {
+    const fetcher = publicDnsAnd(
+      () => new Response(null, { status: 304, headers: { etag: '"other"' } }),
+    );
     await expect(
-      fetchCalendar({ url: "https://feeds.example.org/calendar", fetcher }),
-    ).resolves.toMatchObject({ status: 304, validators: { etag: '"same"' } });
+      fetchCalendar({
+        url: "https://feeds.example.org/calendar",
+        validators: { etag: '"original"' },
+        fetcher,
+      }),
+    ).rejects.toThrow("The calendar feed returned an unexpected HTTP 304.");
   });
 });

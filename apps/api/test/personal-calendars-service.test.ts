@@ -213,6 +213,158 @@ describe("personal calendar source refresh", () => {
     },
   );
 
+  const updatedFeed = feed.replace("Cached event", "Updated event");
+
+  it("does not send a previous entity tag after installing an untagged body", async () => {
+    const sentTags: (string | null)[] = [];
+    const service = new PersonalCalendarService(env.DB, {
+      secret: "calendar service secret",
+      fetcher: async (request, init) => {
+        const dns = dnsReply(new URL(String(request)));
+        if (dns) return dns;
+        const tag = new Headers(init?.headers).get("if-none-match");
+        sentTags.push(tag);
+        if (sentTags.length === 2) return new Response(updatedFeed);
+        if (tag === '"original"')
+          return new Response(null, {
+            status: 304,
+            headers: { etag: '"original"' },
+          });
+        return new Response(feed, { headers: { etag: '"original"' } });
+      },
+    });
+    const source = await service.create("calendar-service", {
+      kind: "subscription",
+      name: "Feed",
+      url: "https://feeds.example.org/cal",
+      timeZone: "UTC",
+    });
+    const range = {
+      from: "2026-10-03T00:00:00.000Z",
+      to: "2026-10-04T00:00:00.000Z",
+      timeZone: "UTC",
+      refresh: true,
+    };
+    await expect(
+      service.events("calendar-service", source.id, range),
+    ).resolves.toMatchObject({
+      stale: false,
+      data: [{ title: "Updated event" }],
+    });
+    await expect(
+      service.events("calendar-service", source.id, range),
+    ).resolves.toMatchObject({
+      stale: false,
+      data: [{ title: "Cached event" }],
+    });
+    expect(sentTags).toEqual([null, '"original"', null]);
+  });
+
+  it.each([
+    {
+      scenario: "both requests receive the same new body",
+      winnerStatus: 200,
+      pendingStatus: 200,
+      stale: false,
+    },
+    {
+      scenario: "both requests receive a not-modified response",
+      winnerStatus: 304,
+      pendingStatus: 304,
+      stale: false,
+    },
+    {
+      scenario: "a not-modified response refers to a prior body",
+      winnerStatus: 200,
+      pendingStatus: 304,
+      stale: true,
+    },
+    {
+      scenario: "the timezone changes before the other request commits",
+      winnerStatus: 200,
+      pendingStatus: 200,
+      timeZone: "America/Bogota",
+      stale: true,
+    },
+  ])(
+    "checks the committed copy when $scenario",
+    async ({ winnerStatus, pendingStatus, timeZone, stale }) => {
+      let feedRequests = 0;
+      let reached!: () => void;
+      let release!: () => void;
+      const atRequest = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const reply = (status: number, etag: string) =>
+        new Response(status === 304 ? null : updatedFeed, {
+          status,
+          headers: status === 304 ? { etag: '"original"' } : { etag },
+        });
+      const service = new PersonalCalendarService(env.DB, {
+        secret: "calendar service secret",
+        fetcher: async (request) => {
+          const dns = dnsReply(new URL(String(request)));
+          if (dns) return dns;
+          feedRequests++;
+          if (feedRequests === 1)
+            return new Response(feed, { headers: { etag: '"original"' } });
+          if (feedRequests === 2) {
+            reached();
+            await blocked;
+            return reply(pendingStatus, '"pending"');
+          }
+          return reply(winnerStatus, '"winner"');
+        },
+      });
+      const source = await service.create("calendar-service", {
+        kind: "subscription",
+        name: "Feed",
+        url: "https://feeds.example.org/cal",
+        timeZone: "UTC",
+      });
+      const range = {
+        from: "2026-10-03T00:00:00.000Z",
+        to: "2026-10-04T00:00:00.000Z",
+        timeZone: "UTC",
+        refresh: true,
+      };
+      const snapshot = env.DB.prepare(
+        "SELECT encrypted_payload, encrypted_validators, last_synced_at, revision FROM personal_calendar_sources WHERE id=?",
+      ).bind(source.id);
+      const pending = service.events("calendar-service", source.id, range);
+      await atRequest;
+      let verified;
+      let savedRow;
+      try {
+        if (timeZone)
+          await service.update("calendar-service", source.id, { timeZone });
+        verified = await service.events("calendar-service", source.id, range);
+        savedRow = await snapshot.first();
+      } finally {
+        release();
+      }
+      expect(verified).toMatchObject({
+        stale: false,
+        error: null,
+        data: [
+          { title: winnerStatus === 304 ? "Cached event" : "Updated event" },
+        ],
+      });
+      await expect(pending).resolves.toEqual({
+        ...verified,
+        stale,
+        error: stale
+          ? "The calendar source changed during synchronization."
+          : null,
+      });
+      expect(await snapshot.first()).toEqual(savedRow);
+      expect(feedRequests).toBe(3);
+    },
+  );
+
   it("does not report not-found when a concurrent edit only changes source metadata", async () => {
     const initial = new PersonalCalendarService(env.DB, {
       secret: "calendar service secret",

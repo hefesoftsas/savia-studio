@@ -59,15 +59,16 @@ export async function fetchCalendar(input: {
         "The calendar feed destination could not be verified as public.",
       );
     }
+    const requestValidators = redirects === 0 ? input.validators : null;
     let response: Response;
     try {
       const headers = new Headers({
         Accept: "text/calendar, text/plain;q=0.9, */*;q=0.1",
       });
-      if (redirects === 0 && input.validators?.etag)
-        headers.set("If-None-Match", input.validators.etag);
-      if (redirects === 0 && input.validators?.lastModified)
-        headers.set("If-Modified-Since", input.validators.lastModified);
+      if (requestValidators?.etag)
+        headers.set("If-None-Match", requestValidators.etag);
+      if (requestValidators?.lastModified)
+        headers.set("If-Modified-Since", requestValidators.lastModified);
       response = await boundedFetcher(target, {
         method: "GET",
         headers,
@@ -99,20 +100,29 @@ export async function fetchCalendar(input: {
       }
       continue;
     }
-    const sameValidatorHost = redirects === 0;
+    const etag = redirects === 0 ? response.headers.get("etag") : null;
+    const lastModified =
+      redirects === 0 ? response.headers.get("last-modified") : null;
     const validators = {
-      ...(redirects === 0 && response.headers.get("etag")
-        ? { etag: response.headers.get("etag")! }
-        : sameValidatorHost && input.validators?.etag
-          ? { etag: input.validators.etag }
-          : {}),
-      ...(redirects === 0 && response.headers.get("last-modified")
-        ? { lastModified: response.headers.get("last-modified")! }
-        : sameValidatorHost && input.validators?.lastModified
-          ? { lastModified: input.validators.lastModified }
-          : {}),
+      ...(etag ? { etag } : {}),
+      ...(lastModified ? { lastModified } : {}),
     };
-    if (response.status === 304) return { status: 304, validators };
+    if (response.status === 304) {
+      const sentEtag = requestValidators?.etag;
+      // If-None-Match uses weak comparison of entity tags.
+      const mismatchedEtag =
+        etag &&
+        sentEtag &&
+        etag.replace(/^W\//, "") !== sentEtag.replace(/^W\//, "");
+      if ((!sentEtag && !requestValidators?.lastModified) || mismatchedEtag)
+        throw new CalendarTransportError(
+          "The calendar feed returned an unexpected HTTP 304.",
+        );
+      return {
+        status: 304,
+        validators: { ...requestValidators, ...validators },
+      };
+    }
     if (!response.ok)
       throw new CalendarTransportError(
         `The calendar feed returned HTTP ${response.status}.`,
