@@ -108,6 +108,7 @@ export function DataTable<RecordType extends RaRecord = RaRecord>(
     hasBulkActions = Boolean(bulkActionsToolbar) || bulkActionButtons !== false,
     scrollViewportRef,
     virtualize = false,
+    stackOnMobile = false,
     rowOffset = 0,
     ...rest
   } = props;
@@ -126,6 +127,7 @@ export function DataTable<RecordType extends RaRecord = RaRecord>(
   const columns = columnRanks
     ? reorderChildren(children, columnRanks)
     : children;
+  const shouldStackOnMobile = stackOnMobile && !virtualize && !hasBulkActions;
 
   const columnWidths = Children.toArray(columns).map((column) =>
     isValidElement<{ width?: number }>(column)
@@ -138,6 +140,7 @@ export function DataTable<RecordType extends RaRecord = RaRecord>(
       loading={
         <DataTableLoading
           hasBulkActions={hasBulkActions}
+          stackOnMobile={shouldStackOnMobile}
           className={className}
         />
       }
@@ -154,6 +157,7 @@ export function DataTable<RecordType extends RaRecord = RaRecord>(
       >
         <Table
           ref={setViewport}
+          stackOnMobile={shouldStackOnMobile}
           style={
             virtualize
               ? {
@@ -491,9 +495,11 @@ const DataTableEmpty = () => {
 
 export const DataTableLoading = ({
   hasBulkActions = false,
+  stackOnMobile = false,
   className,
 }: {
   hasBulkActions?: boolean;
+  stackOnMobile?: boolean;
   className?: string;
 }) => {
   const t = useMessages(settingsMessages);
@@ -503,7 +509,7 @@ export const DataTableLoading = ({
       role="status"
       aria-label={t("Cargando datos…")}
     >
-      <Table>
+      <Table stackOnMobile={stackOnMobile}>
         <TableHeader>
           <TableRow>
             {hasBulkActions ? (
@@ -561,6 +567,8 @@ export interface DataTableProps<
   scrollViewportRef?: Ref<HTMLDivElement>;
   /** Mount only visible rows in a bounded scroll viewport. */
   virtualize?: boolean;
+  /** Stack record fields on mobile for non-virtualized tables without bulk actions. */
+  stackOnMobile?: boolean;
   rowOffset?: number;
 }
 
@@ -703,6 +711,7 @@ function DataTableCell<
     render,
     field,
     source,
+    label,
     className,
     cellClassName,
     conditionalClassName,
@@ -711,6 +720,7 @@ function DataTableCell<
   const { storeKey, defaultHiddenColumns } = useDataTableStoreContext();
   const [hiddenColumns] = useStore<string[]>(storeKey, defaultHiddenColumns);
   const record = useRecordContext<RecordType>();
+  const resource = useResourceContext();
   const isColumnHidden = hiddenColumns.includes(source!);
   if (isColumnHidden) return null;
   if (!render && !field && !children && !source) {
@@ -721,6 +731,11 @@ function DataTableCell<
 
   return (
     <TableCell
+      mobileLabel={
+        source ? (
+          <FieldTitle label={label} source={source} resource={resource} />
+        ) : undefined
+      }
       className={cn(
         "py-1",
         className,

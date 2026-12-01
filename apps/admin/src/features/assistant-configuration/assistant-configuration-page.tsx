@@ -1183,7 +1183,7 @@ export function AssistantConfigurationPanel({
             <TabsContent value="tenant">
               {visibleTenantSettings.length ? (
                 <div className="overflow-x-auto rounded-xl border bg-card">
-                  <Table className="min-w-[36rem]">
+                  <Table stackOnMobile>
                     <TableHeader className="bg-muted/40">
                       <TableRow>
                         <TableHead>{t("Organización")}</TableHead>
@@ -1199,10 +1199,13 @@ export function AssistantConfigurationPanel({
                         const tenantId = setting.tenantId!;
                         return (
                           <TableRow key={tenantId}>
-                            <TableCell className="font-medium">
+                            <TableCell
+                              mobileLabel={t("Organización")}
+                              className="font-medium"
+                            >
                               {tenantName(tenantId, tenants, t)}
                             </TableCell>
-                            <TableCell>
+                            <TableCell mobileLabel={t("Clave")}>
                               <div>
                                 <span>{t(keyState(setting.keyState))}</span>
                                 {setting.keyState === "configured" &&
@@ -1217,7 +1220,10 @@ export function AssistantConfigurationPanel({
                                 ) : null}
                               </div>
                             </TableCell>
-                            <TableCell className="max-w-56 truncate text-muted-foreground">
+                            <TableCell
+                              mobileLabel={t("Modelo")}
+                              className="max-w-56 truncate text-muted-foreground"
+                            >
                               {setting.model ?? t("Hereda global")}
                             </TableCell>
                             <TableCell className="text-right">
@@ -1226,11 +1232,11 @@ export function AssistantConfigurationPanel({
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                                  className="max-md:size-11 max-md:p-0 max-md:has-[>svg]:px-0"
                                   onClick={() => selectTenant(tenantId)}
                                 >
                                   <Pencil aria-hidden="true" />
-                                  <span className="sr-only sm:not-sr-only">
+                                  <span className="sr-only md:not-sr-only">
                                     {t("Editar")}
                                   </span>
                                 </Button>
@@ -1238,14 +1244,14 @@ export function AssistantConfigurationPanel({
                                   type="button"
                                   size="sm"
                                   variant="ghost"
-                                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                                  className="max-md:size-11 max-md:p-0 max-md:has-[>svg]:px-0"
                                   onClick={() => {
                                     setActiveTab("tenant");
                                     setPendingDeletion(tenantId);
                                   }}
                                 >
                                   <RotateCcw aria-hidden="true" />
-                                  <span className="sr-only sm:not-sr-only">
+                                  <span className="sr-only md:not-sr-only">
                                     {t("Volver a heredar")}
                                   </span>
                                 </Button>

@@ -173,7 +173,7 @@ export const FilterFormInput = (inProps: FilterFormInputProps) => {
     <div
       data-source={filterElement.props.source}
       className={cn(
-        "filter-field flex flex-row pointer-events-auto gap-2 relative",
+        "filter-field relative flex flex-row gap-2 pointer-events-auto max-sm:w-full max-sm:[&>:first-child]:min-w-0 max-sm:[&>:first-child]:flex-1",
         className,
       )}
     >

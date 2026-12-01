@@ -9,6 +9,14 @@ import { Plus, RefreshCw, Save, Trash2, Unplug, XCircle } from "lucide-react";
 import isEqual from "lodash/isEqual";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { TenantScopeBoundary } from "@/features/tenants/tenant-scope-boundary";
@@ -1624,10 +1632,10 @@ function BookingWorkspace({
               {t("No reservations in this period.")}
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[54rem] text-left text-sm">
-                <thead className="bg-muted/60">
-                  <tr>
+            <div className="min-w-0 rounded-lg border">
+              <Table stackOnMobile className="md:min-w-[54rem]">
+                <TableHeader className="bg-muted/60">
+                  <TableRow>
                     {[
                       "Appointment time",
                       "Service",
@@ -1638,16 +1646,25 @@ function BookingWorkspace({
                       "Calendar",
                       "",
                     ].map((label, index) => (
-                      <th key={label || index} className="p-3 font-medium">
+                      <TableHead
+                        key={label || index}
+                        className="p-3 font-medium"
+                      >
                         {label ? t(label as keyof typeof bookingMessages) : ""}
-                      </th>
+                      </TableHead>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {reservations.map((reservation) => (
-                    <tr key={reservation.id} className="border-t align-top">
-                      <td className="whitespace-nowrap p-3">
+                    <TableRow
+                      key={reservation.id}
+                      className="hover:bg-transparent"
+                    >
+                      <TableCell
+                        mobileLabel={t("Appointment time")}
+                        className="p-3 align-top"
+                      >
                         {displayTime(reservation.startsAt, tZone, locale)}
                         <br />
                         <span className="text-muted-foreground">
@@ -1661,42 +1678,68 @@ function BookingWorkspace({
                             />
                           </div>
                         )}
-                      </td>
-                      <td className="p-3">{reservation.serviceName}</td>
-                      <td className="p-3">{reservation.professionalName}</td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Service")}
+                        className="p-3 align-top"
+                      >
+                        {reservation.serviceName}
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Professional")}
+                        className="p-3 align-top"
+                      >
+                        {reservation.professionalName}
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Customer")}
+                        className="p-3 align-top"
+                      >
                         {reservation.customerName}
                         <br />
                         <span className="text-muted-foreground">
                           {reservation.customerEmail}
                         </span>
-                      </td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Status")}
+                        className="p-3 align-top"
+                      >
                         {t(
                           reservation.status === "confirmed"
                             ? "Confirmed"
                             : "Cancelled",
                         )}
-                      </td>
-                      <td
-                        className={
-                          /fail|error/i.test(reservation.deliveryStatus)
-                            ? "p-3 text-destructive"
-                            : "p-3"
-                        }
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Delivery")}
+                        className="p-3 align-top"
                       >
-                        {reservation.deliveryStatus}
-                      </td>
-                      <td
-                        className={
-                          /fail|error/i.test(reservation.calendarStatus)
-                            ? "p-3 text-destructive"
-                            : "p-3"
-                        }
+                        <span
+                          className={
+                            /fail|error/i.test(reservation.deliveryStatus)
+                              ? "text-destructive"
+                              : undefined
+                          }
+                        >
+                          {reservation.deliveryStatus}
+                        </span>
+                      </TableCell>
+                      <TableCell
+                        mobileLabel={t("Calendar")}
+                        className="p-3 align-top"
                       >
-                        {calendarStatusLabel(reservation)}
-                      </td>
-                      <td className="p-3">
+                        <span
+                          className={
+                            /fail|error/i.test(reservation.calendarStatus)
+                              ? "text-destructive"
+                              : undefined
+                          }
+                        >
+                          {calendarStatusLabel(reservation)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="p-3 align-top">
                         {reservation.status === "confirmed" &&
                           reservation.conference?.status !== "ready" &&
                           reservation.conference?.status !== "pending" &&
@@ -1704,15 +1747,15 @@ function BookingWorkspace({
                             reservation.availableConferenceProviders?.includes(
                               "zoom",
                             )) && (
-                            <div className="mb-2 grid justify-items-start gap-1">
+                            <div className="mb-2 grid min-w-0 justify-items-start gap-1">
                               {reservation.availableConferenceProviders?.includes(
                                 "zoom",
                               ) && (
-                                <label className="grid gap-1 text-xs">
+                                <label className="grid min-w-0 max-w-full gap-1 text-xs">
                                   {t("Video call platform")}
                                   <select
                                     aria-label={t("Video call platform")}
-                                    className="rounded-md border bg-background p-2 text-sm"
+                                    className="w-full min-w-0 rounded-md border bg-background p-2 text-sm max-md:min-h-11"
                                     value={
                                       selectedConferenceProvider(reservation) ??
                                       "auto"
@@ -1745,6 +1788,7 @@ function BookingWorkspace({
                                 type="button"
                                 size="sm"
                                 variant="outline"
+                                className="max-md:min-h-11 max-md:max-w-full max-md:whitespace-normal"
                                 disabled={
                                   !reservation.canGenerateConference ||
                                   Boolean(
@@ -1778,6 +1822,7 @@ function BookingWorkspace({
                             type="button"
                             size="sm"
                             variant="outline"
+                            className="max-md:min-h-11"
                             disabled={Boolean(
                               reservationActions[reservation.id]?.pending,
                             )}
@@ -1797,11 +1842,11 @@ function BookingWorkspace({
                             {reservationActions[reservation.id]?.error}
                           </p>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
           {nextReservationPage && reservationsAreCurrent && (
