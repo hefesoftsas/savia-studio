@@ -156,7 +156,9 @@ expand only the requested occurrences. Manual Synchronize bypasses freshness.
 Revision checks stop old upstream responses from replacing edited/deleted rows.
 Imported event start and end times use their declared zones. When an event
 supplies an explicit end time, recurrences retain its elapsed duration across
-clock changes.
+clock changes. Each detached change or cancellation applies to its own series.
+The newest revision of an occurrence takes precedence. When copies share a
+sequence number, `DTSTAMP` determines which copy wins.
 
 Visible online pages refresh calendars every five minutes and refresh on focus
 or connectivity recovery. Timers pause reads while hidden/offline and are removed

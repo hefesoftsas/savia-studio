@@ -153,14 +153,18 @@ function occurrenceId(
   return `${sourceId}:${uid}:${original.toString()}`;
 }
 
-function stamp(event: ICAL.Event): number {
-  const sequence = Number(
-    event.component.getFirstPropertyValue("sequence") ?? 0,
-  );
-  const dtstamp = event.component.getFirstPropertyValue(
-    "dtstamp",
-  ) as ICAL.Time | null;
-  return sequence * 1e15 + (dtstamp?.toUnixTime() ?? 0);
+function compareRevisions(left: ICAL.Event, right: ICAL.Event): number {
+  const sequence = (event: ICAL.Event) =>
+    Number(event.component.getFirstPropertyValue("sequence") ?? 0);
+  const difference = sequence(left) - sequence(right);
+  if (difference !== 0) return difference;
+  const timestamp = (event: ICAL.Event) => {
+    const dtstamp = event.component.getFirstPropertyValue(
+      "dtstamp",
+    ) as ICAL.Time | null;
+    return dtstamp?.toUnixTime() ?? 0;
+  };
+  return timestamp(left) - timestamp(right);
 }
 
 function propertyText(event: ICAL.Event, property: string): string | null {
@@ -191,7 +195,7 @@ export function validateCalendar(content: string): void {
     if (root.name !== "vcalendar") throw new Error("not calendar");
     const components = root.getAllSubcomponents("vevent");
     for (const component of components) {
-      const event = new ICAL.Event(component);
+      const event = new ICAL.Event(component, { exceptions: [] });
       if (!event.uid || !event.startDate)
         throw new Error("missing required fields");
       if (
@@ -247,9 +251,10 @@ export function expandCalendar(
     ICAL.TimezoneService.register(component);
   }
 
+  // Associate exceptions only after selecting the newest revision of each event.
   const events = root
     .getAllSubcomponents("vevent")
-    .map((component) => new ICAL.Event(component));
+    .map((component) => new ICAL.Event(component, { exceptions: [] }));
   const newest = new Map<string, ICAL.Event>();
   for (const event of events) {
     const recurrence = event.component.getFirstPropertyValue(
@@ -257,12 +262,19 @@ export function expandCalendar(
     ) as ICAL.Time | null;
     const key = `${event.uid}\u0000${recurrence?.toString() ?? ""}`;
     const current = newest.get(key);
-    if (!current || stamp(event) >= stamp(current)) newest.set(key, event);
+    if (!current || compareRevisions(event, current) >= 0)
+      newest.set(key, event);
   }
-  const masters = [...newest.values()].filter(
+  const selectedEvents = [...newest.values()];
+  const masters = selectedEvents.filter(
     (event) => !event.isRecurrenceException(),
   );
+  const exceptions = selectedEvents.filter((event) =>
+    event.isRecurrenceException(),
+  );
   const masterByUid = new Map(masters.map((event) => [event.uid, event]));
+  for (const exception of exceptions)
+    masterByUid.get(exception.uid)?.relateException(exception);
   const output = new Map<string, CalendarOccurrence>();
   const allDayTimeZone = input.allDayInSourceTimeZone
     ? input.timeZone
@@ -359,9 +371,6 @@ export function expandCalendar(
       }
     }
   }
-  const exceptions = [...newest.values()].filter((event) =>
-    event.isRecurrenceException(),
-  );
   for (const event of exceptions) {
     if (propertyText(event, "status") === "CANCELLED") continue;
     const master = masterByUid.get(event.uid);

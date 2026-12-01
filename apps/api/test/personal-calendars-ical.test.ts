@@ -101,6 +101,109 @@ describe("iCalendar expansion", () => {
     expect(result[0].id).toContain("2026-10-02T09:00:00Z");
   });
 
+  it("applies a cancellation only to its own recurring series", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:alpha",
+          "DTSTART:20261001T090000Z",
+          "DTEND:20261001T100000Z",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "SUMMARY:Alpha",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:beta",
+          "DTSTART:20261001T090000Z",
+          "DTEND:20261001T100000Z",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "SUMMARY:Beta",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:beta",
+          "RECURRENCE-ID:20261002T090000Z",
+          "DTSTART:20261002T090000Z",
+          "DTEND:20261002T100000Z",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-02T00:00:00Z",
+        to: "2026-10-03T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      { id: "source:alpha:2026-10-02T09:00:00Z", title: "Alpha" },
+    ]);
+  });
+  it.each([
+    {
+      revision: "cancelled",
+      sameSequence: false,
+      start: "20261002T090000Z",
+      end: "20261002T100000Z",
+      status: "CANCELLED",
+    },
+    {
+      revision: "moved out of range",
+      sameSequence: false,
+      start: "20261009T090000Z",
+      end: "20261009T100000Z",
+      status: "CONFIRMED",
+    },
+    {
+      revision: "cancelled at the same sequence",
+      sameSequence: true,
+      start: "20261002T090000Z",
+      end: "20261002T100000Z",
+      status: "CANCELLED",
+    },
+  ])(
+    "uses the newest detached revision when an occurrence is $revision",
+    ({ start, end, status, sameSequence }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:revised",
+            "DTSTART:20261001T090000Z",
+            "DTEND:20261001T100000Z",
+            "RRULE:FREQ=DAILY;COUNT=2",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:revised",
+            "RECURRENCE-ID:20261002T090000Z",
+            ...(sameSequence
+              ? ["SEQUENCE:100", "DTSTAMP:20261001T000001Z"]
+              : ["SEQUENCE:2"]),
+            `DTSTART:${start}`,
+            `DTEND:${end}`,
+            `STATUS:${status}`,
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:revised",
+            "RECURRENCE-ID:20261002T090000Z",
+            ...(sameSequence
+              ? ["SEQUENCE:100", "DTSTAMP:20261001T000000Z"]
+              : ["SEQUENCE:1"]),
+            "DTSTART:20261002T090000Z",
+            "DTEND:20261002T100000Z",
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: "2026-10-02T00:00:00Z",
+          to: "2026-10-03T00:00:00Z",
+          timeZone: "UTC",
+        },
+      );
+      expect(result).toEqual([]);
+    },
+  );
   it("suppresses a cancelled detached recurrence instance", () => {
     const result = expandCalendar(
       calendar(
