@@ -116,6 +116,195 @@ test("reads ranged bodies with total size and exact returned range", async (t) =
   assert.equal(await result.text(), "234");
 });
 
+test("uploads multipart objects with R2 metadata and normalized S3 ETags", async (t) => {
+  const requests: Array<{
+    method?: string;
+    url?: string;
+    headers: IncomingMessage["headers"];
+    body: Buffer;
+  }> = [];
+  const store = await storage(t, async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = Buffer.concat(chunks);
+    requests.push({
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+      body,
+    });
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        "<InitiateMultipartUploadResult><UploadId>upload-1</UploadId></InitiateMultipartUploadResult>",
+      );
+    } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      res.writeHead(200, { ETag: '"part-etag"' });
+      res.end();
+    } else if (req.method === "POST" && url.searchParams.has("uploadId")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        '<CompleteMultipartUploadResult><ETag>"whole-etag"</ETag></CompleteMultipartUploadResult>',
+      );
+    } else if (req.method === "HEAD") {
+      res.writeHead(200, {
+        ETag: '"whole-etag"',
+        "Content-Length": "5",
+        "Content-Type": "application/zip",
+        "Cache-Control": "private",
+        "Content-Disposition": "attachment; filename=offer.zip",
+        "x-amz-meta-savia-r2-version": String(
+          requests[0].headers["x-amz-meta-savia-r2-version"],
+        ),
+        "x-amz-meta-savia-r2-custom": Buffer.from(
+          JSON.stringify({ Owner: "Sofía" }),
+        ).toString("base64"),
+      });
+      res.end();
+    } else if (req.method === "DELETE" && url.searchParams.has("uploadId")) {
+      res.writeHead(204);
+      res.end();
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+
+  const upload = await store.createMultipartUpload("folder/offer.zip", {
+    httpMetadata: {
+      contentType: "application/zip",
+      cacheControl: "private",
+      contentDisposition: "attachment; filename=offer.zip",
+    },
+    customMetadata: { Owner: "Sofía" },
+  });
+  assert.equal(upload.key, "folder/offer.zip");
+  assert.equal(upload.uploadId, "upload-1");
+  assert.equal(requests[0].headers["x-amz-meta-savia-r2-version"]?.length, 36);
+  assert.equal(
+    requests[0].headers["x-amz-meta-savia-r2-custom"],
+    Buffer.from(JSON.stringify({ Owner: "Sofía" })).toString("base64"),
+  );
+  assert.equal(requests[0].headers["content-type"], "application/zip");
+  assert.equal(requests[0].headers["cache-control"], "private");
+
+  const part = await upload.uploadPart(1, new Uint8Array([1, 2, 3]));
+  assert.deepEqual(part, { partNumber: 1, etag: "part-etag" });
+  assert.equal(requests[1].body.toString("hex"), "010203");
+  assert.match(requests[1].url ?? "", /partNumber=1/);
+  assert.match(requests[1].url ?? "", /uploadId=upload-1/);
+
+  const secondPart = await upload.uploadPart(2, new Blob(["xy"]));
+  const completed = await upload.complete([secondPart, part]);
+  assert.equal(requests[3].method, "POST");
+  const completionBody = requests[3].body.toString();
+  assert.ok(
+    completionBody.indexOf("<PartNumber>1</PartNumber>") <
+      completionBody.indexOf("<PartNumber>2</PartNumber>"),
+  );
+  assert.match(
+    completionBody.replaceAll("&quot;", '"'),
+    /<ETag>"part-etag"<\/ETag>/,
+  );
+  assert.equal(completed.key, "folder/offer.zip");
+  assert.equal(completed.etag, "whole-etag");
+  assert.equal(
+    completed.version,
+    requests[0].headers["x-amz-meta-savia-r2-version"],
+  );
+  assert.equal(completed.size, 5);
+  assert.deepEqual(completed.customMetadata, { Owner: "Sofía" });
+  assert.equal(completed.httpMetadata?.contentType, "application/zip");
+
+  const resumed = store.resumeMultipartUpload("folder/offer.zip", "upload-2");
+  assert.equal(resumed.uploadId, "upload-2");
+  await resumed.abort();
+  assert.equal(requests[5].method, "DELETE");
+  assert.match(requests[5].url ?? "", /uploadId=upload-2/);
+});
+
+test("retains multipart upload IDs after part failures and rejects unsupported SSE-C", async (t) => {
+  const store = await storage(t, (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        "<InitiateMultipartUploadResult><UploadId>retryable-upload</UploadId></InitiateMultipartUploadResult>",
+      );
+    } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      xmlError(res, 503, "SlowDown");
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+  const upload = await store.createMultipartUpload("retry.bin");
+  await assert.rejects(upload.uploadPart(1, new Uint8Array([1])), /SlowDown/);
+  assert.equal(
+    store.resumeMultipartUpload("retry.bin", upload.uploadId).uploadId,
+    "retryable-upload",
+  );
+  await assert.rejects(
+    store.createMultipartUpload("encrypted.bin", { ssecKey: "secret" }),
+    /SSE-C is not supported/,
+  );
+  await assert.rejects(
+    upload.uploadPart(1, new Uint8Array([1]), { ssecKey: "secret" }),
+    /SSE-C is not supported/,
+  );
+});
+
+test("does not return metadata for a different object that overwrote a completed upload", async (t) => {
+  const store = await storage(t, (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        "<InitiateMultipartUploadResult><UploadId>upload-race</UploadId></InitiateMultipartUploadResult>",
+      );
+    } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      res.writeHead(200, { ETag: '"part-etag"' });
+      res.end();
+    } else if (req.method === "POST" && url.searchParams.has("uploadId")) {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        '<CompleteMultipartUploadResult><ETag>"completed-etag"</ETag></CompleteMultipartUploadResult>',
+      );
+    } else if (req.method === "HEAD") {
+      res.writeHead(200, {
+        ETag: '"overwritten-etag"',
+        "Content-Length": "3",
+        "x-amz-meta-savia-r2-version": "another-upload",
+      });
+      res.end();
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+  const upload = await store.createMultipartUpload("race.bin");
+  const part = await upload.uploadPart(1, new Uint8Array([1, 2, 3]));
+  await assert.rejects(
+    upload.complete([part]),
+    /changed before metadata could be read/,
+  );
+});
+
+test("does not trust HEAD metadata when resumed completion has no ETag", async (t) => {
+  const store = await storage(t, (req, res) => {
+    if (req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end("<CompleteMultipartUploadResult/>");
+    } else {
+      res.writeHead(200, { ETag: '"other-object"', "Content-Length": 3 });
+      res.end();
+    }
+  });
+  const upload = store.resumeMultipartUpload("resumed.bin", "upload-resumed");
+  await assert.rejects(
+    upload.complete([{ partNumber: 1, etag: "part-etag" }]),
+    /did not return a completion ETag/,
+  );
+});
+
 test("conditional writes fail atomically and conditional reads return only metadata", async (t) => {
   let puts = 0;
   const store = await storage(t, (req, res) => {

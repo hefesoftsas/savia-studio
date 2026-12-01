@@ -4,6 +4,10 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
   ListObjectsV2Command,
@@ -65,6 +69,32 @@ function quotedEtag(value: string | undefined): string | undefined {
       "Only a single strong ETag is supported by the S3 adapter.",
     );
   return JSON.stringify(value);
+}
+function normalizedEtag(value: string | undefined): string {
+  if (!value) throw new Error("S3 returned an upload part without an ETag.");
+  const quoted = value.startsWith('"') && value.endsWith('"');
+  const normalized = quoted ? value.slice(1, -1) : value;
+  if (
+    !normalized ||
+    normalized.includes(",") ||
+    normalized.startsWith("W/") ||
+    /["\r\n]/.test(normalized)
+  )
+    throw new Error("S3 returned an invalid multipart ETag.");
+  return normalized;
+}
+async function s3Body(
+  value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob,
+): Promise<Uint8Array> {
+  if (typeof value === "string") return Buffer.from(value);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  return new Uint8Array(
+    await (value instanceof Blob
+      ? value.arrayBuffer()
+      : new Response(value).arrayBuffer()),
+  );
 }
 function rangeHeader(value?: R2Range | Headers): string | undefined {
   if (!value) return undefined;
@@ -209,7 +239,7 @@ export class S3ObjectStore {
     key: string,
     options: R2GetOptions = {},
   ): Promise<R2ObjectBody | R2Object | null> {
-    if (options.ssecKey)
+    if (options.ssecKey !== undefined)
       throw new Error(
         "SSE-C is not supported by the self-hosted object adapter.",
       );
@@ -334,6 +364,141 @@ export class S3ObjectStore {
       if (status(error) === 412) return null;
       throw error;
     }
+  }
+  async createMultipartUpload(
+    key: string,
+    options: R2MultipartOptions = {},
+  ): Promise<R2MultipartUpload> {
+    if (options.ssecKey)
+      throw new Error(
+        "SSE-C is not supported by the self-hosted object adapter.",
+      );
+    const http = httpMetadata(options.httpMetadata);
+    const version = randomUUID();
+    const metadata = {
+      [versionKey]: version,
+      [customMetadataKey]: Buffer.from(
+        JSON.stringify(options.customMetadata ?? {}),
+      ).toString("base64"),
+    };
+    const result = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: http.contentType,
+        ContentLanguage: http.contentLanguage,
+        ContentDisposition: http.contentDisposition,
+        ContentEncoding: http.contentEncoding,
+        CacheControl: http.cacheControl,
+        Expires: http.cacheExpiry,
+        Metadata: metadata,
+        ...(options.storageClass === "InfrequentAccess"
+          ? { StorageClass: "STANDARD_IA" as const }
+          : {}),
+      }),
+    );
+    if (!result.UploadId)
+      throw new Error("S3 did not return a multipart upload ID.");
+    return this.multipartUpload(key, result.UploadId, version);
+  }
+  resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload {
+    if (!uploadId) throw new Error("A multipart upload ID is required.");
+    return this.multipartUpload(key, uploadId);
+  }
+  private multipartUpload(
+    key: string,
+    uploadId: string,
+    expectedVersion?: string,
+  ): R2MultipartUpload {
+    return {
+      key,
+      uploadId,
+      uploadPart: async (partNumber, value, options = {}) => {
+        if (options.ssecKey !== undefined)
+          throw new Error(
+            "SSE-C is not supported by the self-hosted object adapter.",
+          );
+        if (
+          !Number.isInteger(partNumber) ||
+          partNumber < 1 ||
+          partNumber > 10_000
+        )
+          throw new RangeError(
+            "Multipart part numbers must be between 1 and 10000.",
+          );
+        const body = await s3Body(value);
+        const result = await this.client.send(
+          new UploadPartCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            PartNumber: partNumber,
+            Body: body,
+          }),
+        );
+        return { partNumber, etag: normalizedEtag(result.ETag) };
+      },
+      complete: async (parts) => {
+        const orderedParts = [...parts].sort(
+          (left, right) => left.partNumber - right.partNumber,
+        );
+        if (!orderedParts.length)
+          throw new Error("At least one multipart part is required.");
+        const seen = new Set<number>();
+        for (const part of orderedParts) {
+          if (
+            !Number.isInteger(part.partNumber) ||
+            part.partNumber < 1 ||
+            part.partNumber > 10_000 ||
+            seen.has(part.partNumber)
+          )
+            throw new RangeError(
+              "Multipart parts must have unique numbers between 1 and 10000.",
+            );
+          seen.add(part.partNumber);
+        }
+        const completed = await this.client.send(
+          new CompleteMultipartUploadCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            MultipartUpload: {
+              Parts: orderedParts.map((part) => ({
+                PartNumber: part.partNumber,
+                ETag: quotedEtag(normalizedEtag(part.etag)),
+              })),
+            },
+          }),
+        );
+        const completionEtag = completed.ETag
+          ? normalizedEtag(completed.ETag)
+          : undefined;
+        if (!expectedVersion && !completionEtag)
+          throw new Error(
+            "S3 did not return a completion ETag for the resumed upload.",
+          );
+        const object = await this.head(key);
+        if (!object)
+          throw new Error("S3 completed the upload but the object is missing.");
+        if (
+          (completionEtag && completionEtag !== object.etag) ||
+          (expectedVersion && expectedVersion !== object.version)
+        )
+          throw new Error(
+            "S3 completed the upload but the object changed before metadata could be read.",
+          );
+        return object;
+      },
+      abort: async () => {
+        await this.client.send(
+          new AbortMultipartUploadCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+          }),
+        );
+      },
+    };
   }
   async delete(key: string | string[]): Promise<void> {
     if (typeof key === "string") {

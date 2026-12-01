@@ -27,20 +27,29 @@ The default ports bind to localhost. A different configuration file can be selec
 
 ## Runtime components
 
-| Existing capability                   | Docker implementation                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------ |
-| D1 application/auth/request databases | Three SQLite databases with WAL, foreign keys, transactional batches and persistent volume |
-| R2 documents                          | Authenticated SeaweedFS S3 with signed URLs, conditional writes and metadata               |
-| Durable Object realtime               | Native WebSockets, scoped expiring single-use tickets and bounded connections              |
-| Scheduled jobs                        | Shared scheduler, one non-overlapping run per minute                                       |
-| Sandboxed request hooks               | QuickJS WASM in separate Node worker threads with resource limits                          |
-| Public form challenge                 | Locally verified ALTCHA proof of work with expiry and replay protection                    |
-| MCP assistant tools                   | Private loopback MCP with delegated user authorization                                     |
-| Frontend and Office                   | Built static assets, same local-first collection replica and Office WASM runtime           |
+| Existing capability                   | Docker implementation                                                                           |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| D1 application/auth/request databases | Three SQLite databases with WAL, foreign keys, transactional batches and persistent volume      |
+| R2 documents                          | Authenticated SeaweedFS S3 with multipart uploads, signed URLs, conditional writes and metadata |
+| Durable Object realtime               | Native WebSockets, scoped expiring single-use tickets and bounded connections                   |
+| Scheduled jobs                        | Shared scheduler, one non-overlapping run per minute                                            |
+| Sandboxed request hooks               | QuickJS WASM in separate Node worker threads with resource limits                               |
+| Public form challenge                 | Locally verified ALTCHA proof of work with expiry and replay protection                         |
+| MCP assistant tools                   | Private loopback MCP with delegated user authorization                                          |
+| Frontend and Office                   | Built static assets, same local-first collection replica and Office WASM runtime                |
 
 Request hooks receive serialized input as data inside the QuickJS worker. This
 avoids the additional escaping and heap usage of inserting the input into the
 script.
+
+The self-hosted S3 adapter implements the R2 multipart upload interface,
+including custom and HTTP metadata, part ETags, completion, resume by upload ID,
+and abort. S3-compatible services enforce their multipart part-size limits
+(typically 5 MiB for every part except the final part). Each part is buffered in
+memory to send a known content length to S3, so callers should keep part sizes
+bounded. Resumed completion requires an ETag from S3 to verify the object, so
+use a unique key for each upload if another writer could replace it with
+identical content. The adapter does not support SSE-C encryption options.
 
 Static assets honor explicit preferences for Brotli, gzip, and uncompressed
 responses. Self-hosted returns HTTP 406 when the client excludes every available
