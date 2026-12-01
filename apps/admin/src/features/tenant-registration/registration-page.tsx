@@ -23,6 +23,7 @@ const configuration = z.object({
   captchaProvider: z.enum(["turnstile", "altcha"]),
   siteKey: z.string().optional(),
 });
+const submissionConfirmation = z.object({ accepted: z.literal(true) });
 type Configuration = z.infer<typeof configuration>;
 type ConfigurationResult =
   { config: Configuration } | { unavailable: "disabled" | "temporary" };
@@ -135,14 +136,17 @@ export function RegistrationPage() {
     setPending(true);
     try {
       const res = await withRequestTimeout(
-        (signal) =>
-          fetch("/v1/public/registration", {
+        async (signal) => {
+          const response = await fetch("/v1/public/registration", {
             method: "POST",
             credentials: "omit",
             headers: { "content-type": "application/json" },
             body,
             signal,
-          }),
+          });
+          if (response.ok) submissionConfirmation.parse(await response.json());
+          return response;
+        },
         undefined,
         abort.signal,
       );

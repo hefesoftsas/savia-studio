@@ -56,7 +56,7 @@ function setup(response = 200) {
     "fetch",
     async (_url: RequestInfo | URL, options?: RequestInit) =>
       options?.method === "POST"
-        ? new Response(JSON.stringify({ status: true }), {
+        ? new Response(JSON.stringify({ accepted: true }), {
             status: response,
             headers: { "content-type": "application/json" },
           })
@@ -171,39 +171,78 @@ it.each(["headers", "body"])(
     expect(fetchMock).toHaveBeenCalledTimes(2);
   },
 );
-it("retries a timed-out submission with its original details and proof", async () => {
-  const fetchMock = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json(config))
-    .mockImplementationOnce(() => new Promise<never>(() => {}))
-    .mockResolvedValueOnce(Response.json({ accepted: true }));
-  vi.stubGlobal("fetch", fetchMock);
-  renderRegistration();
-  await fill();
-  vi.useFakeTimers();
+it.each(["headers", "body"])(
+  "keeps the original request when signup times out at %s",
+  async (stage) => {
+    const stalled = new Promise<never>(() => {});
+    const response = Response.json({ accepted: true });
+    vi.spyOn(response, "json").mockReturnValueOnce(stalled);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(config))
+      .mockImplementationOnce(() =>
+        stage === "headers" ? stalled : Promise.resolve(response),
+      )
+      .mockResolvedValueOnce(Response.json({ accepted: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderRegistration();
+    await fill();
+    vi.useFakeTimers();
 
-  fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
-  await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+    fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
+    await act(async () => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
 
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "No pudimos confirmar tu solicitud",
-  );
-  expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(screen.getByLabelText("Nombre")).toBeDisabled();
-  expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No pudimos confirmar tu solicitud",
+    );
+    expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText("Nombre")).toBeDisabled();
+    expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
 
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" })),
-  );
-  expect(
-    screen.getByRole("heading", { name: "Revisa tu correo" }),
-  ).toBeVisible();
-  expect(fetchMock).toHaveBeenCalledTimes(3);
-  expect(fetchMock.mock.calls[2][1]?.body).toBe(
-    fetchMock.mock.calls[1][1]?.body,
-  );
-});
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" })),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Revisa tu correo" }),
+    ).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][1]?.body).toBe(
+      fetchMock.mock.calls[1][1]?.body,
+    );
+  },
+);
+it.each([
+  ["HTML", () => new Response("<html>Service status</html>")],
+  ["invalid JSON content", () => Response.json({ accepted: false })],
+])(
+  "keeps the original request after a successful HTTP status with %s",
+  async (_, makeResponse) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(config))
+      .mockResolvedValueOnce(makeResponse())
+      .mockResolvedValueOnce(Response.json({ accepted: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderRegistration();
+    await fill();
+
+    const submit = screen.getByRole("button", { name: "Crear cuenta" });
+    fireEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No pudimos confirmar tu solicitud",
+    );
+    expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(
+      await screen.findByRole("heading", { name: "Revisa tu correo" }),
+    ).toBeVisible();
+    expect(fetchMock.mock.calls[2][1]?.body).toBe(
+      fetchMock.mock.calls[1][1]?.body,
+    );
+  },
+);
 it("keeps an uncertain submission intact when its retry is rate limited", async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
