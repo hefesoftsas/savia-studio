@@ -344,6 +344,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
         method: "POST",
         body: JSON.stringify({ password: mfaPassword }),
       });
+      await queryClient.cancelQueries({ queryKey, exact: true });
       setMfaPassword("");
       queryClient.setQueryData<Account | undefined>(queryKey, (current) =>
         current ? { ...current, twoFactorEnabled: false } : current,

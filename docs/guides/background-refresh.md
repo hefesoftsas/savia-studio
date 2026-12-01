@@ -30,6 +30,9 @@ In Assistant Configuration, retrying a failed background read preserves unsaved
 fields. Once a save returns, older background results and temporary errors
 cannot replace its state. An authorization failure still clears the settings.
 
+When disabling MFA in **My account** succeeds, the account page cancels
+any earlier account read before showing the saved MFA status.
+
 In Service Credentials, retrying a workspace list failure keeps the existing
 workspace and its draft visible. Removing access to a workspace closes its
 credential editor. Selecting a different workspace starts a fresh Geoapify
