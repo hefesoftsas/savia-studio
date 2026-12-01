@@ -4,7 +4,10 @@ import type { StudioRecord } from "@savia/studio-shared/metadata";
 import type { CollectionManifest, PullBatch, SyncTransport } from "./contracts";
 import type { LocalStore } from "./store";
 async function json<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(`Local sync HTTP ${response.status}`);
+  if (!response.ok)
+    throw Object.assign(new Error(`Local sync HTTP ${response.status}`), {
+      status: response.status,
+    });
   return response.json() as Promise<T>;
 }
 export class SyncAuthorizationError extends Error {}

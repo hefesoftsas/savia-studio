@@ -121,6 +121,13 @@ it.each([
     expected: "invalidated",
   },
   {
+    state: "unavailable server",
+    status: 503,
+    policyRevision: 1,
+    manifest: "present",
+    expected: "unavailable",
+  },
+  {
     state: "denied access",
     status: 403,
     policyRevision: 1,
@@ -223,6 +230,13 @@ it.each([
       if (expected === "error") {
         expect(await outcome).toEqual({ error: expect.any(Error) });
         expect(await workspace.store.get("people", "a")).toBeUndefined();
+        return;
+      }
+      if (expected === "unavailable") {
+        expect(await outcome).toEqual({ value: "unavailable" });
+        expect((await workspace.store.get("people", "a"))?.name).toBe(
+          "Cached record",
+        );
         return;
       }
       if (expected === "invalidated") {
