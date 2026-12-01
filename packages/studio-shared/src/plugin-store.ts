@@ -442,7 +442,7 @@ export const storeRecordMonitorSchema = z
             : "deadlineChangedBody",
         ],
         message:
-          "Configura juntos el título y el cuerpo del aviso de cambio de fecha.",
+          "Configure both the title and body of the deadline change notice.",
       });
     for (const [key, value] of Object.entries(monitor.notifications))
       if (value !== undefined)
