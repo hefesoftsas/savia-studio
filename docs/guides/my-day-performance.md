@@ -162,7 +162,8 @@ Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.
 Subscriptions use a five-minute freshness window, conditional HTTP validators,
 and bounded server fetch/parsing. Ordinary range reads reuse fresh bodies and
-expand only the requested occurrences. Manual Synchronize bypasses freshness.
+expand only the requested occurrences. Manual Synchronize bypasses freshness
+and updates the subscription without expanding occurrences for a date range.
 Replacement responses store their own HTTP validators. A not-modified
 response can renew the saved copy after a matching conditional request.
 Revision checks stop old upstream responses from replacing edited/deleted rows.

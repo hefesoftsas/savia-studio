@@ -26,6 +26,12 @@ type CalendarRow = {
   updated_at: string;
 };
 
+export type StoredCalendarSource = {
+  row: CalendarRow;
+  payload: StoredCalendarPayload;
+  validators: StoredCalendarValidators | null;
+};
+
 export class CalendarSourceNotFoundError extends Error {
   constructor() {
     super("Calendar source not found");
@@ -91,11 +97,7 @@ export class PersonalCalendarRepository {
   async readPrivate(
     principalId: string,
     sourceId: string,
-  ): Promise<{
-    row: CalendarRow;
-    payload: StoredCalendarPayload;
-    validators: StoredCalendarValidators | null;
-  }> {
+  ): Promise<StoredCalendarSource> {
     const row = await this.get(principalId, sourceId);
     if (!row) throw new CalendarSourceNotFoundError();
     const payloadText = await this.cipher.open(
@@ -129,6 +131,15 @@ export class PersonalCalendarRepository {
       }
     }
     return { row, payload, validators };
+  }
+
+  async readMetadata(
+    principalId: string,
+    sourceId: string,
+  ): Promise<CalendarSource> {
+    const row = await this.get(principalId, sourceId);
+    if (!row) throw new CalendarSourceNotFoundError();
+    return toMetadata(row);
   }
 
   async create(

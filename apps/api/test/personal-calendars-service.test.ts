@@ -56,6 +56,48 @@ beforeEach(async () => {
 });
 
 describe("personal calendar source refresh", () => {
+  it("synchronizes a valid feed without expanding recurrences for the current time", async () => {
+    let upstream = feed;
+    const service = new PersonalCalendarService(env.DB, {
+      secret: "calendar service secret",
+      fetcher: async (request) =>
+        dnsReply(new URL(String(request))) ?? new Response(upstream),
+    });
+    const source = await service.create("calendar-service", {
+      kind: "subscription",
+      name: "Feed",
+      url: "https://feeds.example.org/cal",
+      timeZone: "UTC",
+    });
+    upstream = feed
+      .replaceAll("20261003", "19990101")
+      .replace(
+        "SUMMARY:Cached event",
+        "RRULE:FREQ=HOURLY\r\nSUMMARY:Hourly event",
+      );
+
+    const [synchronized] = await Promise.allSettled([
+      service.refresh("calendar-service", source.id),
+    ]);
+    const range = {
+      from: "1999-01-01T12:00:00.000Z",
+      to: "1999-01-01T14:00:00.000Z",
+      timeZone: "UTC",
+    };
+    const saved = await service.events("calendar-service", source.id, range);
+    expect(saved).toMatchObject({
+      stale: false,
+      data: [
+        { title: "Hourly event", startsAt: "1999-01-01T12:00:00.000Z" },
+        { title: "Hourly event", startsAt: "1999-01-01T13:00:00.000Z" },
+      ],
+    });
+    expect(synchronized).toMatchObject({
+      status: "fulfilled",
+      value: { id: source.id, lastSyncedAt: saved.lastSyncedAt },
+    });
+  });
+
   it("retains the last valid feed when refresh fails", async () => {
     let feedRequests = 0;
     const fetcher: typeof fetch = async (request) => {
