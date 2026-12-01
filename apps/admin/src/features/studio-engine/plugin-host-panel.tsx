@@ -86,14 +86,14 @@ export function PluginHostPanel({
           open && (
             <div
               data-plugin-overlay
-              className="fixed inset-0 z-[150] bg-black/40"
+              className="fixed inset-0 z-[150] bg-black/35 backdrop-blur-[1px]"
               onClick={() => {
                 if (!confirming) onClose();
               }}
             />
           )
         ) : (
-          <Dialog.Overlay className="fixed inset-0 z-[150] bg-black/40" />
+          <Dialog.Overlay className="fixed inset-0 z-[150] bg-black/35 backdrop-blur-[1px]" />
         )}
         <Dialog.Content
           ref={contentRef}
@@ -103,7 +103,7 @@ export function PluginHostPanel({
           style={!open ? { display: "none" } : undefined}
           aria-modal={open ? true : undefined}
           aria-describedby={undefined}
-          className="fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200"
+          className="fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col border-l border-border bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200"
           onEscapeKeyDown={(event) => {
             event.preventDefault();
             if (!confirming) onClose();
@@ -118,14 +118,15 @@ export function PluginHostPanel({
             closeRef.current?.focus();
           }}
         >
-          <header className="flex shrink-0 items-center justify-between gap-4 border-b px-5 py-4">
-            <Dialog.Title className="text-lg font-semibold">
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b bg-background px-6 py-3.5">
+            <Dialog.Title className="text-base font-semibold tracking-tight">
               {title}
             </Dialog.Title>
             <Button
               ref={closeRef}
               variant="outline"
-              className="min-h-11"
+              size="sm"
+              className="h-8 px-3 text-xs"
               aria-disabled={busy}
               onClick={onClose}
               onKeyDown={(event) => {
@@ -146,7 +147,7 @@ export function PluginHostPanel({
             }}
           >
             <Dialog.Portal>
-              <Dialog.Overlay className="fixed inset-0 z-[152] bg-black/40" />
+              <Dialog.Overlay className="fixed inset-0 z-[152] bg-black/35 backdrop-blur-[1px]" />
               <Dialog.Content
                 className="fixed left-1/2 top-1/2 z-[153] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-lg border bg-background p-6 shadow-xl"
                 onCloseAutoFocus={(event) => {
@@ -154,15 +155,17 @@ export function PluginHostPanel({
                   closeRef.current?.focus();
                 }}
               >
-                <Dialog.Title className="text-lg font-semibold">
+                <Dialog.Title className="text-base font-semibold tracking-tight">
                   {t("Discard changes?")}
                 </Dialog.Title>
-                <Dialog.Description>
+                <Dialog.Description className="text-sm text-muted-foreground">
                   {t("Your unsaved changes will be lost.")}
                 </Dialog.Description>
-                <div className="flex flex-wrap gap-3">
-                  <Button onClick={onKeep}>{t("Keep editing")}</Button>
-                  <Button variant="outline" onClick={onDiscard}>
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button size="sm" onClick={onKeep}>
+                    {t("Keep editing")}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={onDiscard}>
                     {t("Discard")}
                   </Button>
                 </div>
