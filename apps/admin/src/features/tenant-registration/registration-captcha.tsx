@@ -3,6 +3,8 @@ import { useAppLocale } from "@/i18n/core";
 import { loadCaptcha } from "../public-forms/public-form-submission";
 import { mountAltcha } from "../public-forms/altcha-widget";
 
+export type VerificationIssue = "failed" | "expired";
+
 export function RegistrationCaptcha({
   provider,
   tenantId,
@@ -14,22 +16,25 @@ export function RegistrationCaptcha({
   tenantId: number;
   siteKey?: string;
   onToken: (value: string) => void;
-  onError: () => void;
+  onError: (issue: VerificationIssue) => void;
 }) {
   const container = useRef<HTMLDivElement>(null),
     locale = useAppLocale();
   useEffect(() => {
     let active = true;
     let widget: { remove(): void } | undefined;
+    onToken("");
     const verified = (value: string) => {
       if (active) onToken(value);
     };
-    const failed = () => {
+    const reportIssue = (issue: VerificationIssue) => {
       if (active) {
         onToken("");
-        onError();
+        onError(issue);
       }
     };
+    const failed = () => reportIssue("failed");
+    const expired = () => reportIssue("expired");
     async function mount() {
       if (!container.current) return;
       if (provider === "altcha") {
@@ -38,9 +43,9 @@ export function RegistrationCaptcha({
           "/v1/public/registration/challenge",
           verified,
           (state) => {
-            if (!active) return;
-            if (state !== "verified") onToken("");
             if (state === "error") failed();
+            else if (state === "expired") expired();
+            else if (state !== "verified") verified("");
           },
           locale,
         );
@@ -56,7 +61,8 @@ export function RegistrationCaptcha({
           language: locale,
           size: "flexible",
           callback: verified,
-          "expired-callback": () => verified(""),
+          "expired-callback": expired,
+          "timeout-callback": expired,
           "error-callback": failed,
         });
         widget = { remove: () => api.remove(id) };

@@ -14,7 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { registrationMessages } from "./registration-messages";
-import { RegistrationCaptcha } from "./registration-captcha";
+import {
+  RegistrationCaptcha,
+  type VerificationIssue,
+} from "./registration-captcha";
 const configuration = z.object({
   tenantId: z.number().int().positive(),
   tenantName: z.string(),
@@ -54,7 +57,7 @@ export function RegistrationPage() {
       ? configurationResult.unavailable
       : undefined;
   const [captcha, setCaptcha] = useState(""),
-    [verificationFailed, setVerificationFailed] = useState(false),
+    [verificationIssue, setVerificationIssue] = useState<VerificationIssue>(),
     [error, setError] = useState<keyof typeof registrationMessages>(),
     [pending, setPending] = useState(false),
     [accepted, setAccepted] = useState(false),
@@ -89,15 +92,12 @@ export function RegistrationPage() {
   useEffect(() => () => activeSubmission.current?.abort(), []);
   const handleVerificationToken = useCallback((token: string) => {
     setCaptcha(token);
-    if (token) setVerificationFailed(false);
-  }, []);
-  const handleVerificationError = useCallback(() => {
-    setVerificationFailed(true);
+    if (token) setVerificationIssue(undefined);
   }, []);
 
   function resetVerification() {
     setCaptcha("");
-    setVerificationFailed(false);
+    setVerificationIssue(undefined);
     setWidgetVersion((version) => version + 1);
   }
 
@@ -342,14 +342,16 @@ export function RegistrationPage() {
                       tenantId={config.tenantId}
                       siteKey={config.siteKey}
                       onToken={handleVerificationToken}
-                      onError={handleVerificationError}
+                      onError={setVerificationIssue}
                     />
                   )}
-                  {!uncertain && verificationFailed && (
+                  {!uncertain && verificationIssue && (
                     <div className="space-y-2">
                       <p role="alert" className="text-sm text-destructive">
                         {t(
-                          "Verification could not finish. Check your connection and retry.",
+                          verificationIssue === "expired"
+                            ? "Verification expired. Retry to continue."
+                            : "Verification could not finish. Check your connection and retry.",
                         )}
                       </p>
                       <Button
