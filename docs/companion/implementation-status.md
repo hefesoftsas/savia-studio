@@ -43,6 +43,9 @@ successful transcript. Completed notes are returned without another provider cal
 Refreshing the Audio files library reloads at least as many recordings as were
 already visible when available and keeps the selected recording if it appears in
 the refreshed list.
+Leaving the Audio files library or changing its authenticated scope stops the
+browser microphone and closes capture and upload panels. A save already
+submitted can still finish on the server.
 An R2 lease coordinates note generation and deletion per recording across Worker
 isolates. A request that encounters another active holder receives a conflict
 and can try again. Saved notes remain readable during processing. A lease left by

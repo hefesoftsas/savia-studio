@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
+import { useSessionReadsPaused } from "@/auth/logout-progress";
+import { useSessionGeneration } from "@/auth/session-scope";
 import { Button } from "@/components/ui/button";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
@@ -134,14 +136,29 @@ function AudioFilesPage({
     () => supplied ?? new CompanionRecordingsClient(services!.apiClient),
     [services?.apiClient, supplied],
   );
+  const sessionGeneration = useSessionGeneration();
+  const readsPaused = useSessionReadsPaused();
+  const [clientScope, setClientScope] = useState({ client, generation: 0 });
+  if (clientScope.client !== client)
+    setClientScope({ client, generation: clientScope.generation + 1 });
+
+  // Unmount the previous library and release any live microphone capture.
+  if (readsPaused) return null;
+  return (
+    <AudioFilesLibrary
+      key={`${sessionGeneration}:${clientScope.generation}`}
+      client={client}
+    />
+  );
+}
+
+function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
   const t = useMessages(companionMessages),
     locale = useAppLocale();
   const [recordings, setRecordings] = useState<Recording[]>([]),
     [cursor, setCursor] = useState<string | null>(null);
-  const [loadedListClient, setLoadedListClient] =
-    useState<CompanionRecordingsClient | null>(null);
-  const [successfulListClient, setSuccessfulListClient] =
-    useState<CompanionRecordingsClient | null>(null);
+  const [hasCurrentList, setHasCurrentList] = useState(false);
+  const [hasSuccessfulList, setHasSuccessfulList] = useState(false);
   const [selected, setSelected] = useState<Recording | null>(null),
     [notes, setNotes] = useState<RecordingNotes | null>(null);
   const [audio, setAudio] = useState<string | null>(null),
@@ -164,9 +181,6 @@ function AudioFilesPage({
   const mounted = useRef(true),
     inFlight = useRef(false);
   const listGeneration = useRef(0);
-  const operationGeneration = useRef(0);
-  const hasCurrentList = loadedListClient === client;
-  const hasSuccessfulList = successfulListClient === client;
   const source = (r: Recording) =>
     r.name ??
     t(
@@ -186,7 +200,7 @@ function AudioFilesPage({
     });
   const load = async (next?: string) => {
     const request = ++listGeneration.current;
-    const hadCurrentList = loadedListClient === client;
+    const hadCurrentList = hasCurrentList;
     const isCurrent = () =>
       mounted.current && request === listGeneration.current;
     setLoading(true);
@@ -218,7 +232,7 @@ function AudioFilesPage({
         pagesWithoutNewRows <= 20
       );
       const rows = [...refreshed.values()];
-      setSuccessfulListClient(client);
+      setHasSuccessfulList(true);
       setRecordings((previous) =>
         next
           ? [
@@ -246,7 +260,7 @@ function AudioFilesPage({
           setSelected(null);
           setAudio(null);
           setNotes(null);
-          setSuccessfulListClient(null);
+          setHasSuccessfulList(false);
         }
         if (isReadAccessDenied(e)) {
           setUploadOpen(false);
@@ -256,21 +270,15 @@ function AudioFilesPage({
     } finally {
       if (isCurrent()) {
         setLoading(false);
-        setLoadedListClient(client);
+        setHasCurrentList(true);
       }
     }
   };
   useEffect(() => {
     mounted.current = true;
-    operationGeneration.current++;
-    inFlight.current = false;
-    setProcessing(false);
-    setDeleting(false);
-    setDeleteOpen(false);
     void load();
     return () => {
       mounted.current = false;
-      operationGeneration.current++;
       listGeneration.current++;
     };
   }, [client]);
@@ -335,21 +343,18 @@ function AudioFilesPage({
   const remove = async () => {
     if (!selected || inFlight.current) return;
     const id = selected.id;
-    const operation = operationGeneration.current;
-    const isCurrent = () =>
-      mounted.current && operation === operationGeneration.current;
     inFlight.current = true;
     setDeleting(true);
     setError(null);
     try {
       await client.remove(id);
-      if (!isCurrent()) return;
+      if (!mounted.current) return;
       const remaining = recordings.filter((recording) => recording.id !== id);
       setRecordings(remaining);
       setSelected(remaining[0] ?? null);
       setDeleteOpen(false);
     } catch (error) {
-      if (isCurrent()) {
+      if (mounted.current) {
         setDeleteOpen(false);
         setError(
           isRecordingBusy(error)
@@ -358,7 +363,7 @@ function AudioFilesPage({
         );
       }
     } finally {
-      if (isCurrent()) {
+      if (mounted.current) {
         inFlight.current = false;
         setDeleting(false);
       }
@@ -366,9 +371,6 @@ function AudioFilesPage({
   };
   const generate = async () => {
     if (!selected || inFlight.current) return;
-    const operation = operationGeneration.current;
-    const isCurrent = () =>
-      mounted.current && operation === operationGeneration.current;
     inFlight.current = true;
     setProcessing(true);
     setError(null);
@@ -378,13 +380,13 @@ function AudioFilesPage({
         language,
         hasSavedNotes && languageChanged && retranscribeAck,
       );
-      if (isCurrent()) {
+      if (mounted.current) {
         setNotes(result);
         setLanguage(result.language ?? language);
         setRetranscribeAck(false);
       }
     } catch (error) {
-      if (isCurrent()) {
+      if (mounted.current) {
         if (isRecordingBusy(error)) {
           setError(
             t("Another request is using this recording. Try again shortly."),
@@ -393,13 +395,13 @@ function AudioFilesPage({
         }
         setError(readProviderFailure(error) ?? processingFailure);
         const partial = await client.notes(selected.id).catch(() => null);
-        if (isCurrent() && partial) {
+        if (mounted.current && partial) {
           setNotes(partial);
           setLanguage(partial.language ?? language);
         }
       }
     } finally {
-      if (isCurrent()) {
+      if (mounted.current) {
         inFlight.current = false;
         setProcessing(false);
       }

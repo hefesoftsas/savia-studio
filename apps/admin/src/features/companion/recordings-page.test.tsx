@@ -3,8 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { ApiClientError } from "@/api/api-client";
+import { beginLogout, resumeSessionReads } from "@/auth/logout-progress";
+import { rotateSessionScope } from "@/auth/session-scope";
 import { CompanionRecordingsPage } from "./recordings-page";
 import type { CompanionRecordingsClient } from "./client";
+import { startMicCapture } from "./mic-capture";
+vi.mock("./mic-capture", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./mic-capture")>()),
+  startMicCapture: vi.fn(),
+}));
 vi.mock("../assistant/recording-assistant", () => ({
   RecordingAssistant: ({
     context,
@@ -59,17 +66,34 @@ function LocaleButton({ locale, label }: { locale: string; label: string }) {
   return <button onClick={() => setLocale(locale)}>{label}</button>;
 }
 function show(client: ReturnType<typeof mockClient>) {
-  return render(
-    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+  const store = memoryStore({ locale: "en" });
+  const page = (recordingsClient: ReturnType<typeof mockClient>) => (
+    <StoreContextProvider value={store}>
       <>
         <LocaleButton locale="es" label="Español" />
         <CompanionRecordingsPage
-          client={client as unknown as CompanionRecordingsClient}
+          client={recordingsClient as unknown as CompanionRecordingsClient}
         />
       </>
-    </StoreContextProvider>,
+    </StoreContextProvider>
   );
+  const view = render(page(client));
+  return {
+    ...view,
+    replaceClient: (replacement: ReturnType<typeof mockClient>) =>
+      view.rerender(page(replacement)),
+  };
 }
+
+async function startRecording(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", { name: "System audio" });
+  await user.click(screen.getByRole("button", { name: "Record audio" }));
+  await user.click(
+    screen.getByLabelText("I have permission to record this audio."),
+  );
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+}
+
 it("starts processing without a routine consent checkbox and restores saved notes", async () => {
   const client = mockClient(),
     user = userEvent.setup();
@@ -492,6 +516,125 @@ it("hides selected detail data when its media or notes read is denied", async ()
   expect(await screen.findByRole("alert")).toHaveTextContent("Audio denied");
   expect(screen.queryByTestId("recording-assistant")).toBeNull();
   expect(screen.getByRole("button", { name: /System audio/ })).toBeVisible();
+});
+
+it.each(["recordings client", "authenticated session"])(
+  "stops microphone capture after the %s changes",
+  async (boundary) => {
+    const cancel = vi.fn();
+    vi.mocked(startMicCapture).mockResolvedValueOnce({
+      cancel,
+      stop: vi.fn(),
+      maximumSeconds: 600,
+    });
+    const client = mockClient();
+    const view = show(client);
+    await startRecording(userEvent.setup());
+    expect(
+      await screen.findByRole("button", { name: "Stop recording" }),
+    ).toBeVisible();
+
+    if (boundary === "recordings client") {
+      view.replaceClient(mockClient());
+    } else {
+      act(() => rotateSessionScope("principal-change"));
+    }
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "System audio" }),
+    ).toBeVisible();
+  },
+);
+
+it("stops capture immediately and suspends library reads during logout", async () => {
+  const cancel = vi.fn();
+  vi.mocked(startMicCapture).mockResolvedValueOnce({
+    cancel,
+    stop: vi.fn(),
+    maximumSeconds: 600,
+  });
+  const client = mockClient();
+  show(client);
+  await startRecording(userEvent.setup());
+  expect(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  ).toBeVisible();
+
+  let finish!: (completed?: boolean) => void;
+  act(() => {
+    finish = beginLogout();
+  });
+  try {
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+    act(() => {
+      rotateSessionScope("logout");
+      finish(true);
+    });
+    expect(client.list).toHaveBeenCalledOnce();
+  } finally {
+    act(() => {
+      finish();
+      resumeSessionReads();
+    });
+  }
+  expect(
+    await screen.findByRole("heading", { name: "System audio" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+});
+
+it("keeps a late microphone upload out of the new workspace library", async () => {
+  vi.mocked(startMicCapture).mockResolvedValueOnce({
+    stop: vi.fn().mockResolvedValue({
+      blob: new Blob([new Uint8Array(46)], { type: "audio/wav" }),
+      durationSeconds: 1,
+    }),
+    cancel: vi.fn(),
+    maximumSeconds: 600,
+  });
+  const saved = { ...recording, id: "old-take", name: "Previous capture" };
+  let finishUpload!: (recording: typeof saved) => void;
+  const previousClient = {
+    ...mockClient(),
+    upload: vi.fn(
+      () =>
+        new Promise<typeof saved>((resolve) => {
+          finishUpload = resolve;
+        }),
+    ),
+  };
+  const currentClient = mockClient();
+  currentClient.list.mockResolvedValue({
+    recordings: [
+      { ...recording, id: "current", name: "Current workspace recording" },
+    ],
+    cursor: null,
+  });
+  const view = show(previousClient);
+  const user = userEvent.setup();
+  await startRecording(user);
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Save recording" }),
+  );
+  await waitFor(() => expect(previousClient.upload).toHaveBeenCalledOnce());
+
+  view.replaceClient(currentClient);
+  const current = await screen.findByRole("heading", {
+    name: "Current workspace recording",
+  });
+  await act(async () => finishUpload(saved));
+
+  expect(current).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Previous capture/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Upload recording" }),
+  ).toBeEnabled();
 });
 
 it("uploads from disk and selects the saved recording without processing it", async () => {
