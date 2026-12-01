@@ -72,6 +72,14 @@ access. The API stays the source of truth; compare returns with
 `scripts/navigation-perf/measure-navigation.mjs` and
 the local baseline emitted by the same command.
 
+## Measuring navigation readiness
+
+The navigation benchmark uses a signed-in Chromium context with the service
+worker blocked. It clears the HTTP cache before the cold load and keeps the
+document and cache for in-app navigation. The browser records when the route
+first meets its content condition. The separate observation window collects
+background requests without adding their delay to the readiness time.
+
 ## Direct destinations
 
 Domain tool links retain the current domain. Workflows and reports open specific operations tabs, packages open their administration tab, and AI employees open their integrations tab. Tab selection is URL-addressable and browser Back/Forward restores it. See [screen administration](runbooks/screen-administration.md#addressable-navigation-tabs) for supported query parameters.
