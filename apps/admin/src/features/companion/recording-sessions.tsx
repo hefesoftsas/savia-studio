@@ -11,6 +11,10 @@ import {
 import { AudioLines, Download, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { ApiClient } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -53,7 +57,11 @@ export const TRANSCRIPT_LANGUAGES = [
 const languageName = (code: string) =>
   TRANSCRIPT_LANGUAGES.find((item) => item.code === code)?.name ?? code;
 export function RecordingSessions({ api }: { api: ApiClient }) {
-  const client = useMemo(() => new CompanionSessionsClient(api), [api]);
+  const sessionGeneration = useSessionGeneration();
+  const client = useMemo(
+    () => new CompanionSessionsClient(api),
+    [api, sessionGeneration],
+  );
   const t = useMessages(companionMessages);
   const locale = useAppLocale();
   const formatDate = (value: string) => {
@@ -76,31 +84,87 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
+  const scope = useRef({
+    client,
+    sessionGeneration,
+    mounted: true,
+    renameRevision: 0,
+    renamed: new Map<string, { name: string; revision: number }>(),
+  });
+  if (
+    scope.current.client !== client ||
+    scope.current.sessionGeneration !== sessionGeneration
+  )
+    scope.current = {
+      client,
+      sessionGeneration,
+      mounted: scope.current.mounted,
+      renameRevision: 0,
+      renamed: new Map(),
+    };
+  useEffect(() => {
+    scope.current.mounted = true;
+    return () => {
+      scope.current.mounted = false;
+    };
+  }, []);
   const hasCurrentScope = loadedListClient === client;
   const hasSuccessfulList = successfulListClient === client;
   const handleDetailDenied = useCallback(() => {
     setSelected(null);
     setError(true);
   }, []);
+  const publishRenamed = (
+    sourceClient: CompanionSessionsClient,
+    sourceGeneration: number,
+    id: string,
+    name: string,
+  ) => {
+    if (
+      !scope.current.mounted ||
+      scope.current.client !== sourceClient ||
+      scope.current.sessionGeneration !== sourceGeneration ||
+      getSessionGeneration() !== sourceGeneration
+    )
+      return;
+    const revision = ++scope.current.renameRevision;
+    scope.current.renamed.set(id, { name, revision });
+    setSessions((previous) =>
+      previous.map((item) => (item.id === id ? { ...item, name } : item)),
+    );
+  };
   async function load(next?: string) {
     const version = ++generation.current;
     const hadCurrentScope = loadedListClient === client;
+    const requestScope = scope.current;
+    const renameRevisionAtStart = requestScope.renameRevision;
+    const isCurrent = () =>
+      version === generation.current &&
+      scope.current === requestScope &&
+      getSessionGeneration() === sessionGeneration;
     setLoading(true);
     setError(false);
     try {
       const result = await client.list(next);
-      if (version !== generation.current) return;
+      if (!isCurrent()) return;
+      const currentRows = result.sessions.map((item) => {
+        const renamed = requestScope.renamed.get(item.id);
+        return renamed && renamed.revision > renameRevisionAtStart
+          ? { ...item, name: renamed.name }
+          : item;
+      });
       setSuccessfulListClient(client);
       setSessions((previous) =>
         next
           ? [
               ...previous,
-              ...result.sessions.filter(
+              ...currentRows.filter(
                 (item) => !previous.some((old) => old.id === item.id),
               ),
             ]
-          : result.sessions,
+          : currentRows,
       );
+      requestScope.renamed.clear();
       setCursor(result.cursor);
       if (!next)
         setSelected((current) =>
@@ -109,7 +173,7 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
             : (result.sessions[0]?.id ?? null),
         );
     } catch (error) {
-      if (version === generation.current) {
+      if (isCurrent()) {
         setError(true);
         if (!hadCurrentScope || isReadAccessDenied(error)) {
           setSessions([]);
@@ -119,7 +183,7 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
         }
       }
     } finally {
-      if (version === generation.current) {
+      if (isCurrent()) {
         setLoading(false);
         setLoadedListClient(client);
       }
@@ -228,11 +292,7 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
               client={client}
               onReadDenied={handleDetailDenied}
               onRenamed={(id, name) =>
-                setSessions((previous) =>
-                  previous.map((item) =>
-                    item.id === id ? { ...item, name } : item,
-                  ),
-                )
+                publishRenamed(client, sessionGeneration, id, name)
               }
               onDeleted={(id) => {
                 const remaining = sessions.filter((item) => item.id !== id);
@@ -414,12 +474,12 @@ function SessionDetail({
     setRenameError(false);
     try {
       const next = await client.rename(session.id, trimmed);
+      onRenamed(next.id, next.name);
       if (mounted.current) {
         nameRevision.current++;
         setSession(next);
         setDraftName(next.name);
         setEditing(false);
-        onRenamed(next.id, next.name);
       }
     } catch {
       if (mounted.current) setRenameError(true);

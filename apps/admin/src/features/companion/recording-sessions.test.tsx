@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { ApiClient } from "@/api/api-client";
+import { rotateSessionScope } from "@/auth/session-scope";
 import { RecordingSessions } from "./recording-sessions";
 import type { RecordingSession } from "./sessions-client";
 vi.mock("../assistant/recording-assistant", () => ({
@@ -59,6 +60,14 @@ const session = (id: string): RecordingSession => ({
     summary: null,
   },
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 it("refreshes pending recording status on focus without polling", async () => {
   const queued = {
@@ -994,3 +1003,161 @@ it("renames a session from its detail header", async () => {
     },
   ]);
 });
+
+it("publishes a completed rename after switching sessions and ignores stale list refreshes", async () => {
+  const rename = deferred<Response>();
+  const staleList = deferred<Response>();
+  let firstList = true;
+  let listRequests = 0;
+  let oneName = "Interview one";
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "PATCH") {
+        const body = (await request.json()) as { name: string };
+        return rename.promise.then((response) => {
+          oneName = body.name;
+          return response;
+        });
+      }
+      if (request.method === "GET" && path === "/v1/companion/sessions") {
+        listRequests++;
+        if (firstList) {
+          firstList = false;
+          return Response.json({
+            sessions: [session("one"), session("two")],
+            cursor: null,
+          });
+        }
+        return staleList.promise;
+      }
+      return Response.json({
+        ...session(path.endsWith("/two") ? "two" : "one"),
+        name: path.endsWith("/two") ? "Interview two" : oneName,
+      });
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Rename session" }),
+  );
+  const field = screen.getByLabelText("Session name");
+  await user.clear(field);
+  await user.type(field, "Budget review");
+  await user.click(screen.getByRole("button", { name: "Save name" }));
+
+  await user.click(
+    await screen.findByRole("button", { name: /Interview two/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Interview two" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(listRequests).toBe(2));
+
+  await act(async () =>
+    rename.resolve(Response.json({ ...session("one"), name: "Budget review" })),
+  );
+  expect(
+    await screen.findByRole("button", { name: /Budget review/ }),
+  ).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Interview two" })).toBeVisible();
+
+  await act(async () =>
+    staleList.resolve(
+      Response.json({
+        sessions: [session("one"), session("two"), session("three")],
+        cursor: null,
+      }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: /Budget review/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Interview two" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Interview three/ })).toBeVisible();
+});
+
+it.each(["client", "principal"])(
+  "does not publish a rename after changing %s scope",
+  async (change) => {
+    const rename = deferred<Response>();
+    let renameStarted = false;
+    let changedPrincipal = false;
+    const newSession = { ...session("one"), name: "New account session" };
+    const accountResponse = (path: string) =>
+      Response.json(
+        path === "/v1/companion/sessions"
+          ? { sessions: [newSession], cursor: null }
+          : newSession,
+      );
+    const oldApi = new ApiClient({
+      baseUrl: "https://old.savia.test",
+      tokenSource: { getAccessToken: async () => "old" },
+      fetcher: async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (changedPrincipal) return accountResponse(path);
+        if (request.method === "PATCH") {
+          renameStarted = true;
+          return rename.promise;
+        }
+        if (path === "/v1/companion/sessions")
+          return Response.json({ sessions: [session("one")], cursor: null });
+        return Response.json(session("one"));
+      },
+    });
+    const newApi = new ApiClient({
+      baseUrl: "https://new.savia.test",
+      tokenSource: { getAccessToken: async () => "new" },
+      fetcher: async (input) =>
+        accountResponse(new URL(String(input)).pathname),
+    });
+    const store = memoryStore({ locale: "en" });
+    const view = render(
+      <StoreContextProvider value={store}>
+        <RecordingSessions api={oldApi} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Rename session" }),
+    );
+    const field = screen.getByLabelText("Session name");
+    await user.clear(field);
+    await user.type(field, "Old account rename");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    await waitFor(() => expect(renameStarted).toBe(true));
+
+    if (change === "principal") {
+      changedPrincipal = true;
+      act(() => rotateSessionScope("principal-change"));
+    } else {
+      view.rerender(
+        <StoreContextProvider value={store}>
+          <RecordingSessions api={newApi} />
+        </StoreContextProvider>,
+      );
+    }
+    expect(
+      await screen.findByRole("button", { name: /New account session/ }),
+    ).toBeVisible();
+    await act(async () =>
+      rename.resolve(
+        Response.json({ ...session("one"), name: "Old account rename" }),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: /New account session/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Old account rename/ }),
+    ).toBeNull();
+  },
+);
