@@ -513,6 +513,12 @@ it("refuses stale subscription availability when refreshing a booking confirmati
   expect((await agenda.busy({ ...input, refresh: true }))[0].start).toBe(
     "2026-10-04T14:00:00.000Z",
   );
+  currentContent = currentContent.replace("T150000Z", "T130000Z");
+  await expect(agenda.busy({ ...input, refresh: true })).rejects.toThrow(
+    /could not be verified/,
+  );
+  expect((await agenda.busy(input))[0].start).toBe("2026-10-04T14:00:00.000Z");
+
   unavailable = true;
   await expect(agenda.busy({ ...input, refresh: true })).rejects.toThrow(
     /could not be verified/,

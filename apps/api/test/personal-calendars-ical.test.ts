@@ -8,6 +8,47 @@ const calendar = (events: string) =>
   `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${events}\r\nEND:VCALENDAR`;
 
 describe("iCalendar expansion", () => {
+  it.each(["series", "detached occurrence"])(
+    "validates the current revision of a %s",
+    (kind) => {
+      const detached = kind === "detached occurrence";
+      const content = calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:revised-interval",
+          ...(detached ? ["RECURRENCE-ID:20261005T090000Z"] : []),
+          "SEQUENCE:1",
+          "DTSTART:20261005T090000Z",
+          "DTEND:20261005T080000Z",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:revised-interval",
+          ...(detached
+            ? ["RECURRENCE-ID;TZID=America/Bogota:20261005T040000"]
+            : []),
+          "SEQUENCE:2",
+          "DTSTART:20261005T090000Z",
+          "DTEND:20261005T100000Z",
+          "END:VEVENT",
+        ].join("\r\n"),
+      );
+      expect(() => validateCalendar(content)).not.toThrow();
+      expect(
+        expandCalendar(content, {
+          sourceId: "source",
+          from: "2026-10-05T00:00:00Z",
+          to: "2026-10-06T00:00:00Z",
+          timeZone: "UTC",
+        }),
+      ).toMatchObject([
+        {
+          startsAt: "2026-10-05T09:00:00.000Z",
+          endsAt: "2026-10-05T10:00:00.000Z",
+        },
+      ]);
+    },
+  );
+
   it("accepts mixed-case recurrence fields and preserves event text", () => {
     const result = expandCalendar(
       calendar(

@@ -59,7 +59,7 @@ export class PersonalCalendarService {
     let lastSyncedAt: string | null = null;
     if (input.kind === "import") {
       try {
-        validateCalendar(input.content);
+        validateCalendar(input.content, input.timeZone);
       } catch (error) {
         throw new CalendarIcalError(
           error instanceof Error
@@ -78,7 +78,7 @@ export class PersonalCalendarService {
         throw new CalendarTransportError(
           "The new calendar subscription did not return a valid calendar.",
         );
-      validateCalendar(fetched.content);
+      validateCalendar(fetched.content, input.timeZone);
       payload = { url: url.href, content: fetched.content };
       validators = fetched.validators;
       lastSyncedAt = new Date().toISOString();
@@ -150,7 +150,8 @@ export class PersonalCalendarService {
           fetched.status === 304
             ? payload
             : { url: payload.url, content: fetched.content! };
-        if (fetched.status === 200) validateCalendar(refreshed.content);
+        if (fetched.status === 200)
+          validateCalendar(refreshed.content, sourceTimeZone);
         const syncedAt = new Date().toISOString();
         const saved =
           fetched.status === 304

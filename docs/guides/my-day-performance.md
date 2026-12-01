@@ -164,6 +164,9 @@ Subscriptions use a five-minute freshness window, conditional HTTP validators,
 and bounded server fetch/parsing. Ordinary range reads reuse fresh bodies and
 expand only the requested occurrences. Manual Synchronize bypasses freshness.
 Revision checks stop old upstream responses from replacing edited/deleted rows.
+Before saving a feed, Savia validates the intervals of current event revisions
+and explicit recurrence periods across the entire feed. A rejected refresh
+keeps the last valid copy and its HTTP validators.
 Imported event start and end times use their declared zones, including embedded
 timezone definitions. A repeated wall time uses its first occurrence. A wall
 time skipped when the clock moves forward uses the offset before the change,

@@ -106,6 +106,113 @@ describe("personal calendar source refresh", () => {
     );
   });
 
+  it.each([
+    {
+      scenario: "an invalid event from a range refresh",
+      synchronize: false,
+      invalid: feed.replace("T130000Z", "T110000Z"),
+      error: "An event ends before it starts.",
+    },
+    {
+      scenario: "a future event with a reversed interval",
+      synchronize: true,
+      invalid: feed
+        .replace("20261003T120000Z", "20991003T120000")
+        .replace("20261003T130000Z", "20991003T160000Z"),
+      error: "An event ends before it starts.",
+    },
+    {
+      scenario: "a future explicit recurrence date with a reversed interval",
+      synchronize: true,
+      invalid: feed.replace(
+        "SUMMARY:",
+        "RDATE;VALUE=PERIOD:20991003T120000Z/20991003T110000Z\r\nSUMMARY:",
+      ),
+      error: "A recurrence period must end after it starts.",
+    },
+    {
+      scenario: "a future event with a negative duration",
+      synchronize: true,
+      invalid: feed
+        .replace("DTEND:20261003T130000Z", "DURATION:-PT1H")
+        .replace("20261003T120000Z", "20991003T120000Z"),
+      error: "An event ends before it starts.",
+    },
+  ])(
+    "keeps the cached body and validators for $scenario",
+    async ({ synchronize, invalid, error }) => {
+      let upstream = feed;
+      let etag = '"original"';
+      const requestedValidators: (string | null)[] = [];
+      const service = new PersonalCalendarService(env.DB, {
+        secret: "calendar service secret",
+        fetcher: async (request, init) => {
+          const dns = dnsReply(new URL(String(request)));
+          if (dns) return dns;
+          requestedValidators.push(
+            new Headers(init?.headers).get("if-none-match"),
+          );
+          return new Response(upstream, { headers: { etag } });
+        },
+      });
+      const source = await service.create("calendar-service", {
+        kind: "subscription",
+        name: "Feed",
+        url: "https://feeds.example.org/cal",
+        timeZone: "America/Bogota",
+      });
+      const snapshot = env.DB.prepare(
+        "SELECT encrypted_payload, encrypted_validators, last_synced_at, revision FROM personal_calendar_sources WHERE id=?",
+      ).bind(source.id);
+      const before = await snapshot.first();
+      const range = {
+        from: "2026-10-03T00:00:00.000Z",
+        to: "2026-10-04T00:00:00.000Z",
+        timeZone: "UTC",
+      };
+
+      etag = '"invalid"';
+      upstream = invalid;
+      if (synchronize) {
+        await expect(
+          service.refresh("calendar-service", source.id),
+        ).rejects.toThrow(error);
+      } else {
+        await expect(
+          service.events("calendar-service", source.id, {
+            ...range,
+            refresh: true,
+          }),
+        ).resolves.toMatchObject({
+          stale: true,
+          error,
+          data: [{ title: "Cached event" }],
+        });
+      }
+
+      expect(await snapshot.first()).toEqual(before);
+      await expect(
+        service.events("calendar-service", source.id, range),
+      ).resolves.toMatchObject({
+        stale: false,
+        data: [{ title: "Cached event" }],
+      });
+
+      upstream = feed.replace("Cached event", "Recovered event");
+      etag = '"recovered"';
+      await expect(
+        service.events("calendar-service", source.id, {
+          ...range,
+          refresh: true,
+        }),
+      ).resolves.toMatchObject({
+        stale: false,
+        data: [{ title: "Recovered event" }],
+      });
+      expect(requestedValidators).toEqual([null, '"original"', '"original"']);
+    },
+  );
+
   it("does not report not-found when a concurrent edit only changes source metadata", async () => {
     const initial = new PersonalCalendarService(env.DB, {
       secret: "calendar service secret",

@@ -213,18 +213,21 @@ type ResolvedOccurrenceStart = {
   addition?: ExplicitRecurrenceDate;
 };
 
-type DetachedOccurrence = {
-  event: ICAL.Event;
-  id: string;
-};
-
 function explicitRecurrenceDates(
   component: ICAL.Component,
   name: "rdate" | "exdate",
 ): ExplicitRecurrenceDate[] {
   return component.getAllProperties(name).flatMap((property) => {
     const zone = property.getParameter("tzid") as string | undefined;
-    return property.getValues().map((value) => {
+    let values: unknown[];
+    try {
+      values = property.getValues();
+    } catch {
+      throw new CalendarIcalError(
+        `An event has an invalid ${name.toUpperCase()} value.`,
+      );
+    }
+    return values.map((value) => {
       if (value instanceof ICAL.Time) return { time: value, zone };
       if (name === "rdate" && value instanceof ICAL.Period && value.start)
         return { time: value.start, zone, period: value };
@@ -304,7 +307,142 @@ function isCancelled(event: ICAL.Event): boolean {
   return propertyText(event, "status")?.toUpperCase() === "CANCELLED";
 }
 
-export function validateCalendar(content: string): void {
+type CalendarInstant = (time: ICAL.Time, zone: string | undefined) => string;
+
+function resolveRecurrenceKey(
+  time: ICAL.Time,
+  zone: string | undefined,
+  instant: CalendarInstant,
+): string {
+  return time.isDate ? wallDateTime(time) : instant(time, zone);
+}
+
+function selectEventRevisions(events: ICAL.Event[], instant: CalendarInstant) {
+  const masterByUid = new Map<string, ICAL.Event>();
+  const exceptions: ICAL.Event[] = [];
+  for (const event of events) {
+    if (event.isRecurrenceException()) {
+      exceptions.push(event);
+      continue;
+    }
+    const current = masterByUid.get(event.uid);
+    if (!current || compareRevisions(event, current) >= 0)
+      masterByUid.set(event.uid, event);
+  }
+
+  const replacementsByUid = new Map<string, Map<string, ICAL.Event>>();
+  for (const event of exceptions) {
+    const master = masterByUid.get(event.uid);
+    if (master && isCancelled(master)) continue;
+    const key = resolveRecurrenceKey(
+      event.recurrenceId,
+      propertyZone(event, "recurrence-id"),
+      instant,
+    );
+    let replacements = replacementsByUid.get(event.uid);
+    if (!replacements) {
+      replacements = new Map();
+      replacementsByUid.set(event.uid, replacements);
+    }
+    const existing = replacements.get(key);
+    if (!existing || compareRevisions(event, existing) >= 0)
+      replacements.set(key, event);
+  }
+  return { masterByUid, replacementsByUid };
+}
+
+function explicitEventDuration(
+  event: ICAL.Event,
+  endProperty: ICAL.Property,
+  instant: CalendarInstant,
+): number {
+  let end: unknown;
+  try {
+    end = endProperty.getFirstValue();
+  } catch {
+    throw new CalendarIcalError("An event has an invalid end date.");
+  }
+  if (!(end instanceof ICAL.Time))
+    throw new CalendarIcalError("An event has an invalid end date.");
+  const start = event.startDate;
+  if (start.isDate !== end.isDate)
+    throw new CalendarIcalError(
+      "An event start and end must use the same date type.",
+    );
+  const duration = start.isDate
+    ? wallTimeEpoch(end) - wallTimeEpoch(start)
+    : Date.parse(instant(end, propertyZone(event, "dtend"))) -
+      Date.parse(instant(start, propertyZone(event, "dtstart")));
+  if (duration < 0)
+    throw new CalendarIcalError("An event ends before it starts.");
+  return duration;
+}
+
+function readEventDuration(event: ICAL.Event): ICAL.Duration | undefined {
+  const property = event.component.getFirstProperty("duration");
+  if (!property) return;
+  let duration: unknown;
+  try {
+    duration = property.getFirstValue();
+  } catch {
+    throw new CalendarIcalError("An event has an invalid duration.");
+  }
+  if (!(duration instanceof ICAL.Duration))
+    throw new CalendarIcalError("An event has an invalid duration.");
+  if (duration.toSeconds() < 0)
+    throw new CalendarIcalError("An event ends before it starts.");
+  return duration;
+}
+
+function durationEnd(
+  start: ICAL.Time,
+  startsAt: string,
+  zone: string | undefined,
+  duration: ICAL.Duration,
+  instant: CalendarInstant,
+): string {
+  // Weeks and days are calendar units. Add smaller units to the resulting instant.
+  let anchor = startsAt;
+  if (duration.weeks || duration.days) {
+    const day = start.clone();
+    day.addDuration(
+      ICAL.Duration.fromData({
+        weeks: duration.weeks,
+        days: duration.days,
+        isNegative: duration.isNegative,
+      }),
+    );
+    anchor = instant(day, zone);
+  }
+  const seconds =
+    duration.hours * 3_600 + duration.minutes * 60 + duration.seconds;
+  return new Date(
+    Date.parse(anchor) + (duration.isNegative ? -seconds : seconds) * 1_000,
+  ).toISOString();
+}
+
+function recurrencePeriodEnd(
+  start: ICAL.Time,
+  startsAt: string,
+  zone: string | undefined,
+  period: ICAL.Period,
+  instant: CalendarInstant,
+): string {
+  let endsAt = startsAt;
+  if (period.end) endsAt = instant(period.end, zone);
+  else if (period.duration)
+    endsAt = durationEnd(start, startsAt, zone, period.duration, instant);
+  if (endsAt <= startsAt)
+    throw new CalendarIcalError(
+      "A recurrence period must end after it starts.",
+    );
+  return endsAt;
+}
+
+function parseCalendar(content: string): {
+  events: ICAL.Event[];
+  embeddedTimeZones: Set<string>;
+} {
   if (
     !content ||
     encoder.encode(content).byteLength > calendarLimits.maxBytes
@@ -313,6 +451,7 @@ export function validateCalendar(content: string): void {
       "The calendar feed is empty or exceeds the 1 MiB limit.",
     );
   }
+  // The registry is shared. Each synchronous parse must use its own zones.
   ICAL.TimezoneService.reset();
   let parsed: unknown;
   try {
@@ -325,8 +464,13 @@ export function validateCalendar(content: string): void {
   try {
     const root = new ICAL.Component(parsed as never);
     if (root.name !== "vcalendar") throw new Error("not calendar");
-    const components = root.getAllSubcomponents("vevent");
-    for (const component of components) {
+    const embeddedTimeZones = new Set<string>();
+    for (const component of root.getAllSubcomponents("vtimezone")) {
+      const tzid = component.getFirstPropertyValue("tzid");
+      if (typeof tzid === "string") embeddedTimeZones.add(tzid);
+      ICAL.TimezoneService.register(component);
+    }
+    const events = root.getAllSubcomponents("vevent").map((component) => {
       const event = new ICAL.Event(component, { exceptions: [] });
       if (!event.uid || !event.startDate)
         throw new Error("missing required fields");
@@ -342,7 +486,9 @@ export function validateCalendar(content: string): void {
           "RANGE=THISANDFUTURE recurrence exceptions are not supported.",
         );
       }
-    }
+      return event;
+    });
+    return { events, embeddedTimeZones };
   } catch (error) {
     if (error instanceof CalendarIcalError) throw error;
     throw new CalendarIcalError(
@@ -351,10 +497,38 @@ export function validateCalendar(content: string): void {
   }
 }
 
-export function expandCalendar(
-  content: string,
-  input: ExpandCalendarInput,
-): CalendarOccurrence[] {
+export function validateCalendar(content: string, timeZone = "UTC"): void {
+  withRecurrenceStepLimit(() => {
+    const { events, embeddedTimeZones } = parseCalendar(content);
+    const instant: CalendarInstant = (time, zone) =>
+      toInstant(time, timeZone, embeddedTimeZones, zone);
+    const { masterByUid, replacementsByUid } = selectEventRevisions(
+      events,
+      instant,
+    );
+    function validateEnd(event: ICAL.Event): void {
+      const endProperty = event.component.getFirstProperty("dtend");
+      if (endProperty) explicitEventDuration(event, endProperty, instant);
+      else readEventDuration(event);
+    }
+    for (const event of masterByUid.values()) {
+      if (isCancelled(event)) continue;
+      validateEnd(event);
+      for (const { time, zone, period } of explicitRecurrenceDates(
+        event.component,
+        "rdate",
+      )) {
+        if (period)
+          recurrencePeriodEnd(time, instant(time, zone), zone, period, instant);
+      }
+    }
+    for (const replacements of replacementsByUid.values())
+      for (const event of replacements.values())
+        if (!isCancelled(event)) validateEnd(event);
+  });
+}
+
+function withRecurrenceStepLimit<T>(run: (countStep: () => void) => T): T {
   let steps = 0;
   function countStep(): void {
     if (++steps > calendarLimits.maxRecurrenceSteps)
@@ -366,10 +540,19 @@ export function expandCalendar(
   const previous = ICAL.RecurIterator.countBySetPosStep;
   ICAL.RecurIterator.countBySetPosStep = countStep;
   try {
-    return expandCalendarOccurrences(content, input, countStep);
+    return run(countStep);
   } finally {
     ICAL.RecurIterator.countBySetPosStep = previous;
   }
+}
+
+export function expandCalendar(
+  content: string,
+  input: ExpandCalendarInput,
+): CalendarOccurrence[] {
+  return withRecurrenceStepLimit((countStep) =>
+    expandCalendarOccurrences(content, input, countStep),
+  );
 }
 
 function expandCalendarOccurrences(
@@ -394,30 +577,14 @@ function expandCalendarOccurrences(
   } catch {
     throw new CalendarIcalError("The fallback timezone is invalid.");
   }
-  validateCalendar(content);
-  // ICAL.js keeps VTIMEZONE definitions in a module-level registry. Reset it
-  // before each synchronous expansion so one caller cannot influence another.
-  ICAL.TimezoneService.reset();
-  const root = new ICAL.Component(ICAL.parse(content) as never);
-  const embeddedTimeZones = new Set<string>();
-  for (const component of root.getAllSubcomponents("vtimezone")) {
-    const tzid = component.getFirstPropertyValue("tzid");
-    if (typeof tzid === "string") embeddedTimeZones.add(tzid);
-    ICAL.TimezoneService.register(component);
-  }
+  const { events, embeddedTimeZones } = parseCalendar(content);
 
-  const masterByUid = new Map<string, ICAL.Event>();
-  const exceptions: ICAL.Event[] = [];
-  for (const component of root.getAllSubcomponents("vevent")) {
-    const event = new ICAL.Event(component, { exceptions: [] });
-    if (event.isRecurrenceException()) {
-      exceptions.push(event);
-      continue;
-    }
-    const current = masterByUid.get(event.uid);
-    if (!current || compareRevisions(event, current) >= 0)
-      masterByUid.set(event.uid, event);
-  }
+  const instant: CalendarInstant = (time, zone) =>
+    toInstant(time, input.timeZone, embeddedTimeZones, zone);
+  const { masterByUid, replacementsByUid } = selectEventRevisions(
+    events,
+    instant,
+  );
   const output = new Map<string, CalendarOccurrence>();
   const matchedExceptions = new Set<ICAL.Event>();
   const allDayTimeZone = input.allDayInSourceTimeZone
@@ -425,51 +592,18 @@ function expandCalendarOccurrences(
     : undefined;
   const explicitDurations = new WeakMap<ICAL.Event, number>();
   const allDayDurations = new WeakMap<ICAL.Event, number>();
-  const instant = (time: ICAL.Time, zone: string | undefined) =>
-    toInstant(time, input.timeZone, embeddedTimeZones, zone);
 
   function allDayDuration(event: ICAL.Event): number {
     const cached = allDayDurations.get(event);
     if (cached !== undefined) return cached;
-    const explicitEnd = event.component.getFirstPropertyValue(
-      "dtend",
-    ) as ICAL.Time | null;
-    const duration = event.component.getFirstPropertyValue(
-      "duration",
-    ) as ICAL.Duration | null;
+    const endProperty = event.component.getFirstProperty("dtend");
     // Date-only lengths count calendar days, independently of the source zone.
-    const length = explicitEnd
-      ? wallTimeEpoch(explicitEnd) - wallTimeEpoch(event.startDate)
-      : (duration?.toSeconds() ?? (event.startDate.isDate ? 86_400 : 0)) *
-        1_000;
+    const length = endProperty
+      ? explicitEventDuration(event, endProperty, instant)
+      : (readEventDuration(event)?.toSeconds() ??
+          (event.startDate.isDate ? 86_400 : 0)) * 1_000;
     allDayDurations.set(event, length);
     return length;
-  }
-
-  function durationEnd(
-    start: ICAL.Time,
-    startsAt: string,
-    zone: string | undefined,
-    duration: ICAL.Duration,
-  ): string {
-    // Weeks and days are calendar units. Add smaller units to the resulting instant.
-    let anchor = startsAt;
-    if (duration.weeks || duration.days) {
-      const day = start.clone();
-      day.addDuration(
-        ICAL.Duration.fromData({
-          weeks: duration.weeks,
-          days: duration.days,
-          isNegative: duration.isNegative,
-        }),
-      );
-      anchor = instant(day, zone);
-    }
-    const seconds =
-      duration.hours * 3_600 + duration.minutes * 60 + duration.seconds;
-    return new Date(
-      Date.parse(anchor) + (duration.isNegative ? -seconds : seconds) * 1_000,
-    ).toISOString();
   }
 
   function occurrenceTimes(
@@ -496,31 +630,19 @@ function expandCalendarOccurrences(
     const period = addition?.period;
     let endsAt = startsAt;
     if (period) {
-      if (period.end) endsAt = instant(period.end, zone);
-      else if (period.duration)
-        endsAt = durationEnd(start, startsAt, zone, period.duration);
-      if (endsAt <= startsAt)
-        throw new CalendarIcalError(
-          "A recurrence period must end after it starts.",
-        );
+      endsAt = recurrencePeriodEnd(start, startsAt, zone, period, instant);
     } else if (endProperty) {
       // DTEND defines the elapsed duration of this event and its recurrences.
       let duration = explicitDurations.get(event);
       if (duration === undefined) {
-        const endZone = propertyZone(event, "dtend");
-        duration =
-          Date.parse(instant(event.endDate, endZone)) -
-          Date.parse(instant(event.startDate, startZone));
-        if (duration < 0)
-          throw new CalendarIcalError("An event ends before it starts.");
+        duration = explicitEventDuration(event, endProperty, instant);
         explicitDurations.set(event, duration);
       }
       endsAt = new Date(Date.parse(startsAt) + duration).toISOString();
     } else {
-      const duration = event.component.getFirstPropertyValue(
-        "duration",
-      ) as ICAL.Duration | null;
-      if (duration) endsAt = durationEnd(start, startsAt, zone, duration);
+      const duration = readEventDuration(event);
+      if (duration)
+        endsAt = durationEnd(start, startsAt, zone, duration, instant);
     }
 
     const timeZone =
@@ -566,7 +688,7 @@ function expandCalendarOccurrences(
   }
 
   const recurrenceKey = (time: ICAL.Time, zone: string | undefined) =>
-    time.isDate ? wallDateTime(time) : instant(time, zone);
+    resolveRecurrenceKey(time, zone, instant);
 
   function zonedOccurrenceId(
     master: ICAL.Event,
@@ -581,34 +703,23 @@ function expandCalendarOccurrences(
     return occurrenceId(input.sourceId, master.uid, original);
   }
 
-  const replacementsByUid = new Map<string, Map<string, DetachedOccurrence>>();
-  for (const event of exceptions) {
-    const master = masterByUid.get(event.uid);
-    if (master && isCancelled(master)) continue;
-    const original = event.recurrenceId;
-    const zone = propertyZone(event, "recurrence-id");
-    const key = recurrenceKey(original, zone);
-    let replacements = replacementsByUid.get(event.uid);
-    if (!replacements) {
-      replacements = new Map();
-      replacementsByUid.set(event.uid, replacements);
-    }
-    const existing = replacements.get(key);
-    if (!existing || compareRevisions(event, existing.event) >= 0) {
-      // Use the same original ID even when the query ends before the old slot.
-      const id = master
-        ? zonedOccurrenceId(master, original, zone, key)
-        : occurrenceId(input.sourceId, event.uid, original);
-      replacements.set(key, { event, id });
-    }
-  }
-
   function addReplacement(
-    { event, id }: DetachedOccurrence,
+    event: ICAL.Event,
     master: ICAL.Event | undefined,
+    key: string,
   ): void {
     if (matchedExceptions.has(event) || isCancelled(event)) return;
     matchedExceptions.add(event);
+    // Use the same original ID even when the query ends before the old slot.
+    const original = event.recurrenceId;
+    const id = master
+      ? zonedOccurrenceId(
+          master,
+          original,
+          propertyZone(event, "recurrence-id"),
+          key,
+        )
+      : occurrenceId(input.sourceId, event.uid, original);
     addOccurrence(event, master, id, event.startDate);
   }
 
@@ -657,7 +768,7 @@ function expandCalendarOccurrences(
           return;
         const replacement = replacements?.get(key);
         if (replacement) {
-          addReplacement(replacement, master);
+          addReplacement(replacement, master, key);
           return;
         }
       }
@@ -717,8 +828,8 @@ function expandCalendarOccurrences(
   }
   for (const [uid, replacements] of replacementsByUid) {
     const master = masterByUid.get(uid);
-    for (const replacement of replacements.values())
-      addReplacement(replacement, master);
+    for (const [key, replacement] of replacements)
+      addReplacement(replacement, master, key);
   }
   if (output.size > calendarLimits.maxEvents)
     throw new CalendarIcalError(
