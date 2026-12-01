@@ -223,6 +223,52 @@ test("uploads multipart objects with R2 metadata and normalized S3 ETags", async
   assert.match(requests[5].url ?? "", /uploadId=upload-2/);
 });
 
+test("completes versioned uploads against the native S3 version ID", async (t) => {
+  const requests: Array<{ method?: string; url?: string }> = [];
+  let saviaVersion: string | undefined;
+  let requestedVersionId: string | null = null;
+  const store = await storage(t, async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    requests.push({ method: req.method, url: req.url });
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.searchParams.has("uploads")) {
+      saviaVersion = String(req.headers["x-amz-meta-savia-r2-version"]);
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      res.end(
+        "<InitiateMultipartUploadResult><UploadId>versioned-upload</UploadId></InitiateMultipartUploadResult>",
+      );
+    } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
+      res.writeHead(200, { ETag: '"part-etag"' });
+      res.end();
+    } else if (req.method === "POST" && url.searchParams.has("uploadId")) {
+      res.writeHead(200, {
+        "Content-Type": "application/xml",
+        "x-amz-version-id": "s3-version-1",
+      });
+      res.end(
+        '<CompleteMultipartUploadResult><ETag>"whole-etag"</ETag></CompleteMultipartUploadResult>',
+      );
+    } else if (req.method === "HEAD") {
+      requestedVersionId = url.searchParams.get("versionId");
+      res.writeHead(200, {
+        ETag: '"whole-etag"',
+        "x-amz-version-id": "s3-version-1",
+        "Content-Length": "3",
+        "x-amz-meta-savia-r2-version": saviaVersion!,
+      });
+      res.end();
+    } else {
+      xmlError(res, 400, "UnexpectedRequest");
+    }
+  });
+  const upload = await store.createMultipartUpload("versioned.bin");
+  const part = await upload.uploadPart(1, new Uint8Array([1, 2, 3]));
+  const completed = await upload.complete([part]);
+  assert.equal(requestedVersionId, "s3-version-1");
+  assert.equal(completed.version, "s3-version-1");
+});
+
 test("retains multipart upload IDs after part failures and rejects unsupported SSE-C", async (t) => {
   const store = await storage(t, (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");

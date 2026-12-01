@@ -217,12 +217,20 @@ export class S3ObjectStore {
     });
   }
   async head(key: string): Promise<R2Object | null> {
+    const output = await this.headOutput(key);
+    return output ? objectMetadata(key, output) : null;
+  }
+  private async headOutput(
+    key: string,
+    versionId?: string,
+  ): Promise<HeadObjectCommandOutput | null> {
     try {
-      return objectMetadata(
-        key,
-        await this.client.send(
-          new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
-        ),
+      return await this.client.send(
+        new HeadObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          ...(versionId ? { VersionId: versionId } : {}),
+        }),
       );
     } catch (error) {
       if (status(error) === 404) return null;
@@ -477,12 +485,17 @@ export class S3ObjectStore {
           throw new Error(
             "S3 did not return a completion ETag for the resumed upload.",
           );
-        const object = await this.head(key);
-        if (!object)
+        const head = await this.headOutput(key, completed.VersionId);
+        if (!head)
           throw new Error("S3 completed the upload but the object is missing.");
+        const object = objectMetadata(key, head);
         if (
           (completionEtag && completionEtag !== object.etag) ||
-          (expectedVersion && expectedVersion !== object.version)
+          (expectedVersion &&
+            expectedVersion !== head.Metadata?.[versionKey]) ||
+          (completed.VersionId &&
+            head.VersionId &&
+            completed.VersionId !== head.VersionId)
         )
           throw new Error(
             "S3 completed the upload but the object changed before metadata could be read.",
