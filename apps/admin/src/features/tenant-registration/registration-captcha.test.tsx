@@ -18,6 +18,7 @@ it("clears the old proof when changing the verification widget language", async 
   vi.stubGlobal("turnstile", { render: renderWidget, remove, reset: vi.fn() });
   const store = memoryStore({ locale: "en" });
   const onToken = vi.fn();
+  const onError = vi.fn();
   render(
     <StoreContextProvider value={store}>
       <AppLocaleProvider>
@@ -26,7 +27,7 @@ it("clears the old proof when changing the verification widget language", async 
           tenantId={4}
           siteKey="test-site"
           onToken={onToken}
-          onError={vi.fn()}
+          onError={onError}
         />
       </AppLocaleProvider>
     </StoreContextProvider>,
@@ -50,4 +51,47 @@ it("clears the old proof when changing the verification widget language", async 
   ) => void;
   act(() => newCallback("current-proof"));
   expect(onToken).toHaveBeenLastCalledWith("current-proof");
+
+  const currentWidget = renderWidget.mock.calls[1]![1];
+  act(() => (currentWidget["expired-callback"] as () => void)());
+  expect(onToken).toHaveBeenLastCalledWith("");
+  expect(onError).toHaveBeenLastCalledWith("expired");
+
+  act(() => (currentWidget["timeout-callback"] as () => void)());
+  expect(onError).toHaveBeenCalledTimes(2);
+  expect(onError).toHaveBeenLastCalledWith("expired");
+});
+
+it("reports expired ALTCHA verification and clears its proof", async () => {
+  if (!customElements.get("altcha-widget"))
+    customElements.define("altcha-widget", class extends HTMLElement {});
+  const onToken = vi.fn();
+  const onError = vi.fn();
+  const { container } = render(
+    <RegistrationCaptcha
+      provider="altcha"
+      tenantId={4}
+      onToken={onToken}
+      onError={onError}
+    />,
+  );
+  const widget = await waitFor(() => {
+    const element = container.querySelector("altcha-widget");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  act(() =>
+    widget.dispatchEvent(
+      new CustomEvent("verified", { detail: { payload: "proof" } }),
+    ),
+  );
+  expect(onToken).toHaveBeenLastCalledWith("proof");
+
+  act(() =>
+    widget.dispatchEvent(
+      new CustomEvent("statechange", { detail: { state: "expired" } }),
+    ),
+  );
+  expect(onToken).toHaveBeenLastCalledWith("");
+  expect(onError).toHaveBeenCalledExactlyOnceWith("expired");
 });

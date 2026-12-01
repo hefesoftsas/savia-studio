@@ -81,6 +81,11 @@ export const registrationMessages = {
     "Retry verification",
     "Tentar verificação novamente",
   ],
+  "Verification expired. Retry to continue.": [
+    "La verificación caducó. Vuelve a intentarlo para continuar.",
+    "Verification expired. Retry to continue.",
+    "A verificação expirou. Tente novamente para continuar.",
+  ],
   "Wait before trying again.": [
     "Espera antes de intentarlo otra vez.",
     "Wait before trying again.",

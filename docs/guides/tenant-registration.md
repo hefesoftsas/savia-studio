@@ -33,8 +33,9 @@ Visitors open `/register` on their tenant hostname, enter their name, email and 
 The registration form asks for a name if the field contains only spaces.
 Correcting the name keeps the verification already completed.
 
-If CAPTCHA fails to load or complete, **Retry verification** reloads the
-challenge and keeps the details already entered.
+If CAPTCHA fails to load or complete, or the verification expires,
+**Retry verification** reloads the challenge and keeps the details already
+entered.
 Changing the language reloads the challenge and keeps the entered details.
 Complete the new challenge before starting a new submission.
 

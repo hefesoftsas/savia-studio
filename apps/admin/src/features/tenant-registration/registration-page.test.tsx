@@ -12,7 +12,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { RegistrationPage } from "./registration-page";
 const widget = vi.hoisted(() => ({
   onToken: null as null | ((s: string) => void),
-  onError: null as null | (() => void),
+  onError: null as null | ((issue: "failed" | "expired") => void),
 }));
 vi.mock("./registration-captcha", () => ({
   RegistrationCaptcha: ({
@@ -20,7 +20,7 @@ vi.mock("./registration-captcha", () => ({
     onError,
   }: {
     onToken: (s: string) => void;
-    onError: () => void;
+    onError: (issue: "failed" | "expired") => void;
   }) => {
     widget.onToken = onToken;
     widget.onError = onError;
@@ -135,38 +135,46 @@ it("lets a visitor correct a blank name without repeating verification", async (
     captchaToken: "verified-proof",
   });
 });
-it("retries a failed verification without clearing the registration form", async () => {
-  setup();
-  await fill();
-  const originalWidget = screen.getByRole("button", {
-    name: "Complete verification",
-  });
-  act(() => {
-    widget.onToken?.("");
-    widget.onError?.();
-  });
-  const retry = screen.getByRole("button", { name: "Reintentar verificación" });
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "No se pudo completar la verificación",
-  );
-  const submit = screen.getByRole("button", { name: "Crear cuenta" });
-  expect(submit).toBeDisabled();
+it.each([
+  ["failed", "No se pudo completar la verificación"],
+  ["expired", "La verificación caducó"],
+] as const)(
+  "retries verification after a %s result without clearing the registration form",
+  async (issue, message) => {
+    setup();
+    await fill();
+    const originalWidget = screen.getByRole("button", {
+      name: "Complete verification",
+    });
+    act(() => {
+      widget.onToken?.("");
+      widget.onError?.(issue);
+    });
+    const retry = screen.getByRole("button", {
+      name: "Reintentar verificación",
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    const submit = screen.getByRole("button", { name: "Crear cuenta" });
+    expect(submit).toBeDisabled();
 
-  fireEvent.click(retry);
-  expect(originalWidget).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
-  expect(screen.getByLabelText("Correo electrónico")).toHaveValue(
-    "member@example.test",
-  );
-  expect(screen.getByLabelText("Contraseña")).toHaveValue("a-secure-password");
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(submit).toBeDisabled();
+    fireEvent.click(retry);
+    expect(originalWidget).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+    expect(screen.getByLabelText("Correo electrónico")).toHaveValue(
+      "member@example.test",
+    );
+    expect(screen.getByLabelText("Contraseña")).toHaveValue(
+      "a-secure-password",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Complete verification" }),
-  );
-  expect(submit).toBeEnabled();
-});
+    fireEvent.click(
+      screen.getByRole("button", { name: "Complete verification" }),
+    );
+    expect(submit).toBeEnabled();
+  },
+);
 it("fails closed when registration is disabled", async () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
   renderRegistration();
