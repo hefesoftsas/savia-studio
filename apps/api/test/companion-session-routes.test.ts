@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { registerCompanionRoutes } from "../src/companion/routes";
 import { CompanionSessions } from "../src/companion/sessions";
 import { CompanionSessionJobs } from "../src/companion/session-jobs";
-import { CompanionService } from "../src/companion/service";
+import { CompanionError, CompanionService } from "../src/companion/service";
 import {
   authenticationErrorResponse,
   authenticationMiddleware,
@@ -447,6 +447,102 @@ describe("Companion long recording routes", () => {
       }
     },
   );
+
+  it("restores a queued job whose schedule write failed when the owner opens its details", async () => {
+    const id = crypto.randomUUID();
+    const owner = {
+      ownerId: "session-route-member",
+      tenantId: 101,
+      requireTenant: true,
+    };
+    const repository = new CompanionSessions(env.DOCUMENTS);
+    await repository.create(owner, {
+      id,
+      name: "Recover the processing queue",
+      sources: ["microphone"],
+      consent: true,
+    });
+    await repository.putChunk(owner, id, {
+      source: "microphone",
+      sequence: 0,
+      startSeconds: 0,
+      audio: {
+        data: btoa(
+          Array.from(opusFixture(), (byte) => String.fromCharCode(byte)).join(
+            "",
+          ),
+        ),
+        format: "ogg",
+      },
+    });
+    await repository.finalize(owner, id, {
+      expectedChunks: 1,
+      durationSeconds: 1,
+    });
+    let indexWrites = 0;
+    const storage = new Proxy(env.DOCUMENTS, {
+      get(target, property) {
+        if (property === "put")
+          return async (
+            key: string,
+            content: string,
+            options?: R2PutOptions,
+          ) => {
+            if (key.startsWith("companion/session-jobs/") && ++indexWrites <= 2)
+              throw new CompanionError(
+                "STORAGE_UNAVAILABLE",
+                "Queue storage interrupted",
+                503,
+              );
+            return target.put(key, content, options);
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const instance = app(
+      {} as CompanionService,
+      ["recordings:read", "recordings:process"],
+      storage,
+    );
+    const url = `/v1/companion/sessions/${id}`;
+    const headers = tenantHeaders(101);
+
+    try {
+      const queue = await instance.request(`${url}/notes`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ consent: true }),
+      });
+      expect(queue.status).toBe(503);
+      const { job } = await repository.get(owner, id);
+      expect(job.status).toBe("queued");
+      expect(job.runId).toBeTruthy();
+
+      expect(
+        (await instance.request(url, { headers: tenantHeaders(202) })).status,
+      ).toBe(404);
+      expect(
+        (await instance.request("/v1/companion/sessions", { headers })).status,
+      ).toBe(200);
+      expect(indexWrites).toBe(1);
+      const detail = await instance.request(url, { headers });
+      expect(detail.status).toBe(200);
+      expect(await detail.json()).toMatchObject({
+        job: { status: "queued", runId: job.runId },
+      });
+      expect(indexWrites).toBe(2);
+      expect((await instance.request(url, { headers })).status).toBe(200);
+      expect(indexWrites).toBe(3);
+      expect(await repository.listJobCandidates()).toEqual(
+        expect.arrayContaining([expect.stringContaining(`${job.runId}.json`)]),
+      );
+      expect((await instance.request(url, { headers })).status).toBe(200);
+      expect(indexWrites).toBe(3);
+    } finally {
+      await repository.remove(owner, id);
+    }
+  });
 
   it("maps route operations to their required recording scopes", () => {
     const request = new Request("https://savia.test/v1/companion/sessions", {

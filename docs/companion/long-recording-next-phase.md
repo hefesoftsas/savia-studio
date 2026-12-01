@@ -100,6 +100,9 @@ consume every step while later sessions wait. Small queues can complete multiple
 sweeps within one invocation. Concurrent scans use compare-and-swap to advance
 the checkpoint.
 
+If the initial queue entry could not be written, opening or refreshing the
+session details repairs the entry for the already authorized processing run.
+
 The checkpoint is a scan position, not a completion acknowledgment. Entries remain
 until their processing run terminates. A crash, active lease, temporary read error,
 or elapsed dispatch budget leaves the entry available on a later sweep. New entries

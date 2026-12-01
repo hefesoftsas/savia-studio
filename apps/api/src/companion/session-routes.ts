@@ -143,7 +143,10 @@ export function registerCompanionSessionRoutes(
     }),
     async (c) =>
       c.json(
-        await options.sessions.get(await access(c), c.req.valid("param").id),
+        await options.sessions.getForReview(
+          await access(c),
+          c.req.valid("param").id,
+        ),
         200,
       ),
   );

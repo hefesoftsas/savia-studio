@@ -385,6 +385,16 @@ export class CompanionSessions {
   async get(access: RecordingAccess, id: string): Promise<Session> {
     return publicSession((await this.readManifest(access, id)).manifest);
   }
+  async getForReview(access: RecordingAccess, id: string): Promise<Session> {
+    const session = await this.get(access, id);
+    const { runId, status } = session.job;
+    if (runId && ["queued", "transcribing", "summarizing"].includes(status)) {
+      // The manifest can commit before the original queue write fails. Keep
+      // details readable during an outage and retry on the next detail read.
+      await this.ensureScheduled(access, id, runId).catch(() => {});
+    }
+    return session;
+  }
   async list(access: RecordingAccess, cursor?: string) {
     let decoded: { storageCursor?: string } = {};
     if (cursor) {
@@ -1131,35 +1141,50 @@ export class CompanionSessions {
     return result.objects.map((object) => object.key).sort();
   }
   async schedule(access: RecordingAccess, id: string) {
-    const prefix = await this.prefix(access);
     const manifest = await this.get(access, id);
-    if (!manifest.job.runId) return manifest;
-    const indexKey = `companion/session-jobs/${await keyPart(`${prefix}${id}`)}/${manifest.job.runId}.json`;
-    await this.storage().put(
-      indexKey,
-      JSON.stringify({
-        id,
-        runId: manifest.job.runId,
-        ownerId: access.ownerId,
-        ...(access.tenantId !== undefined ? { tenantId: access.tenantId } : {}),
-        manifestKey: `${prefix}${id}/manifest.json`,
-      }),
-      {
-        onlyIf: { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: "application/json; charset=utf-8",
-          cacheControl: "private, no-store",
-        },
-        customMetadata: {
-          id,
-          ownerIdHash: prefix.split("/")[2],
-          ...(access.tenantId !== undefined
-            ? { tenantId: String(access.tenantId) }
-            : {}),
-        },
-      },
-    );
+    if (manifest.job.runId)
+      await this.ensureScheduled(access, id, manifest.job.runId);
     return manifest;
+  }
+  private async ensureScheduled(
+    access: RecordingAccess,
+    id: string,
+    runId: string,
+  ) {
+    const prefix = await this.prefix(access);
+    const indexKey = `companion/session-jobs/${await keyPart(`${prefix}${id}`)}/${runId}.json`;
+    const bucket = this.storage();
+    try {
+      if (await bucket.head(indexKey)) return;
+      await bucket.put(
+        indexKey,
+        JSON.stringify({
+          id,
+          runId,
+          ownerId: access.ownerId,
+          ...(access.tenantId !== undefined
+            ? { tenantId: access.tenantId }
+            : {}),
+          manifestKey: `${prefix}${id}/manifest.json`,
+        }),
+        {
+          onlyIf: { etagDoesNotMatch: "*" },
+          httpMetadata: {
+            contentType: "application/json; charset=utf-8",
+            cacheControl: "private, no-store",
+          },
+          customMetadata: {
+            id,
+            ownerIdHash: prefix.split("/")[2],
+            ...(access.tenantId !== undefined
+              ? { tenantId: String(access.tenantId) }
+              : {}),
+          },
+        },
+      );
+    } catch {
+      throw storageUnavailable();
+    }
   }
   async deleteSchedule(
     access: RecordingAccess,
