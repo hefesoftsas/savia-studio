@@ -144,6 +144,112 @@ describe("private compressed Companion recordings", () => {
       await repo.remove(owner, payload.id).catch(() => {});
     }
   });
+
+  it.each(["sample", "import"] as const)(
+    "rejects an in-flight %s retry after its recording has been deleted",
+    async (kind) => {
+      const bucket = env.DOCUMENTS;
+      const repo = new CompanionRecordings(bucket);
+      const access = {
+        ownerId: crypto.randomUUID(),
+        tenantId: 101,
+        requireTenant: true,
+      };
+      const payload = input();
+      const save = (target = repo, scope = access) =>
+        kind === "sample"
+          ? target.save(scope, payload)
+          : target.saveImported(scope, {
+              id: payload.id,
+              name: "Meeting.wav",
+              origin: "local",
+              format: "wav",
+              bytes: importedWav(1),
+            });
+      await save();
+      const audio = await repo.get(access, payload.id);
+      await audio.body.cancel();
+
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const retrying = new CompanionRecordings({
+        head: bucket.head.bind(bucket),
+        async put(key: string, value: Uint8Array, options: R2PutOptions) {
+          started.resolve();
+          await resume.promise;
+          return bucket.put(key, value, options);
+        },
+      } as unknown as R2Bucket);
+      const pending = save(retrying);
+      try {
+        await Promise.race([started.promise, pending]);
+        await repo.remove(access, payload.id);
+        resume.resolve();
+
+        await expect(pending).rejects.toMatchObject({
+          code: "RECORDING_DELETED",
+          status: 409,
+        });
+        await expect(save()).rejects.toMatchObject({
+          code: "RECORDING_DELETED",
+        });
+        await expect(
+          save(repo, { ...access, tenantId: 102 }),
+        ).rejects.toMatchObject({
+          code: "RECORDING_CONFLICT",
+        });
+        await expect(repo.get(access, payload.id)).rejects.toMatchObject({
+          code: "RECORDING_NOT_FOUND",
+        });
+        await expect(repo.getNotes(access, payload.id)).rejects.toMatchObject({
+          code: "RECORDING_NOT_FOUND",
+        });
+        expect((await repo.list(access)).recordings).toEqual([]);
+        expect(await bucket.head(audio.key)).toMatchObject({
+          size: 0,
+          customMetadata: { deleted: "true", tenantId: "101" },
+        });
+      } finally {
+        resume.resolve();
+        await pending.catch(() => {});
+        await bucket.delete(audio.key);
+      }
+    },
+  );
+
+  it.each(["sample", "import"] as const)(
+    "confirms a stored %s after the upload reply from R2 is lost",
+    async (kind) => {
+      const bucket = env.DOCUMENTS;
+      const owner = crypto.randomUUID();
+      const payload = input();
+      const repo = new CompanionRecordings(bucket);
+      const uploading = new CompanionRecordings({
+        head: bucket.head.bind(bucket),
+        async put(key: string, value: Uint8Array, options: R2PutOptions) {
+          await bucket.put(key, value, options);
+          throw new Error("Upload reply unavailable");
+        },
+      } as unknown as R2Bucket);
+      try {
+        const saved =
+          kind === "sample"
+            ? uploading.save(owner, payload)
+            : uploading.saveImported(owner, {
+                id: payload.id,
+                name: "Meeting.wav",
+                origin: "local",
+                format: "wav",
+                bytes: importedWav(1),
+              });
+        await expect(saved).resolves.toMatchObject({ id: payload.id });
+        expect((await repo.list(owner)).recordings).toEqual([await saved]);
+      } finally {
+        await repo.remove(owner, payload.id).catch(() => {});
+      }
+    },
+  );
+
   it("keeps the audio available for retry when deleting its saved notes fails", async () => {
     const bucket = env.DOCUMENTS;
     const repo = new CompanionRecordings(bucket);
@@ -183,10 +289,58 @@ describe("private compressed Companion recordings", () => {
 
       interrupt = false;
       await removing.remove(owner, payload.id);
-      expect(await bucket.head(audio.key)).toBeNull();
+      expect(await bucket.head(audio.key)).toMatchObject({ size: 0 });
+      await expect(repo.get(owner, payload.id)).rejects.toMatchObject({
+        code: "RECORDING_NOT_FOUND",
+      });
       expect(await bucket.head(notesKey)).toBeNull();
     } finally {
       await repo.remove(owner, payload.id).catch(() => {});
+    }
+  });
+
+  it("removes a late notes write after the audio was replaced by a deletion marker", async () => {
+    const bucket = env.DOCUMENTS;
+    const repo = new CompanionRecordings(bucket);
+    const owner = crypto.randomUUID();
+    const payload = input();
+    await repo.save(owner, payload);
+    const audio = await repo.get(owner, payload.id);
+    await audio.body.cancel();
+    const notesKey = audio.key.replace(/\.ogg$/, ".notes.json");
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const writer = new CompanionRecordings({
+      head: bucket.head.bind(bucket),
+      delete: bucket.delete.bind(bucket),
+      async put(key: string, value: string, options: R2PutOptions) {
+        started.resolve();
+        await resume.promise;
+        return bucket.put(key, value, options);
+      },
+    } as unknown as R2Bucket);
+    const writing = writer.storeNotes(owner, payload.id, {
+      language: "en",
+      transcript: {
+        text: "Late transcript.",
+        source: payload.source,
+        model: "test/stt",
+        durationSeconds: 0.1,
+      },
+      summary: null,
+    });
+    try {
+      await Promise.race([started.promise, writing]);
+      await repo.remove(owner, payload.id);
+      resume.resolve();
+      await expect(writing).rejects.toMatchObject({
+        code: "RECORDING_NOT_FOUND",
+      });
+      expect(await bucket.head(notesKey)).toBeNull();
+    } finally {
+      resume.resolve();
+      await writing.catch(() => {});
+      await bucket.delete([audio.key, notesKey]);
     }
   });
 
@@ -197,18 +351,15 @@ describe("private compressed Companion recordings", () => {
       const repo = new CompanionRecordings(bucket);
       const owner = crypto.randomUUID();
       const payload = input();
-      const failure = new Error("Audio deletion reply unavailable");
       const removing = new CompanionRecordings({
         head: bucket.head.bind(bucket),
-        put: bucket.put.bind(bucket),
-        async delete(keys: string | string[]) {
-          for (const key of typeof keys === "string" ? [keys] : keys) {
-            if (key.endsWith(".ogg")) {
-              if (deleted) await bucket.delete(key);
-              throw failure;
-            }
-            await bucket.delete(key);
+        delete: bucket.delete.bind(bucket),
+        async put(key: string, value: string, options: R2PutOptions) {
+          if (key.endsWith(".ogg")) {
+            if (deleted) await bucket.put(key, value, options);
+            throw new Error("Audio deletion reply unavailable");
           }
+          return bucket.put(key, value, options);
         },
       } as unknown as R2Bucket);
       try {
@@ -218,7 +369,9 @@ describe("private compressed Companion recordings", () => {
           await expect(result).resolves.toBeUndefined();
           expect((await repo.list(owner)).recordings).toEqual([]);
         } else {
-          await expect(result).rejects.toBe(failure);
+          await expect(result).rejects.toMatchObject({
+            code: "STORAGE_UNAVAILABLE",
+          });
           expect((await repo.list(owner)).recordings).toHaveLength(1);
         }
       } finally {

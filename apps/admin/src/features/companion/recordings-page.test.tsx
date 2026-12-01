@@ -691,6 +691,39 @@ it("retries a disk upload with the same file and recording identifier", async ()
   expect(client.generate).not.toHaveBeenCalled();
 });
 
+it("uses a new ID after the selected local upload was deleted", async () => {
+  const file = new File(["audio"], "Meeting.mp3", { type: "audio/mpeg" });
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi.fn().mockResolvedValue([]),
+    upload: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError(409, "RECORDING_DELETED", "Recording was deleted"),
+      )
+      .mockResolvedValue({ ...recording, id: "new", name: file.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  const input = screen.getByLabelText("Audio file");
+  await user.upload(input, file);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This recording was deleted. Select the file again to create a new recording.",
+  );
+  expect(screen.queryByRole("button", { name: "Retry upload" })).toBeNull();
+  await user.upload(input, file);
+
+  expect(await screen.findByRole("heading", { name: file.name })).toBeVisible();
+  expect(client.upload.mock.calls).toHaveLength(2);
+  expect(client.upload.mock.calls[0][1]).not.toBe(
+    client.upload.mock.calls[1][1],
+  );
+});
+
 it("offers only connected drives and reuses the recording identifier for a failed import", async () => {
   const file = {
     id: "cloud-one",
@@ -755,6 +788,54 @@ it("offers only connected drives and reuses the recording identifier for a faile
     ["google_drive", "cloud-one", client.importFile.mock.calls[0][2]],
   ]);
   expect(client.generate).not.toHaveBeenCalled();
+});
+
+it("uses a new ID when an imported recording was deleted before retry", async () => {
+  const file = {
+    id: "cloud-one",
+    name: "Cloud meeting.mp3",
+    mimeType: "audio/mpeg",
+  };
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi.fn().mockResolvedValue([googleDrive]),
+    searchFiles: vi.fn().mockResolvedValue([file]),
+    importFile: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError(409, "RECORDING_DELETED", "Recording was deleted"),
+      )
+      .mockResolvedValue({ ...recording, id: "cloud-new", name: file.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  await user.selectOptions(
+    await screen.findByLabelText("Source"),
+    "google_drive",
+  );
+  await user.type(screen.getByLabelText("Search audio files"), "meeting");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Import Cloud meeting.mp3" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This recording was deleted. Choose Import again to create a new recording.",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Import Cloud meeting.mp3" }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "Cloud meeting.mp3" }),
+  ).toBeVisible();
+  expect(client.importFile.mock.calls).toHaveLength(2);
+  expect(client.importFile.mock.calls[0][2]).not.toBe(
+    client.importFile.mock.calls[1][2],
+  );
 });
 
 it("falls back to disk and ignores earlier cloud reads after a drive disconnects", async () => {

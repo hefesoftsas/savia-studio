@@ -425,6 +425,12 @@ export const companionMessages = {
     "Unable to save the recording. Try again.",
     "Não foi possível salvar a gravação. Tente novamente.",
   ],
+  "This recording was deleted. Your audio is still here. Save again to create a new recording.":
+    [
+      "Esta grabación se eliminó. El audio sigue aquí. Guárdalo de nuevo para crear otra grabación.",
+      "This recording was deleted. Your audio is still here. Save again to create a new recording.",
+      "Esta gravação foi excluída. Seu áudio ainda está aqui. Salve novamente para criar outra gravação.",
+    ],
   "No audio was captured. Check your microphone and try again.": [
     "No se capturó audio. Revisa el micrófono e inténtalo de nuevo.",
     "No audio was captured. Check your microphone and try again.",
@@ -488,6 +494,18 @@ export const companionMessages = {
     "Unable to upload the recording. Try again.",
     "Não foi possível enviar a gravação. Tente novamente.",
   ],
+  "This recording was deleted. Select the file again to create a new recording.":
+    [
+      "Esta grabación se eliminó. Selecciona el archivo de nuevo para crear otra grabación.",
+      "This recording was deleted. Select the file again to create a new recording.",
+      "Esta gravação foi excluída. Selecione o arquivo novamente para criar outra gravação.",
+    ],
+  "This recording was deleted. Choose Import again to create a new recording.":
+    [
+      "Esta grabación se eliminó. Elige Importar de nuevo para crear otra grabación.",
+      "This recording was deleted. Choose Import again to create a new recording.",
+      "Esta gravação foi excluída. Escolha Importar novamente para criar outra gravação.",
+    ],
   "Unable to search audio files. Try again.": [
     "No se pudieron buscar archivos de audio. Inténtalo de nuevo.",
     "Unable to search audio files. Try again.",

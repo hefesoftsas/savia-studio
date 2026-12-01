@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
+import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { companionMessages } from "@/i18n/locales/companion";
@@ -147,11 +148,20 @@ export function RecordingUpload({
       }
     } catch (e) {
       if (version === scopeVersion.current) {
-        setFailedUpload({ client, attempt });
+        const deleted =
+          e instanceof ApiClientError &&
+          e.status === 409 &&
+          e.code === "RECORDING_DELETED";
+        setFailedUpload(deleted ? null : { client, attempt });
         setUploadError({
           scope,
-          message:
-            e instanceof Error
+          message: deleted
+            ? t(
+                "file" in attempt
+                  ? "This recording was deleted. Select the file again to create a new recording."
+                  : "This recording was deleted. Choose Import again to create a new recording.",
+              )
+            : e instanceof Error
               ? e.message
               : t("Unable to upload the recording. Try again."),
         });

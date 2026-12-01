@@ -22,6 +22,9 @@ If the upload response is lost, retry from the open form. Choose **Retry upload*
 for a local file, **Import** again for the same cloud file, or **Save recording**
 again for a microphone recording. These actions reuse the original upload
 identifier. If Savia already saved the same file, it returns that recording.
+If you deleted that recording before retrying, start a new upload or import. For
+a microphone draft still open, choose **Save recording** again after Savia
+reports the deletion. That action saves the take with a new identifier.
 The browser allows up to five minutes for both local uploads and cloud imports.
 Cloud imports include the server's download from the connected drive and the
 save to Savia.
@@ -48,6 +51,8 @@ workspaces. The original file on your device or connected drive is preserved.
 Canceling leaves the recording unchanged. If conversation cleanup fails, the audio
 is preserved so deletion can be retried. If deletion fails, the recording stays
 in the list and can be retried. Deletion is disabled during uploads or processing.
+Savia retains an empty deletion marker for the old identifier so a delayed
+upload retry cannot restore the deleted audio.
 
 ## Access and privacy
 

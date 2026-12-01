@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore } from "ra-core";
+import { ApiClientError } from "@/api/api-client";
 import { RecordingCapture } from "./recording-capture";
 import type { CompanionRecordingsClient } from "./client";
 import { encodeWavMono16 } from "./wav-encoder";
@@ -131,6 +132,55 @@ it("retries saving the same microphone take with its original name and identifie
   expect(file.name).toBe("Meeting.wav");
   expect(id).toEqual(expect.any(String));
   expect(upload.mock.calls[1]).toEqual([file, id]);
+});
+
+it("keeps a microphone take and creates a new ID after it was deleted", async () => {
+  const user = userEvent.setup();
+  const take = {
+    blob: new Blob([encodeWavMono16([new Float32Array([0.25])], 16_000)], {
+      type: "audio/wav",
+    }),
+    durationSeconds: 1,
+  };
+  const startCapture = vi.fn().mockResolvedValue({
+    stop: vi.fn().mockResolvedValue(take),
+    cancel: vi.fn(),
+  });
+  const saved = { id: "new-recording", name: "Meeting.wav" };
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiClientError(409, "RECORDING_DELETED", "Recording was deleted"),
+    )
+    .mockResolvedValue(saved);
+  const { onSaved } = show({
+    startCapture,
+    client: { upload } as unknown as CompanionRecordingsClient,
+  });
+  await user.click(screen.getByText("I have permission to record this audio."));
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+  const name = await screen.findByLabelText("Recording name");
+  await user.clear(name);
+  await user.type(name, "Meeting");
+  await user.click(
+    await screen.findByRole("button", { name: "Save recording" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This recording was deleted. Your audio is still here. Save again to create a new recording.",
+  );
+  expect(name).toBeEnabled();
+  expect(upload).toHaveBeenCalledOnce();
+
+  await user.click(screen.getByRole("button", { name: "Save recording" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[0][1]).not.toBe(upload.mock.calls[1][1]);
+  expect((upload.mock.calls[0][0] as File).name).toBe("Meeting.wav");
+  expect((upload.mock.calls[1][0] as File).name).toBe("Meeting.wav");
 });
 
 it("rejects an empty manual take and lets the user record again", async () => {

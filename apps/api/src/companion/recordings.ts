@@ -100,6 +100,8 @@ const digest = async (bytes: Uint8Array) => {
 };
 const missing = () =>
   new CompanionError("RECORDING_NOT_FOUND", "Recording not found.", 404);
+const isDeletedRecording = (object: R2Object) =>
+  object.size === 0 && object.customMetadata?.deleted === "true";
 const processingConflict = () =>
   new CompanionError(
     "PROCESSING_CONFLICT",
@@ -172,7 +174,7 @@ export class CompanionRecordings {
   async withNotesLock<T>(
     owner: RecordingOwner,
     id: string,
-    action: (assertLease: () => void) => Promise<T>,
+    action: (assertLease: () => void, audio: R2Object) => Promise<T>,
   ): Promise<T> {
     const key = await this.key(owner, id);
     const previous = this.processing.get(key) ?? Promise.resolve();
@@ -190,10 +192,10 @@ export class CompanionRecordings {
       const { etag, expiresAt } = await this.claimNotesLease(bucket, leaseKey);
       try {
         // The audio may have been removed while the previous holder finished.
-        await this.checkAudioAccess(owner, id);
+        const audio = await this.checkAudioAccess(owner, id);
         return await action(() => {
           if (Date.now() >= expiresAt) throw processingConflict();
-        });
+        }, audio);
       } finally {
         // Replacing the marker conditionally avoids releasing a newer lease.
         await bucket
@@ -256,12 +258,43 @@ export class CompanionRecordings {
       );
     return parsed.data;
   }
+  private async putAudio(
+    owner: RecordingOwner,
+    key: string,
+    bytes: Uint8Array,
+    options: Pick<R2PutOptions, "httpMetadata" | "customMetadata">,
+  ): Promise<Recording> {
+    const bucket = this.storage();
+    const written = await bucket
+      .put(key, bytes, { ...options, onlyIf: { etagDoesNotMatch: "*" } })
+      .catch(() => null);
+    const object = written ?? (await bucket.head(key).catch(() => null));
+    if (!object)
+      throw new CompanionError(
+        "STORAGE_UNAVAILABLE",
+        "Could not confirm the saved recording; retry with the same identifier.",
+        503,
+      );
+    if (isDeletedRecording(object)) {
+      if (object.customMetadata?.tenantId === tenantFor(owner)?.toString())
+        throw new CompanionError(
+          "RECORDING_DELETED",
+          "This recording was deleted. Use a new identifier to save it again.",
+          409,
+        );
+      throw new CompanionError(
+        "RECORDING_CONFLICT",
+        "This identifier belongs to a different recording.",
+        409,
+      );
+    }
+    return this.metadata(object);
+  }
   async save(
     owner: RecordingOwner,
     input: z.input<typeof saveRecordingSchema>,
   ): Promise<Recording> {
-    const bucket = this.storage(),
-      parsed = saveRecordingSchema.safeParse(input);
+    const parsed = saveRecordingSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError(
         "INVALID_REQUEST",
@@ -279,41 +312,23 @@ export class CompanionRecordings {
     }
     const key = await this.key(owner, parsed.data.id),
       sha256 = await digest(audio);
-    let object: R2Object | null;
-    try {
-      object = await bucket.put(key, audio, {
-        onlyIf: { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: "audio/ogg",
-          cacheControl: "private, no-store",
-        },
-        customMetadata: {
-          id: parsed.data.id,
-          ...(tenantFor(owner) !== undefined
-            ? { tenantId: String(tenantFor(owner)) }
-            : {}),
-          source: parsed.data.source,
-          format: "ogg",
-          durationSeconds: String(durationSeconds),
-          createdAt: new Date().toISOString(),
-          sha256,
-        },
-      });
-      if (!object) object = await bucket.head(key);
-    } catch {
-      throw new CompanionError(
-        "STORAGE_UNAVAILABLE",
-        "Could not save the recording; retry with the same identifier.",
-        503,
-      );
-    }
-    if (!object)
-      throw new CompanionError(
-        "STORAGE_UNAVAILABLE",
-        "Could not confirm the saved recording.",
-        503,
-      );
-    const result = this.metadata(object);
+    const result = await this.putAudio(owner, key, audio, {
+      httpMetadata: {
+        contentType: "audio/ogg",
+        cacheControl: "private, no-store",
+      },
+      customMetadata: {
+        id: parsed.data.id,
+        ...(tenantFor(owner) !== undefined
+          ? { tenantId: String(tenantFor(owner)) }
+          : {}),
+        source: parsed.data.source,
+        format: "ogg",
+        durationSeconds: String(durationSeconds),
+        createdAt: new Date().toISOString(),
+        sha256,
+      },
+    });
     if (
       result.tenantId !== tenantFor(owner) ||
       result.sha256 !== sha256 ||
@@ -339,8 +354,7 @@ export class CompanionRecordings {
         "Imported audio exceeds the 50 MB limit.",
         413,
       );
-    const bucket = this.storage(),
-      parsed = saveImportedRecordingSchema.safeParse(input);
+    const parsed = saveImportedRecordingSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError(
         "INVALID_REQUEST",
@@ -365,49 +379,30 @@ export class CompanionRecordings {
     }
     const key = await this.key(owner, parsed.data.id),
       sha256 = await digest(parsed.data.bytes);
-    let object: R2Object | null;
-    try {
-      object = await bucket.put(key, parsed.data.bytes, {
-        onlyIf: { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType:
-            parsed.data.format === "m4a"
-              ? "audio/mp4"
-              : parsed.data.format === "mp3"
-                ? "audio/mpeg"
-                : `audio/${parsed.data.format}`,
-          cacheControl: "private, no-store",
-        },
-        customMetadata: {
-          id: parsed.data.id,
-          ...(tenantFor(owner) !== undefined
-            ? { tenantId: String(tenantFor(owner)) }
-            : {}),
-          source: "upload",
-          format: parsed.data.format,
-          durationSeconds:
-            durationSeconds == null ? "" : String(durationSeconds),
-          createdAt: new Date().toISOString(),
-          sha256,
-          name: parsed.data.name,
-          origin: parsed.data.origin,
-        },
-      });
-      if (!object) object = await bucket.head(key);
-    } catch {
-      throw new CompanionError(
-        "STORAGE_UNAVAILABLE",
-        "Could not save the recording; retry with the same identifier.",
-        503,
-      );
-    }
-    if (!object)
-      throw new CompanionError(
-        "STORAGE_UNAVAILABLE",
-        "Could not confirm the saved recording.",
-        503,
-      );
-    const result = this.metadata(object);
+    const result = await this.putAudio(owner, key, parsed.data.bytes, {
+      httpMetadata: {
+        contentType:
+          parsed.data.format === "m4a"
+            ? "audio/mp4"
+            : parsed.data.format === "mp3"
+              ? "audio/mpeg"
+              : `audio/${parsed.data.format}`,
+        cacheControl: "private, no-store",
+      },
+      customMetadata: {
+        id: parsed.data.id,
+        ...(tenantFor(owner) !== undefined
+          ? { tenantId: String(tenantFor(owner)) }
+          : {}),
+        source: "upload",
+        format: parsed.data.format,
+        durationSeconds: durationSeconds == null ? "" : String(durationSeconds),
+        createdAt: new Date().toISOString(),
+        sha256,
+        name: parsed.data.name,
+        origin: parsed.data.origin,
+      },
+    });
     if (
       result.tenantId !== tenantFor(owner) ||
       result.sha256 !== sha256 ||
@@ -432,7 +427,10 @@ export class CompanionRecordings {
     });
     return {
       recordings: result.objects
-        .filter((object) => object.key.endsWith(".ogg"))
+        .filter(
+          (object) =>
+            object.key.endsWith(".ogg") && !isDeletedRecording(object),
+        )
         .map((object) => this.metadata(object))
         .filter((recording) => canRead(owner, recording)),
       cursor: result.truncated ? result.cursor : null,
@@ -441,7 +439,7 @@ export class CompanionRecordings {
   async get(owner: RecordingOwner, id: string): Promise<R2ObjectBody> {
     const object = await this.storage().get(await this.key(owner, id));
     if (!object) throw missing();
-    if (!canRead(owner, this.metadata(object))) {
+    if (isDeletedRecording(object) || !canRead(owner, this.metadata(object))) {
       await object.body.cancel();
       throw missing();
     }
@@ -460,7 +458,13 @@ export class CompanionRecordings {
   }
   private async checkAudioAccess(owner: RecordingOwner, id: string) {
     const object = await this.storage().head(await this.key(owner, id));
-    if (!object || !canRead(owner, this.metadata(object))) throw missing();
+    if (
+      !object ||
+      isDeletedRecording(object) ||
+      !canRead(owner, this.metadata(object))
+    )
+      throw missing();
+    return object;
   }
   async getNotes(owner: RecordingOwner, id: string): Promise<RecordingNotes> {
     await this.checkAudioAccess(owner, id);
@@ -531,15 +535,15 @@ export class CompanionRecordings {
     }
     // A delete from another isolate can race the initial existence check. If
     // the audio vanished before this write completed, remove any late sidecar.
-    if (!(await bucket.head(await this.key(owner, id)))) {
+    const audio = await bucket.head(await this.key(owner, id));
+    if (!audio || isDeletedRecording(audio)) {
       await bucket.delete(key);
       throw missing();
     }
   }
   async remove(owner: RecordingOwner, id: string) {
-    await this.withNotesLock(owner, id, async (assertLease) => {
+    await this.withNotesLock(owner, id, async (assertLease, audio) => {
       const bucket = this.storage();
-      const key = await this.key(owner, id);
       const notesKey = await this.notesKey(owner, id);
       // The audio keeps this deletion discoverable and retryable until all
       // associated data is gone.
@@ -551,14 +555,26 @@ export class CompanionRecordings {
       assertLease();
       await bucket.delete(notesKey);
       assertLease();
-      try {
-        await bucket.delete(key);
-      } catch (error) {
-        // A lost response can follow a successful deletion. Only a confirmed
-        // absence is success; an unavailable read leaves the outcome unknown.
-        const remaining = await bucket.head(key).catch(() => undefined);
-        if (remaining !== null) throw error;
-      }
+      // Replace the audio at its canonical key so an in-flight conditional
+      // upload cannot recreate the recording after deletion.
+      const tenantId = audio.customMetadata?.tenantId;
+      const removed = await bucket
+        .put(audio.key, "", {
+          onlyIf: { etagMatches: audio.etag },
+          customMetadata: {
+            deleted: "true",
+            ...(tenantId === undefined ? {} : { tenantId }),
+          },
+        })
+        .catch(() => null);
+      if (removed) return;
+      const current = await bucket.head(audio.key).catch(() => null);
+      if (!current || !isDeletedRecording(current))
+        throw new CompanionError(
+          "STORAGE_UNAVAILABLE",
+          "Could not confirm the recording was deleted. Try again.",
+          503,
+        );
     });
   }
 }
