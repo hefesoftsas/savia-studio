@@ -167,15 +167,11 @@ export function RegistrationPage() {
       }
       if (res.status >= 500) {
         setUncertain(true);
-        setError(
-          "We could not confirm your request. Retry with the same details.",
-        );
         return;
       }
       const rateLimited = res.status === 429;
       if (rateLimited) {
         setRetryAt(retryDeadline(res) ?? Date.now() + RATE_LIMIT_RETRY_MS);
-        setError("Wait before trying again.");
         if (uncertain) return;
       } else {
         setError("Check the fields and complete verification again.");
@@ -186,15 +182,18 @@ export function RegistrationPage() {
     } catch {
       if (abort.signal.aborted) return;
       setUncertain(true);
-      setError(
-        "We could not confirm your request. Retry with the same details.",
-      );
     } finally {
       activeSubmission.current = null;
       if (!abort.signal.aborted) setPending(false);
     }
   }
-  const invalidName = error === "Enter your name.";
+  const formError = retryBlocked
+    ? "Wait before trying again."
+    : (error ??
+      (uncertain && !pending
+        ? "We could not confirm your request. Retry with the same details."
+        : undefined));
+  const invalidName = formError === "Enter your name.";
   const loginUrl =
     config?.loginUrl.startsWith("/") && !config.loginUrl.startsWith("//")
       ? config.loginUrl
@@ -285,7 +284,7 @@ export function RegistrationPage() {
                           role="alert"
                           className="text-sm text-destructive"
                         >
-                          {t(error)}
+                          {t(formError)}
                         </p>
                       )}
                     </div>
@@ -364,9 +363,9 @@ export function RegistrationPage() {
                       </Button>
                     </div>
                   )}
-                  {error && !invalidName && (
+                  {formError && !invalidName && (
                     <p role="alert" className="text-sm text-destructive">
-                      {t(error)}
+                      {t(formError)}
                     </p>
                   )}
                   <Button

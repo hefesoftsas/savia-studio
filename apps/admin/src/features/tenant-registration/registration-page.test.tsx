@@ -307,6 +307,9 @@ it("keeps an uncertain submission intact when its retry is rate limited", async 
   expect(fetchMock).toHaveBeenCalledTimes(3);
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(submit).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No pudimos confirmar tu solicitud. Reintenta con los mismos datos.",
+  );
   await act(async () => fireEvent.click(submit));
 
   expect(
@@ -317,15 +320,27 @@ it("keeps an uncertain submission intact when its retry is rate limited", async 
     fetchMock.mock.calls[1][1]?.body,
   );
 });
-it("explains rate limits and keeps keyboard labels", async () => {
+it("removes the rate limit message when a first submission can be retried", async () => {
   setup(429);
   await fill();
-  fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
+  vi.useFakeTimers();
+  const submit = screen.getByRole("button", { name: "Crear cuenta" });
+  const proof = screen.getByRole("button", { name: "Complete verification" });
+  await act(async () => fireEvent.click(submit));
+  expect(screen.getByRole("alert")).toHaveTextContent(
     "Espera antes de intentarlo otra vez",
   );
   expect(screen.getByLabelText("Contraseña")).toHaveAttribute(
     "autoComplete",
     "new-password",
   );
+  expect(proof).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Nombre")).toHaveValue("New Member");
+  expect(submit).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Complete verification" }),
+  );
+  expect(submit).toBeEnabled();
 });
