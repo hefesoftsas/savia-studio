@@ -10,6 +10,8 @@ import { tenantRegistrationMessages } from "./tenant-registration-messages";
 
 type CaptchaMode = "inherit" | "tenant";
 type CaptchaProvider = "turnstile" | "altcha";
+type MessageKey = keyof typeof tenantRegistrationMessages;
+type PanelError = { key: MessageKey } | { raw: string };
 type Settings = {
   allowEmailRegistration: boolean;
   captchaMode: CaptchaMode;
@@ -46,18 +48,17 @@ export function TenantRegistrationSettingsPanel({
   const [removeSecret, setRemoveSecret] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [loadError, setLoadError] =
-    useState<keyof typeof tenantRegistrationMessages>();
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<PanelError>();
+  const [loadError, setLoadError] = useState<MessageKey>();
+  const [notice, setNotice] = useState<MessageKey>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
+    setError(undefined);
     setLoadError(undefined);
-    setNotice("");
+    setNotice(undefined);
     setSettings(undefined);
     setAllowEmailRegistration(false);
     setCaptchaMode("inherit");
@@ -99,27 +100,23 @@ export function TenantRegistrationSettingsPanel({
     event.preventDefault();
     if (!settings) return;
     if (allowEmailRegistration && settings.passwordAllowed === false) {
-      setError(
-        t(
-          "Password registration is unavailable because this organization is inactive or requires SSO-only sign-in.",
-        ),
-      );
+      setError({
+        key: "Password registration is unavailable because this organization is inactive or requires SSO-only sign-in.",
+      });
       return;
     }
     if (
       allowEmailRegistration &&
       (!settings.emailReady || !settings.captchaReady)
     ) {
-      setError(
-        t(
-          "Configure email delivery and a ready CAPTCHA before enabling registration.",
-        ),
-      );
+      setError({
+        key: "Configure email delivery and a ready CAPTCHA before enabling registration.",
+      });
       return;
     }
     setBusy(true);
-    setError("");
-    setNotice("");
+    setError(undefined);
+    setNotice(undefined);
     const body: SaveSettings = {
       allowEmailRegistration,
       captchaMode:
@@ -143,14 +140,14 @@ export function TenantRegistrationSettingsPanel({
       setSiteKey(saved.siteKey);
       setSecretKey("");
       setRemoveSecret(false);
-      setNotice(t("Registration settings saved."));
+      setNotice("Registration settings saved.");
     } catch (caught) {
       setError(
         caught instanceof ApiClientError && [400, 422].includes(caught.status)
-          ? caught.message
-          : t(
-              "Registration settings could not be saved. Check the requirements and retry.",
-            ),
+          ? { raw: caught.message }
+          : {
+              key: "Registration settings could not be saved. Check the requirements and retry.",
+            },
       );
     } finally {
       setBusy(false);
@@ -390,12 +387,12 @@ export function TenantRegistrationSettingsPanel({
 
             {error ? (
               <p role="alert" className="mt-3 text-sm text-destructive">
-                {error}
+                {"key" in error ? t(error.key) : error.raw}
               </p>
             ) : null}
             {notice ? (
               <p role="status" className="mt-3 text-sm text-muted-foreground">
-                {notice}
+                {t(notice)}
               </p>
             ) : null}
             <form className="mt-4" onSubmit={save}>

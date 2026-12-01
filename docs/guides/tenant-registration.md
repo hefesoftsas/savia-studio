@@ -4,7 +4,9 @@ Email/password registration is off by default and independent of **Create new us
 
 Open **Settings → Service credentials → User registration** for the selected tenant, or use `/#/service-credentials?tenantId=4&tab=registration`. Configure account email delivery in the tenant's **Email** tab first. Registration is unavailable for inactive tenants, SSO-only tenants, or deployments with missing email, CAPTCHA, or abuse-limiter configuration.
 
-Changing the interface language while editing keeps unsaved registration settings for the selected tenant.
+Changing the interface language while editing keeps unsaved registration
+settings for the selected tenant. Studio's save confirmation and standard
+error messages follow the current language.
 
 ## Cloudflare Turnstile
 

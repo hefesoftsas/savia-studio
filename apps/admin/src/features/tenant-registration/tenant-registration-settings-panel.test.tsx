@@ -42,9 +42,12 @@ function renderPanel(
 }
 
 function LocaleChanger() {
-  const [, setLocale] = useLocaleState();
+  const [locale, setLocale] = useLocaleState();
   return (
-    <button type="button" onClick={() => setLocale("es")}>
+    <button
+      type="button"
+      onClick={() => setLocale(locale === "es" ? "en" : "es")}
+    >
       Change language
     </button>
   );
@@ -253,10 +256,18 @@ it.each([
   },
 );
 
-it("keeps unsaved CAPTCHA settings when the interface language changes", async () => {
+it("translates save feedback and preserves the CAPTCHA draft when the language changes", async () => {
   const apiClient = {
     get: vi.fn().mockResolvedValue(defaults),
-    put: vi.fn(),
+    put: vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce({
+        ...defaults,
+        captchaMode: "tenant",
+        siteKey: "unsaved-site-key",
+        secretConfigured: true,
+      }),
   };
   renderPanel(apiClient);
   await screen.findByText("No email delivery is configured.");
@@ -273,6 +284,12 @@ it("keeps unsaved CAPTCHA settings when the interface language changes", async (
   fireEvent.change(screen.getByLabelText("Replace Turnstile secret"), {
     target: { value: "unsaved-secret" },
   });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Save registration settings" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Registration settings could not be saved.",
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Change language" }));
 
@@ -282,6 +299,15 @@ it("keeps unsaved CAPTCHA settings when the interface language changes", async (
   expect(screen.getByLabelText("Reemplazar secreto de Turnstile")).toHaveValue(
     "unsaved-secret",
   );
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No se pudo guardar la configuración.",
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Guardar configuración de registro" }),
+  );
+  await screen.findByText("Se guardó la configuración de registro.");
+  fireEvent.click(screen.getByRole("button", { name: "Change language" }));
+  expect(await screen.findByText("Registration settings saved.")).toBeVisible();
   expect(apiClient.get).toHaveBeenCalledTimes(1);
 });
 
