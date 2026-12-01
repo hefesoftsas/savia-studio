@@ -4,7 +4,6 @@
 > for one-hour capture, native draft recovery and durable processing. Short-sample
 > limits and earlier verification results below describe the preceding increment.
 
-
 Owner: Savia platform maintainers. Reviewed: 2026-10-03.
 
 ## Mobile increment
@@ -41,8 +40,11 @@ Unsaved audio remains temporary and is cleared on normal application exit.
 Uploaded compressed samples and generated notes persist privately in R2, fetched
 from the backend when Savia opens a recording. A failed summary retains the
 successful transcript. Completed notes are returned without another provider call.
-Per-recording processing is serialized for a shared bucket binding within one
-Worker isolate; cross-isolate exactly-once billing is not guaranteed.
+An R2 lease coordinates note generation and deletion per recording across Worker
+isolates. A request that encounters another active holder receives a conflict
+and can try again. Saved notes remain readable during processing. A lease left by
+an interrupted Worker expires after three minutes. Provider billing after an
+interrupted request still needs reconciliation.
 Temporary native capture files are disposable proof artifacts, not a recovery
 spool. Durable full meetings, background jobs, timestamp-aligned corrections,
 global speaker identities, automatic attendees and meeting bots remain pending.

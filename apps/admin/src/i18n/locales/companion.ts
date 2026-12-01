@@ -16,6 +16,11 @@ export const companionMessages = {
     "Unable to delete this recording. Try again.",
     "Não foi possível excluir esta gravação. Tente novamente.",
   ],
+  "Another request is using this recording. Try again shortly.": [
+    "Otra solicitud está usando esta grabación. Inténtalo de nuevo en unos instantes.",
+    "Another request is using this recording. Try again shortly.",
+    "Outra solicitação está usando esta gravação. Tente novamente em instantes.",
+  ],
   "This permanently deletes the saved audio, transcript, summary and associated chats from Savia. The original file stays on your device or connected drive.":
     [
       "Esto elimina definitivamente el audio, la transcripción, el resumen y los chats asociados guardados en Savia. El archivo original se conserva en tu dispositivo o unidad conectada.",

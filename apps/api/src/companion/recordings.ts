@@ -84,6 +84,9 @@ export const saveImportedRecordingSchema = z
   })
   .strict();
 const MAX_NOTES_BYTES = 128 * 1024;
+const RECORDINGS_PREFIX = "companion/samples/";
+// Transcription and summarization each have a 65-second provider timeout.
+const RECORDING_LEASE_MS = 180_000;
 const processingByBucket = new WeakMap<R2Bucket, Map<string, Promise<void>>>();
 const digest = async (bytes: Uint8Array) => {
   const exactBytes =
@@ -97,6 +100,12 @@ const digest = async (bytes: Uint8Array) => {
 };
 const missing = () =>
   new CompanionError("RECORDING_NOT_FOUND", "Recording not found.", 404);
+const processingConflict = () =>
+  new CompanionError(
+    "PROCESSING_CONFLICT",
+    "This recording has another operation in progress. Try again later.",
+    409,
+  );
 export type RecordingAccess = {
   ownerId: string;
   tenantId?: number;
@@ -145,7 +154,7 @@ export class CompanionRecordings {
       (!Number.isSafeInteger(owner.tenantId) || owner.tenantId! < 0)
     )
       throw missing();
-    return `companion/samples/${await digest(new TextEncoder().encode(typeof owner === "string" ? owner : owner.ownerId))}/`;
+    return `${RECORDINGS_PREFIX}${await digest(new TextEncoder().encode(typeof owner === "string" ? owner : owner.ownerId))}/`;
   }
   private async key(owner: RecordingOwner, id: string) {
     if (!recordingIdSchema.safeParse(id).success)
@@ -159,16 +168,11 @@ export class CompanionRecordings {
     await this.key(owner, id);
     return `${await this.prefix(owner)}${id}.notes.json`;
   }
-  /**
-   * Serialize processing for this owner and recording across repository
-   * instances sharing a bucket in this isolate. Separate isolates may still
-   * process concurrently; this is
-   * not an exactly-once guarantee across Workers.
-   */
+  /** Queue callers in this isolate, and claim the recording across isolates. */
   async withNotesLock<T>(
     owner: RecordingOwner,
     id: string,
-    action: () => Promise<T>,
+    action: (assertLease: () => void) => Promise<T>,
   ): Promise<T> {
     const key = await this.key(owner, id);
     const previous = this.processing.get(key) ?? Promise.resolve();
@@ -179,10 +183,51 @@ export class CompanionRecordings {
     this.processing.set(key, current);
     await previous;
     try {
-      return await action();
+      await this.checkAudioAccess(owner, id);
+      const bucket = this.storage();
+      const ownerAndId = key.slice(RECORDINGS_PREFIX.length, -".ogg".length);
+      const leaseKey = `companion/recording-leases/${ownerAndId}`;
+      const { etag, expiresAt } = await this.claimNotesLease(bucket, leaseKey);
+      try {
+        // The audio may have been removed while the previous holder finished.
+        await this.checkAudioAccess(owner, id);
+        return await action(() => {
+          if (Date.now() >= expiresAt) throw processingConflict();
+        });
+      } finally {
+        // Replacing the marker conditionally avoids releasing a newer lease.
+        await bucket
+          .put(leaseKey, "released", { onlyIf: { etagMatches: etag } })
+          .catch(() => {});
+      }
     } finally {
       release();
       if (this.processing.get(key) === current) this.processing.delete(key);
+    }
+  }
+  private async claimNotesLease(bucket: R2Bucket, key: string) {
+    try {
+      const current = await bucket.head(key);
+      const now = Date.now();
+      if (Number(current?.customMetadata?.expiresAt) > now)
+        throw processingConflict();
+      const expiresAt = now + RECORDING_LEASE_MS;
+      // The unique body gives each claim its own ETag even at the same time.
+      const claim = await bucket.put(key, crypto.randomUUID(), {
+        onlyIf: current
+          ? { etagMatches: current.etag }
+          : { etagDoesNotMatch: "*" },
+        customMetadata: { expiresAt: String(expiresAt) },
+      });
+      if (!claim) throw processingConflict();
+      return { etag: claim.etag, expiresAt };
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      throw new CompanionError(
+        "STORAGE_UNAVAILABLE",
+        "Could not coordinate recording processing.",
+        503,
+      );
     }
   }
   private metadata(object: R2Object): Recording {
@@ -492,17 +537,17 @@ export class CompanionRecordings {
     }
   }
   async remove(owner: RecordingOwner, id: string) {
-    await this.withNotesLock(owner, id, async () => {
+    await this.withNotesLock(owner, id, async (assertLease) => {
       const bucket = this.storage();
       const key = await this.key(owner, id);
-      const object = await bucket.head(key);
-      if (!object || !canRead(owner, this.metadata(object))) throw missing();
       // Keep the audio available for retry if conversation cleanup fails.
       // Ownership is checked before deleting any associated data.
+      assertLease();
       await this.deleteConversations?.(
         typeof owner === "string" ? owner : owner.ownerId,
         id,
       );
+      assertLease();
       await bucket.delete([key, await this.notesKey(owner, id)]);
     });
   }

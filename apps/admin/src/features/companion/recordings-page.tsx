@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { AppServices } from "@/app-services";
+import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
@@ -41,6 +42,12 @@ import {
   type ProcessingFailure,
   type ProviderFailure,
 } from "./provider-error";
+
+function isRecordingBusy(error: unknown) {
+  return (
+    error instanceof ApiClientError && error.code === "PROCESSING_CONFLICT"
+  );
+}
 
 const RecordingAssistant = lazy(() =>
   import("../assistant/recording-assistant").then((module) => ({
@@ -157,6 +164,7 @@ function AudioFilesPage({
   const mounted = useRef(true),
     inFlight = useRef(false);
   const listGeneration = useRef(0);
+  const operationGeneration = useRef(0);
   const hasCurrentList = loadedListClient === client;
   const hasSuccessfulList = successfulListClient === client;
   const source = (r: Recording) =>
@@ -240,9 +248,15 @@ function AudioFilesPage({
   };
   useEffect(() => {
     mounted.current = true;
+    operationGeneration.current++;
+    inFlight.current = false;
+    setProcessing(false);
+    setDeleting(false);
+    setDeleteOpen(false);
     void load();
     return () => {
       mounted.current = false;
+      operationGeneration.current++;
       listGeneration.current++;
     };
   }, [client]);
@@ -307,28 +321,40 @@ function AudioFilesPage({
   const remove = async () => {
     if (!selected || inFlight.current) return;
     const id = selected.id;
+    const operation = operationGeneration.current;
+    const isCurrent = () =>
+      mounted.current && operation === operationGeneration.current;
     inFlight.current = true;
     setDeleting(true);
     setError(null);
     try {
       await client.remove(id);
-      if (!mounted.current) return;
+      if (!isCurrent()) return;
       const remaining = recordings.filter((recording) => recording.id !== id);
       setRecordings(remaining);
       setSelected(remaining[0] ?? null);
       setDeleteOpen(false);
-    } catch {
-      if (mounted.current) {
+    } catch (error) {
+      if (isCurrent()) {
         setDeleteOpen(false);
-        setError(t("Unable to delete this recording. Try again."));
+        setError(
+          isRecordingBusy(error)
+            ? t("Another request is using this recording. Try again shortly.")
+            : t("Unable to delete this recording. Try again."),
+        );
       }
     } finally {
-      inFlight.current = false;
-      if (mounted.current) setDeleting(false);
+      if (isCurrent()) {
+        inFlight.current = false;
+        setDeleting(false);
+      }
     }
   };
   const generate = async () => {
     if (!selected || inFlight.current) return;
+    const operation = operationGeneration.current;
+    const isCurrent = () =>
+      mounted.current && operation === operationGeneration.current;
     inFlight.current = true;
     setProcessing(true);
     setError(null);
@@ -338,23 +364,31 @@ function AudioFilesPage({
         language,
         hasSavedNotes && languageChanged && retranscribeAck,
       );
-      if (mounted.current) {
+      if (isCurrent()) {
         setNotes(result);
         setLanguage(result.language ?? language);
         setRetranscribeAck(false);
       }
     } catch (error) {
-      if (mounted.current) {
+      if (isCurrent()) {
+        if (isRecordingBusy(error)) {
+          setError(
+            t("Another request is using this recording. Try again shortly."),
+          );
+          return;
+        }
         setError(readProviderFailure(error) ?? processingFailure);
         const partial = await client.notes(selected.id).catch(() => null);
-        if (mounted.current && partial) {
+        if (isCurrent() && partial) {
           setNotes(partial);
           setLanguage(partial.language ?? language);
         }
       }
     } finally {
-      inFlight.current = false;
-      if (mounted.current) setProcessing(false);
+      if (isCurrent()) {
+        inFlight.current = false;
+        setProcessing(false);
+      }
     }
   };
   return (

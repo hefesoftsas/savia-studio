@@ -911,7 +911,7 @@ export function registerCompanionRoutes(
       const body = c.req.valid("json");
       // "auto" asks the provider to infer speech language. Older clients omit
       // language on retries, so retain the saved choice when notes already exist.
-      return recordings.withNotesLock(owner, id, async () => {
+      return recordings.withNotesLock(owner, id, async (assertLease) => {
         let notes = await recordings.getNotes(owner, id);
         const selectedLanguage =
           body.language ??
@@ -952,6 +952,7 @@ export function registerCompanionRoutes(
               ...audio.bytes.subarray(offset, offset + 0x8000),
             );
           }
+          assertLease();
           const transcript =
             audio.source === "upload"
               ? await service.transcribeRecording(config, {
@@ -969,6 +970,7 @@ export function registerCompanionRoutes(
             summary: null,
             language: selectedLanguage,
           };
+          assertLease();
           await recordings.storeNotes(owner, id, notes);
         }
 
@@ -979,6 +981,7 @@ export function registerCompanionRoutes(
             "Stored recording notes are invalid.",
             503,
           );
+        assertLease();
         const summary = await service.summarize(config, {
           transcripts: [{ source: transcript.source, text: transcript.text }],
           consent: true,
@@ -988,6 +991,7 @@ export function registerCompanionRoutes(
           summary,
           language: notes.language ?? selectedLanguage,
         };
+        assertLease();
         await recordings.storeNotes(owner, id, notes);
         return c.json(notes, 200);
       });

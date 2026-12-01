@@ -98,6 +98,27 @@ it("starts processing without a routine consent checkbox and restores saved note
   expect(client.generate).toHaveBeenCalledTimes(1);
 });
 
+it("shows when another request is processing the recording and allows retry", async () => {
+  const client = mockClient();
+  client.generate.mockRejectedValueOnce(
+    new ApiClientError(409, "PROCESSING_CONFLICT", "Recording is busy."),
+  );
+  const user = userEvent.setup();
+  show(client);
+  const generate = await screen.findByRole("button", {
+    name: "Generate summary",
+  });
+  await user.click(generate);
+  expect(
+    await screen.findByText(
+      "Another request is using this recording. Try again shortly.",
+    ),
+  ).toBeVisible();
+  expect(generate).toBeEnabled();
+  await user.click(generate);
+  expect(await screen.findByText("Backend saved notes")).toBeVisible();
+});
+
 it("shows safe provider diagnostics and recovers a transcript after summary processing fails", async () => {
   const client = mockClient();
   client.generate.mockRejectedValue(
@@ -320,6 +341,100 @@ it("hides the previous account list immediately and ignores its late refresh", a
   expect(
     screen.queryByText("Late old account recording"),
   ).not.toBeInTheDocument();
+});
+
+it("ignores a late notes generation after switching recording clients", async () => {
+  let finishGenerate!: (value: typeof result) => void;
+  const oldClient = mockClient();
+  oldClient.generate.mockImplementation(
+    () => new Promise((resolve) => (finishGenerate = resolve)),
+  );
+  const newClient = mockClient();
+  newClient.list.mockResolvedValue({
+    recordings: [{ ...recording, id: "new", name: "New workspace recording" }],
+    cursor: null,
+  });
+  newClient.notes.mockResolvedValue({
+    transcript: null,
+    summary: {
+      summary: "New workspace notes",
+      decisions: [],
+      actions: [],
+      openQuestions: [],
+    },
+  });
+  const store = memoryStore({ locale: "en" });
+  const view = render(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={oldClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Generate summary" }),
+  );
+  await waitFor(() => expect(oldClient.generate).toHaveBeenCalledOnce());
+
+  view.rerender(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={newClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  expect(await screen.findByText("New workspace notes")).toBeVisible();
+
+  await act(async () => finishGenerate(result));
+  expect(screen.getByText("New workspace notes")).toBeVisible();
+  expect(screen.queryByText("Backend saved notes")).not.toBeInTheDocument();
+});
+
+it("ignores a late deletion after switching recording clients", async () => {
+  let finishDelete!: () => void;
+  const oldClient = mockClient();
+  oldClient.remove.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      }),
+  );
+  const newClient = mockClient();
+  newClient.list.mockResolvedValue({
+    recordings: [{ ...recording, id: "new", name: "New workspace recording" }],
+    cursor: null,
+  });
+  const store = memoryStore({ locale: "en" });
+  const view = render(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={oldClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Delete recording" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+  await waitFor(() => expect(oldClient.remove).toHaveBeenCalledOnce());
+
+  view.rerender(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={newClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: /New workspace recording/ }),
+  ).toBeVisible();
+
+  await act(async () => finishDelete());
+  expect(
+    screen.getByRole("button", { name: /New workspace recording/ }),
+  ).toBeVisible();
 });
 
 it("clears protected recordings on 403 and lets the user retry", async () => {

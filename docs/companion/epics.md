@@ -491,9 +491,9 @@ accepts only validated origins and opens the fixed recording-library route.
 
 CMP-08 adds private, schema-validated transcript/summary sidecars for saved
 samples. Completed results are cached, a partial successful transcript survives
-summary failure, deletion removes the sidecar, and requests sharing one bucket
-binding serialize per owner/recording within an isolate. Cross-isolate provider
-coordination, durable jobs and billing reconciliation remain open.
+summary failure and deletion removes the sidecar. An R2 lease coordinates note
+generation and deletion per recording across Worker isolates. Durable short-file
+jobs and billing reconciliation remain open.
 
 CMP-10 adds the authenticated main-app Recordings page: list, playback/download,
 explicit remote-processing consent, structured draft notes and expandable source

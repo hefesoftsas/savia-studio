@@ -38,6 +38,7 @@ function makeService(options?: { failSummary?: boolean }) {
 function app(
   principalId = owner,
   service: CompanionService = makeService().service,
+  storage = env.DOCUMENTS,
 ) {
   const result = new OpenAPIHono();
   const baseAuthenticator = platformAdministratorAuthenticator();
@@ -52,7 +53,7 @@ function app(
   );
   registerCompanionRoutes(result, {
     enabled: true,
-    storage: env.DOCUMENTS,
+    storage,
     configuration: {
       effectiveConfigurationFor: async () => ({
         apiKey: "mock-server-key",
@@ -78,6 +79,16 @@ async function saveSample(instance: OpenAPIHono, id: string) {
 }
 const consent = { consent: true };
 afterEach(() => vi.restoreAllMocks());
+
+// Separate bindings bypass the in-memory lock and share R2 storage.
+function separateBucketBinding() {
+  return new Proxy(env.DOCUMENTS, {
+    get(bucket, method) {
+      const value = Reflect.get(bucket, method);
+      return typeof value === "function" ? value.bind(bucket) : value;
+    },
+  });
+}
 
 describe("saved Companion recording notes", () => {
   it("transcribes and summarizes only after explicit consent, then returns persisted notes", async () => {
@@ -613,6 +624,113 @@ describe("saved Companion recording notes", () => {
       await new CompanionRecordings(env.DOCUMENTS)
         .remove(owner, id)
         .catch(() => {});
+    }
+  });
+
+  it("prevents two Workers from processing the same recording at once", async () => {
+    const id = crypto.randomUUID();
+    const firstService = makeService();
+    const secondService = makeService();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    firstService.transcribe.mockImplementationOnce(async (_config, input) => {
+      started.resolve();
+      await finish.promise;
+      return {
+        text: "First transcript.",
+        source: input.source,
+        model: "test/stt",
+        durationSeconds: 0.1,
+      };
+    });
+    const firstApp = app(owner, firstService.service);
+    const secondApp = app(
+      owner,
+      secondService.service,
+      separateBucketBinding(),
+    );
+    await saveSample(firstApp, id);
+    const endpoint = `/v1/companion/recordings/${id}/notes`;
+    const post = (instance: OpenAPIHono) =>
+      instance.request(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(consent),
+      });
+    const first = post(firstApp);
+    try {
+      try {
+        await Promise.race([started.promise, first]);
+        expect(firstService.transcribe).toHaveBeenCalledOnce();
+        const second = await post(secondApp);
+        expect(second.status).toBe(409);
+        await expect(second.json()).resolves.toMatchObject({
+          error: { code: "PROCESSING_CONFLICT" },
+        });
+        expect(secondService.transcribe).not.toHaveBeenCalled();
+        expect(secondService.summarize).not.toHaveBeenCalled();
+        const deletion = await secondApp.request(
+          `/v1/companion/recordings/${id}`,
+          { method: "DELETE" },
+        );
+        expect(deletion.status).toBe(409);
+        expect((await secondApp.request(endpoint)).status).toBe(200);
+      } finally {
+        finish.resolve();
+        await first;
+      }
+      const retry = await post(secondApp);
+      expect(retry.status).toBe(200);
+      await expect(retry.json()).resolves.toMatchObject({
+        transcript: { text: "First transcript." },
+        summary: { summary: "The team discussed the launch date." },
+      });
+      expect(secondService.transcribe).not.toHaveBeenCalled();
+      expect(secondService.summarize).not.toHaveBeenCalled();
+    } finally {
+      await new CompanionRecordings(env.DOCUMENTS).remove(owner, id);
+    }
+  });
+
+  it("lets a new holder recover an expired lease without letting the old holder release it", async () => {
+    const id = crypto.randomUUID();
+    const firstRepo = new CompanionRecordings(separateBucketBinding());
+    const secondRepo = new CompanionRecordings(separateBucketBinding());
+    const thirdRepo = new CompanionRecordings(separateBucketBinding());
+    await saveSample(app(), id);
+    const clock = vi.spyOn(Date, "now");
+    const firstStarted = Promise.withResolvers<void>();
+    const finishFirst = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const finishSecond = Promise.withResolvers<void>();
+    const first = firstRepo.withNotesLock(owner, id, async (assertLease) => {
+      firstStarted.resolve();
+      await finishFirst.promise;
+      assertLease();
+    });
+    const firstOutcome = first.catch((error: unknown) => error);
+    let second: Promise<void> | undefined;
+    try {
+      await Promise.race([firstStarted.promise, first]);
+      clock.mockReturnValue(Date.now() + 181_000);
+      second = secondRepo.withNotesLock(owner, id, async (assertLease) => {
+        secondStarted.resolve();
+        await finishSecond.promise;
+        assertLease();
+      });
+      await Promise.race([secondStarted.promise, second]);
+      finishFirst.resolve();
+      expect(await firstOutcome).toMatchObject({ code: "PROCESSING_CONFLICT" });
+      await expect(
+        thirdRepo.withNotesLock(owner, id, async () => {}),
+      ).rejects.toMatchObject({ code: "PROCESSING_CONFLICT" });
+    } finally {
+      finishFirst.resolve();
+      finishSecond.resolve();
+      await firstOutcome;
+      await second?.catch(() => {});
+      clock.mockRestore();
+      await new CompanionRecordings(env.DOCUMENTS).remove(owner, id);
     }
   });
 
