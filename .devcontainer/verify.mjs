@@ -29,7 +29,12 @@ export async function checkDevelopmentEnvironment(urls = defaultUrls) {
         } else if (service === "auth") {
           ready &&= Object.hasOwn(JSON.parse(body), "user");
         } else if (service === "request") {
-          ready = response.status === 403;
+          ready =
+            response.status === 403 &&
+            /^application\/json(?:\s*;|$)/i.test(
+              response.headers.get("content-type") ?? "",
+            ) &&
+            JSON.parse(body)?.error === "Acceso privado.";
         }
         return ready ? null : service;
       } catch {

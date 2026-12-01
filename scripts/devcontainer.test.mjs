@@ -9,7 +9,11 @@ async function environment(t, overrides = {}) {
     admin: [200, "text/html", "<!doctype html><html><body>Admin</body></html>"],
     api: [200, "application/json", '{"status":"ok","database":"ok"}'],
     auth: [200, "application/json", '{"user":null}'],
-    request: [403, "text/plain", "Acceso privado."],
+    request: [
+      403,
+      "application/json; charset=utf-8",
+      '{"error":"Acceso privado."}',
+    ],
     mailpit: [200, "text/plain", "OK"],
     ...overrides,
   };
@@ -30,6 +34,18 @@ async function environment(t, overrides = {}) {
 
 test("accepts a ready development stack with its Request Worker private", async (t) => {
   assert.deepEqual(await checkDevelopmentEnvironment(await environment(t)), []);
+});
+
+test("rejects unrelated HTTP 403 responses from the Request port", async (t) => {
+  for (const request of [
+    [403, "text/html", "<html><body>Forbidden</body></html>"],
+    [403, "application/json", '{"error":"Forbidden"}'],
+    [403, "application/json", "Acceso privado."],
+    [403, "text/plain", '{"error":"Acceso privado."}'],
+  ]) {
+    const urls = await environment(t, { request });
+    assert.deepEqual(await checkDevelopmentEnvironment(urls), ["request"]);
+  }
 });
 
 test("rejects an HTTP 200 API whose database is unavailable", async (t) => {
