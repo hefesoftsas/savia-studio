@@ -79,6 +79,7 @@ export function TenantEmailSettingsPanel({
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -95,6 +96,11 @@ export function TenantEmailSettingsPanel({
         },
       );
       setSettings(saved);
+      setHost(saved.host ?? host);
+      setPort(saved.port === undefined ? port : String(saved.port));
+      setSecurity(saved.security ?? security);
+      setUsername(saved.username ?? username);
+      setFrom(saved.from ?? from);
       setPassword("");
       setNotice("Email settings saved.");
     } catch {
@@ -194,6 +200,7 @@ export function TenantEmailSettingsPanel({
                 {t("SMTP host")}
                 <Input
                   autoComplete="off"
+                  readOnly={busy}
                   required
                   value={host}
                   onChange={(event) => setHost(event.target.value)}
@@ -203,6 +210,7 @@ export function TenantEmailSettingsPanel({
                 {t("Port")}
                 <Input
                   type="number"
+                  readOnly={busy}
                   min="1"
                   max="65535"
                   required
@@ -214,6 +222,7 @@ export function TenantEmailSettingsPanel({
                 {t("Security")}
                 <select
                   className="h-9 rounded-md border bg-background px-3"
+                  disabled={busy}
                   value={security}
                   onChange={(event) =>
                     setSecurity(event.target.value as "tls" | "starttls")
@@ -227,6 +236,7 @@ export function TenantEmailSettingsPanel({
                 {t("Username")}
                 <Input
                   autoComplete="username"
+                  readOnly={busy}
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                 />
@@ -236,6 +246,7 @@ export function TenantEmailSettingsPanel({
                 <Input
                   type="password"
                   autoComplete="new-password"
+                  readOnly={busy}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   aria-describedby="tenant-email-password-help"
@@ -252,6 +263,7 @@ export function TenantEmailSettingsPanel({
                 <Input
                   type="email"
                   autoComplete="email"
+                  readOnly={busy}
                   required
                   value={from}
                   onChange={(event) => setFrom(event.target.value)}

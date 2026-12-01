@@ -333,9 +333,11 @@ export function TenantRegistrationSettingsPanel({
                             type="password"
                             autoComplete="new-password"
                             value={secretKey}
-                            onChange={(event) =>
-                              setSecretKey(event.target.value)
-                            }
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setSecretKey(value);
+                              if (value.trim()) setRemoveSecret(false);
+                            }}
                             disabled={busy}
                             aria-describedby="tenant-registration-secret-help"
                           />
@@ -344,13 +346,13 @@ export function TenantRegistrationSettingsPanel({
                           id="tenant-registration-secret-help"
                           className="text-sm text-muted-foreground sm:col-span-2"
                         >
-                          {settings.secretConfigured
-                            ? t(
-                                "A secret is saved. Leave this field blank to keep it.",
-                              )
-                            : t(
-                                "The secret is encrypted and never shown again.",
-                              )}
+                          {t(
+                            removeSecret
+                              ? "The saved secret will be removed when you save."
+                              : settings.secretConfigured
+                                ? "A secret is saved. Leave this field blank to keep it."
+                                : "The secret is encrypted and never shown again.",
+                          )}
                         </p>
                       </div>
                     ) : null}
