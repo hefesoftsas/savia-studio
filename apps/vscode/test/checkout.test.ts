@@ -127,6 +127,38 @@ it("does not overwrite a nonempty folder or make compiled-only releases editable
   ).rejects.toThrow("compiled");
   expect(await fs.readdir(root)).toEqual([]);
 });
+
+it("resolves archived package roots from the generated TypeScript config", async () => {
+  await checkoutProject(
+    uri(root),
+    snapshot({
+      "packages/example/src/entry.tsx": `
+import { label } from "@savia/cards";
+import { suffix } from "@savia/toolkit";
+import { prefix } from "@savia/shared";
+export function render(element: HTMLElement) {
+  element.textContent = prefix + label + suffix;
+}`,
+      "packages/cards/src/index.tsx": 'export const label = "Card";',
+      "packages/toolkit/src/index.js": 'export const suffix = "!";',
+      "packages/shared/src/index.ts": 'export const prefix = "Example ";',
+    }),
+    profile,
+  );
+  const ts = await import("typescript");
+  const config = ts.readConfigFile(
+    join(root, "tsconfig.json"),
+    ts.sys.readFile,
+  );
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
+  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  expect(
+    [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].map((diagnostic) =>
+      ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+    ),
+  ).toEqual([]);
+});
+
 it.each([
   "../outside.ts",
   "/outside.ts",
