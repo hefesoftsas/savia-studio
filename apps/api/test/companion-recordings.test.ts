@@ -144,7 +144,7 @@ describe("private compressed Companion recordings", () => {
       await repo.remove(owner, payload.id).catch(() => {});
     }
   });
-  it("persists schema-checked notes beside an owner-private recording and removes them", async () => {
+  it("persists and reads notes beside a private recording without opening its audio stream", async () => {
     const owner = crypto.randomUUID();
     const repo = new CompanionRecordings(env.DOCUMENTS);
     const payload = input();
@@ -165,13 +165,17 @@ describe("private compressed Companion recordings", () => {
     };
     try {
       await repo.save(owner, payload);
-      await repo.storeNotes(owner, payload.id, notes);
-      expect(
-        await new CompanionRecordings(env.DOCUMENTS).getNotes(
-          owner,
-          payload.id,
-        ),
-      ).toEqual(notes);
+      const get = vi.fn((key: string) => env.DOCUMENTS.get(key));
+      const notesRepo = new CompanionRecordings({
+        get,
+        head: env.DOCUMENTS.head.bind(env.DOCUMENTS),
+        put: env.DOCUMENTS.put.bind(env.DOCUMENTS),
+      } as unknown as R2Bucket);
+      await notesRepo.storeNotes(owner, payload.id, notes);
+      expect(await notesRepo.getNotes(owner, payload.id)).toEqual(notes);
+      expect(get.mock.calls).toEqual([
+        [expect.stringContaining(`/${payload.id}.notes.json`)],
+      ]);
       expect((await repo.list(owner)).recordings).toHaveLength(1);
       await expect(
         repo.getNotes("different-owner", payload.id),

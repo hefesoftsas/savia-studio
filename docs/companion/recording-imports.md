@@ -57,6 +57,9 @@ the feature. Audio, transcripts, notes, and connected-drive imports belong to th
 authenticated user; tenant membership, including an administrator role, does not
 grant access to another member's recordings.
 
+Opening or saving existing notes checks recording ownership through storage
+metadata. Audio is downloaded for playback or audio processing.
+
 The deployment must still enable `COMPANION_ENABLED=true`. Preview enables it;
 production remains disabled until explicitly configured.
 

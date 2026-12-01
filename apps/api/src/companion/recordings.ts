@@ -413,8 +413,12 @@ export class CompanionRecordings {
       bytes: new Uint8Array(await object.arrayBuffer()),
     };
   }
+  private async checkAudioAccess(owner: RecordingOwner, id: string) {
+    const object = await this.storage().head(await this.key(owner, id));
+    if (!object || !canRead(owner, this.metadata(object))) throw missing();
+  }
   async getNotes(owner: RecordingOwner, id: string): Promise<RecordingNotes> {
-    await this.get(owner, id);
+    await this.checkAudioAccess(owner, id);
     const object = await this.storage().get(await this.notesKey(owner, id));
     if (!object) return { transcript: null, summary: null, language: "auto" };
     if (object.size > MAX_NOTES_BYTES)
@@ -447,7 +451,7 @@ export class CompanionRecordings {
     id: string,
     input: RecordingNotes,
   ): Promise<void> {
-    await this.get(owner, id);
+    await this.checkAudioAccess(owner, id);
     const parsed = recordingNotesSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError(
