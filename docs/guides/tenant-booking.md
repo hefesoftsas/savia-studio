@@ -311,6 +311,11 @@ Authorization is tenant-scoped and snapshots source identities. Use **Update cal
 
 Availability and confirmation/rescheduling share the same conflict check, including appointment duration and trailing buffer. Subscriptions are refreshed again when confirming or rescheduling. A failed or stale authorized source stops booking instead of presenting unknown time as free. When another meeting or appointment occupies the requested interval, the form explains the conflict and reloads available times while preserving customer details. Reprogramming excludes only the appointment's saved event in the same connected account; another overlapping meeting still blocks the move. External providers cannot participate in the booking transaction, so changes made outside Savia after its final check can still require review.
 
+When checking a move against Google Calendar, timed events without a numeric
+offset use the timezone specified on the event. An omitted event status uses
+Google's confirmed default. A timed event without enough timezone information
+stops the availability check.
+
 Connect a personal Google Calendar or Outlook integration first. Each professional then explicitly grants booking access to their own connected calendar. Administrators cannot grant access to someone else's personal integration. Grants are scoped to the tenant and pinned to the connection; reconnecting requires a fresh grant.
 
 Availability checks the Google primary calendar or the user's Outlook calendar. Google uses its complete free/busy response; Outlook follows pagination. Malformed responses, disconnected grants and provider failures stop new bookings instead of treating unknown availability as free. A professional may revoke the booking grant and use only the native agenda.

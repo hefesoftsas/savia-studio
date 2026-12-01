@@ -1,7 +1,10 @@
 import { createPersonalIntegrationRepository } from "../personal-integrations/repository";
 import type { PersonalIntegrationNangoClient } from "../personal-integrations/contracts";
 import type { ActivePersonalIntegrationConnection } from "../personal-integrations/contracts";
-import { localDayStart } from "../lib/local-time";
+import {
+  compatibleLocalDateTimeInstant,
+  localDayStart,
+} from "../lib/local-time";
 
 type BookingProvider = "google_calendar" | "outlook";
 type BookingCalendarInput = {
@@ -87,11 +90,48 @@ function graphDateTime(value: string): { dateTime: string; timeZone: "UTC" } {
   return { dateTime: new Date(value).toISOString(), timeZone: "UTC" };
 }
 
+const dateTimeOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function googleEventInstant(
+  value: unknown,
+  calendarZone: unknown,
+): string | undefined {
+  const date = record(value);
+  if (!date) return undefined;
+  try {
+    if (typeof date.dateTime === "string") {
+      if (dateTimeOffset.test(date.dateTime))
+        return validInstant(date.dateTime);
+      if (typeof date.timeZone !== "string") return undefined;
+      const local = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?$/i.exec(
+        date.dateTime,
+      );
+      if (!local) return undefined;
+      const instant = compatibleLocalDateTimeInstant(
+        local[1].toUpperCase(),
+        date.timeZone,
+      );
+      const milliseconds = Number((local[2] ?? "").slice(0, 3).padEnd(3, "0"));
+      return instant === null
+        ? undefined
+        : new Date(instant + milliseconds).toISOString();
+    }
+    if (typeof date.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date.date))
+      return undefined;
+    const zone = date.timeZone ?? calendarZone;
+    if (typeof zone !== "string") return undefined;
+    const instant = localDayStart(date.date, zone);
+    return instant === null ? undefined : new Date(instant).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
 function outlookInstant(value: unknown): string | undefined {
   const date = record(value);
   if (!date || typeof date.dateTime !== "string") return undefined;
   const dateTime = date.dateTime;
-  const withZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(dateTime)
+  const withZone = dateTimeOffset.test(dateTime)
     ? dateTime
     : typeof date.timeZone === "string" && date.timeZone.toUpperCase() === "UTC"
       ? `${dateTime}Z`
@@ -442,7 +482,7 @@ export function createBookingCalendarAdapter(
               if (
                 !event ||
                 typeof event.id !== "string" ||
-                typeof event.status !== "string"
+                (event.status !== undefined && typeof event.status !== "string")
               )
                 throw unavailable();
               if (
@@ -451,22 +491,8 @@ export function createBookingCalendarAdapter(
                 event.transparency === "transparent"
               )
                 continue;
-              const instant = (value: unknown) => {
-                const date = record(value);
-                if (typeof date?.dateTime === "string")
-                  return validInstant(date.dateTime);
-                if (
-                  typeof date?.date !== "string" ||
-                  !/^\d{4}-\d{2}-\d{2}$/.test(date.date)
-                )
-                  return undefined;
-                const zone = date.timeZone ?? payload.timeZone;
-                if (typeof zone !== "string") return undefined;
-                const time = localDayStart(date.date, zone);
-                return time === null ? undefined : new Date(time).toISOString();
-              };
-              const start = instant(event.start),
-                end = instant(event.end);
+              const start = googleEventInstant(event.start, payload.timeZone);
+              const end = googleEventInstant(event.end, payload.timeZone);
               if (!start || !end || end <= start) throw unavailable();
               periods.push({ start, end });
             }

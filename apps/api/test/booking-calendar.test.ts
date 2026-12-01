@@ -165,6 +165,90 @@ describe("booking calendar adapter", () => {
 
   it.each([
     {
+      scenario: "a local time with an explicit zone",
+      status: "confirmed",
+      start: {
+        dateTime: "2026-03-01T10:00:00.123",
+        timeZone: "America/Bogota",
+      },
+      end: { dateTime: "2026-03-01T10:30:00.456", timeZone: "America/Bogota" },
+      busy: {
+        start: "2026-03-01T15:00:00.123Z",
+        end: "2026-03-01T15:30:00.456Z",
+      },
+    },
+    {
+      scenario: "a local event spanning a clock change",
+      status: "confirmed",
+      start: { dateTime: "2026-03-29T01:30:00", timeZone: "Europe/Berlin" },
+      end: { dateTime: "2026-03-29T03:30:00", timeZone: "Europe/Berlin" },
+      busy: {
+        start: "2026-03-29T00:30:00.000Z",
+        end: "2026-03-29T01:30:00.000Z",
+      },
+    },
+    {
+      scenario: "a timed event whose optional status is absent",
+      status: undefined,
+      start: {
+        dateTime: "2026-10-25T02:00:00+01:00",
+        timeZone: "Europe/Berlin",
+      },
+      end: { dateTime: "2026-10-25T02:30:00+01:00", timeZone: "Europe/Berlin" },
+      busy: {
+        start: "2026-10-25T01:00:00.000Z",
+        end: "2026-10-25T01:30:00.000Z",
+      },
+    },
+  ])(
+    "reads Google busy time for $scenario",
+    async ({ status, start, end, busy }) => {
+      await seedConnection();
+      const nango = fakeNango(async () =>
+        Response.json({
+          timeZone: "America/New_York",
+          items: [{ id: "other", status, start, end }],
+        }),
+      );
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).busy({
+          ...calendarInput,
+          from: busy.start,
+          to: busy.end,
+          excludeExternalId: "own-booking",
+        }),
+      ).resolves.toEqual([busy]);
+    },
+  );
+
+  it.each([undefined, "Not/AZone"])(
+    "rejects a Google local time without a usable event zone %s",
+    async (timeZone) => {
+      await seedConnection();
+      const nango = fakeNango(async () =>
+        Response.json({
+          timeZone: "America/New_York",
+          items: [
+            {
+              id: "other",
+              status: "confirmed",
+              start: { dateTime: "2026-03-01T10:00:00", timeZone },
+              end: { dateTime: "2026-03-01T10:30:00", timeZone },
+            },
+          ],
+        }),
+      );
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).busy({
+          ...calendarInput,
+          excludeExternalId: "own-booking",
+        }),
+      ).rejects.toThrow("Booking calendar is unavailable");
+    },
+  );
+
+  it.each([
+    {
       zone: "America/Sao_Paulo",
       start: "2018-11-04",
       end: "2018-11-05",
