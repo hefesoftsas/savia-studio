@@ -595,6 +595,43 @@ it("covers the iframe with the host background until the shell loads", () => {
   expect(screen.getByTitle("Loading plugin")).toHaveClass("invisible");
 });
 
+it("omits the outer border for full screen plugins and forwards radius tokens", () => {
+  document.documentElement.style.setProperty("--radius", "0.625rem");
+  const { rerender } = render(
+    <CustomPluginFrame
+      pluginId="service.quotes"
+      title="Screen plugin"
+      screen={{ object: "policies", view: "records" }}
+    />,
+  );
+  const screenFrame = screen.getByTitle("Screen plugin") as HTMLIFrameElement;
+  expect(screenFrame.parentElement).toHaveClass("bg-background");
+  expect(screenFrame.parentElement).not.toHaveClass("border");
+  expect(screenFrame.parentElement).not.toHaveClass("rounded-md");
+  const send = vi.spyOn(screenFrame.contentWindow!, "postMessage");
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: screenFrame.contentWindow,
+      data: { ns: "savia-plugin", type: "ready" },
+    }),
+  );
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ns: "savia-plugin",
+      type: "theme",
+      vars: expect.objectContaining({ "--radius": "0.625rem" }),
+    }),
+    "*",
+  );
+  rerender(
+    <CustomPluginFrame pluginId="service.quotes" title="Widget plugin" />,
+  );
+  const widgetFrame = screen.getByTitle("Widget plugin") as HTMLIFrameElement;
+  expect(widgetFrame.parentElement).toHaveClass("border");
+  expect(widgetFrame.parentElement).toHaveClass("rounded-md");
+  document.documentElement.style.removeProperty("--radius");
+});
+
 it("allows a plugin to download a generated PDF while keeping its origin isolated", () => {
   render(<CustomPluginFrame pluginId="service.quotes" title="Cotizador" />);
   const frame = screen.getByTitle("Cotizador") as HTMLIFrameElement;

@@ -411,7 +411,10 @@ describe("plugin store por tenant", () => {
     const wizardHtml = await wizardShell.text();
     expect(wizardHtml).toContain("screen=cotizador_por_pasos");
     expect(wizardHtml).toContain("view=records");
+    expect(wizardHtml).toContain("#root{padding:0}");
+    expect(wizardHtml).toContain("--radius:0.5rem");
     expect(code).toContain('params.get("screen")');
+    expect(code).toContain('"--radius"');
     const panelShell = await app(tenant).request(
       "http://localhost/api/plugin-store/custom.demo/shell?screen=accounts&view=records&panel=1",
       {},
