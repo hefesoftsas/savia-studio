@@ -34,6 +34,8 @@ When the workspace screens fail to load, the sidebar keeps the links it already
 has for that workspace. Select **Retry** to reload the screen links.
 A late catalog response or an older Studio update cannot replace newer screen
 links or plugin groups already shown in the sidebar.
+An older Studio update leaves the retry prompt visible. The prompt clears
+when a refresh succeeds or Studio reports a catalog newer than the failed read.
 If the workspace list cannot load, **Retry** rechecks the list and loads the
 screens for the selected workspace when it is available again.
 

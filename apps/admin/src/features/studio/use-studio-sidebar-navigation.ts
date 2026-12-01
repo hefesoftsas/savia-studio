@@ -73,8 +73,9 @@ export function useStudioSidebarNavigation(enabled: boolean): {
   );
   const [catalogVersion, setCatalogVersion] = useState(0);
   type TenantScope = NonNullable<typeof tenantScope>;
-  const [snapshot, setSnapshot] = useState<
-    { scope: TenantScope } & (
+  const [metadata, setMetadata] = useState<{
+    scope: TenantScope;
+    snapshot?:
       | {
           status: "ready";
           objects: StudioNavigationObject[];
@@ -82,13 +83,12 @@ export function useStudioSidebarNavigation(enabled: boolean): {
           hubspotCount?: { name: string; total: number };
           pluginNavigation?: PluginSidebarNavigation;
         }
-      | { status: "denied" }
-    )
-  >();
-  const [metadataFailure, setMetadataFailure] = useState<{
-    scope: TenantScope;
-    retrying: boolean;
+      | { status: "denied" };
+    failure?: { requestStartedAt: number; retrying: boolean };
   }>();
+  const currentMetadata =
+    metadata?.scope === tenantScope ? metadata : undefined;
+  const snapshot = currentMetadata?.snapshot;
   const metadataRead = useRef<{
     scope: TenantScope;
     controller: AbortController;
@@ -173,12 +173,13 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         : undefined;
     // Use the start time so a slow read cannot supersede a newer Studio update.
     // A cached read has no known server timestamp.
-    const objectsUpdatedAt = metadataCache ? 0 : Date.now();
+    const requestStartedAt = Date.now();
+    const objectsUpdatedAt = metadataCache ? 0 : requestStartedAt;
     const request = { scope: tenantScope, controller };
     metadataRead.current = request;
-    setMetadataFailure((previous) =>
-      previous?.scope === tenantScope
-        ? { scope: tenantScope, retrying: true }
+    setMetadata((previous) =>
+      previous?.scope === tenantScope && previous.failure
+        ? { ...previous, failure: { ...previous.failure, retrying: true } }
         : previous,
     );
     const load = () =>
@@ -200,31 +201,43 @@ export function useStudioSidebarNavigation(enabled: boolean): {
             ),
           )
           .filter((row): row is StudioNavigationObject => Boolean(row));
-        setSnapshot((previous) => {
+        setMetadata((previous) => {
           const current =
-            previous?.scope === tenantScope && previous.status === "ready"
-              ? previous
-              : undefined;
-          if (current && current.objectsUpdatedAt > objectsUpdatedAt)
-            return current;
+            previous?.scope === tenantScope ? previous.snapshot : undefined;
+          const ready = current?.status === "ready" ? current : undefined;
+          if (ready && ready.objectsUpdatedAt > objectsUpdatedAt)
+            return { scope: tenantScope, snapshot: ready };
           return {
             scope: tenantScope,
-            status: "ready",
-            objects,
-            objectsUpdatedAt,
-            hubspotCount: current?.hubspotCount,
-            pluginNavigation: response.pluginNavigation,
+            snapshot: {
+              status: "ready",
+              objects,
+              objectsUpdatedAt,
+              hubspotCount: ready?.hubspotCount,
+              pluginNavigation: response.pluginNavigation,
+            },
           };
         });
-        setMetadataFailure(undefined);
       })
       .catch((error: unknown) => {
         if (signal.aborted) return;
         if (isReadAccessDenied(error)) {
-          setSnapshot({ scope: tenantScope, status: "denied" });
-          setMetadataFailure(undefined);
+          setMetadata({ scope: tenantScope, snapshot: { status: "denied" } });
         } else {
-          setMetadataFailure({ scope: tenantScope, retrying: false });
+          setMetadata((previous) => {
+            const current =
+              previous?.scope === tenantScope ? previous.snapshot : undefined;
+            if (
+              current?.status === "ready" &&
+              current.objectsUpdatedAt > requestStartedAt
+            )
+              return { scope: tenantScope, snapshot: current };
+            return {
+              scope: tenantScope,
+              snapshot: current,
+              failure: { requestStartedAt, retrying: false },
+            };
+          });
         }
       });
     return () => {
@@ -248,8 +261,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
       if (event.data.accessDenied === true) {
         if (metadataRead.current?.scope === scope)
           metadataRead.current.controller.abort();
-        setSnapshot({ scope, status: "denied" });
-        setMetadataFailure(undefined);
+        setMetadata({ scope, snapshot: { status: "denied" } });
         return;
       }
       const objects = event.data.objects
@@ -269,34 +281,46 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         : undefined;
       const updatedAt = event.data.objectsUpdatedAt ?? 0;
       const objectsUpdatedAt = Number.isFinite(updatedAt) ? updatedAt : 0;
-      setSnapshot((previous) => {
+      setMetadata((previous) => {
         const current = previous?.scope === scope ? previous : undefined;
-        if (current?.status === "denied") return current;
-        if (current && objectsUpdatedAt < current.objectsUpdatedAt) {
-          return hubspotCount ? { ...current, hubspotCount } : current;
+        const snapshot = current?.snapshot;
+        if (snapshot?.status === "denied") return current;
+        if (
+          current &&
+          snapshot &&
+          objectsUpdatedAt < snapshot.objectsUpdatedAt
+        ) {
+          return hubspotCount
+            ? { ...current, snapshot: { ...snapshot, hubspotCount } }
+            : current;
         }
+        const failure = current?.failure;
         return {
           scope,
-          status: "ready",
-          objects,
-          objectsUpdatedAt,
-          hubspotCount,
-          pluginNavigation: hasPluginNavigation
-            ? messagePluginNavigation
-            : current?.pluginNavigation,
+          snapshot: {
+            status: "ready",
+            objects,
+            objectsUpdatedAt,
+            hubspotCount,
+            pluginNavigation: hasPluginNavigation
+              ? messagePluginNavigation
+              : snapshot?.pluginNavigation,
+          },
+          failure:
+            failure && objectsUpdatedAt <= failure.requestStartedAt
+              ? failure
+              : undefined,
         };
       });
-      setMetadataFailure(undefined);
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [tenantScope]);
   const children = useMemo(() => {
     if (!canLoad) return [];
-    const current = snapshot?.scope === tenantScope ? snapshot : undefined;
-    const objects = current?.status === "ready" ? current.objects : [];
+    const objects = snapshot?.status === "ready" ? snapshot.objects : [];
     const hubspotCount =
-      current?.status === "ready" ? current.hubspotCount : undefined;
+      snapshot?.status === "ready" ? snapshot.hubspotCount : undefined;
     return studioSidebarChildren(
       objects.map((object) => ({
         ...object,
@@ -306,7 +330,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         label: localizedExtensionObjectLabel(object.name, object.label, locale),
       })),
       tenantId,
-      tenantScope && current?.status !== "denied" ? activeObject : undefined,
+      tenantScope && snapshot?.status !== "denied" ? activeObject : undefined,
     ).map((item) =>
       item.id === "studio:admin"
         ? {
@@ -322,14 +346,8 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     );
   }, [canLoad, snapshot, tenantId, tenantScope, activeObject, locale]);
   const currentSnapshot =
-    canLoad &&
-    snapshot &&
-    snapshot.scope === tenantScope &&
-    snapshot.status === "ready"
-      ? snapshot
-      : undefined;
-  const currentFailure =
-    metadataFailure?.scope === tenantScope ? metadataFailure : undefined;
+    canLoad && snapshot?.status === "ready" ? snapshot : undefined;
+  const currentFailure = currentMetadata?.failure;
   return {
     tenantId,
     children,

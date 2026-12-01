@@ -9,7 +9,7 @@ import {
   type ActivePluginPanel,
 } from "./plugin-panel-controller";
 import { PluginHostPanel } from "./plugin-host-panel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createAssistantTaskRecord } from "../assistant/assistant-task-record";
 import { pluginRecordFetch } from "./plugin-record-transport";
 import { pluginApiFetch } from "./api";
@@ -220,6 +220,7 @@ export function CustomPluginFrame({
     onFrame: (frame: Window | null, session: string) => void;
     onFailure: () => void;
     onRetry: (retry: () => void) => void;
+    retryButtonRef?: RefObject<HTMLButtonElement | null>;
   };
 }) {
   const t = useMessages(automationMessages);
@@ -234,6 +235,7 @@ export function CustomPluginFrame({
   const [accessEnded, setAccessEnded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
   const retryAction = useRef<(() => void) | null>(null);
   const child = useRef<{ frame: Window; session: string } | null>(null);
   const assistantSession = useRef<string | null>(null);
@@ -295,7 +297,8 @@ export function CustomPluginFrame({
     finishPanel({ status: "cancelled" });
   }
   function focusEditor(backwards = false) {
-    child.current?.frame.postMessage(
+    if (retryButtonRef.current || !child.current) return false;
+    child.current.frame.postMessage(
       {
         ns: "savia-plugin-ui",
         version: 1,
@@ -305,6 +308,7 @@ export function CustomPluginFrame({
       },
       "*",
     );
+    return true;
   }
 
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
@@ -1065,6 +1069,7 @@ export function CustomPluginFrame({
           >
             <p>{t("Plugin could not be loaded.")}</p>
             <Button
+              ref={panelBinding?.retryButtonRef}
               variant="outline"
               onClick={() => {
                 const retry = () => setAttempt((value) => value + 1);
@@ -1092,6 +1097,7 @@ export function CustomPluginFrame({
           title={title}
           onLoad={() => setLoadedUrl(frameKey)}
           onError={() => setFailedFrame(frameKey)}
+          tabIndex={failedFrame === frameKey ? -1 : undefined}
           style={
             fitContent
               ? {
@@ -1150,11 +1156,16 @@ export function CustomPluginFrame({
                 const active = controller.current.current;
                 if (!active || (active.phase === "active" && active.state.busy))
                   return;
+                const retryEditor = () => {
+                  closeRef.current?.focus();
+                  retry();
+                };
                 if (active.state.dirty) {
-                  retryAction.current = retry;
+                  retryAction.current = retryEditor;
                   setConfirming(true);
-                } else retry();
+                } else retryEditor();
               },
+              retryButtonRef,
               onEvent: (message) => {
                 const active = controller.current.current;
                 if (!active || message.panelId !== active.id) return;

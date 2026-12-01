@@ -258,6 +258,10 @@ In Studio and the Flows app, the manual execution form uses the trigger and
 input collection from the published version. A new start from a stale form
 asks the user to refresh.
 Retrying a request that already started returns its original receipt.
+Cancelling or retrying a run updates its details as soon as the server responds.
+You can inspect another run while the request is pending.
+Finish saving a webhook destination before selecting another step. Selecting a
+different step closes the unsaved destination form.
 Webhook settings remain available while the published version listens for
 incoming events, even when the draft uses a different trigger.
 Concurrent publication requests for the same revision share one published

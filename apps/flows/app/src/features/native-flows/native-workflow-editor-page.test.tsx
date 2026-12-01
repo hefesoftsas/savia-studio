@@ -17,7 +17,21 @@ vi.mock("@xyflow/react", () => ({
   Controls: () => null,
   Handle: () => null,
   Position: { Top: "top", Bottom: "bottom" },
-  ReactFlow: () => <div aria-label="Workflow graph mock" />,
+  ReactFlow: ({
+    nodes,
+    onNodeClick,
+  }: {
+    nodes: { id: string }[];
+    onNodeClick: (event: unknown, node: { id: string }) => void;
+  }) => (
+    <div aria-label="Workflow graph mock">
+      {nodes.map((node) => (
+        <button key={node.id} onClick={(event) => onNodeClick(event, node)}>
+          Select {node.id}
+        </button>
+      ))}
+    </div>
+  ),
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
 }));
 
@@ -159,12 +173,151 @@ describe("NativeWorkflowEditorPage published trigger", () => {
     });
   });
 
+  it.each([
+    {
+      action: "Cancel run",
+      operation: "cancel",
+      initial: "queued",
+      next: "cancelled",
+    },
+    {
+      action: "Retry failed step",
+      operation: "retry",
+      initial: "failed",
+      next: "queued",
+    },
+  ])("updates the open run details after $action", async (scenario) => {
+    await render(workflow({ type: "manual" }, { type: "manual" }));
+    const fetchDefault = fetchMock.getMockImplementation();
+    const run = {
+      id: "run-1",
+      created_at: "2026-12-01T00:00:00.000Z",
+      version_id: "published-17",
+      node_id: null,
+    };
+    let status = scenario.initial;
+    fetchMock.mockImplementation((input, init) => {
+      const path = String(input);
+      if (path.endsWith("/workflow-executions/run-1")) {
+        return Promise.resolve(jsonResponse({ data: { ...run, status } }));
+      }
+      if (
+        path.endsWith(`/workflow-executions/run-1/${scenario.operation}`) &&
+        init?.method === "POST"
+      ) {
+        status = scenario.next;
+        return Promise.resolve(jsonResponse({ data: { ...run, status } }));
+      }
+      return fetchDefault!(input, init);
+    });
+
+    await click("Run published version");
+    const details = container.querySelector('[aria-label="Run details"]');
+    expect(details?.querySelector("strong")?.textContent).toBe(
+      scenario.initial,
+    );
+    await click(scenario.action);
+    expect(details?.querySelector("strong")?.textContent).toBe(scenario.next);
+    expect(details?.textContent).not.toContain(scenario.action);
+  });
+
+  it("keeps a pending cancellation scoped to its run after selecting another", async () => {
+    await render(workflow({ type: "manual" }, { type: "manual" }));
+    const fetchDefault = fetchMock.getMockImplementation();
+    const pendingCancel = deferred<Response>();
+    const pendingRefresh = deferred<Response>();
+    const first = {
+      id: "run-1",
+      status: "queued",
+      created_at: "2026-12-01T00:00:00.000Z",
+      version_id: "published-17",
+      node_id: null,
+    };
+    const second = { ...first, id: "run-2", status: "waiting" };
+    const cancelled = { ...first, status: "cancelled" };
+    let firstStatus = first;
+    let firstReads = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const path = String(input);
+      if (path.endsWith("/executions"))
+        return Promise.resolve(jsonResponse({ data: [firstStatus, second] }));
+      if (path.endsWith("/workflow-executions/run-1"))
+        return ++firstReads === 1
+          ? Promise.resolve(jsonResponse({ data: first }))
+          : pendingRefresh.promise;
+      if (path.endsWith("/workflow-executions/run-2"))
+        return Promise.resolve(jsonResponse({ data: second }));
+      if (path.endsWith("/workflow-executions/run-1/cancel"))
+        return pendingCancel.promise;
+      return fetchDefault!(input, init);
+    });
+    const detailStatus = () =>
+      container.querySelector('[aria-label="Run details"] strong')?.textContent;
+
+    await click("Run published version");
+    expect(detailStatus()).toBe("queued");
+    await click("Cancel run");
+    await click("waiting");
+    expect(detailStatus()).toBe("waiting");
+    firstStatus = cancelled;
+    await act(async () =>
+      pendingCancel.resolve(jsonResponse({ data: cancelled })),
+    );
+    await settle();
+    expect(detailStatus()).toBe("waiting");
+
+    try {
+      await click("cancelled");
+      expect(detailStatus()).toBe("cancelled");
+    } finally {
+      await act(async () =>
+        pendingRefresh.resolve(jsonResponse({ data: cancelled })),
+      );
+    }
+  });
+
   it("shows inbound webhook settings instead of a manual form for a published webhook", async () => {
     await render(workflow({ type: "manual" }, { type: "webhook" }));
 
     expect(container.textContent).toContain("Receive external events");
     expect(container.textContent).not.toContain("Run published version");
     expect(container.textContent).not.toContain("Manual run");
+  });
+
+  it("opens a fresh destination form when selecting another webhook step", async () => {
+    const trigger = { type: "manual" };
+    const webhook = {
+      type: "webhook",
+      destinationId: "",
+      destinationRevision: 1,
+      values: {},
+    };
+    await render(
+      workflow(trigger, trigger, {
+        definition: {
+          trigger,
+          nodes: [
+            { ...webhook, id: "first" },
+            { ...webhook, id: "second" },
+          ],
+        },
+      }),
+    );
+    const destinationName = () =>
+      [...container.querySelectorAll("label")]
+        .find((label) => label.textContent?.trim() === "Destination name")
+        ?.querySelector("input");
+
+    await click("New destination");
+    const firstName = destinationName();
+    if (!firstName) throw new Error("Missing destination name field");
+    await changeInputValue(firstName, "First draft");
+    expect(destinationName()?.value).toBe("First draft");
+
+    await click("Select second");
+    expect(destinationName()).toBeUndefined();
+    await click("New destination");
+    expect(destinationName()?.value).toBe("");
   });
 
   it("keeps a cleared schedule date blank and saves a replacement UTC date", async () => {

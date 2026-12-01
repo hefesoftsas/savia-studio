@@ -506,6 +506,8 @@ Cancel, and call `completePanel({ status: "saved" })` only after a successful
 mutation. The host owns discard confirmation, full-viewport framing and focus
 transfer; the plugin owns fields, validation and a fixed action footer. The
 host drawer is at most 640 px wide on desktop and fills narrow screens.
+If an editor fails to load, Tab moves between **Close** and **Retry** in the
+drawer. Retrying returns focus to **Close** while the editor reloads.
 Configured fields accept input immediately while relationship options load;
 saving stays disabled until relationship validation is ready. Closing still
 checks for unsaved changes. Relationship collections load concurrently, with
