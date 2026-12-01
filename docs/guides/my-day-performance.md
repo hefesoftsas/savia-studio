@@ -146,6 +146,7 @@ refresh can still update. Session/identity events clear private state and
 obsolete responses cannot restore it. Timed events are ordered by their actual
 start even when providers return different UTC offsets. All-day entries keep
 their calendar dates and stay separate from timed entries that start at midnight.
+Calendar entries supplied as dates are labeled all day in both agenda views.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.

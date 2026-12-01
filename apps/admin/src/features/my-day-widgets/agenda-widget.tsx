@@ -89,6 +89,7 @@ export function samePersonalCalendarEvent(
 export type CalendarEventGroup = {
   id: string;
   title: string;
+  allDay: boolean;
   startsAt: string | null;
   endsAt: string | null;
   events: CalendarEvent[];
@@ -496,9 +497,7 @@ function eventTitle(event: CalendarEvent): string {
   return event.title?.trim() || "Evento sin título";
 }
 
-function eventGroupId(event: CalendarEvent): string {
-  const allDay =
-    event.allDay ?? /^\d{4}-\d{2}-\d{2}$/.test(event.startsAt ?? "");
+function eventGroupId(event: CalendarEvent, allDay: boolean): string {
   return [
     allDay ? "all-day" : "timed",
     eventTitle(event).replaceAll(/\s+/g, " ").toLocaleLowerCase("es-CO"),
@@ -512,7 +511,9 @@ export function groupCalendarEvents(
 ): CalendarEventGroup[] {
   const groups = new Map<string, CalendarEventGroup>();
   for (const event of sorted(events)) {
-    const id = eventGroupId(event);
+    const allDay =
+      event.allDay ?? /^\d{4}-\d{2}-\d{2}$/.test(event.startsAt ?? "");
+    const id = eventGroupId(event, allDay);
     const group = groups.get(id);
     if (group) {
       group.events.push(event);
@@ -521,6 +522,7 @@ export function groupCalendarEvents(
     groups.set(id, {
       id,
       title: eventTitle(event),
+      allDay,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
       events: [event],
@@ -1168,7 +1170,7 @@ function ProviderAgendaBody({ agenda }: { agenda: AgendaState }) {
             className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
           >
             <span className="min-w-20 text-sm font-semibold tabular-nums text-muted-foreground">
-              {group.events[0]?.allDay
+              {group.allDay
                 ? t("Todo el día")
                 : formatTime(group.startsAt, locale)}
             </span>
@@ -1197,13 +1199,13 @@ function ProviderAgendaBody({ agenda }: { agenda: AgendaState }) {
                   })}
                 </span>
               </div>
-              <p className="text-sm tabular-nums text-muted-foreground">
-                {group.events[0]?.allDay
-                  ? t("Todo el día")
-                  : t("Hasta %{time}", {
-                      time: formatTime(group.endsAt, locale),
-                    })}
-              </p>
+              {!group.allDay ? (
+                <p className="text-sm tabular-nums text-muted-foreground">
+                  {t("Hasta %{time}", {
+                    time: formatTime(group.endsAt, locale),
+                  })}
+                </p>
+              ) : null}
               {conference ? (
                 conference.status === "ready" && joinUrl ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2">

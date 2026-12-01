@@ -151,6 +151,30 @@ describe("My Day calendar views", () => {
       earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
+  it("renders a date-only provider event as all day in the legacy agenda", async () => {
+    const client = service(0);
+    delete client.deleteCalendarEvent;
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+    ]);
+    vi.mocked(client.listEvents).mockResolvedValue([
+      {
+        id: "date-only",
+        title: "Calendar conference",
+        startsAt: "2026-10-03",
+        endsAt: "2026-10-04",
+        webLink: "https://calendar.google.com/calendar/event?eid=conference",
+      },
+    ]);
+    render(<Harness client={client} />);
+
+    const event = (await screen.findByText("Calendar conference")).closest(
+      "li",
+    )!;
+    expect(within(event).getByText("Todo el día")).toBeVisible();
+    expect(within(event).queryByText(/^Hasta /)).not.toBeInTheDocument();
+  });
+
   it.each(["confirmation", "pending delete"])(
     "clears a %s when the account changes but the event ID stays the same",
     async (stage) => {
