@@ -506,6 +506,57 @@ it("lists only the creator's live drafts associated with a readable record", asy
   expect(retainedExpired).not.toBeNull();
 });
 
+it("recovers a readable targeted draft after a full page of hidden drafts", async () => {
+  const recordId = "targeted-draft-page-record";
+  const visibleDraftId = "zz-visible-targeted-draft";
+  const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
+  const db = platform.env.DB;
+  await db
+    .prepare(
+      "INSERT INTO studio_records(tenant_id,id,object_name,data,created_by) VALUES(?,?,?,?,?)",
+    )
+    .bind(
+      tenant,
+      recordId,
+      object,
+      JSON.stringify({ region: "north" }),
+      "alice",
+    )
+    .run();
+  const draft = (id: string, field: string) =>
+    db
+      .prepare(
+        "INSERT INTO studio_file_drafts(id,tenant_id,object_name,field_name,name,mime,size,storage_key,expires_at,created_by,target_record_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind(
+        id,
+        tenant,
+        object,
+        field,
+        "draft.pdf",
+        "application/pdf",
+        10,
+        `${tenant}/temporary/${id}`,
+        expiresAt,
+        "alice",
+        recordId,
+      );
+  await db.batch(
+    Array.from({ length: 100 }, (_, index) =>
+      draft(`targeted-hidden-${String(index).padStart(3, "0")}`, "restricted"),
+    ),
+  );
+  await draft(visibleDraftId, "contract").run();
+
+  const response = await scopedReadWriteApp("alice")(
+    `/file-drafts/${object}?recordId=${recordId}`,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    data: [{ id: visibleDraftId, field: "contract", recordId }],
+  });
+});
+
 it("allows a trusted unscoped draft to resume from a legacy null-creator receipt", async () => {
   const app = createStudioApp(tenant, { principalId: "legacy-actor" });
   const key = "legacy-null-creator-receipt";

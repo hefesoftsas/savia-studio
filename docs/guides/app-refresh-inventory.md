@@ -190,7 +190,9 @@ values and version checks.
 Once the record and its relations are saved, the discard action is removed.
 Pending file attachments can be retried on the saved record. Studio checks saved
 records in batches when listing recoverable attachments so drafts with missing
-target records do not trigger a separate database lookup for each draft.
+target records do not trigger a separate database lookup for each draft. When
+recovering attachments for a specific record, drafts hidden by field permissions
+do not prevent later authorized drafts from appearing.
 Edits made during an attachment retry use the last confirmed receipt for
 record IDs, versions, and link selections. Until the receipt is available,
 the form keeps the relation fields read-only and can load the saved links

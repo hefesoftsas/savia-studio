@@ -568,19 +568,37 @@ export function registerOperations(app: Hono<Env>) {
     };
 
     if (selectedRecord) {
-      const { results } = await db
-        .prepare(
-          `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
-                  created_by,create_request_key,target_record_id
-             FROM studio_file_drafts
-            WHERE tenant_id=? AND object_name=? AND created_by=?
-              AND expires_at>${expiryClock} AND target_record_id=?
-              AND create_request_key IS NULL
-            ORDER BY expires_at,id LIMIT 100`,
-        )
-        .bind(tenant, object, principalId, selectedRecord.id)
-        .all<ResumableDraftAttachment>();
-      for (const draft of results) appendDraft(draft, selectedRecord);
+      const directPageSize = 100;
+      let cursor = { expires_at: "", id: "" };
+      while (data.length < 100) {
+        const { results } = await db
+          .prepare(
+            `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
+                    created_by,create_request_key,target_record_id
+               FROM studio_file_drafts
+              WHERE tenant_id=? AND object_name=? AND created_by=?
+                AND expires_at>${expiryClock} AND target_record_id=?
+                AND create_request_key IS NULL AND (expires_at,id)>(?,?)
+              ORDER BY expires_at,id LIMIT ?`,
+          )
+          .bind(
+            tenant,
+            object,
+            principalId,
+            selectedRecord.id,
+            cursor.expires_at,
+            cursor.id,
+            directPageSize,
+          )
+          .all<ResumableDraftAttachment>();
+        for (const draft of results) {
+          appendDraft(draft, selectedRecord);
+          if (data.length >= 100) break;
+        }
+        const last = results.at(-1);
+        if (!last || results.length < directPageSize) break;
+        cursor = last;
+      }
     }
 
     // Leave room for the tenant and collection bindings when loading records.
