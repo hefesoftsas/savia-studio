@@ -300,6 +300,10 @@ function propertyText(event: ICAL.Event, property: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function isCancelled(event: ICAL.Event): boolean {
+  return propertyText(event, "status")?.toUpperCase() === "CANCELLED";
+}
+
 export function validateCalendar(content: string): void {
   if (
     !content ||
@@ -327,11 +331,12 @@ export function validateCalendar(content: string): void {
       if (!event.uid || !event.startDate)
         throw new Error("missing required fields");
       if (
-        component
-          .getAllProperties("recurrence-id")
-          .some(
-            (property) => property.getParameter("range") === "THISANDFUTURE",
-          )
+        component.getAllProperties("recurrence-id").some((property) => {
+          const range = property.getParameter("range");
+          return (
+            typeof range === "string" && range.toUpperCase() === "THISANDFUTURE"
+          );
+        })
       ) {
         throw new CalendarIcalError(
           "RANGE=THISANDFUTURE recurrence exceptions are not supported.",
@@ -579,7 +584,7 @@ function expandCalendarOccurrences(
   const replacementsByUid = new Map<string, Map<string, DetachedOccurrence>>();
   for (const event of exceptions) {
     const master = masterByUid.get(event.uid);
-    if (master && propertyText(master, "status") === "CANCELLED") continue;
+    if (master && isCancelled(master)) continue;
     const original = event.recurrenceId;
     const zone = propertyZone(event, "recurrence-id");
     const key = recurrenceKey(original, zone);
@@ -602,11 +607,7 @@ function expandCalendarOccurrences(
     { event, id }: DetachedOccurrence,
     master: ICAL.Event | undefined,
   ): void {
-    if (
-      matchedExceptions.has(event) ||
-      propertyText(event, "status") === "CANCELLED"
-    )
-      return;
+    if (matchedExceptions.has(event) || isCancelled(event)) return;
     matchedExceptions.add(event);
     addOccurrence(event, master, id, event.startDate);
   }
@@ -617,7 +618,7 @@ function expandCalendarOccurrences(
     wallTimeEpoch(time) >= originalStartCutoff;
 
   for (const master of masterByUid.values()) {
-    if (propertyText(master, "status") === "CANCELLED") continue;
+    if (isCancelled(master)) continue;
     const startZone = propertyZone(master, "dtstart");
     const additions = new Map<string, ExplicitRecurrenceDate>();
     for (const date of explicitRecurrenceDates(master.component, "rdate")) {

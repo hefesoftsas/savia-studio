@@ -156,6 +156,7 @@ Rules with `BYSETPOS` select positions within their recurrence period before
 applying `COUNT` or `UNTIL`. Internal candidates count toward the same expansion
 limit as returned occurrences. Periods are ranked as a whole, and expansion can
 skip a period when its earliest candidate is beyond the requested range.
+Recurrence keywords, date-time markers, and duration units accept either case.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.
@@ -180,8 +181,9 @@ series across timezone representations. A moved occurrence keeps its identity
 when a range omits its original slot. The newest revision takes precedence.
 When copies share a sequence number, `DTSTAMP` determines which copy wins.
 Cancelling a whole series removes its moved occurrences from the agenda and
-frees their time in Bookings. Ongoing series expand only as far as needed for
-the requested range.
+frees their time in Bookings. Cancellation status is case-insensitive. Imports
+reject `RANGE=THISANDFUTURE` exceptions regardless of capitalization. Ongoing
+series expand only as far as needed for the requested range.
 
 Visible online pages refresh calendars every five minutes and refresh on focus
 or connectivity recovery. Timers pause reads while hidden/offline and are removed

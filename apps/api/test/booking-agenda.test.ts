@@ -428,7 +428,7 @@ it("blocks the UTC interval of an explicitly added recurrence period", async () 
   ]);
 });
 
-it("releases booking time previously occupied by a moved occurrence of a cancelled series", async () => {
+it("releases booking time for a moved occurrence of a series with mixed-case cancellation", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });
   await calendars.create(input.principalId, {
@@ -439,7 +439,7 @@ it("releases booking time previously occupied by a moved occurrence of a cancell
       "VERSION:2.0",
       "BEGIN:VEVENT",
       "UID:cancelled-series",
-      "STATUS:CANCELLED",
+      "STATUS:Cancelled",
       "SEQUENCE:2",
       "DTSTART:20261001T090000Z",
       "DTEND:20261001T100000Z",

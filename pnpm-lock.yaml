@@ -8,7 +8,7 @@ patchedDependencies:
   '@better-auth/oauth-provider@1.7.6': 01f603898dfffb58bf6fbef7d477297e46acb0dbd0891d32c8d68e68ae4f8768
   '@cloudflare/vitest-pool-workers@0.19.1': ea5768c98a8e9eda359a343173932cd462f22e4c7e4f7dc3d6106c92cdc1e389
   better-auth@1.7.6: bd670c0934f807ff50d6c81830a62ab1f58305ca2c45c61df250cf3c0eb4b58b
-  ical.js@2.2.1: 460b56d7a416aaacb57d5a66f7ed35edd3bd85260a6875b2069d6fce9a219079
+  ical.js@2.2.1: 2bb03fad0e683eed4fc37893bc8af925d2dab86758e1c38f6603c62523df3c72
   monaco-editor@0.52.2: 4ec442045504c5f8707b22e107cef25caab9debe4ba7ba978ca2ea24aaa0a1c1
   ra-core@5.15.2: 2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90
   swr@2.5.1: 06005a4e57f8614bc6f2612772fa30647dc9403a356f8e559195dc2e7db62583
@@ -473,7 +473,7 @@ importers:
         version: 4.13.11
       ical.js:
         specifier: ^2.2.1
-        version: 2.2.1(patch_hash=460b56d7a416aaacb57d5a66f7ed35edd3bd85260a6875b2069d6fce9a219079)
+        version: 2.2.1(patch_hash=2bb03fad0e683eed4fc37893bc8af925d2dab86758e1c38f6603c62523df3c72)
       jose:
         specifier: 6.2.11
         version: 6.2.11
@@ -21537,7 +21537,7 @@ snapshots:
 
   human-signals@2.1.0: {}
 
-  ical.js@2.2.1(patch_hash=460b56d7a416aaacb57d5a66f7ed35edd3bd85260a6875b2069d6fce9a219079): {}
+  ical.js@2.2.1(patch_hash=2bb03fad0e683eed4fc37893bc8af925d2dab86758e1c38f6603c62523df3c72): {}
 
   iconv-lite@0.6.3:
     dependencies:

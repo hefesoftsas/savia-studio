@@ -1,8 +1,25 @@
 diff --git a/dist/ical.js b/dist/ical.js
-index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d747ee007 100644
+index be2228f64159a784e9c4550cf121c3deb62d608d..9e3e2c84b1fca7d1e0965cc4c819e8c626b9c87c 100644
 --- a/dist/ical.js
 +++ b/dist/ical.js
-@@ -874,11 +874,7 @@ class Time {
+@@ -205,7 +205,7 @@ class Duration {
+    *                              duration ical type
+    */
+   static isValueString(string) {
+-    return (string[0] === 'P' || string[1] === 'P');
++    return /p/i.test(string.slice(0, 2));
+   }
+ 
+   /**
+@@ -215,6 +215,7 @@ class Duration {
+    * @return {Duration}         The created duration instance
+    */
+   static fromString(aStr) {
++    aStr = aStr.toUpperCase();
+     let pos = 0;
+     let dict = Object.create(null);
+     let chunks = 0;
+@@ -874,11 +875,7 @@ class Time {
     * @return {Boolean}          True, if the year is a leap year
     */
    static isLeapYear(year) {
@@ -15,7 +32,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    }
  
    /**
-@@ -1486,15 +1482,13 @@ class Time {
+@@ -1486,15 +1483,13 @@ class Time {
      let m = this.month + (this.month < 3 ? 12 : 0);
      let Y = this.year - (this.month < 3 ? 1 : 0);
  
@@ -36,7 +53,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    }
  
    /**
-@@ -2135,16 +2129,22 @@ class Time {
+@@ -2135,16 +2130,22 @@ class Time {
      }
      let offset = this.utcOffset();
  
@@ -69,7 +86,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
  
      // seconds
      this._cachedUnixTime = ms / 1000;
-@@ -4108,6 +4108,8 @@ class VCardTime extends Time {
+@@ -4108,6 +4109,8 @@ class VCardTime extends Time {
   * @memberof ICAL
   */
  class RecurIterator {
@@ -78,7 +95,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    static _indexMap = {
      "BYSECOND": 0,
      "BYMINUTE": 1,
-@@ -4216,6 +4218,31 @@ class RecurIterator {
+@@ -4216,6 +4219,31 @@ class RecurIterator {
     */
    days_index = 0;
  
@@ -110,7 +127,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    /**
     * Initialize the recurrence iterator from the passed data object. This
     * method is usually not called directly, you can initialize the iterator
-@@ -4230,6 +4257,7 @@ class RecurIterator {
+@@ -4230,6 +4258,7 @@ class RecurIterator {
     */
    fromData(options) {
      this.rule = formatClassType(options.rule, Recur);
@@ -118,7 +135,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
  
      if (!this.rule) {
        throw new Error('iterator requires a (ICAL.Recur) rule');
-@@ -4255,6 +4283,17 @@ class RecurIterator {
+@@ -4255,6 +4284,17 @@ class RecurIterator {
        this.last = formatClassType(options.last, Time);
      }
  
@@ -136,7 +153,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
      this.by_indices = options.by_indices;
  
      if (!this.by_indices) {
-@@ -4295,6 +4334,12 @@ class RecurIterator {
+@@ -4295,6 +4335,12 @@ class RecurIterator {
    init() {
      this.initialized = true;
      this.last = this.dtstart.clone();
@@ -149,7 +166,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
      let parts = this.by_data;
  
      if ("BYDAY" in parts) {
-@@ -4479,15 +4524,34 @@ class RecurIterator {
+@@ -4479,15 +4525,34 @@ class RecurIterator {
        return null;
      }
  
@@ -184,7 +201,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
        valid = 1;
  
        switch (this.rule.freq) {
-@@ -4543,13 +4607,268 @@ class RecurIterator {
+@@ -4543,13 +4608,268 @@ class RecurIterator {
        this.next(true);
      }
  
@@ -456,7 +473,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    }
  
    next_second() {
-@@ -4840,22 +5159,6 @@ class RecurIterator {
+@@ -4840,22 +5160,6 @@ class RecurIterator {
        data_valid = this._byDayAndMonthDay();
      } else if (this.has_by_data("BYDAY")) {
        let daysInMonth = Time.daysInMonth(this.last.month, this.last.year);
@@ -479,7 +496,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
  
        data_valid = 0;
        let day;
-@@ -4863,27 +5166,15 @@ class RecurIterator {
+@@ -4863,27 +5167,15 @@ class RecurIterator {
          this.last.day = day;
  
          if (this.is_day_in_byday(this.last)) {
@@ -510,7 +527,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
        }
      } else if (this.has_by_data("BYMONTHDAY")) {
        this.by_indices.BYMONTHDAY++;
-@@ -4981,8 +5272,13 @@ class RecurIterator {
+@@ -4981,8 +5273,13 @@ class RecurIterator {
    }
  
    next_year() {
@@ -525,7 +542,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
      }
  
      if (this.days.length == 0 || ++this.days_index == this.days.length) {
-@@ -5004,11 +5300,23 @@ class RecurIterator {
+@@ -5004,11 +5301,23 @@ class RecurIterator {
      return this._nextByYearDay();
    }
  
@@ -550,7 +567,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
        return 0;
      }
  
-@@ -5249,47 +5557,30 @@ class RecurIterator {
+@@ -5249,47 +5558,30 @@ class RecurIterator {
          t.day = daysInMonth;
          let last_dow = t.dayOfWeek();
  
@@ -618,7 +635,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
              }
            }
          }
-@@ -5437,23 +5728,6 @@ class RecurIterator {
+@@ -5437,23 +5729,6 @@ class RecurIterator {
      return 0;
    }
  
@@ -642,7 +659,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
    sort_byday_rules(aRules) {
      for (let i = 0; i < aRules.length; i++) {
        for (let j = 0; j < i; j++) {
-@@ -5540,6 +5814,12 @@ class RecurIterator {
+@@ -5540,6 +5815,12 @@ class RecurIterator {
      result.by_indices = this.by_indices;
      result.occurrence_number = this.occurrence_number;
  
@@ -655,6 +672,60 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d
      return result;
    }
  }
+@@ -6068,8 +6349,9 @@ const optionDesign = {
+   FREQ: function(value, dict, fmtIcal) {
+     // yes this is actually equal or faster then regex.
+     // upside here is we can enumerate the valid values.
+-    if (ALLOWED_FREQ.indexOf(value) !== -1) {
+-      dict.freq = value;
++    const frequency = value.toUpperCase();
++    if (ALLOWED_FREQ.indexOf(frequency) !== -1) {
++      dict.freq = frequency;
+     } else {
+       throw new Error(
+         'invalid frequency "' + value + '" expected: "' +
+@@ -6103,8 +6385,9 @@ const optionDesign = {
+   },
+ 
+   WKST: function(value, dict, fmtIcal) {
+-    if (VALID_DAY_NAMES.test(value)) {
+-      dict.wkst = Recur.icalDayToNumericDay(value);
++    const day = value.toUpperCase();
++    if (VALID_DAY_NAMES.test(day)) {
++      dict.wkst = Recur.icalDayToNumericDay(day);
+     } else {
+       throw new Error('invalid WKST value "' + value + '"');
+     }
+@@ -6116,8 +6399,9 @@ const partDesign = {
+   BYMINUTE: parseNumericValue.bind(undefined, 'BYMINUTE', 0, 59),
+   BYHOUR: parseNumericValue.bind(undefined, 'BYHOUR', 0, 23),
+   BYDAY: function(value) {
+-    if (VALID_BYDAY_PART.test(value)) {
+-      return value;
++    const day = value.toUpperCase();
++    if (VALID_BYDAY_PART.test(day)) {
++      return day;
+     } else {
+       throw new Error('invalid BYDAY value "' + value + '"');
+     }
+@@ -6495,7 +6779,7 @@ const icalValues = extend(commonValues, {
+                      aValue.slice(11, 13) + ':' +
+                      aValue.slice(13, 15);
+ 
+-        if (aValue[15] && aValue[15] === 'Z') {
++        if (aValue[15]?.toUpperCase() === 'Z') {
+           result += 'Z';
+         }
+ 
+@@ -6708,7 +6992,7 @@ let icalProperties = extend(commonProperties, {
+       if (string.indexOf('/') !== -1) {
+         return 'period';
+       }
+-      return (string.indexOf('T') === -1) ? 'date' : 'date-time';
++      return /t/i.test(string) ? 'date-time' : 'date';
+     }
+   },
+   "recurrence-id": DEFAULT_TYPE_DATETIME_DATE,
 diff --git a/dist/types/recur.d.ts b/dist/types/recur.d.ts
 index 5b8f186c5127edd1824ef92997957b069bb0aa28..3ec751e7c4090703e3a11e27c49e645c4f1123a6 100644
 --- a/dist/types/recur.d.ts
@@ -680,6 +751,89 @@ index 4fb5453dc434ca4d84689ccedff22538f3ea7fa8..e0d590fb4c00e58b096a6f621f9112ce
      static _indexMap: {
          BYSECOND: number;
          BYMINUTE: number;
+diff --git a/lib/ical/design.js b/lib/ical/design.js
+index b1698a10ecb5a1d2847408b567603d37c7f2f5e5..c6251724fcbba69815988ac5ade01befcfaea383 100644
+--- a/lib/ical/design.js
++++ b/lib/ical/design.js
+@@ -372,7 +372,7 @@ const icalValues = extend(commonValues, {
+                      aValue.slice(11, 13) + ':' +
+                      aValue.slice(13, 15);
+ 
+-        if (aValue[15] && aValue[15] === 'Z') {
++        if (aValue[15]?.toUpperCase() === 'Z') {
+           result += 'Z';
+         }
+ 
+@@ -585,7 +585,7 @@ let icalProperties = extend(commonProperties, {
+       if (string.indexOf('/') !== -1) {
+         return 'period';
+       }
+-      return (string.indexOf('T') === -1) ? 'date' : 'date-time';
++      return /t/i.test(string) ? 'date-time' : 'date';
+     }
+   },
+   "recurrence-id": DEFAULT_TYPE_DATETIME_DATE,
+diff --git a/lib/ical/duration.js b/lib/ical/duration.js
+index 957a335d2e7550d197d2f9fa1f4973ea895e4a1c..0c32d3438092e0085ab34ca5be9c72fd44133805 100644
+--- a/lib/ical/duration.js
++++ b/lib/ical/duration.js
+@@ -33,7 +33,7 @@ class Duration {
+    *                              duration ical type
+    */
+   static isValueString(string) {
+-    return (string[0] === 'P' || string[1] === 'P');
++    return /p/i.test(string.slice(0, 2));
+   }
+ 
+   /**
+@@ -43,6 +43,7 @@ class Duration {
+    * @return {Duration}         The created duration instance
+    */
+   static fromString(aStr) {
++    aStr = aStr.toUpperCase();
+     let pos = 0;
+     let dict = Object.create(null);
+     let chunks = 0;
+diff --git a/lib/ical/recur.js b/lib/ical/recur.js
+index 79c88ad2f8046860ab0b1dacf9f2dbb23f2454f3..11ac3565943a801611a5fb906b99c8b7eb3499f1 100644
+--- a/lib/ical/recur.js
++++ b/lib/ical/recur.js
+@@ -514,8 +514,9 @@ const optionDesign = {
+   FREQ: function(value, dict, fmtIcal) {
+     // yes this is actually equal or faster then regex.
+     // upside here is we can enumerate the valid values.
+-    if (ALLOWED_FREQ.indexOf(value) !== -1) {
+-      dict.freq = value;
++    const frequency = value.toUpperCase();
++    if (ALLOWED_FREQ.indexOf(frequency) !== -1) {
++      dict.freq = frequency;
+     } else {
+       throw new Error(
+         'invalid frequency "' + value + '" expected: "' +
+@@ -549,8 +550,9 @@ const optionDesign = {
+   },
+ 
+   WKST: function(value, dict, fmtIcal) {
+-    if (VALID_DAY_NAMES.test(value)) {
+-      dict.wkst = Recur.icalDayToNumericDay(value);
++    const day = value.toUpperCase();
++    if (VALID_DAY_NAMES.test(day)) {
++      dict.wkst = Recur.icalDayToNumericDay(day);
+     } else {
+       throw new Error('invalid WKST value "' + value + '"');
+     }
+@@ -562,8 +564,9 @@ const partDesign = {
+   BYMINUTE: parseNumericValue.bind(undefined, 'BYMINUTE', 0, 59),
+   BYHOUR: parseNumericValue.bind(undefined, 'BYHOUR', 0, 23),
+   BYDAY: function(value) {
+-    if (VALID_BYDAY_PART.test(value)) {
+-      return value;
++    const day = value.toUpperCase();
++    if (VALID_BYDAY_PART.test(day)) {
++      return day;
+     } else {
+       throw new Error('invalid BYDAY value "' + value + '"');
+     }
 diff --git a/lib/ical/recur_iterator.js b/lib/ical/recur_iterator.js
 index 3cb85c14beb656ce01983c32d704037b9021cd97..39eeac671e2ca4873bf9e9e4f9666131e71a6328 100644
 --- a/lib/ical/recur_iterator.js

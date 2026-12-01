@@ -1,10 +1,96 @@
 import { describe, expect, it } from "vitest";
-import { expandCalendar } from "../src/personal-calendars/ical";
+import {
+  expandCalendar,
+  validateCalendar,
+} from "../src/personal-calendars/ical";
 
 const calendar = (events: string) =>
   `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${events}\r\nEND:VCALENDAR`;
 
 describe("iCalendar expansion", () => {
+  it("accepts mixed-case recurrence fields and preserves event text", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:MixedCase",
+          "SUMMARY:Weekly Team Call",
+          "DTSTART:20261004T090000Z",
+          "RRULE:fReQ=wEeKlY;ByDaY=sU,mO;wKsT=sU;InTeRvAl=2;CoUnT=4",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-01T00:00:00Z",
+        to: "2026-11-01T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(
+      result.map(({ id, startsAt, title }) => ({ id, startsAt, title })),
+    ).toEqual(
+      ["04", "05", "18", "19"].map((day) => ({
+        id: `source:MixedCase:2026-10-${day}T09:00:00Z`,
+        startsAt: `2026-10-${day}T09:00:00.000Z`,
+        title: "Weekly Team Call",
+      })),
+    );
+  });
+
+  it("treats lowercase UTC suffixes as UTC in events and recurrence limits", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:utc-suffix",
+          "DTSTART:20261005t090000z",
+          "DTEND:20261005t100000z",
+          "RRULE:FREQ=DAILY;UNTIL=20261007t090000z",
+          "EXDATE:20261006t090000z",
+          "RDATE:20261008t110000z",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T00:00:00Z",
+        to: "2026-10-09T00:00:00Z",
+        timeZone: "America/Bogota",
+      },
+    );
+    expect(result.map(({ startsAt, endsAt }) => [startsAt, endsAt])).toEqual([
+      ["2026-10-05T09:00:00.000Z", "2026-10-05T10:00:00.000Z"],
+      ["2026-10-07T09:00:00.000Z", "2026-10-07T10:00:00.000Z"],
+      ["2026-10-08T11:00:00.000Z", "2026-10-08T12:00:00.000Z"],
+    ]);
+  });
+
+  it("reads mixed-case duration units in events and explicit recurrence periods", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:duration-units",
+          "DTSTART:20261005T090000Z",
+          "DURATION:pT30m",
+          "RDATE;VALUE=PERIOD:20261006T090000Z/pT1h15m",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T00:00:00Z",
+        to: "2026-10-07T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map(({ startsAt, endsAt }) => [startsAt, endsAt])).toEqual([
+      ["2026-10-05T09:00:00.000Z", "2026-10-05T09:30:00.000Z"],
+      ["2026-10-06T09:00:00.000Z", "2026-10-06T10:15:00.000Z"],
+    ]);
+  });
+
   it("inherits a recurring event's free status unless an exception overrides it", () => {
     const result = expandCalendar(
       calendar(
@@ -1045,7 +1131,7 @@ describe("iCalendar expansion", () => {
           "BEGIN:VEVENT",
           "UID:series",
           "SEQUENCE:2",
-          "STATUS:CANCELLED",
+          "STATUS:Cancelled",
           "DTSTART:20261001T090000Z",
           "RRULE:FREQ=DAILY;COUNT=2",
           "END:VEVENT",
@@ -1108,7 +1194,7 @@ describe("iCalendar expansion", () => {
           "RECURRENCE-ID:20261002T090000Z",
           "DTSTART:20261002T090000Z",
           "DTEND:20261002T100000Z",
-          "STATUS:CANCELLED",
+          "STATUS:cancelled",
           "END:VEVENT",
         ].join("\r\n"),
       ),
@@ -1123,6 +1209,28 @@ describe("iCalendar expansion", () => {
       { id: "source:alpha:2026-10-02T09:00:00Z", title: "Alpha" },
     ]);
   });
+  it.each(["THISANDFUTURE", "ThisAndFuture"])(
+    "rejects a range exception with RANGE=%s",
+    (range) => {
+      const content = calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:range-change",
+          "DTSTART:20261001T090000Z",
+          "RRULE:FREQ=DAILY;COUNT=3",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:range-change",
+          `RECURRENCE-ID;RANGE=${range}:20261002T090000Z`,
+          "DTSTART:20261002T120000Z",
+          "END:VEVENT",
+        ].join("\r\n"),
+      );
+      expect(() => validateCalendar(content)).toThrow(
+        "RANGE=THISANDFUTURE recurrence exceptions are not supported.",
+      );
+    },
+  );
   it.each([
     {
       revision: "cancelled",
