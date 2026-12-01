@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import '../recordings/session_models.dart';
@@ -73,15 +74,11 @@ class CapturedSessionUploader {
       consent: true,
     );
     if (created.id != draft.id) throw const FormatException();
-    if (created.state == RecordingSessionState.ready) {
-      await files.removeDraftSegments(draft.id);
-      return created;
-    }
+    _throwIfCancelled(cancellation);
 
-    List<AudioSegment> segments = const [];
     var complete = false;
     try {
-      segments =
+      final segments =
           await files.loadDraftSegments(
             draftId: draft.id,
             sourcePath: draft.path,
@@ -105,46 +102,58 @@ class CapturedSessionUploader {
         0,
         (sum, segment) => sum + segment.bytes,
       );
-      final existing = <int, RecordingSessionChunk>{};
+      final existing = <int>{};
       for (final chunk in created.chunks) {
+        _throwIfCancelled(cancellation);
         if (chunk.source != 'microphone' ||
             chunk.format != 'm4a' ||
+            chunk.sequence < 0 ||
             chunk.sequence >= segments.length ||
-            existing.containsKey(chunk.sequence)) {
+            existing.contains(chunk.sequence)) {
           throw const FormatException('Server session has unexpected chunks.');
         }
         final segment = segments[chunk.sequence];
         if ((chunk.startSeconds - segment.startSeconds).abs() > 0.1 ||
             (chunk.durationSeconds - segment.durationSeconds).abs() > 0.1 ||
-            chunk.bytes != segment.bytes) {
+            chunk.bytes != segment.bytes ||
+            chunk.sha256 == null) {
           throw const FormatException(
             'Server chunk does not match this draft.',
           );
         }
-        existing[chunk.sequence] = chunk;
+        final file = await _checkedSegment(segment);
+        final digest = await sha256.bind(file.openRead()).single;
+        if (digest.toString() != chunk.sha256) {
+          throw const FormatException(
+            'Server chunk does not match this draft.',
+          );
+        }
+        existing.add(chunk.sequence);
+      }
+      _throwIfCancelled(cancellation);
+      if (created.state == RecordingSessionState.ready) {
+        if (existing.length != segments.length) {
+          throw const FormatException('Server session has unexpected chunks.');
+        }
+        complete = true;
+        return created;
       }
 
       var completedBytes = 0;
       for (var sequence = 0; sequence < segments.length; sequence++) {
         _throwIfCancelled(cancellation);
         final segment = segments[sequence];
-        if (existing.containsKey(sequence)) {
+        if (existing.contains(sequence)) {
           completedBytes += segment.bytes;
           onProgress?.call(completedBytes, totalBytes);
           continue;
         }
-        final file = File(segment.path);
-        if (file.parent.absolute.path != files.root.absolute.path ||
-            await file.length().catchError((_) => -1) != segment.bytes) {
-          throw const FormatException(
-            'Native segment is outside the private temporary directory.',
-          );
-        }
+        final file = await _checkedSegment(segment);
         await api.uploadSessionChunk(
           sessionId: draft.id,
           sequence: sequence,
           startSeconds: segment.startSeconds,
-          path: segment.path,
+          path: file.path,
           expectedBytes: segment.bytes,
           cancellation: cancellation,
           onProgress: (sent, requestBytes) {
@@ -182,6 +191,17 @@ class CapturedSessionUploader {
     } finally {
       if (complete) await files.removeDraftSegments(draft.id);
     }
+  }
+
+  Future<File> _checkedSegment(AudioSegment segment) async {
+    final file = File(segment.path);
+    if (file.parent.absolute.path != files.root.absolute.path ||
+        await file.length().catchError((_) => -1) != segment.bytes) {
+      throw const FormatException(
+        'Native segment is outside the private temporary directory.',
+      );
+    }
+    return file;
   }
 
   bool _isUuid(String value) => RegExp(

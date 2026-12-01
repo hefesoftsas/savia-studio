@@ -76,9 +76,9 @@ with the same session UUID and source list in the same owner and workspace scope
 returns the saved title and upload progress, even after a rename. Clients compare
 saved segment identities and send only pending audio. Each independently validated
 Ogg or M4A segment has an actual byte count, SHA-256, source, sequence, start and
-duration. When resuming, the desktop app checks the SHA-256 of every saved segment
-against the local draft before sending pending audio. A mismatch stops the upload
-and leaves the draft available locally.
+duration. When resuming, the desktop and mobile apps check the SHA-256 of every
+saved segment against the local draft before sending pending audio. A mismatch
+stops the upload and leaves the draft available locally.
 
 Conflicting retries are rejected. An exact retry still succeeds if the
 session was finalized in the meantime. A new segment racing with finalization is

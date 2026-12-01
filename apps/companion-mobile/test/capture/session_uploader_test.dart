@@ -5,6 +5,7 @@ import 'package:companion_mobile/capture/draft.dart';
 import 'package:companion_mobile/capture/session_uploader.dart';
 import 'package:companion_mobile/capture/temp_files.dart';
 import 'package:companion_mobile/recordings/session_models.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -42,7 +43,7 @@ void main() {
                   sequence: sequence,
                   start: sequence * 30.0,
                   duration: 30,
-                  bytes: 1,
+                  data: parts[sequence].data,
                 ),
             ],
           );
@@ -118,7 +119,9 @@ void main() {
       ]);
       final api = FakeSessionUploadApi()
         ..created = recordingSession(
-          chunks: [sessionChunk(sequence: 0, start: 0, duration: 30, bytes: 3)],
+          chunks: [
+            sessionChunk(sequence: 0, start: 0, duration: 30, data: [1, 2, 3]),
+          ],
         );
       final uploader = CapturedSessionUploader(
         api: api,
@@ -156,6 +159,84 @@ void main() {
     },
   );
 
+  for (final state in RecordingSessionState.values) {
+    test(
+      'checks saved audio bytes before accepting a ${state.name} session',
+      () async {
+        const id = '8b87d175-a584-4e3d-95cb-e96c84248e15';
+        final path = '${temp.path}/capture.m4a';
+        await File(path).writeAsBytes([9, 8, 7]);
+        final draft = RecordingDraft(
+          id: id,
+          path: path,
+          name: 'Meeting',
+          format: 'm4a',
+          bytes: 3,
+          durationSeconds: 60,
+          isCapture: true,
+        );
+        final segmenter = FakeSegmenter(files, [
+          (start: 0.0, duration: 30.0, data: [1, 2, 3]),
+          (start: 30.0, duration: 30.0, data: [4, 5, 6]),
+        ]);
+        RecordingSessionChunk saved(int sequence, List<int> data) =>
+            RecordingSessionChunk.fromJson({
+              'source': 'microphone',
+              'format': 'm4a',
+              'sequence': sequence,
+              'startSeconds': sequence * 30,
+              'durationSeconds': 30,
+              'bytes': data.length,
+              'sha256': sha256.convert(data).toString(),
+            });
+        final ready = state == RecordingSessionState.ready;
+        RecordingSession response(List<int> savedBytes) => recordingSession(
+          state: state,
+          durationSeconds: ready ? 60 : null,
+          chunks: [
+            if (ready) saved(0, [1, 2, 3]),
+            saved(1, savedBytes),
+          ],
+        );
+        final api = FakeSessionUploadApi()..created = response([1, 2, 3]);
+        final uploader = CapturedSessionUploader(
+          api: api,
+          segmenter: segmenter,
+          files: files,
+        );
+
+        await expectLater(
+          uploader.upload(draft, cancellation: CancelToken()),
+          throwsFormatException,
+        );
+        expect(api.uploads, isEmpty);
+        expect(api.finalizeCall, isNull);
+        expect(File(path).existsSync(), isTrue);
+        expect(segmenter.outputPaths, isNotEmpty);
+        expect(
+          segmenter.outputPaths.every((part) => File(part).existsSync()),
+          isTrue,
+        );
+
+        api.created = response([4, 5, 6]);
+        final result = await uploader.upload(
+          draft,
+          cancellation: CancelToken(),
+        );
+        expect(result.state, RecordingSessionState.ready);
+        expect(
+          api.uploads.map((upload) => upload.sequence),
+          ready ? <int>[] : [0],
+        );
+        expect(api.finalizeCall, ready ? null : (count: 2, duration: 60.0));
+        expect(
+          segmenter.outputPaths.every((part) => !File(part).existsSync()),
+          isTrue,
+        );
+      },
+    );
+  }
+
   test('cancellation does not finalize when all parts already exist', () async {
     final sourcePath = '${temp.path}/capture.m4a';
     await File(sourcePath).writeAsBytes([9, 8, 7]);
@@ -164,7 +245,9 @@ void main() {
     ]);
     final api = FakeSessionUploadApi()
       ..created = recordingSession(
-        chunks: [sessionChunk(sequence: 0, start: 0, duration: 30, bytes: 3)],
+        chunks: [
+          sessionChunk(sequence: 0, start: 0, duration: 30, data: [1, 2, 3]),
+        ],
       );
     final cancellation = CancelToken();
     api.onCreate = () => cancellation.cancel('user cancelled');
@@ -346,7 +429,7 @@ class FakeSessionUploadApi implements RecordingSessionUploadApi {
           sequence: sequence,
           start: startSeconds,
           duration: 12,
-          bytes: expectedBytes,
+          data: await File(path).readAsBytes(),
         ),
       ],
     );
@@ -392,12 +475,13 @@ RecordingSessionChunk sessionChunk({
   required int sequence,
   required double start,
   required double duration,
-  required int bytes,
+  required List<int> data,
 }) => RecordingSessionChunk(
   source: 'microphone',
   sequence: sequence,
   startSeconds: start,
   durationSeconds: duration,
-  bytes: bytes,
+  bytes: data.length,
   format: 'm4a',
+  sha256: sha256.convert(data).toString(),
 );

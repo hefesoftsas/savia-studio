@@ -2,6 +2,8 @@ import 'models.dart';
 
 enum RecordingSessionState { uploading, ready }
 
+final _sha256Pattern = RegExp(r'^[a-f0-9]{64}$');
+
 enum SessionJobStatus {
   idle,
   queued,
@@ -33,6 +35,7 @@ class RecordingSessionChunk {
     required this.durationSeconds,
     required this.bytes,
     this.format = 'ogg',
+    this.sha256,
   });
 
   final String source;
@@ -41,6 +44,7 @@ class RecordingSessionChunk {
   final double durationSeconds;
   final int bytes;
   final String format;
+  final String? sha256;
 
   factory RecordingSessionChunk.fromJson(Object? value) {
     if (value is! Map<String, dynamic> ||
@@ -57,6 +61,10 @@ class RecordingSessionChunk {
         (value['bytes'] as int) > 512 * 1024) {
       throw const FormatException();
     }
+    final hash = value['sha256'];
+    if (hash != null && (hash is! String || !_sha256Pattern.hasMatch(hash))) {
+      throw const FormatException();
+    }
     final chunk = RecordingSessionChunk(
       source: value['source'] as String,
       sequence: value['sequence'] as int,
@@ -64,6 +72,7 @@ class RecordingSessionChunk {
       durationSeconds: (value['durationSeconds'] as num).toDouble(),
       bytes: value['bytes'] as int,
       format: (value['format'] as String?) ?? 'ogg',
+      sha256: hash as String?,
     );
     if (chunk.startSeconds < 0 ||
         chunk.durationSeconds <= 0 ||
