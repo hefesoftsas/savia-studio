@@ -2,6 +2,10 @@ import { env } from "cloudflare:workers";
 import { opusFixture } from "./fixtures/companion-tone";
 import { describe, expect, it, vi } from "vitest";
 import { CompanionRecordings } from "../src/companion/recordings";
+import {
+  deleteTenantFiles,
+  tenantCompanionKeys,
+} from "../src/routes/tenant-purge";
 const bytes = opusFixture();
 const data = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
 const input = () => ({
@@ -216,6 +220,72 @@ describe("private compressed Companion recordings", () => {
       }
     },
   );
+
+  it("purges active and legacy recording leases with their stored tenant", async () => {
+    const bucket = env.DOCUMENTS;
+    const repo = new CompanionRecordings(bucket);
+    const ownerId = crypto.randomUUID();
+    const tenantId = 982057;
+    const access = { ownerId, tenantId, requireTenant: true };
+    const otherAccess = { ...access, tenantId: 982058 };
+    const save = async (scope: typeof access) => {
+      const payload = input();
+      await repo.save(scope, payload);
+      const audio = await repo.get(scope, payload.id);
+      await audio.body.cancel();
+      return {
+        id: payload.id,
+        audioKey: audio.key,
+        leaseKey: audio.key
+          .replace("companion/samples/", "companion/recording-leases/")
+          .replace(/\.ogg$/, ""),
+      };
+    };
+    const recording = await save(access);
+    const legacy = await save(access);
+    const other = await save(otherAccess);
+    await repo.withNotesLock(ownerId, other.id, async () => {});
+    await repo.remove(access, legacy.id);
+    await bucket.put(legacy.leaseKey, "released");
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const pending = repo.withNotesLock(ownerId, recording.id, async () => {
+      started.resolve();
+      await resume.promise;
+    });
+    try {
+      await Promise.race([started.promise, pending]);
+      const keys = await tenantCompanionKeys(bucket, tenantId);
+      expect(keys).toContain(recording.leaseKey);
+      expect(keys).toContain(legacy.leaseKey);
+      expect(keys).not.toContain(other.leaseKey);
+      expect((await bucket.head(recording.leaseKey))?.customMetadata).toEqual({
+        tenantId: String(tenantId),
+        expiresAt: expect.any(String),
+      });
+
+      expect((await bucket.head(other.leaseKey))?.customMetadata).toEqual({
+        tenantId: String(otherAccess.tenantId),
+      });
+
+      await deleteTenantFiles(bucket, keys, async () => {});
+      resume.resolve();
+      await pending;
+      expect(await bucket.head(recording.audioKey)).toBeNull();
+      expect(await bucket.head(recording.leaseKey)).toBeNull();
+      expect(await bucket.head(legacy.leaseKey)).toBeNull();
+      expect(await bucket.head(other.leaseKey)).not.toBeNull();
+    } finally {
+      resume.resolve();
+      await pending.catch(() => {});
+      await bucket.delete(
+        [recording, legacy, other].flatMap(({ audioKey, leaseKey }) => [
+          audioKey,
+          leaseKey,
+        ]),
+      );
+    }
+  });
 
   it.each(["sample", "import"] as const)(
     "confirms a stored %s after the upload reply from R2 is lost",

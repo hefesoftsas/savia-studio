@@ -1,4 +1,5 @@
 import { dialectFor } from "@savia/db/dialect";
+import { RECORDINGS_PREFIX, recordingLeaseKey } from "../companion/recordings";
 import {
   prepareForeignKeys,
   tableNames,
@@ -325,10 +326,13 @@ export async function tenantCompanionKeys(bucket: R2Bucket, id: number) {
         if (object.customMetadata?.tenantId !== String(id)) continue;
         keys.add(object.key);
         if (
-          object.key.startsWith("companion/samples/") &&
+          object.key.startsWith(RECORDINGS_PREFIX) &&
           object.key.endsWith(".ogg")
-        )
+        ) {
           keys.add(object.key.replace(/\.ogg$/, ".notes.json"));
+          // Older leases did not carry the tenant metadata of the audio.
+          keys.add(recordingLeaseKey(object.key));
+        }
       }
       if (!page.truncated) break;
       if (!page.cursor || seenCursors.has(page.cursor))

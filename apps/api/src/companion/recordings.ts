@@ -84,7 +84,11 @@ export const saveImportedRecordingSchema = z
   })
   .strict();
 const MAX_NOTES_BYTES = 128 * 1024;
-const RECORDINGS_PREFIX = "companion/samples/";
+export const RECORDINGS_PREFIX = "companion/samples/";
+export function recordingLeaseKey(audioKey: string) {
+  const ownerAndId = audioKey.slice(RECORDINGS_PREFIX.length, -".ogg".length);
+  return `companion/recording-leases/${ownerAndId}`;
+}
 // Transcription and summarization each have a 65-second provider timeout.
 const RECORDING_LEASE_MS = 180_000;
 const processingByBucket = new WeakMap<R2Bucket, Map<string, Promise<void>>>();
@@ -185,11 +189,16 @@ export class CompanionRecordings {
     this.processing.set(key, current);
     await previous;
     try {
-      await this.checkAudioAccess(owner, id);
+      const storedAudio = await this.checkAudioAccess(owner, id);
+      const tenantId = storedAudio.customMetadata?.tenantId;
+      const customMetadata = tenantId === undefined ? undefined : { tenantId };
       const bucket = this.storage();
-      const ownerAndId = key.slice(RECORDINGS_PREFIX.length, -".ogg".length);
-      const leaseKey = `companion/recording-leases/${ownerAndId}`;
-      const { etag, expiresAt } = await this.claimNotesLease(bucket, leaseKey);
+      const leaseKey = recordingLeaseKey(key);
+      const { etag, expiresAt } = await this.claimNotesLease(
+        bucket,
+        leaseKey,
+        customMetadata,
+      );
       try {
         // The audio may have been removed while the previous holder finished.
         const audio = await this.checkAudioAccess(owner, id);
@@ -199,7 +208,10 @@ export class CompanionRecordings {
       } finally {
         // Replacing the marker conditionally avoids releasing a newer lease.
         await bucket
-          .put(leaseKey, "released", { onlyIf: { etagMatches: etag } })
+          .put(leaseKey, "released", {
+            onlyIf: { etagMatches: etag },
+            customMetadata,
+          })
           .catch(() => {});
       }
     } finally {
@@ -207,7 +219,11 @@ export class CompanionRecordings {
       if (this.processing.get(key) === current) this.processing.delete(key);
     }
   }
-  private async claimNotesLease(bucket: R2Bucket, key: string) {
+  private async claimNotesLease(
+    bucket: R2Bucket,
+    key: string,
+    customMetadata?: Record<string, string>,
+  ) {
     try {
       const current = await bucket.head(key);
       const now = Date.now();
@@ -219,7 +235,7 @@ export class CompanionRecordings {
         onlyIf: current
           ? { etagMatches: current.etag }
           : { etagDoesNotMatch: "*" },
-        customMetadata: { expiresAt: String(expiresAt) },
+        customMetadata: { ...customMetadata, expiresAt: String(expiresAt) },
       });
       if (!claim) throw processingConflict();
       return { etag: claim.etag, expiresAt };

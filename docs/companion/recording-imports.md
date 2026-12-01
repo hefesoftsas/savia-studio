@@ -53,6 +53,8 @@ is preserved so deletion can be retried. If deletion fails, the recording stays
 in the list and can be retried. Deletion is disabled during uploads or processing.
 Savia retains an empty deletion marker for the old identifier so a delayed
 upload retry cannot restore the deleted audio.
+Deleting a workspace also clears the recording-processing and deletion markers
+for audio stored in that workspace.
 
 ## Access and privacy
 
