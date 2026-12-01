@@ -135,9 +135,11 @@ The agenda now reads selected day/week/month ranges. OAuth caches are keyed by
 the requested range; shared-source display caches also include the display
 timezone and keep at most sixteen ranges per client. Switching ranges cannot
 display a previous range's rows while the new range loads. Removing or modifying
-a source invalidates cached source ranges. When a refresh finds that a shared
-source is hidden, removed, or no longer accessible, its events are dropped from
-all cached ranges. Events from other sources remain available. A confirmed
+a source invalidates cached source ranges. A confirmed addition or edit updates
+the source list immediately, even when its next refresh fails. Hiding a source
+removes its events as soon as the server confirms the change. When a refresh
+finds that a shared source is hidden, removed, or no longer accessible, its
+events are dropped from all cached ranges. Events from other sources remain available. A confirmed
 Google Calendar or Outlook visibility change stays in effect while an earlier
 preference request finishes. Calendar events from that refresh can still
 update. Session/identity events clear private state and obsolete responses

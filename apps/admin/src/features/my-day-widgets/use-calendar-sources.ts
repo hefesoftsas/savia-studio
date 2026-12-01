@@ -315,7 +315,7 @@ export function useCalendarSources(
       throw new Error(t("Los calendarios compartidos no están disponibles."));
     return client;
   };
-  const mutate = async <T>(action: () => Promise<T>): Promise<T> => {
+  const mutateSource = async (action: () => Promise<CalendarSource>) => {
     const session = generation;
     const result = await action();
     if (session !== generation)
@@ -326,13 +326,28 @@ export function useCalendarSources(
     if (client) cache.delete(client);
     revision.current++;
     pending.current = null;
+    const snapshot = current.current;
+    const sources = [...snapshot.sources];
+    const index = sources.findIndex((source) => source.id === result.id);
+    if (index === -1) sources.push(result);
+    else sources[index] = result;
+    const errors = { ...snapshot.errors };
+    if (!result.visible) delete errors[result.id];
+    latestPublish.current({
+      ...snapshot,
+      sources,
+      events: result.visible
+        ? snapshot.events
+        : snapshot.events.filter((event) => event.sourceId !== result.id),
+      errors,
+    });
     await latestRefresh.current(false);
     return result;
   };
   const addSource = (input: CreateCalendarSourceInput) =>
-    mutate(() => requireClient().createCalendarSource(input));
+    mutateSource(() => requireClient().createCalendarSource(input));
   const updateSource = (id: string, input: UpdateCalendarSourceInput) =>
-    mutate(() => requireClient().updateCalendarSource(id, input));
+    mutateSource(() => requireClient().updateCalendarSource(id, input));
   const removeSource = async (id: string) => {
     const session = generation;
     await requireClient().deleteCalendarSource(id);
@@ -354,7 +369,7 @@ export function useCalendarSources(
     if (interruptedRead) void latestRefresh.current(interruptedRead.force);
   };
   const refreshSource = (id: string) =>
-    mutate(() => requireClient().refreshCalendarSource(id));
+    mutateSource(() => requireClient().refreshCalendarSource(id));
   const savePreferences = async (preferences: CalendarPreferences) => {
     const session = generation;
     const saved = await requireClient().saveCalendarPreferences(preferences);

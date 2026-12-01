@@ -131,6 +131,78 @@ describe("shared calendar lifecycle", () => {
       refresh: false,
     });
   });
+  it("keeps a confirmed source edit when the calendar list cannot refresh", async () => {
+    const service = client();
+    const other = { ...source, id: "personal" };
+    const otherEvent = { ...event, id: "reminder", sourceId: other.id };
+    const page = (item: CalendarOccurrence): CalendarSourceEvents => ({
+      data: [item],
+      stale: false,
+      error: null,
+      lastSyncedAt: null,
+    });
+    vi.mocked(service.listCalendarSources).mockResolvedValue([source, other]);
+    vi.mocked(service.listCalendarSourceEvents).mockImplementation(async (id) =>
+      page(id === source.id ? event : otherEvent),
+    );
+    const { result } = renderHook(() => useCalendarSources(service, range));
+    await waitFor(() => expect(result.current.events).toHaveLength(2));
+
+    let finishOldRead!: (value: CalendarSourceEvents) => void;
+    vi.mocked(service.listCalendarSourceEvents).mockImplementation(
+      async (id) =>
+        id === source.id
+          ? new Promise((resolve) => {
+              finishOldRead = resolve;
+            })
+          : page(otherEvent),
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = result.current.refresh();
+    });
+    await waitFor(() => expect(finishOldRead).toBeTypeOf("function"));
+
+    const saved = { ...source, name: "Hidden team", visible: false };
+    vi.mocked(service.updateCalendarSource).mockResolvedValue(saved);
+    vi.mocked(service.listCalendarSources).mockRejectedValue(
+      new Error("List offline"),
+    );
+    await act(async () => {
+      await result.current.updateSource(source.id, {
+        name: saved.name,
+        visible: false,
+      });
+      finishOldRead(page(event));
+      await refresh;
+    });
+
+    expect(result.current.sources).toEqual([saved, other]);
+    expect(result.current.events).toEqual([otherEvent]);
+    expect(result.current.errors._sources).toBe("List offline");
+  });
+  it("shows a newly added source after the calendar list fails to refresh", async () => {
+    const service = client();
+    const added = { ...source, id: "community", name: "Community" };
+    vi.mocked(service.createCalendarSource).mockResolvedValue(added);
+    const { result } = renderHook(() => useCalendarSources(service, range));
+    await waitFor(() => expect(result.current.events).toEqual([event]));
+
+    vi.mocked(service.listCalendarSources).mockRejectedValue(
+      new Error("List offline"),
+    );
+    await act(async () => {
+      await result.current.addSource({
+        kind: "subscription",
+        name: added.name,
+        url: "https://calendar.test/community.ics",
+      });
+    });
+
+    expect(result.current.sources).toEqual([source, added]);
+    expect(result.current.events).toEqual([event]);
+    expect(result.current.errors._sources).toBe("List offline");
+  });
   it.each(["old data", "error"])(
     "preserves a confirmed visibility change when a pending read returns %s",
     async (outcome) => {
