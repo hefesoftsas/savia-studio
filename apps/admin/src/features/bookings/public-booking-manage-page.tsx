@@ -421,7 +421,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       );
       if (
         nextReservation.id !== bootstrap.reservation.id ||
-        nextReservation.version < bootstrap.reservation.version ||
+        nextReservation.version <= bootstrap.reservation.version ||
         nextReservation.status !== "cancelled"
       )
         throw new Error("Cancellation was not confirmed");
@@ -491,7 +491,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       );
       if (
         nextReservation.id !== bootstrap.reservation.id ||
-        nextReservation.version < bootstrap.reservation.version ||
+        nextReservation.version <= bootstrap.reservation.version ||
         !isConfirmedAt(nextReservation, requestedTime.startsAt)
       )
         throw new Error("The requested reschedule was not confirmed");
@@ -504,7 +504,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       if (deferThrottledWrite(requestError)) return;
       const apiError = requestError as ApiError | undefined;
       const status = apiError?.status;
-      const conflict = status === 404 || status === 409;
+      const conflict = status === 409 || isAppointmentUnavailable(apiError);
       const failureMessage =
         "This booking could not be rescheduled. Refresh the times and retry.";
       if (status !== undefined && status < 500 && status !== 408 && !conflict) {
