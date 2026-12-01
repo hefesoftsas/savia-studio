@@ -990,15 +990,32 @@ export class CompanionSessions {
       const savedTranscripts = Object.keys(manifest.job.transcripts).length;
       const requestedLanguage =
         parsed.data.language ??
-        (savedTranscripts > 0 ? currentLanguage : "auto");
-      const switchLanguage =
-        savedTranscripts > 0 && requestedLanguage !== currentLanguage;
+        (manifest.job.status === "idle" && savedTranscripts === 0
+          ? "auto"
+          : currentLanguage);
+      const languageChanged = requestedLanguage !== currentLanguage;
+      if (languageChanged && manifest.job.lease)
+        throw new CompanionError(
+          "PROCESSING_CONFLICT",
+          "The transcription language cannot change while a processing step is in progress.",
+          409,
+        );
+      const switchLanguage = savedTranscripts > 0 && languageChanged;
       if (switchLanguage && !parsed.data.retranscribe)
         throw new CompanionError(
           "RETRANSCRIBE_REQUIRED",
           currentLanguage === "auto"
             ? `This session already has an automatically detected transcript. Confirm retranscription to force ${requestedLanguage}; saved results are replaced and provider usage may be billed again.`
             : `This session already has a transcript in ${currentLanguage}. Confirm retranscription to switch to ${requestedLanguage}; saved results are replaced and provider usage may be billed again.`,
+          409,
+        );
+      const retryRequired =
+        manifest.job.status === "needs_attention" ||
+        manifest.job.status === "cancelled";
+      if (retryRequired && !parsed.data.retryAmbiguous)
+        throw new CompanionError(
+          "PROCESSING_RECONCILIATION_REQUIRED",
+          "Confirm retry after checking provider usage.",
           409,
         );
       if (switchLanguage) {
@@ -1017,16 +1034,7 @@ export class CompanionSessions {
           "This session cannot be processed in its current state.",
           409,
         );
-      } else if (
-        manifest.job.status === "needs_attention" ||
-        manifest.job.status === "cancelled"
-      ) {
-        if (!parsed.data.retryAmbiguous)
-          throw new CompanionError(
-            "PROCESSING_RECONCILIATION_REQUIRED",
-            "Confirm retry after checking provider usage.",
-            409,
-          );
+      } else if (retryRequired) {
         manifest.job.runId = crypto.randomUUID();
         manifest.job.lease = null;
         manifest.job.error = undefined;
@@ -1045,9 +1053,7 @@ export class CompanionSessions {
             : "summarizing";
         manifest.job.error = undefined;
       }
-      if (!switchLanguage && savedTranscripts === 0) {
-        // No transcripts yet: an explicit choice is honored immediately,
-        // otherwise a fresh run starts in detection mode.
+      if (savedTranscripts === 0) {
         manifest.job.language = requestedLanguage;
       }
       manifest.job.totalChunks = manifest.chunks.length;

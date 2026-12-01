@@ -1,7 +1,7 @@
 import { requireOAuthScope } from "../src/auth/oauth-resource";
 import { env } from "cloudflare:workers";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerCompanionRoutes } from "../src/companion/routes";
 import { CompanionSessions } from "../src/companion/sessions";
 import { CompanionSessionJobs } from "../src/companion/session-jobs";
@@ -220,6 +220,7 @@ async function processUntilComplete(
   ownerId: string,
   id: string,
 ) {
+  const access = { ownerId, tenantId: 101, requireTenant: true };
   const engine = new CompanionSessionJobs(
     sessions,
     service,
@@ -229,12 +230,9 @@ async function processUntilComplete(
     }),
   );
   for (let attempt = 0; attempt < 10; attempt++) {
-    const state = await sessions.get(
-      { ownerId, tenantId: 101, requireTenant: true },
-      id,
-    );
+    const state = await sessions.get(access, id);
     if (state.job.status === "complete") return state;
-    await engine.processOne();
+    await engine.process(access, id);
   }
   throw new Error("Session processing did not complete");
 }
@@ -405,6 +403,14 @@ describe("Companion session transcription language", () => {
     await expect(queued.json()).resolves.toMatchObject({
       job: { status: "queued", language: "en" },
     });
+    const repeated = await instance.request(
+      `/v1/companion/sessions/${id}/notes`,
+      { method: "POST", headers, body: JSON.stringify({ consent: true }) },
+    );
+    expect(repeated.status).toBe(200);
+    await expect(repeated.json()).resolves.toMatchObject({
+      job: { status: "queued", language: "en" },
+    });
     await processUntilComplete(sessions, service, "session-audio-member", id);
     expect(languages).toEqual(["en"]);
 
@@ -433,6 +439,144 @@ describe("Companion session transcription language", () => {
       other,
     );
     expect(languages).toEqual(["en", undefined]);
+  });
+
+  it("keeps every chunk in the chosen language while a request is in flight", async () => {
+    const languages: unknown[] = [];
+    const service = mockService(languages);
+    const transcribe = service.transcribe.bind(service);
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.spyOn(service, "transcribe").mockImplementationOnce(async (...args) => {
+      started.resolve();
+      await finish.promise;
+      return transcribe(...args);
+    });
+    const instance = app(service);
+    const sessions = new CompanionSessions(env.DOCUMENTS);
+    const access = {
+      ownerId: "session-audio-member",
+      tenantId: 101,
+      requireTenant: true,
+    };
+    const id = crypto.randomUUID();
+    await uploadSession(
+      instance,
+      id,
+      [0, 1].map((sequence) => ({
+        source: "microphone",
+        sequence,
+        startSeconds: sequence * 30,
+        data: oggData(),
+        format: "ogg",
+      })),
+    );
+    const headers = {
+      ...tenantHeaders(101),
+      "content-type": "application/json",
+    };
+    const notes = `/v1/companion/sessions/${id}/notes`;
+    const queued = await instance.request(notes, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ consent: true, language: "en" }),
+    });
+    expect(queued.status).toBe(200);
+
+    const engine = new CompanionSessionJobs(sessions, service, async () => ({
+      apiKey: "test-key",
+      model: "test/summary",
+    }));
+    const processing = engine.process(access, id);
+    try {
+      await Promise.race([started.promise, processing]);
+      expect(service.transcribe).toHaveBeenCalledOnce();
+      const conflict = await instance.request(notes, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          consent: true,
+          language: "fr",
+          retranscribe: true,
+        }),
+      });
+      expect(conflict.status).toBe(409);
+      await expect(conflict.json()).resolves.toMatchObject({
+        error: { code: "PROCESSING_CONFLICT" },
+      });
+    } finally {
+      finish.resolve();
+      await processing;
+    }
+    const completed = await processUntilComplete(
+      sessions,
+      service,
+      access.ownerId,
+      id,
+    );
+    expect(completed.job.language).toBe("en");
+    expect(languages).toEqual(["en", "en"]);
+  });
+
+  it("requires the retry acknowledgement when changing a cancelled run's language", async () => {
+    const service = mockService([]);
+    const instance = app(service);
+    const sessions = new CompanionSessions(env.DOCUMENTS);
+    const access = {
+      ownerId: "session-audio-member",
+      tenantId: 101,
+      requireTenant: true,
+    };
+    const id = crypto.randomUUID();
+    await uploadSession(instance, id, [
+      {
+        source: "microphone",
+        sequence: 0,
+        startSeconds: 0,
+        data: oggData(),
+        format: "ogg",
+      },
+    ]);
+    await sessions.requestProcessing(access, id, {
+      consent: true,
+      language: "en",
+    });
+    const engine = new CompanionSessionJobs(sessions, service, async () => ({
+      apiKey: "test-key",
+      model: "test/summary",
+    }));
+    await engine.process(access, id);
+    const cancelled = await sessions.cancelProcessing(access, id);
+    expect(cancelled.job.completedChunks).toBe(1);
+
+    const headers = {
+      ...tenantHeaders(101),
+      "content-type": "application/json",
+    };
+    const notes = `/v1/companion/sessions/${id}/notes`;
+    const input = { consent: true, language: "fr", retranscribe: true };
+    const rejected = await instance.request(notes, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(input),
+    });
+    expect(rejected.status).toBe(409);
+    await expect(rejected.json()).resolves.toMatchObject({
+      error: { code: "PROCESSING_RECONCILIATION_REQUIRED" },
+    });
+    expect(await sessions.get(access, id)).toMatchObject({
+      job: { status: "cancelled", language: "en", completedChunks: 1 },
+    });
+
+    const accepted = await instance.request(notes, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...input, retryAmbiguous: true }),
+    });
+    expect(accepted.status).toBe(200);
+    await expect(accepted.json()).resolves.toMatchObject({
+      job: { status: "queued", language: "fr", completedChunks: 0 },
+    });
   });
 
   it("replaces saved results only with explicit retranscription consent", async () => {
