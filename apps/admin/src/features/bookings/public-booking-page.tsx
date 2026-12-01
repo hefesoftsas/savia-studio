@@ -21,7 +21,11 @@ import {
   publicBookingRequest as publicRequest,
   type PublicBookingApiError,
 } from "./public-booking-request";
-import type { BookingLinkScope, BookingSelection } from "./booking-types";
+import {
+  publicBookingSlotSchema,
+  type BookingLinkScope,
+  type BookingSelection,
+} from "./booking-types";
 import {
   BookingConference,
   type BookingConferenceState,
@@ -72,9 +76,7 @@ type UnconfirmedBooking = BookingSubmission & { needsVerification: boolean };
 type BookingLimit = { daily: boolean; retryAt?: number };
 
 const bookingConfirmation = z.object({
-  reservation: z.object({
-    startsAt: z.iso.datetime({ offset: true }),
-    endsAt: z.iso.datetime({ offset: true }),
+  reservation: publicBookingSlotSchema.extend({
     status: z.enum(["confirmed", "cancelled"]),
     conference: z
       .object({

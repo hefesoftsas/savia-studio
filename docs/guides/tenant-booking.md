@@ -185,6 +185,8 @@ After a timeout or server error, retrying from the review step also uses fresh
 verification and preserves the original request key.
 
 Returning from the review step refreshes availability for the selected month. If availability cannot be loaded, retry to check the previously selected time. The form only lets you continue once it confirms that the time is still available.
+If the calendar receives an invalid schedule, it keeps the selected time
+pending and asks the customer to retry the availability check.
 If an availability request reaches the rate limit, the calendar keeps the
 selected month and display time zone. It pauses availability requests until
 the server's retry time, then prompts the customer to retry. The public booking
