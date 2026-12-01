@@ -1,5 +1,5 @@
 diff --git a/dist/ical.js b/dist/ical.js
-index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfcc1acbcdd 100644
+index be2228f64159a784e9c4550cf121c3deb62d608d..0a3eb17bbada3a62c4519c50ef31dd5d747ee007 100644
 --- a/dist/ical.js
 +++ b/dist/ical.js
 @@ -874,11 +874,7 @@ class Time {
@@ -184,7 +184,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
        valid = 1;
  
        switch (this.rule.freq) {
-@@ -4543,13 +4607,260 @@ class RecurIterator {
+@@ -4543,13 +4607,268 @@ class RecurIterator {
        this.next(true);
      }
  
@@ -237,6 +237,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
 +
 +    let first = this.next_setpos();
 +    if (!first) {
++      if (this.completed) return;
 +      throw new InvalidRecurrenceRuleError();
 +    }
 +    this.last = first;
@@ -296,6 +297,13 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
 +        return false;
 +      }
 +      first = first.clone();
++    }
++
++    // Rank whole periods. A period whose first candidate is out of range
++    // cannot contribute anything, even when the caller looks ahead.
++    if (this.rule.stopBeforeBySetPosPeriod?.(first)) {
++      this.completed = true;
++      return false;
 +    }
 +
 +    // Only the instances BYSETPOS can name are worth holding on to: the first
@@ -448,7 +456,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
    }
  
    next_second() {
-@@ -4840,22 +5151,6 @@ class RecurIterator {
+@@ -4840,22 +5159,6 @@ class RecurIterator {
        data_valid = this._byDayAndMonthDay();
      } else if (this.has_by_data("BYDAY")) {
        let daysInMonth = Time.daysInMonth(this.last.month, this.last.year);
@@ -471,7 +479,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
  
        data_valid = 0;
        let day;
-@@ -4863,27 +5158,15 @@ class RecurIterator {
+@@ -4863,27 +5166,15 @@ class RecurIterator {
          this.last.day = day;
  
          if (this.is_day_in_byday(this.last)) {
@@ -502,7 +510,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
        }
      } else if (this.has_by_data("BYMONTHDAY")) {
        this.by_indices.BYMONTHDAY++;
-@@ -4981,8 +5264,13 @@ class RecurIterator {
+@@ -4981,8 +5272,13 @@ class RecurIterator {
    }
  
    next_year() {
@@ -517,7 +525,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
      }
  
      if (this.days.length == 0 || ++this.days_index == this.days.length) {
-@@ -5004,11 +5292,23 @@ class RecurIterator {
+@@ -5004,11 +5300,23 @@ class RecurIterator {
      return this._nextByYearDay();
    }
  
@@ -542,7 +550,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
        return 0;
      }
  
-@@ -5249,47 +5549,30 @@ class RecurIterator {
+@@ -5249,47 +5557,30 @@ class RecurIterator {
          t.day = daysInMonth;
          let last_dow = t.dayOfWeek();
  
@@ -610,7 +618,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
              }
            }
          }
-@@ -5437,23 +5720,6 @@ class RecurIterator {
+@@ -5437,23 +5728,6 @@ class RecurIterator {
      return 0;
    }
  
@@ -634,7 +642,7 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
    sort_byday_rules(aRules) {
      for (let i = 0; i < aRules.length; i++) {
        for (let j = 0; j < i; j++) {
-@@ -5540,6 +5806,12 @@ class RecurIterator {
+@@ -5540,6 +5814,12 @@ class RecurIterator {
      result.by_indices = this.by_indices;
      result.occurrence_number = this.occurrence_number;
  
@@ -647,6 +655,19 @@ index be2228f64159a784e9c4550cf121c3deb62d608d..cd41d17333a073ceba6cedbdc2fedbfc
      return result;
    }
  }
+diff --git a/dist/types/recur.d.ts b/dist/types/recur.d.ts
+index 5b8f186c5127edd1824ef92997957b069bb0aa28..3ec751e7c4090703e3a11e27c49e645c4f1123a6 100644
+--- a/dist/types/recur.d.ts
++++ b/dist/types/recur.d.ts
+@@ -14,6 +14,8 @@ export type frequencyValues = import("./types.js").frequencyValues;
+  * @memberof ICAL
+  */
+ declare class Recur {
++    /** Stop before expanding a BYSETPOS period whose first candidate is beyond the caller's range. */
++    stopBeforeBySetPosPeriod?: (firstCandidate: Time) => boolean;
+     /**
+      * Creates a new {@link ICAL.Recur} instance from the passed string.
+      *
 diff --git a/dist/types/recur_iterator.d.ts b/dist/types/recur_iterator.d.ts
 index 4fb5453dc434ca4d84689ccedff22538f3ea7fa8..e0d590fb4c00e58b096a6f621f9112ce24689d8f 100644
 --- a/dist/types/recur_iterator.d.ts
@@ -660,7 +681,7 @@ index 4fb5453dc434ca4d84689ccedff22538f3ea7fa8..e0d590fb4c00e58b096a6f621f9112ce
          BYSECOND: number;
          BYMINUTE: number;
 diff --git a/lib/ical/recur_iterator.js b/lib/ical/recur_iterator.js
-index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fce567ed71 100644
+index 3cb85c14beb656ce01983c32d704037b9021cd97..39eeac671e2ca4873bf9e9e4f9666131e71a6328 100644
 --- a/lib/ical/recur_iterator.js
 +++ b/lib/ical/recur_iterator.js
 @@ -24,6 +24,8 @@ import Time from "./time.js";
@@ -778,7 +799,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
        valid = 1;
  
        switch (this.rule.freq) {
-@@ -459,13 +523,260 @@ class RecurIterator {
+@@ -459,13 +523,268 @@ class RecurIterator {
        this.next(true);
      }
  
@@ -831,6 +852,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
 +
 +    let first = this.next_setpos();
 +    if (!first) {
++      if (this.completed) return;
 +      throw new InvalidRecurrenceRuleError();
 +    }
 +    this.last = first;
@@ -890,6 +912,13 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
 +        return false;
 +      }
 +      first = first.clone();
++    }
++
++    // Rank whole periods. A period whose first candidate is out of range
++    // cannot contribute anything, even when the caller looks ahead.
++    if (this.rule.stopBeforeBySetPosPeriod?.(first)) {
++      this.completed = true;
++      return false;
 +    }
 +
 +    // Only the instances BYSETPOS can name are worth holding on to: the first
@@ -1042,7 +1071,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
    }
  
    next_second() {
-@@ -756,22 +1067,6 @@ class RecurIterator {
+@@ -756,22 +1075,6 @@ class RecurIterator {
        data_valid = this._byDayAndMonthDay();
      } else if (this.has_by_data("BYDAY")) {
        let daysInMonth = Time.daysInMonth(this.last.month, this.last.year);
@@ -1065,7 +1094,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
  
        data_valid = 0;
        let day;
-@@ -779,27 +1074,15 @@ class RecurIterator {
+@@ -779,27 +1082,15 @@ class RecurIterator {
          this.last.day = day;
  
          if (this.is_day_in_byday(this.last)) {
@@ -1096,7 +1125,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
        }
      } else if (this.has_by_data("BYMONTHDAY")) {
        this.by_indices.BYMONTHDAY++;
-@@ -897,8 +1180,13 @@ class RecurIterator {
+@@ -897,8 +1188,13 @@ class RecurIterator {
    }
  
    next_year() {
@@ -1111,7 +1140,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
      }
  
      if (this.days.length == 0 || ++this.days_index == this.days.length) {
-@@ -920,11 +1208,23 @@ class RecurIterator {
+@@ -920,11 +1216,23 @@ class RecurIterator {
      return this._nextByYearDay();
    }
  
@@ -1136,7 +1165,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
        return 0;
      }
  
-@@ -1169,47 +1469,30 @@ class RecurIterator {
+@@ -1169,47 +1477,30 @@ class RecurIterator {
          t.day = daysInMonth;
          let last_dow = t.dayOfWeek();
  
@@ -1205,7 +1234,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
              }
            }
          }
-@@ -1359,23 +1642,6 @@ class RecurIterator {
+@@ -1359,23 +1650,6 @@ class RecurIterator {
      return 0;
    }
  
@@ -1229,7 +1258,7 @@ index 3cb85c14beb656ce01983c32d704037b9021cd97..197251c4017d91558b0f3d84459d14fc
    sort_byday_rules(aRules) {
      for (let i = 0; i < aRules.length; i++) {
        for (let j = 0; j < i; j++) {
-@@ -1462,6 +1728,12 @@ class RecurIterator {
+@@ -1462,6 +1736,12 @@ class RecurIterator {
      result.by_indices = this.by_indices;
      result.occurrence_number = this.occurrence_number;
  

@@ -613,13 +613,15 @@ function expandCalendarOccurrences(
 
   // Compare wall times with enough margin to cover any source timezone offset.
   const originalStartCutoff = to + 2 * dayMs;
+  const isPastCutoff = (time: ICAL.Time) =>
+    wallTimeEpoch(time) >= originalStartCutoff;
 
   for (const master of masterByUid.values()) {
     if (propertyText(master, "status") === "CANCELLED") continue;
     const startZone = propertyZone(master, "dtstart");
     const additions = new Map<string, ExplicitRecurrenceDate>();
     for (const date of explicitRecurrenceDates(master.component, "rdate")) {
-      if (wallTimeEpoch(date.time) >= originalStartCutoff) continue;
+      if (isPastCutoff(date.time)) continue;
       countStep();
       const key = recurrenceKey(date.time, date.zone);
       const previous = additions.get(key);
@@ -669,7 +671,11 @@ function expandCalendarOccurrences(
     }
 
     // Explicit dates and detached changes can precede the rule's start.
-    if (wallTimeEpoch(master.startDate) < originalStartCutoff) {
+    if (!isPastCutoff(master.startDate)) {
+      for (const property of master.component.getAllProperties("rrule")) {
+        const rule = property.getFirstValue() as ICAL.Recur;
+        if (rule.parts.BYSETPOS) rule.stopBeforeBySetPosPeriod = isPastCutoff;
+      }
       const withinLimit = prepareRecurrenceLimit(
         master,
         embeddedTimeZones,

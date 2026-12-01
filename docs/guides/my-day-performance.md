@@ -154,7 +154,8 @@ historical dates. Leap-day series count only February 29 dates in Gregorian
 leap years.
 Rules with `BYSETPOS` select positions within their recurrence period before
 applying `COUNT` or `UNTIL`. Internal candidates count toward the same expansion
-limit as returned occurrences.
+limit as returned occurrences. Periods are ranked as a whole, and expansion can
+skip a period when its earliest candidate is beyond the requested range.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.

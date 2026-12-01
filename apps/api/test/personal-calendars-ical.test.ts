@@ -260,12 +260,15 @@ describe("iCalendar expansion", () => {
     },
   );
 
-  function densePositionRule() {
+  function densePositionRule(
+    dates = "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1,2",
+    count = 1,
+  ) {
     const hours = Array.from({ length: 24 }, (_, index) => index).join(",");
     const parts = Array.from({ length: 60 }, (_, index) => index).join(",");
     return (
-      `RRULE:FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1,2;BYHOUR=${hours};` +
-      `BYMINUTE=${parts};BYSECOND=${parts};BYSETPOS=-1;COUNT=1`
+      `RRULE:${dates};BYHOUR=${hours};` +
+      `BYMINUTE=${parts};BYSECOND=${parts};BYSETPOS=-1;COUNT=${count}`
     );
   }
 
@@ -311,6 +314,50 @@ describe("iCalendar expansion", () => {
     expect(result.map((entry) => entry.startsAt)).toEqual([
       "2025-12-02T09:00:00.000Z",
     ]);
+  });
+
+  it("keeps a position inside the range when the next period is outside it", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:dense-position-window",
+          "DTSTART:20260701T235959Z",
+          densePositionRule("FREQ=MONTHLY;BYMONTHDAY=1", 2),
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-07-01T23:59:00Z",
+        to: "2026-07-02T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "2026-07-01T23:59:59.000Z",
+    ]);
+  });
+
+  it("ranks a complete period when some candidates are after the range", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:partial-position-window",
+          "DTSTART:20260120T090000Z",
+          "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,2,20;BYSETPOS=-1",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-07-01T00:00:00Z",
+        to: "2026-07-03T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toEqual([]);
   });
 
   it("preserves sparse timed rules without a position filter", () => {
