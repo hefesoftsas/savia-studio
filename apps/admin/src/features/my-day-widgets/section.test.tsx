@@ -377,6 +377,12 @@ describe("MyDayWidgetsSection", () => {
       expect(first).toHaveTextContent("POL-001");
       expect(summarySignal?.aborted).toBe(false);
     });
+    expect(second).not.toHaveTextContent("Vigente");
+    expect(
+      apiClient.get.mock.calls.filter(([path]) =>
+        path.endsWith("/api/objects"),
+      ),
+    ).toHaveLength(1);
     const readsBeforeMove = apiClient.get.mock.calls.length;
     expect(recordReadCount()).toBe(3);
     await user.click(

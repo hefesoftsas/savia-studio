@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
+import { loadSaviaRequestWorkspace } from "@/route-modules";
 import { useSaviaRequestWorkspace } from "./savia-request-provider";
 import { SaviaRequestScopeBar } from "./savia-request-scope-bar";
 
@@ -11,7 +12,7 @@ const SaviaRequestDocs = lazy(async () => {
   return { default: module.SaviaRequestDocs };
 });
 const SaviaRequestWorkspace = lazy(async () => {
-  const module = await import("./savia-request-workspace");
+  const module = await loadSaviaRequestWorkspace();
   return { default: module.SaviaRequestWorkspace };
 });
 

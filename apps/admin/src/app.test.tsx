@@ -52,7 +52,7 @@ function createServices(
       getAuthorizeUrl: vi
         .fn()
         .mockReturnValue("http://127.0.0.1:8787/api/auth/admin/authorize"),
-      getAccessToken: vi.fn(),
+      getAccessToken: vi.fn().mockResolvedValue(null),
       getIdentity: vi.fn(),
       getPermissions: vi.fn(),
     },
@@ -559,7 +559,9 @@ describe("App", () => {
     await screen.findByRole("heading", { name: "Integraciones" });
     await user.click(screen.getByRole("button", { name: "Abrir asistente" }));
 
-    expect(await screen.findByLabelText("Tenant activo")).toHaveValue("101");
+    expect(
+      await screen.findByLabelText("Tenant activo", {}, { timeout: 5_000 }),
+    ).toHaveValue("101");
   });
 
   it("keeps the signed-in account menu in the sidebar", async () => {

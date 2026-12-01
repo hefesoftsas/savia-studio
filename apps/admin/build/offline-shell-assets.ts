@@ -3,6 +3,7 @@
 const operationalRoutes = [
   "/src/app.tsx",
   "/pwa/register-service-worker.ts",
+  "/local-data/workspace-runtime.ts",
   "/studio/studio-page.tsx",
   "/studio-engine/app.tsx",
   "/studio-engine/records.tsx",

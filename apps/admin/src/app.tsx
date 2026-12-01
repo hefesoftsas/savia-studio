@@ -8,6 +8,7 @@ import {
 } from "@/features/workspace-options/workspace-option-availability";
 import { workspaceOptionMessages } from "@/features/workspace-options/messages";
 import { officeSuiteMessages } from "@/features/office-suite/messages";
+import { prefetchWidgetCatalogs } from "@/features/my-day-widgets/catalog-read";
 import { useMessages } from "@/i18n/core";
 import { uiMessages } from "@/i18n/locales/ui";
 import { loadingMessages } from "@/i18n/locales/loading";
@@ -36,15 +37,27 @@ import {
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createAdminQueryClient } from "./queries/query-policy";
 import {
+  getSessionGeneration,
   usePrincipalGeneration,
   useSessionGeneration,
 } from "./auth/session-scope";
-import { useSessionReadsPaused } from "./auth/logout-progress";
+import {
+  getSessionReadsPaused,
+  useSessionReadsPaused,
+} from "./auth/logout-progress";
 import { OAuthCallbackError, type CallbackResult } from "./auth/auth-session";
 import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { readBookingRouteQuery } from "@savia/tenant-host/bookings-route";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
 import { preloadRouteModules } from "@/route-preload";
+import {
+  getLoadedMyDayPage,
+  loadLocalWorkspaceRuntime,
+  loadMyDayPage,
+  loadSaviaRequestWorkspace,
+  loadStudioEngine,
+  opensMyDay,
+} from "@/route-modules";
 import { tenants } from "@/features/tenants";
 import { users } from "@/features/users";
 import { PasswordResetPage } from "@/features/users/password-reset-page";
@@ -294,10 +307,6 @@ function CompanionRecordingsRoute({ services }: { services: AppServices }) {
     </WorkspaceOptionAccess>
   );
 }
-const MyDayPage = lazy(async () => {
-  const module = await import("@/features/personal-integrations/my-day-page");
-  return { default: module.MyDayPage };
-});
 const ServiceCredentialsPage = lazy(async () => {
   const module = await import("@/features/service-credentials");
   return { default: module.ServiceCredentialsPage };
@@ -322,6 +331,16 @@ function SaviaRequestRoute({
   docs?: boolean;
 }) {
   const translate = useTranslate();
+  const readsPaused = useSessionReadsPaused();
+  const { canAccess } = useCanAccess({
+    resource: "savia-request",
+    action: "list",
+  });
+  useEffect(() => {
+    if (!docs && canAccess && !readsPaused) {
+      void loadSaviaRequestWorkspace().catch(() => undefined);
+    }
+  }, [canAccess, docs, readsPaused]);
   return (
     <Suspense
       fallback={
@@ -338,6 +357,15 @@ function SaviaRequestRoute({
 }
 
 function StudioRoute({ services }: { services: AppServices }) {
+  const readsPaused = useSessionReadsPaused();
+  const { canAccess } = useCanAccess({ resource: "studio", action: "list" });
+  useEffect(() => {
+    if (canAccess && !readsPaused) {
+      void loadStudioEngine().catch(() => undefined);
+      if (services.localData)
+        void loadLocalWorkspaceRuntime().catch(() => undefined);
+    }
+  }, [canAccess, readsPaused, services.localData]);
   return (
     <Suspense fallback={<RouteLoading variant="screens" />}>
       <StudioPage services={services} />
@@ -373,18 +401,33 @@ function PersonalIntegrationsRoute({ services }: { services: AppServices }) {
 
 function MyDayRoute({ services }: { services: AppServices }) {
   const translate = useTranslate();
+  const [page, setPage] = useState(getLoadedMyDayPage);
+  const [failure, setFailure] = useState<{ error: unknown }>();
+  useEffect(() => {
+    if (page) return;
+    let current = true;
+    void loadMyDayPage().then(
+      (module) => {
+        if (current) setPage(module);
+      },
+      (error: unknown) => {
+        if (current) setFailure({ error });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [page]);
+
+  if (failure) throw failure.error;
+  if (page) return <page.MyDayPage services={services} />;
+  // Commit independently of the private shell's Suspense retry delay.
   return (
-    <Suspense
-      fallback={
-        <RouteLoading
-          label={translate("savia.routes.loadingMyDay", {
-            _: "Cargando Mi día…",
-          })}
-        />
-      }
-    >
-      <MyDayPage services={services} />
-    </Suspense>
+    <RouteLoading
+      label={translate("savia.routes.loadingMyDay", {
+        _: "Cargando Mi día…",
+      })}
+    />
   );
 }
 
@@ -585,6 +628,37 @@ function AppContent({
       loadStudioPage,
       loadSaviaRequestPage,
     });
+  }, [appServices, handlingCallback]);
+
+  useEffect(() => {
+    if (
+      handlingCallback ||
+      !opensMyDay(window.location) ||
+      getSessionReadsPaused() ||
+      navigator.onLine === false
+    )
+      return;
+    const generation = getSessionGeneration();
+    let active = true;
+    const isCurrentOpening = () =>
+      active &&
+      getSessionGeneration() === generation &&
+      !getSessionReadsPaused() &&
+      opensMyDay(window.location);
+    void appServices.authSession
+      ?.getAccessToken?.()
+      .then(async (token) => {
+        if (!token || !isCurrentOpening()) return;
+        const layout =
+          await appServices.userPreferences?.prefetchMyDayWidgets?.();
+        if (layout && isCurrentOpening()) {
+          await prefetchWidgetCatalogs(appServices.apiClient, layout.widgets);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [appServices, handlingCallback]);
 
   if (window.location.pathname === "/auth/reset-password") {

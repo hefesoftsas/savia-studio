@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { AppServicesProvider } from "./assistant-context";
-import { AssistantActionCard } from "./assistant-bar";
+import { AssistantActionCard } from "./assistant-conversation";
 
 const action = {
   actionId: "pending-17",

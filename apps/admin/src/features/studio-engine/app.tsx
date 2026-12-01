@@ -129,7 +129,6 @@ import {
   X,
   FileSpreadsheet,
 } from "lucide-react";
-import { CollectionImportWizard } from "./collection-import-wizard";
 import {
   api,
   createStudioRequest,
@@ -252,6 +251,11 @@ function sameRecordEditorRoute(
 const PublicLinkManager = lazy(() =>
   import("../public-forms/public-link-manager").then((module) => ({
     default: module.PublicLinkManager,
+  })),
+);
+const CollectionImportWizard = lazy(() =>
+  import("./collection-import-wizard").then((module) => ({
+    default: module.CollectionImportWizard,
   })),
 );
 const DynamicForm = lazy(() => import("./collection-record-form"));
@@ -429,24 +433,21 @@ function App({
   const activeQueryClient = useQueryClient();
   const runtime = getStudioRuntime();
   const [ready, setReady] = useState(() => {
-      const tenantId = getStudioRuntime().tenantId;
-      const owner = getStudioQueryOwner();
-      return Boolean(
-        tenantId !== undefined &&
-        owner &&
-        isStudioBootstrapped(`tenant:${tenantId}`, owner),
-      );
-    }),
-    [bootError, setBootError] = useState("");
+    const tenantId = getStudioRuntime().tenantId;
+    const owner = getStudioQueryOwner();
+    return Boolean(
+      tenantId !== undefined &&
+      owner &&
+      isStudioBootstrapped(`tenant:${tenantId}`, owner),
+    );
+  });
+  const [bootError, setBootError] = useState("");
   useEffect(() => {
     let active = true;
     const runtime = getStudioRuntime();
     const tenantId = runtime.tenantId;
     const owner = getStudioQueryOwner();
-    // Evita que /bootstrap bloquee cada regreso al mismo dominio: solo en
-    // la primera entrada de cada tenant (o tras recargar, fallo previo o
-    // cambio de dominio). Al regresar, el contenido conservado se muestra
-    // de inmediato y las consultas vencidas se actualizan en segundo plano.
+    // Keep the existing in-memory startup state on same-session returns.
     if (
       tenantId !== undefined &&
       owner &&
@@ -464,11 +465,35 @@ function App({
           method: "POST",
         });
         if (!response.ok) {
-          const body = (await response.json()) as { error?: string };
-          throw new Error(body.error ?? t("No se pudo preparar el tenant."));
+          const body = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw Object.assign(
+            new Error(body?.error ?? t("No se pudo preparar el tenant.")),
+            { status: response.status },
+          );
         }
       };
+      let openedReplica = false;
       try {
+        const initial = new URLSearchParams(search ?? window.location.search);
+        const collection = initial.get("object");
+        if (
+          collection &&
+          (initial.get("view") ?? "records") === "records" &&
+          !initial.has("record")
+        ) {
+          const preparation =
+            await runtime.localWorkspace?.prepareCachedRecords?.(collection);
+          if (!active) return;
+          if (preparation === "invalidated") {
+            await activeQueryClient.cancelQueries();
+            if (!active) return;
+            activeQueryClient.removeQueries();
+          }
+          openedReplica = preparation === "ready";
+          if (openedReplica) setReady(true);
+        }
         await bootstrap("/bootstrap");
         // Optional business packages must never gate tenant screen authoring.
         // Install them through their explicit setup flow instead.
@@ -478,7 +503,8 @@ function App({
       } catch (e) {
         if (tenantId !== undefined && owner)
           markStudioBootstrapFailed(`tenant:${tenantId}`, owner);
-        if (active) setBootError((e as Error).message);
+        if (active && (!openedReplica || isReadAccessDenied(e)))
+          setBootError((e as Error).message);
       }
     })();
     return () => {
@@ -2740,11 +2766,13 @@ function NewObject({
 
   if (mode === "spreadsheet") {
     return (
-      <CollectionImportWizard
-        onClose={onClose}
-        onCreated={onCreated}
-        onSwitchToBlank={() => setMode("blank")}
-      />
+      <Suspense fallback={<Loading />}>
+        <CollectionImportWizard
+          onClose={onClose}
+          onCreated={onCreated}
+          onSwitchToBlank={() => setMode("blank")}
+        />
+      </Suspense>
     );
   }
 

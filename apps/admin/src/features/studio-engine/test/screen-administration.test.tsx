@@ -8,9 +8,13 @@ import { render } from "./studio-test-render";
 import { setStudioRuntime } from "../runtime";
 import ScreenAdministration from "../screen-administration";
 import { makeConfig } from "@savia/studio-shared/metadata";
-vi.mock("../collection-operations-panel", () => ({
-  default: ({ name }: any) => <div>Operaciones para {name}</div>,
-}));
+const loadOperationsPanel = vi.hoisted(() => vi.fn());
+vi.mock("../collection-operations-panel", () => {
+  loadOperationsPanel();
+  return {
+    default: ({ name }: { name: string }) => <div>Operaciones para {name}</div>,
+  };
+});
 afterEach(() => {
   cleanup();
   setStudioRuntime({ embedded: false });
@@ -481,6 +485,50 @@ it("keeps tools scoped to the screen and hides endpoint configuration for local 
   );
   expect(navigate).toHaveBeenLastCalledWith("screen_1", "screen-audit");
 });
+it("loads collection operation tools only when requested", async () => {
+  const project = objects[0]!;
+  const connected = {
+    ...project,
+    config: {
+      ...project.config,
+      studio: {
+        collection: {
+          kind: "jsonapi" as const,
+          sourceId: "project-api",
+          resource: "projects",
+          capabilities: {
+            list: true,
+            read: true,
+            create: false,
+            update: false,
+            delete: false,
+            schema: false,
+            customFields: false,
+          },
+        },
+      },
+    },
+  };
+  render(
+    <ScreenAdministration
+      objects={[connected]}
+      selected={connected.name}
+      detail
+      tenantTools
+      onNavigate={vi.fn()}
+      onVisibilityChange={vi.fn(async () => undefined)}
+      onDeletePermanent={vi.fn(async () => undefined)}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+  expect(loadOperationsPanel).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Operaciones del API de Proyectos" }),
+  );
+  expect(await screen.findByText("Operaciones para screen_0")).toBeVisible();
+  expect(loadOperationsPanel).toHaveBeenCalledOnce();
+});
+
 it("opens screen configuration when clicking the row body", () => {
   const navigate = vi.fn();
   render(

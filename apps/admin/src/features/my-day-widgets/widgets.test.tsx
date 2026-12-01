@@ -40,6 +40,109 @@ vi.mock("@/realtime/use-realtime", async (importOriginal) => ({
 
 afterEach(cleanup);
 
+it("refreshes only the matching widget after record and audit hints", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const first = {
+      id: "first-widget",
+      kind: "items" as const,
+      apiBasePath: "/v1/studio/14",
+      collection: "first",
+    };
+    const second = { ...first, id: "second-widget", collection: "second" };
+    const recordReads = new Map<string, number>();
+    let finishFirstRefresh!: (result: {
+      data: { id: string; name: string }[];
+      total: number;
+    }) => void;
+    const pendingFirstRefresh = new Promise<{
+      data: { id: string; name: string }[];
+      total: number;
+    }>((resolve) => {
+      finishFirstRefresh = resolve;
+    });
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith("/objects"))
+        return {
+          data: [first.collection, second.collection].map((name) => ({
+            name,
+            config: { fields: { name: { type: "Textbox" } } },
+          })),
+        };
+      const collection = path.includes("/records/first?") ? "first" : "second";
+      const reads = (recordReads.get(collection) ?? 0) + 1;
+      recordReads.set(collection, reads);
+      if (collection === "first" && reads > 1) return pendingFirstRefresh;
+      return {
+        data: [{ id: collection, name: `${collection} v${reads}` }],
+        total: 1,
+      };
+    });
+    render(
+      <>
+        <ItemsWidgetBody apiClient={{ get } as never} widget={first} />
+        <ItemsWidgetBody apiClient={{ get } as never} widget={second} />
+      </>,
+    );
+    await act(async () => {});
+    expect(screen.getByText("first v1")).toBeVisible();
+    expect(screen.getByText("second v1")).toBeVisible();
+    expect(recordReads).toEqual(
+      new Map([
+        ["first", 1],
+        ["second", 1],
+      ]),
+    );
+    const initialObjectReads = get.mock.calls.filter(([path]) =>
+      path.endsWith("/objects"),
+    ).length;
+
+    const records = subscribe.mock.calls
+      .filter(([options]) => options.topics.includes("records"))
+      .map(([options]) => options);
+    const studio = subscribe.mock.calls
+      .filter(([options]) => options.topics.includes("studio"))
+      .map(([options]) => options);
+    act(() => {
+      for (const subscription of records)
+        subscription.onEvent({
+          topic: "records",
+          type: "updated",
+          collection: first.collection,
+        });
+      for (const subscription of studio)
+        subscription.onEvent({
+          topic: "studio",
+          type: "updated",
+          collection: "audit",
+        });
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+
+    expect(screen.getByText("first v1")).toBeVisible();
+    expect(screen.getByText("second v1")).toBeVisible();
+    expect(recordReads).toEqual(
+      new Map([
+        ["first", 2],
+        ["second", 1],
+      ]),
+    );
+    expect(
+      get.mock.calls.filter(([path]) => path.endsWith("/objects")),
+    ).toHaveLength(initialObjectReads);
+    await act(async () =>
+      finishFirstRefresh({
+        data: [{ id: "first", name: "first v2" }],
+        total: 1,
+      }),
+    );
+    expect(screen.getByText("first v2")).toBeVisible();
+    expect(screen.getByText("second v1")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("retries loading the schema after a temporary error before querying widget records", async () => {
   const widget = {
     id: "summary",
@@ -133,7 +236,11 @@ it.each([
           .at(-1)?.[0];
         expect(subscription).toBeDefined();
         await act(async () => {
-          subscription?.onEvent({ topic: "studio", type: "updated" });
+          subscription?.onEvent({
+            topic: "studio",
+            type: "updated",
+            collection: "objects",
+          });
           await vi.advanceTimersByTimeAsync(200);
         });
       };
@@ -553,7 +660,11 @@ it.each(["records", "studio"])(
         subscribe.mock.calls
           .filter(([options]) => options.topics.includes(topic))
           .at(-1)?.[0]
-          .onEvent({ topic, type: "updated", collection });
+          .onEvent({
+            topic,
+            type: "updated",
+            collection: topic === "studio" ? "objects" : collection,
+          });
       act(() => emit(widget.collection));
       await act(async () => {
         rerender(<ItemsWidgetBody apiClient={apiClient} widget={next} />);
@@ -608,9 +719,11 @@ it.each([
       },
     );
     let finishSummary!: (result: { data: []; total: number }) => void;
-    const pendingSummary = new Promise<{ data: []; total: number }>((resolve) => {
-      finishSummary = resolve;
-    });
+    const pendingSummary = new Promise<{ data: []; total: number }>(
+      (resolve) => {
+        finishSummary = resolve;
+      },
+    );
     let schemaReads = 0;
     const get = vi.fn(async (path: string) => {
       if (path.endsWith("/objects")) {
@@ -627,7 +740,13 @@ it.each([
     const subscription = subscribe.mock.calls
       .filter(([options]) => options.topics.includes("studio"))
       .at(-1)?.[0];
-    act(() => subscription?.onEvent({ topic: "studio", type: "updated" }));
+    act(() =>
+      subscription?.onEvent({
+        topic: "studio",
+        type: "updated",
+        collection: "fields",
+      }),
+    );
     await waitFor(() => expect(schemaReads).toBe(2));
     expect(screen.getByText("37")).toBeVisible();
 
@@ -712,7 +831,11 @@ it.each(["schema", "summary"])(
           .at(-1)?.[0];
         expect(subscription).toBeDefined();
         await act(async () => {
-          subscription?.onEvent({ topic: "studio", type: "updated" });
+          subscription?.onEvent({
+            topic: "studio",
+            type: "updated",
+            collection: "objects",
+          });
           await vi.advanceTimersByTimeAsync(200);
         });
       } else {
@@ -1016,7 +1139,11 @@ it.each(
         .filter(([options]) => options.topics.includes("studio"))
         .at(-1)?.[0];
       await act(async () => {
-        metadataSubscription?.onEvent({ topic: "studio", type: "updated" });
+        metadataSubscription?.onEvent({
+          topic: "studio",
+          type: "updated",
+          collection: "objects",
+        });
         await vi.advanceTimersByTimeAsync(200);
       });
       expect(schemaReads).toBe(2);
@@ -1153,7 +1280,11 @@ it.each(
         .filter(([options]) => options.topics.includes("studio"))
         .at(-1)?.[0];
       await act(async () => {
-        metadataSubscription?.onEvent({ topic: "studio", type: "updated" });
+        metadataSubscription?.onEvent({
+          topic: "studio",
+          type: "updated",
+          collection: "objects",
+        });
         await vi.advanceTimersByTimeAsync(200);
       });
       expect(schemaReads).toBe(2);

@@ -1,8 +1,8 @@
 import {
   createExtensionRegistry,
-  type ExtensionObjectRequirement,
   type ExtensionRegistry,
-} from "@savia/studio-shared/extension-package";
+} from "@savia/studio-shared/extension-registry";
+import type { ExtensionObjectRequirement } from "@savia/studio-shared/extension-package";
 import type { ExtensionActionContext } from "@savia/studio-shared/extension-runtime";
 import type { SolutionPackage } from "@savia/studio-shared/solution-package";
 import type { SaviaRequestService } from "@savia/studio-shared/savia-request-quotes";

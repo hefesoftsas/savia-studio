@@ -72,6 +72,14 @@ access. The API stays the source of truth; compare returns with
 `scripts/navigation-perf/measure-navigation.mjs` and
 the local baseline emitted by the same command.
 
+## Loading a workspace
+
+On entry to an authorized Studio or Savia Request route, the shell starts
+loading the workspace code in parallel with the route wrapper. Workspace
+requests continue to wait for the existing tenant and authorization checks.
+Studio loads collection tools when an administrator opens **API operations**.
+The assistant conversation loads when a user or plugin opens it.
+
 ## Measuring navigation readiness
 
 The navigation benchmark uses a signed-in Chromium context with the service

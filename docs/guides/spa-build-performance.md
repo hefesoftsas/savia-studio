@@ -20,6 +20,13 @@ The sidebar renders built-in icons directly. A configured Lucide icon shows the
 default file icon while fetching its catalog and icon module. The same fallback
 stays visible when an icon name is missing or the modules are unavailable.
 
+The sidebar uses a small screen-navigation validation module. Studio loads the
+record synchronization code when opening a local workspace and precaches it
+in the offline service worker. Direct links start loading the Studio and Savia
+Request workspaces as soon as the shell confirms access. In Studio, spreadsheet
+imports, collection operations, and extension management load when opened.
+User administration also loads on entry to its routes.
+
 The gateway serves canonical asset URLs. Cloudflare negotiates transport
 compression; it does not use the former manually generated `.gz` and `.br`
 copies. Removing these unused copies reduces artifact size without changing

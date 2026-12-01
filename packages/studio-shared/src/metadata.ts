@@ -29,7 +29,19 @@ import {
   type Condition,
 } from "./rules";
 import { parseMapLocation } from "./map-location";
-import { isLookupIconId, lookupIconLibrary } from "./lookup-icons";
+import {
+  screenNavigationIconSchema,
+  screenNavigationSectionSchema,
+  type ScreenNavigationIcon,
+  type ScreenNavigationSection,
+} from "./screen-navigation";
+export {
+  screenNavigationIconSchema,
+  screenNavigationSectionSchema,
+  screenNavigationSections,
+  type ScreenNavigationIcon,
+  type ScreenNavigationSection,
+} from "./screen-navigation";
 export type WizardConfig = {
   presentation?: "conversation" | "steps";
   enabled: boolean;
@@ -42,25 +54,6 @@ export const recordSurfaces = [
   "page",
 ] as const;
 export type RecordSurface = (typeof recordSurfaces)[number];
-export const screenNavigationSections = [
-  "operation",
-  "productivity",
-  "administration",
-  "management",
-] as const;
-export const screenNavigationSectionSchema = z.enum(screenNavigationSections);
-export type ScreenNavigationSection = z.infer<
-  typeof screenNavigationSectionSchema
->;
-export const screenNavigationIconSchema = z
-  .string()
-  .min(1)
-  .max(80)
-  .refine(
-    (value) => lookupIconLibrary(value) === "lucide" && isLookupIconId(value),
-    { message: "El icono del menú debe ser un icono Lucide válido." },
-  );
-export type ScreenNavigationIcon = z.infer<typeof screenNavigationIconSchema>;
 export const collectionCapabilitiesSchema = z.object({
   search: z.boolean().optional(),
   filter: z.boolean().optional(),
