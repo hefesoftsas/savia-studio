@@ -145,7 +145,8 @@ identifiers such as `00042`.
 If the connection drops during collection creation, keep the wizard open and
 retry with the same settings. Savia can recover that creation request and
 continue the import against the collection it created. The wizard sends a UUID
-in `X-Savia-Collection-Create-Key` for this retry.
+in `X-Savia-Collection-Create-Key` for this retry. Apply migration
+`0082_studio_object_creation_receipts.sql` before using this recovery flow.
 
 If an import request fails after the collection is created, keep the wizard open
 and select **Resume import**. The wizard continues from the pending batch and

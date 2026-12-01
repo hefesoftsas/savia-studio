@@ -118,6 +118,11 @@ export async function createObject(
     );
   const normalized = objectSchema.parse(input);
   const requestKey = options.requestKey?.toLowerCase();
+  if (requestKey && !(await tableExists(db, "studio_object_creation_receipts")))
+    return fail(
+      "Este entorno aún no soporta reintentos de creación (migración pendiente).",
+      428,
+    );
   const principalId = options.principalId ?? "";
   const canonical = (value: unknown): unknown =>
     Array.isArray(value)
@@ -170,7 +175,7 @@ export async function createObject(
   if (prior) return prior;
 
   const createdAt = new Date().toISOString();
-  const creationId = requestKey ? crypto.randomUUID() : null;
+  const creationId = requestKey ? crypto.randomUUID() : undefined;
   const object = {
     ...normalized,
     version: 1,
@@ -187,6 +192,14 @@ export async function createObject(
     if (concurrentReplay) return concurrentReplay;
     return fail("Ya existe un objeto con ese identificador.", 409);
   }
+  const objectValues = [
+    tenant,
+    object.name,
+    object.label,
+    object.description,
+    JSON.stringify(object.config),
+    object.created_at,
+  ];
   const statements = [
     ...recordSummaryConfigurationLock(
       db,
@@ -194,17 +207,11 @@ export async function createObject(
     ),
     db
       .prepare(
-        "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version,creation_id) VALUES (?,?,?,?,?,?,1,?)",
+        creationId
+          ? "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version,creation_id) VALUES (?,?,?,?,?,?,1,?)"
+          : "INSERT INTO studio_objects(tenant_id,name,label,description,config,created_at,version) VALUES (?,?,?,?,?,?,1)",
       )
-      .bind(
-        tenant,
-        object.name,
-        object.label,
-        object.description,
-        JSON.stringify(object.config),
-        object.created_at,
-        creationId,
-      ),
+      .bind(...objectValues, ...(creationId ? [creationId] : [])),
     db
       .prepare(
         "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,1,?)",
@@ -226,7 +233,7 @@ export async function createObject(
           object.config.performance.summaries,
         )
       : []),
-    ...(requestKey && requestHash
+    ...(requestKey && requestHash && creationId
       ? [
           db
             .prepare(

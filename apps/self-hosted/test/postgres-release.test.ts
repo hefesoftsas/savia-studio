@@ -997,6 +997,33 @@ async function nativeFixture(run: (db: PostgresDatabase) => Promise<void>) {
       },
     );
 
+    it("keeps ordinary collection creation available before the receipt migration", async () => {
+      await nativeFixture(async (db) => {
+        await db.batch([
+          db.prepare("DROP TABLE studio_object_creation_receipts"),
+          db.prepare("ALTER TABLE studio_objects DROP COLUMN creation_id"),
+        ]);
+        const tenant = "legacy-collection-creation";
+        const collection = {
+          name: "requests",
+          label: "Requests",
+          config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+        };
+
+        await expect(
+          createObject(db, tenant, collection, {
+            requestKey: crypto.randomUUID(),
+            principalId: "owner",
+          }),
+        ).rejects.toMatchObject({ status: 428 });
+        await expect(
+          createObject(db, tenant, collection),
+        ).resolves.toMatchObject({
+          name: "requests",
+        });
+      });
+    });
+
     it.each([
       [
         "the Store artifact table",
