@@ -172,10 +172,19 @@ export class CompanionRecordingsClient {
       { consent: true, language, retranscribe },
     );
   }
-  remove(id: string): Promise<void> {
-    return this.api.delete(
-      `/v1/companion/recordings/${encodeURIComponent(id)}`,
-    );
+  async remove(id: string): Promise<void> {
+    try {
+      await this.api.delete(
+        `/v1/companion/recordings/${encodeURIComponent(id)}`,
+      );
+    } catch (failure) {
+      if (
+        !(failure instanceof ApiClientError) ||
+        failure.status !== 404 ||
+        failure.code !== "RECORDING_NOT_FOUND"
+      )
+        throw failure;
+    }
   }
   async audio(id: string, signal?: AbortSignal): Promise<Blob> {
     const response = await this.api.requestResponse(

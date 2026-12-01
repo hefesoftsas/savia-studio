@@ -45,6 +45,10 @@ isolates. A request that encounters another active holder receives a conflict
 and can try again. Saved notes remain readable during processing. A lease left by
 an interrupted Worker expires after three minutes. Provider billing after an
 interrupted request still needs reconciliation.
+Deletion removes a short recording's notes and associated chats before deleting
+its audio. If cleanup is interrupted and the recording is still in the library,
+retry the delete from the recording view. If the audio was already removed,
+retrying from Admin clears the recording from the list.
 Temporary native capture files are disposable proof artifacts, not a recovery
 spool. Durable full meetings, background jobs, timestamp-aligned corrections,
 global speaker identities, automatic attendees and meeting bots remain pending.

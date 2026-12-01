@@ -76,6 +76,68 @@ it("does not automatically retry billable processing", async () => {
   await expect(client.generate("id")).rejects.toThrow("Unknown outcome");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it("treats RECORDING_NOT_FOUND as success when retrying a lost delete response", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new TypeError("Network response was lost"))
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          error: {
+            code: "RECORDING_NOT_FOUND",
+            message: "Recording not found",
+          },
+        },
+        { status: 404 },
+      ),
+    );
+  const client = new CompanionRecordingsClient(
+    new ApiClient({
+      baseUrl: "https://api.savia.test",
+      tokenSource: { getAccessToken: async () => "token" },
+      fetcher,
+    }),
+  );
+
+  await expect(client.remove("already-deleted")).rejects.toThrow(
+    "Network response was lost",
+  );
+  await expect(client.remove("already-deleted")).resolves.toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [404, "RECORDING_NOT_FOUND_OTHER"],
+  [403, "RECORDING_NOT_FOUND"],
+  [503, "SERVICE_UNAVAILABLE"],
+])(
+  "propagates delete failures with HTTP %i and code %s",
+  async (status, code) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { error: { code, message: "Delete failed" } },
+          { status },
+        ),
+      );
+    const client = new CompanionRecordingsClient(
+      new ApiClient({
+        baseUrl: "https://api.savia.test",
+        tokenSource: { getAccessToken: async () => "token" },
+        fetcher,
+      }),
+    );
+
+    await expect(client.remove("recording")).rejects.toMatchObject({
+      status,
+      code,
+      message: "Delete failed",
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
+
 it("sends uploads as binary bytes and preserves the filename", async () => {
   let request: Request | undefined;
   let uploadBody: Blob | undefined;

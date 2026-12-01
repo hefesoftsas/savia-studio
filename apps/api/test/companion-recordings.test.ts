@@ -144,6 +144,89 @@ describe("private compressed Companion recordings", () => {
       await repo.remove(owner, payload.id).catch(() => {});
     }
   });
+  it("keeps the audio available for retry when deleting its saved notes fails", async () => {
+    const bucket = env.DOCUMENTS;
+    const repo = new CompanionRecordings(bucket);
+    const owner = crypto.randomUUID();
+    const payload = input();
+    const failure = new Error("Notes removal interrupted");
+    let interrupt = true;
+    const removing = new CompanionRecordings({
+      head: bucket.head.bind(bucket),
+      put: bucket.put.bind(bucket),
+      async delete(keys: string | string[]) {
+        for (const key of typeof keys === "string" ? [keys] : keys) {
+          if (interrupt && key.endsWith(".notes.json")) throw failure;
+          await bucket.delete(key);
+        }
+      },
+    } as unknown as R2Bucket);
+    try {
+      await repo.save(owner, payload);
+      await repo.storeNotes(owner, payload.id, {
+        language: "en",
+        transcript: {
+          text: "Saved notes before deletion.",
+          source: payload.source,
+          model: "test/stt",
+          durationSeconds: 0.1,
+        },
+        summary: null,
+      });
+      const audio = await repo.get(owner, payload.id);
+      await audio.body.cancel();
+      const notesKey = audio.key.replace(/\.ogg$/, ".notes.json");
+
+      await expect(removing.remove(owner, payload.id)).rejects.toBe(failure);
+      expect(await bucket.head(audio.key)).not.toBeNull();
+      expect(await bucket.head(notesKey)).not.toBeNull();
+
+      interrupt = false;
+      await removing.remove(owner, payload.id);
+      expect(await bucket.head(audio.key)).toBeNull();
+      expect(await bucket.head(notesKey)).toBeNull();
+    } finally {
+      await repo.remove(owner, payload.id).catch(() => {});
+    }
+  });
+
+  it.each([false, true])(
+    "checks the audio object after an ambiguous deletion reply (applied: %s)",
+    async (deleted) => {
+      const bucket = env.DOCUMENTS;
+      const repo = new CompanionRecordings(bucket);
+      const owner = crypto.randomUUID();
+      const payload = input();
+      const failure = new Error("Audio deletion reply unavailable");
+      const removing = new CompanionRecordings({
+        head: bucket.head.bind(bucket),
+        put: bucket.put.bind(bucket),
+        async delete(keys: string | string[]) {
+          for (const key of typeof keys === "string" ? [keys] : keys) {
+            if (key.endsWith(".ogg")) {
+              if (deleted) await bucket.delete(key);
+              throw failure;
+            }
+            await bucket.delete(key);
+          }
+        },
+      } as unknown as R2Bucket);
+      try {
+        await repo.save(owner, payload);
+        const result = removing.remove(owner, payload.id);
+        if (deleted) {
+          await expect(result).resolves.toBeUndefined();
+          expect((await repo.list(owner)).recordings).toEqual([]);
+        } else {
+          await expect(result).rejects.toBe(failure);
+          expect((await repo.list(owner)).recordings).toHaveLength(1);
+        }
+      } finally {
+        await repo.remove(owner, payload.id).catch(() => {});
+      }
+    },
+  );
+
   it("persists and reads notes beside a private recording without opening its audio stream", async () => {
     const owner = crypto.randomUUID();
     const repo = new CompanionRecordings(env.DOCUMENTS);

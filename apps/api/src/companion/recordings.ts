@@ -540,15 +540,25 @@ export class CompanionRecordings {
     await this.withNotesLock(owner, id, async (assertLease) => {
       const bucket = this.storage();
       const key = await this.key(owner, id);
-      // Keep the audio available for retry if conversation cleanup fails.
-      // Ownership is checked before deleting any associated data.
+      const notesKey = await this.notesKey(owner, id);
+      // The audio keeps this deletion discoverable and retryable until all
+      // associated data is gone.
       assertLease();
       await this.deleteConversations?.(
         typeof owner === "string" ? owner : owner.ownerId,
         id,
       );
       assertLease();
-      await bucket.delete([key, await this.notesKey(owner, id)]);
+      await bucket.delete(notesKey);
+      assertLease();
+      try {
+        await bucket.delete(key);
+      } catch (error) {
+        // A lost response can follow a successful deletion. Only a confirmed
+        // absence is success; an unavailable read leaves the outcome unknown.
+        const remaining = await bucket.head(key).catch(() => undefined);
+        if (remaining !== null) throw error;
+      }
     });
   }
 }
