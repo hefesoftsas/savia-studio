@@ -6,6 +6,8 @@ const key = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,47}$/)
   .refine(safePart);
+const workflowReferencePattern =
+  /^(trigger|before|system|steps)(\.[a-zA-Z0-9_]+)+$/;
 const scalarWorkflowValueSchema = z.union([
   z.string().max(4000),
   z.number().finite(),
@@ -16,7 +18,7 @@ const scalarWorkflowValueSchema = z.union([
       ref: z
         .string()
         .max(250)
-        .regex(/^(trigger|before|system|steps)(\.[a-zA-Z0-9_]+)+$/)
+        .regex(workflowReferencePattern)
         .refine((v) => v.split(".").every(safePart)),
     })
     .strict(),
@@ -333,6 +335,32 @@ export type WorkflowContext = {
   steps: Record<string, unknown>;
   system: Record<string, unknown>;
 };
+function resolveWorkflowReference(
+  ref: string,
+  context: WorkflowContext,
+  allowMissingField = false,
+): unknown {
+  const parts = ref.split(".");
+  let result: unknown = context;
+  for (const [index, part] of parts.entries()) {
+    if (safePart(part) && result !== null && typeof result === "object") {
+      if (Object.hasOwn(result, part)) {
+        result = (result as Record<string, unknown>)[part];
+        continue;
+      }
+      if (
+        allowMissingField &&
+        index === parts.length - 1 &&
+        index > (parts[0] === "steps" ? 1 : 0) &&
+        workflowReferencePattern.test(ref)
+      )
+        return null;
+    }
+    throw new Error(`Variable unavailable: ${ref}`);
+  }
+  return result;
+}
+
 export function resolveWorkflowValue(
   value: WorkflowValue,
   context: WorkflowContext,
@@ -364,25 +392,20 @@ export function resolveWorkflowValue(
       .toISOString()
       .slice(0, 10);
   }
-  let result: unknown = context;
-  for (const part of value.ref.split(".")) {
-    if (
-      !safePart(part) ||
-      result === null ||
-      typeof result !== "object" ||
-      !Object.hasOwn(result, part)
-    )
-      throw new Error(`Variable unavailable: ${value.ref}`);
-    result = (result as Record<string, unknown>)[part];
-  }
-  return result;
+  return resolveWorkflowReference(value.ref, context);
 }
 export function evaluateWorkflowCondition(
   node: Extract<WorkflowNode, { type: "condition" }>,
   context: WorkflowContext,
 ) {
-  const left = resolveWorkflowValue(node.left, context),
-    right = resolveWorkflowValue(node.right, context);
+  const left =
+    node.operator === "empty" &&
+    node.left !== null &&
+    typeof node.left === "object" &&
+    "ref" in node.left
+      ? resolveWorkflowReference(node.left.ref, context, true)
+      : resolveWorkflowValue(node.left, context);
+  const right = resolveWorkflowValue(node.right, context);
   switch (node.operator) {
     case "eq":
       return JSON.stringify(left) === JSON.stringify(right);

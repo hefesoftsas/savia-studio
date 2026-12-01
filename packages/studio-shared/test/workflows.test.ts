@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  evaluateWorkflowCondition,
   workflowDefinitionSchema,
   resolveWorkflowValue,
 } from "../src/workflows";
@@ -157,6 +158,63 @@ describe("general workflow definitions", () => {
         ],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("empty workflow conditions", () => {
+  const context = {
+    trigger: { title: "Reviewed", archived: false, count: 0 },
+    before: {},
+    steps: { current: { records: [{}] } },
+    system: {},
+  };
+  const condition = {
+    id: "check",
+    type: "condition",
+    left: { ref: "trigger.follow_up" },
+    operator: "empty",
+    right: null,
+  } as const;
+
+  it.each(["trigger.follow_up", "steps.current.records.0.follow_up"])(
+    "treats the omitted field %s as empty",
+    (ref) => {
+      expect(
+        evaluateWorkflowCondition({ ...condition, left: { ref } }, context),
+      ).toBe(true);
+    },
+  );
+
+  it("keeps present scalar values nonempty", () => {
+    for (const field of ["title", "archived", "count"])
+      expect(
+        evaluateWorkflowCondition(
+          { ...condition, left: { ref: `trigger.${field}` } },
+          context,
+        ),
+      ).toBe(false);
+  });
+
+  it("still rejects missing parents, unsafe paths and missing inputs to other operations", () => {
+    for (const ref of [
+      "trigger.missing.follow_up",
+      "steps.missing",
+      "trigger.",
+      "trigger.__proto__",
+      "trigger.missing.constructor",
+    ])
+      expect(() =>
+        evaluateWorkflowCondition({ ...condition, left: { ref } }, context),
+      ).toThrow("Variable unavailable");
+    expect(() =>
+      evaluateWorkflowCondition({ ...condition, operator: "eq" }, context),
+    ).toThrow("Variable unavailable");
+    expect(() =>
+      evaluateWorkflowCondition(
+        { ...condition, left: { concat: ["Review ", condition.left] } },
+        context,
+      ),
+    ).toThrow("Variable unavailable");
   });
 });
 

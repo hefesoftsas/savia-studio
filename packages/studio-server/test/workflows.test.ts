@@ -662,6 +662,57 @@ describe("general workflows on real D1", () => {
     await processWorkflows(db, async () => true, { now: now + 61_000 });
     expect((await repo.execution(run.id)).status).toBe("completed");
   });
+  it("uses the default reminder delay when the reviewed date is absent", async () => {
+    const { repo, id } = await published(
+      manual([
+        {
+          id: "choose",
+          type: "condition",
+          left: { ref: "trigger.reviewed_at" },
+          operator: "empty",
+          right: null,
+          next: "default_wait",
+          otherwise: "reviewed_wait",
+        },
+        { id: "default_wait", type: "delay", seconds: 120, next: "done" },
+        {
+          id: "reviewed_wait",
+          type: "delay",
+          until: { ref: "trigger.reviewed_at" },
+          next: "done",
+        },
+        { id: "done", type: "transform", values: { resumed: true } },
+      ]),
+    );
+    const reviewedAt = Date.now() + 60_000;
+    const fallback = await repo.start(id, {}, owner, "reminder-default");
+    const reviewed = await repo.start(
+      id,
+      { reviewed_at: new Date(reviewedAt).toISOString() },
+      owner,
+      "reminder-reviewed",
+    );
+    const now = Date.now();
+    await processWorkflows(db, async () => true, { now });
+    expect(await repo.execution(fallback.id)).toMatchObject({
+      status: "waiting",
+      error: null,
+    });
+    expect((await repo.execution(reviewed.id)).status).toBe("waiting");
+
+    await processWorkflows(db, async () => true, { now: reviewedAt });
+    expect((await repo.execution(fallback.id)).status).toBe("waiting");
+    expect((await repo.execution(reviewed.id)).status).toBe("completed");
+
+    await processWorkflows(db, async () => true, { now: now + 120_000 });
+    const executed = await repo.execution(fallback.id);
+    expect(executed.status).toBe("completed");
+    expect(executed.jobs.map((job) => job.node_id)).toEqual([
+      "choose",
+      "default_wait",
+      "done",
+    ]);
+  });
   it("creates a scoped task and notification once and resolves only the assigned user's item", async () => {
     const { repo, id } = await published(
       manual([
