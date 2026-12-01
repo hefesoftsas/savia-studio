@@ -260,6 +260,40 @@ it("blocks booking time through the inclusive UTC limit of a named-zone series",
   ]);
 });
 
+it("releases booking time when a UTC exclusion matches a zoned recurrence", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Team calendar",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:excluded-zoned-occurrence",
+      "DTSTART;TZID=Europe/Berlin:20260328T090000",
+      "DURATION:PT45M",
+      "RRULE:FREQ=DAILY;COUNT=3",
+      "EXDATE:20260329T070000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-03-29T00:00:00.000Z",
+      to: "2026-03-31T00:00:00.000Z",
+    }),
+  ).resolves.toEqual([
+    { start: "2026-03-30T07:00:00.000Z", end: "2026-03-30T07:45:00.000Z" },
+  ]);
+});
+
 it("blocks the UTC interval of an explicitly added recurrence period", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });

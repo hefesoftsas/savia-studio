@@ -213,6 +213,11 @@ type ResolvedOccurrenceStart = {
   addition?: ExplicitRecurrenceDate;
 };
 
+type DetachedOccurrence = {
+  event: ICAL.Event;
+  id: string;
+};
+
 function explicitRecurrenceDates(
   component: ICAL.Component,
   name: "rdate" | "exdate",
@@ -370,52 +375,17 @@ export function expandCalendar(
     ICAL.TimezoneService.register(component);
   }
 
-  // Associate exceptions only after selecting the newest revision of each event.
-  const events = root
-    .getAllSubcomponents("vevent")
-    .map((component) => new ICAL.Event(component, { exceptions: [] }));
-  const newest = new Map<string, ICAL.Event>();
-  for (const event of events) {
-    const recurrence = event.component.getFirstPropertyValue(
-      "recurrence-id",
-    ) as ICAL.Time | null;
-    const key = `${event.uid}\u0000${recurrence?.toString() ?? ""}`;
-    const current = newest.get(key);
-    if (!current || compareRevisions(event, current) >= 0)
-      newest.set(key, event);
-  }
-  const selectedEvents = [...newest.values()];
-  const masters = selectedEvents.filter(
-    (event) => !event.isRecurrenceException(),
-  );
-  const explicitSeries = new Set(
-    masters
-      .filter((master) => master.component.hasProperty("rdate"))
-      .map((master) => master.uid),
-  );
-  // A matching wall time can identify different added dates in different zones.
-  // Select revisions of those exceptions after resolving their original instants.
-  const exceptions = [
-    ...selectedEvents.filter(
-      (event) =>
-        event.isRecurrenceException() && !explicitSeries.has(event.uid),
-    ),
-    ...events.filter(
-      (event) => event.isRecurrenceException() && explicitSeries.has(event.uid),
-    ),
-  ];
-  const masterByUid = new Map(masters.map((event) => [event.uid, event]));
-  const exceptionsByUid = new Map<string, ICAL.Event[]>();
-  for (const exception of exceptions) {
-    const master = masterByUid.get(exception.uid);
-    if (!master) continue;
-    if (!explicitSeries.has(exception.uid)) {
-      master.relateException(exception);
+  const masterByUid = new Map<string, ICAL.Event>();
+  const exceptions: ICAL.Event[] = [];
+  for (const component of root.getAllSubcomponents("vevent")) {
+    const event = new ICAL.Event(component, { exceptions: [] });
+    if (event.isRecurrenceException()) {
+      exceptions.push(event);
       continue;
     }
-    const related = exceptionsByUid.get(exception.uid);
-    if (related) related.push(exception);
-    else exceptionsByUid.set(exception.uid, [exception]);
+    const current = masterByUid.get(event.uid);
+    if (!current || compareRevisions(event, current) >= 0)
+      masterByUid.set(event.uid, event);
   }
   const output = new Map<string, CalendarOccurrence>();
   const matchedExceptions = new Set<ICAL.Event>();
@@ -518,7 +488,6 @@ export function expandCalendar(
     end: ICAL.Time,
     resolvedStart?: ResolvedOccurrenceStart,
   ): void {
-    if (propertyText(item, "status") === "CANCELLED") return;
     const times = occurrenceTimes(item, start, end, resolvedStart);
     if (
       !occurrenceOverlapsRange(
@@ -549,7 +518,7 @@ export function expandCalendar(
   const recurrenceKey = (time: ICAL.Time, zone: string | undefined) =>
     time.isDate ? wallDateTime(time) : instant(time, zone);
 
-  function explicitOccurrenceId(
+  function zonedOccurrenceId(
     master: ICAL.Event,
     time: ICAL.Time,
     zone: string | undefined,
@@ -562,6 +531,41 @@ export function expandCalendar(
     return occurrenceId(input.sourceId, master.uid, original);
   }
 
+  const replacementsByUid = new Map<string, Map<string, DetachedOccurrence>>();
+  for (const event of exceptions) {
+    const master = masterByUid.get(event.uid);
+    if (master && propertyText(master, "status") === "CANCELLED") continue;
+    const original = event.recurrenceId;
+    const zone = propertyZone(event, "recurrence-id");
+    const key = recurrenceKey(original, zone);
+    let replacements = replacementsByUid.get(event.uid);
+    if (!replacements) {
+      replacements = new Map();
+      replacementsByUid.set(event.uid, replacements);
+    }
+    const existing = replacements.get(key);
+    if (!existing || compareRevisions(event, existing.event) >= 0) {
+      // Use the same original ID even when the query ends before the old slot.
+      const id = master
+        ? zonedOccurrenceId(master, original, zone, key)
+        : occurrenceId(input.sourceId, event.uid, original);
+      replacements.set(key, { event, id });
+    }
+  }
+
+  function addReplacement(
+    { event, id }: DetachedOccurrence,
+    master: ICAL.Event | undefined,
+  ): void {
+    if (
+      matchedExceptions.has(event) ||
+      propertyText(event, "status") === "CANCELLED"
+    )
+      return;
+    matchedExceptions.add(event);
+    addOccurrence(event, master, id, event.startDate, event.endDate);
+  }
+
   // Compare wall times with enough margin to cover any source timezone offset.
   const originalStartCutoff = to + 2 * dayMs;
   let steps = 0;
@@ -572,76 +576,62 @@ export function expandCalendar(
       );
   }
 
-  for (const master of masters) {
+  for (const master of masterByUid.values()) {
     if (propertyText(master, "status") === "CANCELLED") continue;
-    const hasExplicitDates = explicitSeries.has(master.uid);
     const startZone = propertyZone(master, "dtstart");
     const additions = new Map<string, ExplicitRecurrenceDate>();
-    const exclusions = new Set<string>();
-    const replacements = new Map<string, ICAL.Event>();
-    if (hasExplicitDates) {
-      for (const date of explicitRecurrenceDates(master.component, "rdate")) {
-        if (wallTimeEpoch(date.time) >= originalStartCutoff) continue;
-        countStep();
-        const key = recurrenceKey(date.time, date.zone);
-        const previous = additions.get(key);
-        if (!previous || (!previous.period && date.period))
-          additions.set(key, date);
-      }
-      for (const date of explicitRecurrenceDates(master.component, "exdate")) {
-        exclusions.add(recurrenceKey(date.time, date.zone));
-      }
-      for (const exception of exceptionsByUid.get(master.uid) ?? []) {
-        const key = recurrenceKey(
-          exception.recurrenceId,
-          propertyZone(exception, "recurrence-id"),
-        );
-        const previous = replacements.get(key);
-        if (!previous || compareRevisions(exception, previous) >= 0) {
-          if (previous) matchedExceptions.add(previous);
-          replacements.set(key, exception);
-        } else matchedExceptions.add(exception);
-      }
-      // ICAL.js only merges simple dates and compares unknown zones as floating.
-      // Merge dates and periods ourselves after resolving their original instants.
-      master.component.removeAllProperties("rdate");
-      master.component.removeAllProperties("exdate");
+    for (const date of explicitRecurrenceDates(master.component, "rdate")) {
+      if (wallTimeEpoch(date.time) >= originalStartCutoff) continue;
+      countStep();
+      const key = recurrenceKey(date.time, date.zone);
+      const previous = additions.get(key);
+      if (!previous || (!previous.period && date.period))
+        additions.set(key, date);
     }
+    const exclusions = new Set(
+      explicitRecurrenceDates(master.component, "exdate").map(
+        ({ time, zone }) => recurrenceKey(time, zone),
+      ),
+    );
+    const replacements = replacementsByUid.get(master.uid);
+    const hasDatesToMatch =
+      additions.size || exclusions.size || replacements?.size;
+    // ICAL.js does not compare unregistered zones by their actual instants.
+    // It generates rule dates while we reconcile the explicit dates and changes.
+    master.component.removeAllProperties("rdate");
+    master.component.removeAllProperties("exdate");
 
-    function addExplicitSeriesOccurrence(
+    function addSeriesOccurrence(
       original: ICAL.Time,
-      key: string,
       id: string,
+      key?: string,
       addition?: ExplicitRecurrenceDate,
     ): void {
-      if (
-        exclusions.has(key) ||
-        (!original.isDate &&
-          exclusions.has(wallDateTime(original).slice(0, 10)))
-      )
-        return;
-      const exception = replacements.get(key);
-      if (exception) {
-        if (matchedExceptions.has(exception)) return;
-        matchedExceptions.add(exception);
-        if (propertyText(exception, "status") === "CANCELLED") return;
-        addOccurrence(
-          exception,
-          master,
-          id,
-          exception.startDate,
-          exception.endDate,
-        );
-        return;
+      if (key !== undefined) {
+        if (
+          exclusions.has(key) ||
+          (!original.isDate &&
+            exclusions.has(wallDateTime(original).slice(0, 10)))
+        )
+          return;
+        const replacement = replacements?.get(key);
+        if (replacement) {
+          addReplacement(replacement, master);
+          return;
+        }
       }
 
       const start = addition?.time ?? original;
-      const end = start.clone();
+      const end = start.isDate ? start.clone() : start;
       if (start.isDate) end.addDuration(master.duration);
-      addOccurrence(master, master, id, start, end, {
-        startsAt: key,
-        addition,
-      });
+      addOccurrence(
+        master,
+        master,
+        id,
+        start,
+        end,
+        key === undefined ? undefined : { startsAt: key, addition },
+      );
     }
 
     const withinLimit = prepareRecurrenceLimit(
@@ -659,57 +649,32 @@ export function expandCalendar(
       if (wall >= originalStartCutoff) break;
       if (withinLimit && !withinLimit(original, wall)) continue;
       const id = occurrenceId(input.sourceId, master.uid, original);
-      if (hasExplicitDates) {
-        const key = recurrenceKey(original, startZone);
-        const addition = additions.get(key);
-        additions.delete(key);
-        // An equivalent simple date keeps the generated occurrence's identity and zone.
-        addExplicitSeriesOccurrence(
-          original,
-          key,
-          id,
-          addition?.period ? addition : undefined,
-        );
-      } else {
-        const details = master.getOccurrenceDetails(original);
-        addOccurrence(
-          details.item as ICAL.Event,
-          master,
-          id,
-          details.startDate,
-          details.endDate,
-        );
-      }
+      const key = hasDatesToMatch
+        ? recurrenceKey(original, startZone)
+        : undefined;
+      const addition = key === undefined ? undefined : additions.get(key);
+      if (key !== undefined && addition) additions.delete(key);
+      // An equivalent simple date keeps the generated occurrence's identity and zone.
+      addSeriesOccurrence(
+        original,
+        id,
+        key,
+        addition?.period ? addition : undefined,
+      );
     }
     for (const [key, date] of additions) {
-      addExplicitSeriesOccurrence(
+      addSeriesOccurrence(
         date.time,
+        zonedOccurrenceId(master, date.time, date.zone, key),
         key,
-        explicitOccurrenceId(master, date.time, date.zone, key),
         date,
       );
     }
   }
-  for (const event of exceptions) {
-    const master = masterByUid.get(event.uid);
-    if (
-      matchedExceptions.has(event) ||
-      propertyText(event, "status") === "CANCELLED" ||
-      (master && propertyText(master, "status") === "CANCELLED")
-    )
-      continue;
-    const recurrence = event.recurrenceId;
-    const zone = propertyZone(event, "recurrence-id");
-    const id =
-      master && explicitSeries.has(event.uid)
-        ? explicitOccurrenceId(
-            master,
-            recurrence,
-            zone,
-            recurrenceKey(recurrence, zone),
-          )
-        : occurrenceId(input.sourceId, event.uid, recurrence);
-    addOccurrence(event, master, id, event.startDate, event.endDate);
+  for (const [uid, replacements] of replacementsByUid) {
+    const master = masterByUid.get(uid);
+    for (const replacement of replacements.values())
+      addReplacement(replacement, master);
   }
   if (output.size > calendarLimits.maxEvents)
     throw new CalendarIcalError(

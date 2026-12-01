@@ -41,6 +41,132 @@ describe("iCalendar expansion", () => {
     expect(new Set(result.map((event) => event.id)).size).toBe(3);
   });
 
+  it.each([
+    {
+      start: "20260328T090000",
+      cutoff: "20260329T070000Z",
+      day: "2026-03-29",
+      expected: [],
+    },
+    {
+      start: "20260328T090000",
+      cutoff: "20260329T090000Z",
+      day: "2026-03-29",
+      expected: ["2026-03-29T07:00:00.000Z"],
+    },
+    {
+      start: "20261024T023000",
+      cutoff: "20261025T003000Z",
+      day: "2026-10-25",
+      expected: [],
+    },
+    {
+      start: "20261024T023000",
+      cutoff: "20261025T013000Z",
+      day: "2026-10-25",
+      expected: ["2026-10-25T00:30:00.000Z"],
+    },
+  ])(
+    "compares EXDATE $cutoff to the original zoned recurrence instant",
+    ({ start, cutoff, day, expected }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:utc-exclusion",
+            `DTSTART;TZID=Europe/Berlin:${start}`,
+            "RRULE:FREQ=DAILY;COUNT=2",
+            `EXDATE:${cutoff}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: `${day}T00:00:00Z`,
+          to: `${day}T23:59:59Z`,
+          timeZone: "UTC",
+        },
+      );
+      expect(result.map((entry) => entry.startsAt)).toEqual(expected);
+    },
+  );
+
+  it("uses the latest detached revision when different zone references identify the same occurrence", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:occurrence-revisions",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:occurrence-revisions",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260329T090000",
+          "DTSTART:20260329T140000Z",
+          "SEQUENCE:1",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:occurrence-revisions",
+          "RECURRENCE-ID;TZID=America/New_York:20260329T030000",
+          "DTSTART;TZID=America/New_York:20260329T030000",
+          "SEQUENCE:2",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-29T00:00:00Z",
+        to: "2026-03-30T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("keeps a moved occurrence's original identity across query cutoffs", () => {
+    const content = calendar(
+      [
+        "BEGIN:VEVENT",
+        "UID:cross-zone-move",
+        "DTSTART;TZID=Europe/Berlin:20260328T090000",
+        "RRULE:FREQ=DAILY;COUNT=6",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:cross-zone-move",
+        "RECURRENCE-ID;TZID=America/New_York:20260402T030000",
+        "DTSTART:20260329T140000Z",
+        "END:VEVENT",
+      ].join("\r\n"),
+    );
+    const input = {
+      sourceId: "source",
+      from: "2026-03-29T00:00:00Z",
+      timeZone: "UTC",
+    };
+    const narrow = expandCalendar(content, {
+      ...input,
+      to: "2026-03-30T00:00:00Z",
+    });
+    const wide = expandCalendar(content, {
+      ...input,
+      to: "2026-04-03T00:00:00Z",
+    });
+    expect(
+      wide.some((entry) => entry.startsAt === "2026-04-02T07:00:00.000Z"),
+    ).toBe(false);
+    const moved = narrow.find(
+      (entry) => entry.startsAt === "2026-03-29T14:00:00.000Z",
+    );
+    expect(moved).toMatchObject({
+      id: "source:cross-zone-move:2026-04-02T07:00:00Z",
+    });
+    expect(wide.filter((entry) => entry.startsAt === moved?.startsAt)).toEqual([
+      moved,
+    ]);
+  });
+
   it("stops an ongoing daily series after the requested range", () => {
     const result = expandCalendar(
       calendar(
