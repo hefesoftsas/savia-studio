@@ -31,3 +31,10 @@ widgets and saves the layout through the existing preferences service.
 Custom toolbars can use `ResponsiveActionButton` when the action has a recognizable
 icon. Keep meaningful choice and navigation labels visible rather than applying
 the compact treatment to every button.
+
+## Mobile record lists
+
+Below 768 px, Users, appointment reservations, and organization overrides in
+Assistant Configuration show records as stacked rows with labeled fields. Users
+can sort records from the list toolbar. At wider viewports, these pages show
+their tabular layout.

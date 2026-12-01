@@ -1,0 +1,97 @@
+[data-stack-on-mobile] > tbody > tr > td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.stacked-table-label {
+  display: none;
+}
+
+.stacked-table-value {
+  display: contents;
+}
+
+@media (48rem <= width < 64rem) {
+  [data-stack-on-mobile] > thead > tr > th,
+  [data-stack-on-mobile] > thead > tr > th > button {
+    white-space: normal;
+  }
+
+  [data-stack-on-mobile] > thead > tr > th > button > svg {
+    margin-inline-start: 0;
+  }
+}
+
+@media (width < 48rem) {
+  [data-stack-on-mobile],
+  [data-stack-on-mobile] > tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  [data-stack-on-mobile] > thead {
+    display: none;
+  }
+
+  [data-stack-on-mobile] > tbody > tr {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  [data-stack-on-mobile] > tbody > tr:last-child {
+    border-bottom: 0;
+  }
+
+  [data-stack-on-mobile] > tbody > tr > td:where(:not(.hidden, [hidden])) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    overflow: visible;
+  }
+
+  [data-stack-on-mobile] > tbody > tr > td:has(> .stacked-table-value:empty) {
+    display: none;
+  }
+
+  [data-stack-on-mobile] > tbody > tr > td:first-child {
+    font-weight: 600;
+  }
+
+  [data-stack-on-mobile] > tbody > tr > td:first-child > .stacked-table-label {
+    position: absolute;
+    display: block;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  [data-stack-on-mobile]
+    > tbody
+    > tr
+    > td:where(:not(.hidden, [hidden])):not(:first-child):has(
+      > .stacked-table-label
+    ):has(> .stacked-table-value:not(:empty)) {
+    display: grid;
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: baseline;
+  }
+
+  [data-stack-on-mobile] td:not(:first-child) > .stacked-table-label {
+    display: block;
+    color: var(--muted-foreground);
+  }
+
+  [data-stack-on-mobile] > tbody > tr > td > .stacked-table-value {
+    display: block;
+    min-width: 0;
+  }
+}

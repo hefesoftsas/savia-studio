@@ -105,6 +105,52 @@ it("keeps all rows in the default non-virtual table", () => {
   expect(container.querySelectorAll("tbody tr")).toHaveLength(200);
 });
 
+it.each([false, true])(
+  "stacks labeled record fields on mobile only without bulk actions (%s)",
+  (bulkActions) => {
+    const { container } = render(
+      <CoreAdminContext>
+        <ListContextProvider
+          value={
+            {
+              data: rows.slice(0, 1),
+              total: 1,
+              isPending: false,
+              isLoading: false,
+              selectedIds: [],
+              onSelect: () => {},
+              onToggleItem: () => {},
+              sort: { field: "id", order: "ASC" },
+              setSort: () => {},
+              resource: "people",
+            } as never
+          }
+        >
+          <DataTable
+            resource="people"
+            stackOnMobile
+            bulkActionButtons={
+              bulkActions ? <button>Bulk action</button> : false
+            }
+          >
+            <DataTable.Col source="name" label="Full name" />
+          </DataTable>
+        </ListContextProvider>
+      </CoreAdminContext>,
+    );
+    const table = screen.getByRole("table");
+    const mobileLabel = container.querySelector("tbody .stacked-table-label");
+    if (bulkActions) {
+      expect(table).not.toHaveAttribute("data-stack-on-mobile");
+      expect(mobileLabel).toBeNull();
+    } else {
+      expect(table).toHaveAttribute("data-stack-on-mobile", "true");
+      expect(mobileLabel).toHaveTextContent("Full name");
+    }
+    expect(screen.getByText("Person 0")).toBeInTheDocument();
+  },
+);
+
 it("keeps a focused record mounted when an update moves it outside the viewport", async () => {
   const table = (data: typeof rows) => (
     <CoreAdminContext>

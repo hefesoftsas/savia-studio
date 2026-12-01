@@ -69,6 +69,7 @@ import {
   Show,
   ShowButton,
   SimpleForm,
+  SortButton,
   TextInput,
 } from "@/components/admin";
 import { Confirm } from "@/components/admin/confirm";
@@ -510,6 +511,16 @@ function UserListActions() {
   });
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 [&_button]:max-sm:size-11 [&_a]:max-sm:min-h-11 [&_a]:max-sm:min-w-11">
+      <SortButton
+        className="md:hidden"
+        fields={[
+          "displayName",
+          "email",
+          "platformAdmin",
+          "twoFactorEnabled",
+          "isActive",
+        ]}
+      />
       <ExportButton
         iconOnly
         label={translate("savia.users.exportExcel", {
@@ -585,6 +596,7 @@ function UserTable({ storeKey }: { storeKey: string }) {
   const translate = useTranslate();
   return (
     <DataTable<UserRecord>
+      stackOnMobile
       storeKey={storeKey}
       bulkActionButtons={false}
       rowClick="show"
@@ -593,35 +605,23 @@ function UserTable({ storeKey }: { storeKey: string }) {
         source="displayName"
         label={translate("savia.users.fields.name", { _: "Usuario" })}
         className="font-medium"
-        render={(record) => (
-          <>
-            {record.displayName}
-            {record.deletionPending && (
-              <span className="block text-sm font-normal text-muted-foreground sm:hidden">
-                {t("Eliminación pendiente")}
-              </span>
-            )}
-          </>
-        )}
       />
       <DataTable.Col
         source="email"
         label={translate("savia.users.fields.email", { _: "Correo" })}
-        className="hidden md:table-cell"
-        headerClassName="hidden md:table-cell"
       />
       <DataTable.Col
         source="platformAdmin"
         label={t("Acceso")}
-        className="hidden lg:table-cell"
-        headerClassName="hidden lg:table-cell"
+        className="md:max-lg:hidden"
+        headerClassName="md:max-lg:hidden"
         render={(record) => <UserAccessSummary record={record as UserRecord} />}
       />
       <DataTable.Col
         source="twoFactorEnabled"
         label="MFA"
-        className="hidden xl:table-cell"
-        headerClassName="hidden xl:table-cell"
+        className="md:max-xl:hidden"
+        headerClassName="md:max-xl:hidden"
         render={(record) =>
           record.deletionPending ? (
             "—"
@@ -633,8 +633,6 @@ function UserTable({ storeKey }: { storeKey: string }) {
       <DataTable.Col
         source="isActive"
         label={translate("savia.users.fields.status", { _: "Estado" })}
-        className="hidden sm:table-cell"
-        headerClassName="hidden sm:table-cell"
         render={(record) => (
           <UserStatus
             active={record.isActive}
@@ -649,7 +647,7 @@ function UserTable({ storeKey }: { storeKey: string }) {
         headerClassName="w-px text-right"
         render={(record) => (
           <div
-            className="flex justify-end gap-2 py-1 [&_button]:max-sm:size-11"
+            className="flex flex-wrap justify-end gap-2 py-1 [&_button]:max-md:size-11 [&_a]:max-md:size-11"
             onClick={(event) => event.stopPropagation()}
           >
             <ShowButton iconOnly />
