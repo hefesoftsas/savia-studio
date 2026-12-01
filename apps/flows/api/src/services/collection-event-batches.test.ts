@@ -246,64 +246,148 @@ describe("durable Savia collection event batching", () => {
 
   it("returns retryable HTTP failure when queue wakeup publication fails", async () => {
     await configureBatchSubscription();
-    const secret = "a-secure-local-flows-bridge-secret-that-is-long-enough";
-    const eventBody = {
-      ...event("route-wakeup-failure"),
-      before: null,
-      after: null,
-      changedFields: [],
-    };
-    const body = JSON.stringify(eventBody);
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(body),
-    );
-    const bodyDigest = Array.from(new Uint8Array(digest), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-    const token = await new SignJWT({
-      tenant: eventBody.tenant,
-      eventId: eventBody.id,
-      bodyDigest,
-    })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer("savia")
-      .setAudience("savia-flows-collection-events")
-      .setIssuedAt()
-      .setExpirationTime("30s")
-      .sign(new TextEncoder().encode(secret));
     const send = vi.fn().mockRejectedValue(new Error("queue unavailable"));
-    const queueBindings = {
-      ...bindings,
-      WORKFLOW_QUEUE: { send },
-      SAVIA_FLOWS_BRIDGE_SECRET: secret,
-    } as unknown as Bindings;
-    const app = new Hono<ApiContext>();
-    app.route("/internal/savia/collection-events", saviaCollectionEventRoutes);
-
-    const response = await app.request(
-      "/internal/savia/collection-events",
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-savia-flows-event": token,
-        },
-        body,
-      },
-      queueBindings,
-    );
+    const eventId = "route-wakeup-failure";
+    const response = await postCollectionWakeup(eventId, send);
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
-      error: "Savia collection batch queue is unavailable; retry delivery later",
+      error:
+        "Savia collection batch queue is unavailable; retry delivery later",
     });
     const admission = await bindings.DB.prepare(
       "SELECT status FROM savia_collection_admissions WHERE event_id=? AND workflow_id=?",
     )
-      .bind(eventBody.id, subscription.workflowId)
+      .bind(eventId, subscription.workflowId)
       .first<{ status: string }>();
     expect(admission?.status).toBe("wakeup_pending");
   });
+
+  it.each(["authorized", "denied"])(
+    "fences an inline delivery when its earlier authorization returned %s",
+    async (earlier) => {
+      await configureInlineSubscription();
+      const eventId = `inline-reclaimed-${earlier}`;
+      const projected = event(eventId);
+      let finishEarlier!: (result: {
+        authorized: boolean;
+        event: SaviaCollectionEvent;
+      }) => void;
+      batchMocks.authorize
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishEarlier = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({
+          authorized: earlier === "denied",
+          event: projected,
+        });
+
+      const first = postCollectionWakeup(eventId);
+      await vi.waitFor(() => expect(finishEarlier).toBeTypeOf("function"));
+      let reclaimed: Response;
+      try {
+        await bindings.DB.prepare(
+          "UPDATE savia_collection_admissions SET updated_at=? WHERE event_id=? AND workflow_id=?",
+        )
+          .bind(Date.now() - 61_000, eventId, subscription.workflowId)
+          .run();
+        reclaimed = await postCollectionWakeup(eventId);
+      } finally {
+        finishEarlier({
+          authorized: earlier === "authorized",
+          event: projected,
+        });
+      }
+      const stale = await first;
+      expect(reclaimed.status).toBe(200);
+      const status = await bindings.DB.prepare(
+        "SELECT status FROM savia_collection_admissions WHERE event_id=? AND workflow_id=?",
+      )
+        .bind(eventId, subscription.workflowId)
+        .first<string>("status");
+      expect(status).toBe(earlier === "denied" ? "accepted" : "skipped");
+      expect(batchMocks.execute).toHaveBeenCalledTimes(
+        earlier === "denied" ? 1 : 0,
+      );
+      expect(stale.status).toBe(503);
+    },
+  );
+
+  it("retries an inline admission refused by policy without replaying a started run", async () => {
+    await configureInlineSubscription();
+    const eventId = "inline-admission-refused";
+    batchMocks.execute
+      .mockResolvedValueOnce({
+        execution: {
+          status: "error",
+          admissionRejected: true,
+          error: "Daily execution limit reached",
+          nodeExecutions: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        execution: {
+          status: "error",
+          error: "A workflow step failed",
+          nodeExecutions: [{ nodeId: "write", status: "error" }],
+        },
+      });
+    const status = () =>
+      bindings.DB.prepare(
+        "SELECT status FROM savia_collection_admissions WHERE event_id=? AND workflow_id=?",
+      )
+        .bind(eventId, subscription.workflowId)
+        .first<string>("status");
+
+    const refused = await postCollectionWakeup(eventId);
+    expect(refused.status).toBe(503);
+    expect(await status()).toBe("pending");
+    const started = await postCollectionWakeup(eventId);
+    expect(started.status).toBe(200);
+    expect(await status()).toBe("accepted");
+    expect(batchMocks.execute.mock.calls[0][0].executionId).toBe(
+      batchMocks.execute.mock.calls[1][0].executionId,
+    );
+
+    expect((await postCollectionWakeup(eventId)).status).toBe(200);
+    expect(batchMocks.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["status", "accepted"],
+    ["title", "skipped"],
+  ])(
+    "applies watched fields after projecting a wakeup with a %s change",
+    async (field, status) => {
+      await configureBatchSubscription(["status"]);
+      const eventId = `watched-field-${field}`;
+      const now = Date.now();
+      batchMocks.authorize.mockResolvedValue({
+        authorized: true,
+        event: { ...event(eventId), changedFields: [field] },
+      });
+      const response = await postCollectionWakeup(eventId);
+      expect(response.status).toBe(200);
+      expect(defaultQueueSend).toHaveBeenCalledOnce();
+      expect(batchMocks.authorize).not.toHaveBeenCalled();
+
+      await expect(
+        flushSaviaCollectionEventBatch(bindings, { now: now + 61_000 }),
+      ).resolves.toMatchObject({ skipped: false });
+      expect(batchMocks.authorize).toHaveBeenCalledOnce();
+      expect(batchMocks.execute).toHaveBeenCalledTimes(
+        status === "accepted" ? 1 : 0,
+      );
+      const item = await bindings.DB.prepare(
+        "SELECT status FROM savia_collection_event_batch_items WHERE event_id=? AND workflow_id=?",
+      )
+        .bind(eventId, subscription.workflowId)
+        .first<string>("status");
+      expect(item).toBe(status);
+    },
+  );
 
   it("rejects batch admission explicitly when the workflow queue is absent", async () => {
     await configureBatchSubscription();
@@ -321,85 +405,135 @@ describe("durable Savia collection event batching", () => {
     expect(admission).toBeNull();
   });
 
-  it("enqueues targeted wakeups for manager-retried failed groups", async () => {
-    const configuredAt = await configureBatchSubscription();
-    const groupKey = "failed-group-retry-test";
+  it("publishes a durable manager retry before changing the failed group", async () => {
+    await configureBatchSubscription();
     const now = Date.now();
-    await database.insert(saviaCollectionEventBatchGroups).values({
-      groupKey,
-      bucketKey: "failed-bucket-retry-test",
-      workflowId: subscription.workflowId,
-      organizationId: subscription.organizationId,
-      configCreatedAt: configuredAt.getTime(),
-      chunkIndex: 0,
-      status: "failed",
-      dueAt: now - 60_000,
-      nextAttemptAt: now,
-      attempts: 5,
-      leaseToken: null,
-      leaseUntil: 0,
-      lastError: "failed",
-      createdAt: now - 60_000,
-      updatedAt: now - 60_000,
-      finishedAt: now - 60_000,
-    });
+    const queued = await enqueueSaviaCollectionEventBatch(
+      bindings,
+      event("manager-retry"),
+      subscription,
+      now - 120_000,
+    );
+    const groupKey = queued.groupKey!;
+    const failedAt = now - 1000;
+    await database
+      .update(saviaCollectionEventBatchGroups)
+      .set({
+        status: "failed",
+        attempts: 5,
+        lastError: "failed",
+        updatedAt: failedAt,
+        finishedAt: failedAt,
+      })
+      .where(eq(saviaCollectionEventBatchGroups.groupKey, groupKey));
+    const group = () =>
+      bindings.DB.prepare(
+        "SELECT status,attempts,updated_at FROM savia_collection_event_batch_groups WHERE group_key = ?",
+      )
+        .bind(groupKey)
+        .first();
+    const publishStates: unknown[] = [];
     const send = vi
       .fn()
       .mockRejectedValueOnce(new Error("queue temporarily unavailable"))
-      .mockResolvedValue(undefined);
-    const app = new Hono<ApiContext>();
-    app.use("*", async (c, next) => {
-      c.set("saviaBridge", true);
-      c.set("organizationId", subscription.organizationId);
-      c.set("jwtPayload", {
-        sub: "batch-admin",
-        organization: { id: subscription.organizationId, role: "admin" },
-      } as never);
-      await next();
-    });
-    app.route("/:organizationId/workflows", saviaCollectionSubscriptionRoutes);
-    const retryUrl = `/${subscription.organizationId}/workflows/${subscription.workflowId}/savia-trigger/batches/retry`;
-    const absentQueue = await app.request(
-      retryUrl,
-      { method: "POST" },
-      { DB: bindings.DB } as unknown as Bindings,
-    );
+      .mockImplementation(async () => {
+        publishStates.push(await group());
+      });
+    const absentQueue = await postManagerRetry();
     expect(absentQueue.status).toBe(503);
     expect(await absentQueue.json()).toMatchObject({
       error: "Collection batch queue is unavailable; no batches were retried",
     });
 
-    const failedSend = await app.request(
-      retryUrl,
-      { method: "POST" },
-      { ...bindings, WORKFLOW_QUEUE: { send } } as unknown as Bindings,
-    );
+    const failedSend = await postManagerRetry(send);
     expect(failedSend.status).toBe(503);
     expect(await failedSend.json()).toMatchObject({ retried: 0, failed: 1 });
-    let group = await bindings.DB.prepare(
-      "SELECT status FROM savia_collection_event_batch_groups WHERE group_key = ?",
-    )
-      .bind(groupKey)
-      .first<{ status: string }>();
-    expect(group?.status).toBe("failed");
+    expect(await group()).toMatchObject({ status: "failed", attempts: 5 });
 
-    const response = await app.request(
-      retryUrl,
-      { method: "POST" },
-      { ...bindings, WORKFLOW_QUEUE: { send } } as unknown as Bindings,
-    );
+    const response = await postManagerRetry(send);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ retried: 1 });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]).toEqual([
-      { type: "savia.collection-batch.wakeup.v1", groupKey },
+      {
+        type: "savia.collection-batch.wakeup.v1",
+        groupKey,
+        retryFailedAt: failedAt,
+      },
     ]);
-    group = await bindings.DB.prepare(
-      "SELECT status FROM savia_collection_event_batch_groups WHERE group_key = ?",
+    expect(publishStates).toEqual([
+      { status: "failed", attempts: 5, updated_at: failedAt },
+    ]);
+    expect(await group()).toMatchObject({
+      status: "failed",
+      updated_at: failedAt,
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const { handleQueueMessages } = await import("../queue");
+    const consume = () =>
+      handleQueueMessages(
+        {
+          messages: [
+            {
+              body: send.mock.calls[1][0],
+              id: "manager-retry",
+              attempts: 1,
+              ack,
+              retry,
+            },
+          ],
+        } as unknown as MessageBatch,
+        bindings,
+        {} as ExecutionContext,
+      );
+    await consume();
+    expect(ack).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
+    expect(await group()).toMatchObject({ status: "completed", attempts: 1 });
+    expect(batchMocks.execute).toHaveBeenCalledOnce();
+
+    const laterFailure = failedAt + 1;
+    await database
+      .update(saviaCollectionEventBatchGroups)
+      .set({
+        status: "failed",
+        attempts: 5,
+        updatedAt: laterFailure,
+        finishedAt: laterFailure,
+      })
+      .where(eq(saviaCollectionEventBatchGroups.groupKey, groupKey));
+    await consume();
+    expect(ack).toHaveBeenCalledTimes(2);
+    expect(await group()).toMatchObject({
+      status: "failed",
+      attempts: 5,
+      updated_at: laterFailure,
+    });
+    expect(batchMocks.execute).toHaveBeenCalledOnce();
+  });
+
+  it("queues more than one hundred stopped batches without exceeding D1 parameter limits", async () => {
+    const configuredAt = await configureBatchSubscription();
+    await bindings.DB.prepare(
+      `WITH RECURSIVE indices(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM indices WHERE n<110)
+       INSERT INTO savia_collection_event_batch_groups(
+         group_key,bucket_key,workflow_id,organization_id,config_created_at,chunk_index,
+         status,due_at,next_attempt_at,attempts,created_at,updated_at,finished_at)
+       SELECT printf('%064x:0',n),printf('%064x',n),?,?,?,0,'failed',0,0,5,n,n,n
+       FROM indices`,
     )
-      .bind(groupKey)
-      .first<{ status: string }>();
-    expect(group?.status).toBe("pending");
+      .bind(
+        subscription.workflowId,
+        subscription.organizationId,
+        configuredAt.getTime(),
+      )
+      .run();
+    const response = await postManagerRetry(defaultQueueSend);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ retried: 110 });
+    expect(defaultQueueSend).toHaveBeenCalledTimes(110);
   });
 
   it("wakes the requested batch even when another batch is older", async () => {
@@ -490,6 +624,40 @@ describe("durable Savia collection event batching", () => {
     expect(group?.status).toBe("pending");
   });
 
+  it.each(["pending", "processing"])(
+    "keeps a wakeup for a %s group until it can be claimed",
+    async (status) => {
+      await configureBatchSubscription();
+      const now = Date.now();
+      const readyAt = now + 300_000;
+      const queued = await enqueueSaviaCollectionEventBatch(
+        bindings,
+        event(`early-wakeup-${status}`),
+        subscription,
+        now - 120_000,
+      );
+      await database
+        .update(saviaCollectionEventBatchGroups)
+        .set({
+          status,
+          nextAttemptAt: status === "pending" ? readyAt : now,
+          leaseToken: status === "processing" ? "earlier-worker" : null,
+          leaseUntil: status === "processing" ? readyAt : 0,
+        })
+        .where(eq(saviaCollectionEventBatchGroups.groupKey, queued.groupKey!));
+
+      const early = await consumeCollectionWakeup(queued.groupKey!, now);
+      expect(early.ack).not.toHaveBeenCalled();
+      expect(early.retry).toHaveBeenCalledWith({ delaySeconds: 300 });
+      expect(batchMocks.execute).not.toHaveBeenCalled();
+
+      const ready = await consumeCollectionWakeup(queued.groupKey!, readyAt);
+      expect(ready.ack).toHaveBeenCalledOnce();
+      expect(ready.retry).not.toHaveBeenCalled();
+      expect(batchMocks.execute).toHaveBeenCalledOnce();
+    },
+  );
+
   it("deduplicates concurrent source event deliveries atomically", async () => {
     expect(
       await bindings.DB.prepare("SELECT id FROM workflows WHERE id = ?")
@@ -551,7 +719,8 @@ describe("durable Savia collection event batching", () => {
     expect(admission).toBeNull();
   });
 
-  it("rejects new admissions at the per-organization pending cap, including failed backlog", async () => {
+  it("counts active failed backlog toward the pending cap until the configuration changes", async () => {
+    await configureBatchSubscription();
     const now = Date.UTC(2026, 9, 13, 12, 0, 5);
     await bindings.DB.prepare(
       `WITH RECURSIVE groups(n) AS (
@@ -624,6 +793,32 @@ describe("durable Savia collection event batching", () => {
     expect(result.status).toBe("backpressure");
     expect(pending?.count).toBe(MAX_PENDING_SAVIA_COLLECTION_EVENTS_PER_ORG);
     expect(admission).toBeNull();
+
+    const nextConfig = new Date(configCreatedAt.getTime() + 60_000);
+    await database
+      .update(saviaCollectionTriggers)
+      .set({
+        createdAt: nextConfig,
+        updatedAt: nextConfig,
+      })
+      .where(eq(saviaCollectionTriggers.workflowId, subscription.workflowId));
+    const counts = await requestManagerSubscription();
+    expect(counts.status).toBe(200);
+    expect
+      .soft(await counts.json())
+      .toMatchObject({ batches: { pending: 0, failed: 0 } });
+
+    const fresh = await enqueueSaviaCollectionEventBatch(
+      bindings,
+      event("new-config-event"),
+      { ...subscription, configCreatedAt: nextConfig },
+      now,
+    );
+    expect(fresh.status).toBe("queued");
+    const currentCounts = await requestManagerSubscription();
+    expect(await currentCounts.json()).toMatchObject({
+      batches: { pending: 1, failed: 0 },
+    });
   });
 
   it("assigns concurrent events to chunks of at most fifty", async () => {
@@ -651,6 +846,55 @@ describe("durable Savia collection event batching", () => {
       .all<{ chunk_index: number; count: number }>();
     expect(chunks.results.map((chunk) => chunk.count)).toEqual([50, 1]);
     expect(chunks.results.every((chunk) => chunk.count <= 50)).toBe(true);
+  });
+
+  it("does not create an empty group when a full group receives a duplicate event", async () => {
+    await configureBatchSubscription();
+    const now = Date.now();
+    const original = event("duplicate-at-chunk-limit-0");
+    const all = await Promise.all(
+      Array.from({ length: MAX_SAVIA_COLLECTION_BATCH_EVENTS }, (_, index) =>
+        enqueueSaviaCollectionEventBatch(
+          bindings,
+          event(`duplicate-at-chunk-limit-${index}`),
+          subscription,
+          now,
+        ),
+      ),
+    );
+    expect(new Set(all.map(({ groupKey }) => groupKey)).size).toBe(1);
+    expect(
+      await enqueueSaviaCollectionEventBatch(
+        bindings,
+        original,
+        subscription,
+        now,
+      ),
+    ).toEqual(all[0]);
+    expect(
+      await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM savia_collection_event_batch_groups WHERE workflow_id=?",
+      )
+        .bind(subscription.workflowId)
+        .first("n"),
+    ).toBe(1);
+
+    // Older workers could already have created an empty group in this bucket.
+    await bindings.DB.prepare(
+      `INSERT INTO savia_collection_event_batch_groups(
+         group_key,bucket_key,workflow_id,organization_id,config_created_at,chunk_index,
+         status,due_at,next_attempt_at,created_at,updated_at)
+       SELECT 'legacy-empty',bucket_key,workflow_id,organization_id,config_created_at,1,
+         'pending',due_at,next_attempt_at,created_at,updated_at
+       FROM savia_collection_event_batch_groups WHERE group_key=?`,
+    )
+      .bind(all[0]!.groupKey!)
+      .run();
+
+    const counts = await requestManagerSubscription();
+    expect(await counts.json()).toMatchObject({
+      batches: { pending: 1, failed: 0 },
+    });
   });
 
   it("retains accepted receipts for at least ninety days", async () => {
@@ -778,7 +1022,10 @@ describe("durable Savia collection event batching", () => {
       event: event("replaced-lease-source"),
     });
 
-    await flush;
+    expect(await flush).toMatchObject({
+      skipped: "waiting-for-group",
+      retryAt: now + 10 * 60_000,
+    });
     const item = await bindings.DB.prepare(
       "SELECT status, execution_id FROM savia_collection_event_batch_items WHERE event_id = ? AND workflow_id = ?",
     )
@@ -981,18 +1228,20 @@ describe("durable Savia collection event batching", () => {
 
   it("defers quota failures for an hour without consuming retry attempts", async () => {
     await configureBatchSubscription();
-    const now = Date.UTC(2026, 9, 13, 12, 0, 5);
-    await enqueueSaviaCollectionEventBatch(
+    const now = Date.now();
+    const queued = await enqueueSaviaCollectionEventBatch(
       bindings,
       event("quota-source"),
       subscription,
-      now,
+      now - 120_000,
     );
-    batchMocks.execute.mockResolvedValue({
+    batchMocks.execute.mockResolvedValueOnce({
       execution: { error: "Organization compute credit limit reached" },
     });
 
-    await flushSaviaCollectionEventBatch(bindings, { now: now + 60_000 });
+    const delivery = await consumeCollectionWakeup(queued.groupKey!, now);
+    expect(delivery.ack).not.toHaveBeenCalled();
+    expect(delivery.retry).toHaveBeenCalledWith({ delaySeconds: 3600 });
     const group = await bindings.DB.prepare(
       "SELECT status, attempts, next_attempt_at FROM savia_collection_event_batch_groups WHERE workflow_id = ?",
     )
@@ -1000,13 +1249,124 @@ describe("durable Savia collection event batching", () => {
       .first<{ status: string; attempts: number; next_attempt_at: number }>();
     expect(group?.status).toBe("pending");
     expect(group?.attempts).toBe(0);
-    expect(group?.next_attempt_at).toBeGreaterThanOrEqual(
-      now + 60_000 + 60 * 60 * 1000,
+    expect(group?.next_attempt_at).toBe(now + 60 * 60 * 1000);
+    const resumed = await consumeCollectionWakeup(
+      queued.groupKey!,
+      group!.next_attempt_at,
     );
+    expect(resumed.ack).toHaveBeenCalledOnce();
+    expect(resumed.retry).not.toHaveBeenCalled();
+    expect(batchMocks.execute).toHaveBeenCalledTimes(2);
   });
 });
 
-async function configureBatchSubscription(): Promise<Date> {
+async function consumeCollectionWakeup(groupKey: string, now: number) {
+  const { handleQueueMessages } = await import("../queue");
+  const ack = vi.fn();
+  const retry = vi.fn();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    await handleQueueMessages(
+      {
+        messages: [
+          {
+            body: { type: "savia.collection-batch.wakeup.v1", groupKey },
+            id: "wakeup",
+            attempts: 1,
+            ack,
+            retry,
+          },
+        ],
+      } as unknown as MessageBatch,
+      bindings,
+      {} as ExecutionContext,
+    );
+  } finally {
+    clock.mockRestore();
+  }
+  return { ack, retry };
+}
+
+async function postCollectionWakeup(id: string, send = defaultQueueSend) {
+  const secret = "a-secure-local-flows-bridge-secret-that-is-long-enough";
+  const source = event(id);
+  const body = JSON.stringify({
+    ...source,
+    before: null,
+    after: null,
+    changedFields: [],
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(body),
+  );
+  const bodyDigest = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const token = await new SignJWT({
+    tenant: source.tenant,
+    eventId: id,
+    bodyDigest,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer("savia")
+    .setAudience("savia-flows-collection-events")
+    .setIssuedAt()
+    .setExpirationTime("30s")
+    .sign(new TextEncoder().encode(secret));
+  const queueBindings = {
+    ...bindings,
+    WORKFLOW_QUEUE: { send },
+    SAVIA_FLOWS_BRIDGE_SECRET: secret,
+  } as unknown as Bindings;
+  const app = new Hono<ApiContext>();
+  app.route("/internal/savia/collection-events", saviaCollectionEventRoutes);
+  return app.request(
+    "/internal/savia/collection-events",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-savia-flows-event": token,
+      },
+      body,
+    },
+    queueBindings,
+  );
+}
+
+function requestManagerSubscription(
+  method = "GET",
+  send?: typeof defaultQueueSend,
+) {
+  const app = new Hono<ApiContext>();
+  app.use("*", async (c, next) => {
+    c.set("saviaBridge", true);
+    c.set("organizationId", subscription.organizationId);
+    c.set("jwtPayload", {
+      sub: "batch-admin",
+      organization: { id: subscription.organizationId, role: "admin" },
+    } as never);
+    await next();
+  });
+  app.route("/:organizationId/workflows", saviaCollectionSubscriptionRoutes);
+  return app.request(
+    `/${subscription.organizationId}/workflows/${subscription.workflowId}/savia-trigger${method === "POST" ? "/batches/retry" : ""}`,
+    { method },
+    {
+      DB: bindings.DB,
+      ...(send ? { WORKFLOW_QUEUE: { send } } : {}),
+    } as unknown as Bindings,
+  );
+}
+
+function postManagerRetry(send?: typeof defaultQueueSend) {
+  return requestManagerSubscription("POST", send);
+}
+
+async function configureBatchSubscription(
+  watchedFields?: string[],
+): Promise<Date> {
   const configuredAt = new Date(configCreatedAt);
   await database.insert(saviaCollectionTriggers).values({
     workflowId: subscription.workflowId,
@@ -1017,10 +1377,20 @@ async function configureBatchSubscription(): Promise<Date> {
       operations: ["updated"],
       ignoreOwnChanges: true,
       batchWindowSeconds: 60,
+      watchedFields,
     }),
     active: true,
     createdAt: configuredAt,
     updatedAt: configuredAt,
   });
   return configuredAt;
+}
+
+async function configureInlineSubscription() {
+  await configureBatchSubscription();
+  await bindings.DB.prepare(
+    `UPDATE savia_collection_triggers SET config=json_set(config,'$.batchWindowSeconds',0) WHERE workflow_id=?`,
+  )
+    .bind(subscription.workflowId)
+    .run();
 }

@@ -76,10 +76,17 @@ interface AuthorizedBatchItem {
 export async function sendSaviaCollectionBatchWakeup(
   queue: Pick<Queue, "send"> | null | undefined,
   groupKey: string,
-  delaySeconds = 0,
+  {
+    delaySeconds = 0,
+    retryFailedAt,
+  }: { delaySeconds?: number; retryFailedAt?: number } = {},
 ): Promise<void> {
   if (!queue) throw new Error("Savia collection batch queue is unavailable");
-  const message = { type: SAVIA_COLLECTION_BATCH_WAKEUP, groupKey };
+  const message = {
+    type: SAVIA_COLLECTION_BATCH_WAKEUP,
+    groupKey,
+    ...(retryFailedAt === undefined ? {} : { retryFailedAt }),
+  };
   if (delaySeconds > 0) {
     await queue.send(message, { delaySeconds });
   } else {
@@ -142,6 +149,16 @@ export async function enqueueSaviaCollectionEventBatch(
          SELECT COUNT(*) FROM savia_collection_event_batch_items item
          INNER JOIN savia_collection_event_batch_groups batch
            ON batch.group_key = item.group_key
+         INNER JOIN savia_collection_triggers active_trigger
+           ON active_trigger.workflow_id = batch.workflow_id
+          AND active_trigger.organization_id = batch.organization_id
+          AND active_trigger.created_at = batch.config_created_at
+          AND active_trigger.active = 1
+         INNER JOIN workflows active_workflow
+           ON active_workflow.id = batch.workflow_id
+          AND active_workflow.organization_id = batch.organization_id
+          AND active_workflow.enabled = 1
+          AND active_workflow.trigger = 'savia_collection_event'
          WHERE batch.organization_id = ? AND item.status = 'pending'
            AND batch.status IN ('pending', 'processing', 'failed')
        ) < ?`,
@@ -165,6 +182,9 @@ export async function enqueueSaviaCollectionEventBatch(
        WHERE EXISTS (
          SELECT 1 FROM savia_collection_admissions
          WHERE event_id = ? AND workflow_id = ? AND status IN ('queued', 'wakeup_pending')
+       ) AND NOT EXISTS (
+         SELECT 1 FROM savia_collection_event_batch_items
+         WHERE event_id = ? AND workflow_id = ?
        )`,
     ).bind(
       initialGroupKey,
@@ -180,6 +200,8 @@ export async function enqueueSaviaCollectionEventBatch(
       groupDueAt,
       receivedAt,
       receivedAt,
+      event.id,
+      subscription.workflowId,
       event.id,
       subscription.workflowId,
     ),
@@ -256,7 +278,7 @@ export async function enqueueSaviaCollectionEventBatch(
         await sendSaviaCollectionBatchWakeup(
           env.WORKFLOW_QUEUE,
           item.group_key,
-          delaySeconds,
+          { delaySeconds },
         );
         await env.DB.prepare(
           `UPDATE savia_collection_admissions
@@ -286,8 +308,13 @@ export async function enqueueSaviaCollectionEventBatch(
 /** Flush at most one due group, optionally targeting a queue wakeup's group. */
 export async function flushSaviaCollectionEventBatch(
   env: Bindings,
-  options: { now?: number; clock?: () => number; groupKey?: string } = {},
-): Promise<{ skipped: string | false; groupKey?: string }> {
+  options: {
+    now?: number;
+    clock?: () => number;
+    groupKey?: string;
+    retryFailedAt?: number;
+  } = {},
+): Promise<{ skipped: string | false; groupKey?: string; retryAt?: number }> {
   const startedAt = Date.now();
   const now = options.now ?? startedAt;
   const clock = options.clock ?? (() => now + (Date.now() - startedAt));
@@ -312,15 +339,23 @@ export async function flushSaviaCollectionEventBatch(
 
   const leaseToken = crypto.randomUUID();
   const claimTime = clock();
+  // A manual wakeup can restart only the failure it was published for.
+  const retryFailedAt = options.groupKey
+    ? (options.retryFailedAt ?? null)
+    : null;
   const claimed = await env.DB.prepare(
     `UPDATE savia_collection_event_batch_groups
-     SET status = 'processing', attempts = attempts + 1, lease_token = ?,
-         lease_until = ?, updated_at = ?
+     SET attempts = CASE WHEN status = 'failed' THEN 1 ELSE attempts + 1 END,
+         last_error = CASE WHEN status = 'failed' THEN NULL ELSE last_error END,
+         status = 'processing', lease_token = ?, lease_until = ?,
+         finished_at = NULL, updated_at = ?
      WHERE group_key = (
        SELECT group_key FROM savia_collection_event_batch_groups
-       WHERE attempts < ? AND (? IS NULL OR group_key = ?) AND (
-         (status = 'pending' AND due_at <= ? AND next_attempt_at <= ?)
-         OR (status = 'processing' AND lease_until <= ?)
+       WHERE (? IS NULL OR group_key = ?) AND (
+         (attempts < ? AND (
+           (status = 'pending' AND due_at <= ? AND next_attempt_at <= ?)
+           OR (status = 'processing' AND lease_until <= ?)
+         )) OR (status = 'failed' AND updated_at = ?)
        )
        ORDER BY due_at, created_at, group_key LIMIT 1
      )
@@ -331,15 +366,16 @@ export async function flushSaviaCollectionEventBatch(
       leaseToken,
       claimTime + BATCH_LEASE_MS,
       claimTime,
+      options.groupKey ?? null,
+      options.groupKey ?? null,
       SAVIA_COLLECTION_BATCH_MAX_ATTEMPTS,
-      options.groupKey ?? null,
-      options.groupKey ?? null,
       claimTime,
       claimTime,
       claimTime,
+      retryFailedAt,
     )
     .first<BatchGroup>();
-  if (!claimed) return { skipped: "no-due-group" };
+  if (!claimed) return pendingCollectionBatchWakeup(env.DB, options.groupKey);
 
   try {
     await flushClaimedGroup(env, claimed, clock);
@@ -357,7 +393,8 @@ export async function flushSaviaCollectionEventBatch(
           SAVIA_COLLECTION_BATCH_MAX_RETRY_MS,
           15_000 * 2 ** Math.max(0, claimed.attempts - 1),
         );
-    await env.DB.prepare(
+    const nextAttemptAt = terminal ? currentTime : currentTime + retryDelay;
+    const updated = await env.DB.prepare(
       `UPDATE savia_collection_event_batch_groups
        SET status = ?, attempts = CASE WHEN ? THEN MAX(attempts - 1, 0) ELSE attempts END,
            next_attempt_at = ?, lease_token = NULL, lease_until = 0,
@@ -368,7 +405,7 @@ export async function flushSaviaCollectionEventBatch(
       .bind(
         terminal ? "failed" : "pending",
         deferWithoutCounting ? 1 : 0,
-        terminal ? currentTime : currentTime + retryDelay,
+        nextAttemptAt,
         message.slice(0, 1000),
         terminal ? currentTime : null,
         currentTime,
@@ -377,6 +414,8 @@ export async function flushSaviaCollectionEventBatch(
         currentTime,
       )
       .run();
+    if (!updated.meta.changes)
+      return pendingCollectionBatchWakeup(env.DB, claimed.group_key);
     console.error(
       terminal
         ? "Savia collection event batch permanently failed"
@@ -395,8 +434,26 @@ export async function flushSaviaCollectionEventBatch(
     return {
       skipped: terminal ? "max-attempts" : "retry-scheduled",
       groupKey: claimed.group_key,
+      ...(terminal ? {} : { retryAt: nextAttemptAt }),
     };
   }
+}
+
+async function pendingCollectionBatchWakeup(db: D1Database, groupKey?: string) {
+  if (!groupKey) return { skipped: "no-due-group" };
+  const retryAt = await db
+    .prepare(
+      `SELECT CASE
+         WHEN status = 'pending' AND attempts < ? THEN MAX(due_at, next_attempt_at)
+         WHEN status = 'processing' THEN lease_until
+       END AS retry_at
+       FROM savia_collection_event_batch_groups WHERE group_key = ?`,
+    )
+    .bind(SAVIA_COLLECTION_BATCH_MAX_ATTEMPTS, groupKey)
+    .first<number>("retry_at");
+  return retryAt === null
+    ? { skipped: "no-due-group" }
+    : { skipped: "waiting-for-group", groupKey, retryAt };
 }
 
 async function flushClaimedGroup(
@@ -739,8 +796,11 @@ async function flushClaimedGroup(
       executionId: chunk.executionId,
       env,
     });
-    if (isQuotaOrAuthorizationFailure(started.execution.error)) {
-      throw new Error(started.execution.error);
+    if (
+      started.execution.admissionRejected ||
+      isQuotaOrAuthorizationFailure(started.execution.error)
+    ) {
+      throw new Error(started.execution.error ?? "Workflow execution was rejected by policy");
     }
     for (const item of chunk.events) {
       await markBatchItem(

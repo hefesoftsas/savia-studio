@@ -337,6 +337,10 @@
     {
       "filename": "0080_studio_file_upload_receipts.sql",
       "sha256": "6d61bb11e71d53dee7ae2120f806b9a9ebce847dd758bf07df134d33f07f36cd"
+    },
+    {
+      "filename": "0081_notification_audience_progress.sql",
+      "sha256": "aef3d065f35092d155f92279860d9f1f37da4ced3b8d31147302da5cad3af5ec"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -5714,6 +5718,14 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "audience_complete",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
         }
       ],
       "foreignKeys": [],
@@ -5734,7 +5746,7 @@
           "origin": "pk"
         }
       ],
-      "checkCount": 2
+      "checkCount": 3
     },
     {
       "name": "notification_maintenance_checkpoints",

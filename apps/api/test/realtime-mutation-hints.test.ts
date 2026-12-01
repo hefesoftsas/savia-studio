@@ -136,6 +136,12 @@ describe("realtime mutation hint classification", () => {
     app.post("/v1/studio/:tenantId/api/fields/:name", (context) =>
       context.json({ ok: false }, 409),
     );
+    app.post("/v1/studio/:tenantId/api/workflow-inbox/:id/resolve", (context) =>
+      context.json(
+        { ok: true },
+        context.req.param("id") === "missing" ? 404 : 200,
+      ),
+    );
 
     expect(
       (
@@ -164,6 +170,27 @@ describe("realtime mutation hint classification", () => {
         topic: "studio",
         collection: "audit",
         type: "created",
+      }),
+    );
+    publish.mockClear();
+    const resolve = (id: string) =>
+      app.request(`/v1/studio/42/api/workflow-inbox/${id}/resolve`, {
+        method: "POST",
+      });
+    expect((await resolve("missing")).status).toBe(404);
+    expect(publish).not.toHaveBeenCalled();
+    expect((await resolve("task-1")).status).toBe(200);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledWith(
+      "tenant:42",
+      expect.objectContaining({ topic: "workflows", collection: "inbox" }),
+    );
+    expect(publish).toHaveBeenCalledWith(
+      "principal:member-1",
+      expect.objectContaining({
+        topic: "notifications",
+        collection: "inbox",
+        type: "updated",
       }),
     );
   });

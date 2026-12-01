@@ -11,6 +11,157 @@ import { describe, expect, it } from "vitest";
 (postgresTestUrl ? describe : describe.skip)(
   "PostgreSQL screen deletion",
   () => {
+    it("commits plugin versions and provisioned collections together", async () => {
+      await withPostgresFixture(async (db, connectionString) => {
+        registerDialect(db, postgresDialect);
+        await migratePostgres({
+          connectionString,
+          schema: "savia_core",
+          directory: resolve("../../packages/db/postgres"),
+          seed: false,
+        });
+        const tenant = "plugin-delete-pg";
+        const id = "custom.cleanup";
+        const collection = "plugin_collection";
+        const app = createStudioApp(tenant);
+        const created = await app.request(
+          "/api/objects",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: collection,
+              label: "Plugin collection",
+              config: makeConfig({ name: { type: "Textbox", label: "Name" } }),
+            }),
+          },
+          { DB: db },
+        );
+        expect(created.status, await created.text()).toBe(201);
+
+        await db.batch([
+          db
+            .prepare(
+              `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,entry_js,sha256,size_bytes)
+               SELECT ?,?, '1.0.'||n, '{}', 'fixture', 'fixture', 1 FROM generate_series(1,101) n`,
+            )
+            .bind(tenant, id),
+          db
+            .prepare(
+              `INSERT INTO studio_extension_installations(tenant_id,id,version,enabled,manifest)
+               VALUES(?,?,'1.0.1',0,'{}')`,
+            )
+            .bind(tenant, id),
+          db
+            .prepare(
+              `INSERT INTO studio_audit(id,tenant_id,action,object_name,detail,created_at)
+               VALUES('fixture-owner',?,'extension.collection.provisioned',?,?,'9999-12-31T00:00:00.000Z')`,
+            )
+            .bind(tenant, collection, JSON.stringify({ extensionId: id })),
+        ]);
+        await db
+          .prepare(
+            "INSERT INTO studio_extension_installations(tenant_id,id,version,enabled,manifest) VALUES(?,'compiled.consumer','1.0.0',1,?)",
+          )
+          .bind(tenant, JSON.stringify({ requires: [id] }))
+          .run();
+        const blockedBulk = await app.request(
+          "/api/plugin-store/bulk",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "delete",
+              ids: [id, "compiled.consumer"],
+            }),
+          },
+          { DB: db },
+        );
+        expect(blockedBulk.status).toBe(409);
+        expect(await blockedBulk.text()).toContain("compiled.consumer");
+        await db
+          .prepare(
+            "DELETE FROM studio_extension_installations WHERE tenant_id=? AND id='compiled.consumer'",
+          )
+          .bind(tenant)
+          .run();
+        const deletePlugin = () =>
+          app.request(
+            `/api/plugin-store/${id}`,
+            { method: "DELETE" },
+            { DB: db },
+          );
+        const dependent = await app.request(
+          "/api/objects",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: "plugin_dependent",
+              label: "Dependent collection",
+              config: makeConfig({
+                parent: {
+                  type: "Dropdown",
+                  label: "Parent",
+                  config: { relation: collection },
+                },
+              }),
+            }),
+          },
+          { DB: db },
+        );
+        expect(dependent.status, await dependent.text()).toBe(201);
+        const blocked = await deletePlugin();
+        expect(blocked.status).toBe(409);
+        expect(await blocked.text()).toContain("plugin_dependent");
+        const removedDependent = await app.request(
+          "/api/objects/plugin_dependent",
+          { method: "DELETE" },
+          { DB: db },
+        );
+        expect(removedDependent.status, await removedDependent.text()).toBe(
+          200,
+        );
+        await db.exec(
+          "CREATE FUNCTION reject_plugin_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced plugin rollback'; END $$",
+        );
+        await db.exec(
+          "CREATE TRIGGER reject_plugin_cleanup BEFORE DELETE ON studio_objects FOR EACH ROW EXECUTE FUNCTION reject_plugin_cleanup()",
+        );
+        const countVersions = () =>
+          db
+            .prepare(
+              "SELECT COUNT(*) AS total FROM plugin_store_artifacts WHERE tenant_id=? AND id=?",
+            )
+            .bind(tenant, id)
+            .first<number>("total");
+        const failed = await app.request(
+          "/api/plugin-store/bulk",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "delete", ids: [id] }),
+          },
+          { DB: db },
+        );
+        expect(failed.status, await failed.text()).toBe(500);
+        expect(await countVersions()).toBe(101);
+
+        await db.exec("DROP TRIGGER reject_plugin_cleanup ON studio_objects");
+        const removed = await deletePlugin();
+        expect(removed.status, await removed.text()).toBe(200);
+        expect(await countVersions()).toBe(0);
+        expect(
+          await db
+            .prepare(
+              "SELECT name FROM studio_objects WHERE tenant_id=? AND name=?",
+            )
+            .bind(tenant, collection)
+            .first(),
+        ).toBeNull();
+      });
+    });
+
     it("rejects stale scopes, rolls back failures and deletes only reviewed dependents", async () => {
       await withPostgresFixture(async (db, connectionString) => {
         registerDialect(db, postgresDialect);

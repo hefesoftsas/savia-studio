@@ -1,6 +1,7 @@
 import { WebhookEndpointRepository } from "./webhook-endpoints";
 import { WebhookDestinationRepository } from "./webhook-destinations";
 import { webhookDestinationSchema } from "@savia/studio-shared/workflow-webhooks";
+import { MAX_WORKFLOW_CURSOR_LENGTH } from "@savia/studio-shared/native-flows";
 import {
   isExtensionAvailable,
   type ExtensionOptions,
@@ -25,6 +26,9 @@ export type WorkflowOptions = {
   }) => Promise<boolean>;
 };
 export const workflowRequests = {
+  list: z.object({
+    cursor: z.string().min(1).max(MAX_WORKFLOW_CURSOR_LENGTH).optional(),
+  }),
   destination: webhookDestinationSchema,
   destinationUpdate: z
     .object({
@@ -46,6 +50,7 @@ export const workflowRequests = {
     .object({
       data: z.record(z.string(), z.unknown()).default({}),
       key: z.string().min(1).max(150),
+      expectedVersion: z.string().min(1).max(150).optional(),
     })
     .strict(),
 };
@@ -181,9 +186,11 @@ export function registerWorkflows(
       ),
     });
   });
-  app.get("/api/workflows", async (c) =>
-    c.json({ data: await (await repository(c, "view")).list() }),
-  );
+  app.get("/api/workflows", async (c) => {
+    const repo = await repository(c, "view");
+    const { cursor } = workflowRequests.list.parse(c.req.query());
+    return c.json(await repo.list(cursor));
+  });
   app.post("/api/workflows", async (c) =>
     c.json(
       {
@@ -237,6 +244,7 @@ export function registerWorkflows(
           body.data,
           c.get("principalId"),
           body.key,
+          body.expectedVersion,
         ),
       },
       202,

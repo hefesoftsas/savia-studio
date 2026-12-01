@@ -54,14 +54,14 @@ export async function dispatchSaviaCollectionEvents(
       await response.text();
       if (!response.ok)
         throw new Error(`Flows event admission returned ${response.status}`);
-      await outbox.complete(event.id, lease, now);
+      await outbox.complete(event.id, lease, Math.max(now, Date.now()));
       report.delivered++;
     } catch (error) {
       await outbox.retry(
         event.id,
         lease,
         error instanceof Error ? error.message : "Event delivery failed",
-        now,
+        Math.max(now, Date.now()),
       );
       report.failed++;
     }

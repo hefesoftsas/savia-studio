@@ -1348,20 +1348,33 @@ export async function dynamicOpenApi(
     };
   }
   for (const [path, method, summary, body] of workflowRoutes) {
+    const workflowList = path === "/workflows" && method === "get";
     paths[path] ??= {};
     paths[path][method] = {
       summary,
       tags: ["Workflows"],
-      parameters: path.includes("{id}")
+      parameters: workflowList
         ? [
-            {
-              in: "path",
-              name: "id",
-              required: true,
-              schema: { type: "string" },
-            },
+            parameter(
+              "cursor",
+              "query",
+              z.toJSONSchema(workflowRequests.list.shape.cursor, {
+                io: "input",
+              }),
+              false,
+              "Continue with the nextCursor returned by the previous page.",
+            ),
           ]
-        : [],
+        : path.includes("{id}")
+          ? [
+              {
+                in: "path",
+                name: "id",
+                required: true,
+                schema: { type: "string" },
+              },
+            ]
+          : [],
       ...(body
         ? {
             requestBody: {
@@ -1377,7 +1390,18 @@ export async function dynamicOpenApi(
             ? 201
             : 200]: {
           description: "Workspace-scoped result",
-          content: json(envelope({})),
+          content: json(
+            workflowList
+              ? {
+                  type: "object",
+                  required: ["data", "nextCursor"],
+                  properties: {
+                    data: { type: "array", items: { type: "object" } },
+                    nextCursor: { type: ["string", "null"] },
+                  },
+                }
+              : envelope({}),
+          ),
         },
         ...failures,
       },

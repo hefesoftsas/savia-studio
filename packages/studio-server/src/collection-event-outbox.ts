@@ -1,4 +1,5 @@
 import type { SaviaCollectionEvent } from "@savia/studio-shared/savia-flows";
+import { dialectFor } from "@savia/db/dialect";
 
 type EventRow = {
   id: string;
@@ -7,7 +8,7 @@ type EventRow = {
   operation: SaviaCollectionEvent["operation"];
   record_id: string;
   record_version: number;
-  occurred_at: string;
+  occurred_at: string | Date;
   before_snapshot: string | null;
   after_snapshot: string | null;
   changed_fields: string;
@@ -26,6 +27,10 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 const LEASE_MS = 60_000;
 const DELIVERED_RETENTION_MS = 30 * 24 * 60 * 60_000;
 const CLEANUP_BATCH = 100;
+const eventColumns = `id,tenant_id,collection_name,operation,record_id,record_version,
+  occurred_at,CAST(before_snapshot AS TEXT) AS before_snapshot,
+  CAST(after_snapshot AS TEXT) AS after_snapshot,
+  CAST(changed_fields AS TEXT) AS changed_fields,actor_kind,actor_id,cause_id`;
 
 function parseCause(value: string | null): SaviaCollectionEvent["cause"] {
   if (!value) return undefined;
@@ -69,7 +74,10 @@ function mapEvent(row: EventRow): SaviaCollectionEvent {
     operation: row.operation,
     recordId: row.record_id,
     recordVersion: Number(row.record_version),
-    timestamp: row.occurred_at,
+    timestamp:
+      row.occurred_at instanceof Date
+        ? row.occurred_at.toISOString()
+        : row.occurred_at,
     before: parseSnapshot(row.before_snapshot),
     after: parseSnapshot(row.after_snapshot),
     changedFields: JSON.parse(row.changed_fields) as string[],
@@ -97,6 +105,8 @@ export class CollectionEventOutbox {
       .run();
 
     const lease = crypto.randomUUID();
+    const claimLock =
+      dialectFor(this.db).name === "postgres" ? " FOR UPDATE SKIP LOCKED" : "";
     const { results = [] } = await this.db
       .prepare(
         `UPDATE savia_flows_collection_event_outbox
@@ -105,9 +115,9 @@ export class CollectionEventOutbox {
            SELECT id FROM savia_flows_collection_event_outbox
            WHERE status='pending' AND available_at<=?
              AND (lease_expires_at IS NULL OR lease_expires_at<=?)
-           ORDER BY created_at, id LIMIT ?
+           ORDER BY created_at, id LIMIT ?${claimLock}
          )
-         RETURNING *`,
+         RETURNING ${eventColumns},lease_token`,
       )
       .bind(lease, now + LEASE_MS, now, now, bounded)
       .all<EventRow & { lease_token: string }>();
@@ -163,9 +173,7 @@ export class CollectionEventOutbox {
   async get(id: string): Promise<SaviaCollectionEvent | null> {
     const row = await this.db
       .prepare(
-        `SELECT id,tenant_id,collection_name,operation,record_id,record_version,
-                occurred_at,before_snapshot,after_snapshot,changed_fields,
-                actor_kind,actor_id,cause_id
+        `SELECT ${eventColumns}
          FROM savia_flows_collection_event_outbox WHERE id=?`,
       )
       .bind(id)

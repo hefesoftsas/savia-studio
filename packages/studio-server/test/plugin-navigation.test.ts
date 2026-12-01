@@ -414,13 +414,65 @@ describe("plugin sidebar navigation resolution on GET /api/objects", () => {
       ],
       pluginGroups: [
         {
-          id: "plugin-custom-multi",
+          id: "plugin-custom.multi",
           label: "Suite Multi",
           labels: { en: "Multi Suite" },
           screens: ["multi_one", "multi_two"],
         },
       ],
     });
+  });
+
+  it("keeps automatic submenus separate for plugins with similar IDs", async () => {
+    const tenant = "plugin-nav-similar-ids";
+    const plugins = [
+      { id: "custom-a", label: "Alpha", collection: "alpha" },
+      { id: "custom-a-2", label: "Beta", collection: "beta" },
+      { id: "custom.a", label: "Gamma", collection: "gamma" },
+    ];
+
+    for (const { id, label, collection } of plugins) {
+      const names = [`${collection}_first`, `${collection}_second`];
+      await installPlugin(
+        tenant,
+        {
+          format: "savia.extension",
+          formatVersion: 1,
+          id,
+          version: "1.0.0",
+          label,
+          description: label,
+          apiVersion: 1,
+        },
+        {
+          format: "savia.store",
+          formatVersion: 1,
+          collections: names.map((name) => collectionRequirement(name, name)),
+          screens: names.map((object) => ({ object, view: "records" })),
+        },
+      );
+    }
+
+    const response = await studioApp(tenant).request(
+      "http://localhost/api/objects",
+      {},
+      platform.env,
+    );
+    expect(response.status).toBe(200);
+    const { pluginNavigation } = (await response.json()) as {
+      pluginNavigation: {
+        pluginGroups: Array<{ id: string; label: string; screens: string[] }>;
+      };
+    };
+
+    expect(pluginNavigation.pluginGroups).toMatchObject([
+      { label: "Alpha", screens: ["alpha_first", "alpha_second"] },
+      { label: "Beta", screens: ["beta_first", "beta_second"] },
+      { label: "Gamma", screens: ["gamma_first", "gamma_second"] },
+    ]);
+    expect(
+      new Set(pluginNavigation.pluginGroups.map(({ id }) => id)).size,
+    ).toBe(3);
   });
 
   it("filters pluginNavigation strictly by the user's authorized screens", async () => {

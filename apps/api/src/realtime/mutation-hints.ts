@@ -19,6 +19,7 @@ type Hint = {
   principalId?: string;
   alsoTenantZero?: boolean;
   alsoAudit?: boolean;
+  alsoNotificationInbox?: boolean;
 };
 
 function mutationType(method: string): "created" | "updated" | "deleted" {
@@ -161,6 +162,8 @@ function classify(
       tenantId: studio.tenantId,
       topic: "workflows",
       collection: workflowCollection,
+      alsoNotificationInbox:
+        method === "POST" && /^\/workflow-inbox\/[^/]+\/resolve$/.test(apiPath),
     };
   if (/^\/extensions\/[^/]+\/settings(?:\/|$)/.test(apiPath))
     return {
@@ -331,6 +334,13 @@ export function registerRealtimeMutationHints(
           topic: "studio",
           type: mutationType(context.req.method),
           collection: "audit",
+          actor: actor.principal.id,
+        });
+      if (hint.alsoNotificationInbox)
+        publishRealtime(hub, principalRoom(actor.principal.id), {
+          topic: "notifications",
+          type: "updated",
+          collection: "inbox",
           actor: actor.principal.id,
         });
       if (hint.alsoTenantZero && hint.tenantId !== 0)

@@ -2,7 +2,13 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { render } from "./locale-test-render";
 import PluginStoreManager from "../plugin-store";
@@ -181,4 +187,65 @@ it("deletes all tenant plugins cleanly with Eliminar todos and can opt in to R2 
       deleteFromRegistry: true,
     }),
   );
+});
+
+it("keeps a large plugin selection within the server limit", async () => {
+  const batch = Array.from({ length: 200 }, (_, index) => {
+    const suffix = String(index + 1).padStart(3, "0");
+    return makeItem(`custom.batch-${suffix}`, `Batch ${suffix}`, null);
+  });
+  let inventory = [...batch, makeItem("custom.extra", "Extra", null)];
+  vi.mocked(api).mockImplementation(async (path, method, body) => {
+    if (path === "/plugin-store/registry")
+      return { configured: true, data: [], cursor: null };
+    if (path === "/plugin-store") return { data: inventory };
+    if (path === "/plugin-store/bulk" && method === "POST") {
+      const { ids } = body as { ids: string[] };
+      inventory = inventory.filter((item) => !ids.includes(item.manifest.id));
+      return { data: { action: "delete", deleted: ids, deletedObjects: [] } };
+    }
+    throw new Error(`Unexpected API request: ${method} ${path}`);
+  });
+
+  renderStore();
+  await screen.findByText("Extra");
+  expect(screen.getByRole("button", { name: "Eliminar todos" })).toBeDisabled();
+  expect(
+    screen.getByRole("checkbox", { name: "Seleccionar todos" }),
+  ).toBeDisabled();
+  expect(screen.getByText(/hasta 200 plugins por operación/)).toBeVisible();
+
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Batch" } });
+  const selectVisible = screen.getByRole("checkbox", {
+    name: "Seleccionar visibles",
+  });
+  expect(selectVisible).toBeEnabled();
+  fireEvent.click(selectVisible);
+  expect(screen.getByText("200 seleccionados")).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "" } });
+  const extra = screen.getByRole("checkbox", { name: "Seleccionar Extra" });
+  expect(extra).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Seleccionar Batch 001" }),
+  );
+  expect(extra).toBeEnabled();
+  fireEvent.click(extra);
+  fireEvent.click(screen.getByRole("button", { name: "Eliminar del espacio" }));
+  const dialog = screen.getByRole("dialog", {
+    name: "Eliminar 200 plugins del espacio",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Eliminar del espacio" }),
+  );
+
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith("/plugin-store/bulk", "POST", {
+      action: "delete",
+      ids: [...batch.slice(1).map((item) => item.manifest.id), "custom.extra"],
+    }),
+  );
+  expect(await screen.findByText("Batch 001")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Eliminar todos" })).toBeEnabled();
 });

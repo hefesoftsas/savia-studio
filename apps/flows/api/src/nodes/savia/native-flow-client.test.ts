@@ -6,6 +6,7 @@ import { callNativeFlows, requestNativeFlows } from "./native-flow-client";
 const secret = "native-flow-test-bridge-secret-at-least-32";
 describe("native flow host client", () => {
   it("binds current identity and operation to a ten-second private token", async () => {
+    const cursor = "workflow-page-cursor";
     const fetcher = vi.fn(async (request: Request) => {
       const body = await request.text();
       const { payload } = await jwtVerify(
@@ -32,14 +33,18 @@ describe("native flow host client", () => {
       expect(request.url).toBe(
         "https://savia.local/api/public/savia-flows/native",
       );
-      expect(JSON.parse(body)).toEqual({ method: "GET", path: "/workflows" });
+      expect(JSON.parse(body)).toEqual({
+        method: "GET",
+        path: "/workflows",
+        cursor,
+      });
       return Response.json({
         data: [{ id: "existing", published_version: "version_1" }],
       });
     });
     const data = await callNativeFlows(
       { SAVIA_HOST: { fetch: fetcher }, SAVIA_FLOWS_BRIDGE_SECRET: secret },
-      { method: "GET", path: "/workflows" },
+      { method: "GET", path: "/workflows", cursor },
       { principalId: "manager", tenant: "tenant:101" },
     );
     expect(data).toEqual([{ id: "existing", published_version: "version_1" }]);

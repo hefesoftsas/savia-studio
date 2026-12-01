@@ -284,6 +284,9 @@ export abstract class Runtime<Env = unknown> {
         ...record,
         status: "error",
         error: error instanceof Error ? error.message : String(error),
+        ...(this.deps.executionPolicy && !policyReserved
+          ? { admissionRejected: true as const }
+          : {}),
       };
       await this.notify(record);
     } finally {

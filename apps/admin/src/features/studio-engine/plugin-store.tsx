@@ -4,10 +4,11 @@ import {
   PluginRegistry,
 } from "./plugin-registry";
 import { resolveLocalizedContent } from "@savia/studio-shared/plugin-localization";
+import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
 import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { pluginIdeMessages } from "./plugin-ide-messages";
 import {
@@ -81,6 +82,11 @@ const bulkMessages = {
     "Seleccionar visibles",
     "Select visible",
     "Selecionar visíveis",
+  ],
+  selectionLimit: [
+    "Filtra la lista o elige hasta %{count} plugins por operación.",
+    "Filter the list or choose up to %{count} plugins per operation.",
+    "Filtre a lista ou escolha até %{count} plugins por operação.",
   ],
   selectedCount: [
     "%{count} seleccionados",
@@ -234,6 +240,7 @@ export default function PluginStoreManager({
   const deleteT = useMessages(deletionMessages);
   const bulkT = useMessages(bulkMessages);
   const ideT = useMessages(pluginIdeMessages);
+  const selectionLimitId = useId();
   const navigate = useNavigate();
   const locale = useAppLocale();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -274,7 +281,7 @@ export default function PluginStoreManager({
   }
 
   function confirmBulkDeletion(groups: GroupedPlugin[]) {
-    if (!groups.length) return;
+    if (!groups.length || groups.length > PLUGIN_STORE_MAX_BULK_PLUGINS) return;
     setBulkDeleteFromRegistry(false);
     setBulkDeleteGroups(groups);
   }
@@ -517,9 +524,19 @@ export default function PluginStoreManager({
     () => filtered.map((group) => group.id),
     [filtered],
   );
+  const unselectedFilteredIds = filteredIds.filter(
+    (id) => !selectedSet.has(id),
+  );
   const allFilteredSelected =
-    filteredIds.length > 0 && filteredIds.every((id) => selectedSet.has(id));
-  const someFilteredSelected = filteredIds.some((id) => selectedSet.has(id));
+    filteredIds.length > 0 && unselectedFilteredIds.length === 0;
+  const someFilteredSelected =
+    unselectedFilteredIds.length < filteredIds.length;
+  const exceedsBulkLimit = grouped.length > PLUGIN_STORE_MAX_BULK_PLUGINS;
+  const selectionAtLimit =
+    validSelectedIds.length >= PLUGIN_STORE_MAX_BULK_PLUGINS;
+  const canSelectFiltered =
+    validSelectedIds.length + unselectedFilteredIds.length <=
+    PLUGIN_STORE_MAX_BULK_PLUGINS;
   const selectedGroups = useMemo(
     () => grouped.filter((group) => selectedSet.has(group.id)),
     [grouped, selectedSet],
@@ -537,18 +554,20 @@ export default function PluginStoreManager({
       const next = prev.filter(
         (itemId) => groupIds.has(itemId) && itemId !== id,
       );
+      if (checked && next.length >= PLUGIN_STORE_MAX_BULK_PLUGINS) return prev;
       if (checked) next.push(id);
       return next;
     });
   }
 
   function toggleSelectAllFiltered() {
-    const filteredSet = new Set(filteredIds);
     if (allFilteredSelected) {
+      const filteredSet = new Set(filteredIds);
       setSelectedIds(validSelectedIds.filter((id) => !filteredSet.has(id)));
       return;
     }
-    setSelectedIds([...new Set([...validSelectedIds, ...filteredIds])]);
+    if (canSelectFiltered)
+      setSelectedIds([...validSelectedIds, ...unselectedFilteredIds]);
   }
 
   function clearFilters() {
@@ -727,7 +746,14 @@ export default function PluginStoreManager({
                         ? "indeterminate"
                         : false
                   }
-                  disabled={writesBlocked || filteredIds.length === 0}
+                  disabled={
+                    writesBlocked ||
+                    filteredIds.length === 0 ||
+                    !canSelectFiltered
+                  }
+                  aria-describedby={
+                    !canSelectFiltered ? selectionLimitId : undefined
+                  }
                   onCheckedChange={toggleSelectAllFiltered}
                 />
                 <Label
@@ -803,7 +829,10 @@ export default function PluginStoreManager({
                   size="sm"
                   variant="outline"
                   className="text-destructive hover:text-destructive"
-                  disabled={writesBlocked}
+                  disabled={writesBlocked || exceedsBulkLimit}
+                  aria-describedby={
+                    exceedsBulkLimit ? selectionLimitId : undefined
+                  }
                   onClick={() => confirmBulkDeletion(grouped)}
                 >
                   <Trash2 aria-hidden="true" className="size-4" />
@@ -811,6 +840,16 @@ export default function PluginStoreManager({
                 </Button>
               )}
             </div>
+            {exceedsBulkLimit ? (
+              <p
+                id={selectionLimitId}
+                className="basis-full text-xs text-muted-foreground"
+              >
+                {bulkT("selectionLimit", {
+                  count: PLUGIN_STORE_MAX_BULK_PLUGINS,
+                })}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -921,7 +960,9 @@ export default function PluginStoreManager({
                       <Checkbox
                         className="mt-1 shrink-0"
                         checked={selected}
-                        disabled={writesBlocked}
+                        disabled={
+                          writesBlocked || (!selected && selectionAtLimit)
+                        }
                         aria-label={bulkT("selectPlugin", { label })}
                         onCheckedChange={(value) =>
                           togglePluginSelection(group.id, value === true)

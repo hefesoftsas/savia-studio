@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import useSWR from "swr";
+import useSWRInfinite from "swr/infinite";
+import type { SWRInfiniteKeyLoader } from "swr/infinite";
 import { GitBranch, Plus, Workflow as WorkflowIcon } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 
@@ -8,8 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
-  nativeWorkflowRequest,
+  fetchNativeWorkflowPage,
   type NativeWorkflow,
+  type NativeWorkflowPage,
+  nativeWorkflowRequest,
 } from "@/services/native-workflow-service";
 
 export function filterNativeWorkflows(
@@ -36,11 +39,31 @@ export function NativeFlowsCatalog({
   const { organization } = useAuth();
   const navigate = useNavigate();
   const orgId = organizationId || organization?.id || "";
-  const key = orgId ? `/savia/native/${orgId}/workflows` : null;
-  const { data, error, isLoading, mutate } = useSWR(key, () =>
-    nativeWorkflowRequest<{ data: NativeWorkflow[] }>(orgId, "/workflows"),
+  type PageKey = readonly ["native-workflows", string, string | null];
+  const getPageKey: SWRInfiniteKeyLoader<NativeWorkflowPage, PageKey | null> = (
+    index,
+    previousPage,
+  ) => {
+    if (!orgId) return null;
+    const cursor = index === 0 ? null : (previousPage?.nextCursor ?? null);
+    if (index > 0 && !cursor) return null;
+    return ["native-workflows", orgId, cursor];
+  };
+  const { data, error, isLoading, isValidating, mutate, size, setSize } =
+    useSWRInfinite<NativeWorkflowPage, Error, typeof getPageKey>(
+      getPageKey,
+      ([, pageOrgId, cursor]) =>
+        fetchNativeWorkflowPage(pageOrgId, cursor ?? undefined),
+      { revalidateFirstPage: false, revalidateOnMount: true },
+    );
+  const pages = data ?? [];
+  const workflows = pages.flatMap((page) => page.data);
+  const nextCursor = pages.at(-1)?.nextCursor ?? null;
+  const hasMore = nextCursor !== null;
+  const nextPageFailed = Boolean(
+    error && pages.length > 0 && size > pages.length,
   );
-  const workflows = data?.data ?? [];
+  const isLoadingMore = isValidating && !isLoading && size > pages.length;
   const visibleWorkflows = filterNativeWorkflows(workflows, searchTerm);
   useEffect(() => {
     onWorkflowCountChange?.(workflows.length);
@@ -122,7 +145,7 @@ export function NativeFlowsCatalog({
           Loading Savia workflows…
         </p>
       ) : null}
-      {error ? (
+      {error && !nextPageFailed ? (
         <p role="alert" className="native-inline-error">
           {error instanceof Error ? error.message : String(error)}
         </p>
@@ -133,7 +156,9 @@ export function NativeFlowsCatalog({
             <GitBranch size={20} />
             <span>
               {searchTerm.trim()
-                ? "No Savia data workflows match this search."
+                ? hasMore
+                  ? "No loaded Savia data workflows match this search. Load more workflows to search more."
+                  : "No Savia data workflows match this search."
                 : "No Savia data workflows yet. Create one to automate collection events, scheduled work, and assigned tasks."}
             </span>
           </CardContent>
@@ -164,6 +189,37 @@ export function NativeFlowsCatalog({
           </span>
         </button>
       ))}
+      {hasMore ? (
+        <div className="mt-3 flex flex-col items-start gap-2">
+          {nextPageFailed ? (
+            <p role="alert" className="native-inline-error">
+              {error instanceof Error ? error.message : String(error)}
+            </p>
+          ) : null}
+          {isLoadingMore ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading more workflows…
+            </p>
+          ) : null}
+          {nextPageFailed ? (
+            <Button
+              variant="outline"
+              onClick={() => void mutate()}
+              disabled={isValidating}
+            >
+              Retry loading more workflows
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => void setSize(size + 1)}
+              disabled={isValidating}
+            >
+              Load more workflows
+            </Button>
+          )}
+        </div>
+      ) : null}
     </section>
   );
 }

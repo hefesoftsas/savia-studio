@@ -165,6 +165,62 @@ describe("scheduled workflow cron dispatch", () => {
     );
   });
 
+  it("retries an occurrence on the next tick when policy rejected it before execution", async () => {
+    const occurrence = Math.floor(Date.now() / 60_000) * 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(occurrence + 1);
+    mocks.execute.mockResolvedValueOnce({
+      executionId: "refused-before-start",
+      execution: {
+        status: "error",
+        admissionRejected: true,
+        error: "Concurrent execution limit reached",
+      },
+    });
+    const tick = () =>
+      handleScheduledEvent(
+        {
+          cron: "* * * * *",
+          scheduledTime: Date.now(),
+          type: "scheduled",
+        } as ScheduledEvent,
+        bindings,
+        {} as ExecutionContext,
+      );
+    const claim = () =>
+      bindings.DB.prepare(
+        "SELECT status,runtime,execution_id,attempts FROM savia_scheduled_trigger_occurrences WHERE workflow_id=? AND scheduled_time=?",
+      )
+        .bind(dueTrigger.workflow.id, occurrence)
+        .first();
+
+    try {
+      await tick();
+      const rejected = await claim();
+      expect(rejected).toMatchObject({
+        status: "claimed",
+        runtime: null,
+        attempts: 1,
+      });
+
+      clock.mockReturnValue(occurrence + 60_001);
+      await tick();
+      const executions = mocks.execute.mock.calls
+        .map(([options]) => options)
+        .filter(
+          (options) => options.scheduledTrigger.scheduledTime === occurrence,
+        );
+      expect(executions).toHaveLength(2);
+      expect(executions[1].executionId).toBe(executions[0].executionId);
+      expect(await claim()).toMatchObject({
+        status: "completed",
+        execution_id: executions[0].executionId,
+        attempts: 2,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("recovers an expired durable Workflow occurrence after its cron minute passed", async () => {
     const currentMinute = Math.floor(Date.now() / 60_000) * 60_000;
     const firstMinute = currentMinute - 6 * 60_000;

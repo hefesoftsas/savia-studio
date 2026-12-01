@@ -1,4 +1,4 @@
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, exists } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { jwtMiddleware } from "../auth";
@@ -6,6 +6,7 @@ import type { ApiContext } from "../context";
 import {
   createDatabase,
   saviaCollectionEventBatchGroups,
+  saviaCollectionEventBatchItems,
   saviaCollectionTriggers,
   workflows,
 } from "../db";
@@ -41,7 +42,7 @@ saviaCollectionSubscriptionRoutes.get(
     const workflowId = c.req.param("workflowId") ?? "";
     const db = createDatabase(c.env.DB);
     const [workflow] = await db
-      .select({ id: workflows.id })
+      .select({ id: workflows.id, enabled: workflows.enabled })
       .from(workflows)
       .where(
         and(
@@ -59,19 +60,44 @@ saviaCollectionSubscriptionRoutes.get(
     const config = subscription
       ? (JSON.parse(subscription.config) as z.infer<typeof configSchema>)
       : null;
-    const batchCounts = await db
-      .select({
-        status: saviaCollectionEventBatchGroups.status,
-        count: count(),
-      })
-      .from(saviaCollectionEventBatchGroups)
-      .where(
-        and(
-          eq(saviaCollectionEventBatchGroups.workflowId, workflowId),
-          eq(saviaCollectionEventBatchGroups.organizationId, organizationId),
-        ),
-      )
-      .groupBy(saviaCollectionEventBatchGroups.status);
+    const batchCounts =
+      workflow.enabled &&
+      subscription?.active &&
+      config?.batchWindowSeconds === 60
+        ? await db
+            .select({
+              status: saviaCollectionEventBatchGroups.status,
+              count: count(),
+            })
+            .from(saviaCollectionEventBatchGroups)
+            .where(
+              and(
+                eq(saviaCollectionEventBatchGroups.workflowId, workflowId),
+                eq(
+                  saviaCollectionEventBatchGroups.organizationId,
+                  organizationId,
+                ),
+                eq(
+                  saviaCollectionEventBatchGroups.configCreatedAt,
+                  subscription.createdAt.getTime(),
+                ),
+                exists(
+                  db
+                    .select({
+                      groupKey: saviaCollectionEventBatchItems.groupKey,
+                    })
+                    .from(saviaCollectionEventBatchItems)
+                    .where(
+                      eq(
+                        saviaCollectionEventBatchItems.groupKey,
+                        saviaCollectionEventBatchGroups.groupKey,
+                      ),
+                    ),
+                ),
+              ),
+            )
+            .groupBy(saviaCollectionEventBatchGroups.status)
+        : [];
     return c.json({
       enabled: Boolean(subscription?.active),
       configuredBy: subscription?.principalId === userId ? "you" : undefined,
@@ -322,9 +348,11 @@ saviaCollectionSubscriptionRoutes.post(
       );
     }
 
-    const now = new Date();
     const failedGroups = await db
-      .select({ groupKey: saviaCollectionEventBatchGroups.groupKey })
+      .select({
+        groupKey: saviaCollectionEventBatchGroups.groupKey,
+        failedAt: saviaCollectionEventBatchGroups.updatedAt,
+      })
       .from(saviaCollectionEventBatchGroups)
       .where(
         and(
@@ -342,73 +370,34 @@ saviaCollectionSubscriptionRoutes.post(
     if (failedGroups.length === 0) return c.json({ retried: 0 });
     if (!c.env.WORKFLOW_QUEUE) {
       return c.json(
-        { error: "Collection batch queue is unavailable; no batches were retried" },
+        {
+          error:
+            "Collection batch queue is unavailable; no batches were retried",
+        },
         503,
       );
     }
-    const retried = await db
-      .update(saviaCollectionEventBatchGroups)
-      .set({
-        status: "pending",
-        attempts: 0,
-        dueAt: now.getTime(),
-        nextAttemptAt: now.getTime(),
-        leaseToken: null,
-        leaseUntil: 0,
-        lastError: null,
-        finishedAt: null,
-        updatedAt: now.getTime(),
-      })
-      .where(
-        and(
-          eq(saviaCollectionEventBatchGroups.workflowId, workflowId),
-          eq(saviaCollectionEventBatchGroups.organizationId, organizationId),
-          eq(saviaCollectionEventBatchGroups.status, "failed"),
-          eq(
-            saviaCollectionEventBatchGroups.configCreatedAt,
-            subscription.createdAt.getTime(),
-          ),
-          inArray(
-            saviaCollectionEventBatchGroups.groupKey,
-            failedGroups.map((group) => group.groupKey),
-          ),
-        ),
-      )
-      .returning({ groupKey: saviaCollectionEventBatchGroups.groupKey });
     let queued = 0;
     let failed = 0;
-    for (const group of retried) {
+    for (const group of failedGroups) {
       try {
         await sendSaviaCollectionBatchWakeup(
           c.env.WORKFLOW_QUEUE,
           group.groupKey,
+          {
+            retryFailedAt: group.failedAt,
+          },
         );
         queued += 1;
-      } catch (error) {
+      } catch {
         failed += 1;
-        await db
-          .update(saviaCollectionEventBatchGroups)
-          .set({
-            status: "failed",
-            lastError:
-              error instanceof Error
-                ? error.message.slice(0, 1000)
-                : "Queue wakeup failed",
-            finishedAt: now.getTime(),
-            updatedAt: now.getTime(),
-          })
-          .where(
-            and(
-              eq(saviaCollectionEventBatchGroups.groupKey, group.groupKey),
-              eq(saviaCollectionEventBatchGroups.status, "pending"),
-            ),
-          );
       }
     }
     if (failed > 0) {
       return c.json(
         {
-          error: "Some batch wakeups could not be queued; those batches remain retryable",
+          error:
+            "Some batch wakeups could not be queued; those batches remain retryable",
           retried: queued,
           failed,
         },

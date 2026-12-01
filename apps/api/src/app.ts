@@ -129,6 +129,7 @@ import { registerUserPreferenceRoutes } from "./routes/user-preferences";
 import { registerPersonalCalendarRoutes } from "./personal-calendars/routes";
 import { registerNotifications } from "@savia/studio-server/notifications/routes";
 import { createNotificationPolicy } from "./notifications";
+import { publishWorkflowInboxHint } from "./workflows";
 import { actorFromContext, authenticationMiddleware } from "./auth/middleware";
 import { AuthenticationError } from "./auth/types";
 import { canAccessSharedCrm } from "./external-crm/hubspot-access";
@@ -276,6 +277,7 @@ export function createApp(
   registerSaviaCollectionHostRoutes(app, db, saviaFlows);
   registerSaviaNativeHostRoutes(app, {
     db,
+    realtime,
     secret: saviaFlows?.bridgeSecret,
     files: documents,
     integrationKey: studioIntegrationKey,
@@ -477,7 +479,12 @@ export function createApp(
     app.use(path, notificationHostGuard);
     app.use(path, notificationSession);
   }
-  registerNotifications(app as never, { policy: createNotificationPolicy(db) });
+  registerNotifications(app as never, {
+    policy: createNotificationPolicy(db),
+    onWorkflowTaskResolved(workspace, principalId) {
+      publishWorkflowInboxHint(realtime, workspace, principalId);
+    },
+  });
   registerTenantRoutes(
     app,
     db,

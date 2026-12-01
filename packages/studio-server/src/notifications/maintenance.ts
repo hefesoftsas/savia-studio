@@ -129,15 +129,27 @@ export async function maintainNotifications(
   }
   if (expiredReadIds.length || expiredUnreadIds.length) {
     const inputIds = boundTextArrayRows(db);
+    const isRead = "(d.read_at IS NOT NULL OR d.archived_at IS NOT NULL)";
     const removed = await db
       .prepare(
-        `DELETE FROM notification_deliveries
-         WHERE ((read_at IS NOT NULL OR archived_at IS NOT NULL)
-                 AND id IN (SELECT value FROM ${inputIds}))
-            OR (read_at IS NULL AND archived_at IS NULL
-                 AND id IN (SELECT value FROM ${inputIds}))`,
+        `DELETE FROM notification_deliveries AS d
+         WHERE ((${isRead} AND d.id IN (SELECT value FROM ${inputIds}))
+                OR (NOT ${isRead} AND d.id IN (SELECT value FROM ${inputIds})))
+           AND d.created_at < ? - COALESCE(
+             (SELECT CASE WHEN ${isRead} THEN s.read_days ELSE s.unread_days END
+              FROM notification_scope_settings s
+              WHERE d.scope_kind='workspace' AND s.workspace_id=d.scope_id),
+             CASE WHEN ${isRead} THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
+           ) * CAST(? AS BIGINT)`,
       )
-      .bind(JSON.stringify(expiredReadIds), JSON.stringify(expiredUnreadIds))
+      .bind(
+        JSON.stringify(expiredReadIds),
+        JSON.stringify(expiredUnreadIds),
+        now,
+        notificationDefaults.readDays,
+        notificationDefaults.unreadDays,
+        dayMs,
+      )
       .run();
     report.cleanedDeliveries = removed.meta.changes ?? 0;
   }

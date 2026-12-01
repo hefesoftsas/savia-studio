@@ -133,6 +133,63 @@ describe("notification policy", () => {
     expect(followers.ids).toEqual([member]);
   });
 
+  it.each(["existing", "recreated"])(
+    "excludes earlier activity for new followers when the collection is %s",
+    async (state) => {
+      const collection = `follow-${state}`;
+      const createCollection = () =>
+        env.DB.prepare(
+          "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES (?,?,'Requests','{}')",
+        )
+          .bind(workspace.id, collection)
+          .run();
+      const subscribe = (principal: string, createdAt: number) =>
+        env.DB.prepare(
+          "INSERT INTO notification_subscriptions(workspace_id,principal_id,collection,created_at) VALUES (?,?,?,?)",
+        )
+          .bind(workspace.id, principal, collection, createdAt)
+          .run();
+      const repository = new NotificationRepository(env.DB);
+      const activity = (id: string, createdAt: number) =>
+        repository.accept({
+          scope: workspace,
+          key: id,
+          actor: { kind: "system", id: null },
+          source: { kind: "record", collection, id, operation: "created" },
+          title: "Request created",
+          body: "",
+          audience: { kind: "collection-followers", collection },
+          createdAt,
+          expiresAt: null,
+        });
+
+      await createCollection();
+      await subscribe(admin, 1000);
+      await activity("earlier-request", 1001);
+      if (state === "recreated") {
+        await env.DB.prepare(
+          "DELETE FROM studio_objects WHERE tenant_id=? AND name=?",
+        )
+          .bind(workspace.id, collection)
+          .run();
+        await createCollection();
+      }
+      await subscribe(member, 1002);
+      await activity("later-request", 1003);
+
+      const result = await processNotifications(
+        env.DB,
+        createNotificationPolicy(env.DB),
+        { now: () => 2000, workerId: "late-follow" },
+      );
+      expect(result.claimed).toBe(2);
+      const inbox = await repository.list(member, [workspace], {});
+      expect(inbox.items.map((item) => item.source.id)).toEqual([
+        "later-request",
+      ]);
+    },
+  );
+
   it("reads only the requested follower page plus one continuation row", async () => {
     const principals = ["one", "two", "three", "four"];
     for (const principal of principals) {

@@ -131,6 +131,9 @@ The Admin OAuth client requests `offline_access` for session renewal. The
 
 ## Verification
 
+On a fresh checkout, install the [local test dependencies](docs/onboarding/03-local-setup.md#run-local-tests)
+before running the verification commands.
+
 ```sh
 pnpm typecheck
 pnpm test

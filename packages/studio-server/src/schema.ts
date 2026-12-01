@@ -1053,35 +1053,51 @@ export async function previewScreenDeletion(
 async function deleteObjectDataStatements(
   db: D1Database,
   tenant: string,
-  name: string,
-  hasTable: (table: string) => Promise<boolean> = (table) =>
-    tableExists(db, table),
+  names: string | readonly string[],
 ) {
+  const target = typeof names === "string" ? names : JSON.stringify(names);
+  const matchName =
+    typeof names === "string"
+      ? "=?"
+      : ` IN (SELECT value FROM (SELECT ? AS names) input,
+             ${dialectFor(db).jsonEach("input.names", "$", "target_object")})`;
+  const deleteRows = (table: string) =>
+    db
+      .prepare(
+        `DELETE FROM ${table} WHERE tenant_id=? AND object_name${matchName}`,
+      )
+      .bind(tenant, target);
   const statements: D1PreparedStatement[] = [];
-  if (await hasTable("studio_record_links")) {
+  const hasLinks = await tableExists(db, "studio_record_links");
+  if (hasLinks) {
     statements.push(
       db
         .prepare(
-          "DELETE FROM studio_record_links WHERE tenant_id=? AND (source_id IN (SELECT id FROM studio_records WHERE tenant_id=? AND object_name=?) OR target_id IN (SELECT id FROM studio_records WHERE tenant_id=? AND object_name=?))",
+          `DELETE FROM studio_record_links WHERE tenant_id=? AND
+           (source_id IN (SELECT id FROM studio_records WHERE tenant_id=? AND object_name${matchName})
+            OR target_id IN (SELECT id FROM studio_records WHERE tenant_id=? AND object_name${matchName}))`,
         )
-        .bind(tenant, tenant, name, tenant, name),
+        .bind(tenant, tenant, target, tenant, target),
     );
   }
-  if (await hasTable("studio_collection_relations")) {
-    if (await hasTable("studio_record_links"))
+  if (await tableExists(db, "studio_collection_relations")) {
+    if (hasLinks)
       statements.push(
         db
           .prepare(
-            "DELETE FROM studio_record_links WHERE tenant_id=? AND relation_id IN (SELECT id FROM studio_collection_relations WHERE tenant_id=? AND (source_object=? OR target_object=?))",
+            `DELETE FROM studio_record_links WHERE tenant_id=? AND relation_id IN
+             (SELECT id FROM studio_collection_relations WHERE tenant_id=?
+              AND (source_object${matchName} OR target_object${matchName}))`,
           )
-          .bind(tenant, tenant, name, name),
+          .bind(tenant, tenant, target, target),
       );
     statements.push(
       db
         .prepare(
-          "DELETE FROM studio_collection_relations WHERE tenant_id=? AND (source_object=? OR target_object=?)",
+          `DELETE FROM studio_collection_relations WHERE tenant_id=?
+           AND (source_object${matchName} OR target_object${matchName})`,
         )
-        .bind(tenant, name, name),
+        .bind(tenant, target, target),
     );
   }
   for (const table of [
@@ -1090,124 +1106,57 @@ async function deleteObjectDataStatements(
     "studio_files",
     "studio_notes",
     "studio_tasks",
-  ] as const) {
-    if (!(await hasTable(table))) continue;
+  ]) {
+    if (!(await tableExists(db, table))) continue;
     // Keep the storage keys in the retry queue before removing their metadata.
     if (table === "studio_file_drafts" || table === "studio_files")
       statements.push(
         db
           .prepare(
             `INSERT INTO studio_file_deletions (storage_key,tenant_id,file_id)
-             SELECT storage_key,tenant_id,id FROM ${table} WHERE tenant_id=? AND object_name=?
+             SELECT storage_key,tenant_id,id FROM ${table} WHERE tenant_id=? AND object_name${matchName}
              ON CONFLICT(storage_key) DO NOTHING`,
           )
-          .bind(tenant, name),
+          .bind(tenant, target),
       );
-    if (table === "studio_files" && (await hasTable("studio_file_revisions")))
+    if (
+      table === "studio_files" &&
+      (await tableExists(db, "studio_file_revisions"))
+    )
       statements.push(
         db
           .prepare(
             `INSERT INTO studio_file_deletions (storage_key,tenant_id,file_id)
              SELECT r.storage_key,r.tenant_id,r.file_id FROM studio_file_revisions r
              JOIN studio_files f ON f.tenant_id=r.tenant_id AND f.id=r.file_id
-             WHERE f.tenant_id=? AND f.object_name=?
+             WHERE f.tenant_id=? AND f.object_name${matchName}
              ON CONFLICT(storage_key) DO NOTHING`,
           )
-          .bind(tenant, name),
+          .bind(tenant, target),
       );
-    statements.push(
-      db
-        .prepare(`DELETE FROM ${table} WHERE tenant_id=? AND object_name=?`)
-        .bind(tenant, name),
-    );
+    statements.push(deleteRows(table));
   }
-  statements.push(
-    db
-      .prepare(
-        "DELETE FROM studio_automation_runs WHERE tenant_id=? AND object_name=?",
-      )
-      .bind(tenant, name),
-    db
-      .prepare(
-        "DELETE FROM studio_automations WHERE tenant_id=? AND object_name=?",
-      )
-      .bind(tenant, name),
-    db
-      .prepare("DELETE FROM studio_views WHERE tenant_id=? AND object_name=?")
-      .bind(tenant, name),
-    db
-      .prepare(
-        "DELETE FROM studio_schema_data WHERE tenant_id=? AND object_name=?",
-      )
-      .bind(tenant, name),
-    db
-      .prepare(
-        "DELETE FROM studio_schema_versions WHERE tenant_id=? AND object_name=?",
-      )
-      .bind(tenant, name),
-    db
-      .prepare(
-        "DELETE FROM studio_unique_values WHERE tenant_id=? AND object_name=?",
-      )
-      .bind(tenant, name),
-    db
-      .prepare("DELETE FROM studio_records WHERE tenant_id=? AND object_name=?")
-      .bind(tenant, name),
-    ...((await hasTable("studio_record_history"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_record_history WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-    ...((await hasTable("studio_record_read_cache"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_record_read_cache WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-    ...((await hasTable("studio_record_counts"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_record_counts WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-    ...((await hasTable("studio_record_summary_definitions"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_record_summary_definitions WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-    ...((await hasTable("studio_record_summary_groups"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_record_summary_groups WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-    ...((await hasTable("studio_solution_objects"))
-      ? [
-          db
-            .prepare(
-              "DELETE FROM studio_solution_objects WHERE tenant_id=? AND object_name=?",
-            )
-            .bind(tenant, name),
-        ]
-      : []),
-  );
+  for (const table of [
+    "studio_automation_runs",
+    "studio_automations",
+    "studio_views",
+    "studio_schema_data",
+    "studio_schema_versions",
+    "studio_unique_values",
+    "studio_records",
+  ]) {
+    statements.push(deleteRows(table));
+  }
+  for (const table of [
+    "studio_record_history",
+    "studio_record_read_cache",
+    "studio_record_counts",
+    "studio_record_summary_definitions",
+    "studio_record_summary_groups",
+    "studio_solution_objects",
+  ]) {
+    if (await tableExists(db, table)) statements.push(deleteRows(table));
+  }
   return statements;
 }
 
@@ -1439,170 +1388,121 @@ export async function deleteObject(
   };
 }
 
-/**
- * Ensure collections provisioned by deleted plugins can be removed safely
- * without breaking surviving workspace collections or managed screens.
- */
-export async function assertPluginObjectsCanBeDeleted(
+async function pluginCollectionDependencyGuard(
   db: D1Database,
   tenant: string,
-  objectNames: readonly string[],
-): Promise<void> {
-  const uniqueNames = [
-    ...new Set(
-      objectNames.filter((name) => typeof name === "string" && name.length > 0),
-    ),
+  deletedObjects: readonly string[],
+) {
+  const dialect = dialectFor(db);
+  const hasRelations = await tableExists(db, "studio_collection_relations");
+  const fieldJson =
+    "CASE WHEN field.type='object' THEN field.value ELSE '{}' END";
+  const query = `WITH removed AS (
+      SELECT value AS name FROM (SELECT ? AS names) input,
+        ${dialect.jsonEach("input.names", "$", "removed_object")}
+    )
+    SELECT o.name AS source_object
+      FROM studio_objects o,
+        ${dialect.jsonEach("o.config", "$.fields", "field")},
+        ${dialect.jsonEach(fieldJson, "$.config", "setting")}
+      WHERE o.tenant_id=? AND o.name NOT IN (SELECT name FROM removed)
+        AND setting.key='relation' AND setting.type='text'
+        AND setting.value IN (SELECT name FROM removed)
+    ${
+      hasRelations
+        ? `UNION ALL
+      SELECT source_object FROM studio_collection_relations
+        WHERE tenant_id=? AND source_object NOT IN (SELECT name FROM removed)
+          AND target_object IN (SELECT name FROM removed)`
+        : ""
+    }
+    LIMIT 1`;
+  const args = [
+    JSON.stringify(deletedObjects),
+    tenant,
+    ...(hasRelations ? [tenant] : []),
   ];
-  if (!uniqueNames.length) return;
-
-  const candidateSet = new Set(uniqueNames);
-  const existing = await db
-    .prepare("SELECT name,config FROM studio_objects WHERE tenant_id=?")
-    .bind(tenant)
-    .all<{ name: string; config: string }>();
-  const deletionSet = new Set(
-    existing.results
-      .filter((row) => candidateSet.has(row.name))
-      .map((row) => row.name),
-  );
-  if (!deletionSet.size) return;
-
-  for (const row of existing.results) {
-    let config: StudioObject["config"] | undefined;
-    try {
-      config = JSON.parse(row.config) as StudioObject["config"];
-    } catch {
-      config = undefined;
-    }
-    if (!config) continue;
-    if (deletionSet.has(row.name)) {
-      if (config.studio?.collection)
-        return fail(
-          "Desvincula la colección desde Fuentes y colecciones antes de eliminar el plugin.",
-          422,
-        );
-      if (
-        ["managed-agency", "managed-customer"].includes(
-          config.studio?.business ?? "",
-        )
-      )
-        return fail(
-          "Esta pantalla administrada no se puede eliminar al borrar el plugin.",
-          422,
-        );
-      continue;
-    }
-    for (const field of Object.values(config.fields ?? {})) {
-      if (
-        typeof field?.config?.relation === "string" &&
-        deletionSet.has(field.config.relation)
-      ) {
-        return fail(
-          `Quita la relación en «${row.name}» antes de eliminar el plugin.`,
-          409,
-        );
-      }
-    }
-  }
-
-  if (await tableExists(db, "studio_collection_relations")) {
-    const relations = await db
-      .prepare(
-        "SELECT source_object,target_object FROM studio_collection_relations WHERE tenant_id=?",
-      )
-      .bind(tenant)
-      .all<{ source_object: string; target_object: string }>();
-    for (const relation of relations.results) {
-      if (
-        deletionSet.has(relation.target_object) &&
-        !deletionSet.has(relation.source_object)
-      ) {
-        return fail(
-          `Quita la relación en «${relation.source_object}» antes de eliminar el plugin.`,
-          409,
-        );
-      }
-    }
-  }
+  const dependent = await db
+    .prepare(query)
+    .bind(...args)
+    .first<string>("source_object");
+  if (dependent)
+    return fail(
+      `Quita la relación en «${dependent}» antes de eliminar el plugin.`,
+      409,
+    );
+  return guard(db, `SELECT NOT EXISTS (${query})`, args);
 }
 
-/**
- * Remove collections owned exclusively by deleted Store plugins from a tenant
- * in bounded chunks so full-tenant plugin cleanups stay within D1 limits.
- */
-export async function removePluginOwnedObjects(
+/** Prepare collection cleanup to commit with the Store plugin removal. */
+export async function pluginOwnedObjectDeletion(
   db: D1Database,
   tenant: string,
   objectNames: readonly string[],
-): Promise<string[]> {
-  const uniqueNames = [
-    ...new Set(
-      objectNames.filter((name) => typeof name === "string" && name.length > 0),
-    ),
-  ];
-  if (!uniqueNames.length) return [];
-
-  const targetSet = new Set(uniqueNames);
+): Promise<{ statements: D1PreparedStatement[]; deletedObjects: string[] }> {
+  if (!objectNames.length) return { statements: [], deletedObjects: [] };
+  const targetSet = new Set(objectNames);
   const existing = await db
     .prepare("SELECT name,label,config FROM studio_objects WHERE tenant_id=?")
     .bind(tenant)
     .all<{ name: string; label: string; config: string }>();
   const targets = existing.results.filter((row) => targetSet.has(row.name));
-  if (!targets.length) return [];
+  if (!targets.length) return { statements: [], deletedObjects: [] };
 
-  const tableCache = new Map<string, boolean>();
-  const cachedHasTable = async (table: string) => {
-    const cached = tableCache.get(table);
-    if (cached !== undefined) return cached;
-    const exists = await tableExists(db, table);
-    tableCache.set(table, exists);
-    return exists;
-  };
-
-  const chunkSize = 5;
-  const deleted: string[] = [];
-  for (let index = 0; index < targets.length; index += chunkSize) {
-    const chunk = targets.slice(index, index + chunkSize);
-    const statements: D1PreparedStatement[] = [];
-    for (const row of chunk) {
-      type PerformanceIndexes = NonNullable<
-        StudioObject["config"]["performance"]
-      >["indexes"];
-      let indexes: PerformanceIndexes | undefined;
-      try {
-        const parsed = JSON.parse(row.config) as {
-          performance?: { indexes?: PerformanceIndexes };
-        };
-        indexes = parsed?.performance?.indexes;
-      } catch {
-        indexes = undefined;
-      }
-      const dropIndexes = await recordIndexStatements(
+  const droppedIndexes: D1PreparedStatement[] = [];
+  for (const row of targets) {
+    let config: StudioObject["config"] | null;
+    try {
+      config = JSON.parse(row.config) as StudioObject["config"] | null;
+    } catch {
+      config = null;
+    }
+    if (config?.studio?.collection)
+      return fail(
+        "Desvincula la colección desde Fuentes y colecciones antes de eliminar el plugin.",
+        422,
+      );
+    if (
+      ["managed-agency", "managed-customer"].includes(
+        config?.studio?.business ?? "",
+      )
+    )
+      return fail(
+        "Esta pantalla administrada no se puede eliminar al borrar el plugin.",
+        422,
+      );
+    droppedIndexes.push(
+      ...(await recordIndexStatements(
         db,
         tenant,
         row.name,
-        indexes,
-        [],
-      );
-      statements.push(
-        ...dropIndexes,
-        ...(await deleteObjectDataStatements(
-          db,
-          tenant,
-          row.name,
-          cachedHasTable,
-        )),
-        db
-          .prepare("DELETE FROM studio_objects WHERE tenant_id=? AND name=?")
-          .bind(tenant, row.name),
-        audit(db, tenant, "object.deleted", row.name, null, {
-          label: row.label,
-          reason: "plugin.deleted",
-        }),
-      );
-    }
-    await transaction(db, statements);
-    for (const row of chunk) deleted.push(row.name);
+        config?.performance?.indexes,
+      )),
+    );
   }
-  return deleted;
+
+  const deletedObjects = targets.map(({ name }) => name);
+  const noDependencies = await pluginCollectionDependencyGuard(
+    db,
+    tenant,
+    deletedObjects,
+  );
+  const statements = [
+    noDependencies.start,
+    ...droppedIndexes,
+    ...(await deleteObjectDataStatements(db, tenant, deletedObjects)),
+  ];
+  for (const row of targets) {
+    statements.push(
+      db
+        .prepare("DELETE FROM studio_objects WHERE tenant_id=? AND name=?")
+        .bind(tenant, row.name),
+      audit(db, tenant, "object.deleted", row.name, null, {
+        label: row.label,
+        reason: "plugin.deleted",
+      }),
+    );
+  }
+  statements.push(noDependencies.end);
+  return { statements, deletedObjects };
 }

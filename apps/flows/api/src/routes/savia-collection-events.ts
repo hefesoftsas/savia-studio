@@ -1,5 +1,5 @@
 import type { SaviaCollectionEvent } from "@savia/studio-shared/savia-flows";
-import { and, eq, lt, or } from "drizzle-orm";
+import { and, eq, gt, lte, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { jwtVerify } from "jose";
 import type { ApiContext } from "../context";
@@ -24,6 +24,7 @@ import {
 } from "./savia-collection-trigger";
 
 export const saviaCollectionEventRoutes = new Hono<ApiContext>();
+const INLINE_ADMISSION_LEASE_MS = 60_000;
 
 saviaCollectionEventRoutes.post("/", async (c) => {
   const secret = c.env.SAVIA_FLOWS_BRIDGE_SECRET;
@@ -64,21 +65,17 @@ saviaCollectionEventRoutes.post("/", async (c) => {
     );
 
   let accepted = 0;
+  let retryExpiredAdmission = false;
   for (const subscription of subscriptions) {
     const config = JSON.parse(
       subscription.config,
     ) as SaviaCollectionSubscription;
     if ((config.batchWindowSeconds ?? 0) === 60) {
-      // Cheap source and changed-field rejection avoids durable admission rows
-      // for events this configured subscription could never use. Authorization
-      // and all projected-field filters still run at flush time.
+      // The wakeup carries routing metadata. Field filters need the event
+      // projected under the subscription owner's permissions at flush time.
       if (
         !matchesSaviaCollectionSource(event, config) ||
-        Date.parse(event.timestamp) < subscription.createdAt.getTime() ||
-        (config.watchedFields?.length &&
-          !config.watchedFields.some((field) =>
-            event.changedFields.includes(field),
-          ))
+        Date.parse(event.timestamp) < subscription.createdAt.getTime()
       ) {
         accepted += 1;
         continue;
@@ -116,6 +113,10 @@ saviaCollectionEventRoutes.post("/", async (c) => {
     }
 
     const executionId = `savia-${await shortHash(`${event.id}:${subscription.workflowId}`)}`;
+    const admissionScope = and(
+      eq(saviaCollectionAdmissions.eventId, event.id),
+      eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
+    );
     const now = new Date();
     await db
       .insert(saviaCollectionAdmissions)
@@ -130,12 +131,7 @@ saviaCollectionEventRoutes.post("/", async (c) => {
     const [admission] = await db
       .select()
       .from(saviaCollectionAdmissions)
-      .where(
-        and(
-          eq(saviaCollectionAdmissions.eventId, event.id),
-          eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
-        ),
-      )
+      .where(admissionScope)
       .limit(1);
     if (!admission)
       return c.json({ error: "Could not persist Savia event admission" }, 503);
@@ -149,21 +145,20 @@ saviaCollectionEventRoutes.post("/", async (c) => {
       accepted += 1;
       continue;
     }
-    const claimTime = new Date();
+    let claimTime = new Date();
     const claimed = await db
       .update(saviaCollectionAdmissions)
       .set({ status: "processing", updatedAt: claimTime })
       .where(
         and(
-          eq(saviaCollectionAdmissions.eventId, event.id),
-          eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
+          admissionScope,
           or(
             eq(saviaCollectionAdmissions.status, "pending"),
             and(
               eq(saviaCollectionAdmissions.status, "processing"),
-              lt(
+              lte(
                 saviaCollectionAdmissions.updatedAt,
-                new Date(claimTime.getTime() - 60_000),
+                new Date(claimTime.getTime() - INLINE_ADMISSION_LEASE_MS),
               ),
             ),
           ),
@@ -176,17 +171,32 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         503,
       );
 
-    const skip = async () => {
-      await db
+    const setOwnedStatus = async (
+      status: "processing" | "pending" | "skipped" | "accepted",
+    ) => {
+      const updatedAt = new Date();
+      const [owned] = await db
         .update(saviaCollectionAdmissions)
-        .set({ status: "skipped", updatedAt: new Date() })
+        .set({ status, updatedAt })
         .where(
           and(
-            eq(saviaCollectionAdmissions.eventId, event.id),
-            eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
+            admissionScope,
+            eq(saviaCollectionAdmissions.status, "processing"),
+            eq(saviaCollectionAdmissions.updatedAt, claimTime),
+            gt(
+              saviaCollectionAdmissions.updatedAt,
+              new Date(updatedAt.getTime() - INLINE_ADMISSION_LEASE_MS),
+            ),
           ),
-        );
-      accepted += 1;
+        )
+        .returning({ eventId: saviaCollectionAdmissions.eventId });
+      if (!owned) retryExpiredAdmission = true;
+      else claimTime = updatedAt;
+      return Boolean(owned);
+    };
+
+    const skip = async () => {
+      if (await setOwnedStatus("skipped")) accepted += 1;
     };
 
     if (
@@ -231,7 +241,7 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         continue;
       }
       console.error("Savia event authorization failed", error);
-      await retryAdmission(db, event.id, subscription.workflowId);
+      await setOwnedStatus("pending");
       return c.json(
         { error: "Savia event authorization is temporarily unavailable" },
         503,
@@ -337,7 +347,8 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         await skip();
         continue;
       }
-      await WorkflowExecutor.execute({
+      if (!(await setOwnedStatus("processing"))) continue;
+      const started = await WorkflowExecutor.execute({
         workflow: saved.data,
         userId: current.principalId,
         organizationId: event.tenant,
@@ -346,19 +357,16 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         executionId: admission.executionId,
         env: c.env,
       });
-      await db
-        .update(saviaCollectionAdmissions)
-        .set({ status: "accepted", updatedAt: new Date() })
-        .where(
-          and(
-            eq(saviaCollectionAdmissions.eventId, event.id),
-            eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
-          ),
+      if (started.execution.admissionRejected) {
+        throw new Error(
+          started.execution.error ??
+            "Workflow execution was rejected by policy",
         );
-      accepted += 1;
+      }
+      if (await setOwnedStatus("accepted")) accepted += 1;
     } catch (error) {
       console.error("Savia workflow admission failed", error);
-      await retryAdmission(db, event.id, subscription.workflowId);
+      await setOwnedStatus("pending");
       return c.json(
         { error: "Savia workflow admission is temporarily unavailable" },
         503,
@@ -366,6 +374,8 @@ saviaCollectionEventRoutes.post("/", async (c) => {
     }
   }
 
+  if (retryExpiredAdmission)
+    return c.json({ error: "Savia event admission lease expired" }, 503);
   return c.json({ accepted });
 });
 
@@ -394,23 +404,6 @@ async function sha256(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-}
-
-async function retryAdmission(
-  db: ReturnType<typeof createDatabase>,
-  eventId: string,
-  workflowId: string,
-) {
-  await db
-    .update(saviaCollectionAdmissions)
-    .set({ status: "pending", updatedAt: new Date() })
-    .where(
-      and(
-        eq(saviaCollectionAdmissions.eventId, eventId),
-        eq(saviaCollectionAdmissions.workflowId, workflowId),
-        eq(saviaCollectionAdmissions.status, "processing"),
-      ),
-    );
 }
 
 async function shortHash(value: string): Promise<string> {

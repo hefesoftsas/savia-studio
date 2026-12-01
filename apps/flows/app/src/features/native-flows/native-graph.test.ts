@@ -84,9 +84,13 @@ describe("native workflow graph", () => {
         { id: "last", type: "transform", values: {} },
       ],
     };
-    const removed = removeNativeNode(linear, "middle");
+    const positioned = setNativePositions(linear, { middle: { x: 24, y: 80 } });
+    const removed = removeNativeNode(positioned, "middle");
     expect(removed?.nodes[0].id).toBe("first");
     expect(removed?.nodes[0].next).toBe("last");
+    expect(workflowDefinitionSchema.parse(removed)).not.toHaveProperty(
+      "positions",
+    );
     expect(removeNativeNode(linear, "first")?.nodes[0].id).toBe("middle");
   });
 

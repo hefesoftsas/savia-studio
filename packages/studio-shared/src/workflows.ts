@@ -217,6 +217,7 @@ const collectionTrigger = {
   conditions: z.array(workflowTriggerConditionSchema).max(20).optional(),
   conditionMode: z.enum(["all", "any"]).optional(),
 };
+const workflowScheduleStart = z.iso.datetime();
 const trigger = z.discriminatedUnion("type", [
   z.object({ type: z.literal("webhook") }).strict(),
   z.object({ type: z.literal("created"), ...collectionTrigger }).strict(),
@@ -240,10 +241,17 @@ const trigger = z.discriminatedUnion("type", [
     .object({
       type: z.literal("schedule"),
       intervalMinutes: z.number().int().min(1).max(525600),
-      startAt: z.iso.datetime(),
+      startAt: workflowScheduleStart,
     })
     .strict(),
 ]);
+
+export function workflowScheduleStartFromInput(value: string): string {
+  const iso = `${value}${value.length === 16 ? ":00" : ""}Z`;
+  return workflowScheduleStart.safeParse(iso).success
+    ? new Date(iso).toISOString()
+    : "";
+}
 
 function references(value: unknown): string[] {
   if (!value || typeof value !== "object") return [];
@@ -312,7 +320,12 @@ export const workflowDefinitionSchema = z
         if (!parents.every((p) => p.has(candidate)))
           available.delete(candidate);
       dominators.set(id, available);
-      for (const ref of references(nodes.get(id))) {
+      const node = nodes.get(id);
+      const inputs =
+        node?.type === "condition" && node.operator === "empty"
+          ? node.left
+          : node;
+      for (const ref of references(inputs)) {
         if (ref.startsWith("steps.") && !available.has(ref.split(".")[1]))
           issue(
             `Step ${id} references a result unavailable on every incoming path: ${ref}`,
@@ -323,6 +336,10 @@ export const workflowDefinitionSchema = z
       issue("Workflow definition is too large");
   });
 export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
+export type WorkflowTriggerSummary = {
+  type: WorkflowDefinition["trigger"]["type"];
+  collection?: string;
+};
 export const workflowDraftSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
@@ -394,6 +411,21 @@ export function resolveWorkflowValue(
   }
   return resolveWorkflowReference(value.ref, context);
 }
+
+export function jsonWithSortedKeys(value: unknown) {
+  return JSON.stringify(value, (_key, nested: unknown) => {
+    if (!nested || typeof nested !== "object" || Array.isArray(nested)) {
+      return nested;
+    }
+    const record = nested as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, record[key]]),
+    );
+  });
+}
+
 export function evaluateWorkflowCondition(
   node: Extract<WorkflowNode, { type: "condition" }>,
   context: WorkflowContext,
@@ -405,16 +437,17 @@ export function evaluateWorkflowCondition(
     "ref" in node.left
       ? resolveWorkflowReference(node.left.ref, context, true)
       : resolveWorkflowValue(node.left, context);
+  if (node.operator === "empty") {
+    return (
+      left === null || left === "" || (Array.isArray(left) && !left.length)
+    );
+  }
   const right = resolveWorkflowValue(node.right, context);
   switch (node.operator) {
     case "eq":
-      return JSON.stringify(left) === JSON.stringify(right);
+      return jsonWithSortedKeys(left) === jsonWithSortedKeys(right);
     case "neq":
-      return JSON.stringify(left) !== JSON.stringify(right);
-    case "empty":
-      return (
-        left === null || left === "" || (Array.isArray(left) && !left.length)
-      );
+      return jsonWithSortedKeys(left) !== jsonWithSortedKeys(right);
     case "date_after": {
       const date = (v: unknown) =>
         typeof v === "string" &&

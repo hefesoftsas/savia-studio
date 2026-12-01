@@ -18,13 +18,21 @@ export function boundTextArrayRows(db: D1Database): string {
     : "json_each(?)";
 }
 
-export function parseStoredNotice(payload: string): NoticeEventInput | undefined {
+export function parseStoredNotice(
+  row: Pick<DeliveryRow, "scope_kind" | "scope_id"> & { payload: string },
+): NoticeEventInput | undefined {
   try {
-    const parsed = storedNoticeEventSchema.safeParse(JSON.parse(payload));
-    return parsed.success ? parsed.data : undefined;
+    const parsed = storedNoticeEventSchema.safeParse(JSON.parse(row.payload));
+    if (
+      parsed.success &&
+      parsed.data.scope.kind === row.scope_kind &&
+      parsed.data.scope.id === row.scope_id
+    )
+      return parsed.data;
   } catch {
-    return undefined;
+    // Older rows may contain unreadable content.
   }
+  return undefined;
 }
 
 export function noticeActionSql(db: D1Database) {

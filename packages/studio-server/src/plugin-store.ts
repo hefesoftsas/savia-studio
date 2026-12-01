@@ -1,5 +1,6 @@
 import { resolvePublishedPluginFiles } from "./plugin-development-snapshot";
 import { connectPluginPanelHost } from "@savia/studio-shared/plugin-panels";
+import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
 import {
   PLUGIN_STORE_CONFIG_PATH,
   PLUGIN_STORE_ENTRY_PATH,
@@ -53,16 +54,14 @@ import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
 import { dialectFor } from "@savia/db/dialect";
 import { type Env, fail } from "./context";
-import {
-  assertPluginObjectsCanBeDeleted,
-  removePluginOwnedObjects,
-} from "./schema";
-import { audit, transaction } from "./services";
+import { pluginOwnedObjectDeletion } from "./schema";
+import { audit, guard, transaction } from "./services";
 import {
   encodePluginFilesJson,
   decodePluginFilesJson,
 } from "./plugin-file-storage";
 import type { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import {
   deletePluginRegistryRelease,
   PluginRegistryDeleteError,
@@ -811,7 +810,7 @@ function isMissingStoreJsonColumn(error: unknown): boolean {
 
 function isMissingStoreArtifactTable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:no such table:\s*plugin_store_artifacts|table ["']?plugin_store_artifacts["']? does not exist)/i.test(
+  return /(?:no such table:\s*plugin_store_artifacts|(?:table|relation) ["']?plugin_store_artifacts["']? does not exist)/i.test(
     message,
   );
 }
@@ -896,7 +895,7 @@ export async function storePluginCatalogWithConfigs(
 
 function isMissingExtensionInstallationsTable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:no such table:\s*studio_extension_installations|table ["']?studio_extension_installations["']? does not exist)/i.test(
+  return /(?:no such table:\s*studio_extension_installations|(?:table|relation) ["']?studio_extension_installations["']? does not exist)/i.test(
     message,
   );
 }
@@ -928,15 +927,6 @@ function collectPluginCandidateScreens(config: StoreJson): string[] {
   return screens;
 }
 
-function pluginGroupSlug(pluginId: string): string {
-  const slug = pluginId
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return slug || "plugin";
-}
-
 /**
  * Resolve explicit plugin navigation sections/submenus and automatic
  * multi-collection plugin submenus for all enabled Store plugins in a tenant,
@@ -948,22 +938,34 @@ export async function storePluginSidebarNavigation(
   allowedObjectNames: ReadonlySet<string>,
 ): Promise<PluginSidebarNavigation | undefined> {
   if (allowedObjectNames.size === 0) return undefined;
-  if (!(await storeTableExists(db))) return undefined;
 
-  let installedRows: Array<{ id: string; version: string; manifest: string }>;
+  let installedRows: Array<{
+    id: string;
+    manifest: string;
+    store_json: string | null;
+  }>;
   try {
     const result = await db
       .prepare(
-        "SELECT id,version,manifest FROM studio_extension_installations WHERE tenant_id=? AND enabled=1 ORDER BY id",
+        `SELECT i.id, i.manifest, store_json
+         FROM studio_extension_installations i
+         JOIN plugin_store_artifacts a
+           ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
+         WHERE i.tenant_id=? AND i.enabled=1
+         ORDER BY i.id`,
       )
       .bind(tenant)
-      .all<{ id: string; version: string; manifest: string }>();
+      .all<(typeof installedRows)[number]>();
     installedRows = result.results;
   } catch (error) {
-    if (isMissingExtensionInstallationsTable(error)) return undefined;
+    if (
+      isMissingExtensionInstallationsTable(error) ||
+      isMissingStoreArtifactTable(error) ||
+      isMissingStoreJsonColumn(error)
+    )
+      return undefined;
     throw error;
   }
-  if (!installedRows.length) return undefined;
 
   const loaded: Array<{
     id: string;
@@ -971,9 +973,7 @@ export async function storePluginSidebarNavigation(
     config: StoreJson;
   }> = [];
   for (const row of installedRows) {
-    const config = await storeConfigFor(db, tenant, row.id, {
-      version: row.version,
-    });
+    const config = parseStoreJson(row.store_json);
     if (!config) continue;
     loaded.push({
       id: row.id,
@@ -1090,10 +1090,9 @@ export async function storePluginSidebarNavigation(
     });
 
   const groupedScreens = new Set<string>();
-  const usedGroupIds = new Set<string>();
   const pluginGroups: SidebarPresetSubmenu[] = [];
 
-  for (const [index, entry] of loaded.entries()) {
+  for (const entry of loaded) {
     const remaining = collectPluginCandidateScreens(entry.config).filter(
       (name) =>
         allowedObjectNames.has(name) &&
@@ -1103,14 +1102,8 @@ export async function storePluginSidebarNavigation(
     if (remaining.length < 2) continue;
 
     for (const name of remaining) groupedScreens.add(name);
-    let groupId = `plugin-${pluginGroupSlug(entry.id)}`;
-    if (usedGroupIds.has(groupId)) {
-      groupId = `${groupId.slice(0, 42)}-${index}`;
-    }
-    usedGroupIds.add(groupId);
-
     pluginGroups.push({
-      id: groupId,
+      id: `plugin-${entry.id}`,
       label: entry.manifest?.label ?? entry.id,
       ...(entry.manifest?.labels ? { labels: entry.manifest.labels } : {}),
       screens: remaining,
@@ -2268,7 +2261,10 @@ export function registerPluginStore(
     const parsed = z
       .object({
         action: z.enum(["disable", "delete"]),
-        ids: z.array(z.string().trim().min(1)).min(1).max(200),
+        ids: z
+          .array(z.string().trim().min(1))
+          .min(1)
+          .max(PLUGIN_STORE_MAX_BULK_PLUGINS),
         deleteFromRegistry: z.boolean().optional().default(false),
       })
       .strict()
@@ -2294,21 +2290,19 @@ export function registerPluginStore(
       await assertCanManage(tenant, c.get("principalId"), options, id);
     }
 
-    const [installationsResult, artifactsResult, solutionsResult] =
-      await Promise.all([
-        c.env.DB.prepare(
-          "SELECT id,version,enabled,manifest FROM studio_extension_installations WHERE tenant_id=?",
-        )
-          .bind(tenant)
-          .all<{
-            id: string;
-            version: string;
-            enabled: number;
-            manifest: string;
-          }>(),
-        selectTenantStoreArtifacts(c.env.DB, tenant),
-        selectEnabledSolutionManifests(c.env.DB, tenant),
-      ]);
+    const [installationsResult, artifactsResult] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT id,version,enabled,manifest FROM studio_extension_installations WHERE tenant_id=?",
+      )
+        .bind(tenant)
+        .all<{
+          id: string;
+          version: string;
+          enabled: number;
+          manifest: string;
+        }>(),
+      selectTenantStoreArtifacts(c.env.DB, tenant),
+    ]);
 
     const installationById = new Map<
       string,
@@ -2318,41 +2312,11 @@ export function registerPluginStore(
       installationById.set(row.id, row);
     }
 
-    const artifactsById = new Map<
-      string,
-      Array<{ version: string; store_json: string | null }>
-    >();
+    const artifactsById = new Map<string, TenantStoreArtifact[]>();
     for (const row of artifactsResult) {
       const list = artifactsById.get(row.id);
-      if (list) list.push({ version: row.version, store_json: row.store_json });
-      else
-        artifactsById.set(row.id, [
-          { version: row.version, store_json: row.store_json },
-        ]);
-    }
-
-    const selectedSet = new Set(ids);
-    for (const solution of solutionsResult) {
-      const requires = parseRequiresList(solution.manifest);
-      const blocking = requires.find((dep) => selectedSet.has(dep));
-      if (blocking) {
-        return fail(
-          `Desactiva primero el paquete dependiente ${solution.id}.`,
-          409,
-        );
-      }
-    }
-
-    for (const inst of installationsResult.results) {
-      if (inst.enabled !== 1 || selectedSet.has(inst.id)) continue;
-      const requires = parseRequiresList(inst.manifest);
-      const blocking = requires.find((dep) => selectedSet.has(dep));
-      if (blocking) {
-        return fail(
-          `Desactiva primero la extensión dependiente ${inst.id} o inclúyela en la selección.`,
-          409,
-        );
-      }
+      if (list) list.push(row);
+      else artifactsById.set(row.id, [row]);
     }
 
     const orderedIds = sortPluginsDependentsFirst(ids, installationById);
@@ -2377,7 +2341,18 @@ export function registerPluginStore(
         );
         disabled.push(id);
       }
-      if (statements.length) await transaction(c.env.DB, statements);
+      if (statements.length) {
+        const noDependents = await bulkPluginDependencyGuard(
+          c.env.DB,
+          tenant,
+          disabled,
+        );
+        await transaction(c.env.DB, [
+          noDependents.start,
+          ...statements,
+          noDependents.end,
+        ]);
+      }
       return c.json({ data: { action: "disable", disabled, skipped } });
     }
 
@@ -2385,32 +2360,53 @@ export function registerPluginStore(
     if (!existingIds.length) {
       return fail("No se encontraron plugins para eliminar.", 404);
     }
+    const noDependents = await bulkPluginDependencyGuard(
+      c.env.DB,
+      tenant,
+      existingIds,
+    );
 
-    const deletedArtifactKeys = new Set<string>();
-    for (const id of existingIds) {
-      for (const release of artifactsById.get(id) ?? []) {
-        deletedArtifactKeys.add(`${id}\0${release.version}`);
-      }
-    }
-    const ownedToDelete = await computeDeletableOwnedObjects(
+    const targetArtifacts = existingIds.flatMap(
+      (id) => artifactsById.get(id) ?? [],
+    );
+    const deletedArtifactKeys = new Set(
+      targetArtifacts.map(({ id, version }) => `${id}\0${version}`),
+    );
+    const artifactsMatch = storeArtifactsMatch(
+      c.env.DB,
+      tenant,
+      targetArtifacts,
+    );
+    const expectedArtifacts = guard(
+      c.env.DB,
+      `SELECT COUNT(*)=? AND ${artifactsMatch.sql}
+       FROM plugin_store_artifacts WHERE tenant_id=? AND id IN (
+         SELECT value FROM (SELECT ? AS ids) input,
+           ${dialectFor(c.env.DB).jsonEach("input.ids", "$", "selected")}
+       )`,
+      [
+        targetArtifacts.length,
+        ...artifactsMatch.parameters,
+        tenant,
+        JSON.stringify(existingIds),
+      ],
+    );
+    const cleanup = await preparePluginCollectionDeletion(
       c.env.DB,
       tenant,
       new Set(existingIds),
       deletedArtifactKeys,
+      artifactsResult,
     );
-    await assertPluginObjectsCanBeDeleted(c.env.DB, tenant, ownedToDelete);
 
     if (deleteFromRegistry) {
       try {
-        for (const id of existingIds) {
-          for (const release of artifactsById.get(id) ?? []) {
-            await deletePluginRegistryRelease(
-              options.pluginRegistry!,
-              id,
-              release.version,
-            );
-          }
-        }
+        for (const { id, version } of targetArtifacts)
+          await deletePluginRegistryRelease(
+            options.pluginRegistry!,
+            id,
+            version,
+          );
       } catch (error) {
         if (error instanceof PluginRegistryDeleteError && error.status === 403)
           return fail(
@@ -2421,46 +2417,48 @@ export function registerPluginStore(
       }
     }
 
-    const deleteChunkSize = 10;
-    for (let index = 0; index < existingIds.length; index += deleteChunkSize) {
-      const chunk = existingIds.slice(index, index + deleteChunkSize);
-      const batchStatements: D1PreparedStatement[] = [];
-      for (const id of chunk) {
-        const inst = installationById.get(id);
-        if (inst?.enabled === 1) {
-          batchStatements.push(
-            audit(c.env.DB, tenant, "extension.disabled", id, null, {
-              version: inst.version,
-              reason: "plugin.bulk_deleted",
-            }),
-          );
-        }
-        batchStatements.push(
-          c.env.DB.prepare(
-            "DELETE FROM plugin_store_sources WHERE tenant_id=? AND id=?",
-          ).bind(tenant, id),
-          c.env.DB.prepare(
-            "DELETE FROM studio_extension_installations WHERE tenant_id=? AND id=?",
-          ).bind(tenant, id),
-          c.env.DB.prepare(
-            "DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=?",
-          ).bind(tenant, id),
-          audit(c.env.DB, tenant, "plugin.deleted", id, null, {
-            deleteFromRegistry,
+    const statements: D1PreparedStatement[] = [];
+    for (const id of existingIds) {
+      const inst = installationById.get(id);
+      if (inst?.enabled === 1) {
+        statements.push(
+          audit(c.env.DB, tenant, "extension.disabled", id, null, {
+            version: inst.version,
+            reason: "plugin.bulk_deleted",
           }),
         );
       }
-      await c.env.DB.batch(batchStatements);
+      statements.push(
+        c.env.DB.prepare(
+          "DELETE FROM plugin_store_sources WHERE tenant_id=? AND id=?",
+        ).bind(tenant, id),
+        c.env.DB.prepare(
+          "DELETE FROM studio_extension_installations WHERE tenant_id=? AND id=?",
+        ).bind(tenant, id),
+        c.env.DB.prepare(
+          "DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=?",
+        ).bind(tenant, id),
+        audit(c.env.DB, tenant, "plugin.deleted", id, null, {
+          deleteFromRegistry,
+        }),
+      );
     }
-
-    const deletedObjects = await removePluginOwnedObjects(
-      c.env.DB,
-      tenant,
-      ownedToDelete,
-    );
+    await transaction(c.env.DB, [
+      expectedArtifacts.start,
+      noDependents.start,
+      ...cleanup.before,
+      ...statements,
+      ...cleanup.after,
+      noDependents.end,
+      expectedArtifacts.end,
+    ]);
 
     return c.json({
-      data: { action: "delete", deleted: existingIds, deletedObjects },
+      data: {
+        action: "delete",
+        deleted: existingIds,
+        deletedObjects: cleanup.deletedObjects,
+      },
     });
   });
 
@@ -2502,11 +2500,7 @@ export function registerPluginStore(
         return fail("Se requiere permiso de administración del espacio.", 403);
     }
 
-    const allVersions = await selectPluginVersionsWithStoreJson(
-      c.env.DB,
-      tenant,
-      id,
-    );
+    const allVersions = await selectPluginVersions(c.env.DB, tenant, id);
     const targetVersions =
       version === undefined
         ? allVersions
@@ -2530,13 +2524,12 @@ export function registerPluginStore(
     const deletedArtifactKeys = new Set(
       targetVersions.map((release) => `${id}\0${release.version}`),
     );
-    const ownedToDelete = await computeDeletableOwnedObjects(
+    const cleanup = await preparePluginCollectionDeletion(
       c.env.DB,
       tenant,
       new Set([id]),
       deletedArtifactKeys,
     );
-    await assertPluginObjectsCanBeDeleted(c.env.DB, tenant, ownedToDelete);
 
     if (deleteFromRegistry) {
       try {
@@ -2556,66 +2549,81 @@ export function registerPluginStore(
       }
     }
 
-    const targetVersionPredicate =
-      version === undefined
-        ? ` AND version IN (${targetVersions.map(() => "?").join(",")})`
-        : " AND version=?";
-    const targetVersionBinds =
-      version === undefined
-        ? targetVersions.map((release) => release.version)
-        : [version];
+    const targetVersionPredicate = ` AND version IN (SELECT value FROM (SELECT ? AS versions) input,
+         ${dialectFor(c.env.DB).jsonEach("input.versions", "$", "target_release")})`;
+    const versions = JSON.stringify(
+      targetVersions.map((release) => release.version),
+    );
     const activeVersionPredicate =
       version === undefined ? "" : " AND version=?";
-    const artifactDelete = c.env.DB.prepare(
-      `DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=?${targetVersionPredicate}
-       AND NOT EXISTS (
-         SELECT 1 FROM studio_extension_installations
-         WHERE tenant_id=? AND id=? AND enabled=1${activeVersionPredicate}
-       )`,
-    ).bind(
+    const noActiveInstallation = `NOT EXISTS (SELECT 1 FROM studio_extension_installations
+       WHERE tenant_id=? AND id=? AND enabled=1${activeVersionPredicate})`;
+    const activeInstallationArgs =
+      version === undefined ? [tenant, id] : [tenant, id, version];
+    const artifactsMatch = storeArtifactsMatch(
+      c.env.DB,
       tenant,
-      id,
-      ...targetVersionBinds,
-      tenant,
-      id,
-      ...(version === undefined ? [] : [version]),
+      targetVersions,
     );
+    const expectedArtifacts = guard(
+      c.env.DB,
+      `SELECT COUNT(*)=? AND ${artifactsMatch.sql} AND ${noActiveInstallation}
+       FROM plugin_store_artifacts WHERE tenant_id=? AND id=?${version === undefined ? "" : targetVersionPredicate}`,
+      [
+        targetVersions.length,
+        ...artifactsMatch.parameters,
+        ...activeInstallationArgs,
+        tenant,
+        id,
+        ...(version === undefined ? [] : [versions]),
+      ],
+    );
+    const artifactDelete = c.env.DB.prepare(
+      `DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=?${targetVersionPredicate}`,
+    ).bind(tenant, id, versions);
     const sourcesDelete = c.env.DB.prepare(
       `DELETE FROM plugin_store_sources WHERE tenant_id=? AND id=?${targetVersionPredicate}
        AND NOT EXISTS (
          SELECT 1 FROM plugin_store_artifacts
          WHERE tenant_id=? AND id=? AND version=plugin_store_sources.version
        )`,
-    ).bind(tenant, id, ...targetVersionBinds, tenant, id);
+    ).bind(tenant, id, versions, tenant, id);
     const installationDelete = c.env.DB.prepare(
       `DELETE FROM studio_extension_installations WHERE tenant_id=? AND id=? AND enabled=0${targetVersionPredicate}
        AND NOT EXISTS (
          SELECT 1 FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version=studio_extension_installations.version
        )`,
-    ).bind(tenant, id, ...targetVersionBinds, tenant, id);
-    const deleted = await c.env.DB.batch([
-      artifactDelete,
-      sourcesDelete,
-      installationDelete,
-    ]);
-    if ((deleted[0]?.meta?.changes ?? 0) < targetVersions.length) {
-      const activeVersionPredicate = version ? " AND version=?" : "";
-      const activeNow = await c.env.DB.prepare(
-        `SELECT 1 FROM studio_extension_installations WHERE tenant_id=? AND id=? AND enabled=1${activeVersionPredicate}`,
+    ).bind(tenant, id, versions, tenant, id);
+    try {
+      await transaction(c.env.DB, [
+        expectedArtifacts.start,
+        ...cleanup.before,
+        artifactDelete,
+        sourcesDelete,
+        installationDelete,
+        ...cleanup.after,
+        expectedArtifacts.end,
+      ]);
+    } catch (error) {
+      if (!(error instanceof HTTPException) || error.status !== 409)
+        throw error;
+      const current = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS "count", CASE WHEN ${noActiveInstallation} THEN 0 ELSE 1 END AS active
+         FROM plugin_store_artifacts WHERE tenant_id=? AND id=?${targetVersionPredicate}`,
       )
-        .bind(...(version ? [tenant, id, version] : [tenant, id]))
-        .first();
-      return activeNow
-        ? fail(
-            deleteFromRegistry
-              ? "Se eliminaron los archivos del catálogo compartido, pero el plugin se activó durante el borrado y su copia local se conserva. Desactívalo antes de volver a eliminarlo."
-              : "Desactiva el plugin antes de eliminar su artefacto.",
-            409,
-          )
-        : fail("La versión no existe.", 404);
+        .bind(...activeInstallationArgs, tenant, id, versions)
+        .first<{ count: number; active: number }>();
+      if (current?.active === 1)
+        return fail(
+          deleteFromRegistry
+            ? "Se eliminaron los archivos del catálogo compartido, pero el plugin se activó durante el borrado y su copia local se conserva. Desactívalo antes de volver a eliminarlo."
+            : "Desactiva el plugin antes de eliminar su artefacto.",
+          409,
+        );
+      if (current && current.count < targetVersions.length)
+        return fail("La versión no existe.", 404);
+      throw error;
     }
-
-    await removePluginOwnedObjects(c.env.DB, tenant, ownedToDelete);
 
     return c.json({ data: { id, deleted: true } });
   });
@@ -2641,55 +2649,72 @@ function extractStoreCollectionNames(
   }
 }
 
-async function selectPluginVersionsWithStoreJson(
+type StoreArtifactIdentity = Pick<
+  StoreArtifactRow,
+  "id" | "version" | "sha256"
+>;
+
+async function selectPluginVersions(
   db: D1Database,
   tenant: string,
   id: string,
-): Promise<Array<{ version: string; store_json: string | null }>> {
-  try {
-    const result = await db
-      .prepare(
-        "SELECT version,store_json FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
-      )
-      .bind(tenant, id)
-      .all<{ version: string; store_json: string | null }>();
-    return result.results;
-  } catch (error) {
-    if (!isMissingStoreJsonColumn(error)) throw error;
-    const fallback = await db
-      .prepare(
-        "SELECT version FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
-      )
-      .bind(tenant, id)
-      .all<{ version: string }>();
-    return fallback.results.map((row) => ({
-      version: row.version,
-      store_json: null,
-    }));
-  }
+): Promise<StoreArtifactIdentity[]> {
+  const result = await db
+    .prepare(
+      "SELECT id,version,sha256 FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
+    )
+    .bind(tenant, id)
+    .all<StoreArtifactIdentity>();
+  return result.results;
+}
+
+type TenantStoreArtifact = StoreArtifactIdentity & {
+  store_json: string | null;
+};
+
+function storeArtifactsMatch(
+  db: D1Database,
+  tenant: string,
+  artifacts: readonly StoreArtifactIdentity[],
+) {
+  const dialect = dialectFor(db);
+  const snapshot = artifacts.map(({ id, version, sha256 }) => ({
+    id,
+    version,
+    sha256,
+  }));
+  return {
+    sql: `(SELECT COUNT(*) FROM (SELECT ? AS artifacts) input,
+          ${dialect.jsonEach("input.artifacts", "$", "expected")}
+          JOIN plugin_store_artifacts a ON a.tenant_id=?
+            AND a.id=${dialect.jsonText("expected.value", "$.id")}
+            AND a.version=${dialect.jsonText("expected.value", "$.version")}
+            AND a.sha256=${dialect.jsonText("expected.value", "$.sha256")})=?`,
+    parameters: [JSON.stringify(snapshot), tenant, snapshot.length],
+  };
 }
 
 async function selectTenantStoreArtifacts(
   db: D1Database,
   tenant: string,
-): Promise<Array<{ id: string; version: string; store_json: string | null }>> {
+): Promise<TenantStoreArtifact[]> {
   try {
     const result = await db
       .prepare(
-        "SELECT id,version,store_json FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
+        "SELECT id,version,sha256,store_json FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
       )
       .bind(tenant)
-      .all<{ id: string; version: string; store_json: string | null }>();
+      .all<TenantStoreArtifact>();
     return result.results;
   } catch (error) {
     if (isMissingStoreArtifactTable(error)) return [];
     if (!isMissingStoreJsonColumn(error)) throw error;
     const fallback = await db
       .prepare(
-        "SELECT id,version FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
+        "SELECT id,version,sha256 FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
       )
       .bind(tenant)
-      .all<{ id: string; version: string }>();
+      .all<Omit<TenantStoreArtifact, "store_json">>();
     return fallback.results.map((row) => ({
       ...row,
       store_json: null,
@@ -2697,21 +2722,62 @@ async function selectTenantStoreArtifacts(
   }
 }
 
-async function selectEnabledSolutionManifests(
+async function bulkPluginDependencyGuard(
   db: D1Database,
   tenant: string,
-): Promise<Array<{ id: string; manifest: string }>> {
-  try {
-    const result = await db
-      .prepare(
-        "SELECT id,manifest FROM studio_solution_installations WHERE tenant_id=? AND enabled=1",
-      )
-      .bind(tenant)
-      .all<{ id: string; manifest: string }>();
-    return result.results;
-  } catch {
-    return [];
+  pluginIds: readonly string[],
+) {
+  const dialect = dialectFor(db);
+  const solutionsTable = dialect.tableExists("studio_solution_installations");
+  const hasSolutions = Boolean(
+    await db
+      .prepare(solutionsTable.sql)
+      .bind(...solutionsTable.parameters)
+      .first(),
+  );
+  const query = `WITH selected AS (
+    SELECT value AS id FROM (SELECT ? AS plugins) input,
+      ${dialect.jsonEach("input.plugins", "$", "plugin")}
+  )
+  SELECT extension.id, 'extension' AS kind
+    FROM studio_extension_installations extension,
+      ${dialect.jsonEach("extension.manifest", "$.requires", "dependency")}
+    WHERE extension.tenant_id=? AND extension.enabled=1
+      AND extension.id NOT IN (SELECT id FROM selected)
+      AND ${dialect.jsonType("extension.manifest", "$.requires")}='array'
+      AND dependency.type='text' AND dependency.value IN (SELECT id FROM selected)
+  ${
+    hasSolutions
+      ? `UNION ALL
+  SELECT solution.id, 'solution' AS kind
+    FROM studio_solution_installations solution,
+      ${dialect.jsonEach("solution.manifest", "$.requires", "dependency")}
+    WHERE solution.tenant_id=? AND solution.enabled=1
+      AND ${dialect.jsonType("solution.manifest", "$.requires")}='array'
+      AND dependency.type='text' AND dependency.value IN (SELECT id FROM selected)`
+      : ""
   }
+  ORDER BY kind DESC LIMIT 1`;
+  const args = [
+    JSON.stringify(pluginIds),
+    tenant,
+    ...(hasSolutions ? [tenant] : []),
+  ];
+  const dependent = await db
+    .prepare(query)
+    .bind(...args)
+    .first<{ id: string; kind: "extension" | "solution" }>();
+  if (dependent?.kind === "solution")
+    return fail(
+      `Desactiva primero el paquete dependiente ${dependent.id}.`,
+      409,
+    );
+  if (dependent)
+    return fail(
+      `Desactiva primero la extensión dependiente ${dependent.id} o inclúyela en la selección.`,
+      409,
+    );
+  return guard(db, `SELECT NOT EXISTS (${query})`, args);
 }
 
 function parseRequiresList(rawManifest: string | null | undefined): string[] {
@@ -2772,72 +2838,110 @@ function sortPluginsDependentsFirst(
   return ordered;
 }
 
-async function provisionedObjectsByExtensions(
+// Explicit object lifecycle events take precedence over provisioning when
+// their timestamps tie, so an ambiguous creation never authorizes deletion.
+const latestCollectionOwnershipEvents = `
+  SELECT id,object_name,action,detail FROM (
+    SELECT id,object_name,action,detail,
+           ROW_NUMBER() OVER (
+             PARTITION BY object_name ORDER BY created_at DESC,
+               CASE WHEN action='extension.collection.provisioned' THEN 1 ELSE 0 END,
+               id DESC
+           ) AS event_rank
+    FROM studio_audit WHERE tenant_id=?
+      AND action IN ('extension.collection.provisioned','object.created','object.deleted')
+  ) events WHERE event_rank=1`;
+
+type CollectionProvision = { extensionId: string; auditId: string };
+
+async function pluginProvisionedObjectOwners(
   db: D1Database,
   tenant: string,
-  extensionIds: ReadonlySet<string>,
-): Promise<string[]> {
-  if (!extensionIds.size) return [];
+): Promise<Map<string, CollectionProvision>> {
   try {
     const rows = await db
       .prepare(
-        "SELECT object_name,action,detail FROM studio_audit WHERE tenant_id=? AND action IN ('extension.collection.provisioned','object.created','object.deleted') ORDER BY created_at ASC,id ASC",
+        `${latestCollectionOwnershipEvents} AND action='extension.collection.provisioned'`,
       )
       .bind(tenant)
-      .all<{ object_name: string; action: string; detail: string }>();
-    const latestOwner = new Map<string, string | null>();
+      .all<{ id: string; object_name: string; detail: string }>();
+    const latestOwner = new Map<string, CollectionProvision>();
     for (const row of rows.results) {
-      if (row.action === "extension.collection.provisioned") {
-        try {
-          const parsed = JSON.parse(row.detail) as { extensionId?: unknown };
-          latestOwner.set(
-            row.object_name,
-            typeof parsed?.extensionId === "string" && parsed.extensionId
-              ? parsed.extensionId
-              : null,
-          );
-        } catch {
-          latestOwner.set(row.object_name, null);
-        }
-      } else {
-        latestOwner.set(row.object_name, null);
+      try {
+        const parsed = JSON.parse(row.detail) as { extensionId?: unknown };
+        if (typeof parsed?.extensionId === "string" && parsed.extensionId)
+          latestOwner.set(row.object_name, {
+            extensionId: parsed.extensionId,
+            auditId: row.id,
+          });
+      } catch {
+        // Ownership must be supported by the latest relevant audit event.
       }
     }
-    return [...latestOwner.entries()]
-      .filter(([, owner]) => owner !== null && extensionIds.has(owner))
-      .map(([name]) => name);
+    return latestOwner;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (
-      /(?:no such table:\s*studio_audit|table ["']?studio_audit["']? does not exist)/i.test(
+      /(?:no such table:\s*studio_audit|(?:table|relation) ["']?studio_audit["']? does not exist)/i.test(
         message,
       )
     ) {
-      return [];
+      return new Map();
     }
     throw error;
   }
 }
 
-async function computeDeletableOwnedObjects(
+async function preparePluginCollectionDeletion(
   db: D1Database,
   tenant: string,
   targetPluginIds: ReadonlySet<string>,
   deletedArtifactKeys: ReadonlySet<string>,
-): Promise<string[]> {
-  const candidates = await provisionedObjectsByExtensions(
-    db,
-    tenant,
-    targetPluginIds,
-  );
-  if (!candidates.length) return [];
-
+  tenantArtifacts?: readonly TenantStoreArtifact[],
+): Promise<{
+  before: D1PreparedStatement[];
+  after: D1PreparedStatement[];
+  deletedObjects: string[];
+}> {
+  const empty = { before: [], after: [], deletedObjects: [] };
+  const owners = await pluginProvisionedObjectOwners(db, tenant);
+  if (!owners.size) return empty;
+  const allArtifacts =
+    tenantArtifacts ?? (await selectTenantStoreArtifacts(db, tenant));
+  const pluginsWithArtifacts = new Set(allArtifacts.map(({ id }) => id));
+  const removedClaims = new Set<string>();
   const preserved = new Set<string>();
-  const allArtifacts = await selectTenantStoreArtifacts(db, tenant);
   for (const row of allArtifacts) {
-    if (deletedArtifactKeys.has(`${row.id}\0${row.version}`)) continue;
-    for (const name of extractStoreCollectionNames(row.store_json)) {
-      preserved.add(name);
+    const claims = deletedArtifactKeys.has(`${row.id}\0${row.version}`)
+      ? removedClaims
+      : preserved;
+    for (const name of extractStoreCollectionNames(row.store_json))
+      claims.add(name);
+  }
+  const affected = [...owners].filter(
+    ([name, { extensionId }]) =>
+      targetPluginIds.has(extensionId) || removedClaims.has(name),
+  );
+  if (!affected.length) return empty;
+
+  const formerOwners = new Map(
+    affected.filter(
+      ([name, { extensionId }]) =>
+        !preserved.has(name) &&
+        !targetPluginIds.has(extensionId) &&
+        !pluginsWithArtifacts.has(extensionId),
+    ),
+  );
+  if (formerOwners.size) {
+    const installations = await db
+      .prepare(
+        "SELECT id FROM studio_extension_installations WHERE tenant_id=?",
+      )
+      .bind(tenant)
+      .all<{ id: string }>();
+    const installed = new Set(installations.results.map(({ id }) => id));
+    for (const [name, owner] of formerOwners) {
+      if (installed.has(owner.extensionId)) formerOwners.delete(name);
     }
   }
 
@@ -2851,9 +2955,74 @@ async function computeDeletableOwnedObjects(
     for (const row of solutionObjects.results) {
       preserved.add(row.object_name);
     }
-  } catch {
-    // Table unavailable in isolated fixture databases without solution tables.
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !/(?:no such table:\s*studio_solution_objects|(?:table|relation) ["']?studio_solution_objects["']? does not exist)/i.test(
+        message,
+      )
+    )
+      throw error;
   }
 
-  return candidates.filter((name) => !preserved.has(name));
+  const names = affected
+    .filter(
+      ([name, { extensionId }]) =>
+        !preserved.has(name) &&
+        (targetPluginIds.has(extensionId) || formerOwners.has(name)),
+    )
+    .map(([name]) => name);
+  const cleanup = await pluginOwnedObjectDeletion(db, tenant, names);
+
+  // Concurrent removals must not both preserve a collection for the other
+  // release using a catalog snapshot that is obsolete by commit time.
+  const dialect = dialectFor(db);
+  const artifactsMatch = storeArtifactsMatch(db, tenant, allArtifacts);
+  const absentOwners = [
+    ...new Set(
+      names
+        .map((name) => formerOwners.get(name)?.extensionId)
+        .filter((owner) => owner !== undefined),
+    ),
+  ];
+  const unchanged = guard(
+    db,
+    `SELECT (SELECT COUNT(*) FROM plugin_store_artifacts WHERE tenant_id=?)=?
+       AND ${artifactsMatch.sql}
+       AND NOT EXISTS (SELECT 1 FROM studio_extension_installations
+         WHERE tenant_id=? AND id IN (
+           SELECT value FROM (SELECT ? AS owners) input,
+           ${dialect.jsonEach("input.owners", "$", "owner")}
+         ))`,
+    [
+      tenant,
+      allArtifacts.length,
+      ...artifactsMatch.parameters,
+      tenant,
+      JSON.stringify(absentOwners),
+    ],
+  );
+  const checks = [unchanged];
+  if (cleanup.deletedObjects.length) {
+    const plannedOwnership = cleanup.deletedObjects.map((name) => ({
+      name,
+      auditId: owners.get(name)!.auditId,
+    }));
+    checks.push(
+      guard(
+        db,
+        `SELECT COUNT(*)=? FROM (SELECT ? AS collections) input,
+           ${dialect.jsonEach("input.collections", "$", "planned")}
+           JOIN (${latestCollectionOwnershipEvents}) current_event
+             ON current_event.object_name=${dialect.jsonText("planned.value", "$.name")}
+             AND current_event.id=${dialect.jsonText("planned.value", "$.auditId")}`,
+        [plannedOwnership.length, JSON.stringify(plannedOwnership), tenant],
+      ),
+    );
+  }
+  return {
+    before: checks.map(({ start }) => start),
+    after: [...cleanup.statements, ...checks.map(({ end }) => end)],
+    deletedObjects: cleanup.deletedObjects,
+  };
 }

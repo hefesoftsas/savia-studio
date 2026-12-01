@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateWorkflowCondition,
   workflowDefinitionSchema,
+  workflowScheduleStartFromInput,
   resolveWorkflowValue,
 } from "../src/workflows";
 
@@ -92,6 +93,23 @@ describe("general workflow definitions", () => {
       values: { status: { ref: "steps.notify.id" } },
     } as any;
     expect(workflowDefinitionSchema.safeParse(bad).success).toBe(false);
+  });
+  it("checks a saved comparison reference only while its operator uses it", () => {
+    const finish = {
+      id: "finish",
+      type: "condition",
+      left: { ref: "trigger.amount" },
+      right: { ref: "steps.notify.id" },
+    };
+    const parseWithOperator = (operator: "empty" | "eq", left = finish.left) =>
+      workflowDefinitionSchema.safeParse({
+        ...definition,
+        nodes: [...definition.nodes.slice(0, 2), { ...finish, left, operator }],
+      });
+
+    expect(parseWithOperator("empty").success).toBe(true);
+    expect(parseWithOperator("eq").success).toBe(false);
+    expect(parseWithOperator("empty", finish.right).success).toBe(false);
   });
   it("accepts references dominated by their producer and rejects duplicate ids", () => {
     const nodes = [
@@ -195,6 +213,25 @@ describe("empty workflow conditions", () => {
       ).toBe(false);
   });
 
+  it("evaluates an empty condition independently of the previous comparison value", () => {
+    const right = { ref: "steps.skipped.value" };
+    expect(evaluateWorkflowCondition({ ...condition, right }, context)).toBe(
+      true,
+    );
+    expect(
+      evaluateWorkflowCondition(
+        { ...condition, left: { ref: "trigger.title" }, right },
+        context,
+      ),
+    ).toBe(false);
+    expect(() =>
+      evaluateWorkflowCondition(
+        { ...condition, operator: "eq", left: "Reviewed", right },
+        context,
+      ),
+    ).toThrow("Variable unavailable: steps.skipped.value");
+  });
+
   it("still rejects missing parents, unsafe paths and missing inputs to other operations", () => {
     for (const ref of [
       "trigger.missing.follow_up",
@@ -217,6 +254,54 @@ describe("empty workflow conditions", () => {
     ).toThrow("Variable unavailable");
   });
 });
+
+it.each([
+  {
+    label: "reordered object members",
+    left: { approved: true, rows: [{ id: "a", amount: 10 }, { id: "b" }] },
+    right: { rows: [{ amount: 10, id: "a" }, { id: "b" }], approved: true },
+    equal: true,
+  },
+  {
+    label: "different array positions",
+    left: { rows: [{ id: "a" }, { id: "b" }] },
+    right: { rows: [{ id: "b" }, { id: "a" }] },
+    equal: false,
+  },
+  {
+    label: "different scalar types",
+    left: { rows: [{ amount: 10 }] },
+    right: { rows: [{ amount: "10" }] },
+    equal: false,
+  },
+])("compares workflow values with $label", ({ left, right, equal }) => {
+  const context = {
+    trigger: { left, right },
+    before: {},
+    steps: {},
+    system: {},
+  };
+  const condition = {
+    id: "check",
+    type: "condition",
+    left: { ref: "trigger.left" },
+    right: { ref: "trigger.right" },
+  } as const;
+
+  expect(
+    evaluateWorkflowCondition({ ...condition, operator: "eq" }, context),
+  ).toBe(equal);
+  expect(
+    evaluateWorkflowCondition({ ...condition, operator: "neq" }, context),
+  ).toBe(!equal);
+});
+
+it.each(["", "2032-02-30T04:25", "100000-11-06T04:25"])(
+  "leaves the schedule start incomplete for %j",
+  (value) => {
+    expect(workflowScheduleStartFromInput(value)).toBe("");
+  },
+);
 
 it("builds bounded term keys and calendar offsets without evaluating code", () => {
   const context = {

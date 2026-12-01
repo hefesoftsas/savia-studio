@@ -17,7 +17,7 @@ export async function isSolutionEnabled(
 
 function isMissingStoreMetadataError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:no such (?:table|column):|table ["']?(?:studio_extension_installations|plugin_store_artifacts)["']? does not exist|column ["']?store_json["']? does not exist)/i.test(
+  return /(?:no such (?:table|column):|(?:table|relation) ["']?(?:studio_extension_installations|plugin_store_artifacts)["']? does not exist|column ["']?store_json["']? does not exist)/i.test(
     message,
   );
 }

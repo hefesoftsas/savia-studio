@@ -36,7 +36,10 @@ export interface ExecutionPolicyStatus {
 }
 
 export interface ExecutionPolicy {
-  admit(input: ExecutionAdmission): Promise<{
+  admit(
+    input: ExecutionAdmission,
+    options?: { resumeNative?: boolean },
+  ): Promise<{
     allowed: boolean;
     reason?: string;
     alreadyActive?: boolean;
@@ -251,7 +254,7 @@ export function createExecutionPolicy(
   }
 
   return {
-    async admit(input) {
+    async admit(input, { resumeNative = false } = {}) {
       const currentSettings = policySettings(env);
       if (!currentSettings.valid) {
         return {
@@ -277,26 +280,38 @@ export function createExecutionPolicy(
 
       const timestamp = now();
       const existing = await env.DB.prepare(
-        `SELECT state, active, lease_until FROM ${TABLE} WHERE id = ?`,
+        `SELECT state, active, lease_until, organization_id, workflow_id FROM ${TABLE} WHERE id = ?`,
       )
         .bind(input.executionId)
-        .first<{ state: string; active: number; lease_until: number }>();
+        .first<{
+          state: string;
+          active: number;
+          lease_until: number;
+          organization_id: string;
+          workflow_id: string;
+        }>();
       if (existing) {
-        if (existing.state !== "active") {
+        const canResume =
+          resumeNative &&
+          input.executionId.startsWith(`native:${input.organizationId}:`) &&
+          existing.organization_id === input.organizationId &&
+          existing.workflow_id === input.workflowId;
+        if (existing.state !== "active" && !canResume) {
           return { allowed: false, reason: "Execution has already finished" };
         }
         if (existing.active === 1 && existing.lease_until > timestamp) {
           return { allowed: true, alreadyActive: true };
         }
         const result = await env.DB.prepare(
-          `UPDATE ${TABLE} SET active = 1, lease_until = ?
-           WHERE id = ? AND state = 'active' AND active = 0
+          `UPDATE ${TABLE} SET state = 'active', active = 1, lease_until = ?
+           WHERE id = ? AND state = ? AND active = 0
            AND COALESCE((SELECT paused FROM ${CONTROL_TABLE} WHERE id = 1), 0) = 0
              AND (SELECT COUNT(*) FROM ${TABLE} WHERE active = 1 AND state = 'active' AND lease_until > ?) < ?`,
         )
           .bind(
             timestamp + EXECUTION_LEASE_MS,
             input.executionId,
+            existing.state,
             timestamp,
             quota.maxConcurrentRuns,
           )
@@ -445,7 +460,7 @@ export function createExecutionPolicy(
       if (env.SAVIA_FLOWS_QUOTAS_ENABLED !== "true") return;
       await ensureSchema();
       await env.DB.prepare(
-        `UPDATE ${TABLE} SET active = 0, state = ?, lease_until = 0 WHERE id = ?`,
+        `UPDATE ${TABLE} SET active = 0, state = ?, lease_until = 0 WHERE id = ? AND state = 'active'`,
       )
         .bind(terminal ? "completed" : "active", executionId)
         .run();

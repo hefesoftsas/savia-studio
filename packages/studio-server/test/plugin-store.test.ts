@@ -11,7 +11,11 @@ import { createStudioApp } from "../src/index";
 import { ExtensionConnectionRepository } from "../src/extension-connections";
 import { ExtensionSettingsRepository } from "../src/extension-settings";
 import { isExtensionAvailable } from "../src/extensions";
-import { shellBootstrapJs, type PluginStoreOptions } from "../src/plugin-store";
+import {
+  shellBootstrapJs,
+  storePluginSidebarNavigation,
+  type PluginStoreOptions,
+} from "../src/plugin-store";
 import { verifyPluginEntryGrant } from "@savia/studio-shared/plugin-entry-grant";
 
 let platform: Awaited<
@@ -606,6 +610,52 @@ describe("plugin store por tenant", () => {
     expect(response.status).toBe(200);
     expect(body.data.filter((entry) => entry.store)).toHaveLength(4);
     expect(counted.statements).toHaveLength(2);
+  });
+
+  it("reads navigation for all enabled plugins in one query using installed versions", async () => {
+    const tenant = "store-sidebar-query-count";
+    for (const [id, screen] of [
+      ["custom.sidebar-one", "first"],
+      ["custom.sidebar-two", "second"],
+    ]) {
+      const upload = async (version: string, object: string) => {
+        const response = await uploadZip(
+          tenant,
+          pluginZip({
+            manifest: { id, version },
+            store: {
+              format: "savia.store",
+              formatVersion: 1,
+              navigation: {
+                sections: [{ id: object, label: object, screens: [object] }],
+              },
+            },
+          }),
+        );
+        expect(response.status, await response.text()).toBe(200);
+      };
+      await upload("1.0.0", screen);
+      const installed = await app(tenant).request(
+        `http://localhost/api/extensions/${id}/install`,
+        { method: "POST" },
+        platform.env,
+      );
+      expect(installed.status, await installed.text()).toBe(200);
+      await upload("1.1.0", `${screen}_draft`);
+    }
+
+    const counted = countPreparedStatements(platform.env.DB);
+    const navigation = await storePluginSidebarNavigation(
+      counted.database,
+      tenant,
+      new Set(["first", "second", "first_draft", "second_draft"]),
+    );
+
+    expect(navigation?.sections.map((section) => section.screens)).toEqual([
+      ["first"],
+      ["second"],
+    ]);
+    expect(counted.statements).toHaveLength(1);
   });
 
   it("preserves installed, latest, missing, and corrupt catalog configuration behavior", async () => {
@@ -1245,12 +1295,7 @@ describe("plugin store por tenant", () => {
     await platform.env.DB.prepare(
       "UPDATE plugin_store_artifacts SET store_json=? WHERE tenant_id=? AND id=? AND version=?",
     )
-      .bind(
-        JSON.stringify(legacyStore),
-        tenant,
-        "service.accounting",
-        "1.1.6",
-      )
+      .bind(JSON.stringify(legacyStore), tenant, "service.accounting", "1.1.6")
       .run();
 
     const same = await uploadZip(tenant, zip);
@@ -2597,8 +2642,17 @@ describe("widgets del store", () => {
   });
 });
 
+const echoManifest = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../store-ports/http-echo/savia-extension.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+) as { id: string; version: string };
 const ECHO_ARTIFACT = new URL(
-  "../../../dist/plugin-store/custom.http-echo-1.0.0.store.zip",
+  `../../../dist/plugin-store/${echoManifest.id}-${echoManifest.version}.store.zip`,
   import.meta.url,
 );
 

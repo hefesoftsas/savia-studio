@@ -18,6 +18,7 @@ interface EventRow {
   scope_id: string;
   payload: string;
   cursor: string | null;
+  audience_complete: number;
   attempts: number;
   lease_token: string | null;
   lease_until: number;
@@ -44,11 +45,9 @@ function backoffMs(attempts: number, random: () => number): number {
 }
 
 function readEvent(due: EventRow): NoticeEventInput | undefined {
-  const event = parseStoredNotice(due.payload);
+  const event = parseStoredNotice(due);
   if (!event) return undefined;
   const { scope, audience } = event;
-  if (scope.kind !== due.scope_kind || scope.id !== due.scope_id)
-    return undefined;
   if (
     scope.kind === "account" &&
     (audience.kind !== "explicit" ||
@@ -105,10 +104,11 @@ export async function processNotifications(
     const due = (
       await db
         .prepare(
-          `SELECT id,scope_kind,scope_id,payload,cursor,attempts,lease_token,lease_until,status
+          `SELECT id,scope_kind,scope_id,payload,cursor,audience_complete,attempts,lease_token,lease_until,status
            FROM notification_events
            WHERE status IN ('pending','processing') AND next_retry<=? AND lease_until<=?${exclusion}
-           ORDER BY next_retry,created_at,id LIMIT 1`,
+           ORDER BY CASE WHEN next_retry=0 THEN created_at ELSE next_retry END,created_at,id
+           LIMIT 1`,
         )
         .bind(now(), now(), ...seen)
         .all<EventRow & { status: string }>()
@@ -174,23 +174,36 @@ async function processEvent(
     recoveredLeases: 0,
   };
   const event = readEvent(due);
-  if (!event || (event.expiresAt !== null && event.expiresAt <= now())) {
+  const notifyStatus = () => {
+    if (event?.actor.kind !== "user" || !event.actor.id) return;
+    try {
+      callbacks.onEventStatus?.(event.actor.id, due.id);
+    } catch {
+      // Status hints cannot affect a committed dispatch update.
+    }
+  };
+  const markFailed = async (message: string, at: number) => {
     const failed = await db
       .prepare(
         `UPDATE notification_events
          SET status='failed',error=?,lease_token=NULL,lease_until=0
          WHERE id=? AND lease_token=? AND lease_until>?`,
       )
-      .bind(
-        event ? "Event expired before delivery" : "Invalid event payload",
-        due.id,
-        token,
-        now(),
-      )
+      .bind(message, due.id, token, at)
       .run();
-    report.failed += failed.meta.changes ?? 0;
+    const updated = failed.meta.changes ?? 0;
+    report.failed += updated;
+    if (updated) notifyStatus();
+  };
+  const startedAt = now();
+  if (!event || (event.expiresAt !== null && event.expiresAt <= startedAt)) {
+    await markFailed(
+      event ? "Event expired before delivery" : "Invalid event payload",
+      startedAt,
+    );
     return 0;
   }
+  const eventDeadline = Math.min(deadline, event.expiresAt ?? deadline);
   const delivered = new Set(
     (
       await db
@@ -225,9 +238,10 @@ async function processEvent(
   };
   let usedAttempts = 0;
   let after: string | null = due.cursor;
+  const retryOnly = due.audience_complete === 1;
   let exhausted = false;
   let audienceRetryAt: number | null = null;
-  audience: while (usedAttempts < maxRecipients && now() < deadline) {
+  audience: while (usedAttempts < maxRecipients && now() < eventDeadline) {
     let page: RecipientPage;
     try {
       page = await resolveAudienceRecipients(
@@ -256,10 +270,11 @@ async function processEvent(
       }
     }
     for (const recipient of page.ids) {
-      if (now() >= deadline) break audience;
+      if (now() >= eventDeadline) break audience;
       after = recipient;
       usedAttempts += 1;
       const retry = retries.get(recipient);
+      if (retryOnly && !retry) continue;
       const isSender =
         event.actor.kind === "user" && event.actor.id === recipient;
       if (delivered.has(recipient) || isSender) {
@@ -341,20 +356,26 @@ async function processEvent(
   statements.push(
     db
       .prepare(
-        `UPDATE notification_events SET status=?,cursor=?,next_retry=?,error=?,lease_token=NULL,lease_until=0 WHERE id=?`,
+        `UPDATE notification_events SET status=?,cursor=?,audience_complete=?,next_retry=?,error=?,lease_token=NULL,lease_until=0 WHERE id=?`,
       )
       .bind(
         done ? "completed" : "pending",
         after,
+        retryOnly || exhausted ? 1 : 0,
         retryAt,
         audienceRetryAt === null ? null : "Audience lookup failed",
         due.id,
       ),
   );
+  const committingAt = now();
+  if (event.expiresAt !== null && event.expiresAt <= committingAt) {
+    await markFailed("Event expired before delivery", committingAt);
+    return usedAttempts;
+  }
   const lease = guard(
     db,
     "SELECT 1 FROM notification_events WHERE id=? AND lease_token=? AND lease_until>?",
-    [due.id, token, now()],
+    [due.id, token, committingAt],
   );
   try {
     await db.batch([lease.start, ...statements, lease.end]);
@@ -369,13 +390,7 @@ async function processEvent(
       // A delivery hint cannot roll back a committed notification.
     }
   }
-  if (event.actor.kind === "user" && event.actor.id) {
-    try {
-      callbacks.onEventStatus?.(event.actor.id, due.id);
-    } catch {
-      // Status hints cannot affect a committed dispatch update.
-    }
-  }
+  notifyStatus();
   report.delivered += local.delivered;
   report.skipped += local.skipped;
   report.failed += local.failed;

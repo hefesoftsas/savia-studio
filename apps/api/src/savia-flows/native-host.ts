@@ -7,13 +7,19 @@ import type { ExtensionRegistry } from "@savia/studio-shared/extension-package";
 import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { canManageSharedCrm } from "../external-crm/hubspot-access";
 import { findPrincipal, loadActor } from "../auth/identity-repository";
-import { workflowAuthorizer } from "../workflows";
+import { publishWorkflowInboxHint, workflowAuthorizer } from "../workflows";
+import {
+  publishRealtime,
+  type RealtimeHubClient,
+} from "../realtime/hub-client";
+import { principalRoom } from "../realtime/protocol";
 
 const PATH = "/api/public/savia-flows/native";
 const TENANT = /^tenant:(0|[1-9]\d*)$/;
 
 export type NativeHostOptions = {
   db: D1Database;
+  realtime?: RealtimeHubClient;
   secret?: string;
   files?: R2Bucket;
   integrationKey?: string;
@@ -178,6 +184,8 @@ export function registerSaviaNativeHostRoutes(
       extensionRegistry: options.extensionRegistry,
     });
     const target = new URL(`/api${call.path}`, c.req.url);
+    if (call.cursor !== undefined)
+      target.searchParams.set("cursor", call.cursor);
     const headers = new Headers({
       accept: c.req.header("accept") ?? "application/json",
     });
@@ -196,6 +204,19 @@ export function registerSaviaNativeHostRoutes(
         INTEGRATION_KEY: options.integrationKey,
       },
     );
+    if (
+      response.ok &&
+      call.method === "POST" &&
+      /^\/workflow-inbox\/[^/]+\/resolve$/.test(call.path)
+    ) {
+      publishWorkflowInboxHint(options.realtime, tenant, payload.sub);
+      publishRealtime(options.realtime, principalRoom(payload.sub), {
+        topic: "notifications",
+        type: "updated",
+        collection: "inbox",
+        actor: payload.sub,
+      });
+    }
     const result = new Response(response.body, response);
     if (
       /^\/workflows\/[^/]+\/webhook(?:\/rotate)?$/.test(call.path) ||

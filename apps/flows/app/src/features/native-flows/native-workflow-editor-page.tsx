@@ -68,6 +68,19 @@ import "./workflows.css";
 import "./native-flows.css";
 
 type GraphData = { step: WorkflowNode; selected: boolean };
+type DraftEditor = {
+  workflow: NativeWorkflow;
+  dirty: boolean;
+  notice?: string;
+};
+
+function currentWorkflow(editor: DraftEditor | null, saved?: NativeWorkflow) {
+  if (!editor) return saved ?? null;
+  return !editor.dirty && saved && saved.revision > editor.workflow.revision
+    ? saved
+    : editor.workflow;
+}
+
 type RunListItem = Pick<NativeRun, "id" | "status" | "created_at">;
 type Bundle = {
   id: string;
@@ -124,11 +137,38 @@ const nodeTypes = { nativeStep: FlowNode };
 const requestError = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+function requestStatus(error: unknown): number | null {
+  return typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    typeof error.status === "number"
+    ? error.status
+    : null;
+}
+
+function blockingReadError(error: unknown, hasEditableSnapshot: boolean) {
+  if (!error) return null;
+  const status = requestStatus(error);
+  const temporary =
+    status === null || status === 408 || status === 429 || status >= 500;
+  return hasEditableSnapshot && temporary ? null : error;
+}
+
 export function NativeWorkflowEditorPage() {
   const { organizationId = "", id = "" } = useParams();
-  const t = useNativeMessages();
   const { organization } = useAuth();
   const orgId = organizationId || organization?.id || "";
+  return (
+    <NativeWorkflowEditor
+      key={JSON.stringify([orgId, id])}
+      orgId={orgId}
+      id={id}
+    />
+  );
+}
+
+function NativeWorkflowEditor({ orgId, id }: { orgId: string; id: string }) {
+  const t = useNativeMessages();
   const { mutate: globalMutate } = useSWRConfig();
   const workflowKey = `/savia/native/${orgId}/workflows/${id}`;
   const workflowQuery = useSWR(workflowKey, () =>
@@ -138,50 +178,42 @@ export function NativeWorkflowEditorPage() {
     orgId ? `/savia/native/${orgId}/objects` : null,
     () => nativeWorkflowRequest<{ data: StudioObject[] }>(orgId, "/objects"),
   );
-  const listQuery = useSWR(
-    orgId ? `/savia/native/${orgId}/workflows` : null,
-    () =>
-      nativeWorkflowRequest<{ data: NativeWorkflow[] }>(orgId, "/workflows"),
-  );
   const historyKey = id
     ? `/savia/native/${orgId}/workflows/${id}/executions`
     : null;
-  const historyQuery = useSWR(
-    historyKey,
-    () =>
-      nativeWorkflowRequest<{ data: RunListItem[] }>(
-        orgId,
-        `/workflows/${id}/executions`,
-      ),
+  const historyQuery = useSWR(historyKey, () =>
+    nativeWorkflowRequest<{ data: RunListItem[] }>(
+      orgId,
+      `/workflows/${id}/executions`,
+    ),
   );
   const inboxKey = `/savia/native/${orgId}/workflow-inbox`;
-  const inboxQuery = useSWR(
-    inboxKey,
-    () =>
-      nativeWorkflowRequest<{
-        data: { id: string; title: string; kind: string; status: string }[];
-      }>(orgId, "/workflow-inbox"),
+  const inboxQuery = useSWR(inboxKey, () =>
+    nativeWorkflowRequest<{
+      data: { id: string; title: string; kind: string; status: string }[];
+    }>(orgId, "/workflow-inbox"),
   );
   const bundlesQuery = useSWR(`/savia/native/${orgId}/workflow-bundles`, () =>
     nativeWorkflowRequest<{ data: Bundle[] }>(orgId, "/workflow-bundles"),
   );
 
-  const [draft, setDraft] = useState<NativeWorkflow | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [editor, setEditor] = useState<DraftEditor | null>(null);
   const [selectedNode, setSelectedNode] = useState("");
   const [inspector, setInspector] = useState<"trigger" | "step">("step");
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [manualData, setManualData] = useState<Record<string, WorkflowValue>>(
-    {},
-  );
+  const [manualInputValues, setManualInputValues] = useState<{
+    version: NativeWorkflow["published_version"];
+    values: Record<string, WorkflowValue>;
+  } | null>(null);
   const [selectedRun, setSelectedRun] = useState("");
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [newType, setNewType] = useState<WorkflowNode["type"]>("transform");
   const manualAttempt = useRef<{ fingerprint: string; key: string } | null>(
     null,
   );
+  const dirty = editor?.dirty ?? false;
+  const notice = editor?.notice;
   const blocker = useBlocker(useCallback(() => dirty, [dirty]));
 
   useEffect(() => {
@@ -195,7 +227,10 @@ export function NativeWorkflowEditorPage() {
   }, [dirty]);
 
   const saved = workflowQuery.data?.data;
-  const current = draft ?? saved ?? null;
+  const current = currentWorkflow(editor, saved);
+  const newerDraft = Boolean(
+    dirty && current && saved && saved.revision > current.revision,
+  );
   const objects = objectsQuery.data?.data ?? [];
   const nativeObjects = objects.filter(
     (o) =>
@@ -220,11 +255,17 @@ export function NativeWorkflowEditorPage() {
     !!selected.otherwise &&
     selected.next !== selected.otherwise;
 
-  const update = (next: NativeWorkflow) => {
-    setDraft(next);
-    setDirty(true);
-    setNotice("");
-  };
+  const update = useCallback(
+    (edit: (workflow: NativeWorkflow) => NativeWorkflow) => {
+      setEditor((local) => {
+        const workflow = currentWorkflow(local, saved);
+        if (!workflow) return local;
+        const next = edit(workflow);
+        return next === workflow ? local : { workflow: next, dirty: true };
+      });
+    },
+    [saved],
+  );
   const definition = current?.definition;
   const graphNodes = useMemo<Node<GraphData>[]>(() => {
     if (!definition) return [];
@@ -245,12 +286,20 @@ export function NativeWorkflowEditorPage() {
     [definition],
   );
 
-  const updateDefinition = (next: WorkflowDefinition) => {
-    if (current) update({ ...current, definition: next as NativeDefinition });
-  };
+  const updateDefinition = useCallback(
+    (edit: (definition: NativeDefinition) => WorkflowDefinition) => {
+      update((workflow) => {
+        const next = edit(workflow.definition);
+        return next === workflow.definition
+          ? workflow
+          : { ...workflow, definition: next };
+      });
+    },
+    [update],
+  );
   const onNodesChange = useCallback(
     (changes: NodeChange<Node<GraphData>>[]) => {
-      if (!definition || !current) return;
+      if (!definition) return;
       const updated = applyNodeChanges(changes, graphNodes);
       const positions = Object.fromEntries(
         updated.map((node) => [node.id, node.position]),
@@ -267,39 +316,32 @@ export function NativeWorkflowEditorPage() {
         (change) => change.type === "position" && change.dragging === false,
       );
       if (moved)
-        update({
-          ...current,
-          definition: setNativePositions(
-            current.definition as NativeDefinition,
-            positions,
-          ),
-        });
+        updateDefinition((graph) => setNativePositions(graph, positions));
     },
-    [current, definition, graphNodes],
+    [definition, graphNodes, updateDefinition],
   );
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange<Edge>[]) => {
-      if (!definition) return;
-      const removed = changes.filter((change) => change.type === "remove");
-      if (!removed.length) return;
-      let next = definition;
-      for (const change of removed) {
-        const edge = graphEdgeList.find((item) => item.id === change.id);
-        if (!edge) continue;
-        next = {
-          ...next,
-          nodes: next.nodes.map((node) => {
-            if (node.id !== edge.source) return node;
-            if (node.type === "condition" && edge.sourceHandle === "false")
-              return { ...node, otherwise: undefined };
-            return { ...node, next: undefined } as WorkflowNode;
-          }),
-        };
-      }
-      updateDefinition(next);
+      const removed = new Set(
+        changes
+          .filter((change) => change.type === "remove")
+          .map((change) => change.id),
+      );
+      if (!removed.size) return;
+      updateDefinition((graph) => {
+        let next: WorkflowDefinition = graph;
+        for (const edge of graphEdges(graph))
+          if (removed.has(edge.id))
+            next = disconnectNativeEdge(
+              next,
+              edge.source,
+              edge.sourceHandle ?? null,
+            );
+        return next;
+      });
     },
-    [definition, graphEdgeList],
+    [updateDefinition],
   );
 
   const onConnect = useCallback(
@@ -312,39 +354,77 @@ export function NativeWorkflowEditorPage() {
         return;
       }
       setError("");
-      updateDefinition(connectNativeNodes(definition, connection));
+      updateDefinition((graph) => connectNativeNodes(graph, connection));
     },
-    [definition],
+    [definition, updateDefinition],
   );
 
   const onReconnect: OnReconnect = useCallback(
-    (_oldEdge, connection) => {
+    (oldEdge, connection) => {
       if (!definition) return;
-      const disconnected = disconnectNativeEdge(
-        definition,
-        _oldEdge.source,
-        _oldEdge.sourceHandle ?? null,
-      );
-      if (canConnectNativeNodes(disconnected, connection))
-        updateDefinition(connectNativeNodes(disconnected, connection));
-      else
+      const reconnect = (graph: WorkflowDefinition) => {
+        const disconnected = disconnectNativeEdge(
+          graph,
+          oldEdge.source,
+          oldEdge.sourceHandle ?? null,
+        );
+        const next = connectNativeNodes(disconnected, connection);
+        return next === disconnected ? graph : next;
+      };
+      if (reconnect(definition) === definition)
         setError(
           "That connection would create a cycle or uses an invalid branch.",
         );
+      else updateDefinition(reconnect);
     },
-    [definition],
+    [definition, updateDefinition],
   );
 
+  const cacheWorkflow = (next: NativeWorkflow) =>
+    workflowQuery.mutate(
+      (cached) =>
+        cached && cached.data.revision > next.revision
+          ? cached
+          : { data: next },
+      false,
+    );
+
+  const acceptDraft = async (
+    savedDraft: NativeWorkflow,
+    acceptedRevision: number,
+    message?: string,
+  ) => {
+    setEditor((local) => {
+      if (!local?.dirty || local.workflow === current)
+        return { workflow: savedDraft, dirty: false, notice: message };
+      return {
+        dirty: local.dirty,
+        workflow: {
+          ...savedDraft,
+          // A newer read can include a different editor's changes.
+          revision: Math.min(savedDraft.revision, acceptedRevision),
+          name: local.workflow.name,
+          definition: local.workflow.definition,
+        },
+      };
+    });
+    await cacheWorkflow(savedDraft);
+  };
+
+  const reportWriteError = async (cause: unknown) => {
+    setError(requestError(cause));
+    if (requestStatus(cause) === 409)
+      await workflowQuery.mutate().catch(() => undefined);
+  };
+
   const save = async () => {
-    if (!current) return;
+    if (!current || newerDraft) return;
     setBusy(true);
     setError("");
     try {
-      const { positions, ...persistedDefinition } =
-        current.definition as NativeDefinition;
       const parsed = workflowDraftSchema.safeParse({
         name: current.name,
-        definition: persistedDefinition,
+        definition: current.definition,
       });
       if (!parsed.success)
         throw new Error(
@@ -356,22 +436,16 @@ export function NativeWorkflowEditorPage() {
         current.id ? "PUT" : "POST",
         {
           ...parsed.data,
-          definition: {
-            ...parsed.data.definition,
-            ...(positions ? { positions } : {}),
-          },
           ...(current.id ? { revision: current.revision } : {}),
         },
       );
-      setDraft(result.data);
-      setDirty(false);
-      setNotice("Draft saved. Publish when the workflow is ready.");
-      await Promise.all([
-        workflowQuery.mutate({ data: result.data }, false),
-        listQuery.mutate(),
-      ]);
+      await acceptDraft(
+        result.data,
+        current.id ? current.revision + 1 : 1,
+        "Draft saved. Publish when the workflow is ready.",
+      );
     } catch (cause) {
-      setError(requestError(cause));
+      await reportWriteError(cause);
     } finally {
       setBusy(false);
     }
@@ -384,12 +458,11 @@ export function NativeWorkflowEditorPage() {
       await fn();
       await Promise.all([
         workflowQuery.mutate(),
-        listQuery.mutate(),
         historyQuery.mutate(),
         inboxQuery.mutate(),
       ]);
     } catch (cause) {
-      setError(requestError(cause));
+      await reportWriteError(cause);
     } finally {
       setBusy(false);
     }
@@ -401,13 +474,7 @@ export function NativeWorkflowEditorPage() {
     while (current.definition.nodes.some((node) => node.id === `step_${n}`))
       n++;
     const added = newStep(newType, `step_${n}`, nativeObjects[0]?.name ?? "");
-    update({
-      ...current,
-      definition: {
-        ...current.definition,
-        nodes: [...current.definition.nodes, added],
-      } as NativeDefinition,
-    });
+    updateDefinition((graph) => ({ ...graph, nodes: [...graph.nodes, added] }));
     setSelectedNode(added.id);
     setInspector("step");
   };
@@ -421,10 +488,7 @@ export function NativeWorkflowEditorPage() {
       );
       return;
     }
-    update({
-      ...current,
-      definition: next as NativeDefinition,
-    });
+    updateDefinition((graph) => removeNativeNode(graph, selected.id) ?? graph);
     setSelectedNode(next.nodes[0].id);
   };
 
@@ -445,12 +509,13 @@ export function NativeWorkflowEditorPage() {
         <p role="status">Loading Savia workflow…</p>
       </main>
     );
-  if (workflowQuery.error || objectsQuery.error)
+  const readError =
+    blockingReadError(workflowQuery.error, dirty && current !== null) ??
+    blockingReadError(objectsQuery.error, dirty && !!objectsQuery.data);
+  if (readError)
     return (
       <main className="native-page">
-        <p role="alert">
-          {requestError(workflowQuery.error ?? objectsQuery.error)}
-        </p>
+        <p role="alert">{requestError(readError)}</p>
         <Link to={`/org/${orgId}/workflows`}>Back to workflows</Link>
       </main>
     );
@@ -462,10 +527,27 @@ export function NativeWorkflowEditorPage() {
     );
 
   const trigger = current.definition.trigger;
-  const manualObject =
-    trigger.type === "manual"
-      ? nativeObjects.find((item) => item.name === trigger.collection)
-      : undefined;
+  const refreshError = workflowQuery.error ?? objectsQuery.error;
+  const publication =
+    saved && saved.revision >= current.revision ? saved : current;
+  const publishedVersion = publication.published_version;
+  const triggerSummary = publication.published_trigger;
+  // Hosts without a summary can infer the trigger only for the published revision.
+  const publishedTrigger =
+    triggerSummary === undefined &&
+    publishedVersion === `${publication.id}:${publication.revision}`
+      ? publication.definition.trigger
+      : triggerSummary;
+  const runTrigger = publishedVersion ? publishedTrigger : trigger;
+  const manualInput = runTrigger?.type === "manual" ? runTrigger : null;
+  const manualObject = nativeObjects.find(
+    (item) => item.name === manualInput?.collection,
+  );
+  const enabled = Boolean(publication.enabled);
+  const manualData =
+    manualInputValues && manualInputValues.version === publishedVersion
+      ? manualInputValues.values
+      : {};
 
   return (
     <main className="native-page">
@@ -479,23 +561,25 @@ export function NativeWorkflowEditorPage() {
             <Input
               aria-label="Workflow name"
               value={current.name}
-              onChange={(event) =>
-                update({ ...current, name: event.target.value })
-              }
+              onChange={(event) => {
+                const name = event.target.value;
+                update((workflow) => ({ ...workflow, name }));
+              }}
             />
           </div>
         </div>
         <div className="native-editor-actions">
           <span
             className={
-              current.enabled
-                ? "wf-badge wf-badge-ok"
-                : "wf-badge wf-badge-muted"
+              enabled ? "wf-badge wf-badge-ok" : "wf-badge wf-badge-muted"
             }
           >
-            {current.enabled ? "Active" : "Inactive"}
+            {enabled ? "Active" : "Inactive"}
           </span>
-          <Button disabled={busy || !dirty} onClick={() => void save()}>
+          <Button
+            disabled={busy || !dirty || newerDraft}
+            onClick={() => void save()}
+          >
             <Save size={15} /> Save draft
           </Button>
           <Button
@@ -508,14 +592,17 @@ export function NativeWorkflowEditorPage() {
                   current.id,
                   current.revision,
                 );
-                setDraft(response.data);
-                setNotice("An immutable version was published.");
+                await acceptDraft(
+                  response.data,
+                  current.revision,
+                  "An immutable version was published.",
+                );
               })
             }
           >
             Publish
           </Button>
-          {current.published_version ? (
+          {publishedVersion ? (
             <Button
               variant="outline"
               disabled={busy || dirty}
@@ -524,17 +611,40 @@ export function NativeWorkflowEditorPage() {
                   const response = await nativeWorkflowRequest<{
                     data: NativeWorkflow;
                   }>(orgId, `/workflows/${current.id}/enabled`, "POST", {
-                    enabled: !current.enabled,
+                    enabled: !enabled,
                   });
-                  setDraft(response.data);
+                  await acceptDraft(response.data, current.revision);
                 })
               }
             >
-              {current.enabled ? "Deactivate" : "Activate"}
+              {enabled ? "Deactivate" : "Activate"}
             </Button>
           ) : null}
         </div>
       </header>
+      {newerDraft ? (
+        <div
+          className="native-notice flex flex-wrap items-center gap-3"
+          role="status"
+        >
+          <p>
+            A newer draft was saved in another session. Your edits are
+            preserved.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setEditor(null);
+              setError("");
+            }}
+          >
+            Reload and discard draft
+          </Button>
+        </div>
+      ) : null}
       {blocker.state === "blocked" ? (
         <section
           className="native-navigation-warning"
@@ -563,6 +673,28 @@ export function NativeWorkflowEditorPage() {
         <p className="native-notice" role="status">
           {notice}
         </p>
+      ) : null}
+      {refreshError ? (
+        <div
+          className="native-inline-error flex flex-wrap items-center gap-3"
+          role="alert"
+        >
+          <p>{requestError(refreshError)}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={workflowQuery.isValidating || objectsQuery.isValidating}
+            onClick={() =>
+              void Promise.allSettled([
+                workflowQuery.error ? workflowQuery.mutate() : undefined,
+                objectsQuery.error ? objectsQuery.mutate() : undefined,
+              ])
+            }
+          >
+            Retry refresh
+          </Button>
+        </div>
       ) : null}
       {error ? (
         <p className="native-inline-error" role="alert">
@@ -705,7 +837,9 @@ export function NativeWorkflowEditorPage() {
             <TriggerEditor
               definition={current.definition}
               objects={nativeObjects}
-              onChange={updateDefinition}
+              onChange={({ trigger }) =>
+                updateDefinition((graph) => ({ ...graph, trigger }))
+              }
             />
           ) : selected ? (
             <StepEditor
@@ -713,19 +847,25 @@ export function NativeWorkflowEditorPage() {
               definition={current.definition}
               objects={nativeObjects}
               organizationId={orgId}
-              onChange={(node) =>
-                updateDefinition({
-                  ...current.definition,
-                  nodes: current.definition.nodes.map((item) =>
-                    item.id === node.id ? node : item,
-                  ),
+              onChange={(patch) =>
+                updateDefinition((graph) => {
+                  if (!graph.nodes.some((node) => node.id === selected.id))
+                    return graph;
+                  return {
+                    ...graph,
+                    nodes: graph.nodes.map((node) =>
+                      node.id === selected.id
+                        ? ({ ...node, ...patch } as WorkflowNode)
+                        : node,
+                    ),
+                  };
                 })
               }
             />
           ) : null}
         </aside>
       </div>
-      {trigger.type === "webhook" ? (
+      {trigger.type === "webhook" || publishedTrigger?.type === "webhook" ? (
         current.id ? (
           <WorkflowWebhookSettings
             organizationId={orgId}
@@ -735,7 +875,7 @@ export function NativeWorkflowEditorPage() {
           <p className="wf-muted">Save the draft to create its webhook URL.</p>
         )
       ) : null}
-      {trigger.type === "manual" ? (
+      {manualInput ? (
         <section className="wf-manual native-panel">
           <h2>Manual run</h2>
           <p className="wf-muted">
@@ -749,18 +889,21 @@ export function NativeWorkflowEditorPage() {
                   value={manualData[key] ?? ""}
                   variables={[]}
                   onChange={(value) =>
-                    setManualData({ ...manualData, [key]: value })
+                    setManualInputValues({
+                      version: publishedVersion,
+                      values: { ...manualData, [key]: value },
+                    })
                   }
                 />
               ))
             : null}
           <Button
-            disabled={busy || dirty || !current.enabled || !current.id}
+            disabled={busy || dirty || !enabled || !current.id}
             onClick={() =>
               void action(async () => {
                 const fingerprint = JSON.stringify([
                   current.id,
-                  current.published_version,
+                  publishedVersion,
                   manualData,
                 ]);
                 if (manualAttempt.current?.fingerprint !== fingerprint)
@@ -773,6 +916,9 @@ export function NativeWorkflowEditorPage() {
                 }>(orgId, `/workflows/${current.id}/start`, "POST", {
                   data: manualData,
                   key: manualAttempt.current.key,
+                  ...(triggerSummary?.type === "manual" && publishedVersion
+                    ? { expectedVersion: publishedVersion }
+                    : {}),
                 });
                 manualAttempt.current = null;
                 setSelectedRun(response.data.id);

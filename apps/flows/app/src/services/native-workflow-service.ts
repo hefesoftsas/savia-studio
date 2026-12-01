@@ -1,5 +1,6 @@
 import { getApiBaseUrl } from "@/config/api";
 import type { NativeDefinition } from "@/features/native-flows/native-graph";
+import type { WorkflowTriggerSummary } from "@savia/studio-shared/workflows";
 
 export type NativeWorkflow = {
   id: string;
@@ -8,8 +9,15 @@ export type NativeWorkflow = {
   definition: NativeDefinition;
   enabled: number;
   published_version?: string | null;
+  published_trigger?: WorkflowTriggerSummary | null;
   created_at?: string;
   updated_at?: string;
+};
+
+export type NativeWorkflowPage = {
+  data: NativeWorkflow[];
+  /** Older hosts omit the cursor when no further page is available. */
+  nextCursor?: string | null;
 };
 
 export type NativeRun = {
@@ -78,6 +86,16 @@ export function nativeWorkflowRequest<T>(
     }
     return payload as T;
   });
+}
+
+export function fetchNativeWorkflowPage(
+  organizationId: string,
+  cursor?: string,
+): Promise<NativeWorkflowPage> {
+  return nativeWorkflowRequest<NativeWorkflowPage>(
+    organizationId,
+    cursor ? `/workflows?${new URLSearchParams({ cursor })}` : "/workflows",
+  );
 }
 
 export function publishNativeWorkflow(

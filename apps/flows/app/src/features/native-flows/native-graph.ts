@@ -175,11 +175,14 @@ export function removeNativeNode(
     if (entryIndex < 0) return null;
     nodes.unshift(...nodes.splice(entryIndex, 1));
   }
-  const positions = { ...(definition as NativeDefinition).positions };
-  delete positions[nodeId];
+  const { positions, ...graph } = definition;
+  const remainingPositions = { ...positions };
+  delete remainingPositions[nodeId];
   return {
-    ...definition,
+    ...graph,
     nodes,
-    ...(Object.keys(positions).length ? { positions } : {}),
-  } as WorkflowDefinition;
+    ...(Object.keys(remainingPositions).length
+      ? { positions: remainingPositions }
+      : {}),
+  };
 }

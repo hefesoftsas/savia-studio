@@ -109,6 +109,7 @@ describe("successful run", () => {
 
     expect(record.status).toBe("error");
     expect(record.error).toContain("Daily execution limit");
+    expect(record.admissionRejected).toBe(true);
     expect(policy.admit).toHaveBeenCalledWith({
       executionId: "run-denied",
       organizationId: "org-1",
@@ -138,7 +139,7 @@ describe("successful run", () => {
   it("persists a completed record with both nodes", async () => {
     const store = new RecordingExecutionStore();
     const record = await new HarnessRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("completed");
@@ -152,7 +153,7 @@ describe("successful run", () => {
       buildTestDependencies({
         executionStore: store,
         runtimeVersion: "v-test",
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     const saved = store.last();
@@ -166,7 +167,7 @@ describe("successful run", () => {
   it("records the summed usage of every node", async () => {
     const credits = creditSpy();
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(params(chainWorkflow()), "run-1");
 
     // Two addition nodes at the default usage of 1 each.
@@ -176,7 +177,7 @@ describe("successful run", () => {
   it("streams progress and ends on a terminal status", async () => {
     const monitor = collectingMonitor();
     await new HarnessRuntime(
-      buildTestDependencies({ monitoringService: monitor.service })
+      buildTestDependencies({ monitoringService: monitor.service }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(monitor.updates[0].status).toBe("submitted");
@@ -187,14 +188,14 @@ describe("successful run", () => {
   it("reports start and end timestamps", async () => {
     const store = new RecordingExecutionStore();
     await new HarnessRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     ).run(params(chainWorkflow()), "run-1");
 
     const { startedAt, endedAt } = store.last();
     expect(startedAt).toBeInstanceOf(Date);
     expect(endedAt).toBeInstanceOf(Date);
     expect(endedAt?.getTime() ?? 0).toBeGreaterThanOrEqual(
-      startedAt?.getTime() ?? 0
+      startedAt?.getTime() ?? 0,
     );
   });
 });
@@ -205,7 +206,7 @@ describe("insufficient credits", () => {
 
   it("marks the run exhausted", async () => {
     const record = await new HarnessRuntime(
-      buildTestDependencies({ creditService: exhausted() })
+      buildTestDependencies({ creditService: exhausted() }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("exhausted");
@@ -217,7 +218,7 @@ describe("insufficient credits", () => {
       buildTestDependencies({
         creditService: exhausted(),
         executionStore: store,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(store.saved).toHaveLength(1);
@@ -230,7 +231,7 @@ describe("insufficient credits", () => {
       buildTestDependencies({
         creditService: exhausted(),
         executionStore: store,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     for (const node of store.last().nodeExecutions) {
@@ -241,7 +242,7 @@ describe("insufficient credits", () => {
   it("still settles availability so triggers stop retrying", async () => {
     const credits = creditSpy({ hasEnoughCredits: async () => false });
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(credits.settled).toEqual(["org-1"]);
@@ -250,7 +251,7 @@ describe("insufficient credits", () => {
   it("records no usage for work it never did", async () => {
     const credits = creditSpy({ hasEnoughCredits: async () => false });
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(credits.recorded).toEqual([]);
@@ -266,7 +267,7 @@ describe("insufficient credits", () => {
     });
 
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(
       params(chainWorkflow(), {
         computeCredits: 50,
@@ -274,7 +275,7 @@ describe("insufficient credits", () => {
         overageLimit: 10,
         unlimitedUsage: false,
       }),
-      "run-1"
+      "run-1",
     );
 
     expect(seen[0]).toMatchObject({
@@ -305,7 +306,7 @@ describe("failure paths", () => {
 
     const record = await new HarnessRuntime(buildTestDependencies()).run(
       params(cyclic),
-      "run-1"
+      "run-1",
     );
 
     expect(record.status).toBe("error");
@@ -324,7 +325,7 @@ describe("failure paths", () => {
     } as Workflow;
 
     await new HarnessRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     ).run(params({ ...empty, nodes: [] } as Workflow), "run-1");
 
     // An empty workflow is valid, so this one *does* persist — asserting the
@@ -335,7 +336,7 @@ describe("failure paths", () => {
   it("marks the run errored when a node fails", async () => {
     const store = new RecordingExecutionStore();
     const record = await new HarnessRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     ).run(params(chainWorkflow("failing")), "run-1");
 
     expect(record.status).toBe("error");
@@ -345,11 +346,11 @@ describe("failure paths", () => {
   it("keeps the successful node's output alongside the failure", async () => {
     const store = new RecordingExecutionStore();
     await new HarnessRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     ).run(params(chainWorkflow("failing")), "run-1");
 
     const byId = Object.fromEntries(
-      store.last().nodeExecutions.map((n) => [n.nodeId, n])
+      store.last().nodeExecutions.map((n) => [n.nodeId, n]),
     );
     expect(byId.a.status).toBe("completed");
     expect(byId.b.status).toBe("error");
@@ -370,7 +371,7 @@ describe("failure paths", () => {
       buildTestDependencies({
         executionStore: store,
         monitoringService: flaky,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("completed");
@@ -391,7 +392,7 @@ describe("failure paths", () => {
       buildTestDependencies({
         executionStore: store,
         monitoringService: flaky,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("completed");
@@ -412,7 +413,7 @@ describe("settlement resilience", () => {
       buildTestDependencies({
         creditService: credits.service,
         executionStore: store,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("completed");
@@ -427,7 +428,7 @@ describe("settlement resilience", () => {
     });
 
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(credits.settled).toEqual(["org-1"]);
@@ -445,7 +446,7 @@ describe("settlement resilience", () => {
       buildTestDependencies({
         creditService: credits.service,
         executionStore: store,
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(record.status).toBe("completed");
@@ -463,7 +464,7 @@ describe("settlement resilience", () => {
     } as Workflow;
 
     await new HarnessRuntime(
-      buildTestDependencies({ creditService: credits.service })
+      buildTestDependencies({ creditService: credits.service }),
     ).run(params(empty), "run-1");
 
     expect(credits.recorded).toEqual([]);
@@ -484,7 +485,7 @@ describe("credentials", () => {
             throw new Error("none");
           },
         },
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(initialize).toHaveBeenCalledWith("org-1");
@@ -504,7 +505,7 @@ describe("credentials", () => {
             throw new Error("none");
           },
         },
-      })
+      }),
     ).run(params(chainWorkflow()), "run-1");
 
     expect(initialize).not.toHaveBeenCalled();
@@ -520,17 +521,17 @@ describe("reentrancy", () => {
     // context, and that cache — not the engine — is what would collide.
     const store = new RecordingExecutionStore();
     const runtime = new DirectRuntime(
-      buildTestDependencies({ executionStore: store })
+      buildTestDependencies({ executionStore: store }),
     );
 
     const [first, second] = await Promise.all([
       runtime.run(
         params(chainWorkflow(), { organizationId: "org-a", userId: "user-a" }),
-        "run-a"
+        "run-a",
       ),
       runtime.run(
         params(chainWorkflow(), { organizationId: "org-b", userId: "user-b" }),
-        "run-b"
+        "run-b",
       ),
     ]);
 

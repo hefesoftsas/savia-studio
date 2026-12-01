@@ -49,6 +49,28 @@ function appFor(
   return { request: call };
 }
 
+function observeInboxRows(returnedRows: number[]) {
+  return new Proxy(fixture.db, {
+    get(target, key, receiver) {
+      if (key !== "prepare") return Reflect.get(target, key, receiver);
+      return (sql: string) => {
+        const prepared = target.prepare(sql);
+        if (!sql.includes("ORDER BY d.created_at DESC, d.id DESC"))
+          return prepared;
+        return {
+          bind: (...values: unknown[]) => ({
+            async all() {
+              const result = await prepared.bind(...values).all();
+              returnedRows.push(result.results.length);
+              return result;
+            },
+          }),
+        };
+      };
+    },
+  });
+}
+
 async function seed(
   noticeScope: NoticeEventInput["scope"] = scope,
   principal = "alice",
@@ -304,12 +326,49 @@ it("uses only the notice workspace for task status, counts, and actions", async 
   for (let index = 0; index < 101; index++) {
     await seed(scope, principal);
   }
-  const sparse = await app.request("/api/notifications?filter=pending&limit=1");
+  const returnedRows: number[] = [];
+  const sparse = await appFor(
+    principal,
+    observeInboxRows(returnedRows),
+  ).request("/api/notifications?filter=pending&limit=1");
   const pendingPage = await sparse.json<{ data: InboxPage }>();
   expect(pendingPage.data.items.map(({ source }) => source.id)).toEqual([
     "shared-open",
   ]);
   expect(pendingPage.data.nextCursor).toBeNull();
+  expect(returnedRows).toEqual([1]);
+
+  const countUnread = async () => {
+    const response = await app.request(
+      "/api/notifications/count?filter=unread",
+    );
+    const { data } = await response.json<{ data: { count: number } }>();
+    return data.count;
+  };
+  const unreadBefore = await countUnread();
+  const read = await app.request(`/api/notifications/${openId}/read`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ read: true }),
+  });
+  expect(read.status).toBe(200);
+  expect(await countUnread()).toBe(unreadBefore - 1);
+  expect(
+    await (await app.request("/api/notifications?filter=pending")).json(),
+  ).toMatchObject({
+    data: {
+      items: [
+        expect.objectContaining({
+          id: openId,
+          readAt: expect.any(Number),
+          actionState: "pending",
+        }),
+      ],
+    },
+  });
+  expect(
+    await (await app.request("/api/notifications/count?filter=pending")).json(),
+  ).toEqual({ data: { count: 1 } });
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await complete(openId);
@@ -321,6 +380,9 @@ it("uses only the notice workspace for task status, counts, and actions", async 
   expect(await completed.json()).toEqual({
     data: { kind: "task", state: "done", resolved: true },
   });
+  expect(
+    await (await app.request("/api/notifications/count?filter=pending")).json(),
+  ).toEqual({ data: { count: 0 } });
 });
 
 it("opens and pages an inbox with more than 100 distinct task notices", async () => {
@@ -332,26 +394,7 @@ it("opens and pages an inbox with more than 100 distinct task notices", async ()
     });
   }
   const returnedRows: number[] = [];
-  const db = new Proxy(fixture.db, {
-    get(target, key, receiver) {
-      if (key !== "prepare") return Reflect.get(target, key, receiver);
-      return (sql: string) => {
-        const prepared = target.prepare(sql);
-        if (!sql.includes("ORDER BY d.created_at DESC, d.id DESC"))
-          return prepared;
-        return {
-          bind: (...values: unknown[]) => ({
-            async all() {
-              const result = await prepared.bind(...values).all();
-              returnedRows.push(result.results.length);
-              return result;
-            },
-          }),
-        };
-      };
-    },
-  });
-  const app = appFor(principal, db);
+  const app = appFor(principal, observeInboxRows(returnedRows));
   const first = await app.request("/api/notifications?limit=30");
   expect(first.status).toBe(200);
   const { data } = await first.json<{ data: InboxPage }>();
@@ -404,6 +447,106 @@ it("keeps incomplete notices safe to display and archive", async () => {
   expect(archive.status).toBe(200);
   const count = await app.request("/api/notifications/count?filter=unread");
   expect(await count.json()).toEqual({ data: { count: 1 } });
+});
+
+it("excludes incomplete or mismatched notices from pending counts and direct actions", async () => {
+  const principal = "pending-content-reader";
+  const valid = await seed(scope, principal);
+  const damaged = await seed(scope, principal);
+  const wrongScope = await seed(scope, principal);
+  await fixture.db.batch([
+    fixture.db
+      .prepare(
+        `UPDATE notification_events SET payload=json_set(payload,'$.requireAcknowledgement',json('true'))
+         WHERE id IN (SELECT event_id FROM notification_deliveries WHERE recipient_id=?)`,
+      )
+      .bind(principal),
+    fixture.db
+      .prepare(
+        `UPDATE notification_events SET payload=json_remove(payload,'$.title')
+         WHERE id=(SELECT event_id FROM notification_deliveries WHERE id=?)`,
+      )
+      .bind(damaged),
+    fixture.db
+      .prepare(
+        `UPDATE notification_events SET payload=json_set(payload,'$.scope.id','another-workspace')
+         WHERE id=(SELECT event_id FROM notification_deliveries WHERE id=?)`,
+      )
+      .bind(wrongScope),
+  ]);
+
+  const app = appFor(principal);
+  for (const id of [damaged, wrongScope]) {
+    const action = await app.request(`/api/notifications/action/${id}`);
+    expect(action.status).toBe(200);
+    expect(await action.json()).toEqual({ data: { kind: "none" } });
+    const resolve = await app.request(`/api/notifications/${id}/resolve`, {
+      method: "POST",
+    });
+    expect(resolve.status).toBe(409);
+    const resolved = await fixture.db
+      .prepare("SELECT resolved_at FROM notification_deliveries WHERE id=?")
+      .bind(id)
+      .first();
+    expect(resolved).toEqual({ resolved_at: null });
+  }
+  const pending = await app.request(
+    "/api/notifications?filter=pending&limit=1",
+  );
+  expect(pending.status).toBe(200);
+  const { data } = await pending.json<{ data: InboxPage }>();
+  expect(data.items.map(({ id }) => id)).toEqual([valid]);
+  expect(data.nextCursor).toBeNull();
+  const pendingCount = await app.request(
+    "/api/notifications/count?filter=pending",
+  );
+  expect(await pendingCount.json()).toEqual({ data: { count: 1 } });
+  const unreadCount = await app.request(
+    "/api/notifications/count?filter=unread",
+  );
+  expect(await unreadCount.json()).toEqual({ data: { count: 3 } });
+
+  const payload = await fixture.db
+    .prepare(
+      `SELECT e.payload FROM notification_events e
+       JOIN notification_deliveries d ON d.event_id=e.id WHERE d.id=?`,
+    )
+    .bind(valid)
+    .first<string>("payload");
+  const event = JSON.parse(payload!) as NoticeEventInput;
+  const more = Array.from(
+    { length: 101 },
+    (_, index) => `pending-page-${index}`,
+  );
+  await fixture.db.batch(
+    more.flatMap((id) => [
+      fixture.db
+        .prepare(
+          `INSERT INTO notification_events(id,scope_kind,scope_id,event_key,payload,created_at)
+           VALUES(?,'workspace',?,?,?,?)`,
+        )
+        .bind(
+          id,
+          scope.id,
+          id,
+          JSON.stringify({ ...event, key: id }),
+          event.createdAt,
+        ),
+      fixture.db
+        .prepare(
+          `INSERT INTO notification_deliveries(id,event_id,scope_kind,scope_id,recipient_id,created_at)
+           VALUES(?,?,'workspace',?,?,?)`,
+        )
+        .bind(`delivery-${id}`, id, scope.id, principal, event.createdAt),
+    ]),
+  );
+  const pageSizes: number[] = [];
+  const fullCount = await appFor(
+    principal,
+    observeInboxRows(pageSizes),
+  ).request("/api/notifications/count?filter=pending");
+  expect(await fullCount.json()).toEqual({ data: { count: 102 } });
+  expect(pageSizes).toEqual([100, 4]);
 });
 
 it("paginates deliveries with Unicode IDs and accepts older Latin-1 cursors", async () => {

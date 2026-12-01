@@ -1,9 +1,7 @@
-import type {
-  NoticeScope,
-  NoticeEventInput,
-} from "@savia/studio-shared/notifications";
+import type { NoticeScope } from "@savia/studio-shared/notifications";
 import { fail } from "../context";
 import { WorkflowRepository } from "@savia/flows-native/repository";
+import { parseStoredNotice } from "./types";
 
 export type NoticeResolution =
   | { kind: "none" }
@@ -44,12 +42,7 @@ async function loadNotice(
       payload: string;
     }>();
   if (!row) return fail("Notification not found.", 404);
-  let event: NoticeEventInput | null;
-  try {
-    event = JSON.parse(row.payload);
-  } catch {
-    return fail("Notification payload is unreadable.", 422);
-  }
+  const event = parseStoredNotice(row);
   return {
     scope: { kind: row.scope_kind, id: row.scope_id },
     source: event?.source,
@@ -105,10 +98,11 @@ export async function resolveTaskNotice(
   principal: string,
   scopes: NoticeScope[],
   deliveryId: string,
-): Promise<void> {
+): Promise<string | undefined> {
   const notice = await loadNotice(db, principal, scopes, deliveryId);
   const resolution = await noticeAction(db, principal, notice);
-  if (resolution.kind === "task" && resolution.state === "done") return;
+  if (resolution.kind === "task" && resolution.state === "done")
+    return notice.scope.id;
   if (
     resolution.kind === "task" &&
     resolution.state === "pending" &&
@@ -118,7 +112,7 @@ export async function resolveTaskNotice(
       notice.source.id,
       principal,
     );
-    return;
+    return notice.scope.id;
   }
   if (resolution.kind === "acknowledge") {
     if (resolution.acknowledged) return;

@@ -78,6 +78,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
       | {
           status: "ready";
           objects: StudioNavigationObject[];
+          objectsUpdatedAt: number;
           hubspotCount?: { name: string; total: number };
           pluginNavigation?: PluginSidebarNavigation;
         }
@@ -166,6 +167,13 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     const { services, apiBasePath } = tenantScope;
     const controller = new AbortController();
     const { signal } = controller;
+    const metadataCache =
+      refreshRevision === 0 && catalogRevision === 0
+        ? services.localData
+        : undefined;
+    // Use the start time so a slow read cannot supersede a newer Studio update.
+    // A cached read has no known server timestamp.
+    const objectsUpdatedAt = metadataCache ? 0 : Date.now();
     const request = { scope: tenantScope, controller };
     metadataRead.current = request;
     setMetadataFailure((previous) =>
@@ -179,8 +187,8 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         pluginNavigation?: PluginSidebarNavigation;
       }>(`${apiBasePath}/api/objects`, { signal });
     void (
-      services.localData && refreshRevision === 0 && catalogRevision === 0
-        ? services.localData.cachedMetadata(`navigation:${apiBasePath}`, load)
+      metadataCache
+        ? metadataCache.cachedMetadata(`navigation:${apiBasePath}`, load)
         : load()
     )
       .then((response) => {
@@ -192,16 +200,22 @@ export function useStudioSidebarNavigation(enabled: boolean): {
             ),
           )
           .filter((row): row is StudioNavigationObject => Boolean(row));
-        setSnapshot((previous) => ({
-          scope: tenantScope,
-          status: "ready",
-          objects,
-          hubspotCount:
+        setSnapshot((previous) => {
+          const current =
             previous?.scope === tenantScope && previous.status === "ready"
-              ? previous.hubspotCount
-              : undefined,
-          pluginNavigation: response.pluginNavigation,
-        }));
+              ? previous
+              : undefined;
+          if (current && current.objectsUpdatedAt > objectsUpdatedAt)
+            return current;
+          return {
+            scope: tenantScope,
+            status: "ready",
+            objects,
+            objectsUpdatedAt,
+            hubspotCount: current?.hubspotCount,
+            pluginNavigation: response.pluginNavigation,
+          };
+        });
         setMetadataFailure(undefined);
       })
       .catch((error: unknown) => {
@@ -253,21 +267,25 @@ export function useStudioSidebarNavigation(enabled: boolean): {
       const messagePluginNavigation = hasPluginNavigation
         ? (event.data.pluginNavigation ?? undefined)
         : undefined;
-      setSnapshot((previous) =>
-        previous?.scope === scope && previous.status === "denied"
-          ? previous
-          : {
-              scope,
-              status: "ready",
-              objects,
-              hubspotCount,
-              pluginNavigation: hasPluginNavigation
-                ? messagePluginNavigation
-                : previous?.scope === scope && previous.status === "ready"
-                  ? previous.pluginNavigation
-                  : undefined,
-            },
-      );
+      const updatedAt = event.data.objectsUpdatedAt ?? 0;
+      const objectsUpdatedAt = Number.isFinite(updatedAt) ? updatedAt : 0;
+      setSnapshot((previous) => {
+        const current = previous?.scope === scope ? previous : undefined;
+        if (current?.status === "denied") return current;
+        if (current && objectsUpdatedAt < current.objectsUpdatedAt) {
+          return hubspotCount ? { ...current, hubspotCount } : current;
+        }
+        return {
+          scope,
+          status: "ready",
+          objects,
+          objectsUpdatedAt,
+          hubspotCount,
+          pluginNavigation: hasPluginNavigation
+            ? messagePluginNavigation
+            : current?.pluginNavigation,
+        };
+      });
       setMetadataFailure(undefined);
     }
     window.addEventListener("message", onMessage);

@@ -111,6 +111,7 @@ export function isStudioNavigationMessage(data: unknown): data is {
   sessionGeneration?: number;
   accessDenied?: boolean;
   objects: StudioNavigationObject[];
+  objectsUpdatedAt?: number;
   hubspotCount?: { name: string; total: number };
   pluginNavigation?: PluginSidebarNavigation | null;
 } {

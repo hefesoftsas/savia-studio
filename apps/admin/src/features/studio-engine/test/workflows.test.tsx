@@ -7,6 +7,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,15 +15,48 @@ import Workflows from "../workflows";
 import { api } from "../api";
 import { setStudioRuntime } from "../runtime";
 import { createStudioQueryClient } from "../studio-query-cache";
-import { TriggerEditor } from "../workflow-editor";
+import { StepEditor, TriggerEditor } from "../workflow-editor";
 import { TriggerConditions } from "../workflow-trigger-conditions";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import {
   workflowDefinitionSchema,
   type WorkflowDefinition,
+  type WorkflowNode,
   type WorkflowTriggerCondition,
 } from "@savia/studio-shared/workflows";
 vi.mock("../api", () => ({ api: vi.fn() }));
+
+it("shows a comparison value only for operators that use it", () => {
+  function Editor() {
+    const [node, setNode] = React.useState<WorkflowNode>({
+      id: "check",
+      type: "condition",
+      operator: "eq",
+      left: { ref: "trigger.id" },
+      right: "target",
+    });
+    return (
+      <StepEditor
+        node={node}
+        definition={{ trigger: { type: "manual" }, nodes: [node] }}
+        objects={[]}
+        onChange={(patch) =>
+          setNode((current) => ({ ...current, ...patch }) as WorkflowNode)
+        }
+      />
+    );
+  }
+  render(<Editor />);
+  const operator = screen.getByLabelText("Operador");
+  expect(screen.getByLabelText("Comparar con")).toHaveValue("target");
+
+  fireEvent.change(operator, { target: { value: "empty" } });
+  expect(screen.queryByLabelText("Comparar con")).not.toBeInTheDocument();
+
+  fireEvent.change(operator, { target: { value: "eq" } });
+  expect(screen.getByLabelText("Comparar con")).toHaveValue("target");
+});
+
 it("preserves partial numeric input and only accepts complete numeric filters", () => {
   let saved: WorkflowTriggerCondition[];
   function Editor() {
@@ -166,6 +200,309 @@ it("does not poll the workflow inbox while the page is idle", async () => {
     await vi.advanceTimersByTimeAsync(60_000);
   });
   expect(vi.mocked(api)).toHaveBeenCalledTimes(initialCalls);
+});
+it("keeps a cleared schedule start blank until a valid UTC time is entered", async () => {
+  let flow = {
+    id: "scheduled",
+    name: "Scheduled workflow",
+    revision: 1,
+    enabled: 0,
+    definition: {
+      trigger: {
+        type: "schedule",
+        intervalMinutes: 60,
+        startAt: "2032-11-06T01:00:30.000Z",
+      },
+      nodes: [{ id: "done", type: "transform", values: {} }],
+    },
+  };
+  vi.mocked(api).mockImplementation(async (url, method, body) => {
+    if (url === "/workflows/scheduled" && method === "PUT") {
+      flow = {
+        ...flow,
+        ...(body as Pick<typeof flow, "name" | "definition">),
+        revision: flow.revision + 1,
+      };
+      return { data: flow };
+    }
+    return { data: url === "/workflows" ? [flow] : [] };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Scheduled workflow/ }),
+  );
+  const start = screen.getByLabelText("Inicio (UTC)");
+  expect(start).toHaveValue("2032-11-06T01:00");
+  fireEvent.change(start, { target: { value: "" } });
+  expect(start).toHaveValue("");
+  const save = screen.getByRole("button", { name: "Guardar borrador" });
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Invalid ISO datetime",
+  );
+  expect(api).not.toHaveBeenCalledWith(
+    "/workflows/scheduled",
+    "PUT",
+    expect.anything(),
+  );
+
+  fireEvent.change(start, { target: { value: "2032-11-06T04:25" } });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      "/workflows/scheduled",
+      "PUT",
+      expect.objectContaining({
+        definition: expect.objectContaining({
+          trigger: {
+            type: "schedule",
+            intervalMinutes: 60,
+            startAt: "2032-11-06T04:25:00.000Z",
+          },
+        }),
+      }),
+    ),
+  );
+});
+it("opens an older workflow after retrying its catalog page", async () => {
+  const recent = {
+    id: "recent",
+    name: "Recent workflow",
+    revision: 1,
+    enabled: 0,
+    definition: {
+      trigger: { type: "manual" },
+      nodes: [{ id: "finish", type: "transform", values: {} }],
+    },
+  };
+  const older = { ...recent, id: "older", name: "Older workflow" };
+  const nextCursor = "page+/=";
+  let pageRequests = 0;
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/workflows") return { data: [recent], nextCursor };
+    if (url === `/workflows?${new URLSearchParams({ cursor: nextCursor })}`) {
+      if (++pageRequests === 1)
+        throw new Error("Could not load older workflows");
+      return { data: [older], nextCursor: null };
+    }
+    return { data: [] };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Cargar más flujos" }),
+  );
+  const catalog = within(
+    screen.getByRole("complementary", { name: "Flujos guardados" }),
+  );
+  await catalog.findByText("Could not load older workflows");
+  expect(screen.getByRole("button", { name: /Recent workflow/ })).toBeEnabled();
+  fireEvent.click(catalog.getByRole("button", { name: "Reintentar" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Older workflow/ }),
+  );
+  expect(screen.getByLabelText("Nombre del flujo")).toHaveValue(
+    "Older workflow",
+  );
+  expect(
+    screen.queryByRole("button", { name: "Cargar más flujos" }),
+  ).not.toBeInTheDocument();
+});
+it.each([
+  { action: "create", button: "Guardar borrador", revision: 1 },
+  { action: "save", button: "Guardar borrador", revision: 2 },
+  { action: "publish", button: "Publicar", revision: 1 },
+  { action: "disable", button: "Desactivar", revision: 1 },
+])(
+  "keeps edits made during a workflow $action request",
+  async ({ action, button, revision }) => {
+    const initial = {
+      id: "saved",
+      name: "Request review",
+      revision: 1,
+      enabled: action === "disable" ? 1 : 0,
+      published_version: action === "disable" ? "saved:1" : null,
+      definition: {
+        trigger: { type: "manual" },
+        nodes: [{ id: "step_1", type: "transform", values: {} }],
+      },
+    };
+    let persisted = action === "create" ? null : initial;
+    const pending = Promise.withResolvers<{ data: typeof initial }>();
+    const write = vi.fn().mockImplementationOnce(() => pending.promise);
+    vi.mocked(api).mockImplementation(async (url, method, body) => {
+      if (method === "POST" || method === "PUT") {
+        const first = write();
+        if (first) return first;
+        persisted = {
+          ...persisted!,
+          ...(body as Pick<typeof initial, "name" | "definition">),
+          revision: revision + 1,
+        };
+        return { data: persisted };
+      }
+      if (url === "/workflows") return { data: persisted ? [persisted] : [] };
+      return { data: [] };
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Workflows objects={[]} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: action === "create" ? "Nuevo flujo" : /Request review/,
+      }),
+    );
+    const name = screen.getByLabelText("Nombre del flujo");
+    if (action === "create" || action === "save")
+      fireEvent.change(name, { target: { value: "Submitted name" } });
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(write).toHaveBeenCalledTimes(1);
+    fireEvent.change(name, { target: { value: "Still editing" } });
+    fireEvent.change(screen.getByLabelText("Etiqueta"), {
+      target: { value: "Updated step" },
+    });
+    persisted = {
+      ...initial,
+      name:
+        action === "create" || action === "save"
+          ? "Submitted name"
+          : initial.name,
+      revision,
+      enabled: action === "publish" ? 1 : 0,
+      published_version:
+        action === "publish" ? "saved:1" : initial.published_version,
+    };
+    await act(async () => pending.resolve({ data: persisted! }));
+
+    expect(name).toHaveValue("Still editing");
+    expect(screen.getByLabelText("Etiqueta")).toHaveValue("Updated step");
+    const save = screen.getByRole("button", { name: "Guardar borrador" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(api).toHaveBeenCalledWith("/workflows/saved", "PUT", {
+      name: "Still editing",
+      revision,
+      definition: expect.objectContaining({
+        nodes: [expect.objectContaining({ label: "Updated step" })],
+      }),
+    });
+    expect(
+      await screen.findByText("Borrador guardado. Publica cuando esté listo."),
+    ).toBeInTheDocument();
+  },
+);
+it("applies a late destination response to the current draft revision and step", async () => {
+  const receiver = {
+    id: "45dc1bf1-3cb9-4e85-9f32-960aecf4dc73",
+    name: "Original receiver",
+    revision: 1,
+    enabled: true,
+    url: "https://receiver.example/first",
+    authType: "none",
+    hasSecret: false,
+  };
+  const updatedReceiver = {
+    ...receiver,
+    id: "cad46231-3ef3-4ce2-bf50-62120aa44528",
+    name: "New receiver",
+    url: "https://receiver.example/next",
+  };
+  const pending = Promise.withResolvers<{ data: typeof receiver }>();
+  let destinations = [receiver];
+  let flow = {
+    id: "hook-flow",
+    name: "Webhook flow",
+    revision: 1,
+    enabled: 0,
+    definition: {
+      trigger: { type: "manual" },
+      nodes: [
+        {
+          id: "hook",
+          type: "webhook",
+          destinationId: receiver.id,
+          destinationRevision: receiver.revision,
+          values: {},
+        },
+      ],
+    },
+  };
+  vi.mocked(api).mockImplementation(async (url, method, body) => {
+    if (url === "/workflow-webhook-destinations")
+      return method === "POST" ? pending.promise : { data: destinations };
+    if (url === "/workflows") return { data: [flow] };
+    if (url === "/workflows/hook-flow" && method === "PUT") {
+      flow = {
+        ...flow,
+        ...(body as Pick<typeof flow, "name" | "definition">),
+        revision: flow.revision + 1,
+      };
+      return { data: flow };
+    }
+    return { data: [] };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Webhook flow/ }));
+  await screen.findByRole("option", { name: "Original receiver" });
+  fireEvent.click(screen.getByRole("button", { name: "Nuevo destino" }));
+  fireEvent.change(screen.getByLabelText("Nombre del destino"), {
+    target: { value: updatedReceiver.name },
+  });
+  fireEvent.change(screen.getByLabelText("URL HTTPS"), {
+    target: { value: updatedReceiver.url },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar destino" }));
+  fireEvent.change(screen.getByLabelText("Nombre del flujo"), {
+    target: { value: "Renamed workflow" },
+  });
+  fireEvent.change(screen.getByLabelText("Etiqueta"), {
+    target: { value: "Renamed step" },
+  });
+  const save = screen.getByRole("button", { name: "Guardar borrador" });
+  fireEvent.click(save);
+  await screen.findByText("Borrador guardado. Publica cuando esté listo.");
+
+  destinations = [receiver, updatedReceiver];
+  await act(async () => pending.resolve({ data: updatedReceiver }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("Destino HTTPS")).toHaveValue(
+      updatedReceiver.id,
+    ),
+  );
+  fireEvent.click(save);
+  expect(api).toHaveBeenCalledWith(
+    "/workflows/hook-flow",
+    "PUT",
+    expect.objectContaining({
+      name: "Renamed workflow",
+      revision: 2,
+      definition: expect.objectContaining({
+        nodes: [
+          expect.objectContaining({
+            label: "Renamed step",
+            destinationId: updatedReceiver.id,
+          }),
+        ],
+      }),
+    }),
+  );
+  await screen.findByText("Borrador guardado. Publica cuando esté listo.");
 });
 it("removes cached workflow history and execution details after a 403 refresh", async () => {
   const flow = {
@@ -339,12 +676,7 @@ it("preserves a workflow draft and offers an explicit reload after a remote revi
   fireEvent.change(name, { target: { value: "My local draft" } });
 
   serverFlow = { ...original, name: "Remote flow", revision: 2 };
-  const workflowsQuery = client.getQueryCache().findAll({
-    queryKey: ["workflows"],
-  })[0];
-  await act(() => {
-    client.setQueryData(workflowsQuery.queryKey, { data: [serverFlow] });
-  });
+  await act(() => client.invalidateQueries({ queryKey: ["workflows"] }));
 
   expect(name).toHaveValue("My local draft");
   expect(await screen.findByText("Remote flow")).toBeInTheDocument();
@@ -356,6 +688,229 @@ it("preserves a workflow draft and offers an explicit reload after a remote revi
   );
   expect(await screen.findByLabelText("Nombre del flujo")).toHaveValue(
     "Remote flow",
+  );
+});
+it("reflects remote publication and activation changes without discarding a draft", async () => {
+  const original = {
+    id: "shared",
+    name: "Shared flow",
+    revision: 1,
+    enabled: 0,
+    published_version: null as string | null,
+    definition: {
+      trigger: { type: "manual" },
+      nodes: [{ id: "step_1", type: "transform", values: {} }],
+    },
+  };
+  let serverFlow = original;
+  vi.mocked(api).mockImplementation(async (url) => ({
+    data: url === "/workflows" ? [serverFlow] : [],
+  }));
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Shared flow/ }));
+  const run = screen.getByRole("button", {
+    name: "Ejecutar versión publicada",
+  });
+  expect(run).toBeDisabled();
+
+  serverFlow = { ...original, enabled: 1, published_version: "shared:1" };
+  await act(() => client.invalidateQueries({ queryKey: ["workflows"] }));
+  await waitFor(() => expect(run).toBeEnabled());
+  expect(screen.getByRole("button", { name: "Desactivar" })).toBeEnabled();
+
+  const name = screen.getByLabelText("Nombre del flujo");
+  fireEvent.change(name, { target: { value: "Unsaved changes" } });
+  serverFlow = { ...serverFlow, enabled: 0 };
+  await act(() => client.invalidateQueries({ queryKey: ["workflows"] }));
+  expect(name).toHaveValue("Unsaved changes");
+  expect(await screen.findByRole("button", { name: "Activar" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Guardar borrador" }),
+  ).toBeEnabled();
+  expect(
+    screen.queryByRole("button", { name: "Recargar y descartar borrador" }),
+  ).not.toBeInTheDocument();
+});
+it("retains a confirmed publication when the list refresh fails", async () => {
+  const original = {
+    id: "saved",
+    name: "First publication",
+    revision: 1,
+    enabled: 0,
+    published_version: null,
+    definition: {
+      trigger: { type: "manual" },
+      nodes: [{ id: "step_1", type: "transform", values: {} }],
+    },
+  };
+  let published = false;
+  let reads = 0;
+  const staleRead = Promise.withResolvers<{ data: (typeof original)[] }>();
+  vi.mocked(api).mockImplementation(async (url, method) => {
+    if (url === "/workflows/saved/publish" && method === "POST") {
+      published = true;
+      return {
+        data: { ...original, enabled: 1, published_version: "saved:1" },
+      };
+    }
+    if (url === "/workflows") {
+      if (published) throw new Error("Could not refresh workflows");
+      if (++reads > 1) return staleRead.promise;
+      return { data: [original] };
+    }
+    return { data: [] };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /First publication/ }),
+  );
+  void client.invalidateQueries({ queryKey: ["workflows"] });
+  await waitFor(() => expect(reads).toBe(2));
+  fireEvent.click(screen.getByRole("button", { name: "Publicar" }));
+  await screen.findByText("Could not refresh workflows");
+  await act(async () => staleRead.resolve({ data: [original] }));
+  expect(
+    await screen.findByRole("button", { name: "Desactivar" }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: /First publication\s*Activo/ }),
+  ).toBeEnabled();
+});
+it("keeps the published webhook settings available after changing the draft trigger", async () => {
+  let flow = {
+    id: "shared",
+    name: "Published webhook",
+    revision: 2,
+    enabled: 1,
+    published_version: "shared:1",
+    published_trigger: { type: "webhook" },
+    definition: {
+      trigger: { type: "manual" },
+      nodes: [{ id: "done", type: "transform", values: {} }],
+    },
+  };
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === "/workflows") return { data: [flow] };
+    if (url === "/workflows/shared/webhook")
+      return { data: { id: "endpoint" } };
+    return { data: [] };
+  });
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <Workflows objects={[]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Published webhook/ }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Rotar secreto del webhook" }),
+  ).toBeEnabled();
+  const url = screen.getByLabelText<HTMLInputElement>("URL del webhook");
+  expect(new URL(url.value).pathname).toBe(
+    "/api/public/workflow-webhooks/endpoint",
+  );
+
+  flow = {
+    ...flow,
+    published_version: "shared:2",
+    published_trigger: { type: "manual" },
+  };
+  await act(() => client.invalidateQueries({ queryKey: ["workflows"] }));
+  await waitFor(() =>
+    expect(screen.queryByLabelText("URL del webhook")).not.toBeInTheDocument(),
+  );
+});
+it("runs the published manual trigger with its collection even after the draft trigger changes", async () => {
+  let flow = {
+    id: "saved",
+    name: "Published manual",
+    revision: 2,
+    enabled: 1,
+    published_version: "saved:1",
+    definition: {
+      trigger: { type: "webhook" },
+      nodes: [{ id: "done", type: "transform", values: {} }],
+    },
+  };
+  let collection: string | undefined = "published";
+  vi.mocked(api).mockImplementation(async (url, method) => {
+    if (url === "/workflows")
+      return {
+        data: [{ ...flow, published_trigger: { type: "manual", collection } }],
+      };
+    if (url === "/workflows/saved/start" && method === "POST")
+      return { data: { id: "execution" } };
+    return { data: [] };
+  });
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <Workflows
+        objects={[
+          {
+            name: "published",
+            label: "Published collection",
+            description: "",
+            config: makeConfig({
+              title: { type: "Textbox", label: "Published input" },
+            }),
+          },
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Published manual/ }),
+  );
+  fireEvent.change(await screen.findByLabelText("Published input"), {
+    target: { value: "Published value" },
+  });
+  const run = screen.getByRole("button", {
+    name: "Ejecutar versión publicada",
+  });
+  fireEvent.click(run);
+  expect(api).toHaveBeenCalledWith(
+    "/workflows/saved/start",
+    "POST",
+    expect.objectContaining({
+      data: { title: "Published value" },
+      expectedVersion: "saved:1",
+    }),
+  );
+  await waitFor(() => expect(run).toBeEnabled());
+
+  collection = undefined;
+  flow = {
+    ...flow,
+    revision: 3,
+    published_version: "saved:3",
+    definition: { ...flow.definition, trigger: { type: "manual" } },
+  };
+  await act(() => client.invalidateQueries({ queryKey: ["workflows"] }));
+  await waitFor(() =>
+    expect(screen.queryByLabelText("Published input")).not.toBeInTheDocument(),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ejecutar versión publicada" }),
+  );
+  expect(api).toHaveBeenCalledWith(
+    "/workflows/saved/start",
+    "POST",
+    expect.objectContaining({ data: {}, expectedVersion: "saved:3" }),
   );
 });
 it("reuses the manual delivery key after an uncertain network failure", async () => {

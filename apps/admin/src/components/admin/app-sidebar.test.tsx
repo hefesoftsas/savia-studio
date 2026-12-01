@@ -438,6 +438,7 @@ describe("AppSidebar navigation preferences", () => {
           type: STUDIO_NAVIGATION_MESSAGE,
           tenantId: 101,
           sessionGeneration: getSessionGeneration(),
+          objectsUpdatedAt: Date.now(),
           pluginNavigation: null,
           objects: [
             {
@@ -467,6 +468,57 @@ describe("AppSidebar navigation preferences", () => {
     await user.click(screen.getByRole("button", { name: "Organizar menú" }));
     expect(screen.queryByDisplayValue("Finanzas")).toBeNull();
     expect(screen.queryByDisplayValue("Obsoleta")).toBeNull();
+  });
+
+  it("shows the remaining automatic plugin screen directly while keeping hidden screens searchable", async () => {
+    const services = createServices();
+    vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
+      ...defaultLayout,
+      hiddenItems: ["page:101:task"],
+    });
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path !== "/v1/studio/101/api/objects") return fallback(path, options);
+      return Promise.resolve({
+        data: [
+          { name: "activity", label: "Actividades", count: 0, config: {} },
+          { name: "task", label: "Tareas", count: 0, config: {} },
+        ],
+        pluginNavigation: {
+          sections: [],
+          pluginGroups: [
+            {
+              id: "plugin-custom.work",
+              label: "Suite operativa",
+              screens: ["activity", "task"],
+            },
+          ],
+        },
+      });
+    });
+
+    render(<App services={services} />);
+
+    expect(
+      await screen.findByRole("link", { name: /^Actividades/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Suite operativa" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Tareas/ })).toBeNull();
+
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Buscar en el menú" }),
+      {
+        target: { value: "Suite operativa" },
+      },
+    );
+    expect(await screen.findByRole("link", { name: /^Tareas/ })).toBeVisible();
+    expect(screen.getByText("Oculta de mi menú")).toBeVisible();
+    expect(
+      services.userPreferences.saveSidebarNavigation,
+    ).not.toHaveBeenCalled();
   });
 
   it("hides disabled options while showing other workspace options", async () => {

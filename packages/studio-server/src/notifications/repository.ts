@@ -21,6 +21,19 @@ import {
   type DeliveryRow,
 } from "./types";
 
+function pendingNoticeSql(db: D1Database) {
+  const { sourceKind, sourceId, pendingAcknowledgement } = noticeActionSql(db);
+  return {
+    join: `LEFT JOIN workflow_tasks t ON d.scope_kind='workspace' AND t.workspace_id=d.scope_id
+      AND (${sourceKind})='workflow-task' AND t.id=(${sourceId})
+      AND t.assignee=d.recipient_id`,
+    condition: `((d.archived_at IS NULL AND t.status='open')
+      OR ${pendingAcknowledgement})`,
+  };
+}
+
+type InboxRow = DeliveryRow & { payload: string };
+
 export class NotificationRepository {
   constructor(private readonly db: D1Database) {}
 
@@ -44,7 +57,9 @@ export class NotificationRepository {
     ];
   }
 
-  async find(input: NoticeEventInput): Promise<{ id: string; payload: string } | null> {
+  async find(
+    input: NoticeEventInput,
+  ): Promise<{ id: string; payload: string } | null> {
     const event = noticeEventSchema.parse(input);
     const row = await this.db
       .prepare("SELECT id,payload FROM notification_events WHERE id=?")
@@ -53,7 +68,9 @@ export class NotificationRepository {
     return row ?? null;
   }
 
-  async accept(input: NoticeEventInput): Promise<{ id: string; duplicate: boolean }> {
+  async accept(
+    input: NoticeEventInput,
+  ): Promise<{ id: string; duplicate: boolean }> {
     const event = noticeEventSchema.parse(input);
     const id = stableEventId(event);
     const payload = canonicalPayload(event);
@@ -92,47 +109,24 @@ export class NotificationRepository {
   ): Promise<InboxPage> {
     const query = inboxQuerySchema.parse(rawQuery ?? {});
     if (scopes.length === 0) return { items: [], nextCursor: null, cutoff: "" };
-    let cursor = query.cursor ? decodeCursor(query.cursor) : null;
+    const cursor = query.cursor ? decodeCursor(query.cursor) : null;
     if (query.cursor && !cursor) return fail("Invalid inbox cursor.", 400);
-    const scopeWhere = scopes
-      .map(() => "(d.scope_kind=? AND d.scope_id=?)")
-      .join(" OR ");
-    const scopeArgs = scopes.flatMap(({ kind, id }) => [kind, id]);
-    const unreadWhere = query.filter === "unread" ? "AND d.read_at IS NULL" : "";
-    const archiveWhere =
-      query.filter === "pending"
-        ? `(d.archived_at IS NULL OR ${noticeActionSql(this.db).pendingAcknowledgement})`
-        : "d.archived_at IS NULL";
-    // Pending notices can be sparse, so read their candidates in larger batches.
-    const batchSize = query.filter === "pending" ? 100 : query.limit + 1;
     const items: NoticeView[] = [];
-    while (items.length <= query.limit) {
-      const cursorWhere = cursor ? "AND (d.created_at, d.id) < (?, ?)" : "";
-      const { results: rows } = await this.db
-        .prepare(
-          `SELECT d.id,d.event_id,d.scope_kind,d.scope_id,d.recipient_id,d.created_at,
-                  d.read_at,d.archived_at,d.resolved_at,e.payload
-           FROM notification_deliveries d
-           JOIN notification_events e ON e.id=d.event_id
-           WHERE d.recipient_id=? AND (${scopeWhere}) AND ${archiveWhere}
-             ${unreadWhere} ${cursorWhere}
-           ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
-        )
-        .bind(principal, ...scopeArgs, ...(cursor ?? []), batchSize)
-        .all<DeliveryRow & { payload: string }>();
+    for await (const rows of this.inboxRowPages(
+      principal,
+      scopes,
+      query.filter,
+      query.limit + 1,
+      cursor,
+    )) {
       for (const item of await this.inboxItems(principal, rows)) {
-        if (
-          query.filter === "pending" &&
-          (item.actionState !== "pending" ||
-            (item.source.kind === "workflow-task" && item.readAt !== null))
-        )
+        // Validate stored content and task state after the database filter.
+        if (query.filter === "pending" && item.actionState !== "pending")
           continue;
         items.push(item);
         if (items.length > query.limit) break;
       }
-      if (rows.length < batchSize) break;
-      const last = rows[rows.length - 1]!;
-      cursor = [last.created_at, last.id];
+      if (items.length > query.limit) break;
     }
     const hasMore = items.length > query.limit;
     if (hasMore) items.pop();
@@ -141,20 +135,49 @@ export class NotificationRepository {
     return { items, nextCursor: hasMore ? cutoff : null, cutoff };
   }
 
+  private async *inboxRowPages(
+    principal: string,
+    scopes: NoticeScope[],
+    filter: "all" | "unread" | "pending",
+    batchSize: number,
+    cursor: ReturnType<typeof decodeCursor> = null,
+  ) {
+    const scopeWhere = scopes
+      .map(() => "(d.scope_kind=? AND d.scope_id=?)")
+      .join(" OR ");
+    const scopeArgs = scopes.flatMap(({ kind, id }) => [kind, id]);
+    const pending = filter === "pending" ? pendingNoticeSql(this.db) : null;
+    const filterWhere =
+      pending?.condition ??
+      (filter === "unread"
+        ? "d.archived_at IS NULL AND d.read_at IS NULL"
+        : "d.archived_at IS NULL");
+    while (true) {
+      const cursorWhere = cursor ? "AND (d.created_at, d.id) < (?, ?)" : "";
+      const { results: rows } = await this.db
+        .prepare(
+          `SELECT d.id,d.event_id,d.scope_kind,d.scope_id,d.recipient_id,d.created_at,
+                  d.read_at,d.archived_at,d.resolved_at,e.payload
+           FROM notification_deliveries d
+           JOIN notification_events e ON e.id=d.event_id
+           ${pending?.join ?? ""}
+           WHERE d.recipient_id=? AND (${scopeWhere}) AND ${filterWhere} ${cursorWhere}
+           ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
+        )
+        .bind(principal, ...scopeArgs, ...(cursor ?? []), batchSize)
+        .all<InboxRow>();
+      if (rows.length) yield rows;
+      if (rows.length < batchSize) break;
+      const last = rows[rows.length - 1]!;
+      cursor = [last.created_at, last.id];
+    }
+  }
+
   private async inboxItems(
     principal: string,
-    rows: Array<DeliveryRow & { payload: string }>,
+    rows: InboxRow[],
   ): Promise<NoticeView[]> {
-    const parsed = rows.map((row) => {
-      const event = parseStoredNotice(row.payload);
-      return {
-        row,
-        event:
-          event?.scope.kind === row.scope_kind && event.scope.id === row.scope_id
-            ? event
-            : undefined,
-      };
-    });
+    const parsed = rows.map((row) => ({ row, event: parseStoredNotice(row) }));
     const taskIds = new Map<string, Set<string>>();
     for (const { row, event } of parsed) {
       if (
@@ -220,48 +243,34 @@ export class NotificationRepository {
   ): Promise<number> {
     const filter = rawQuery?.filter ?? "all";
     if (scopes.length === 0) return 0;
-    const scopeWhere = scopes.map(() => "(d.scope_kind=? AND d.scope_id=?)").join(" OR ");
+    if (filter === "pending") {
+      let count = 0;
+      for await (const rows of this.inboxRowPages(
+        principal,
+        scopes,
+        filter,
+        100,
+      )) {
+        for (const row of rows) {
+          if (parseStoredNotice(row)) count += 1;
+        }
+      }
+      return count;
+    }
+    const scopeWhere = scopes
+      .map(() => "(d.scope_kind=? AND d.scope_id=?)")
+      .join(" OR ");
     const scopeArgs = scopes.flatMap((s) => [s.kind, s.id]);
-    if (filter === "all") {
-      return (
-        await this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM notification_deliveries d
-             WHERE d.recipient_id=? AND (${scopeWhere}) AND d.archived_at IS NULL`,
-          )
-          .bind(principal, ...scopeArgs)
-          .first<number>("n")
-      ) ?? 0;
-    }
-    if (filter === "unread") {
-      return (
-        await this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM notification_deliveries d
-             WHERE d.recipient_id=? AND (${scopeWhere}) AND d.read_at IS NULL AND d.archived_at IS NULL`,
-          )
-          .bind(principal, ...scopeArgs)
-          .first<number>("n")
-      ) ?? 0;
-    }
-    const { sourceKind, sourceId, pendingAcknowledgement } = noticeActionSql(
-      this.db,
-    );
+    const unread = filter === "unread" ? "AND d.read_at IS NULL" : "";
     return (
-      await this.db
+      (await this.db
         .prepare(
-          `SELECT CAST(COUNT(*) AS INTEGER) AS n FROM notification_deliveries d
-           JOIN notification_events e ON e.id=d.event_id
-           LEFT JOIN workflow_tasks t ON d.scope_kind='workspace' AND t.workspace_id=d.scope_id
-             AND (${sourceKind})='workflow-task' AND t.id=(${sourceId})
-             AND t.assignee=d.recipient_id
-           WHERE d.recipient_id=? AND (${scopeWhere})
-             AND ((d.archived_at IS NULL AND d.read_at IS NULL AND t.status='open')
-               OR ${pendingAcknowledgement})`,
+          `SELECT COUNT(*) AS n FROM notification_deliveries d
+           WHERE d.recipient_id=? AND (${scopeWhere}) AND d.archived_at IS NULL ${unread}`,
         )
         .bind(principal, ...scopeArgs)
-        .first<number>("n")
-    ) ?? 0;
+        .first<number>("n")) ?? 0
+    );
   }
 
   async markAllRead(
@@ -272,8 +281,13 @@ export class NotificationRepository {
     const bound = cutoff ? decodeCursor(cutoff) : null;
     if (cutoff && !bound) return fail("Invalid inbox cursor.", 400);
     if (!scopes.length) return { updated: 0, nextCursor: null };
-    const scopeWhere = scopes.map(() => "(d.scope_kind=? AND d.scope_id=?)").join(" OR ");
-    const params: (string | number)[] = [principal, ...scopes.flatMap((scope) => [scope.kind, scope.id])];
+    const scopeWhere = scopes
+      .map(() => "(d.scope_kind=? AND d.scope_id=?)")
+      .join(" OR ");
+    const params: (string | number)[] = [
+      principal,
+      ...scopes.flatMap((scope) => [scope.kind, scope.id]),
+    ];
     let andCutoff = "";
     if (bound) {
       andCutoff = "AND (d.created_at<? OR (d.created_at=? AND d.id<?))";
@@ -294,21 +308,30 @@ export class NotificationRepository {
     if (page.length === 0) return { updated: 0, nextCursor: null };
     const pageIds = boundTextArrayRows(this.db);
     const result = await this.db
-      .prepare(`UPDATE notification_deliveries SET read_at=?
+      .prepare(
+        `UPDATE notification_deliveries SET read_at=?
                 WHERE read_at IS NULL AND archived_at IS NULL
-                  AND id IN (SELECT value FROM ${pageIds})`)
+                  AND id IN (SELECT value FROM ${pageIds})`,
+      )
       .bind(Date.now(), JSON.stringify(page.map(({ id }) => id)))
       .run();
     const last = page[page.length - 1];
     return {
       updated: result.meta.changes ?? 0,
       nextCursor:
-        ids.length > 100 && last ? encodeCursor(last.created_at, last.id) : null,
+        ids.length > 100 && last
+          ? encodeCursor(last.created_at, last.id)
+          : null,
     };
   }
 
-  async follow(principal: string, workspaceId: string, collection: string): Promise<void> {
-    if (!collection || collection.length > 200) return fail("Invalid collection.", 400);
+  async follow(
+    principal: string,
+    workspaceId: string,
+    collection: string,
+  ): Promise<void> {
+    if (!collection || collection.length > 200)
+      return fail("Invalid collection.", 400);
     // Keep a concurrent collection deletion behind the subscription write.
     const lock = dialectFor(this.db).name === "postgres" ? "FOR KEY SHARE" : "";
     const result = await this.db
@@ -324,7 +347,11 @@ export class NotificationRepository {
     if (!result.meta.changes) return fail("Collection not found.", 404);
   }
 
-  async unfollow(principal: string, workspaceId: string, collection: string): Promise<void> {
+  async unfollow(
+    principal: string,
+    workspaceId: string,
+    collection: string,
+  ): Promise<void> {
     await this.db
       .prepare(
         `DELETE FROM notification_subscriptions WHERE workspace_id=? AND principal_id=? AND collection=?`,

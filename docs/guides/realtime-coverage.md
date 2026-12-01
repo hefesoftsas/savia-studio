@@ -58,6 +58,8 @@ Editable state is preserved: administrative drafts defer refresh and offer an ex
 | Account and My Day                                  | Account identity, active tenant, appearance, sidebar preferences and widget layout refresh on personal hints. Collection widgets also subscribe to their own tenant's data/schema; plugin widgets refresh installation state.                                                 |
 | Assistant conversations and generated request pages | Thread saves/deletes and completed/failed page runs publish identifier-only hints to the owning principal. Open views refetch on events, initial/recovered connections, and focus. No periodic poll is used while connected or disconnected.           |
 
+Resolving a workflow task from Studio, Savia Flows, or Notifications refreshes the workspace workflow inbox and the assignee's Notifications inbox through their existing rooms. The hints contain no task or notice content.
+
 ## Boundaries
 
 - This browser policy disables recurring refresh requests and socket heartbeats. Worker cron schedules remain a separate backend concern: they run due workflows, repair durable outbox rows, and perform configured cleanup/recovery work. Removing those schedules would pause product functions and is separate from browser polling.

@@ -220,8 +220,10 @@ Legacy Studio preview files are compatibility test fixtures.
 - Native collections only; external/domain/SQL/API adapters are rejected at publication
   and execution. Outgoing JSON webhooks are supported as a dedicated step; general HTTP/email connectors are not.
 - At most 50 acyclic steps, 50 mappings per step, 100 query results, 64 KB definitions,
-  32 KB manual input and 256 KB execution context. Lists show the latest 200 definitions
-  or inbox items and 100 executions. Retention/archival tooling is not yet included.
+  32 KB manual input and 256 KB execution context. Catalog pages contain up to 200
+  workflows. The inbox shows up to 200 items, with open items before resolved ones
+  and the newest first within each status. History shows the latest 100 executions.
+  Retention/archival tooling is not yet included.
 - Approvals, blocking human tasks, arbitrary cron expressions, parallel branches,
   loops, subflows and connector nodes remain future capabilities.
 - The native editor supports positioned nodes and explicit branch connections.

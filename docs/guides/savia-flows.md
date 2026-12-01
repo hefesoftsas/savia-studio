@@ -132,10 +132,11 @@ event-driven replacement for periodic work.
 
 When scheduled dispatch is re-enabled, it records each
 `(workflow_id, scheduled_time)` in D1 and reuses one stable execution ID for
-duplicate delivery. A claim is leased while a dispatch is in progress; a
-pre-dispatch failure releases it, and an expired claim can be retried with the
-same ID. Completed and obsolete claims are pruned in batches after 30 days. A
-synchronous Worker runtime cannot prove whether external side effects happened
+duplicate delivery. A claim is leased while a dispatch is in progress.
+A pre-dispatch failure releases it. An explicit admission rejection also releases
+the claim for retry with the same execution ID. Completed and obsolete claims
+are pruned in batches after 30 days. A synchronous Worker runtime cannot prove
+whether external side effects happened
 if its process stops after dispatch but before the terminal snapshot is saved,
 so the claim is marked uncertain and is not automatically redispatched. Those
 records require manual resolution and remain stored. The scheduled Worker logs
@@ -198,21 +199,30 @@ use that configuring user's current Savia access; manual actions use the
 current executor. Every call reloads membership and collection/row/field
 permissions. Events expose only permission-projected snapshots and changed fields.
 
-SQLite captures lifecycle events in the same transaction as record history,
-including CRUD, bundles, imports, bulk changes and local sync. System bootstrap,
+SQLite and PostgreSQL capture lifecycle events in the same transaction as
+record history, including CRUD, bundles, imports, bulk changes and local sync. System bootstrap,
 schema migration and no-op writes do not start flows. Deferred delivery and
 scheduled maintenance drain the durable outbox; the local controller also
-checks every ten seconds. Set `SAVIA_FLOWS_CORE_ORIGIN` when the local core API
-port differs from 8787. The controller accepts only uncredentialed HTTP
+checks every ten seconds. Core reports a failed scheduled drain while other
+scheduled jobs run independently. Set `SAVIA_FLOWS_CORE_ORIGIN` when the
+local core API port differs from 8787. The controller accepts only uncredentialed HTTP
 loopback origins and refuses redirects.
 
-Delivery uses leases, retries with backoff, and a durable failed state after
-20 attempts. Delivered events expire after 30 days; failed events remain for
-diagnosis. The private event notification contains a wake-up envelope; the
-host retrieves and authorizes the snapshots before the workflow sees them.
+Delivery uses exclusive leases, retries with backoff, and a durable failed state
+after 20 attempts. Backoff starts when the delivery attempt fails. PostgreSQL
+workers skip rows locked by another transaction
+and claim other ready events. Delivered events expire after 30 days. Failed
+events remain available for diagnosis. The private event notification contains
+a wake-up envelope. The host retrieves and authorizes the snapshots before the
+workflow sees them.
 Stable execution IDs deduplicate admissions, and native mutation receipts are
 committed with the record so a retry cannot repeat the write. Ancestry skips a
 flow's own changes and stops chains at eight levels.
+Individual admissions check the current lease before starting a run or
+recording its result. Expired admissions leave the event eligible for retry.
+If execution policy rejects admission before a run starts, the event remains
+eligible for retry with the same execution ID. Errors within an admitted run
+remain part of that run's result.
 
 Disabling a workflow deactivates its subscription. Enabling the workflow alone
 does not re-subscribe it: explicitly save and enable the subscription again.
@@ -227,10 +237,28 @@ reuse their existing workflow instance.
 
 The Flows catalog also lists the existing native workflows from Core. Open one
 to edit its nodes and true/false/next connections, with typed properties in the
-inspector. Positions, drafts and published versions live in the backend. Save
-the draft and publish when ready; changing a draft preserves the active revision
-and existing runs. The Studio operations entry opens this catalog with the same
-tenant, so authoring has one module entry point.
+inspector. The list shows the newest workflows first. Choose **Load more
+workflows** to reach older ones. Drafts, published versions and node positions
+live in the backend. Save the draft and publish when ready. Changing a draft
+preserves the active revision and existing runs. The Studio operations entry
+opens this catalog with the same tenant, so authoring has one module entry point.
+In both native editors, edits made while a draft save, publication, or
+activation change is pending stay unsaved after the request completes.
+If another session saves a newer revision, the Flows editor keeps your local
+edits. Choose **Reload and discard draft** to open the newer revision.
+If a refresh temporarily fails while you are editing, the draft stays open.
+Choose **Retry refresh** to check for the latest data.
+Removing a step also removes its saved coordinates.
+The open editor reflects publication and activation changes after a workflow
+list refresh and preserves local draft edits.
+In Studio and the Flows app, the manual execution form uses the trigger and
+input collection from the published version. A new start from a stale form
+asks the user to refresh.
+Retrying a request that already started returns its original receipt.
+Webhook settings remain available while the published version listens for
+incoming events, even when the draft uses a different trigger.
+Concurrent publication requests for the same revision share one published
+version. Publishing the active revision again preserves its next scheduled run.
 
 Native workflows support every implemented Studio workflow capability:
 
@@ -248,8 +276,25 @@ Native workflows support every implemented Studio workflow capability:
 - Per-endpoint incoming secrets, rotation, duplicate receipt/conflict detection,
   quotas, encrypted outgoing credentials and pinned destination revisions.
 
-An `empty` condition treats an omitted field in an existing record as empty.
-An invalid path or an unavailable step output raises a reference error.
+The native inbox lists open tasks and notifications before resolved items.
+
+An `empty` condition checks a single value. It treats an omitted field in an
+existing record as empty. The editor hides the saved comparison while `empty`
+is selected. Its references only need to be available when you switch to an
+operator that uses the comparison. An invalid path or an unavailable step
+output in the checked value raises a reference error.
+Equality conditions compare JSON object members by name and array items by
+position.
+Native record queries match JSON scalar values by type. Integers and decimals
+compare as numbers, and record IDs compare as text.
+Queries return the most recently updated matches first and use ascending
+record ID to break ties before applying the result limit.
+
+Publishing a new native workflow version with the same schedule preserves the
+next pending time. That run uses the new version. Changing the schedule's start
+time or interval resets the schedule to its configured start time.
+Clearing the UTC start leaves the draft incomplete until you enter a valid
+date and time.
 
 The transactional runtime is `@savia/flows-native` in `apps/flows/packages/native`.
 Core hosts it so record writes, receipts, tasks and notifications can commit in
@@ -257,6 +302,59 @@ one database transaction. It reads the canonical existing workflow tables in
 place. There is one native scheduler; catalog adoption creates no duplicate
 definition or execution. Compatibility API paths, SQL triggers, public webhook
 URLs and notification dependencies use this relocated implementation.
+If a stored published definition can no longer be used as a schedule, the
+native scheduler logs the affected workflow and suspends its schedule while
+continuing other runs. Publish a corrected draft revision to resume scheduling.
+Native intervals stay aligned to their published UTC start time. When the
+scheduler is late, it queues one overdue run per workflow and advances to the
+next future slot on that interval.
+If a concurrent edit prevents the scheduler from claiming an occurrence, it
+continues processing the other due workflows.
+On PostgreSQL, workers skip executions locked by another transaction and can
+claim other queued work while the original lock is held.
+Native manual starts and incoming webhooks retry PostgreSQL write conflicts.
+Matching idempotency keys and inputs share one execution. Input equality
+compares JSON object members by name and array items by position.
+Repeating a previously accepted manual start returns its original execution
+even after the workflow is disabled. Manual keys are scoped to the initiating
+principal within the workflow.
+New manual inputs are limited to 32,000 bytes of serialized UTF-8 JSON. A
+previously accepted request still resolves to its original execution.
+Distinct webhook events still use the endpoint's admission quota.
+A worker whose lease expires leaves the execution available for another worker
+to resume. Recovery of an unconfirmed webhook attempt uses the same idempotency
+key and records the previous attempt as having an unknown outcome.
+Relative waits start when their step begins. Retry backoff starts when the
+worker receives a rejection or detects a failure.
+A wait can resume in the same tick once its wake time is due.
+Execution policy decisions that forbid a run leave it blocked with the policy
+reason. Temporary capacity or policy availability restrictions defer the run.
+If the policy service is temporarily unavailable during admission or a step,
+the run returns to the queue with its previous attempt count. Waiting for
+policy capacity also preserves earlier attempts.
+A run cancelled during admission releases its reservation without consuming a
+step.
+Cancellation stops future webhook retries and preserves finished attempts. If a
+webhook is in flight, the history closes that attempt with an unknown outcome
+because the receiver may already have accepted it.
+On PostgreSQL, cancellation retries database conflicts with an in-progress
+checkpoint. If the run finishes first, cancellation returns its final status.
+After DNS validation, the worker checks the destination and the lease before
+sending the webhook. It uses the latest credentials for the published
+destination revision.
+The worker checks destination availability when a step needs to send. Other
+branches can complete while the destination is disabled.
+If the receiver's HTTP headers arrive but its response body is interrupted, the
+delivery keeps the status and any retry delay from those headers. The output
+marks the body as truncated. An accepted delivery is recorded without resending.
+The execution keeps the HTTP error from a failed delivery, and the delivery
+history keeps the response details. Successful responses are subject to the
+same 256,000-byte UTF-8 JSON limit as other native execution checkpoints.
+If that limit prevents the checkpoint, the delivery history still records the
+HTTP success. A manual retry reuses the saved response without sending it
+again, including when the original destination has since been disabled.
+A conflicting checkpoint write also retries with the same HTTP result
+while the worker's lease remains valid.
 
 The native mode retains Studio's workflow-manager policy. Flows' broader member
 access to custom graphs does not grant access to native workflow administration.
@@ -411,7 +509,14 @@ execution modes: 100 runs per UTC day, 1,000 per UTC month, two concurrent runs,
 50 nodes per definition and 200 counted runtime steps per run. Tool dispatches
 count toward the step limit. Repeated stable IDs do not spend another admission;
 inline duplicate execution is rejected. Native waiting segments release their
-concurrency slot. Reservations renew on work and expire after 20 minutes after
+concurrency slot. A delay at the end of a native workflow consumes one step
+when the wait begins and completes without another step charge when it is due.
+Manual retries of failed or blocked native executions reuse the original daily
+and monthly admission and counted steps while the quota receipt is retained.
+They reacquire a concurrency slot before retrying the failed step. If a previous
+worker releases the shared reservation before a step starts, the run defers
+until it can acquire the reservation again.
+Reservations renew on work and expire after 20 minutes after
 a hard abort. Savia-managed tenants in the restricted, quota-enabled edition use these
 shared admission limits rather than Dafthunk compute credits. The bridge keeps
 upstream credit bypass enabled only while both restricted catalog and quotas
@@ -508,8 +613,10 @@ GB-seconds, storage or dollar charges. No external notification service is used.
 
 ### Collection triggers
 
-Use watched fields and before/after conditions to avoid unrelated runs. The
-trigger inspector's **Delivery mode** defaults to one run per matching change.
+Use watched fields and before/after conditions to avoid unrelated runs.
+Conditions compare JSON object fields by name and value. Array order and JSON
+value types are significant. The trigger inspector's **Delivery mode** defaults
+to one run per matching change.
 **Group changes for one minute** opts into durable batches of at most 50 events;
 use the trigger node's `events` array and `eventCount` output to process every record.
 The existing `event` output remains the first event. A batch may split further
@@ -520,15 +627,18 @@ group schedules a delayed queue wakeup for its sixty-second batching window.
 Cloud cron recovery is paused in preview and production, so a failed wakeup
 returns a retryable error to the host outbox and later event admissions can
 resend the group's targeted queue wakeup. Managers can manually retry failed
-groups. The retry endpoint resets a group before sending its wakeup; a Worker
-crash in that gap can leave a pending group without a queue message, and no
-periodic sweep will repair it. This remains an operational limitation until
-wakeup publication and retry state are reconciled durably. A paused queue or
-backlog can delay dispatch further.
+groups. A group stays failed until the queue worker picks up the retry. Failed
+publication leaves it available to retry again, and repeated wakeups apply
+only to the recorded failure. A paused queue or backlog can delay dispatch.
+Batch counters and pending capacity use the current active configuration.
+Repeated deliveries reuse their original group, including after it fills.
 
-Each queue wakeup dispatches at most one due group. Event receipts keep only bounded
-routing metadata (16 KiB maximum), not duplicate record snapshots. The host
-reprojects each event using the configuring user's current access, and Flows
+Each queue wakeup dispatches at most one due group. When a group has a future
+retry or an active lease, the wakeup is rescheduled using that deadline.
+Event receipts keep only bounded routing metadata (16 KiB maximum), not duplicate
+record snapshots. The host
+reprojects each event using the configuring user's current access. Flows
+applies watched fields and before/after conditions to that projection and
 rechecks the current subscription and workflow before dispatch. Child execution
 IDs are frozen before submission so a crash or permission change cannot regroup
 already-submitted events under a new execution ID. Recursion depth and the union

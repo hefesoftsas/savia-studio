@@ -55,6 +55,61 @@ describe("matchesSaviaCollectionSubscription", () => {
       ),
     ).toBe(false);
   });
+
+  it("matches nested JSON objects with reordered keys and keeps array order and types", () => {
+    const changed = {
+      ...event,
+      after: {
+        details: {
+          region: "CO",
+          options: [{ priority: 1, enabled: true }, "next"],
+        },
+      },
+    };
+    const matches = (equals: unknown) =>
+      matchesSaviaCollectionSubscription(
+        changed,
+        {
+          ...base,
+          conditions: [{ field: "details", source: "after", equals }],
+        },
+        event.tenant,
+        "flow-1",
+      );
+    expect(
+      matches({
+        options: [{ enabled: true, priority: 1 }, "next"],
+        region: "CO",
+      }),
+    ).toBe(true);
+    expect(
+      matches({
+        options: ["next", { enabled: true, priority: 1 }],
+        region: "CO",
+      }),
+    ).toBe(false);
+    expect(
+      matches({
+        options: [{ enabled: true, priority: "1" }, "next"],
+        region: "CO",
+      }),
+    ).toBe(false);
+  });
+
+  it("requires the condition field to be present in the event snapshot", () => {
+    expect(
+      matchesSaviaCollectionSubscription(
+        event,
+        {
+          ...base,
+          conditions: [{ field: "__proto__", source: "after", equals: {} }],
+        },
+        event.tenant,
+        "flow-1",
+      ),
+    ).toBe(false);
+  });
+
   it("rejects tenant mismatches and own causal changes", () => {
     expect(
       matchesSaviaCollectionSubscription(event, base, "tenant:other", "flow-1"),
