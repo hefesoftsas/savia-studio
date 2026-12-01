@@ -498,7 +498,7 @@ function SessionDetail({
   }
   return (
     <article className="min-w-0">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         {editing ? (
           <div className="min-w-0 flex-1">
             <label className="block text-sm font-medium">
@@ -553,7 +553,7 @@ function SessionDetail({
           </div>
         ) : (
           <>
-            <div className="min-w-0">
+            <div className="min-w-0 grow basis-56">
               <h2 className="break-words text-xl font-semibold">
                 {session.name}
               </h2>
@@ -573,7 +573,7 @@ function SessionDetail({
                 })()}
               </time>
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex max-w-full flex-wrap gap-2">
               <Button
                 size="sm"
                 variant="outline"
