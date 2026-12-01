@@ -277,7 +277,11 @@ export function PublicBookingAvailability({
           setDays([]);
           if (error?.status === 429 && error.retryAt !== undefined)
             reportRateLimit(error.retryAt);
-          if (error?.status === 404 || error?.status === 409)
+          if (
+            error?.status === 404 ||
+            error?.status === 409 ||
+            error?.status === 410
+          )
             reportUnavailable();
         }
       })

@@ -189,6 +189,13 @@ If the calendar receives an invalid schedule, it keeps the selected time
 pending and asks the customer to retry the availability check.
 If the booking link returns incomplete settings or an unsupported time zone,
 the public form offers to retry loading the settings.
+Private management links also let customers retry incomplete appointment
+details. If a cancellation or reschedule response does not confirm the change,
+the page reads the saved appointment before offering another change.
+The new revision confirms a change. When availability or rescheduling reports
+that the link is gone, a fresh appointment read determines whether the page
+can keep showing the booking details.
+The private link's refresh and change errors follow the selected language.
 If an availability request reaches the rate limit, the calendar keeps the
 selected month and display time zone. It pauses availability requests until
 the server's retry time, then prompts the customer to retry. The public booking

@@ -89,24 +89,39 @@ function renderManagePage(token = manageToken, children?: ReactNode) {
   );
 }
 
-it("recovers from an initial connection error on the same management link", async () => {
-  const fetcher = vi
-    .fn()
-    .mockRejectedValueOnce(new TypeError("Network request failed"))
-    .mockResolvedValueOnce(Response.json({ data: manageData() }));
-  vi.stubGlobal("fetch", fetcher);
+it.each(["connection error", "invalid time zone", "incomplete reservation"])(
+  "recovers from %s on the same management link",
+  async (failure) => {
+    const fetcher = vi.fn();
+    if (failure === "connection error")
+      fetcher.mockRejectedValueOnce(new TypeError("Network request failed"));
+    else
+      fetcher.mockResolvedValueOnce(
+        Response.json({
+          data:
+            failure === "invalid time zone"
+              ? manageData(confirmedReservation(), {
+                  timeZone: "Unavailable/Zone",
+                })
+              : manageData(confirmedReservation({ endsAt: undefined })),
+        }),
+      );
+    fetcher.mockResolvedValueOnce(Response.json({ data: manageData() }));
+    vi.stubGlobal("fetch", fetcher);
 
-  renderManagePage();
-  expect(await screen.findByRole("alert")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(
-    await screen.findByRole("button", { name: "Reschedule" }),
-  ).toBeEnabled();
-  expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
-    managePath,
-    managePath,
-  ]);
-});
+    renderManagePage();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText("Casey · casey@example.test")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("button", { name: "Reschedule" }),
+    ).toBeEnabled();
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      managePath,
+      managePath,
+    ]);
+  },
+);
 
 it("suspends manual retries when the management link opens during a rate limit", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -149,6 +164,7 @@ it("suspends manual retries when the management link opens during a rate limit",
 it.each([
   { status: 404, cancelled: false },
   { status: 409, cancelled: true },
+  { status: 410, cancelled: false },
 ])(
   "refreshes the appointment when rescheduling availability returns $status",
   async ({ status, cancelled }) => {
@@ -158,8 +174,10 @@ it.each([
       if (path === `${managePath}/availability`)
         return new Response(null, { status });
       if (path !== managePath) throw new Error(`Unexpected path ${path}`);
+      reads += 1;
+      if (reads > 1 && status === 410) return new Response(null, { status });
       const data =
-        ++reads === 1
+        reads === 1
           ? manageData()
           : manageData(
               confirmedReservation({
@@ -175,16 +193,20 @@ it.each([
     renderManagePage();
     fireEvent.click(await screen.findByRole("button", { name: "Reschedule" }));
     await screen.findByText(
-      cancelled
-        ? "Cancelled"
-        : "To change this appointment, contact the booking business.",
+      status === 410
+        ? "This booking link could not be loaded. Ask the booking owner for help."
+        : cancelled
+          ? "Cancelled"
+          : "To change this appointment, contact the booking business.",
     );
     expect(reads).toBe(2);
     expect(
       screen.queryByRole("heading", { name: "Choose a new time" }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    if (!cancelled)
+    if (status === 410)
+      expect(screen.queryByText("Casey · casey@example.test")).toBeNull();
+    else if (!cancelled)
       expect(
         screen.getByRole("button", { name: "Cancel reservation" }),
       ).toBeEnabled();
@@ -674,6 +696,8 @@ it.each([
 );
 
 it.each([
+  { status: 200, committed: true },
+  { status: 200, committed: true, staleRevision: true },
   { status: 409, committed: true },
   { status: 503, committed: true },
   { status: undefined, committed: true },
@@ -681,8 +705,8 @@ it.each([
   { status: 503, committed: false, moved: true },
   { status: 409, committed: false, moved: true },
 ])(
-  "rechecks rescheduling (status: $status, committed: $committed, moved: $moved)",
-  async ({ status, committed, moved }) => {
+  "rechecks rescheduling (status: $status, committed: $committed, moved: $moved, stale revision: $staleRevision)",
+  async ({ status, committed, moved, staleRevision }) => {
     const postedVersions: number[] = [];
     let manageReads = 0;
     const newTime = {
@@ -717,6 +741,12 @@ it.each([
               data: confirmedReservation({ ...newTime, version: 9 }),
             });
           }
+          if (status === 200)
+            return Response.json({
+              data: confirmedReservation(
+                staleRevision ? { ...newTime, version: 7 } : { version: 8 },
+              ),
+            });
           if (status === undefined) throw new TypeError("Connection closed");
           return Response.json(
             { error: { message: "Reschedule response failed" } },
@@ -770,12 +800,23 @@ it.each([
       screen.getByText("Your appointment has been updated."),
     ).toBeInTheDocument();
     expect(postedVersions).toEqual(committed ? [7] : [7, 8]);
+    expect(manageReads).toBe(2);
   },
 );
 
-it.each(["cancelled", "unchanged", "moved"])(
+it.each([
+  "cancelled",
+  "unchanged",
+  "moved",
+  "incomplete response",
+  "unchanged response revision",
+])(
   "rechecks an uncertain cancellation before allowing a retry (%s)",
   async (outcome) => {
+    const cancelled =
+      outcome === "cancelled" ||
+      outcome === "incomplete response" ||
+      outcome === "unchanged response revision";
     let reads = 0;
     const postedVersions: number[] = [];
     vi.stubGlobal(
@@ -786,8 +827,15 @@ it.each(["cancelled", "unchanged", "moved"])(
           return Response.json({ data: availabilityData() });
         if (path === `${managePath}/cancel`) {
           postedVersions.push(JSON.parse(String(init?.body)).version);
-          if (postedVersions.length === 1)
+          if (postedVersions.length === 1) {
+            if (outcome === "incomplete response")
+              return Response.json({ data: { status: "cancelled" } });
+            if (outcome === "unchanged response revision")
+              return Response.json({
+                data: confirmedReservation({ status: "cancelled" }),
+              });
             throw new TypeError("Connection closed");
+          }
           return Response.json({
             data: confirmedReservation({ status: "cancelled", version: 9 }),
           });
@@ -799,7 +847,7 @@ it.each(["cancelled", "unchanged", "moved"])(
               ? confirmedReservation()
               : confirmedReservation({
                   version: 8,
-                  status: outcome === "cancelled" ? "cancelled" : "confirmed",
+                  status: cancelled ? "cancelled" : "confirmed",
                   ...(outcome === "moved"
                     ? {
                         startsAt: "2026-10-07T16:00:00Z",
@@ -826,7 +874,7 @@ it.each(["cancelled", "unchanged", "moved"])(
       await screen.findByRole("button", { name: "Cancel reservation" }),
     );
 
-    if (outcome === "cancelled") {
+    if (cancelled) {
       expect(await screen.findByText("Cancelled")).toBeVisible();
       expect(screen.queryByRole("alert")).toBeNull();
       expect(postedVersions).toEqual([7]);
@@ -1030,16 +1078,22 @@ it.each([
   { action: "refresh", status: 404, button: "Refresh appointment" },
   { action: "cancel", status: 410, button: "Cancel reservation" },
   { action: "reschedule", status: 404, button: "Confirm reschedule" },
+  {
+    action: "reschedule",
+    status: 410,
+    button: "Confirm reschedule",
+    writeStatus: 410,
+  },
 ])(
   "hides appointment details when a current read after $action returns $status",
-  async ({ action, status, button }) => {
+  async ({ action, status, button, writeStatus }) => {
     let reads = 0;
     const request = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "https://savia.test").pathname;
       if (path === `${managePath}/availability`)
         return Response.json({ data: availabilityData() });
       if (path === `${managePath}/${action}`)
-        return new Response(null, { status: 503 });
+        return new Response(null, { status: writeStatus ?? 503 });
       if (path !== managePath)
         throw new Error(`Unexpected management path ${path}`);
       if (++reads > 1) return new Response(null, { status });
@@ -1506,6 +1560,62 @@ it("refreshes a pending conference link from the private management endpoint", a
   expect(reads).toBe(2);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock.mock.calls[1][1]?.credentials).toBe("omit");
+});
+
+it("translates a failed appointment refresh without retrying when the language changes", async () => {
+  function SwitchLanguage() {
+    const setLocale = useSetLocale();
+    return <button onClick={() => setLocale("es")}>Spanish</button>;
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: manageData(
+          confirmedReservation({
+            conference: {
+              provider: "google_meet",
+              joinUrl: null,
+              status: "pending",
+            },
+          }),
+        ),
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: manageData(
+          confirmedReservation({
+            conference: {
+              provider: "google_meet",
+              joinUrl: "https://meet.google.com/abc-defg-hij",
+              status: "ready",
+            },
+          }),
+        ),
+      }),
+    );
+  vi.stubGlobal("fetch", request);
+  renderManagePage(manageToken, <SwitchLanguage />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh appointment" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The appointment could not be refreshed. Try again.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Spanish" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "No se pudo actualizar la cita. Inténtalo de nuevo.",
+  );
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Actualizar cita" }));
+  expect(
+    await screen.findByRole("link", { name: /Google Meet/ }),
+  ).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it.each([200, 404])("ignores stale refreshes (%s)", async (status) => {

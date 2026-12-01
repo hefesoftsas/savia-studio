@@ -57,6 +57,24 @@ export const publicBookingSlotSchema = z.object({
   startsAt: z.iso.datetime({ offset: true }),
   endsAt: z.iso.datetime({ offset: true }),
 });
+export const publicBookingReservationSchema = publicBookingSlotSchema.extend({
+  status: z.enum(["confirmed", "cancelled"]),
+  conference: z
+    .object({
+      provider: z.enum(["google_meet", "teams", "jitsi", "zoom"]).nullable(),
+      joinUrl: z.string().nullable(),
+      status: z.enum(["ready", "pending", "unsupported", "failed"]),
+    })
+    .nullish(),
+});
+export const bookingTimeZoneSchema = z.string().refine((timeZone) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+});
 export type PublicBookingSlot = z.infer<typeof publicBookingSlotSchema>;
 export type BookingSelection = {
   professionalId: string;
