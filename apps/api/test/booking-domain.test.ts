@@ -1,10 +1,7 @@
 import { expect, it } from "vitest";
-import {
-  localInstant,
-  slotsForDate,
-  occupancyMinutes,
-} from "../src/bookings/domain";
+import { slotsForDate, occupancyMinutes } from "../src/bookings/domain";
 import { defaultSettings, settingsSchema } from "../src/bookings/contracts";
+import { localInstant } from "../src/lib/local-time";
 it("rejects nonexistent and ambiguous local times and respects fractional zone offsets", () => {
   expect(localInstant("2026-03-08", "02:30", "America/New_York")).toBeNull();
   expect(localInstant("2026-11-01", "01:30", "America/New_York")).toBeNull();

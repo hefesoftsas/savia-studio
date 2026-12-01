@@ -64,7 +64,14 @@ test.skipIf(!endpoint)(
       await multipart.uploadPart(1, firstPart),
       await multipart.uploadPart(2, finalPart),
     ];
-    const multipartObject = await multipart.complete(uploadedParts);
+    store.close();
+    store = createObjectStore(config);
+    const resumed = store.resumeMultipartUpload(
+      "folder/multipart.bin",
+      multipart.uploadId,
+    );
+    assert.equal(resumed.uploadId, multipart.uploadId);
+    const multipartObject = await resumed.complete(uploadedParts);
     assert.equal(
       multipartObject.size,
       firstPart.byteLength + finalPart.byteLength,

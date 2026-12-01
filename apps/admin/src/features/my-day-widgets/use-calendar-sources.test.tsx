@@ -247,6 +247,7 @@ describe("shared calendar lifecycle", () => {
       pending = result.current.refresh();
     });
     await waitFor(() => expect(resolve).toBeTypeOf("function"));
+    vi.mocked(service.listCalendarSources).mockResolvedValue([]);
     await act(async () => {
       await result.current.removeSource("team");
     });
@@ -256,6 +257,65 @@ describe("shared calendar lifecycle", () => {
     });
     expect(result.current.sources).toEqual([]);
     expect(result.current.events).toEqual([]);
+  });
+  it("refreshes other calendars when deleting a source interrupts a read", async () => {
+    const service = client();
+    const community = { ...source, id: "community", name: "Community" };
+    const communityEvent = {
+      ...event,
+      id: "community-meeting",
+      sourceId: community.id,
+    };
+    const page = (data: CalendarOccurrence[]): CalendarSourceEvents => ({
+      data,
+      stale: false,
+      error: null,
+      lastSyncedAt: null,
+    });
+    vi.mocked(service.listCalendarSources).mockResolvedValue([
+      source,
+      community,
+    ]);
+    vi.mocked(service.listCalendarSourceEvents).mockImplementation(async (id) =>
+      page(id === source.id ? [event] : []),
+    );
+    const { result } = renderHook(() => useCalendarSources(service, range));
+    await waitFor(() => expect(result.current.events).toEqual([event]));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let finishCommunityRead!: (result: CalendarSourceEvents) => void;
+    vi.mocked(service.listCalendarSourceEvents).mockImplementation(
+      async (id) =>
+        id === community.id
+          ? new Promise((resolve) => {
+              finishCommunityRead = resolve;
+            })
+          : page([event]),
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = result.current.refresh();
+    });
+    await waitFor(() => expect(finishCommunityRead).toBeTypeOf("function"));
+    vi.mocked(service.listCalendarSources).mockResolvedValue([community]);
+    vi.mocked(service.listCalendarSourceEvents).mockResolvedValue(
+      page([communityEvent]),
+    );
+    await act(() => result.current.removeSource(source.id));
+
+    expect(result.current.sources).toEqual([community]);
+    try {
+      await waitFor(() =>
+        expect(result.current.events).toEqual([communityEvent]),
+      );
+    } finally {
+      await act(async () => {
+        finishCommunityRead(page([]));
+        await refresh;
+      });
+    }
+    expect(result.current.events).toEqual([communityEvent]);
+    expect(result.current.loading).toBe(false);
   });
   it("clears private data immediately when the principal changes", async () => {
     const service = client();

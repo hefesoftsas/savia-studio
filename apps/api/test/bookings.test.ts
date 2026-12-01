@@ -986,6 +986,47 @@ it("blocks recurring My Day meetings only after the professional grants agenda a
   expect((await f.reserve()).status).toBe(201);
 });
 
+it("keeps slots available when an authorized calendar contains an instantaneous reminder", async () => {
+  const f = await fixture();
+  const startsAt = f.payload.startsAt.replace(/[-:]/g, "").replace(".000", "");
+  await new PersonalCalendarService(env.DB, {
+    secret: "booking agenda test secret",
+  }).create(f.principalId, {
+    kind: "import",
+    name: "Reminders",
+    timeZone: "UTC",
+    color: "blue",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:instantaneous-reminder",
+      `DTSTART:${startsAt}`,
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+  });
+  const enabled = await f.app.request(`${f.base}/agenda`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled: true }),
+  });
+  expect(enabled.status).toBe(200);
+
+  const slots = await f.app.request(
+    `${f.publicBase}/slots?serviceId=${f.serviceId}&professionalId=${f.professionalId}&date=${f.payload.startsAt.slice(0, 10)}`,
+  );
+  expect(slots.status).toBe(200);
+  expect(await slots.json()).toMatchObject({
+    data: {
+      slots: expect.arrayContaining([
+        expect.objectContaining({ startsAt: f.payload.startsAt }),
+      ]),
+    },
+  });
+  expect((await f.reserve()).status).toBe(201);
+});
+
 it("checks availability for all-day events in zones that skip midnight", async () => {
   const clock = vi
     .spyOn(Date, "now")

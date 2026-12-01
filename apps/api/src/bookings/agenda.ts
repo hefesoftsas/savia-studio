@@ -3,7 +3,7 @@ import { PersonalCalendarService } from "../personal-calendars/service";
 import { createPersonalIntegrationRepository } from "../personal-integrations/repository";
 import type { PersonalIntegrationNangoClient } from "../personal-integrations/contracts";
 import { createBookingCalendarAdapter } from "./calendar";
-import { localDayStart } from "./domain";
+import { localDayStart } from "../lib/local-time";
 import type { BusyInterval } from "./contracts";
 
 const grantSchema = z
@@ -144,6 +144,7 @@ export class BookingAgenda {
         to: input.to,
         timeZone: "UTC",
         refresh: input.refresh,
+        allDayInSourceTimeZone: true,
       });
       if (events.stale || events.error)
         throw new Error("An authorized agenda source could not be verified.");
@@ -160,11 +161,12 @@ export class BookingAgenda {
           end === null ||
           !Number.isFinite(start) ||
           !Number.isFinite(end) ||
-          end <= start
+          end < start
         )
           throw new Error(
             "An authorized agenda event has an invalid interval.",
           );
+        if (end === start) continue;
         result.push({
           start: new Date(start).toISOString(),
           end: new Date(end).toISOString(),

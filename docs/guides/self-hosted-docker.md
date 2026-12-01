@@ -47,9 +47,12 @@ including custom and HTTP metadata, part ETags, completion, resume by upload ID,
 and abort. S3-compatible services enforce their multipart part-size limits
 (typically 5 MiB for every part except the final part). Each part is buffered in
 memory to send a known content length to S3, so callers should keep part sizes
-bounded. Resumed completion requires an ETag from S3 to verify the object, so
-use a unique key for each upload if another writer could replace it with
-identical content. The adapter does not support SSE-C encryption options.
+bounded. Keep the returned opaque upload ID unchanged to resume the upload.
+New IDs carry the Savia object version so resumed completion can detect a
+concurrent replacement even when it has the same ETag. Older raw upload IDs
+remain resumable and use the S3 completion ETag. Use a unique object key when
+resuming an older upload if another writer could replace it with identical
+content. The adapter does not support SSE-C encryption options.
 
 Static assets honor explicit preferences for Brotli, gzip, and uncompressed
 responses. Self-hosted returns HTTP 406 when the client excludes every available

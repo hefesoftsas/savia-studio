@@ -25,6 +25,30 @@ export type ObjectStoreConfig = {
 };
 const customMetadataKey = "savia-r2-custom";
 const versionKey = "savia-r2-version";
+const multipartUploadIdPrefix = "savia-r2-multipart:v1:";
+const multipartUploadIdPattern = new RegExp(
+  `^${multipartUploadIdPrefix}([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([A-Za-z0-9_-]+)$`,
+);
+function publicMultipartUploadId(
+  providerUploadId: string,
+  version: string,
+): string {
+  return `${multipartUploadIdPrefix}${version}:${Buffer.from(providerUploadId, "utf8").toString("base64url")}`;
+}
+function multipartUploadIdParts(uploadId: string): {
+  providerUploadId: string;
+  expectedVersion?: string;
+} {
+  const match = multipartUploadIdPattern.exec(uploadId);
+  if (!match) return { providerUploadId: uploadId };
+  const providerUploadId = Buffer.from(match[2], "base64url").toString("utf8");
+  if (
+    !providerUploadId ||
+    publicMultipartUploadId(providerUploadId, match[1]) !== uploadId
+  )
+    return { providerUploadId: uploadId };
+  return { providerUploadId, expectedVersion: match[1] };
+}
 const httpFields = {
   contentType: "content-type",
   contentLanguage: "content-language",
@@ -407,20 +431,32 @@ export class S3ObjectStore {
     );
     if (!result.UploadId)
       throw new Error("S3 did not return a multipart upload ID.");
-    return this.multipartUpload(key, result.UploadId, version);
+    return this.multipartUpload(
+      key,
+      result.UploadId,
+      version,
+      publicMultipartUploadId(result.UploadId, version),
+    );
   }
   resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload {
     if (!uploadId) throw new Error("A multipart upload ID is required.");
-    return this.multipartUpload(key, uploadId);
+    const parts = multipartUploadIdParts(uploadId);
+    return this.multipartUpload(
+      key,
+      parts.providerUploadId,
+      parts.expectedVersion,
+      uploadId,
+    );
   }
   private multipartUpload(
     key: string,
     uploadId: string,
     expectedVersion?: string,
+    publicUploadId = uploadId,
   ): R2MultipartUpload {
     return {
       key,
-      uploadId,
+      uploadId: publicUploadId,
       uploadPart: async (partNumber, value, options = {}) => {
         if (options.ssecKey !== undefined)
           throw new Error(

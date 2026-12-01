@@ -1,7 +1,7 @@
 import { createPersonalIntegrationRepository } from "../personal-integrations/repository";
 import type { PersonalIntegrationNangoClient } from "../personal-integrations/contracts";
 import type { ActivePersonalIntegrationConnection } from "../personal-integrations/contracts";
-import { localDayStart } from "./domain";
+import { localDayStart } from "../lib/local-time";
 
 type BookingProvider = "google_calendar" | "outlook";
 type BookingCalendarInput = {

@@ -553,11 +553,7 @@ export function CalendarView({
       return;
     }
     if (!isCurrent()) return;
-    agenda.setEvents((current) =>
-      current.filter(
-        (event) => !samePersonalCalendarEvent(event, personalEvent),
-      ),
-    );
+    agenda.removeDeletedEvent(personalEvent);
     closeDetail();
     try {
       await agenda.refresh();
