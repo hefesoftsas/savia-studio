@@ -231,12 +231,28 @@ describe("private compressed Companion recordings", () => {
       byte.toString(16).padStart(2, "0"),
     ).join("");
     const key = `companion/samples/${prefix}/${payload.id}.notes.json`;
+    const cancel = vi.fn();
+    const get = async (path: string) => {
+      const object = await env.DOCUMENTS.get(path);
+      if (!object || path !== key) return object;
+      const cancelStream = object.body.cancel.bind(object.body);
+      vi.spyOn(object.body, "cancel").mockImplementationOnce(async () => {
+        cancel();
+        await cancelStream();
+      });
+      return object;
+    };
+    const notesRepo = new CompanionRecordings({
+      get,
+      head: env.DOCUMENTS.head.bind(env.DOCUMENTS),
+    } as unknown as R2Bucket);
     try {
       await repo.save(owner, payload);
       await env.DOCUMENTS.put(key, " ".repeat(128 * 1024 + 1));
-      await expect(repo.getNotes(owner, payload.id)).rejects.toThrow(
+      await expect(notesRepo.getNotes(owner, payload.id)).rejects.toThrow(
         "Stored recording notes are invalid",
       );
+      expect(cancel).toHaveBeenCalledOnce();
     } finally {
       await repo.remove(owner, payload.id).catch(() => {});
     }

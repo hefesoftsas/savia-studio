@@ -421,12 +421,14 @@ export class CompanionRecordings {
     await this.checkAudioAccess(owner, id);
     const object = await this.storage().get(await this.notesKey(owner, id));
     if (!object) return { transcript: null, summary: null, language: "auto" };
-    if (object.size > MAX_NOTES_BYTES)
+    if (object.size > MAX_NOTES_BYTES) {
+      await object.body.cancel().catch(() => undefined);
       throw new CompanionError(
         "STORAGE_INVALID_RECORD",
         "Stored recording notes are invalid.",
         503,
       );
+    }
     let candidate: unknown;
     try {
       candidate = JSON.parse(await object.text());
