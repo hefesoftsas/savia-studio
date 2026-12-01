@@ -329,10 +329,12 @@ export function createBookingCalendarAdapter(
       Parameters<PersonalIntegrationNangoClient["proxy"]>[0],
       "connection"
     >,
+    acceptedStatuses: readonly number[] = [],
   ): Promise<Response> {
     try {
       const response = await nango.proxy({ ...request, connection });
-      if (!response.ok) throw unavailable();
+      if (!response.ok && !acceptedStatuses.includes(response.status))
+        throw unavailable();
       return response;
     } catch {
       throw unavailable();
@@ -444,18 +446,24 @@ export function createBookingCalendarAdapter(
     conferenceProvider?: "google_meet" | "teams",
     strictAbsent = false,
   ): Promise<BookingCalendarSyncResult["conference"]> {
-    const response = await proxy(connection, {
-      method: "GET",
-      path:
-        provider === "google_calendar"
-          ? `${eventPath(provider, id)}?fields=id,conferenceData,hangoutLink`
-          : `${eventPath(provider, id)}?${new URLSearchParams({
-              $select: "id,isOnlineMeeting,onlineMeetingProvider,onlineMeeting",
-            })}`,
-      ...(provider === "outlook"
-        ? { upstreamHeaders: outlookUtcPreference }
-        : {}),
-    });
+    const response = await proxy(
+      connection,
+      {
+        method: "GET",
+        path:
+          provider === "google_calendar"
+            ? `${eventPath(provider, id)}?fields=id,conferenceData,hangoutLink`
+            : `${eventPath(provider, id)}?${new URLSearchParams({
+                $select:
+                  "id,isOnlineMeeting,onlineMeetingProvider,onlineMeeting",
+              })}`,
+        ...(provider === "outlook"
+          ? { upstreamHeaders: outlookUtcPreference }
+          : {}),
+      },
+      provider === "outlook" ? [404] : undefined,
+    );
+    if (response.status === 404) return null;
     const event = record(await response.json().catch(() => undefined));
     if (!event || event.id !== id) throw unavailable();
     if (provider === "google_calendar") {
@@ -483,13 +491,13 @@ export function createBookingCalendarAdapter(
       const to = validInstant(input.to);
       if (!from || !to || to <= from) throw unavailable();
       const connection = await connectionFor(input);
-      const exclusion = input.excludeEvent;
+      const exclusion =
+        input.excludeEvent?.provider === input.provider &&
+        input.excludeEvent.connectionId === connection.id
+          ? input.excludeEvent
+          : undefined;
       let excludeExternalId = input.excludeExternalId ?? null;
-      if (
-        !excludeExternalId &&
-        exclusion?.provider === input.provider &&
-        exclusion.connectionId === connection.id
-      ) {
+      if (!excludeExternalId && exclusion) {
         excludeExternalId =
           exclusion.externalId ??
           (input.provider === "google_calendar"
@@ -582,7 +590,8 @@ export function createBookingCalendarAdapter(
         $top: "1000",
         $select: "id,start,end,showAs,isCancelled,isAllDay",
       })}`;
-      const periods: BusyPeriod[] = [];
+      const periods: { id: unknown; period: BusyPeriod }[] = [];
+      let foundExcludedEvent = false;
       for await (const events of outlookEventPages(connection, path)) {
         for (const rawEvent of events) {
           const event = record(rawEvent);
@@ -592,22 +601,39 @@ export function createBookingCalendarAdapter(
             typeof event.showAs !== "string"
           )
             throw unavailable();
+          if (excludeExternalId && event.id === excludeExternalId) {
+            foundExcludedEvent = true;
+            continue;
+          }
           if (
             event.isCancelled ||
             event.showAs === "free" ||
             event.showAs === "workingElsewhere"
           )
             continue;
-          if (excludeExternalId) {
-            if (typeof event.id !== "string") throw unavailable();
-            if (event.id === excludeExternalId) continue;
-          }
+          if (excludeExternalId && typeof event.id !== "string")
+            throw unavailable();
           const period = outlookPeriod(event);
           if (!period) throw unavailable();
-          periods.push(period);
+          periods.push({ id: event.id, period });
         }
       }
-      return periods;
+      if (
+        !input.excludeExternalId &&
+        exclusion?.externalId &&
+        !foundExcludedEvent &&
+        periods.length
+      ) {
+        const recoveredId = await findOutlookEvent(
+          connection,
+          exclusion.bookingId,
+        );
+        if (recoveredId)
+          return periods
+            .filter(({ id }) => id !== recoveredId)
+            .map(({ period }) => period);
+      }
+      return periods.map(({ period }) => period);
     },
 
     async sync(input: SyncInput): Promise<BookingCalendarSyncResult> {
@@ -629,26 +655,31 @@ export function createBookingCalendarAdapter(
             ? await bookingEventId(input.id)
             : await findOutlookEvent(connection, input.id));
         if (!id) return { externalId: null, conference: null };
-        const request = {
-          method: "DELETE" as const,
-          path: eventPath(input.provider, id),
-          ...(input.provider === "outlook"
-            ? { upstreamHeaders: outlookUtcPreference }
-            : {}),
-        };
-        try {
-          const response = await nango.proxy({ ...request, connection });
-          if (
-            response.ok ||
-            (input.provider === "google_calendar" &&
-              (response.status === 404 || response.status === 410)) ||
-            (input.provider === "outlook" && response.status === 404)
-          )
-            return { externalId: id, conference: null };
-          throw unavailable();
-        } catch {
+        if (input.provider === "outlook") {
+          const remove = (eventId: string) =>
+            proxy(
+              connection,
+              {
+                method: "DELETE",
+                path: eventPath(input.provider, eventId),
+                upstreamHeaders: outlookUtcPreference,
+              },
+              [404],
+            );
+          const response = await remove(id);
+          if (response.ok) return { externalId: id, conference: null };
+          const recoveredId = await findOutlookEvent(connection, input.id);
+          if (!recoveredId) return { externalId: id, conference: null };
+          if (recoveredId !== id && (await remove(recoveredId)).ok)
+            return { externalId: recoveredId, conference: null };
           throw unavailable();
         }
+        await proxy(
+          connection,
+          { method: "DELETE", path: eventPath(input.provider, id) },
+          [404, 410],
+        );
+        return { externalId: id, conference: null };
       }
 
       const externalUrl =
@@ -860,46 +891,63 @@ export function createBookingCalendarAdapter(
       const existingId =
         input.externalId ?? (await findOutlookEvent(connection, input.id));
       if (existingId) {
-        const currentConference =
-          externalConference ??
-          (await eventConference(
-            connection,
-            input.provider,
-            existingId,
-            input.conferenceProvider === "teams"
-              ? "teams"
-              : (conferenceProvider ?? undefined),
-            input.requestConference === true,
-          ));
-        const shouldRequest =
-          !externalConference &&
-          input.requestConference &&
-          conferenceProvider === "teams" &&
-          currentConference?.status !== "ready" &&
-          currentConference?.status !== "pending";
-        const response = await proxy(connection, {
-          method: "PATCH",
-          path: eventPath(input.provider, existingId),
-          body: {
-            ...baseBody,
-            ...(shouldRequest
-              ? {
-                  isOnlineMeeting: true,
-                  onlineMeetingProvider: "teamsForBusiness",
-                }
-              : {}),
-          },
-          upstreamHeaders: outlookUtcPreference,
-        });
-        const patched = record(await response.json().catch(() => undefined));
-        return {
-          externalId: existingId,
-          conference:
+        const update = async (id: string) => {
+          const currentConference =
             externalConference ??
-            (shouldRequest
+            (await eventConference(
+              connection,
+              input.provider,
+              id,
+              input.conferenceProvider === "teams"
+                ? "teams"
+                : (conferenceProvider ?? undefined),
+              input.requestConference === true,
+            ));
+          if (!currentConference) return null;
+          const shouldRequest =
+            !externalConference &&
+            input.requestConference &&
+            conferenceProvider === "teams" &&
+            currentConference.status !== "ready" &&
+            currentConference.status !== "pending";
+          const response = await proxy(
+            connection,
+            {
+              method: "PATCH",
+              path: eventPath(input.provider, id),
+              body: {
+                ...baseBody,
+                ...(shouldRequest
+                  ? {
+                      isOnlineMeeting: true,
+                      onlineMeetingProvider: "teamsForBusiness",
+                    }
+                  : {}),
+              },
+              upstreamHeaders: outlookUtcPreference,
+            },
+            [404],
+          );
+          if (response.status === 404) return null;
+          const patched = record(await response.json().catch(() => undefined));
+          return {
+            externalId: id,
+            conference: shouldRequest
               ? outlookConference(patched, true)
-              : (currentConference ?? unsupportedConference)),
+              : currentConference,
+          };
         };
+
+        const updated = await update(existingId);
+        if (updated) return updated;
+        if (input.externalId) {
+          const recoveredId = await findOutlookEvent(connection, input.id);
+          if (recoveredId && recoveredId !== existingId) {
+            const recovered = await update(recoveredId);
+            if (recovered) return recovered;
+          }
+        }
+        throw unavailable();
       }
       const transactionId = await bookingEventId(input.id);
       const response = await proxy(connection, {

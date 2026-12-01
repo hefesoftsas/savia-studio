@@ -736,37 +736,44 @@ it("finalizes an interrupted last calendar attempt after its lease expires", asy
   });
 });
 
-it("does not attach an old revision's conference when the booking changes during calendar I/O", async () => {
-  const { readBooking, reservationView } =
-    await import("../src/bookings/repository");
-  const f = await seedCalendar();
-  await runBookingJobs(env.DB, {
-    now: () => f.now,
-    publicOrigin: "https://example.test",
-    calendar: {
-      busy: async () => [],
-      sync: async () => {
-        await env.DB.prepare(
-          "UPDATE tenant_bookings SET version=2,status='cancelled' WHERE id=?",
-        )
-          .bind(f.id)
-          .run();
-        return {
-          externalId: "recovered",
-          conference: {
-            provider: "google_meet" as const,
-            joinUrl: "https://meet.google.com/old",
-            status: "ready" as const,
-          },
-        };
+it.each([null, "stale-event"])(
+  "persists the recovered calendar ID when the saved ID is %s even if the booking revision changed",
+  async (externalId) => {
+    const { readBooking, reservationView } =
+      await import("../src/bookings/repository");
+    const f = await seedCalendar();
+    await env.DB.prepare("UPDATE tenant_bookings SET external_id=? WHERE id=?")
+      .bind(externalId, f.id)
+      .run();
+    await runBookingJobs(env.DB, {
+      now: () => f.now,
+      publicOrigin: "https://example.test",
+      calendar: {
+        busy: async () => [],
+        sync: async (input) => {
+          expect(input.externalId).toBe(externalId);
+          await env.DB.prepare(
+            "UPDATE tenant_bookings SET version=2,status='cancelled' WHERE id=?",
+          )
+            .bind(f.id)
+            .run();
+          return {
+            externalId: "recovered",
+            conference: {
+              provider: "google_meet" as const,
+              joinUrl: "https://meet.google.com/old",
+              status: "ready" as const,
+            },
+          };
+        },
       },
-    },
-  });
-  const row = await readBooking(env.DB, f.tenantId, f.id);
-  expect(row?.external_id).toBe("recovered");
-  expect(row?.conference_url).toBeNull();
-  expect((await reservationView(env.DB, row!)).conference).toBeNull();
-});
+    });
+    const row = await readBooking(env.DB, f.tenantId, f.id);
+    expect(row?.external_id).toBe("recovered");
+    expect(row?.conference_url).toBeNull();
+    expect((await reservationView(env.DB, row!)).conference).toBeNull();
+  },
+);
 
 it("does not advertise pending video creation for legacy completed calendar events", async () => {
   const { readBooking, reservationView } =
