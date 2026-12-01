@@ -1480,14 +1480,15 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 1.5rem;
+  padding: 1.25rem 1.5rem;
 }
 
 .iw-embedded-editor .iw-editor-footer {
   flex-shrink: 0;
   margin: 0;
-  padding: 1rem 1.5rem max(1rem, env(safe-area-inset-bottom));
-  background: var(--iw-bg);
+  padding: 0.875rem 1.5rem max(0.875rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--iw-line);
+  background: var(--iw-card);
 }
 
 .iw-embedded-editor .iw-editor-footer button {
@@ -1496,6 +1497,77 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
 
 .iw-embedded-editor .iw-editor-tabs {
   flex-shrink: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  margin: 1rem 1.5rem 0;
+  background: var(--iw-soft);
+  border: 1px solid var(--iw-line);
+  border-radius: var(--iw-radius);
+  width: fit-content;
+  max-width: calc(100% - 3rem);
+}
+
+.iw-embedded-editor .iw-editor-tabs button {
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--iw-muted);
+  padding: 0.2rem 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-radius: calc(var(--iw-radius) - 2px);
+  box-shadow: none;
+}
+
+.iw-embedded-editor .iw-editor-tabs button:hover:not(:disabled) {
+  background: var(--iw-soft-hover);
+  color: var(--iw-ink);
+}
+
+.iw-embedded-editor .iw-editor-tabs button[aria-pressed="true"] {
+  background: var(--iw-bg);
+  color: var(--iw-ink);
+  font-weight: 600;
+}
+
+.iw-embedded-editor
+  .iw-editor-tabs
+  button[aria-pressed="true"]:not(:focus-visible) {
+  box-shadow: var(--iw-shadow-xs);
+}
+
+:is(
+    .iw-filters,
+    nav.iw-finance.iw-controls,
+    .iw-embedded-editor .iw-editor-tabs
+  )
+  button:focus-visible {
+  outline: 2px solid var(--iw-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--iw-accent) 24%, transparent);
+}
+
+.iw-embedded-editor fieldset {
+  gap: 0.9rem 1.25rem;
+}
+
+.iw-embedded-editor fieldset label {
+  margin-bottom: 0.3rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--iw-ink);
+}
+
+.iw-embedded-editor fieldset label > span[aria-hidden="true"] {
+  color: var(--iw-danger);
+}
+
+.iw-embedded-editor fieldset small {
+  font-size: 0.75rem;
+  color: var(--iw-muted);
+  margin-top: 0.25rem;
 }
 
 .iw-embedded-editor .iw-wide {
@@ -1505,6 +1577,6 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
 @media (min-width: 720px) {
   .iw-embedded-editor fieldset {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 1.5rem;
+    column-gap: 1.25rem;
   }
 }
