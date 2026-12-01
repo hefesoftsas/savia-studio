@@ -514,14 +514,15 @@ export function registerOperations(app: Hono<Env>) {
       accessDenied();
     await assertLocalCollection(db, tenant, object);
 
-    if (recordId)
-      await requireAttachmentRecord(
-        db,
-        tenant,
-        { object_name: object, field_name: "" },
-        recordId,
-        "read",
-      );
+    const selectedRecord = recordId
+      ? await requireAttachmentRecord(
+          db,
+          tenant,
+          { object_name: object, field_name: "" },
+          recordId,
+          "read",
+        )
+      : undefined;
 
     const expiryClock = dialectFor(db).utcNow();
 
@@ -535,39 +536,17 @@ export function registerOperations(app: Hono<Env>) {
       expiresAt: string;
       recordId: string;
     }> = [];
-    const appendDraft = async (
+    const appendDraft = (
       draft: ResumableDraftAttachment,
+      record: StudioRecord,
       created?: AttachmentCreationReceipt,
     ) => {
       const field = definition.config.fields[draft.field_name];
       if (field?.type !== R2_ATTACHMENT_TYPE) return;
+      if (!draft.create_request_key && draft.target_record_id !== record.id)
+        return;
       try {
-        let associatedRecordId: string;
-        if (draft.create_request_key) {
-          if (!created) return;
-          associatedRecordId = created.id;
-          if (recordId && associatedRecordId !== recordId) return;
-          await authorizeAttachmentDraftRead(
-            db,
-            tenant,
-            draft,
-            associatedRecordId,
-            principalId,
-            false,
-            created,
-          );
-        } else {
-          if (!recordId || draft.target_record_id !== recordId) return;
-          associatedRecordId = recordId;
-          await authorizeAttachmentDraftRead(
-            db,
-            tenant,
-            draft,
-            associatedRecordId,
-            principalId,
-            true,
-          );
-        }
+        authorizeAttachmentDraftRead(db, draft, record, principalId, created);
         data.push({
           id: draft.id,
           name: draft.name,
@@ -576,7 +555,7 @@ export function registerOperations(app: Hono<Env>) {
           field: draft.field_name,
           version: draft.version,
           expiresAt: draft.expires_at,
-          recordId: associatedRecordId,
+          recordId: record.id,
         });
       } catch (error) {
         if (
@@ -588,24 +567,24 @@ export function registerOperations(app: Hono<Env>) {
       }
     };
 
-    const directDrafts = recordId
-      ? await db
-          .prepare(
-            `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
-                    created_by,create_request_key,target_record_id
-               FROM studio_file_drafts
-              WHERE tenant_id=? AND object_name=? AND created_by=?
-                AND expires_at>${expiryClock} AND target_record_id=?
-                AND create_request_key IS NULL
-              ORDER BY expires_at,id LIMIT 100`,
-          )
-          .bind(tenant, object, principalId, recordId)
-          .all<ResumableDraftAttachment>()
-      : { results: [] as ResumableDraftAttachment[] };
-    for (const draft of directDrafts.results) {
-      await appendDraft(draft);
+    if (selectedRecord) {
+      const { results } = await db
+        .prepare(
+          `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
+                  created_by,create_request_key,target_record_id
+             FROM studio_file_drafts
+            WHERE tenant_id=? AND object_name=? AND created_by=?
+              AND expires_at>${expiryClock} AND target_record_id=?
+              AND create_request_key IS NULL
+            ORDER BY expires_at,id LIMIT 100`,
+        )
+        .bind(tenant, object, principalId, selectedRecord.id)
+        .all<ResumableDraftAttachment>();
+      for (const draft of results) appendDraft(draft, selectedRecord);
     }
 
+    // Leave room for the tenant and collection bindings when loading records.
+    const receiptPageSize = 90;
     let afterId = "";
     while (data.length < 100) {
       const { results } = await db
@@ -620,11 +599,15 @@ export function registerOperations(app: Hono<Env>) {
               AND d.expires_at>${expiryClock} AND d.target_record_id IS NULL
               AND d.create_request_key IS NOT NULL AND r.response IS NOT NULL
               AND d.id>?
-            ORDER BY d.id LIMIT 100`,
+            ORDER BY d.id LIMIT ?`,
         )
-        .bind(tenant, object, principalId, afterId)
+        .bind(tenant, object, principalId, afterId, receiptPageSize)
         .all<ResumableDraftAttachment>();
       if (!results.length) break;
+      const candidates: Array<{
+        draft: ResumableDraftAttachment;
+        created: AttachmentCreationReceipt;
+      }> = [];
       for (const draft of results) {
         afterId = draft.id;
         let response: unknown;
@@ -639,11 +622,35 @@ export function registerOperations(app: Hono<Env>) {
         if (!parsed.success) continue;
         const created =
           "result" in parsed.data ? parsed.data.result.data : parsed.data;
-        if (recordId && created.id !== recordId) continue;
-        await appendDraft(draft, created);
-        if (data.length >= 100) break;
+        if (selectedRecord && created.id !== selectedRecord.id) continue;
+        candidates.push({ draft, created });
       }
-      if (results.length < 100 || data.length >= 100) break;
+      if (candidates.length) {
+        const records = new Map<string, StudioRecord>();
+        if (selectedRecord) {
+          records.set(selectedRecord.id, selectedRecord);
+        } else {
+          const ids = [...new Set(candidates.map(({ created }) => created.id))];
+          const { results: rows } = await db
+            .prepare(
+              `SELECT * FROM studio_records
+                WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL
+                  AND id IN (${ids.map(() => "?").join(",")})`,
+            )
+            .bind(tenant, object, ...ids)
+            .all();
+          for (const row of rows) {
+            const record = parseRecord(row);
+            records.set(record.id, record);
+          }
+        }
+        for (const { draft, created } of candidates) {
+          const record = records.get(created.id);
+          if (record) appendDraft(draft, record, created);
+          if (data.length >= 100) break;
+        }
+      }
+      if (results.length < receiptPageSize) break;
     }
     data.sort(
       (a, b) =>

@@ -139,33 +139,26 @@ export async function authorizeAttachmentAssociation(
   return record;
 }
 
-export async function authorizeAttachmentDraftRead(
+export function authorizeAttachmentDraftRead(
   db: D1Database,
-  tenant: string,
   file: AttachmentField & AttachmentIntent,
-  recordId: string,
+  record: StudioRecord,
   principalId: string,
-  hasDirectTarget: boolean,
   created?: AttachmentCreationReceipt,
 ) {
   requireAttachmentCreator(db, file.created_by, principalId);
   const policy = policyFor(db);
-  const record = await requireAttachmentRecord(
-    db,
-    tenant,
-    file,
-    recordId,
-    "read",
-  );
+  if (policy && !allowsAttachmentField(policy, file, record, "read"))
+    accessDenied();
 
   if (!file.create_request_key) {
-    if (!hasDirectTarget) accessDenied();
-    await requireAttachmentRecord(db, tenant, file, recordId, "update");
-    return record;
+    if (policy && !allowsAttachmentField(policy, file, record, "update"))
+      accessDenied();
+    return;
   }
   if (!created) accessDenied();
   if (
-    created.id !== recordId ||
+    created.id !== record.id ||
     (policy
       ? created.created_by !== (policy.principalId ?? null) ||
         file.created_by !== policy.principalId
@@ -184,5 +177,4 @@ export async function authorizeAttachmentDraftRead(
     )
   )
     accessDenied();
-  return record;
 }
