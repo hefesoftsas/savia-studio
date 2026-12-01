@@ -394,6 +394,39 @@ it("blocks only dates selected by the monthly recurrence position", async () => 
   ]);
 });
 
+it("checks a recent booking range on an older imported UTC series", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Hourly appointments",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:hourly-appointments",
+      "DTSTART:19990101T120000Z",
+      "DURATION:PT30M",
+      "RRULE:FREQ=HOURLY",
+      "EXDATE:20261005T120000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "2026-10-05T11:45:00Z",
+      to: "2026-10-05T13:15:00Z",
+    }),
+  ).resolves.toEqual([
+    { start: "2026-10-05T13:00:00.000Z", end: "2026-10-05T13:30:00.000Z" },
+  ]);
+});
+
 it("blocks the UTC interval of an explicitly added recurrence period", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });

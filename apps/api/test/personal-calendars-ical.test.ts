@@ -538,6 +538,146 @@ describe("iCalendar expansion", () => {
     ]);
   });
 
+  it("finds overlapping intervals and explicit changes on a long-running UTC series", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:long-utc-series",
+          "DTSTART:19990101T123000Z",
+          "DURATION:PT3H",
+          "RRULE:FREQ=HOURLY;INTERVAL=2",
+          "EXDATE:20261005T123000Z",
+          "RDATE;VALUE=PERIOD:20261004T123000Z/20261005T133000Z",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:long-utc-series",
+          "RECURRENCE-ID:19990101T123000Z",
+          "DTSTART:20261005T131000Z",
+          "DURATION:PT10M",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T13:00:00Z",
+        to: "2026-10-05T15:00:00Z",
+        timeZone: "America/Bogota",
+      },
+    );
+    expect(
+      result.map(({ id, startsAt, endsAt }) => [id, startsAt, endsAt]),
+    ).toEqual([
+      [
+        "source:long-utc-series:2026-10-04T12:30:00Z",
+        "2026-10-04T12:30:00.000Z",
+        "2026-10-05T13:30:00.000Z",
+      ],
+      [
+        "source:long-utc-series:2026-10-05T10:30:00Z",
+        "2026-10-05T10:30:00.000Z",
+        "2026-10-05T13:30:00.000Z",
+      ],
+      [
+        "source:long-utc-series:1999-01-01T12:30:00Z",
+        "2026-10-05T13:10:00.000Z",
+        "2026-10-05T13:20:00.000Z",
+      ],
+      [
+        "source:long-utc-series:2026-10-05T14:30:00Z",
+        "2026-10-05T14:30:00.000Z",
+        "2026-10-05T17:30:00.000Z",
+      ],
+    ]);
+  });
+
+  it.each([
+    { limit: "COUNT", last: "15", hours: ["13", "14", "15"] },
+    { limit: "COUNT", last: "10", hours: [] },
+    { limit: "UNTIL", last: "15", hours: ["13", "14", "15"] },
+  ])(
+    "retains $limit ending at $last when seeking into a UTC series",
+    ({ limit, last, hours }) => {
+      const count =
+        (Date.parse(`2026-10-05T${last}:00:00Z`) -
+          Date.parse("1999-01-01T12:00:00Z")) /
+          3_600_000 +
+        1;
+      const bound =
+        limit === "COUNT" ? `COUNT=${count}` : `UNTIL=20261005T${last}0000Z`;
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:bounded-utc-series",
+            "DTSTART:19990101T120000Z",
+            `RRULE:FREQ=HOURLY;${bound}`,
+            "RDATE:20261005T163000Z",
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: "2026-10-05T13:00:00Z",
+          to: "2026-10-05T17:00:00Z",
+          timeZone: "UTC",
+        },
+      );
+      expect(result.map(({ startsAt }) => startsAt)).toEqual([
+        ...hours.map((hour) => `2026-10-05T${hour}:00:00.000Z`),
+        "2026-10-05T16:30:00.000Z",
+      ]);
+    },
+  );
+
+  it("bounds a long-running UTC second-by-second series to the requested seconds", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:seconds",
+          "DTSTART:19990101T120000Z",
+          "RRULE:FREQ=SECONDLY",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T12:00:00Z",
+        to: "2026-10-05T12:00:03Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map(({ startsAt }) => startsAt)).toEqual([
+      "2026-10-05T12:00:00.000Z",
+      "2026-10-05T12:00:01.000Z",
+      "2026-10-05T12:00:02.000Z",
+    ]);
+  });
+
+  it("checks date-only exclusions with the original UTC date of an added period", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:excluded-period",
+          "DTSTART:20261004T230000Z",
+          "RRULE:FREQ=HOURLY;COUNT=1",
+          "EXDATE;VALUE=DATE:20261004",
+          "RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20261005T010000/20261005T160000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-10-05T12:00:00Z",
+        to: "2026-10-05T13:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toEqual([]);
+  });
+
   it.each([
     {
       zone: "Europe/Berlin",

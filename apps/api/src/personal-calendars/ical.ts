@@ -26,6 +26,13 @@ export type ExpandCalendarInput = {
 
 const encoder = new TextEncoder();
 const dayMs = 86_400_000;
+const fixedUtcStepsMs: Partial<Record<ICAL.Recur["freq"], number>> = {
+  SECONDLY: 1_000,
+  MINUTELY: 60_000,
+  HOURLY: 3_600_000,
+  DAILY: dayMs,
+  WEEKLY: 7 * dayMs,
+};
 
 function isUtcZone(zone: string | undefined): boolean {
   return zone === "UTC" || zone === "Z" || zone === "GMT";
@@ -653,6 +660,75 @@ function expandCalendarOccurrences(
     return { startsAt, endsAt, allDay: false, timeZone };
   }
 
+  function seekFixedUtcSeries(
+    master: ICAL.Event,
+    rules: ICAL.Property[],
+    startZone: string | undefined,
+  ):
+    | {
+        iterator: ICAL.RecurIterator | null;
+        skippedOccurrenceAt: (key: string) => ICAL.Time | undefined;
+      }
+    | undefined {
+    const start = master.startDate;
+    if (
+      rules.length !== 1 ||
+      start.isDate ||
+      start.zone !== ICAL.Timezone.utcTimezone ||
+      (startZone && !isUtcZone(startZone))
+    )
+      return;
+    const rule = rules[0].getFirstValue() as ICAL.Recur;
+    const stepMs = (fixedUtcStepsMs[rule.freq] ?? 0) * rule.interval;
+    if (
+      !Number.isSafeInteger(stepMs) ||
+      stepMs <= 0 ||
+      Object.keys(rule.parts).length > 0 ||
+      (rule.until &&
+        (rule.until.isDate || rule.until.zone !== ICAL.Timezone.utcTimezone))
+    )
+      return;
+
+    let firstEnd: number;
+    try {
+      firstEnd = Date.parse(occurrenceTimes(master, start).endsAt);
+    } catch (error) {
+      // The regular iterator can still exclude an invalid original occurrence.
+      if (error instanceof CalendarIcalError) return;
+      throw error;
+    }
+    // Shift the original end by the same number of intervals as its start.
+    // Keep the preceding grid point so an occurrence overlapping from is visited.
+    const skipped = Math.max(0, Math.floor((from - firstEnd) / stepMs));
+    const startsAt = wallTimeEpoch(start);
+    const until = rule.until ? wallTimeEpoch(rule.until) : Infinity;
+    function skippedOccurrenceAt(key: string): ICAL.Time | undefined {
+      const instant = Date.parse(key);
+      const index = (instant - startsAt) / stepMs;
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= skipped ||
+        (rule.count && index >= rule.count) ||
+        instant > until
+      )
+        return;
+      return ICAL.Time.fromJSDate(new Date(instant), true);
+    }
+
+    let iterator: ICAL.RecurIterator | null = null;
+    if (!rule.count || skipped < rule.count) {
+      const remaining = rule.clone();
+      if (remaining.count) remaining.count -= skipped;
+      const anchor = ICAL.Time.fromJSDate(
+        new Date(startsAt + skipped * stepMs),
+        true,
+      );
+      iterator = remaining.iterator(anchor);
+    }
+    return { iterator, skippedOccurrenceAt };
+  }
+
   function addOccurrence(
     item: ICAL.Event,
     master: ICAL.Event | undefined,
@@ -783,24 +859,32 @@ function expandCalendarOccurrences(
     }
 
     // Explicit dates and detached changes can precede the rule's start.
-    if (!isPastCutoff(master.startDate)) {
-      for (const property of master.component.getAllProperties("rrule")) {
+    const startsBeforeCutoff = !isPastCutoff(master.startDate);
+    const rules = master.component.getAllProperties("rrule");
+    const fixed = startsBeforeCutoff
+      ? seekFixedUtcSeries(master, rules, startZone)
+      : undefined;
+    if (startsBeforeCutoff) {
+      for (const property of rules) {
         const rule = property.getFirstValue() as ICAL.Recur;
         if (rule.parts.BYSETPOS) rule.stopBeforeBySetPosPeriod = isPastCutoff;
       }
-      const withinLimit = prepareRecurrenceLimit(
-        master,
-        embeddedTimeZones,
-        originalStartCutoff,
-        instant,
-      );
-      const iterator = master.iterator();
+      const withinLimit = fixed
+        ? undefined
+        : prepareRecurrenceLimit(
+            master,
+            embeddedTimeZones,
+            originalStartCutoff,
+            instant,
+          );
+      const cutoff = fixed ? to : originalStartCutoff;
+      const iterator = fixed ? fixed.iterator : master.iterator();
       while (true) {
-        const original = iterator.next();
+        const original = iterator?.next();
         if (!original) break;
         countStep();
         const wall = wallTimeEpoch(original);
-        if (wall >= originalStartCutoff) break;
+        if (wall >= cutoff) break;
         if (withinLimit && !withinLimit(original, wall)) continue;
         const id = occurrenceId(input.sourceId, master.uid, original);
         const key = hasDatesToMatch
@@ -818,11 +902,17 @@ function expandCalendarOccurrences(
       }
     }
     for (const [key, date] of additions) {
+      // Match a skipped rule occurrence before applying date-only exclusions.
+      const original = date.time.isDate
+        ? undefined
+        : fixed?.skippedOccurrenceAt(key);
       addSeriesOccurrence(
-        date.time,
-        zonedOccurrenceId(master, date.time, date.zone, key),
+        original ?? date.time,
+        original
+          ? occurrenceId(input.sourceId, master.uid, original)
+          : zonedOccurrenceId(master, date.time, date.zone, key),
         key,
-        date,
+        original && !date.period ? undefined : date,
       );
     }
   }

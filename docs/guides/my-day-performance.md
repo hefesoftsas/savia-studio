@@ -191,7 +191,9 @@ When copies share a sequence number, `DTSTAMP` determines which copy wins.
 Cancelling a whole series removes its moved occurrences from the agenda and
 frees their time in Bookings. Cancellation status is case-insensitive. Imports
 reject `RANGE=THISANDFUTURE` exceptions regardless of capitalization. Ongoing
-series expand only as far as needed for the requested range.
+series expand only as far as needed for the requested range. Timed UTC series
+with a single rule at a fixed interval and no BY filters can also start near the
+range, preserving occurrence limits, overlaps, and explicit changes.
 
 Visible online pages refresh calendars every five minutes and refresh on focus
 or connectivity recovery. Timers pause reads while hidden/offline and are removed
