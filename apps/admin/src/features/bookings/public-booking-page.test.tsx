@@ -151,6 +151,78 @@ it("retries a temporarily unavailable booking link in place", async () => {
   expect(catalogReads).toBe(2);
 });
 
+it.each([
+  {
+    missing: "confirmed status",
+    response: {
+      reservation: { ...slot, status: "pending" },
+      managementUrl: "https://savia.test/manage/private-token",
+    },
+  },
+  {
+    missing: "management link",
+    response: { reservation: { ...slot, status: "confirmed" } },
+  },
+])(
+  "retries an incomplete booking confirmation missing $missing with the same request",
+  async ({ response }) => {
+    const posts: Array<{ key: string | null; body: string }> = [];
+    const managementUrl = "http://localhost:5173/public/bookings/manage/test";
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "https://savia.test").pathname;
+        if (path.endsWith("/availability")) return availabilityResponse();
+        if (path.endsWith("/reservations")) {
+          posts.push({
+            key: new Headers(init?.headers).get("Idempotency-Key"),
+            body: String(init?.body),
+          });
+          return Response.json({
+            data:
+              posts.length === 1
+                ? response
+                : {
+                    reservation: { ...slot, status: "confirmed" },
+                    managementUrl,
+                  },
+          });
+        }
+        return Response.json({
+          data: { ...catalog, captcha: { captchaProvider: "disabled" } },
+        });
+      },
+    );
+
+    mountPage();
+    await chooseAvailability();
+    fireEvent.change(screen.getByLabelText("Your name"), {
+      target: { value: "Casey" },
+    });
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "casey@example.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Book appointment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your booking could not be confirmed. Retry with the same request.",
+    );
+    expect(screen.getByLabelText("Email")).toHaveValue("casey@example.test");
+    expect(
+      screen.queryByRole("heading", { name: "Appointment confirmed" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry booking" }));
+    expect(
+      await screen.findByRole("heading", { name: "Appointment confirmed" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Manage or cancel this appointment" }),
+    ).toHaveAttribute("href", managementUrl);
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.key).toBeTruthy();
+    expect(posts[1]).toEqual(posts[0]);
+  },
+);
+
 it.each([404, 410])(
   "rechecks booking options when availability reports %s",
   async (status) => {
