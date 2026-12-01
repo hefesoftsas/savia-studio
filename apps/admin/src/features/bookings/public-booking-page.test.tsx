@@ -75,6 +75,58 @@ async function chooseAvailability() {
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
+it.each(["expired-callback", "timeout-callback"] as const)(
+  "can retry verification after %s while keeping booking details",
+  async (event) => {
+    const renderWidget = vi
+      .fn<NonNullable<Window["turnstile"]>["render"]>()
+      .mockReturnValueOnce("first-widget")
+      .mockReturnValueOnce("second-widget");
+    const remove = vi.fn();
+    vi.stubGlobal("turnstile", {
+      render: renderWidget,
+      remove,
+      reset: vi.fn(),
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "https://savia.test").pathname;
+      if (path.endsWith("/availability")) return availabilityResponse();
+      return Response.json({
+        data: {
+          ...catalog,
+          captcha: { captchaProvider: "turnstile", siteKey: "test-site" },
+        },
+      });
+    });
+    mountPage();
+    await chooseAvailability();
+    const name = screen.getByLabelText("Your name");
+    const email = screen.getByLabelText("Email");
+    fireEvent.change(name, { target: { value: "Casey" } });
+    fireEvent.change(email, { target: { value: "casey@example.test" } });
+    const submit = screen.getByRole("button", { name: "Book appointment" });
+    await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(1));
+    const options = renderWidget.mock.calls[0]![1];
+    act(() => (options.callback as (proof: string) => void)("original-proof"));
+    expect(submit).toBeEnabled();
+    act(() => (options[event] as () => void)());
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Verification expired.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
+    expect(name).toHaveValue("Casey");
+    expect(email).toHaveValue("casey@example.test");
+    await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(2));
+    expect(remove).toHaveBeenCalledWith("first-widget");
+    const freshOptions = renderWidget.mock.calls[1]![1];
+    act(() =>
+      (freshOptions.callback as (proof: string) => void)("fresh-proof"),
+    );
+    expect(submit).toBeEnabled();
+  },
+);
+
 it("retries a temporarily unavailable booking link in place", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));

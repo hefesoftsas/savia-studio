@@ -172,7 +172,7 @@ The booking form pauses new submissions until the advertised minute or daily
 deadline passes. A rate-limited retry keeps any unconfirmed booking available
 for recovery with the original request key.
 
-When the form reloads its CAPTCHA after a language change or a return from the calendar, complete the new verification before submitting. If verification fails to load, **Retry verification** reloads the CAPTCHA and keeps the selected time and contact details.
+When the form reloads its CAPTCHA after a language change or a return from the calendar, complete the new verification before submitting. If verification fails to load or expires, **Retry verification** reloads the CAPTCHA and keeps the selected time and contact details.
 When verification is rejected or the daily booking limit is reached, the form
 requires fresh verification for a retry with the same booking details.
 After a timeout or server error, retrying from the review step also uses fresh

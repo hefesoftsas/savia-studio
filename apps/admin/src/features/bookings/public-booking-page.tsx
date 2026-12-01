@@ -218,14 +218,18 @@ function PublicBookingLink({ token }: { token: string }) {
         setCaptchaError("");
       }
     };
-    const failed = () => {
+    const reportIssue = (message: keyof typeof bookingMessages) => {
       if (active) {
         setCaptchaToken("");
-        setCaptchaError(
-          t("Verification could not load. Check your connection and retry."),
-        );
+        setCaptchaError(t(message));
       }
     };
+    const failed = () =>
+      reportIssue(
+        "Verification could not load. Check your connection and retry.",
+      );
+    const expired = () =>
+      reportIssue("Verification expired. Retry to continue.");
     async function mountCaptcha() {
       if (!captchaElement.current) return;
       if (activeCatalog.captcha.captchaProvider === "altcha") {
@@ -234,8 +238,9 @@ function PublicBookingLink({ token }: { token: string }) {
           `/api/public/bookings/${encodeURIComponent(token)}/challenge`,
           verified,
           (state) => {
-            if (active && state !== "verified") setCaptchaToken("");
             if (state === "error") failed();
+            else if (state === "expired") expired();
+            else if (active && state !== "verified") setCaptchaToken("");
           },
           locale,
         );
@@ -251,7 +256,8 @@ function PublicBookingLink({ token }: { token: string }) {
           language: locale,
           size: "flexible",
           callback: verified,
-          "expired-callback": () => verified(""),
+          "expired-callback": expired,
+          "timeout-callback": expired,
           "error-callback": failed,
         });
         widget = { remove: () => api.remove(id) };
