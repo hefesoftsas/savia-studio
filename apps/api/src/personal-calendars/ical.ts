@@ -6,6 +6,7 @@ import {
 import {
   compatibleLocalDateTimeInstant,
   localDayStart,
+  localTimeOffsetsNear,
 } from "../lib/local-time";
 
 export class CalendarIcalError extends Error {
@@ -24,6 +25,11 @@ export type ExpandCalendarInput = {
 };
 
 const encoder = new TextEncoder();
+const dayMs = 86_400_000;
+
+function isUtcZone(zone: string | undefined): boolean {
+  return zone === "UTC" || zone === "Z" || zone === "GMT";
+}
 
 function wallDateTime(time: ICAL.Time): string {
   return time
@@ -92,7 +98,7 @@ function toInstant(
       "Date-only value used where a timed value was expected.",
     );
   let date: Date;
-  if (tzid && (tzid === "UTC" || tzid === "Z" || tzid === "GMT")) {
+  if (isUtcZone(tzid)) {
     date = new Date(wallTimeEpoch(time));
   } else if (tzid && embeddedTimeZones.has(tzid)) {
     date = embeddedWallTimeToInstant(time);
@@ -115,6 +121,85 @@ function toInstant(
   if (!Number.isFinite(date.getTime()))
     throw new CalendarIcalError("An event date cannot be resolved.");
   return date.toISOString();
+}
+
+function embeddedOffsetsNear(zone: ICAL.Timezone, until: number): number[] {
+  const probe = ICAL.Time.fromJSDate(new Date(until + 2 * dayMs), true);
+  probe.zone = zone;
+  // Asking for the offset makes ICAL.js expand the observances through the limit.
+  probe.utcOffset();
+  const changes = zone.changes as EmbeddedZoneChange[];
+  const offsets = new Set<number>();
+  let initialOffset = changes[0]?.prevUtcOffset ?? 0;
+  for (const change of changes) {
+    const transition = wallTimeEpoch(change);
+    if (transition > until + 2 * dayMs) break;
+    if (transition < until - 2 * dayMs) initialOffset = change.utcOffset;
+    else {
+      offsets.add(change.prevUtcOffset * 1_000);
+      offsets.add(change.utcOffset * 1_000);
+    }
+  }
+  return [initialOffset * 1_000, ...offsets];
+}
+
+function prepareRecurrenceLimit(
+  master: ICAL.Event,
+  embeddedTimeZones: Set<string>,
+  expansionCutoff: number,
+  instant: (time: ICAL.Time, zone: string | undefined) => string,
+): ((time: ICAL.Time, wall: number) => boolean) | undefined {
+  const rules = master.component.getAllProperties("rrule");
+  // RFC 5545 leaves the recurrence set undefined when an event has multiple rules.
+  if (rules.length !== 1) return;
+  const rule = rules[0].getFirstValue() as ICAL.Recur;
+  const until = rule.until;
+  const zone = master.component
+    .getFirstProperty("dtstart")
+    ?.getParameter("tzid") as string | undefined;
+  if (
+    !until ||
+    until.isDate ||
+    until.zone !== ICAL.Timezone.utcTimezone ||
+    !zone ||
+    isUtcZone(zone) ||
+    master.startDate.isDate
+  )
+    return;
+
+  const utcUntil = wallTimeEpoch(until);
+  // A distant limit cannot affect this range. Avoid expanding zone transitions
+  // past the years this request needs.
+  if (utcUntil >= expansionCutoff + dayMs) return;
+  const embedded = embeddedTimeZones.has(zone);
+  let offsets: number[];
+  try {
+    offsets = embedded
+      ? embeddedOffsetsNear(master.startDate.zone, utcUntil)
+      : localTimeOffsetsNear(utcUntil, zone);
+  } catch {
+    // The normal occurrence conversion reports an unresolvable timezone.
+    return;
+  }
+  const minOffset = Math.min(...offsets);
+  const maxOffset = Math.max(...offsets);
+  const lastCertainWall = utcUntil + minOffset;
+  const lastPossibleWall = utcUntil + maxOffset;
+  // ICAL.js treats unregistered IANA zones as floating. For an embedded zone
+  // its offset choice can differ from ours in a repeated or skipped hour.
+  // Give its iterator room to reach every potentially eligible wall time.
+  const iteratorUntil = lastPossibleWall - (embedded ? minOffset : 0);
+  rule.until = ICAL.Time.fromJSDate(new Date(iteratorUntil), true);
+
+  const explicitDates = new Set(
+    master.component
+      .getAllProperties("rdate")
+      .flatMap((property) => property.getValues()),
+  );
+  return (time, wall) =>
+    wall <= lastCertainWall ||
+    explicitDates.has(time) ||
+    (wall <= lastPossibleWall && Date.parse(instant(time, zone)) <= utcUntil);
 }
 
 function overlapsRange(
@@ -143,7 +228,6 @@ function occurrenceOverlapsRange(
 
   // A day's UTC offset is less than 24 hours. Skip time zone conversion for
   // recurrence instances that cannot reach the requested range.
-  const dayMs = 86_400_000;
   if (!overlapsRange(utcStart, utcEnd, from - dayMs, to + dayMs)) return false;
   const start = localDayStart(startsAt, allDayTimeZone);
   const end = localDayStart(endsAt, allDayTimeZone);
@@ -359,11 +443,17 @@ export function expandCalendar(
   }
   let steps = 0;
   // Compare wall times with enough margin to cover any source timezone offset.
-  const originalStartCutoff = to + 2 * 86_400_000;
+  const originalStartCutoff = to + 2 * dayMs;
 
   for (const master of masters) {
     if (propertyText(master, "status") === "CANCELLED") continue;
-    let iterator = master.iterator();
+    const withinLimit = prepareRecurrenceLimit(
+      master,
+      embeddedTimeZones,
+      originalStartCutoff,
+      instant,
+    );
+    const iterator = master.iterator();
     while (true) {
       const original = iterator.next();
       if (!original) break;
@@ -371,7 +461,9 @@ export function expandCalendar(
         throw new CalendarIcalError(
           "Calendar recurrence exceeds the 100,000 step limit.",
         );
-      if (wallTimeEpoch(original) >= originalStartCutoff) break;
+      const wall = wallTimeEpoch(original);
+      if (wall >= originalStartCutoff) break;
+      if (withinLimit && !withinLimit(original, wall)) continue;
       const details = master.getOccurrenceDetails(original);
       const item = details.item as ICAL.Event;
       if (propertyText(item, "status") === "CANCELLED") continue;

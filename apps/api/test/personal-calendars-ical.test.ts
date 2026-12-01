@@ -68,6 +68,135 @@ describe("iCalendar expansion", () => {
     ]);
   });
 
+  it.each([
+    {
+      zone: "Europe/Berlin",
+      start: "20260328T090000",
+      until: "20260329T070000Z",
+      extraDate: "20260330T090000",
+      expected: [
+        "2026-03-28T08:00:00.000Z",
+        "2026-03-29T07:00:00.000Z",
+        "2026-03-30T07:00:00.000Z",
+      ],
+    },
+    {
+      zone: "America/New_York",
+      start: "20260307T090000",
+      until: "20260308T125959Z",
+      extraDate: "20260309T090000",
+      expected: ["2026-03-07T14:00:00.000Z", "2026-03-09T13:00:00.000Z"],
+    },
+  ])(
+    "compares a UTC recurrence limit in $zone and preserves explicitly added dates",
+    ({ zone, start, until, extraDate, expected }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:bounded-series",
+            `DTSTART;TZID=${zone}:${start}`,
+            `RRULE:FREQ=DAILY;UNTIL=${until}`,
+            `RDATE;TZID=${zone}:${extraDate}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: "2026-03-07T00:00:00Z",
+          to: "2026-03-31T00:00:00Z",
+          timeZone: "UTC",
+        },
+      );
+      expect(result.map((entry) => entry.startsAt)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    {
+      start: "20260329T013500",
+      interval: 50,
+      until: "20260329T011500Z",
+      from: "2026-03-29T00:00:00Z",
+      to: "2026-03-30T00:00:00Z",
+      expected: ["2026-03-29T00:35:00.000Z", "2026-03-29T01:15:00.000Z"],
+    },
+    {
+      start: "20261025T020000",
+      interval: 30,
+      until: "20261025T011500Z",
+      from: "2026-10-25T00:00:00Z",
+      to: "2026-10-26T00:00:00Z",
+      expected: ["2026-10-25T00:00:00.000Z", "2026-10-25T00:30:00.000Z"],
+    },
+  ])(
+    "keeps exactly the instances at or before UTC UNTIL around a clock change ($start)",
+    ({ start, interval, until, from, to, expected }) => {
+      const customZone = [
+        "BEGIN:VTIMEZONE",
+        "TZID:Custom/Berlin",
+        "BEGIN:STANDARD",
+        "DTSTART:20251026T030000",
+        "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+        "TZOFFSETFROM:+0200",
+        "TZOFFSETTO:+0100",
+        "END:STANDARD",
+        "BEGIN:DAYLIGHT",
+        "DTSTART:20260329T020000",
+        "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+        "TZOFFSETFROM:+0100",
+        "TZOFFSETTO:+0200",
+        "END:DAYLIGHT",
+        "END:VTIMEZONE",
+      ];
+      for (const zone of ["Europe/Berlin", "Custom/Berlin"]) {
+        const result = expandCalendar(
+          calendar(
+            [
+              ...(zone === "Custom/Berlin" ? customZone : []),
+              "BEGIN:VEVENT",
+              "UID:bounded-clock-change",
+              `DTSTART;TZID=${zone}:${start}`,
+              `RRULE:FREQ=MINUTELY;INTERVAL=${interval};UNTIL=${until}`,
+              "END:VEVENT",
+            ].join("\r\n"),
+          ),
+          { sourceId: "source", from, to, timeZone: "UTC" },
+        );
+        expect(
+          result.map((entry) => entry.startsAt),
+          zone,
+        ).toEqual(expected);
+      }
+    },
+  );
+
+  it("preserves the precedence of explicit exclusions over a UTC recurrence limit", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-precedence",
+          "DTSTART;TZID=Europe/Berlin:20260329T013500",
+          "RRULE:FREQ=MINUTELY;INTERVAL=50;UNTIL=20260329T011500Z",
+          "RDATE;TZID=Europe/Berlin:20260329T022500,20260329T040500",
+          "EXDATE;TZID=Europe/Berlin:20260329T031500,20260329T040500",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-29T00:00:00Z",
+        to: "2026-03-30T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "2026-03-29T00:35:00.000Z",
+      "2026-03-29T01:25:00.000Z",
+    ]);
+  });
+
   it("keeps all-day dates exclusive and includes events overlapping the range", () => {
     const result = expandCalendar(
       calendar(

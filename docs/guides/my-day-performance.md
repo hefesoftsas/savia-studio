@@ -160,6 +160,9 @@ time skipped when the clock moves forward uses the offset before the change,
 including for recurring events. Recurrences with an explicit end time retain
 the original event's elapsed duration. Events that specify a duration add weeks
 and days in local calendar time before adding elapsed hours, minutes, and seconds.
+For a zoned recurring event, a UTC `UNTIL` includes a recurrence whose original
+start matches that instant. Explicitly added recurrence dates can extend the
+series beyond that limit.
 Each detached change or cancellation applies to its own series.
 The newest revision of an occurrence takes precedence. When copies share a
 sequence number, `DTSTAMP` determines which copy wins. Cancelling a whole

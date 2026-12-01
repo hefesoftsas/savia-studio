@@ -24,6 +24,16 @@ export const localDateTime = (instant: number, zone: string) => {
   const get = (key: string) => p.find((v) => v.type === key)?.value ?? "";
   return `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
 };
+
+export function localTimeOffsetsNear(instant: number, zone: string): number[] {
+  const offsets = new Set<number>();
+  for (let h = -36; h <= 36; h += 6) {
+    const sample = instant + h * 3_600_000;
+    offsets.add(Date.parse(`${localDateTime(sample, zone)}Z`) - sample);
+  }
+  return [...offsets];
+}
+
 function localDateTimeCandidates(dateTime: string, zone: string) {
   const wall = Date.parse(`${dateTime}Z`);
   if (
@@ -32,12 +42,7 @@ function localDateTimeCandidates(dateTime: string, zone: string) {
   )
     return [];
 
-  const offsets = new Set<number>();
-  for (let h = -36; h <= 36; h += 6) {
-    const sample = wall + h * 3600000;
-    offsets.add(Date.parse(`${localDateTime(sample, zone)}Z`) - sample);
-  }
-  return [...offsets].map((offset) => {
+  return localTimeOffsetsNear(wall, zone).map((offset) => {
     const instant = wall - offset;
     return { instant, localTime: localDateTime(instant, zone) };
   });
