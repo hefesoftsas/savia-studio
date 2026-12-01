@@ -49,6 +49,17 @@ server does not specify a deadline. The wait message disappears when the
 deadline passes. If the previous result is still unknown, the page prompts
 the visitor to retry with the same details.
 
+If another signup for the address is still creating its unverified account,
+the page offers the same retry. The current request keeps its verification
+proof while the earlier signup finishes or releases the temporary account.
+
+A signup interrupted while saving the account can resume with the same request
+after its 90-second processing lease expires. Savia reuses the matching
+profile and password credentials. If email delivery was interrupted, a retry
+can send another verification message. If the verification link already worked,
+the matching account can recover at password sign-in after the lease expires,
+even after cleanup processes the expired signup attempt.
+
 A successful submission displays the same email confirmation for new and existing addresses. New accounts start unverified with the authentication role `user`, no session and no tenant membership. Existing accounts are neither modified nor given a new membership. The native email verification link lasts 15 minutes; verification alone does not create a session.
 
 On the first verified password sign-in, Savia rechecks the current registration revision, tenant activity and SSO policy, then atomically creates a **Viewer** membership under the tenant's active-user quota. A quota or service failure issues no session and leaves the pending account recoverable. Existing MFA requirements still apply. Finalization is idempotent and clients cannot select additional permissions.

@@ -2,6 +2,7 @@ import { registerPublicTenantRegistrationRoutes } from "../../api/src/tenant-reg
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { createAuthHandler } from "../../auth/src/index";
+import { cleanupPasswordRegistrations } from "../../auth/src/email-registration";
 import { openPostgresDatabase } from "../src/postgres/database";
 import { migratePostgres } from "../src/postgres/migrations";
 import { postgresTestUrl, withPostgresFixture } from "./postgres-fixture";
@@ -10,7 +11,7 @@ import { registerEmailRegistrationRoutes } from "../../api/src/tenant-registrati
 import type { SMTPEmail } from "../../auth/src/smtp";
 
 it.skipIf(!postgresTestUrl)(
-  "completes native PostgreSQL verified registration with Viewer access",
+  "recovers a native PostgreSQL signup and completes verified Viewer registration",
   async () => {
     await withPostgresFixture(async (core, url) => {
       await migratePostgres({
@@ -35,24 +36,28 @@ it.skipIf(!postgresTestUrl)(
           .run();
         let api: ReturnType<typeof createApiShell>;
         let mail: SMTPEmail | undefined;
-        const auth = createAuthHandler(
-          {
-            AUTH_DB: db,
-            BETTER_AUTH_BOOTSTRAP_EMAIL: "bootstrap-native@example.test",
-            BETTER_AUTH_BOOTSTRAP_PASSWORD: "Native-bootstrap-password-1234",
-            BETTER_AUTH_URL: origin,
-            BETTER_AUTH_SECRET: "native-registration-test-secret",
-            SAVIA_API_RESOURCE: origin,
-            SAVIA_INTERNAL_BRIDGE_KEY: "native-registration",
-            SAVIA_IDENTITY: { fetch: async (request) => api.fetch(request) },
+        let beforeNextDelivery: (() => Promise<void>) | undefined;
+        const authEnvironment = {
+          AUTH_DB: db,
+          BETTER_AUTH_BOOTSTRAP_EMAIL: "bootstrap-native@example.test",
+          BETTER_AUTH_BOOTSTRAP_PASSWORD: "Native-bootstrap-password-1234",
+          BETTER_AUTH_URL: origin,
+          BETTER_AUTH_SECRET: "native-registration-test-secret",
+          SAVIA_API_RESOURCE: origin,
+          SAVIA_INTERNAL_BRIDGE_KEY: "native-registration",
+          SAVIA_IDENTITY: {
+            fetch: async (request: Request) => api.fetch(request),
           },
-          {
-            database: db.pool,
-            sendTransactionalEmail: async (email) => {
-              mail = email;
-            },
+        };
+        const auth = createAuthHandler(authEnvironment, {
+          database: db.pool,
+          sendTransactionalEmail: async (email) => {
+            const beforeDelivery = beforeNextDelivery;
+            beforeNextDelivery = undefined;
+            await beforeDelivery?.();
+            mail = email;
           },
-        );
+        });
         api = createApiShell(core, undefined, auth);
         registerEmailRegistrationRoutes(api, core, auth, "native-registration");
         registerPublicTenantRegistrationRoutes(
@@ -118,20 +123,76 @@ it.skipIf(!postgresTestUrl)(
           revision: settings.revision,
           origin: "https://native.savia-native.test",
         };
-        const started = await auth.fetch(
-          new Request(`${origin}/_internal/email-registration/start`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
+        const start = (attemptId = body.attemptId) =>
+          auth.fetch(
+            new Request(`${origin}/_internal/email-registration/start`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ ...body, attemptId }),
+            }),
+          );
+        let finishFirstDelivery!: () => void;
+        const firstDeliveryStarted = new Promise<void>((resolve) => {
+          beforeNextDelivery = async () => {
+            resolve();
+            await new Promise<void>((finish) => {
+              finishFirstDelivery = finish;
+            });
+            throw new Error("Temporary mail delivery failure");
+          };
+        });
+        const firstAttempt = start(crypto.randomUUID());
+        await Promise.race([
+          firstDeliveryStarted,
+          firstAttempt.then(({ status }) => {
+            throw new Error(`First signup stopped before delivery (${status})`);
           }),
-        );
+        ]);
+        try {
+          expect((await start()).status).toBe(503);
+        } finally {
+          finishFirstDelivery();
+          expect((await firstAttempt).status).toBe(503);
+        }
+        const started = await start();
         expect(started.status, await started.clone().text()).toBe(200);
         expect(mail).toBeDefined();
+        await db.batch([
+          db
+            .prepare(
+              "UPDATE pending_password_registration SET status='creating' WHERE id=?",
+            )
+            .bind(body.attemptId),
+          db
+            .prepare(
+              "INSERT INTO pending_password_registration_leases(attempt_id,lease_token,lease_until) VALUES(?,?,?)",
+            )
+            .bind(body.attemptId, "interrupted", Date.now() - 1),
+        ]);
+        mail = undefined;
+        const resumed = await start();
+        expect(resumed.status, await resumed.clone().text()).toBe(200);
+        expect(mail).toBeDefined();
+        expect(
+          await db
+            .prepare('SELECT count(*) AS count FROM "account" WHERE "userId"=?')
+            .bind(`email-${body.attemptId}`)
+            .first<number>("count"),
+        ).toBe(1);
+        // The retry may also be interrupted between mail delivery and its
+        // status update. Password sign-in can recover after verification.
+        await db
+          .prepare(
+            "UPDATE pending_password_registration SET status='creating',expires_at=? WHERE id=?",
+          )
+          .bind(Date.now() - 1, body.attemptId)
+          .run();
         const verificationUrl = new URL(
           mail!.text.match(/https?:\/\/[^\s]+token=[^\s]+/)![0],
         );
         verificationUrl.searchParams.delete("callbackURL");
         expect((await auth.fetch(new Request(verificationUrl))).ok).toBe(true);
+        await cleanupPasswordRegistrations(authEnvironment);
         const signedIn = await auth.fetch(
           new Request(`${origin}/api/auth/sign-in/email`, {
             method: "POST",
