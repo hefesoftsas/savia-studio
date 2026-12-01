@@ -1,3 +1,4 @@
+import { dialectFor } from "@savia/db/dialect";
 import type { createBookingCalendarAdapter } from "./calendar";
 import { readBooking, readSettings, readGrant } from "./repository";
 import { formatBookingEmail } from "./email";
@@ -236,7 +237,7 @@ export async function runBookingJobs(
           if (externalId)
             await db
               .prepare(
-                "UPDATE tenant_bookings SET external_id=? WHERE tenant_id=? AND id=? AND external_id IS ? AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)",
+                `UPDATE tenant_bookings SET external_id=? WHERE tenant_id=? AND id=? AND external_id ${dialectFor(db).nullSafeEqual} ? AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)`,
               )
               .bind(
                 externalId,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { runBookingJobs } from "../../api/src/bookings/jobs";
 import { cleanupBookingAdmissions } from "../../api/src/bookings/public-policy";
 import { migratePostgres } from "../src/postgres/migrations";
 import {
@@ -162,6 +163,72 @@ live("native PostgreSQL tenant booking integration", () => {
       ).toBeNull();
     });
   });
+
+  it.each([null, "old-outlook-id"])(
+    "persists a recovered Outlook ID over the previous ID %s",
+    async (previousId) => {
+      await withPostgresFixture(async (db, connectionString) => {
+        await migratePostgres({
+          connectionString,
+          schema: "savia_core",
+          directory: coreDirectory,
+          seed: false,
+        });
+        const tenantId = 995021;
+        const bookingId = randomUUID();
+        const now = Date.parse("2026-10-04T12:00:00Z");
+        await db.batch([
+          db
+            .prepare(
+              "INSERT INTO tenants(id,id_slug,name,is_active,created_at,updated_at,kind) VALUES(?,'recovery-test','Recovery test',1,'now','now','commercial')",
+            )
+            .bind(tenantId),
+          db.prepare(
+            "INSERT INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES('principal','test','principal','professional@example.test','Professional',1,'now','now')",
+          ),
+          db
+            .prepare(
+              "INSERT INTO identity_tenant_membership(id,principal_id,tenant_id,role,is_active,created_at,updated_at) VALUES('membership','principal',?,'operator',1,'now','now')",
+            )
+            .bind(tenantId),
+          db
+            .prepare(
+              "INSERT INTO tenant_booking_calendar_grants(tenant_id,principal_id,provider,connection_id) VALUES(?,'principal','outlook','outlook-connection')",
+            )
+            .bind(tenantId),
+          db
+            .prepare(
+              "INSERT INTO tenant_bookings(id,tenant_id,professional_id,principal_id,service_id,service_name,professional_name,starts_at,ends_at,buffer_minutes,customer_name,customer_email,manage_token,request_key,request_hash,status,version,calendar_provider,calendar_connection_id,external_id,created_at) VALUES(?,?,'pro','principal','service','Consultation','Professional','2026-10-05T10:00:00.000Z','2026-10-05T10:30:00.000Z',0,'Customer','customer@example.test','manage','request','hash','confirmed',1,'outlook','outlook-connection',?,'now')",
+            )
+            .bind(bookingId, tenantId, previousId),
+          db
+            .prepare(
+              "INSERT INTO tenant_booking_jobs(id,tenant_id,booking_id,revision,kind,due_at) VALUES('calendar-job',?,?,1,'calendar',?)",
+            )
+            .bind(tenantId, bookingId, now),
+        ]);
+
+        const report = await runBookingJobs(db as unknown as D1Database, {
+          now: () => now,
+          publicOrigin: "https://example.test",
+          calendar: {
+            busy: async () => [],
+            sync: async (input) => {
+              expect(input.externalId).toBe(previousId);
+              return { externalId: "recovered-outlook-id", conference: null };
+            },
+          },
+        });
+        expect(
+          await db
+            .prepare("SELECT external_id FROM tenant_bookings WHERE id=?")
+            .bind(bookingId)
+            .first(),
+        ).toEqual({ external_id: "recovered-outlook-id" });
+        expect(report).toEqual({ completed: 1, failed: 0, skipped: 0 });
+      });
+    },
+  );
 
   it("serializes a worker lease against a stale reservation mutation", async () => {
     await withPostgresFixture(async (_db, connectionString) => {
