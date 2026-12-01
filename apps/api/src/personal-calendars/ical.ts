@@ -32,34 +32,50 @@ function wallDateTime(time: ICAL.Time): string {
     .replace(/Z$/, "");
 }
 
-type EmbeddedZoneChange = Pick<
+type CalendarDateTimeFields = Pick<
   ICAL.Time,
   "year" | "month" | "day" | "hour" | "minute" | "second"
-> & { utcOffset: number; prevUtcOffset: number };
+>;
+
+function wallTimeEpoch({
+  year,
+  month,
+  day,
+  hour,
+  minute,
+  second,
+}: CalendarDateTimeFields): number {
+  if (year < 0 || year >= 100)
+    return Date.UTC(year, month - 1, day, hour, minute, second);
+
+  // Date.UTC otherwise treats years 0000–0099 as 1900–1999.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.setUTCHours(hour, minute, second);
+}
+
+type EmbeddedZoneChange = CalendarDateTimeFields & {
+  utcOffset: number;
+  prevUtcOffset: number;
+};
 
 function embeddedWallTimeToInstant(time: ICAL.Time): Date {
-  const date = time.toJSDate();
-  const wall = Date.parse(`${wallDateTime(time)}Z`);
+  const wall = wallTimeEpoch(time);
+  const defaultOffset = time.utcOffset() * 1_000;
   // ICAL.js expands the embedded timezone into transitions with UTC fields.
   // The offset before the transition applies to both gaps and repeated times.
   const changes = time.zone.changes as EmbeddedZoneChange[];
   for (let index = changes.length - 1; index >= 0; index--) {
     const change = changes[index];
-    const transition = Date.UTC(
-      change.year,
-      change.month - 1,
-      change.day,
-      change.hour,
-      change.minute,
-      change.second,
-    );
+    const transition = wallTimeEpoch(change);
     const priorOffset = change.prevUtcOffset * 1_000;
     const before = transition + priorOffset;
     const after = transition + change.utcOffset * 1_000;
     if (wall < Math.min(before, after)) continue;
-    return wall < Math.max(before, after) ? new Date(wall - priorOffset) : date;
+    if (wall < Math.max(before, after)) return new Date(wall - priorOffset);
+    break;
   }
-  return date;
+  return new Date(wall - defaultOffset);
 }
 
 function toInstant(
@@ -77,7 +93,7 @@ function toInstant(
     );
   let date: Date;
   if (tzid && (tzid === "UTC" || tzid === "Z" || tzid === "GMT")) {
-    date = time.toJSDate();
+    date = new Date(wallTimeEpoch(time));
   } else if (tzid && embeddedTimeZones.has(tzid)) {
     date = embeddedWallTimeToInstant(time);
   } else {
@@ -342,8 +358,8 @@ export function expandCalendar(
     return { startsAt, endsAt, allDay: false, timeZone };
   }
   let steps = 0;
-  // The iterator yields Unix seconds. Allow for the source timezone offset.
-  const originalStartCutoffSeconds = to / 1_000 + 2 * 86_400;
+  // Compare wall times with enough margin to cover any source timezone offset.
+  const originalStartCutoff = to + 2 * 86_400_000;
 
   for (const master of masters) {
     if (propertyText(master, "status") === "CANCELLED") continue;
@@ -355,7 +371,7 @@ export function expandCalendar(
         throw new CalendarIcalError(
           "Calendar recurrence exceeds the 100,000 step limit.",
         );
-      if (original.toUnixTime() >= originalStartCutoffSeconds) break;
+      if (wallTimeEpoch(original) >= originalStartCutoff) break;
       const details = master.getOccurrenceDetails(original);
       const item = details.item as ICAL.Event;
       if (propertyText(item, "status") === "CANCELLED") continue;

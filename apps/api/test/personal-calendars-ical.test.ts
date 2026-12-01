@@ -526,45 +526,57 @@ describe("iCalendar expansion", () => {
     },
   );
 
-  it("uses the offset before a skipped wall time in an embedded timezone", () => {
-    const result = expandCalendar(
-      calendar(
-        [
-          "BEGIN:VTIMEZONE",
-          "TZID:Custom/Seasonal",
-          "BEGIN:DAYLIGHT",
-          "DTSTART:20260329T020000",
-          "TZOFFSETFROM:+0100",
-          "TZOFFSETTO:+0200",
-          "END:DAYLIGHT",
-          "BEGIN:STANDARD",
-          "DTSTART:20261025T030000",
-          "TZOFFSETFROM:+0200",
-          "TZOFFSETTO:+0100",
-          "END:STANDARD",
-          "END:VTIMEZONE",
-          "BEGIN:VEVENT",
-          "UID:embedded-gap",
-          "DTSTART;TZID=Custom/Seasonal:20260329T023000",
-          "DTEND;TZID=Custom/Seasonal:20260329T040000",
-          "END:VEVENT",
-        ].join("\r\n"),
-      ),
-      {
-        sourceId: "source",
-        from: "2026-03-29T00:00:00Z",
-        to: "2026-03-30T00:00:00Z",
-        timeZone: "UTC",
-      },
-    );
-    expect(result).toMatchObject([
-      {
-        startsAt: "2026-03-29T01:30:00.000Z",
-        endsAt: "2026-03-29T02:00:00.000Z",
-        timeZone: "Custom/Seasonal",
-      },
-    ]);
-  });
+  it.each(["2026", "0050"])(
+    "uses the offset before a skipped wall time in an embedded timezone in %s",
+    (year) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VTIMEZONE",
+            "TZID:Custom/Seasonal",
+            "BEGIN:DAYLIGHT",
+            `DTSTART:${year}0329T020000`,
+            "TZOFFSETFROM:+0100",
+            "TZOFFSETTO:+0200",
+            "END:DAYLIGHT",
+            "BEGIN:STANDARD",
+            `DTSTART:${year}1025T030000`,
+            "TZOFFSETFROM:+0200",
+            "TZOFFSETTO:+0100",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "UID:embedded-gap",
+            `DTSTART;TZID=Custom/Seasonal:${year}0329T023000`,
+            `DTEND;TZID=Custom/Seasonal:${year}0329T040000`,
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:utc",
+            `DTSTART:${year}0329T040000Z`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: `${year}-03-29T00:00:00Z`,
+          to: `${year}-03-30T00:00:00Z`,
+          timeZone: "UTC",
+        },
+      );
+      expect(result).toMatchObject([
+        {
+          startsAt: `${year}-03-29T01:30:00.000Z`,
+          endsAt: `${year}-03-29T02:00:00.000Z`,
+          timeZone: "Custom/Seasonal",
+        },
+        {
+          startsAt: `${year}-03-29T04:00:00.000Z`,
+          endsAt: `${year}-03-29T04:00:00.000Z`,
+          timeZone: "UTC",
+        },
+      ]);
+    },
+  );
 
   it("keeps a skipped recurrence and preserves its duration and occurrence count", () => {
     const result = expandCalendar(
