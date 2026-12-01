@@ -645,17 +645,15 @@ function AppContent({
       getSessionGeneration() === generation &&
       !getSessionReadsPaused() &&
       opensMyDay(window.location);
-    void appServices.authSession
-      ?.getAccessToken?.()
-      .then(async (token) => {
-        if (!token || !isCurrentOpening()) return;
-        const layout =
-          await appServices.userPreferences?.prefetchMyDayWidgets?.();
-        if (layout && isCurrentOpening()) {
-          await prefetchWidgetCatalogs(appServices.apiClient, layout.widgets);
-        }
-      })
-      .catch(() => undefined);
+    void (async () => {
+      const token = await appServices.authSession?.getAccessToken?.();
+      if (!token || !isCurrentOpening()) return;
+      const layout =
+        await appServices.userPreferences?.prefetchMyDayWidgets?.();
+      if (layout && isCurrentOpening()) {
+        await prefetchWidgetCatalogs(appServices.apiClient, layout.widgets);
+      }
+    })().catch(() => undefined);
     return () => {
       active = false;
     };
