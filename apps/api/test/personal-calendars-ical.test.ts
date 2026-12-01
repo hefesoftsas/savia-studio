@@ -486,6 +486,148 @@ describe("iCalendar expansion", () => {
     ]);
   });
 
+  it.each([
+    {
+      zone: "Europe/Berlin",
+      start: "20260329T023000",
+      end: "20260329T040000",
+      from: "2026-03-29T00:00:00Z",
+      to: "2026-03-30T00:00:00Z",
+      utcStart: "2026-03-29T01:30:00.000Z",
+      utcEnd: "2026-03-29T02:00:00.000Z",
+    },
+    {
+      zone: "Australia/Lord_Howe",
+      start: "20261004T021515",
+      end: "20261004T030000",
+      from: "2026-10-03T12:00:00Z",
+      to: "2026-10-04T12:00:00Z",
+      utcStart: "2026-10-03T15:45:15.000Z",
+      utcEnd: "2026-10-03T16:00:00.000Z",
+    },
+  ])(
+    "uses the offset before a skipped wall time in $zone",
+    ({ zone, start, end, from, to, utcStart, utcEnd }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:clock-gap",
+            `DTSTART;TZID=${zone}:${start}`,
+            `DTEND;TZID=${zone}:${end}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        { sourceId: "source", from, to, timeZone: "UTC" },
+      );
+      expect(result).toMatchObject([
+        { startsAt: utcStart, endsAt: utcEnd, timeZone: zone },
+      ]);
+    },
+  );
+
+  it("uses the offset before a skipped wall time in an embedded timezone", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VTIMEZONE",
+          "TZID:Custom/Seasonal",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:20260329T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "END:DAYLIGHT",
+          "BEGIN:STANDARD",
+          "DTSTART:20261025T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "END:STANDARD",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:embedded-gap",
+          "DTSTART;TZID=Custom/Seasonal:20260329T023000",
+          "DTEND;TZID=Custom/Seasonal:20260329T040000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-29T00:00:00Z",
+        to: "2026-03-30T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-29T01:30:00.000Z",
+        endsAt: "2026-03-29T02:00:00.000Z",
+        timeZone: "Custom/Seasonal",
+      },
+    ]);
+  });
+
+  it("keeps a skipped recurrence and preserves its duration and occurrence count", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:recurring-gap",
+          "DTSTART;TZID=Europe/Berlin:20260328T023000",
+          "DURATION:PT1H",
+          "RRULE:FREQ=DAILY;COUNT=3",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-01T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-28T01:30:00.000Z",
+        endsAt: "2026-03-28T02:30:00.000Z",
+      },
+      {
+        id: "source:recurring-gap:2026-03-29T02:30:00",
+        startsAt: "2026-03-29T01:30:00.000Z",
+        endsAt: "2026-03-29T02:30:00.000Z",
+      },
+      {
+        startsAt: "2026-03-30T00:30:00.000Z",
+        endsAt: "2026-03-30T01:30:00.000Z",
+      },
+    ]);
+  });
+
+  it("adds calendar days before elapsed hours across a clock change", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:nominal-duration",
+          "DTSTART;TZID=Europe/Berlin:20260328T013000",
+          "DURATION:P1DT2H",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-03-30T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-28T00:30:00.000Z",
+        endsAt: "2026-03-29T02:30:00.000Z",
+      },
+    ]);
+  });
+
   it("resolves start and end times in their own zones", () => {
     const result = expandCalendar(
       calendar(

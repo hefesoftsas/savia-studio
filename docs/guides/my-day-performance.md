@@ -154,10 +154,13 @@ Subscriptions use a five-minute freshness window, conditional HTTP validators,
 and bounded server fetch/parsing. Ordinary range reads reuse fresh bodies and
 expand only the requested occurrences. Manual Synchronize bypasses freshness.
 Revision checks stop old upstream responses from replacing edited/deleted rows.
-Imported event start and end times use their declared zones. When the clock
-moves back, a repeated wall time uses its first occurrence, including in feeds
-with embedded timezone definitions. When an event supplies an explicit end
-time, recurrences retain its elapsed duration across clock changes. Each detached change or cancellation applies to its own series.
+Imported event start and end times use their declared zones, including embedded
+timezone definitions. A repeated wall time uses its first occurrence. A wall
+time skipped when the clock moves forward uses the offset before the change,
+including for recurring events. Recurrences with an explicit end time retain
+the original event's elapsed duration. Events that specify a duration add weeks
+and days in local calendar time before adding elapsed hours, minutes, and seconds.
+Each detached change or cancellation applies to its own series.
 The newest revision of an occurrence takes precedence. When copies share a
 sequence number, `DTSTAMP` determines which copy wins. Cancelling a whole
 series removes its moved occurrences from the agenda and frees their time in

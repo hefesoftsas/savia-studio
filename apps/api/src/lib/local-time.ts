@@ -24,19 +24,39 @@ export const localDateTime = (instant: number, zone: string) => {
   const get = (key: string) => p.find((v) => v.type === key)?.value ?? "";
   return `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
 };
-export function localDateTimeInstants(
-  dateTime: string,
-  zone: string,
-): number[] {
-  const wall = Date.parse(`${dateTime}Z`),
-    offsets = new Set<number>();
+function localDateTimeCandidates(dateTime: string, zone: string) {
+  const wall = Date.parse(`${dateTime}Z`);
+  if (
+    !Number.isFinite(wall) ||
+    new Date(wall).toISOString() !== `${dateTime}.000Z`
+  )
+    return [];
+
+  const offsets = new Set<number>();
   for (let h = -36; h <= 36; h += 6) {
     const sample = wall + h * 3600000;
     offsets.add(Date.parse(`${localDateTime(sample, zone)}Z`) - sample);
   }
-  return [...offsets]
-    .map((o) => wall - o)
-    .filter((v) => localDateTime(v, zone) === dateTime);
+  return [...offsets].map((offset) => {
+    const instant = wall - offset;
+    return { instant, localTime: localDateTime(instant, zone) };
+  });
+}
+
+/** Select the first repeated time, or use the offset before a clock gap. */
+export function compatibleLocalDateTimeInstant(
+  dateTime: string,
+  zone: string,
+): number | null {
+  const candidates = localDateTimeCandidates(dateTime, zone);
+  const matches = candidates.filter(({ localTime }) => localTime === dateTime);
+  if (matches.length) return Math.min(...matches.map(({ instant }) => instant));
+
+  // Applying the pre-gap offset lands on the nearest later wall time.
+  const after = candidates
+    .filter(({ localTime }) => localTime > dateTime)
+    .sort((left, right) => left.localTime.localeCompare(right.localTime));
+  return after[0]?.instant ?? null;
 }
 
 export function localInstants(
@@ -44,7 +64,10 @@ export function localInstants(
   time: string,
   zone: string,
 ): number[] {
-  return localDateTimeInstants(`${date}T${time}:00`, zone);
+  const dateTime = `${date}T${time}:00`;
+  return localDateTimeCandidates(dateTime, zone)
+    .filter(({ localTime }) => localTime === dateTime)
+    .map(({ instant }) => instant);
 }
 
 /** Reject both missing and repeated wall times rather than choosing a DST side. */

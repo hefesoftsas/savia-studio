@@ -3,7 +3,10 @@ import {
   calendarLimits,
   type CalendarOccurrence,
 } from "@savia/studio-shared/calendar-contracts";
-import { localDateTimeInstants, localDayStart } from "../lib/local-time";
+import {
+  compatibleLocalDateTimeInstant,
+  localDayStart,
+} from "../lib/local-time";
 
 export class CalendarIcalError extends Error {
   constructor(message: string) {
@@ -22,16 +25,11 @@ export type ExpandCalendarInput = {
 
 const encoder = new TextEncoder();
 
-function wallTimeToInstant(time: ICAL.Time, timeZone: string): Date {
-  const dateTime = time
+function wallDateTime(time: ICAL.Time): string {
+  return time
     .toString()
     .replace(/^\d+/, (year) => year.padStart(4, "0"))
     .replace(/Z$/, "");
-  const matches = localDateTimeInstants(dateTime, timeZone);
-  if (matches.length) return new Date(Math.min(...matches));
-  throw new CalendarIcalError(
-    `An event uses a nonexistent local time in ${timeZone}.`,
-  );
 }
 
 type EmbeddedZoneChange = Pick<
@@ -41,9 +39,9 @@ type EmbeddedZoneChange = Pick<
 
 function embeddedWallTimeToInstant(time: ICAL.Time): Date {
   const date = time.toJSDate();
-  const instant = date.getTime();
+  const wall = Date.parse(`${wallDateTime(time)}Z`);
   // ICAL.js expands the embedded timezone into transitions with UTC fields.
-  // Its selected instant can fall in the second copy of a repeated interval.
+  // The offset before the transition applies to both gaps and repeated times.
   const changes = time.zone.changes as EmbeddedZoneChange[];
   for (let index = changes.length - 1; index >= 0; index--) {
     const change = changes[index];
@@ -55,11 +53,11 @@ function embeddedWallTimeToInstant(time: ICAL.Time): Date {
       change.minute,
       change.second,
     );
-    if (instant < transition) continue;
-    const overlap = (change.prevUtcOffset - change.utcOffset) * 1_000;
-    return overlap > 0 && instant < transition + overlap
-      ? new Date(instant - overlap)
-      : date;
+    const priorOffset = change.prevUtcOffset * 1_000;
+    const before = transition + priorOffset;
+    const after = transition + change.utcOffset * 1_000;
+    if (wall < Math.min(before, after)) continue;
+    return wall < Math.max(before, after) ? new Date(wall - priorOffset) : date;
   }
   return date;
 }
@@ -91,7 +89,12 @@ function toInstant(
         `The event timezone ${zone} cannot be resolved.`,
       );
     }
-    date = wallTimeToInstant(time, zone);
+    const instant = compatibleLocalDateTimeInstant(wallDateTime(time), zone);
+    if (instant === null)
+      throw new CalendarIcalError(
+        `An event date in ${zone} cannot be resolved.`,
+      );
+    date = new Date(instant);
   }
   if (!Number.isFinite(date.getTime()))
     throw new CalendarIcalError("An event date cannot be resolved.");
@@ -290,7 +293,7 @@ export function expandCalendar(
       ?.getParameter("tzid") as string | undefined;
     const startsAt = instant(start, startZone);
     const endProperty = event.component.getFirstProperty("dtend");
-    let endsAt: string;
+    let endsAt = startsAt;
     if (endProperty) {
       // DTEND defines the elapsed duration of this event and its recurrences.
       let duration = explicitDurations.get(event);
@@ -305,7 +308,30 @@ export function expandCalendar(
       }
       endsAt = new Date(Date.parse(startsAt) + duration).toISOString();
     } else {
-      endsAt = instant(end, startZone);
+      const duration = event.component.getFirstPropertyValue(
+        "duration",
+      ) as ICAL.Duration | null;
+      if (duration) {
+        // Weeks and days are calendar units. Add smaller units to the resulting instant.
+        let anchor = startsAt;
+        if (duration.weeks || duration.days) {
+          const day = start.clone();
+          day.addDuration(
+            ICAL.Duration.fromData({
+              weeks: duration.weeks,
+              days: duration.days,
+              isNegative: duration.isNegative,
+            }),
+          );
+          anchor = instant(day, startZone);
+        }
+        const seconds =
+          duration.hours * 3_600 + duration.minutes * 60 + duration.seconds;
+        endsAt = new Date(
+          Date.parse(anchor) +
+            (duration.isNegative ? -seconds : seconds) * 1_000,
+        ).toISOString();
+      }
     }
 
     const timeZone =
