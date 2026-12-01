@@ -75,6 +75,57 @@ const deletionMessages = {
   ],
 } as const;
 
+const bulkMessages = {
+  selectAll: ["Seleccionar todos", "Select all", "Selecionar todos"],
+  selectVisible: [
+    "Seleccionar visibles",
+    "Select visible",
+    "Selecionar visíveis",
+  ],
+  selectedCount: [
+    "%{count} seleccionados",
+    "%{count} selected",
+    "%{count} selecionados",
+  ],
+  clearSelection: ["Limpiar selección", "Clear selection", "Limpar seleção"],
+  disableSelected: [
+    "Desactivar seleccionados",
+    "Disable selected",
+    "Desativar selecionados",
+  ],
+  deleteSelected: [
+    "Eliminar del espacio",
+    "Delete from workspace",
+    "Excluir do espaço",
+  ],
+  deleteAll: ["Eliminar todos", "Delete all", "Excluir todos"],
+  selectPlugin: [
+    "Seleccionar %{label}",
+    "Select %{label}",
+    "Selecionar %{label}",
+  ],
+  bulkDeleteTitle: [
+    "Eliminar %{count} plugins del espacio",
+    "Delete %{count} plugins from workspace",
+    "Excluir %{count} plugins do espaço",
+  ],
+  bulkDeleteSingleTitle: [
+    "Eliminar %{label} del espacio",
+    "Delete %{label} from workspace",
+    "Excluir %{label} do espaço",
+  ],
+  bulkDeleteDescription: [
+    "Se desactivarán si están activos y se eliminarán de este espacio %{count} plugins, junto con sus pantallas y colecciones propias del menú lateral. El catálogo compartido (R2) se conserva salvo que marques la opción inferior. Esta acción no se puede deshacer.",
+    "This deactivates any active selections and permanently removes %{count} plugins from this workspace, along with their owned screens and collections from the sidebar. The shared catalog (R2) stays intact unless checked below. This cannot be undone.",
+    "Isso desativará os selecionados ativos e excluirá permanentemente %{count} plugins deste espaço, junto com suas telas e coleções próprias do menu lateral. O catálogo compartilhado (R2) é preservado salvo se você marcar a opção abaixo. Esta ação não pode ser desfeita.",
+  ],
+  bulkDeleteConfirm: [
+    "Eliminar del espacio",
+    "Delete from workspace",
+    "Excluir do espaço",
+  ],
+} as const;
+
 type StoreManifest = {
   id: string;
   version: string;
@@ -181,6 +232,7 @@ export default function PluginStoreManager({
 }) {
   const t = useMessages(automationMessages);
   const deleteT = useMessages(deletionMessages);
+  const bulkT = useMessages(bulkMessages);
   const ideT = useMessages(pluginIdeMessages);
   const navigate = useNavigate();
   const locale = useAppLocale();
@@ -210,10 +262,21 @@ export default function PluginStoreManager({
     version?: string;
   } | null>(null);
   const [deleteFromRegistry, setDeleteFromRegistry] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkDeleteGroups, setBulkDeleteGroups] = useState<
+    GroupedPlugin[] | null
+  >(null);
+  const [bulkDeleteFromRegistry, setBulkDeleteFromRegistry] = useState(false);
 
   function confirmDeletion(group: GroupedPlugin, version?: string) {
     setDeleteFromRegistry(canDeleteFromRegistry);
     setDeleteTarget({ group, version });
+  }
+
+  function confirmBulkDeletion(groups: GroupedPlugin[]) {
+    if (!groups.length) return;
+    setBulkDeleteFromRegistry(false);
+    setBulkDeleteGroups(groups);
   }
 
   const message = (reason: unknown) =>
@@ -262,6 +325,7 @@ export default function PluginStoreManager({
         setInventoryReady(false);
         setOpenPluginId(null);
         setDeleteTarget(null);
+        setBulkDeleteGroups(null);
         setError(message(reason));
       }
       throw reason;
@@ -276,13 +340,18 @@ export default function PluginStoreManager({
     if (await reload()) {
       setOpenPluginId(null);
       setDeleteTarget(null);
+      setBulkDeleteGroups(null);
     }
   }
 
   const remoteChanges = useRealtimeRefresh({
     topics: ["studio"],
     tenantId: getStudioRuntime().tenantId,
-    blocked: mutationPending || openPluginId !== null || deleteTarget !== null,
+    blocked:
+      mutationPending ||
+      openPluginId !== null ||
+      deleteTarget !== null ||
+      bulkDeleteGroups !== null,
     refresh: reloadRemoteChanges,
     accepts: (event) => event.collection === "objects",
   });
@@ -432,10 +501,69 @@ export default function PluginStoreManager({
 
   const isFiltering = query.trim() !== "" || statusFilter !== "all";
 
+  const groupIds = useMemo(
+    () => new Set(grouped.map((group) => group.id)),
+    [grouped],
+  );
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => groupIds.has(id)),
+    [selectedIds, groupIds],
+  );
+  const selectedSet = useMemo(
+    () => new Set(validSelectedIds),
+    [validSelectedIds],
+  );
+  const filteredIds = useMemo(
+    () => filtered.map((group) => group.id),
+    [filtered],
+  );
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every((id) => selectedSet.has(id));
+  const someFilteredSelected = filteredIds.some((id) => selectedSet.has(id));
+  const selectedGroups = useMemo(
+    () => grouped.filter((group) => selectedSet.has(group.id)),
+    [grouped, selectedSet],
+  );
+  const selectedActiveIds = useMemo(
+    () =>
+      selectedGroups
+        .filter((group) => isActive(group.latest))
+        .map((group) => group.id),
+    [selectedGroups],
+  );
+
+  function togglePluginSelection(id: string, checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = prev.filter(
+        (itemId) => groupIds.has(itemId) && itemId !== id,
+      );
+      if (checked) next.push(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllFiltered() {
+    const filteredSet = new Set(filteredIds);
+    if (allFilteredSelected) {
+      setSelectedIds(validSelectedIds.filter((id) => !filteredSet.has(id)));
+      return;
+    }
+    setSelectedIds([...new Set([...validSelectedIds, ...filteredIds])]);
+  }
+
   function clearFilters() {
     setQuery("");
     setStatusFilter("all");
   }
+
+  const bulkDeleteSingleLabel =
+    bulkDeleteGroups?.length === 1
+      ? resolveLocalizedContent(
+          bulkDeleteGroups[0].latest.manifest.label,
+          bulkDeleteGroups[0].latest.manifest.labels as never,
+          locale,
+        )
+      : "";
 
   const deleteLabel = deleteTarget
     ? resolveLocalizedContent(
@@ -587,15 +715,103 @@ export default function PluginStoreManager({
         </div>
 
         {!loading && grouped.length > 0 ? (
-          <p
-            aria-live="polite"
-            className="px-6 pt-4 text-xs text-muted-foreground"
-          >
-            {t("Mostrando %{value0} de %{value1} plugins", {
-              value0: filtered.length,
-              value1: grouped.length,
-            })}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-6 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="select-all-plugins"
+                  checked={
+                    allFilteredSelected
+                      ? true
+                      : someFilteredSelected
+                        ? "indeterminate"
+                        : false
+                  }
+                  disabled={writesBlocked || filteredIds.length === 0}
+                  onCheckedChange={toggleSelectAllFiltered}
+                />
+                <Label
+                  htmlFor="select-all-plugins"
+                  className="cursor-pointer text-xs font-medium"
+                >
+                  {isFiltering ? bulkT("selectVisible") : bulkT("selectAll")}
+                </Label>
+              </div>
+              <span
+                aria-live="polite"
+                className="text-xs text-muted-foreground"
+              >
+                {t("Mostrando %{value0} de %{value1} plugins", {
+                  value0: filtered.length,
+                  value1: grouped.length,
+                })}
+              </span>
+              {validSelectedIds.length > 0 ? (
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="secondary">
+                    {bulkT("selectedCount", {
+                      count: validSelectedIds.length,
+                    })}
+                  </Badge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    disabled={writesBlocked}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    {bulkT("clearSelection")}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {validSelectedIds.length > 0 ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={writesBlocked || selectedActiveIds.length === 0}
+                    onClick={() =>
+                      void run(async () => {
+                        await api("/plugin-store/bulk", "POST", {
+                          action: "disable",
+                          ids: selectedActiveIds,
+                        });
+                        setSelectedIds([]);
+                      })
+                    }
+                  >
+                    {bulkT("disableSelected")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={writesBlocked}
+                    onClick={() => confirmBulkDeletion(selectedGroups)}
+                  >
+                    <Trash2 aria-hidden="true" className="size-4" />
+                    {bulkT("deleteSelected")}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive hover:text-destructive"
+                  disabled={writesBlocked}
+                  onClick={() => confirmBulkDeletion(grouped)}
+                >
+                  <Trash2 aria-hidden="true" className="size-4" />
+                  {bulkT("deleteAll")}
+                </Button>
+              )}
+            </div>
+          </div>
         ) : null}
 
         {error ? (
@@ -691,19 +907,33 @@ export default function PluginStoreManager({
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
               const open = openPluginId === item.manifest.id;
+              const selected = selectedSet.has(group.id);
               return (
                 <article
                   key={group.id}
                   role="listitem"
-                  className="flex min-w-0 flex-col rounded-xl border bg-card p-5 shadow-xs"
+                  className={`flex min-w-0 flex-col rounded-xl border bg-card p-5 shadow-xs ${
+                    selected ? "border-primary/50 ring-1 ring-primary/30" : ""
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3
-                      className="min-w-0 flex-1 truncate font-medium text-foreground"
-                      title={label}
-                    >
-                      {label}
-                    </h3>
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      <Checkbox
+                        className="mt-1 shrink-0"
+                        checked={selected}
+                        disabled={writesBlocked}
+                        aria-label={bulkT("selectPlugin", { label })}
+                        onCheckedChange={(value) =>
+                          togglePluginSelection(group.id, value === true)
+                        }
+                      />
+                      <h3
+                        className="min-w-0 flex-1 truncate font-medium text-foreground"
+                        title={label}
+                      >
+                        {label}
+                      </h3>
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       <Badge variant={active ? "secondary" : "outline"}>
                         {active
@@ -1067,6 +1297,93 @@ export default function PluginStoreManager({
               }}
             >
               {t("Eliminar definitivamente")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={bulkDeleteGroups !== null}
+        onOpenChange={(open) => {
+          if (!open) setBulkDeleteGroups(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {bulkDeleteGroups?.length === 1
+                ? bulkT("bulkDeleteSingleTitle", {
+                    label: bulkDeleteSingleLabel || bulkDeleteGroups[0].id,
+                  })
+                : bulkT("bulkDeleteTitle", {
+                    count: bulkDeleteGroups?.length ?? 0,
+                  })}
+            </DialogTitle>
+            <DialogDescription>
+              {bulkT("bulkDeleteDescription", {
+                count: bulkDeleteGroups?.length ?? 0,
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          {canDeleteFromRegistry ? (
+            <div className="space-y-2">
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="bulk-delete-plugin-registry"
+                  checked={bulkDeleteFromRegistry}
+                  onCheckedChange={(value) =>
+                    setBulkDeleteFromRegistry(value === true)
+                  }
+                />
+                <Label htmlFor="bulk-delete-plugin-registry">
+                  {deleteT("registry")}
+                </Label>
+              </div>
+              {bulkDeleteFromRegistry ? (
+                <p className="text-sm text-muted-foreground">
+                  {deleteT("registryWarning")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBulkDeleteGroups(null)}
+            >
+              {t("Cancelar")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!bulkDeleteGroups?.length || writesBlocked}
+              onClick={() => {
+                const targets = bulkDeleteGroups;
+                if (!targets?.length) return;
+                setBulkDeleteGroups(null);
+                void run(async () => {
+                  await api("/plugin-store/bulk", "POST", {
+                    action: "delete",
+                    ids: targets.map((group) => group.id),
+                    ...(bulkDeleteFromRegistry
+                      ? { deleteFromRegistry: true }
+                      : {}),
+                  });
+                  setSelectedIds((prev) =>
+                    prev.filter(
+                      (id) => !targets.some((target) => target.id === id),
+                    ),
+                  );
+                  if (
+                    openPluginId &&
+                    targets.some((target) => target.id === openPluginId)
+                  ) {
+                    setOpenPluginId(null);
+                  }
+                });
+              }}
+            >
+              {bulkT("bulkDeleteConfirm")}
             </Button>
           </DialogFooter>
         </DialogContent>

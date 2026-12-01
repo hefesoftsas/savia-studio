@@ -1054,9 +1054,11 @@ async function deleteObjectDataStatements(
   db: D1Database,
   tenant: string,
   name: string,
+  hasTable: (table: string) => Promise<boolean> = (table) =>
+    tableExists(db, table),
 ) {
   const statements: D1PreparedStatement[] = [];
-  if (await tableExists(db, "studio_record_links")) {
+  if (await hasTable("studio_record_links")) {
     statements.push(
       db
         .prepare(
@@ -1065,8 +1067,8 @@ async function deleteObjectDataStatements(
         .bind(tenant, tenant, name, tenant, name),
     );
   }
-  if (await tableExists(db, "studio_collection_relations")) {
-    if (await tableExists(db, "studio_record_links"))
+  if (await hasTable("studio_collection_relations")) {
+    if (await hasTable("studio_record_links"))
       statements.push(
         db
           .prepare(
@@ -1089,7 +1091,7 @@ async function deleteObjectDataStatements(
     "studio_notes",
     "studio_tasks",
   ] as const) {
-    if (!(await tableExists(db, table))) continue;
+    if (!(await hasTable(table))) continue;
     // Keep the storage keys in the retry queue before removing their metadata.
     if (table === "studio_file_drafts" || table === "studio_files")
       statements.push(
@@ -1101,10 +1103,7 @@ async function deleteObjectDataStatements(
           )
           .bind(tenant, name),
       );
-    if (
-      table === "studio_files" &&
-      (await tableExists(db, "studio_file_revisions"))
-    )
+    if (table === "studio_files" && (await hasTable("studio_file_revisions")))
       statements.push(
         db
           .prepare(
@@ -1154,7 +1153,7 @@ async function deleteObjectDataStatements(
     db
       .prepare("DELETE FROM studio_records WHERE tenant_id=? AND object_name=?")
       .bind(tenant, name),
-    ...((await tableExists(db, "studio_record_history"))
+    ...((await hasTable("studio_record_history"))
       ? [
           db
             .prepare(
@@ -1163,7 +1162,7 @@ async function deleteObjectDataStatements(
             .bind(tenant, name),
         ]
       : []),
-    ...((await tableExists(db, "studio_record_read_cache"))
+    ...((await hasTable("studio_record_read_cache"))
       ? [
           db
             .prepare(
@@ -1172,7 +1171,7 @@ async function deleteObjectDataStatements(
             .bind(tenant, name),
         ]
       : []),
-    ...((await tableExists(db, "studio_record_counts"))
+    ...((await hasTable("studio_record_counts"))
       ? [
           db
             .prepare(
@@ -1181,7 +1180,7 @@ async function deleteObjectDataStatements(
             .bind(tenant, name),
         ]
       : []),
-    ...((await tableExists(db, "studio_record_summary_definitions"))
+    ...((await hasTable("studio_record_summary_definitions"))
       ? [
           db
             .prepare(
@@ -1190,7 +1189,7 @@ async function deleteObjectDataStatements(
             .bind(tenant, name),
         ]
       : []),
-    ...((await tableExists(db, "studio_record_summary_groups"))
+    ...((await hasTable("studio_record_summary_groups"))
       ? [
           db
             .prepare(
@@ -1199,7 +1198,7 @@ async function deleteObjectDataStatements(
             .bind(tenant, name),
         ]
       : []),
-    ...((await tableExists(db, "studio_solution_objects"))
+    ...((await hasTable("studio_solution_objects"))
       ? [
           db
             .prepare(
@@ -1438,4 +1437,85 @@ export async function deleteObject(
     deletedRecords: cascadeData ? recordCount : 0,
     deletedObjects: [name],
   };
+}
+
+/**
+ * Remove collections owned exclusively by deleted Store plugins from a tenant
+ * in bounded chunks so full-tenant plugin cleanups stay within D1 limits.
+ */
+export async function removePluginOwnedObjects(
+  db: D1Database,
+  tenant: string,
+  objectNames: readonly string[],
+): Promise<string[]> {
+  const uniqueNames = [
+    ...new Set(
+      objectNames.filter((name) => typeof name === "string" && name.length > 0),
+    ),
+  ];
+  if (!uniqueNames.length) return [];
+
+  const targetSet = new Set(uniqueNames);
+  const existing = await db
+    .prepare("SELECT name,label,config FROM studio_objects WHERE tenant_id=?")
+    .bind(tenant)
+    .all<{ name: string; label: string; config: string }>();
+  const targets = existing.results.filter((row) => targetSet.has(row.name));
+  if (!targets.length) return [];
+
+  const tableCache = new Map<string, boolean>();
+  const cachedHasTable = async (table: string) => {
+    const cached = tableCache.get(table);
+    if (cached !== undefined) return cached;
+    const exists = await tableExists(db, table);
+    tableCache.set(table, exists);
+    return exists;
+  };
+
+  const chunkSize = 5;
+  const deleted: string[] = [];
+  for (let index = 0; index < targets.length; index += chunkSize) {
+    const chunk = targets.slice(index, index + chunkSize);
+    const statements: D1PreparedStatement[] = [];
+    for (const row of chunk) {
+      type PerformanceIndexes = NonNullable<
+        StudioObject["config"]["performance"]
+      >["indexes"];
+      let indexes: PerformanceIndexes | undefined;
+      try {
+        const parsed = JSON.parse(row.config) as {
+          performance?: { indexes?: PerformanceIndexes };
+        };
+        indexes = parsed?.performance?.indexes;
+      } catch {
+        indexes = undefined;
+      }
+      const dropIndexes = await recordIndexStatements(
+        db,
+        tenant,
+        row.name,
+        indexes,
+        [],
+      );
+      statements.push(
+        ...dropIndexes,
+        ...(await deleteObjectDataStatements(
+          db,
+          tenant,
+          row.name,
+          cachedHasTable,
+        )),
+        db
+          .prepare("DELETE FROM studio_objects WHERE tenant_id=? AND name=?")
+          .bind(tenant, row.name),
+        audit(db, tenant, "object.deleted", row.name, null, {
+          label: row.label,
+          reason: "plugin.deleted",
+        }),
+      );
+    }
+    await transaction(db, statements);
+    for (const row of chunk) deleted.push(row.name);
+  }
+  return deleted;
 }

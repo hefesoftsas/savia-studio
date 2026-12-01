@@ -51,7 +51,9 @@ import type {
 } from "@savia/studio-shared/sidebar-preset";
 import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
+import { dialectFor } from "@savia/db/dialect";
 import { type Env, fail } from "./context";
+import { removePluginOwnedObjects } from "./schema";
 import { audit, transaction } from "./services";
 import {
   encodePluginFilesJson,
@@ -2258,6 +2260,206 @@ export function registerPluginStore(
     });
   });
 
+  app.post("/api/plugin-store/bulk", async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = z
+      .object({
+        action: z.enum(["disable", "delete"]),
+        ids: z.array(z.string().trim().min(1)).min(1).max(200),
+        deleteFromRegistry: z.boolean().optional().default(false),
+      })
+      .strict()
+      .safeParse(rawBody);
+    if (!parsed.success)
+      return fail("Solicitud masiva de plugins no válida.", 400);
+
+    const tenant = c.get("tenant");
+    const ids = [...new Set(parsed.data.ids)];
+    const { action, deleteFromRegistry } = parsed.data;
+
+    if (action === "delete" && deleteFromRegistry) {
+      if (!options.pluginRegistry?.publishToken)
+        return c.json(
+          { error: "La eliminación en el registro no está configurada." },
+          503,
+        );
+      if (!options.canManageExtension)
+        return fail("Se requiere permiso de administración del espacio.", 403);
+    }
+
+    for (const id of ids) {
+      await assertCanManage(tenant, c.get("principalId"), options, id);
+    }
+
+    const [installationsResult, artifactsResult, solutionsResult] =
+      await Promise.all([
+        c.env.DB.prepare(
+          "SELECT id,version,enabled,manifest FROM studio_extension_installations WHERE tenant_id=?",
+        )
+          .bind(tenant)
+          .all<{
+            id: string;
+            version: string;
+            enabled: number;
+            manifest: string;
+          }>(),
+        selectTenantStoreArtifacts(c.env.DB, tenant),
+        selectEnabledSolutionManifests(c.env.DB, tenant),
+      ]);
+
+    const installationById = new Map<
+      string,
+      { id: string; version: string; enabled: number; manifest: string }
+    >();
+    for (const row of installationsResult.results) {
+      installationById.set(row.id, row);
+    }
+
+    const artifactsById = new Map<
+      string,
+      Array<{ version: string; store_json: string | null }>
+    >();
+    for (const row of artifactsResult) {
+      const list = artifactsById.get(row.id);
+      if (list) list.push({ version: row.version, store_json: row.store_json });
+      else
+        artifactsById.set(row.id, [
+          { version: row.version, store_json: row.store_json },
+        ]);
+    }
+
+    const selectedSet = new Set(ids);
+    for (const solution of solutionsResult) {
+      const requires = parseRequiresList(solution.manifest);
+      const blocking = requires.find((dep) => selectedSet.has(dep));
+      if (blocking) {
+        return fail(
+          `Desactiva primero el paquete dependiente ${solution.id}.`,
+          409,
+        );
+      }
+    }
+
+    for (const inst of installationsResult.results) {
+      if (inst.enabled !== 1 || selectedSet.has(inst.id)) continue;
+      const requires = parseRequiresList(inst.manifest);
+      const blocking = requires.find((dep) => selectedSet.has(dep));
+      if (blocking) {
+        return fail(
+          `Desactiva primero la extensión dependiente ${inst.id} o inclúyela en la selección.`,
+          409,
+        );
+      }
+    }
+
+    const orderedIds = sortPluginsDependentsFirst(ids, installationById);
+
+    if (action === "disable") {
+      const disabled: string[] = [];
+      const skipped: string[] = [];
+      const statements: D1PreparedStatement[] = [];
+      for (const id of orderedIds) {
+        const inst = installationById.get(id);
+        if (!inst || inst.enabled !== 1) {
+          skipped.push(id);
+          continue;
+        }
+        statements.push(
+          c.env.DB.prepare(
+            `UPDATE studio_extension_installations SET enabled=0,updated_at=${dialectFor(c.env.DB).utcNow()} WHERE tenant_id=? AND id=?`,
+          ).bind(tenant, id),
+          audit(c.env.DB, tenant, "extension.disabled", id, null, {
+            version: inst.version,
+          }),
+        );
+        disabled.push(id);
+      }
+      if (statements.length) await transaction(c.env.DB, statements);
+      return c.json({ data: { action: "disable", disabled, skipped } });
+    }
+
+    const existingIds = orderedIds.filter((id) => artifactsById.has(id));
+    if (!existingIds.length) {
+      return fail("No se encontraron plugins para eliminar.", 404);
+    }
+
+    if (deleteFromRegistry) {
+      try {
+        for (const id of existingIds) {
+          for (const release of artifactsById.get(id) ?? []) {
+            await deletePluginRegistryRelease(
+              options.pluginRegistry!,
+              id,
+              release.version,
+            );
+          }
+        }
+      } catch (error) {
+        if (error instanceof PluginRegistryDeleteError && error.status === 403)
+          return fail(
+            "Solo puedes borrar del catálogo las versiones publicadas con la credencial de este espacio. Puedes desmarcar la eliminación del registro para borrar solo la copia local.",
+            403,
+          );
+        return fail("No se pudo eliminar la versión del registro.", 502);
+      }
+    }
+
+    const deletedStoreJsons: Array<string | null> = [];
+    for (const id of existingIds) {
+      for (const release of artifactsById.get(id) ?? []) {
+        deletedStoreJsons.push(release.store_json);
+      }
+    }
+
+    const deleteChunkSize = 10;
+    for (let index = 0; index < existingIds.length; index += deleteChunkSize) {
+      const chunk = existingIds.slice(index, index + deleteChunkSize);
+      const batchStatements: D1PreparedStatement[] = [];
+      for (const id of chunk) {
+        const inst = installationById.get(id);
+        if (inst?.enabled === 1) {
+          batchStatements.push(
+            audit(c.env.DB, tenant, "extension.disabled", id, null, {
+              version: inst.version,
+              reason: "plugin.bulk_deleted",
+            }),
+          );
+        }
+        batchStatements.push(
+          c.env.DB.prepare(
+            "DELETE FROM plugin_store_sources WHERE tenant_id=? AND id=?",
+          ).bind(tenant, id),
+          c.env.DB.prepare(
+            "DELETE FROM studio_extension_installations WHERE tenant_id=? AND id=?",
+          ).bind(tenant, id),
+          c.env.DB.prepare(
+            "DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=?",
+          ).bind(tenant, id),
+          audit(c.env.DB, tenant, "plugin.deleted", id, null, {
+            deleteFromRegistry,
+          }),
+        );
+      }
+      await c.env.DB.batch(batchStatements);
+    }
+
+    const ownedToDelete = await computeDeletableOwnedObjects(
+      c.env.DB,
+      tenant,
+      deletedStoreJsons,
+      new Set(existingIds),
+    );
+    const deletedObjects = await removePluginOwnedObjects(
+      c.env.DB,
+      tenant,
+      ownedToDelete,
+    );
+
+    return c.json({
+      data: { action: "delete", deleted: existingIds, deletedObjects },
+    });
+  });
+
   app.delete("/api/plugin-store/:id", async (c) => {
     const tenant = c.get("tenant");
     const id = c.req.param("id");
@@ -2296,12 +2498,20 @@ export function registerPluginStore(
         return fail("Se requiere permiso de administración del espacio.", 403);
     }
 
-    const versions = await c.env.DB.prepare(
-      `SELECT version FROM plugin_store_artifacts WHERE tenant_id=? AND id=?${version === undefined ? "" : " AND version=?"} ORDER BY version`,
-    )
-      .bind(...(version === undefined ? [tenant, id] : [tenant, id, version]))
-      .all<{ version: string }>();
-    if (!versions.results.length) return fail("La versión no existe.", 404);
+    const allVersions = await selectPluginVersionsWithStoreJson(
+      c.env.DB,
+      tenant,
+      id,
+    );
+    const targetVersions =
+      version === undefined
+        ? allVersions
+        : allVersions.filter((release) => release.version === version);
+    if (!targetVersions.length) return fail("La versión no existe.", 404);
+    const remainingVersions =
+      version === undefined
+        ? []
+        : allVersions.filter((release) => release.version !== version);
 
     const installations = await c.env.DB.prepare(
       "SELECT version,enabled FROM studio_extension_installations WHERE tenant_id=? AND id=?",
@@ -2319,7 +2529,7 @@ export function registerPluginStore(
 
     if (deleteFromRegistry) {
       try {
-        for (const release of versions.results)
+        for (const release of targetVersions)
           await deletePluginRegistryRelease(
             options.pluginRegistry!,
             id,
@@ -2337,11 +2547,11 @@ export function registerPluginStore(
 
     const targetVersionPredicate =
       version === undefined
-        ? ` AND version IN (${versions.results.map(() => "?").join(",")})`
+        ? ` AND version IN (${targetVersions.map(() => "?").join(",")})`
         : " AND version=?";
     const targetVersionBinds =
       version === undefined
-        ? versions.results.map((release) => release.version)
+        ? targetVersions.map((release) => release.version)
         : [version];
     const activeVersionPredicate =
       version === undefined ? "" : " AND version=?";
@@ -2377,7 +2587,7 @@ export function registerPluginStore(
       sourcesDelete,
       installationDelete,
     ]);
-    if ((deleted[0]?.meta?.changes ?? 0) < versions.results.length) {
+    if ((deleted[0]?.meta?.changes ?? 0) < targetVersions.length) {
       const activeVersionPredicate = version ? " AND version=?" : "";
       const activeNow = await c.env.DB.prepare(
         `SELECT 1 FROM studio_extension_installations WHERE tenant_id=? AND id=? AND enabled=1${activeVersionPredicate}`,
@@ -2393,6 +2603,208 @@ export function registerPluginStore(
           )
         : fail("La versión no existe.", 404);
     }
+
+    if (remainingVersions.length === 0) {
+      const ownedToDelete = await computeDeletableOwnedObjects(
+        c.env.DB,
+        tenant,
+        targetVersions.map((release) => release.store_json),
+        new Set([id]),
+      );
+      await removePluginOwnedObjects(c.env.DB, tenant, ownedToDelete);
+    }
+
     return c.json({ data: { id, deleted: true } });
   });
+}
+
+function extractStoreCollectionNames(
+  storeJson: string | null | undefined,
+): string[] {
+  if (!storeJson) return [];
+  try {
+    const parsed = JSON.parse(storeJson) as {
+      collections?: Array<{ object?: { name?: unknown } | null }>;
+    };
+    if (!Array.isArray(parsed?.collections)) return [];
+    const names = new Set<string>();
+    for (const collection of parsed.collections) {
+      const name = collection?.object?.name;
+      if (typeof name === "string" && name.length > 0) names.add(name);
+    }
+    return [...names];
+  } catch {
+    return [];
+  }
+}
+
+async function selectPluginVersionsWithStoreJson(
+  db: D1Database,
+  tenant: string,
+  id: string,
+): Promise<Array<{ version: string; store_json: string | null }>> {
+  try {
+    const result = await db
+      .prepare(
+        "SELECT version,store_json FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
+      )
+      .bind(tenant, id)
+      .all<{ version: string; store_json: string | null }>();
+    return result.results;
+  } catch (error) {
+    if (!isMissingStoreJsonColumn(error)) throw error;
+    const fallback = await db
+      .prepare(
+        "SELECT version FROM plugin_store_artifacts WHERE tenant_id=? AND id=? ORDER BY version",
+      )
+      .bind(tenant, id)
+      .all<{ version: string }>();
+    return fallback.results.map((row) => ({
+      version: row.version,
+      store_json: null,
+    }));
+  }
+}
+
+async function selectTenantStoreArtifacts(
+  db: D1Database,
+  tenant: string,
+): Promise<Array<{ id: string; version: string; store_json: string | null }>> {
+  try {
+    const result = await db
+      .prepare(
+        "SELECT id,version,store_json FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
+      )
+      .bind(tenant)
+      .all<{ id: string; version: string; store_json: string | null }>();
+    return result.results;
+  } catch (error) {
+    if (isMissingStoreArtifactTable(error)) return [];
+    if (!isMissingStoreJsonColumn(error)) throw error;
+    const fallback = await db
+      .prepare(
+        "SELECT id,version FROM plugin_store_artifacts WHERE tenant_id=? ORDER BY id,version",
+      )
+      .bind(tenant)
+      .all<{ id: string; version: string }>();
+    return fallback.results.map((row) => ({
+      ...row,
+      store_json: null,
+    }));
+  }
+}
+
+async function selectEnabledSolutionManifests(
+  db: D1Database,
+  tenant: string,
+): Promise<Array<{ id: string; manifest: string }>> {
+  try {
+    const result = await db
+      .prepare(
+        "SELECT id,manifest FROM studio_solution_installations WHERE tenant_id=? AND enabled=1",
+      )
+      .bind(tenant)
+      .all<{ id: string; manifest: string }>();
+    return result.results;
+  } catch {
+    return [];
+  }
+}
+
+function parseRequiresList(rawManifest: string | null | undefined): string[] {
+  if (!rawManifest) return [];
+  try {
+    const parsed = JSON.parse(rawManifest) as { requires?: unknown };
+    return Array.isArray(parsed?.requires)
+      ? parsed.requires.filter(
+          (value): value is string => typeof value === "string",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function sortPluginsDependentsFirst(
+  ids: readonly string[],
+  installationById: ReadonlyMap<
+    string,
+    { id: string; version: string; enabled: number; manifest: string }
+  >,
+): string[] {
+  const idSet = new Set(ids);
+  const inDegree = new Map<string, number>();
+  const adjacency = new Map<string, string[]>();
+  for (const id of ids) {
+    inDegree.set(id, 0);
+    adjacency.set(id, []);
+  }
+  for (const id of ids) {
+    const requires = parseRequiresList(installationById.get(id)?.manifest);
+    for (const dep of requires) {
+      if (!idSet.has(dep) || dep === id) continue;
+      const targets = adjacency.get(id)!;
+      if (!targets.includes(dep)) {
+        targets.push(dep);
+        inDegree.set(dep, (inDegree.get(dep) ?? 0) + 1);
+      }
+    }
+  }
+  const queue = ids.filter((id) => inDegree.get(id) === 0);
+  const ordered: string[] = [];
+  const emitted = new Set<string>();
+  while (queue.length) {
+    const current = queue.shift()!;
+    ordered.push(current);
+    emitted.add(current);
+    for (const dep of adjacency.get(current) ?? []) {
+      const next = (inDegree.get(dep) ?? 1) - 1;
+      inDegree.set(dep, next);
+      if (next === 0) queue.push(dep);
+    }
+  }
+  for (const id of ids) {
+    if (!emitted.has(id)) ordered.push(id);
+  }
+  return ordered;
+}
+
+async function computeDeletableOwnedObjects(
+  db: D1Database,
+  tenant: string,
+  deletedStoreJsons: ReadonlyArray<string | null>,
+  excludedPluginIds: ReadonlySet<string>,
+): Promise<string[]> {
+  const candidates = new Set<string>();
+  for (const storeJson of deletedStoreJsons) {
+    for (const name of extractStoreCollectionNames(storeJson)) {
+      candidates.add(name);
+    }
+  }
+  if (!candidates.size) return [];
+
+  const preserved = new Set<string>();
+  const remainingArtifacts = await selectTenantStoreArtifacts(db, tenant);
+  for (const row of remainingArtifacts) {
+    if (excludedPluginIds.has(row.id)) continue;
+    for (const name of extractStoreCollectionNames(row.store_json)) {
+      preserved.add(name);
+    }
+  }
+
+  try {
+    const solutionObjects = await db
+      .prepare(
+        "SELECT object_name FROM studio_solution_objects WHERE tenant_id=?",
+      )
+      .bind(tenant)
+      .all<{ object_name: string }>();
+    for (const row of solutionObjects.results) {
+      preserved.add(row.object_name);
+    }
+  } catch {
+    // Table unavailable in isolated fixture databases without solution tables.
+  }
+
+  return [...candidates].filter((name) => !preserved.has(name));
 }

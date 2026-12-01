@@ -631,15 +631,24 @@ export function AppSidebar() {
       `${item.label} ${item.searchTerms ?? ""} ${presetSearchTerms.get(item.id) ?? ""}`,
     );
   const sourceLayout = layout ?? fallbackLayout;
-  const displayedLayout = useMemo(
-    () =>
-      reconcileSidebarNavigation(
-        applySidebarPreset(sourceLayout, releasePreset),
-        visibleItemIds,
-        pageDefaultSections,
+  const displayedLayout = useMemo(() => {
+    const reconciled = reconcileSidebarNavigation(
+      applySidebarPreset(sourceLayout, releasePreset),
+      visibleItemIds,
+      pageDefaultSections,
+    );
+    return {
+      ...reconciled,
+      blocks: reconciled.blocks.filter(
+        (block) =>
+          !(
+            block.kind === "custom" &&
+            isSidebarPresetBlock(block.id) &&
+            block.items.length === 0
+          ),
       ),
-    [sourceLayout, releasePreset, visibleItemIds, pageDefaultSections],
-  );
+    };
+  }, [sourceLayout, releasePreset, visibleItemIds, pageDefaultSections]);
   const layoutForSave = () =>
     applySidebarPreset(
       layout ?? confirmedLayout ?? displayedLayout,
