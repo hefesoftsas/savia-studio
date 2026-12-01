@@ -280,6 +280,11 @@ it("keeps the calendar's latest month and zone without requesting them before Re
 
   act(() => vi.advanceTimersByTime(1));
   expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  expect(screen.getByText("Retry to check available times.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(1);
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));

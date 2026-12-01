@@ -168,12 +168,16 @@ export function PublicBookingAvailability({
   const retryAt =
     Math.max(requestError?.retryAt ?? 0, readRetryAt ?? 0) || undefined;
   const retryBlocked = useRetryBlocked(retryAt);
+  const retryReady =
+    requestError?.status === 429 &&
+    requestError.retryAt !== undefined &&
+    !retryBlocked;
   const reloadBookingOptions =
     requestError?.status === 404 || requestError?.status === 410
       ? onReloadBookingOptions
       : undefined;
   const retryTime = formatRetryTime(
-    { status: 429, retryAt: retryBlocked ? retryAt : requestError?.retryAt },
+    { status: 429, retryAt: retryBlocked ? retryAt : undefined },
     intlLocale(locale),
   );
   const [attempt, setAttempt] = useState(0);
@@ -461,20 +465,30 @@ export function PublicBookingAvailability({
           )}
           {!loading && requestError && (
             <div className="grid gap-3 text-sm">
-              <p role="alert" className="text-destructive">
-                {requestError.status === 429 || retryBlocked
-                  ? retryTime
-                    ? t("Too many booking requests. Try again after %{time}.", {
-                        time: retryTime,
-                      })
-                    : t("Too many booking requests. Try again shortly.")
-                  : reloadBookingOptions
-                    ? t(
-                        "Booking options changed. Review the available options.",
-                      )
-                    : t(
-                        "Available times could not be loaded. Check your connection and retry.",
-                      )}
+              <p
+                role={retryReady ? "status" : "alert"}
+                className={
+                  retryReady ? "text-muted-foreground" : "text-destructive"
+                }
+              >
+                {retryReady
+                  ? t("Retry to check available times.")
+                  : requestError.status === 429 || retryBlocked
+                    ? retryTime
+                      ? t(
+                          "Too many booking requests. Try again after %{time}.",
+                          {
+                            time: retryTime,
+                          },
+                        )
+                      : t("Too many booking requests. Try again shortly.")
+                    : reloadBookingOptions
+                      ? t(
+                          "Booking options changed. Review the available options.",
+                        )
+                      : t(
+                          "Available times could not be loaded. Check your connection and retry.",
+                        )}
               </p>
               <Button
                 type="button"

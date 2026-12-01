@@ -187,8 +187,9 @@ verification and preserves the original request key.
 Returning from the review step refreshes availability for the selected month. If availability cannot be loaded, retry to check the previously selected time. The form only lets you continue once it confirms that the time is still available.
 If an availability request reaches the rate limit, the calendar keeps the
 selected month and display time zone. It pauses availability requests until
-the server's retry time. On a private link, the calendar and appointment
-refresh share the same read deadline.
+the server's retry time, then prompts the customer to retry. The public booking
+page also offers to retry loading its settings when that wait ends. On a private
+link, the calendar and appointment refresh share the same read deadline.
 
 The selected date and its available times use the booking display time zone, which you can change in the calendar.
 The last bookable date reflects the elapsed booking horizon in that time zone.

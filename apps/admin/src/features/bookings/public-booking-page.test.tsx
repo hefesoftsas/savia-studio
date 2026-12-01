@@ -319,6 +319,10 @@ it.each([false, true])("honors Retry-After (stalled: %s)", async (stalled) => {
   expect(load).toHaveBeenCalledTimes(1);
   act(() => vi.advanceTimersByTime(1));
   expect(retry).toBeEnabled();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Retry to load booking settings.",
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(load).toHaveBeenCalledTimes(1);
   await act(async () => {
     fireEvent.click(retry);
