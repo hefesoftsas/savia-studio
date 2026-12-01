@@ -228,6 +228,90 @@ describe("private Companion sessions", () => {
     }
   });
 
+  it.each(["retry", "extra chunk", "extra chunk with cleanup retry"] as const)(
+    "handles a delayed %s when another request finalizes the session",
+    async (scenario) => {
+      const owner = crypto.randomUUID();
+      const access = ownerAccess(owner, 77);
+      const id = crypto.randomUUID();
+      const bucket = env.DOCUMENTS;
+      const repo = new CompanionSessions(bucket);
+      await repo.create(access, {
+        id,
+        name: "Interrupted upload",
+        sources: ["microphone"],
+        consent: true,
+      });
+      const started = Promise.withResolvers<string>();
+      const resume = Promise.withResolvers<void>();
+      const failureOnCleanup = scenario === "extra chunk with cleanup retry";
+      const delayed = new CompanionSessions({
+        get: bucket.get.bind(bucket),
+        async delete(key: string) {
+          if (failureOnCleanup) throw new Error("R2 cleanup unavailable");
+          await bucket.delete(key);
+        },
+        async put(
+          key: string,
+          value: Uint8Array | string,
+          options: R2PutOptions,
+        ) {
+          if (key.includes("/chunks/")) {
+            started.resolve(key);
+            await resume.promise;
+          }
+          return bucket.put(key, value, options);
+        },
+      } as R2Bucket);
+      const payload = scenario === "retry" ? chunk() : chunk(1, 1);
+      const pending = delayed.putChunk(access, id, payload);
+      try {
+        const key = await Promise.race([
+          started.promise,
+          pending.then(() => {
+            throw new Error("Chunk upload finished before it could be delayed");
+          }),
+        ]);
+        await repo.putChunk(access, id, chunk());
+        const session = await repo.finalize(access, id, {
+          expectedChunks: 1,
+          durationSeconds: 1,
+        });
+        resume.resolve();
+        if (scenario === "retry") {
+          await expect(pending).resolves.toEqual(session);
+          await expect(repo.putChunk(access, id, payload)).resolves.toEqual(
+            session,
+          );
+          await expect(
+            repo.putChunk(access, id, { ...payload, startSeconds: 0.5 }),
+          ).rejects.toMatchObject({ code: "SESSION_FINALIZED" });
+          expect(await bucket.head(key)).not.toBeNull();
+        } else {
+          await expect(pending).rejects.toMatchObject({
+            code: failureOnCleanup
+              ? "STORAGE_UNAVAILABLE"
+              : "SESSION_FINALIZED",
+          });
+          if (failureOnCleanup) {
+            expect(await bucket.head(key)).not.toBeNull();
+            await expect(
+              repo.putChunk(access, id, payload),
+            ).rejects.toMatchObject({
+              code: "SESSION_FINALIZED",
+            });
+          }
+          expect(await bucket.head(key)).toBeNull();
+          await expect(repo.get(access, id)).resolves.toEqual(session);
+        }
+      } finally {
+        resume.resolve();
+        await pending.catch(() => {});
+        await clean(owner, 77);
+      }
+    },
+  );
+
   it("paginates sessions by directory when one workspace has over a thousand chunk objects", async () => {
     const owner = crypto.randomUUID();
     const access = ownerAccess(owner, 78);

@@ -174,6 +174,12 @@ const chunkKeyPart = (source: string, sequence: number, format = "ogg") =>
   `${source}/${String(sequence).padStart(3, "0")}.${format}`;
 const chunkIdentity = (source: string, sequence: number) =>
   `${source}:${sequence}`;
+const finalizedChunk = () =>
+  new CompanionError(
+    "SESSION_FINALIZED",
+    "Finalized session chunks cannot be changed.",
+    409,
+  );
 const publicJobSchema = jobSchema.omit({ lease: true, summaryWork: true });
 export const sessionSchema = manifestSchema
   .omit({ ownerId: true })
@@ -456,30 +462,47 @@ export class CompanionSessions {
     const parsed = chunkInputSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError("INVALID_REQUEST", "Invalid session chunk.");
-    const manifest = (await this.readManifest(access, id)).manifest;
-    if (manifest.state !== "uploading")
-      throw new CompanionError(
-        "SESSION_FINALIZED",
-        "Finalized session chunks cannot be changed.",
-        409,
-      );
-    if (!manifest.sources.includes(parsed.data.source))
+    const { manifest, key: manifestKey } = await this.readManifest(access, id);
+    const { source, sequence, startSeconds, audio } = parsed.data;
+    const sameSlot = (candidate: Chunk) =>
+      candidate.source === source && candidate.sequence === sequence;
+    const audioKey = manifestKey.replace(
+      /manifest\.json$/,
+      `chunks/${chunkKeyPart(source, sequence, audio.format)}`,
+    );
+    const bucket = this.storage();
+    const rejectFinalized = async (adopted?: Chunk): Promise<never> => {
+      // A finalized session cannot adopt another audio key. Retrying an upload
+      // can finish cleanup if the first request lost access to storage.
+      if (adopted?.format !== audio.format) {
+        try {
+          await bucket.delete(audioKey);
+        } catch {
+          throw storageUnavailable();
+        }
+      }
+      throw finalizedChunk();
+    };
+    const existing = manifest.chunks.find(sameSlot);
+    if (manifest.state === "ready" && existing?.format !== audio.format)
+      return rejectFinalized(existing);
+    if (!manifest.sources.includes(source))
       throw new CompanionError(
         "INVALID_REQUEST",
         "Source is not part of this session.",
       );
     // Both formats share the compressed segment budget; inspection below is format-specific.
-    const bytes = decodeAudio(parsed.data.audio.data, "ogg");
+    const bytes = decodeAudio(audio.data, "ogg");
     let durationSeconds: number;
     try {
       const inspected =
-        parsed.data.audio.format === "ogg"
+        audio.format === "ogg"
           ? inspectOggOpus(bytes).durationSeconds
           : inspectImportedAudio(bytes, "m4a").durationSeconds;
       if (
         inspected === null ||
         inspected <= 0 ||
-        inspected > (parsed.data.audio.format === "m4a" ? 60.1 : 60)
+        inspected > (audio.format === "m4a" ? 60.1 : 60)
       )
         throw new Error("Invalid segment duration");
       durationSeconds = inspected;
@@ -489,41 +512,30 @@ export class CompanionSessions {
         "Expected a valid Ogg Opus or M4A audio segment of at most 60 seconds.",
       );
     }
-    const startSeconds = parsed.data.startSeconds;
     const sha = await sha256(bytes);
     const chunk: Chunk = {
-      format: parsed.data.audio.format,
-      source: parsed.data.source,
-      sequence: parsed.data.sequence,
+      format: audio.format,
+      source,
+      sequence,
       startSeconds,
       durationSeconds,
       bytes: bytes.byteLength,
       sha256: sha,
     };
-    const audioKey = `${await this.manifestKey(access, id)}`.replace(
-      /manifest\.json$/,
-      `chunks/${chunkKeyPart(chunk.source, chunk.sequence, chunk.format)}`,
-    );
-    const existing = manifest.chunks.find(
-      (candidate) =>
-        candidate.source === chunk.source &&
-        candidate.sequence === chunk.sequence,
-    );
-    if (existing) {
-      if (
-        existing.format === chunk.format &&
-        existing.sha256 === sha &&
-        existing.startSeconds === startSeconds &&
-        existing.durationSeconds === durationSeconds &&
-        existing.bytes === bytes.byteLength
-      )
-        return publicSession(manifest);
+    const sameChunk = (candidate: Chunk) =>
+      candidate.format === chunk.format &&
+      candidate.sha256 === sha &&
+      candidate.startSeconds === startSeconds &&
+      candidate.durationSeconds === durationSeconds &&
+      candidate.bytes === chunk.bytes;
+    if (existing && sameChunk(existing)) return publicSession(manifest);
+    if (manifest.state === "ready") throw finalizedChunk();
+    if (existing)
       throw new CompanionError(
         "CHUNK_CONFLICT",
         "Chunk sequence already contains different audio.",
         409,
       );
-    }
     if (
       manifest.chunks.length >= 240 ||
       manifest.chunks.filter((c) => c.source === chunk.source).length >= 120 ||
@@ -535,7 +547,6 @@ export class CompanionSessions {
         "Session exceeds its recording limits.",
         413,
       );
-    const bucket = this.storage();
     let stored: R2Object | null;
     try {
       stored = await bucket.put(audioKey, bytes, {
@@ -595,25 +606,16 @@ export class CompanionSessions {
           409,
         );
     }
+    let finalized: Manifest | undefined;
     try {
       const next = await this.mutate(access, id, (current) => {
-        if (current.state !== "uploading")
-          throw new CompanionError(
-            "SESSION_FINALIZED",
-            "Finalized session chunks cannot be changed.",
-            409,
-          );
-        const duplicate = current.chunks.find(
-          (c) => c.source === chunk.source && c.sequence === chunk.sequence,
-        );
+        if (current.state === "ready") {
+          finalized = current;
+          throw finalizedChunk();
+        }
+        const duplicate = current.chunks.find(sameSlot);
         if (duplicate) {
-          if (
-            duplicate.format === chunk.format &&
-            duplicate.sha256 === sha &&
-            duplicate.startSeconds === startSeconds &&
-            duplicate.durationSeconds === durationSeconds
-          )
-            return current;
+          if (sameChunk(duplicate)) return current;
           throw new CompanionError(
             "CHUNK_CONFLICT",
             "Chunk sequence already contains different audio.",
@@ -636,8 +638,11 @@ export class CompanionSessions {
       });
       return publicSession(next);
     } catch (error) {
-      // Immutable chunk writes may precede a racing manifest update. Keep only a valid exact retry.
-      if (error instanceof CompanionError && error.status === 409) throw error;
+      if (finalized) {
+        const adopted = finalized.chunks.find(sameSlot);
+        if (adopted && sameChunk(adopted)) return publicSession(finalized);
+        return rejectFinalized(adopted);
+      }
       if (error instanceof CompanionError && error.status === 404) {
         // The session was deleted concurrently after the audio object was
         // written. Remove the orphan so private audio never outlives its session.
