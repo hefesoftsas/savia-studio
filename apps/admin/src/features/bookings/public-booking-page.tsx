@@ -22,7 +22,8 @@ import {
   type PublicBookingApiError,
 } from "./public-booking-request";
 import {
-  publicBookingSlotSchema,
+  bookingTimeZoneSchema,
+  publicBookingReservationSchema,
   type BookingSelection,
 } from "./booking-types";
 import {
@@ -34,14 +35,7 @@ const publicBookingCatalog = z.object({
   id: z.string(),
   title: z.string(),
   description: z.string(),
-  timeZone: z.string().refine((timeZone) => {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone });
-      return true;
-    } catch {
-      return false;
-    }
-  }),
+  timeZone: bookingTimeZoneSchema,
   cancellationMinutes: z.number().int().nonnegative(),
   horizonDays: z
     .number()
@@ -101,16 +95,7 @@ type UnconfirmedBooking = BookingSubmission & { needsVerification: boolean };
 type BookingLimit = { daily: boolean; retryAt?: number };
 
 const bookingConfirmation = z.object({
-  reservation: publicBookingSlotSchema.extend({
-    status: z.enum(["confirmed", "cancelled"]),
-    conference: z
-      .object({
-        provider: z.enum(["google_meet", "teams", "jitsi", "zoom"]).nullable(),
-        joinUrl: z.string().nullable(),
-        status: z.enum(["ready", "pending", "unsupported", "failed"]),
-      })
-      .nullish(),
-  }),
+  reservation: publicBookingReservationSchema,
   managementUrl: z.url({ protocol: /^https?$/ }),
 });
 

@@ -7,6 +7,7 @@ import {
 } from "@/hooks/use-retry-blocked";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import { bookingMessages } from "./booking-messages";
 import { PublicBookingAvailability } from "./public-booking-availability";
 import { PublicBookingSummary } from "./public-booking-summary";
@@ -15,37 +16,41 @@ import {
   publicBookingRequest as publicRequest,
   type PublicBookingApiError as ApiError,
 } from "./public-booking-request";
-import type { BookingSelection } from "./booking-types";
 import {
-  BookingConference,
-  type BookingConferenceState,
-} from "./booking-conference";
+  bookingTimeZoneSchema,
+  publicBookingReservationSchema,
+  type BookingSelection,
+} from "./booking-types";
+import { BookingConference } from "./booking-conference";
 
-type Reservation = {
-  id: string;
-  serviceId: string;
-  professionalId: string;
-  serviceName: string;
-  professionalName: string;
-  startsAt: string;
-  endsAt: string;
-  customerName: string;
-  customerEmail: string;
-  status: "confirmed" | "cancelled";
-  version: number;
-  deliveryStatus: string;
-  calendarStatus: string;
-  conference?: BookingConferenceState;
-};
-type ManageBootstrap = {
-  reservation: Reservation;
-  publicUrl: string | null;
-  timeZone: string;
-  cancellationMinutes: number;
-  horizonDays: number;
-  leadMinutes: number;
-  canReschedule: boolean;
-};
+const managedReservation = publicBookingReservationSchema.extend({
+  id: z.string(),
+  serviceId: z.string(),
+  professionalId: z.string(),
+  serviceName: z.string(),
+  professionalName: z.string(),
+  customerName: z.string(),
+  customerEmail: z.string(),
+  version: z.number().int().nonnegative(),
+});
+type Reservation = z.infer<typeof managedReservation>;
+const managementBootstrap = z.object({
+  reservation: managedReservation,
+  publicUrl: z
+    .url({ protocol: /^https?$/ })
+    .nullable()
+    .default(null),
+  timeZone: bookingTimeZoneSchema,
+  cancellationMinutes: z.number().int().nonnegative(),
+  horizonDays: z.number().int().nonnegative().default(30),
+  leadMinutes: z.number().int().nonnegative().default(0),
+  canReschedule: z.boolean().default(false),
+});
+type ManageBootstrap = z.infer<typeof managementBootstrap>;
+
+async function readManagedBooking(path: string, init?: RequestInit) {
+  return managementBootstrap.parse(await publicRequest<unknown>(path, init));
+}
 type RescheduleTime = { startsAt: string; displayTimeZone: string };
 type ChangeToVerify =
   { kind: "cancel" } | ({ kind: "reschedule" } & RescheduleTime);
@@ -124,7 +129,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void publicRequest<ManageBootstrap>(managePath, {
+    void readManagedBooking(managePath, {
       signal: controller.signal,
     })
       .then((data) => {
@@ -291,7 +296,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     setReadLimit(undefined);
     setRefreshError("");
     try {
-      const data = await publicRequest<ManageBootstrap>(managePath);
+      const data = await readManagedBooking(managePath);
       if (request !== refreshSequence.current) return;
       if (
         data.reservation.id !== previous.id ||
@@ -379,7 +384,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     }
     setReadLimit(undefined);
     try {
-      const current = await publicRequest<ManageBootstrap>(managePath);
+      const current = await readManagedBooking(managePath);
       if (
         current.reservation?.id === previous.id &&
         current.reservation.version >= previous.version
@@ -410,14 +415,19 @@ function PublicBookingManagementLink({ token }: { token: string }) {
       return;
     beginChange();
     try {
-      const nextReservation = await publicRequest<Reservation>(
-        `${managePath}/cancel`,
-        {
+      const nextReservation = managedReservation.parse(
+        await publicRequest<unknown>(`${managePath}/cancel`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ version: bootstrap.reservation.version }),
-        },
+        }),
       );
+      if (
+        nextReservation.id !== bootstrap.reservation.id ||
+        nextReservation.version < bootstrap.reservation.version ||
+        nextReservation.status !== "cancelled"
+      )
+        throw new Error("Cancellation was not confirmed");
       updateReservation(nextReservation);
       setRescheduleConfirmation(undefined);
       closeRescheduleReview();
@@ -473,17 +483,22 @@ function PublicBookingManagementLink({ token }: { token: string }) {
     };
     beginChange();
     try {
-      const nextReservation = await publicRequest<Reservation>(
-        `${managePath}/reschedule`,
-        {
+      const nextReservation = managedReservation.parse(
+        await publicRequest<unknown>(`${managePath}/reschedule`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             version: bootstrap.reservation.version,
             startsAt: requestedTime.startsAt,
           }),
-        },
+        }),
       );
+      if (
+        nextReservation.id !== bootstrap.reservation.id ||
+        nextReservation.version < bootstrap.reservation.version ||
+        !isConfirmedAt(nextReservation, requestedTime.startsAt)
+      )
+        throw new Error("The requested reschedule was not confirmed");
       updateReservation(nextReservation);
       showRescheduleConfirmation({
         startsAt: nextReservation.startsAt,

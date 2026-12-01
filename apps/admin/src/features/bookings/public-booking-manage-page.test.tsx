@@ -89,24 +89,39 @@ function renderManagePage(token = manageToken, children?: ReactNode) {
   );
 }
 
-it("recovers from an initial connection error on the same management link", async () => {
-  const fetcher = vi
-    .fn()
-    .mockRejectedValueOnce(new TypeError("Network request failed"))
-    .mockResolvedValueOnce(Response.json({ data: manageData() }));
-  vi.stubGlobal("fetch", fetcher);
+it.each(["connection error", "invalid time zone", "incomplete reservation"])(
+  "recovers from %s on the same management link",
+  async (failure) => {
+    const fetcher = vi.fn();
+    if (failure === "connection error")
+      fetcher.mockRejectedValueOnce(new TypeError("Network request failed"));
+    else
+      fetcher.mockResolvedValueOnce(
+        Response.json({
+          data:
+            failure === "invalid time zone"
+              ? manageData(confirmedReservation(), {
+                  timeZone: "Unavailable/Zone",
+                })
+              : manageData(confirmedReservation({ endsAt: undefined })),
+        }),
+      );
+    fetcher.mockResolvedValueOnce(Response.json({ data: manageData() }));
+    vi.stubGlobal("fetch", fetcher);
 
-  renderManagePage();
-  expect(await screen.findByRole("alert")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(
-    await screen.findByRole("button", { name: "Reschedule" }),
-  ).toBeEnabled();
-  expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
-    managePath,
-    managePath,
-  ]);
-});
+    renderManagePage();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText("Casey · casey@example.test")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("button", { name: "Reschedule" }),
+    ).toBeEnabled();
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      managePath,
+      managePath,
+    ]);
+  },
+);
 
 it("suspends manual retries when the management link opens during a rate limit", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -674,6 +689,7 @@ it.each([
 );
 
 it.each([
+  { status: 200, committed: true },
   { status: 409, committed: true },
   { status: 503, committed: true },
   { status: undefined, committed: true },
@@ -717,6 +733,10 @@ it.each([
               data: confirmedReservation({ ...newTime, version: 9 }),
             });
           }
+          if (status === 200)
+            return Response.json({
+              data: confirmedReservation({ version: 8 }),
+            });
           if (status === undefined) throw new TypeError("Connection closed");
           return Response.json(
             { error: { message: "Reschedule response failed" } },
@@ -770,12 +790,15 @@ it.each([
       screen.getByText("Your appointment has been updated."),
     ).toBeInTheDocument();
     expect(postedVersions).toEqual(committed ? [7] : [7, 8]);
+    expect(manageReads).toBe(2);
   },
 );
 
-it.each(["cancelled", "unchanged", "moved"])(
+it.each(["cancelled", "unchanged", "moved", "incomplete response"])(
   "rechecks an uncertain cancellation before allowing a retry (%s)",
   async (outcome) => {
+    const cancelled =
+      outcome === "cancelled" || outcome === "incomplete response";
     let reads = 0;
     const postedVersions: number[] = [];
     vi.stubGlobal(
@@ -786,8 +809,11 @@ it.each(["cancelled", "unchanged", "moved"])(
           return Response.json({ data: availabilityData() });
         if (path === `${managePath}/cancel`) {
           postedVersions.push(JSON.parse(String(init?.body)).version);
-          if (postedVersions.length === 1)
+          if (postedVersions.length === 1) {
+            if (outcome === "incomplete response")
+              return Response.json({ data: { status: "cancelled" } });
             throw new TypeError("Connection closed");
+          }
           return Response.json({
             data: confirmedReservation({ status: "cancelled", version: 9 }),
           });
@@ -799,7 +825,7 @@ it.each(["cancelled", "unchanged", "moved"])(
               ? confirmedReservation()
               : confirmedReservation({
                   version: 8,
-                  status: outcome === "cancelled" ? "cancelled" : "confirmed",
+                  status: cancelled ? "cancelled" : "confirmed",
                   ...(outcome === "moved"
                     ? {
                         startsAt: "2026-10-07T16:00:00Z",
@@ -826,7 +852,7 @@ it.each(["cancelled", "unchanged", "moved"])(
       await screen.findByRole("button", { name: "Cancel reservation" }),
     );
 
-    if (outcome === "cancelled") {
+    if (cancelled) {
       expect(await screen.findByText("Cancelled")).toBeVisible();
       expect(screen.queryByRole("alert")).toBeNull();
       expect(postedVersions).toEqual([7]);
