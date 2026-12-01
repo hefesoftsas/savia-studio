@@ -8,8 +8,12 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => ({
   admin: vi.fn(),
+  prepareSession: vi.fn(),
   worker: vi.fn(),
   retire: vi.fn(),
+}));
+vi.mock("./auth/default-admin-session", () => ({
+  prepareDefaultAdminSession: calls.prepareSession,
 }));
 vi.mock("./app", () => {
   calls.admin();
@@ -49,7 +53,7 @@ vi.mock("./features/bookings/public-booking-manage-page", () => ({
     <div>Manage booking {token}</div>
   ),
 }));
-import { ApplicationRoot } from "./bootstrap";
+import { ApplicationRoot, prepareApplicationSession } from "./bootstrap";
 afterEach(cleanup);
 it("opens a public form without importing admin services or touching private persistence", async () => {
   render(
@@ -57,7 +61,24 @@ it("opens a public form without importing admin services or touching private per
   );
   expect(await screen.findByText(/Public form/)).toBeInTheDocument();
   expect(calls.admin).not.toHaveBeenCalled();
+  expect(calls.prepareSession).not.toHaveBeenCalled();
   expect(calls.worker).not.toHaveBeenCalled();
+});
+
+it("prepares an existing session from the private home entry", async () => {
+  await prepareApplicationSession("/");
+  expect(calls.prepareSession).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "/auth/callback",
+  "/auth/reset-password",
+  "/register",
+  "/public/pages/example",
+])("leaves %s to its own entry flow", async (pathname) => {
+  calls.prepareSession.mockClear();
+  await prepareApplicationSession(pathname);
+  expect(calls.prepareSession).not.toHaveBeenCalled();
 });
 it("opens an anonymous public page route without importing the private application", async () => {
   const previous = calls.admin.mock.calls.length;

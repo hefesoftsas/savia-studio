@@ -14,6 +14,10 @@ import { SaviaCommands } from "./api/savia-commands";
 import { createSaviaDataProvider } from "./api/savia-data-provider";
 import { UserPreferencesClient } from "./api/user-preferences-client";
 import { BetterAuthOAuthSession } from "./auth/better-auth-oauth-session";
+import {
+  adminApiUrl as apiUrl,
+  getDefaultAdminRemoteSession,
+} from "./auth/default-admin-session";
 import { createReactAdminAuthProvider } from "./auth/react-admin-auth-provider";
 import { createLocalSession } from "./local-data/session";
 import { createWorkspaceManager } from "./local-data/workspaces";
@@ -22,10 +26,9 @@ import { clearStudioQueryCache } from "@/features/studio-engine/studio-query-cac
 import { clearAllSaviaRequestSnapshots } from "@/features/savia-request/savia-request-cache";
 import { clearCachedTenantOptions } from "@/features/savia-request/savia-request-scope";
 
-const apiUrl = import.meta.env.VITE_SAVIA_API_URL ?? window.location.origin;
-
-export function createAppServices() {
-  const remoteSession = new BetterAuthOAuthSession({ apiUrl });
+export function createAppServices(
+  remoteSession = new BetterAuthOAuthSession({ apiUrl }),
+) {
   const authSession = createLocalSession(remoteSession, apiUrl, () =>
     remoteSession.verifySession(),
   );
@@ -107,6 +110,6 @@ export type AppServices = ReturnType<typeof createAppServices>;
 let defaultAppServices: AppServices | undefined;
 
 export function getDefaultAppServices(): AppServices {
-  defaultAppServices ??= createAppServices();
+  defaultAppServices ??= createAppServices(getDefaultAdminRemoteSession());
   return defaultAppServices;
 }

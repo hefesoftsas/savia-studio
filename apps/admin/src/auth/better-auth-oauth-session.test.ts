@@ -6,6 +6,95 @@ import {
 } from "./better-auth-oauth-session";
 
 describe("BetterAuthOAuthSession", () => {
+  it("loads the initial profile photo alongside fresh identity verification", async () => {
+    let finishIdentity!: (response: Response) => void;
+    const identity = new Promise<Response>((resolve) => {
+      finishIdentity = resolve;
+    });
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/refresh"))
+        return Response.json({
+          access_token: "initial-access-token",
+          token_type: "Bearer",
+          expires_in: 300,
+          scope: "openid savia.api.read",
+        });
+      if (String(input).endsWith("/identity/me")) return identity;
+      return Response.json({ user: { image: "/profile.png" } });
+    });
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      fetcher,
+    });
+    const verified = session.verifySession();
+    try {
+      await vi.waitFor(() =>
+        expect(fetcher).toHaveBeenCalledWith(
+          "http://127.0.0.1:8787/api/auth/get-session",
+          expect.anything(),
+        ),
+      );
+    } finally {
+      finishIdentity(
+        Response.json({
+          data: { id: "principal", attributes: { displayName: "User" } },
+        }),
+      );
+      await verified;
+    }
+    await expect(session.getIdentity()).resolves.toMatchObject({
+      avatar: "http://127.0.0.1:8787/profile.png",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("shares an early refresh with the first session check", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        access_token: "initial-access-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        scope: "openid savia.api.read",
+      }),
+    );
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      fetcher,
+    });
+
+    const refresh = session.prepareInitialRefresh();
+    expect(fetcher).toHaveBeenCalledOnce();
+    await Promise.all([refresh, session.checkSession()]);
+    expect(await session.getAccessToken()).toBe("initial-access-token");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("hands a completed startup error to the first check and allows a later retry", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          access_token: "recovered-access-token",
+          token_type: "Bearer",
+          expires_in: 300,
+          scope: "openid savia.api.read",
+        }),
+      );
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      fetcher,
+    });
+
+    await expect(session.prepareInitialRefresh()).rejects.toMatchObject({
+      status: 503,
+    });
+    await expect(session.checkSession()).rejects.toMatchObject({ status: 503 });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await expect(session.checkSession()).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("starts a first-party OAuth authorization flow through the API", async () => {
     const navigation = {
       currentUrl: () => "http://127.0.0.1:5173/#/login",
@@ -314,28 +403,31 @@ describe("BetterAuthOAuthSession", () => {
     );
   });
 
-  it.each(["studio", "crm"])("preserves a Studio link entered through /%s", async (path) => {
-    const apiUrl = "https://savia-preview.hefesoft.com";
-    const origin = "https://demo.savia-preview.hefesoft.com";
-    const redirect = vi.fn();
-    const session = new BetterAuthOAuthSession({
-      apiUrl,
-      navigation: {
-        currentUrl: () =>
-          `${origin}/#/${path}?tenantId=14&object=ventas&view=collection-sources&tab=sources&ignored=1`,
-        redirect,
-      },
-    });
+  it.each(["studio", "crm"])(
+    "preserves a Studio link entered through /%s",
+    async (path) => {
+      const apiUrl = "https://savia-preview.hefesoft.com";
+      const origin = "https://demo.savia-preview.hefesoft.com";
+      const redirect = vi.fn();
+      const session = new BetterAuthOAuthSession({
+        apiUrl,
+        navigation: {
+          currentUrl: () =>
+            `${origin}/#/${path}?tenantId=14&object=ventas&view=collection-sources&tab=sources&ignored=1`,
+          redirect,
+        },
+      });
 
-    await session.login();
-    const authorize = new URL(redirect.mock.calls[0][0]);
-    expect(authorize.origin).toBe(apiUrl);
-    expect(authorize.searchParams.get("return_to")).toBe(origin);
-    expect(authorize.searchParams.get("resume")).toBe("studio");
-    expect(authorize.searchParams.get("studio_query")).toBe(
-      "tenantId=14&object=ventas&view=collection-sources&tab=sources",
-    );
-  });
+      await session.login();
+      const authorize = new URL(redirect.mock.calls[0][0]);
+      expect(authorize.origin).toBe(apiUrl);
+      expect(authorize.searchParams.get("return_to")).toBe(origin);
+      expect(authorize.searchParams.get("resume")).toBe("studio");
+      expect(authorize.searchParams.get("studio_query")).toBe(
+        "tenantId=14&object=ventas&view=collection-sources&tab=sources",
+      );
+    },
+  );
 
   it("returns to the Studio destination if starting again after a callback failure", async () => {
     const apiUrl = "https://savia-preview.hefesoft.com";
@@ -344,7 +436,8 @@ describe("BetterAuthOAuthSession", () => {
     const session = new BetterAuthOAuthSession({
       apiUrl,
       navigation: {
-        currentUrl: () => `${apiUrl}/auth/callback?error=access_denied&state=original`,
+        currentUrl: () =>
+          `${apiUrl}/auth/callback?error=access_denied&state=original`,
         redirect: vi.fn(),
       },
       fetcher: vi.fn().mockResolvedValueOnce(

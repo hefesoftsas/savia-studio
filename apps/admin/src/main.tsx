@@ -2,10 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { DeploymentBoundary } from "./pwa/deployment-recovery-ui";
 import { receiveSharedLink } from "./pwa/share-target";
-import { ApplicationRoot } from "./bootstrap";
+import { ApplicationRoot, prepareApplicationSession } from "./bootstrap";
 import "./styles/globals.css";
 
 receiveSharedLink();
+void prepareApplicationSession();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

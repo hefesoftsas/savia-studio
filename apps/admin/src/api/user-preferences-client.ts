@@ -1,6 +1,8 @@
 import type { ColorTheme } from "@/color-theme";
 import type { ApiClient } from "./api-client";
 import type { MyDayWidgetsLayout } from "@savia/studio-shared/my-day-widgets";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getSessionGeneration } from "@/auth/session-scope";
 
 export const sidebarNavigationSectionIds = [
   "operation",
@@ -83,6 +85,14 @@ export type AppearancePreferences = {
 };
 
 export class UserPreferencesClient {
+  private myDayReadGeneration?: number;
+  private openingMyDay?: {
+    generation: number;
+    expiresAt: number;
+    controller: AbortController;
+    result: Promise<MyDayWidgetsLayout>;
+  };
+
   constructor(private readonly api: ApiClient) {}
 
   async getSidebarNavigation(): Promise<SidebarNavigationLayout> {
@@ -123,11 +133,60 @@ export class UserPreferencesClient {
     ).data;
   }
 
+  prefetchMyDayWidgets(): Promise<MyDayWidgetsLayout> | undefined {
+    if (getSessionReadsPaused()) return;
+    const generation = getSessionGeneration();
+    if (this.myDayReadGeneration === generation) return;
+    const previous = this.openingMyDay;
+    if (previous?.generation === generation && previous.expiresAt > Date.now())
+      return previous.result;
+    previous?.controller.abort();
+    const controller = new AbortController();
+    const opening = {
+      generation,
+      expiresAt: Date.now() + 5_000,
+      controller,
+      result: this.readMyDayWidgets(controller.signal).then((layout) => {
+        controller.signal.throwIfAborted();
+        if (getSessionGeneration() !== generation || getSessionReadsPaused())
+          throw new DOMException("The My Day session changed.", "AbortError");
+        return layout;
+      }),
+    };
+    this.openingMyDay = opening;
+    setTimeout(() => {
+      if (this.openingMyDay !== opening) return;
+      this.openingMyDay = undefined;
+      controller.abort();
+    }, 5_000);
+    void opening.result.catch(() => {
+      if (this.openingMyDay === opening) this.openingMyDay = undefined;
+    });
+    return opening.result;
+  }
+
   async getMyDayWidgets(): Promise<MyDayWidgetsLayout> {
+    const generation = getSessionGeneration();
+    this.myDayReadGeneration = generation;
+    const opening = this.openingMyDay;
+    this.openingMyDay = undefined;
+    if (
+      opening?.generation === generation &&
+      opening.expiresAt > Date.now() &&
+      !getSessionReadsPaused()
+    )
+      return opening.result;
+    opening?.controller.abort();
+    return this.readMyDayWidgets();
+  }
+
+  private async readMyDayWidgets(
+    signal?: AbortSignal,
+  ): Promise<MyDayWidgetsLayout> {
     return (
       await this.api.get<{ data: MyDayWidgetsLayout }>(
         "/v1/user-preferences/my-day-widgets",
-        { cache: "no-store" },
+        { cache: "no-store", ...(signal ? { signal } : {}) },
       )
     ).data;
   }
@@ -135,6 +194,8 @@ export class UserPreferencesClient {
   async saveMyDayWidgets(
     layout: MyDayWidgetsLayout,
   ): Promise<MyDayWidgetsLayout> {
+    this.openingMyDay?.controller.abort();
+    this.openingMyDay = undefined;
     return (
       await this.api.put<{ data: MyDayWidgetsLayout }>(
         "/v1/user-preferences/my-day-widgets",
