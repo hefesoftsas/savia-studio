@@ -99,7 +99,7 @@ async function fixture(t) {
   };
 }
 
-test("Preview warmup isolates both frontend builds and stages the matching proof", async (t) => {
+test("Preview warmup isolates both builds, reports failures safely, and stages proof on success", async (t) => {
   const input = await fixture(t);
   const bin = join(input.root, "test-bin");
   await mkdir(bin);
@@ -108,7 +108,13 @@ test("Preview warmup isolates both frontend builds and stages the matching proof
     `#!/bin/sh
 case "$*" in
   "--version") printf '11.24.0\\n' ;;
-  "--filter @savia/admin run build:assets"|"--filter @savia/admin run build:plugin-editor")
+  "--filter @savia/admin run build:assets")
+    test "$SAVIA_ADMIN_IGNORE_ENV_FILES" = true ;;
+  "--filter @savia/admin run build:plugin-editor")
+    if [ "\${TEST_FAIL_EDITOR:-0}" = 1 ]; then
+      printf '%s\\n' PRIVATE_BUILD_LOG_FIXTURE >&2
+      exit 17
+    fi
     test "$SAVIA_ADMIN_IGNORE_ENV_FILES" = true ;;
   *) exit 2 ;;
 esac
@@ -129,8 +135,26 @@ esac
     GITHUB_OUTPUT: output,
     PREVIEW_PUSH_BASE: input.revision,
     PREVIEW_PLUGIN_EDITOR_ORIGIN: env.SAVIA_PLUGIN_EDITOR_DEPLOYMENT_URL,
+    SAVIA_PREVIEW_HOSTED_FRONTEND_REVISION: "",
     SAVIA_ADMIN_IGNORE_ENV_FILES: "false",
   };
+  await assert.rejects(
+    execFileAsync(process.execPath, [script, input.artifact], {
+      cwd: input.root,
+      env: { ...warmupEnv, TEST_FAIL_EDITOR: "1" },
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /build:plugin-editor failed \(exit 17\)/);
+      assert.doesNotMatch(
+        error.stdout + error.stderr,
+        /PRIVATE_BUILD_LOG_FIXTURE/,
+      );
+      return true;
+    },
+  );
+  await assert.rejects(lstat(output), { code: "ENOENT" });
+  await assert.rejects(lstat(input.artifact), { code: "ENOENT" });
   await execFileAsync(process.execPath, [script, input.artifact], {
     cwd: input.root,
     env: warmupEnv,

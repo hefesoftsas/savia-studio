@@ -14,6 +14,10 @@ Wrangler exit during the initial smoke test; a runtime retry restored the API. F
 docker compose up --build --wait --wait-timeout 600
 ```
 
+Prefix this command with `SAVIA_FLOWS_ENABLED=0` to start without Flows. For
+Dev Containers, set `SAVIA_FLOWS_ENABLED=0` in the Compose `.env` file before
+reopening the container.
+
 The first start downloads Node 22 and pnpm 11.24.0, installs dependencies with
 the frozen lockfile, applies local migrations, and starts Admin, API, Auth,
 Savia Request, the connector gateway, and the Studio scheduler. Subsequent starts
@@ -33,6 +37,9 @@ the development container, Auth connects to `mailpit:1025`, using plain SMTP
 for local development. Override `SAVIA_SMTP_*` through your environment or
 `infra/secrets/auth.dev.env` to use another SMTP server; configure the matching
 port, security mode, and credentials together.
+The local Auth launcher passes its signing key, API bridge key, and SMTP
+credentials to Wrangler as secret bindings from the backend process
+environment. Keep these values in the local secrets files.
 
 The initial local administrator is `savia.admin@example.test`, with password
 `TestUser321!`, as configured by `BETTER_AUTH_BOOTSTRAP_*` in the local Auth
@@ -187,10 +194,11 @@ password or retry after fixing delivery.
 ```sh
 curl http://127.0.0.1:8787/health            # {"status":"ok","database":"ok"}
 curl http://127.0.0.1:8788/_internal/session # {"user":null} when logged out
-curl -i http://127.0.0.1:8797/api/health     # 403 "Acceso privado.": correct,
-                                             # savia-request only answers over
-                                             # service binding or authed API
+curl -i http://127.0.0.1:8797/api/health     # HTTP 403, {"error":"Acceso privado."}
 ```
+
+The Request readiness check expects this JSON response from the private Worker.
+Admin accesses Request through the authenticated API and its service binding.
 
 Open the local Admin URL printed by Vite, which defaults to
 `http://127.0.0.1:5173/`, and log in with the bootstrap admin

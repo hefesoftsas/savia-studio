@@ -259,9 +259,9 @@ jobs:
           restored="$(node -e 'const value = JSON.parse(process.argv[1]).restored; if (typeof value !== "boolean") process.exit(1); process.stdout.write(String(value));' "$result")"
           echo "restored=$restored" >> "$GITHUB_OUTPUT"
 
-      # Standalone builds cannot satisfy the hosted adapter's frontend contracts.
-      - name: Fetch frontend assets prepared from the exact hosted revision
-        if: ${{ success() && !cancelled() && steps.restore_release.outputs.restored != 'true' && steps.hosted_plugins.outputs.frontend_overlaid != 'true' && vars.SAVIA_PREVIEW_PLUGIN_EDITOR_ORIGIN != '' }}
+      # Reuse a standalone build only after confirming the hosted checkout is clean.
+      - name: Fetch frontend assets prepared from the exact Studio revision
+        if: ${{ success() && !cancelled() && steps.restore_release.outputs.restored != 'true' && steps.hosted_plugins.outputs.frontend_overlaid == 'false' && vars.SAVIA_PREVIEW_PLUGIN_EDITOR_ORIGIN != '' }}
         id: warmed_frontend
         run: node scripts/fetch-preview-frontend-artifact.mjs
         env:

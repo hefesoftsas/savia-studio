@@ -10,8 +10,17 @@ const run = promisify(execFile);
 const env = process.env;
 const root = process.cwd();
 const directory = process.argv[2];
+let phase = "verify the exact main checkout";
 
-try {
+function buildFailureReason(error) {
+  if (Number.isSafeInteger(error?.code)) return `exit ${error.code}`;
+  if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+    return "output limit exceeded";
+  if (error?.code === "ENOENT") return "unable to start pnpm";
+  return "process did not report an exit code";
+}
+
+async function warmup() {
   const git = async (args) =>
     (await run("git", args, { cwd: root })).stdout.trim();
   const revision = await git(["rev-parse", "HEAD"]);
@@ -24,6 +33,7 @@ try {
   )
     throw new Error("Exact main push required");
 
+  phase = "plan the build";
   const hostedRevision = env.SAVIA_PREVIEW_HOSTED_FRONTEND_REVISION;
   let hostedFrontend = false;
   if (/^[a-f0-9]{40}$/.test(hostedRevision ?? "")) {
@@ -52,6 +62,7 @@ try {
   } else if (!needed) {
     await appendFile(env.GITHUB_OUTPUT, "ready=false\n");
   } else {
+    phase = "validate the plugin editor origin";
     const origin = validateDeploymentUrl(
       env.PREVIEW_PLUGIN_EDITOR_ORIGIN,
     ).origin;
@@ -61,8 +72,10 @@ try {
       SAVIA_PLUGIN_EDITOR_DEPLOYMENT_URL: origin,
       VITE_PLUGIN_EDITOR_RUNTIME_URL: `${origin}/plugin-editor`,
     };
+    phase = "build the frontend";
+    const scripts = ["build:assets", "build:plugin-editor"];
     const builds = await Promise.allSettled(
-      ["build:assets", "build:plugin-editor"].map((script) =>
+      scripts.map((script) =>
         run("pnpm", ["--filter", "@savia/admin", "run", script], {
           cwd: root,
           env: buildEnv,
@@ -70,8 +83,17 @@ try {
         }),
       ),
     );
-    if (builds.some(({ status }) => status === "rejected"))
-      throw new Error("Preview frontend build failed");
+    if (builds.some(({ status }) => status === "rejected")) {
+      for (const [index, result] of builds.entries()) {
+        if (result.status === "rejected")
+          console.error(
+            `Preview frontend ${scripts[index]} failed (${buildFailureReason(result.reason)}).`,
+          );
+      }
+      process.exitCode = 1;
+      return;
+    }
+    phase = "stage the frontend artifact";
     await stagePreviewFrontendArtifact({
       root,
       directory,
@@ -83,9 +105,14 @@ try {
       ).stdout.trim(),
       env: buildEnv,
     });
+    phase = "record the completed build";
     await appendFile(env.GITHUB_OUTPUT, "ready=true\n");
   }
+}
+
+try {
+  await warmup();
 } catch {
-  console.error("Unable to prebuild Preview frontend assets.");
+  console.error(`Unable to ${phase} for Preview frontend warmup.`);
   process.exitCode = 1;
 }
