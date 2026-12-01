@@ -119,6 +119,11 @@ export const tenantRegistrationMessages = {
     "A secret is saved. Leave this field blank to keep it.",
     "Há um segredo salvo. Deixe o campo em branco para mantê-lo.",
   ],
+  "The saved secret will be removed when you save.": [
+    "El secreto guardado se eliminará al guardar los cambios.",
+    "The saved secret will be removed when you save.",
+    "O segredo salvo será removido ao salvar as alterações.",
+  ],
   "The secret is encrypted and never shown again.": [
     "El secreto se cifra y no vuelve a mostrarse.",
     "The secret is encrypted and never shown again.",

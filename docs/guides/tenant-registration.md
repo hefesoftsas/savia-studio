@@ -12,6 +12,10 @@ Cloudflare deployments inherit the existing Turnstile deployment keys. Administr
 
 Secrets are encrypted on the auth backend, bound to the tenant and a dedicated encryption purpose. The UI shows only whether a secret exists. An empty secret preserves the saved value; the explicit removal control clears it. Changing CAPTCHA credentials invalidates unsent challenges while preserving accounts that already passed the registration checks.
 
+Selecting **Remove saved secret** queues the removal until you save the form.
+Entering a replacement secret cancels the queued removal and saves the new
+secret when you submit.
+
 The backend validates Turnstile through Siteverify and checks the request hostname, `tenant_signup` action and tenant identifier. Tokens are single-use and expire after five minutes. See [Cloudflare validation documentation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/).
 
 ## Docker ALTCHA

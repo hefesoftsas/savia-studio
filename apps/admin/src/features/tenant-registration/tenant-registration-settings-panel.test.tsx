@@ -177,58 +177,81 @@ it("configures missing Turnstile credentials while registration stays off", asyn
   expect(screen.getByLabelText("Replace Turnstile secret")).toHaveValue("");
 });
 
-it("preserves a hidden secret on blank save and sends null when explicitly removed", async () => {
-  const apiClient = {
-    get: vi.fn().mockResolvedValue({
-      ...defaults,
-      captchaMode: "tenant",
-      siteKey: "site-123",
-      secretConfigured: true,
-      emailReady: true,
-      captchaReady: true,
-      registrationReady: true,
-    }),
-    put: vi.fn().mockResolvedValue({
-      ...defaults,
-      captchaMode: "tenant",
-      siteKey: "site-123",
-      secretConfigured: true,
-      emailReady: true,
-      captchaReady: true,
-      registrationReady: true,
-    }),
-  };
-  renderPanel(apiClient);
-  await screen.findByText("Email delivery is ready.");
-  fireEvent.click(
-    screen.getByRole("button", { name: "Save registration settings" }),
-  );
-  await screen.findByText("Registration settings saved.");
-  expect(apiClient.put).toHaveBeenNthCalledWith(
-    1,
-    "/v1/tenants/42/registration-settings",
-    {
-      allowEmailRegistration: false,
-      captchaMode: "tenant",
-      siteKey: "site-123",
-    },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Remove saved secret" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Save registration settings" }),
-  );
-  await screen.findByText("Registration settings saved.");
-  expect(apiClient.put).toHaveBeenNthCalledWith(
-    2,
-    "/v1/tenants/42/registration-settings",
-    {
-      allowEmailRegistration: false,
-      captchaMode: "tenant",
-      siteKey: "site-123",
-      secretKey: null,
-    },
-  );
-});
+it.each([
+  { label: "keeps the queued removal", replacement: "", value: null },
+  {
+    label: "replaces the secret after removal was queued",
+    replacement: " replacement-secret ",
+    value: "replacement-secret",
+  },
+])(
+  "preserves a hidden secret on blank save and $label",
+  async ({ replacement, value }) => {
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({
+        ...defaults,
+        captchaMode: "tenant",
+        siteKey: "site-123",
+        secretConfigured: true,
+        emailReady: true,
+        captchaReady: true,
+        registrationReady: true,
+      }),
+      put: vi.fn().mockResolvedValue({
+        ...defaults,
+        captchaMode: "tenant",
+        siteKey: "site-123",
+        secretConfigured: true,
+        emailReady: true,
+        captchaReady: true,
+        registrationReady: true,
+      }),
+    };
+    renderPanel(apiClient);
+    await screen.findByText("Email delivery is ready.");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save registration settings" }),
+    );
+    await screen.findByText("Registration settings saved.");
+    expect(apiClient.put).toHaveBeenNthCalledWith(
+      1,
+      "/v1/tenants/42/registration-settings",
+      {
+        allowEmailRegistration: false,
+        captchaMode: "tenant",
+        siteKey: "site-123",
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove saved secret" }),
+    );
+    expect(
+      screen.getByText("The saved secret will be removed when you save."),
+    ).toBeVisible();
+    if (replacement) {
+      fireEvent.change(screen.getByLabelText("Replace Turnstile secret"), {
+        target: { value: replacement },
+      });
+      expect(
+        screen.getByRole("button", { name: "Remove saved secret" }),
+      ).toBeEnabled();
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save registration settings" }),
+    );
+    await screen.findByText("Registration settings saved.");
+    expect(apiClient.put).toHaveBeenNthCalledWith(
+      2,
+      "/v1/tenants/42/registration-settings",
+      {
+        allowEmailRegistration: false,
+        captchaMode: "tenant",
+        siteKey: "site-123",
+        secretKey: value,
+      },
+    );
+  },
+);
 
 it("keeps unsaved CAPTCHA settings when the interface language changes", async () => {
   const apiClient = {
