@@ -2038,18 +2038,33 @@ describe("generic tenant pages", () => {
     },
     {
       error: new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+      requiresStatusCheck: true,
       message:
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
     },
     {
       error: new TypeError("Failed to fetch"),
+      requiresStatusCheck: true,
       message:
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
     },
     {
       error: new ApiClientError(502, "HTTP_502", "Bad Gateway"),
+      requiresStatusCheck: true,
       message:
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
+    },
+    {
+      error: new ApiClientError(503, "HTTP_503", "Service unavailable"),
+      requiresStatusCheck: true,
+      message:
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
+    },
+    {
+      error: new ApiClientError(400, "HTTP_400", "Bad request"),
+      doesNotRefresh: true,
+      message:
+        "No se pudo eliminar el tenant. Inténtalo de nuevo o contacta a un administrador de plataforma.",
     },
     {
       error: new ApiClientError(
@@ -2057,8 +2072,9 @@ describe("generic tenant pages", () => {
         "UNEXPECTED_SUCCESS_RESPONSE",
         "The API returned an unexpected success response.",
       ),
+      requiresStatusCheck: true,
       message:
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
     },
     {
       error: new ApiClientError(
@@ -2079,8 +2095,8 @@ describe("generic tenant pages", () => {
         "No se pudo completar la limpieza de archivos. El tenant quedó inactivo. Intenta eliminarlo de nuevo.",
     },
   ])(
-    "explains $error.code and refreshes the tenant",
-    async ({ error, message }) => {
+    "explains $error.code and offers status checking when needed",
+    async ({ error, message, requiresStatusCheck, doesNotRefresh }) => {
       open("/tenants/101");
       const appServices = services(),
         user = userEvent.setup();
@@ -2088,6 +2104,11 @@ describe("generic tenant pages", () => {
       await renderApp(appServices);
       await screen.findByDisplayValue("Comunidad");
       vi.mocked(appServices.dataProvider.getOne).mockClear();
+      if (requiresStatusCheck) {
+        vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
+          new ApiClientError(503, "HTTP_503", "Read failed."),
+        );
+      }
 
       await user.click(
         await screen.findByRole("button", {
@@ -2113,6 +2134,24 @@ describe("generic tenant pages", () => {
           name: "Escribe Comunidad para confirmar",
         }),
       ).toHaveValue("Comunidad");
+      if (requiresStatusCheck) {
+        expect(
+          await within(dialog).findByRole("button", {
+            name: "Reintentar comprobación",
+          }),
+        ).toBeEnabled();
+        expect(
+          within(dialog).getByRole("button", {
+            name: "Eliminar definitivamente",
+          }),
+        ).toBeDisabled();
+        expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(1);
+        return;
+      }
+      if (doesNotRefresh) {
+        expect(appServices.dataProvider.getOne).not.toHaveBeenCalled();
+        return;
+      }
       await waitFor(() => {
         const reads = vi.mocked(appServices.dataProvider.getOne).mock.calls;
         expect(
@@ -2126,7 +2165,7 @@ describe("generic tenant pages", () => {
     [503, "HTTP_503"],
     [404, "HTTP_404"],
   ] as const)(
-    "keeps unknown deletion result visible when verification returns %i without a trusted not-found code",
+    "keeps deletion locked when verification returns %i without a trusted not-found code",
     async (status, code) => {
       open("/tenants/101");
       const appServices = services(),
@@ -2136,6 +2175,7 @@ describe("generic tenant pages", () => {
       );
       await renderApp(appServices);
       await screen.findByDisplayValue("Comunidad");
+      vi.mocked(appServices.dataProvider.getOne).mockClear();
       vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
         new ApiClientError(status, code, "Read failed."),
       );
@@ -2156,24 +2196,56 @@ describe("generic tenant pages", () => {
       );
 
       const dialog = screen.getByRole("dialog");
-      const alert = await within(dialog).findByRole("alert");
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
+      );
+      expect(
+        await within(dialog).findByText(
+          "No se pudo comprobar el estado. Inténtalo de nuevo.",
+        ),
+      ).toBeVisible();
+      await user.click(
+        within(dialog).getByRole("button", { name: "Cancelar" }),
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", {
+          name: "Eliminar tenant y todos sus datos",
+        }),
+      );
+      const reopenedDialog = screen.getByRole("dialog");
+      expect(
+        within(reopenedDialog).getByRole("button", {
+          name: "Reintentar comprobación",
+        }),
+      ).toBeEnabled();
+      vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
+        new ApiClientError(status, code, "Retry failed."),
+      );
+      await user.click(
+        within(reopenedDialog).getByRole("button", {
+          name: "Reintentar comprobación",
+        }),
+      );
       await waitFor(() =>
         expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(2),
       );
-      expect(alert).toHaveTextContent(
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
-      );
-      const viewTenantsLink = within(alert).getByRole("link", {
-        name: "Ver tenants en otra pestaña",
-      });
-      expect(viewTenantsLink).toHaveAttribute("target", "_blank");
-      expect(viewTenantsLink).toHaveAttribute("rel", "noopener");
-      expect(dialog).toBeInTheDocument();
+      expect(
+        within(reopenedDialog).getByRole("button", {
+          name: "Reintentar comprobación",
+        }),
+      ).toBeEnabled();
+      expect(
+        within(reopenedDialog).getByRole("button", {
+          name: "Eliminar definitivamente",
+        }),
+      ).toBeDisabled();
+      expect(reopenedDialog).toBeInTheDocument();
       expect(window.location.hash).toBe("#/tenants/101");
     },
   );
 
-  it("returns to a freshly loaded tenant list when outcome verification confirms deletion", async () => {
+  it("returns to a freshly loaded tenant list when status checking confirms deletion", async () => {
     open("/tenants/101");
     const appServices = services(),
       user = userEvent.setup();
@@ -2182,6 +2254,7 @@ describe("generic tenant pages", () => {
     );
     await renderApp(appServices);
     await screen.findByDisplayValue("Comunidad");
+    vi.mocked(appServices.dataProvider.getOne).mockClear();
     vi.mocked(appServices.dataProvider.getOne).mockRejectedValueOnce(
       new ApiClientError(404, "TENANT_NOT_FOUND", "Tenant not found."),
     );
@@ -2216,59 +2289,68 @@ describe("generic tenant pages", () => {
     expect(screen.queryByDisplayValue("Comunidad")).not.toBeInTheDocument();
   });
 
-  it("refreshes tenant details without unlocking deletion after an unknown result", async () => {
-    open("/tenants/101");
-    const appServices = services(),
-      user = userEvent.setup();
-    vi.mocked(appServices.dataProvider.delete).mockRejectedValue(
-      new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
-    );
-    await renderApp(appServices);
-    await screen.findByDisplayValue("Comunidad");
-    vi.mocked(appServices.dataProvider.getOne).mockResolvedValueOnce({
-      data: { ...tenant, name: "Comunidad actualizada" },
-    });
+  it.each([
+    [true, "El tenant sigue activo."],
+    [false, "El tenant sigue inactivo."],
+  ])(
+    "shows verified tenant status (%s) before retrying",
+    async (isActive, statusMessage) => {
+      open("/tenants/101");
+      const appServices = services(),
+        user = userEvent.setup();
+      vi.mocked(appServices.dataProvider.delete).mockRejectedValue(
+        new ApiClientError(0, "REQUEST_TIMEOUT", "Request timed out."),
+      );
+      await renderApp(appServices);
+      await screen.findByDisplayValue("Comunidad");
+      vi.mocked(appServices.dataProvider.getOne).mockClear();
+      vi.mocked(appServices.dataProvider.getOne).mockResolvedValueOnce({
+        data: { ...tenant, name: "Comunidad actualizada", isActive },
+      });
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Eliminar tenant y todos sus datos",
-      }),
-    );
-    await user.type(
-      await screen.findByRole("textbox", {
-        name: "Escribe Comunidad para confirmar",
-      }),
-      "Comunidad",
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Eliminar definitivamente" }),
-    );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Eliminar tenant y todos sus datos",
+        }),
+      );
+      await user.type(
+        await screen.findByRole("textbox", {
+          name: "Escribe Comunidad para confirmar",
+        }),
+        "Comunidad",
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Eliminar definitivamente" }),
+      );
 
-    const dialog = screen.getByRole("dialog");
-    expect(
-      await within(dialog).findByText(
-        "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
-      ),
-    ).toBeVisible();
-    const updatedConfirmation = await within(dialog).findByRole("textbox", {
-      name: "Escribe Comunidad actualizada para confirmar",
-    });
-    expect(updatedConfirmation).toHaveValue("Comunidad");
-    expect(
-      within(dialog).getByRole("button", {
-        name: "Eliminar definitivamente",
-      }),
-    ).toBeDisabled();
-    expect(dialog).toBeInTheDocument();
-    expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(2);
-    expect(appServices.dataProvider.getOne).toHaveBeenLastCalledWith(
-      "tenants",
-      expect.objectContaining({
-        id: 101,
-        meta: { purpose: "cascade-delete-outcome" },
-      }),
-    );
-  });
+      const dialog = screen.getByRole("dialog");
+      expect(await within(dialog).findByText(statusMessage)).toBeVisible();
+      const updatedConfirmation = await within(dialog).findByRole("textbox", {
+        name: "Escribe Comunidad actualizada para confirmar",
+      });
+      expect(updatedConfirmation).toHaveValue("");
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Reintentar eliminación",
+        }),
+      ).toBeDisabled();
+      await user.type(updatedConfirmation, "Comunidad actualizada");
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Reintentar eliminación",
+        }),
+      ).toBeEnabled();
+      expect(dialog).toBeInTheDocument();
+      expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(1);
+      expect(appServices.dataProvider.getOne).toHaveBeenLastCalledWith(
+        "tenants",
+        expect.objectContaining({
+          id: 101,
+          meta: { purpose: "cascade-delete-outcome" },
+        }),
+      );
+    },
+  );
 
   it("explains when the tenant name confirmation is stale", async () => {
     open("/tenants/101");

@@ -204,12 +204,42 @@ export const tenantSettingsMessages = {
       "Uma imagem do tenant ainda está sendo enviada. Aguarde o envio terminar antes de tentar excluir novamente.",
     ],
   "Deleting…": ["Eliminando…", "Deleting…", "Excluindo…"],
-  "Deletion did not return a result. Refresh the tenant list to check its status before retrying.":
+  "The server did not confirm the deletion. Check the tenant status before retrying.":
     [
-      "No se recibió el resultado de la eliminación. Actualiza la lista de tenants para comprobar su estado antes de reintentar.",
-      "Deletion did not return a result. Refresh the tenant list to check its status before retrying.",
-      "A exclusão não retornou um resultado. Atualize a lista de tenants para verificar o status antes de tentar novamente.",
+      "El servidor no confirmó la eliminación. Comprueba el estado del tenant antes de reintentar.",
+      "The server did not confirm the deletion. Check the tenant status before retrying.",
+      "O servidor não confirmou a exclusão. Verifique o estado do tenant antes de tentar novamente.",
     ],
+  "Retry status check": [
+    "Reintentar comprobación",
+    "Retry status check",
+    "Tentar verificar novamente",
+  ],
+  "Checking status…": [
+    "Comprobando estado…",
+    "Checking status…",
+    "Verificando estado…",
+  ],
+  "Could not check the status. Try again.": [
+    "No se pudo comprobar el estado. Inténtalo de nuevo.",
+    "Could not check the status. Try again.",
+    "Não foi possível verificar o estado. Tente novamente.",
+  ],
+  "The tenant is still active.": [
+    "El tenant sigue activo.",
+    "The tenant is still active.",
+    "O tenant continua ativo.",
+  ],
+  "The tenant is still inactive.": [
+    "El tenant sigue inactivo.",
+    "The tenant is still inactive.",
+    "O tenant continua inativo.",
+  ],
+  "Retry deletion": [
+    "Reintentar eliminación",
+    "Retry deletion",
+    "Tentar excluir novamente",
+  ],
   "Could not delete the tenant. Retry or contact a platform administrator.": [
     "No se pudo eliminar el tenant. Inténtalo de nuevo o contacta a un administrador de plataforma.",
     "Could not delete the tenant. Retry or contact a platform administrator.",
