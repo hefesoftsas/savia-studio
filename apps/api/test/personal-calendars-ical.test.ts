@@ -197,6 +197,240 @@ describe("iCalendar expansion", () => {
     ]);
   });
 
+  it("uses each explicitly added date's own timezone and preserves the inherited duration", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-zones",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "DTEND;TZID=Europe/Berlin:20260328T094500",
+          "RRULE:FREQ=DAILY;COUNT=1",
+          "RDATE:20260330T070000Z",
+          "RDATE;TZID=Europe/Berlin:20260331T090000",
+          "RDATE;TZID=America/New_York:20260331T090000",
+          "RDATE:20260401T090000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-02T00:00:00Z",
+        timeZone: "America/Bogota",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-28T08:00:00.000Z",
+        endsAt: "2026-03-28T08:45:00.000Z",
+        timeZone: "Europe/Berlin",
+      },
+      {
+        startsAt: "2026-03-30T07:00:00.000Z",
+        endsAt: "2026-03-30T07:45:00.000Z",
+        timeZone: "UTC",
+      },
+      {
+        startsAt: "2026-03-31T07:00:00.000Z",
+        endsAt: "2026-03-31T07:45:00.000Z",
+        timeZone: "Europe/Berlin",
+      },
+      {
+        startsAt: "2026-03-31T13:00:00.000Z",
+        endsAt: "2026-03-31T13:45:00.000Z",
+        timeZone: "America/New_York",
+      },
+      {
+        startsAt: "2026-04-01T14:00:00.000Z",
+        endsAt: "2026-04-01T14:45:00.000Z",
+        timeZone: "America/Bogota",
+      },
+    ]);
+  });
+
+  it("includes DTSTART when a series has only explicit dates and applies exclusions", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-days",
+          "DTSTART;VALUE=DATE:20260328",
+          "DTEND;VALUE=DATE:20260330",
+          "RDATE;VALUE=DATE:20260401,20260404",
+          "EXDATE;VALUE=DATE:20260401",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-08T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      { startsAt: "2026-03-28", endsAt: "2026-03-30", allDay: true },
+      { startsAt: "2026-04-04", endsAt: "2026-04-06", allDay: true },
+    ]);
+  });
+
+  it("uses explicit period lengths and deduplicates equal recurrence instants", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-periods",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "DURATION:PT45M",
+          "RRULE:FREQ=DAILY;COUNT=2",
+          "RDATE;VALUE=PERIOD:20260329T070000Z/20260329T090000Z,20260330T080000Z/PT90M",
+          "RDATE;TZID=America/New_York:20260328T040000",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-03-31T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        id: "source:explicit-periods:2026-03-28T09:00:00",
+        startsAt: "2026-03-28T08:00:00.000Z",
+        endsAt: "2026-03-28T08:45:00.000Z",
+      },
+      {
+        id: "source:explicit-periods:2026-03-29T09:00:00",
+        startsAt: "2026-03-29T07:00:00.000Z",
+        endsAt: "2026-03-29T09:00:00.000Z",
+      },
+      {
+        startsAt: "2026-03-30T08:00:00.000Z",
+        endsAt: "2026-03-30T09:30:00.000Z",
+      },
+    ]);
+  });
+
+  it("applies exclusions to equivalent recurrence instants across timezones", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-exclusions",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "RRULE:FREQ=DAILY;COUNT=3",
+          "RDATE:20260329T070000Z,20260330T070000Z,20260331T070000Z,20260401T070000Z",
+          "EXDATE;TZID=Europe/Berlin:20260329T090000",
+          "EXDATE;VALUE=DATE:20260330,20260401",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-02T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "2026-03-28T08:00:00.000Z",
+      "2026-03-31T07:00:00.000Z",
+    ]);
+  });
+
+  it("replaces or cancels a matching explicit date without reviving the original", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-changes",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "DURATION:PT30M",
+          "RRULE:FREQ=DAILY;COUNT=3",
+          "RDATE;VALUE=PERIOD:20260329T070000Z/PT2H,20260330T070000Z/PT2H,20260331T070000Z/PT2H",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:explicit-changes",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260329T090000",
+          "DTSTART;TZID=Europe/Berlin:20260329T090000",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:explicit-changes",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260330T090000",
+          "DTSTART:20260330T100000Z",
+          "DURATION:PT15M",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:explicit-changes",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260331T090000",
+          "DTSTART;TZID=Europe/Berlin:20260331T090000",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-01T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      {
+        startsAt: "2026-03-28T08:00:00.000Z",
+        endsAt: "2026-03-28T08:30:00.000Z",
+      },
+      {
+        id: "source:explicit-changes:2026-03-30T09:00:00",
+        startsAt: "2026-03-30T10:00:00.000Z",
+        endsAt: "2026-03-30T10:15:00.000Z",
+      },
+    ]);
+  });
+
+  it("keeps distinct exceptions for added dates with the same local clock time", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:explicit-exception-zones",
+          "DTSTART;TZID=Europe/Berlin:20260328T090000",
+          "RDATE;TZID=Europe/Berlin:20260331T090000",
+          "RDATE;TZID=America/New_York:20260331T090000",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:explicit-exception-zones",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260331T090000",
+          "DTSTART;TZID=Europe/Berlin:20260331T100000",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:explicit-exception-zones",
+          "RECURRENCE-ID;TZID=America/New_York:20260331T090000",
+          "DTSTART;TZID=America/New_York:20260331T090000",
+          "STATUS:CANCELLED",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "2026-03-28T00:00:00Z",
+        to: "2026-04-01T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      { startsAt: "2026-03-28T08:00:00.000Z" },
+      {
+        id: "source:explicit-exception-zones:2026-03-31T09:00:00",
+        startsAt: "2026-03-31T08:00:00.000Z",
+      },
+    ]);
+  });
+
   it("keeps all-day dates exclusive and includes events overlapping the range", () => {
     const result = expandCalendar(
       calendar(

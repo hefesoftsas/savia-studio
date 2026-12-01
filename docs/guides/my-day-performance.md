@@ -161,8 +161,12 @@ including for recurring events. Recurrences with an explicit end time retain
 the original event's elapsed duration. Events that specify a duration add weeks
 and days in local calendar time before adding elapsed hours, minutes, and seconds.
 For a zoned recurring event, a UTC `UNTIL` includes a recurrence whose original
-start matches that instant. Explicitly added recurrence dates can extend the
-series beyond that limit.
+start matches that instant. Explicit recurrence dates use their own timezone
+and can extend the series beyond that limit. They retain the series duration
+unless they specify a period with its own end or duration. An added date that
+matches an existing occurrence shares its entry. An exclusion matches the
+original instant across timezone representations. A series made of explicit
+dates also includes its original start unless that start is excluded.
 Each detached change or cancellation applies to its own series.
 The newest revision of an occurrence takes precedence. When copies share a
 sequence number, `DTSTAMP` determines which copy wins. Cancelling a whole
