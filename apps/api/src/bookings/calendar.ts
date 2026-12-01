@@ -592,7 +592,12 @@ export function createBookingCalendarAdapter(
             typeof event.showAs !== "string"
           )
             throw unavailable();
-          if (event.isCancelled || event.showAs === "free") continue;
+          if (
+            event.isCancelled ||
+            event.showAs === "free" ||
+            event.showAs === "workingElsewhere"
+          )
+            continue;
           if (excludeExternalId) {
             if (typeof event.id !== "string") throw unavailable();
             if (event.id === excludeExternalId) continue;

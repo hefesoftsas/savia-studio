@@ -310,17 +310,36 @@ describe("booking calendar adapter", () => {
     );
   });
 
-  it("follows every Outlook page and ignores free and cancelled events", async () => {
+  it("follows every Outlook page and retains only blocking events", async () => {
     await seedConnection("outlook");
     const nango = fakeNango(async ({ path }) =>
       path.includes("skiptoken")
         ? Response.json({
             value: [
               {
+                start: { dateTime: "2026-03-01T00:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-02T00:00:00", timeZone: "UTC" },
+                isAllDay: true,
+                showAs: "workingElsewhere",
+                isCancelled: false,
+              },
+              {
                 start: { dateTime: "2026-03-01T12:00:00", timeZone: "UTC" },
                 end: { dateTime: "2026-03-01T13:00:00", timeZone: "UTC" },
                 showAs: "busy",
                 isCancelled: true,
+              },
+              {
+                start: { dateTime: "2026-03-01T13:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-01T14:00:00", timeZone: "UTC" },
+                showAs: "tentative",
+                isCancelled: false,
+              },
+              {
+                start: { dateTime: "2026-03-01T15:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-01T16:00:00", timeZone: "UTC" },
+                showAs: "oof",
+                isCancelled: false,
               },
             ],
           })
@@ -347,11 +366,11 @@ describe("booking calendar adapter", () => {
     const adapter = createBookingCalendarAdapter(env.DB, nango);
     const busy = await adapter.busy({ ...calendarInput, provider: "outlook" });
     expect(nango.proxy).toHaveBeenCalledTimes(2);
-    expect(busy).toHaveLength(1);
-    expect(busy[0]).toEqual({
-      start: "2026-03-01T00:00:00.000Z",
-      end: "2026-03-02T00:00:00.000Z",
-    });
+    expect(busy).toEqual([
+      { start: "2026-03-01T00:00:00.000Z", end: "2026-03-02T00:00:00.000Z" },
+      { start: "2026-03-01T13:00:00.000Z", end: "2026-03-01T14:00:00.000Z" },
+      { start: "2026-03-01T15:00:00.000Z", end: "2026-03-01T16:00:00.000Z" },
+    ]);
   });
 
   it("recovers the Outlook event to exclude for a booking without a saved external ID", async () => {
@@ -411,6 +430,7 @@ describe("booking calendar adapter", () => {
         value: [
           { isCancelled: true, showAs: "busy" },
           { isCancelled: false, showAs: "free" },
+          { isCancelled: false, showAs: "workingElsewhere" },
           {
             id: "occupied",
             isCancelled: false,

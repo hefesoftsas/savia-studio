@@ -64,7 +64,7 @@ async function connect(
   return id;
 }
 
-it("combines authorized Google, Outlook and owned calendar imports without meeting metadata", async () => {
+it("combines authorized Google, Outlook and owned calendar imports without meeting metadata or free Outlook time", async () => {
   const input = await owner();
   const google = await connect(input.principalId, "google_calendar");
   await connect(input.principalId, "outlook");
@@ -90,6 +90,13 @@ it("combines authorized Google, Outlook and owned calendar imports without meeti
         })
       : Response.json({
           value: [
+            {
+              isCancelled: false,
+              showAs: "workingElsewhere",
+              isAllDay: true,
+              start: { dateTime: "2026-10-04T00:00:00", timeZone: "UTC" },
+              end: { dateTime: "2026-10-05T00:00:00", timeZone: "UTC" },
+            },
             {
               isCancelled: false,
               showAs: "busy",

@@ -320,6 +320,9 @@ Connect a personal Google Calendar or Outlook integration first. Each profession
 
 Availability checks the Google primary calendar or the user's Outlook calendar. Google uses its complete free/busy response; Outlook follows pagination. Malformed responses, disconnected grants and provider failures stop new bookings instead of treating unknown availability as free. A professional may revoke the booking grant and use only the native agenda.
 
+Outlook events marked **Working elsewhere** or **Free** leave booking times
+available. Tentative, busy, and out-of-office events still block their intervals.
+
 Calendar jobs create, update or cancel a corresponding event. Google events use a deterministic identifier; Outlook events use a transaction identifier and a persistent booking marker to recover an event when a creation response is lost. Revoked grants do not authorize further external writes. During rescheduling, Savia can also use the deterministic identifier or marker if the provider event ID has yet to be saved. External calendar providers do not participate in Savia's database transaction, so simultaneous changes made outside Savia can still conflict and require review.
 
 Outlook recovery reads every result page before deciding whether a booking
