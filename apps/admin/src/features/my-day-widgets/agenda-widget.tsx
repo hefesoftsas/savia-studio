@@ -31,6 +31,7 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import {
   calendarRange,
   dateKey,
+  normalizedEventTime,
   type CalendarViewMode,
 } from "./calendar-dates";
 import {
@@ -485,7 +486,9 @@ function secureCalendarLink(value: string | null): string | undefined {
 
 function sorted(events: CalendarEvent[]): CalendarEvent[] {
   return [...events].sort((left, right) =>
-    (left.startsAt ?? "").localeCompare(right.startsAt ?? ""),
+    normalizedEventTime(left.startsAt).localeCompare(
+      normalizedEventTime(right.startsAt),
+    ),
   );
 }
 
@@ -493,14 +496,11 @@ function eventTitle(event: CalendarEvent): string {
   return event.title?.trim() || "Evento sin título";
 }
 
-function normalizedEventTime(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
-
 function eventGroupId(event: CalendarEvent): string {
+  const allDay =
+    event.allDay ?? /^\d{4}-\d{2}-\d{2}$/.test(event.startsAt ?? "");
   return [
+    allDay ? "all-day" : "timed",
     eventTitle(event).replaceAll(/\s+/g, " ").toLocaleLowerCase("es-CO"),
     normalizedEventTime(event.startsAt),
     normalizedEventTime(event.endsAt),

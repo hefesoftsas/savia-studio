@@ -29,6 +29,22 @@ describe("calendar date boundaries", () => {
       "2027-01-31",
     );
   });
+  it("includes an instantaneous event at midnight when its timestamps use different offsets", () => {
+    const day = new Date(2026, 9, 3);
+    const reminder: CalendarOccurrence = {
+      id: "alarm",
+      sourceId: "team",
+      title: "Reminder",
+      startsAt: day.toISOString(),
+      endsAt: new Date(day.getTime() + 3_600_000)
+        .toISOString()
+        .replace(/Z$/, "+01:00"),
+      allDay: false,
+      timeZone: "UTC",
+      webLink: null,
+    };
+    expect(eventsForDay([reminder], day)).toEqual([reminder]);
+  });
   it("uses exclusive all-day ends and includes events overlapping a day", () => {
     const allDay: CalendarOccurrence = {
       id: "one",

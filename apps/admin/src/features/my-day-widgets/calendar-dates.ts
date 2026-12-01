@@ -51,26 +51,36 @@ export function calendarDays(from: Date, to: Date): Date[] {
     days.push(day);
   return days;
 }
+export function normalizedEventTime(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
+
 export function eventsForDay(
   events: CalendarOccurrence[],
   day: Date,
 ): CalendarOccurrence[] {
-  const start = localDay(day),
-    end = addDays(day, 1),
-    key = dateKey(start);
+  const start = localDay(day);
+  const from = start.getTime();
+  const to = addDays(start, 1).getTime();
+  const key = dateKey(start);
   return events
-    .filter((event) =>
-      event.allDay
-        ? event.startsAt <= key && key < event.endsAt
-        : Date.parse(event.startsAt) < end.getTime() &&
-          (Date.parse(event.endsAt) > start.getTime() ||
-            (event.startsAt === event.endsAt &&
-              Date.parse(event.startsAt) >= start.getTime())),
-    )
+    .filter((event) => {
+      if (event.allDay) return event.startsAt <= key && key < event.endsAt;
+      const startsAt = Date.parse(event.startsAt);
+      const endsAt = Date.parse(event.endsAt);
+      return (
+        startsAt < to &&
+        (endsAt > from || (startsAt === endsAt && startsAt >= from))
+      );
+    })
     .sort(
       (a, b) =>
         Number(b.allDay) - Number(a.allDay) ||
-        a.startsAt.localeCompare(b.startsAt) ||
+        normalizedEventTime(a.startsAt).localeCompare(
+          normalizedEventTime(b.startsAt),
+        ) ||
         a.id.localeCompare(b.id),
     );
 }

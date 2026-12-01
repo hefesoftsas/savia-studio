@@ -2,7 +2,11 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/api/api-client";
 import type { PersonalCalendarEvent } from "@/api/personal-integrations-client";
-import { useMyDayAgenda, type PersonalIntegrationsLike } from "./agenda-widget";
+import {
+  groupCalendarEvents,
+  useMyDayAgenda,
+  type PersonalIntegrationsLike,
+} from "./agenda-widget";
 
 function event(id: string, title: string): PersonalCalendarEvent {
   return {
@@ -43,6 +47,58 @@ afterEach(() => {
   cleanup();
   window.dispatchEvent(new Event("savia:session-cleared"));
   vi.restoreAllMocks();
+});
+
+describe("calendar event groups", () => {
+  it("orders groups by their starting instant and combines mirrors across offsets", () => {
+    const earlier = {
+      ...event("first", "Planning"),
+      provider: "google_calendar" as const,
+      startsAt: "2026-10-03T14:00:00+05:00",
+      endsAt: "2026-10-03T14:30:00+05:00",
+    };
+    const mirror = {
+      ...earlier,
+      id: "mirror",
+      provider: "outlook" as const,
+      startsAt: "2026-10-03T09:00:00Z",
+      endsAt: "2026-10-03T09:30:00Z",
+    };
+    const later = {
+      ...mirror,
+      id: "second",
+      title: "Review",
+      startsAt: "2026-10-03T10:00:00Z",
+      endsAt: "2026-10-03T10:30:00Z",
+    };
+
+    expect(
+      groupCalendarEvents([later, earlier, mirror]).map((group) =>
+        group.events.map(({ id }) => id),
+      ),
+    ).toEqual([["first", "mirror"], ["second"]]);
+    expect(
+      groupCalendarEvents([later, earlier]).map(({ title }) => title),
+    ).toEqual(["Planning", "Review"]);
+  });
+  it("keeps an all-day event and a timed midnight event in separate groups", () => {
+    const allDay = {
+      ...event("day", "Conference"),
+      provider: "google_calendar" as const,
+      startsAt: "2026-10-03",
+      endsAt: "2026-10-04",
+    };
+    const timed = {
+      ...allDay,
+      id: "timed",
+      provider: "outlook" as const,
+      startsAt: "2026-10-03T00:00:00Z",
+      endsAt: "2026-10-04T00:00:00Z",
+      allDay: false,
+    };
+
+    expect(groupCalendarEvents([allDay, timed])).toHaveLength(2);
+  });
 });
 
 describe("useMyDayAgenda", () => {

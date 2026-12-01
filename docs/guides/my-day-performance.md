@@ -139,11 +139,13 @@ a source invalidates cached source ranges. A confirmed addition or edit updates
 the source list immediately, even when its next refresh fails. Hiding a source
 removes its events as soon as the server confirms the change. When a refresh
 finds that a shared source is hidden, removed, or no longer accessible, its
-events are dropped from all cached ranges. Events from other sources remain available. A confirmed
-Google Calendar or Outlook visibility change stays in effect while an earlier
-preference request finishes. Calendar events from that refresh can still
-update. Session/identity events clear private state and obsolete responses
-cannot restore it.
+events are dropped from all cached ranges. Events from other sources remain
+available. A confirmed Google Calendar or Outlook visibility change stays in
+effect while an earlier preference request finishes. Calendar events from that
+refresh can still update. Session/identity events clear private state and
+obsolete responses cannot restore it. Timed events are ordered by their actual
+start even when providers return different UTC offsets. All-day entries keep
+their calendar dates and stay separate from timed entries that start at midnight.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.

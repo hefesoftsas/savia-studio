@@ -106,6 +106,51 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 describe("My Day calendar views", () => {
+  it("orders provider events by their actual start across UTC offsets", async () => {
+    const client = service(0);
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+      { status: "connected", provider: "outlook" },
+    ]);
+    const first = new Date(2026, 9, 3, 9);
+    const second = new Date(2026, 9, 3, 10);
+    const withEastOffset = (instant: Date) =>
+      new Date(instant.getTime() + 5 * 3_600_000)
+        .toISOString()
+        .replace(/Z$/, "+05:00");
+    vi.mocked(client.listEvents).mockImplementation(async ({ provider }) =>
+      provider === "google_calendar"
+        ? [
+            {
+              id: "earlier",
+              title: "Earlier meeting",
+              startsAt: withEastOffset(first),
+              endsAt: withEastOffset(new Date(first.getTime() + 30 * 60_000)),
+              webLink: null,
+            },
+          ]
+        : [
+            {
+              id: "later",
+              title: "Later meeting",
+              startsAt: second.toISOString(),
+              endsAt: new Date(second.getTime() + 30 * 60_000).toISOString(),
+              webLink: null,
+            },
+          ],
+    );
+    render(<Harness client={client} />);
+
+    const earlier = await screen.findByRole("button", {
+      name: /^Earlier meeting,/,
+    });
+    const later = await screen.findByRole("button", {
+      name: /^Later meeting,/,
+    });
+    expect(
+      earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
   it.each(["confirmation", "pending delete"])(
     "clears a %s when the account changes but the event ID stays the same",
     async (stage) => {
