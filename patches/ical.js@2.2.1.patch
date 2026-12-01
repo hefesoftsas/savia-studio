@@ -1,0 +1,145 @@
+diff --git a/dist/ical.js b/dist/ical.js
+index be2228f64159a784e9c4550cf121c3deb62d608d..aef83d0e4aa94ba907ddbdd1a4125782ae718e3e 100644
+--- a/dist/ical.js
++++ b/dist/ical.js
+@@ -874,11 +874,7 @@ class Time {
+    * @return {Boolean}          True, if the year is a leap year
+    */
+   static isLeapYear(year) {
+-    if (year <= 1752) {
+-      return ((year % 4) == 0);
+-    } else {
+-      return (((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0));
+-    }
++    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+   }
+ 
+   /**
+@@ -1486,15 +1482,13 @@ class Time {
+     let m = this.month + (this.month < 3 ? 12 : 0);
+     let Y = this.year - (this.month < 3 ? 1 : 0);
+ 
+-    let h = (q + Y + trunc(((m + 1) * 26) / 10) + trunc(Y / 4));
+-    { // eslint-disable-line no-constant-condition
+-      h += trunc(Y / 100) * 6 + trunc(Y / 400);
+-    }
++    const h = q + Y + trunc(((m + 1) * 26) / 10) + Math.floor(Y / 4) +
++      Math.floor(Y / 100) * 6 + Math.floor(Y / 400);
+ 
+     // Normalize to 1 = wkst
+-    h = ((h + 7 - firstDow) % 7) + 1;
+-    Time._dowCache[dowCacheKey] = h;
+-    return h;
++    const weekday = (((h - firstDow) % 7 + 7) % 7) + 1;
++    Time._dowCache[dowCacheKey] = weekday;
++    return weekday;
+   }
+ 
+   /**
+@@ -2135,16 +2129,22 @@ class Time {
+     }
+     let offset = this.utcOffset();
+ 
+-    // we use the offset trick to ensure
+-    // that we are getting the actual UTC time
+-    let ms = Date.UTC(
+-      this.year,
+-      this.month - 1,
+-      this.day,
+-      this.hour,
+-      this.minute,
+-      this.second - offset
+-    );
++    let ms;
++    if (this.year >= 0 && this.year < 100) {
++      // Date.UTC interprets a two-digit year as 1900–1999.
++      const date = new Date(0);
++      date.setUTCFullYear(this.year, this.month - 1, this.day);
++      ms = date.setUTCHours(this.hour, this.minute, this.second - offset);
++    } else {
++      ms = Date.UTC(
++        this.year,
++        this.month - 1,
++        this.day,
++        this.hour,
++        this.minute,
++        this.second - offset
++      );
++    }
+ 
+     // seconds
+     this._cachedUnixTime = ms / 1000;
+diff --git a/lib/ical/time.js b/lib/ical/time.js
+index d3d2290349e464861d901ac9f7674869e90c13ad..6cd20d0abf9d054d0adc9f6ca9c44a237680d98e 100644
+--- a/lib/ical/time.js
++++ b/lib/ical/time.js
+@@ -79,11 +79,7 @@ class Time {
+    * @return {Boolean}          True, if the year is a leap year
+    */
+   static isLeapYear(year) {
+-    if (year <= 1752) {
+-      return ((year % 4) == 0);
+-    } else {
+-      return (((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0));
+-    }
++    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+   }
+ 
+   /**
+@@ -691,18 +687,13 @@ class Time {
+     let m = this.month + (this.month < 3 ? 12 : 0);
+     let Y = this.year - (this.month < 3 ? 1 : 0);
+ 
+-    let h = (q + Y + trunc(((m + 1) * 26) / 10) + trunc(Y / 4));
+-    if (true /* gregorian */) { // eslint-disable-line no-constant-condition
+-      h += trunc(Y / 100) * 6 + trunc(Y / 400);
+-    } else {
+-      /* c8 ignore next 2 */
+-      h += 5;
+-    }
++    const h = q + Y + trunc(((m + 1) * 26) / 10) + Math.floor(Y / 4) +
++      Math.floor(Y / 100) * 6 + Math.floor(Y / 400);
+ 
+     // Normalize to 1 = wkst
+-    h = ((h + 7 - firstDow) % 7) + 1;
+-    Time._dowCache[dowCacheKey] = h;
+-    return h;
++    const weekday = (((h - firstDow) % 7 + 7) % 7) + 1;
++    Time._dowCache[dowCacheKey] = weekday;
++    return weekday;
+   }
+ 
+   /**
+@@ -1343,16 +1334,22 @@ class Time {
+     }
+     let offset = this.utcOffset();
+ 
+-    // we use the offset trick to ensure
+-    // that we are getting the actual UTC time
+-    let ms = Date.UTC(
+-      this.year,
+-      this.month - 1,
+-      this.day,
+-      this.hour,
+-      this.minute,
+-      this.second - offset
+-    );
++    let ms;
++    if (this.year >= 0 && this.year < 100) {
++      // Date.UTC interprets a two-digit year as 1900–1999.
++      const date = new Date(0);
++      date.setUTCFullYear(this.year, this.month - 1, this.day);
++      ms = date.setUTCHours(this.hour, this.minute, this.second - offset);
++    } else {
++      ms = Date.UTC(
++        this.year,
++        this.month - 1,
++        this.day,
++        this.hour,
++        this.minute,
++        this.second - offset
++      );
++    }
+ 
+     // seconds
+     this._cachedUnixTime = ms / 1000;

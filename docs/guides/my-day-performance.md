@@ -149,6 +149,9 @@ their calendar dates and stay separate from timed entries that start at midnight
 Calendar entries supplied as dates are labeled all day in both agenda views.
 Imported all-day events retain their four-digit calendar years, including
 leading zeros. Their end remains exclusive in My Day and in booking availability.
+Recurring imports use Gregorian month lengths and weekdays, including for
+historical dates. Leap-day series count only February 29 dates in Gregorian
+leap years.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.

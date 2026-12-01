@@ -68,28 +68,6 @@ function wallTimeEpoch({
   return date.setUTCHours(hour, minute, second);
 }
 
-// Keep ICAL.js comparisons in the correct century while expanding early rules.
-class RecurrenceTime extends ICAL.Time {
-  override clone(): RecurrenceTime {
-    return new RecurrenceTime(this.toJSON(), this.zone);
-  }
-
-  override toUnixTime(): number {
-    return wallTimeEpoch(this) / 1_000 - this.utcOffset();
-  }
-}
-
-function recurrenceStart(master: ICAL.Event): ICAL.Time {
-  const start = master.startDate;
-  if (start.year >= 100) return start;
-  for (const property of master.component.getAllProperties("rrule")) {
-    const rule = property.getFirstValue() as ICAL.Recur;
-    if (rule.until && rule.until.year < 100)
-      rule.until = new RecurrenceTime(rule.until.toJSON(), rule.until.zone);
-  }
-  return new RecurrenceTime(start.toJSON(), start.zone);
-}
-
 type EmbeddedZoneChange = CalendarDateTimeFields & {
   utcOffset: number;
   prevUtcOffset: number;
@@ -681,7 +659,7 @@ export function expandCalendar(
       originalStartCutoff,
       instant,
     );
-    const iterator = master.iterator(recurrenceStart(master));
+    const iterator = master.iterator();
     while (true) {
       const original = iterator.next();
       if (!original) break;

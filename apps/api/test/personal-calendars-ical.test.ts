@@ -651,6 +651,107 @@ describe("iCalendar expansion", () => {
     },
   );
 
+  it.each([
+    { year: "0100", dates: ["02-28", "03-01", "03-02"] },
+    { year: "1600", dates: ["02-28", "02-29", "03-01"] },
+    { year: "1700", dates: ["02-28", "03-01", "03-02"] },
+  ])(
+    "expands an all-day series across Gregorian February in $year",
+    ({ year, dates }) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:gregorian-february",
+            `DTSTART;VALUE=DATE:${year}0228`,
+            "RRULE:FREQ=DAILY;COUNT=3",
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: `${year}-02-28T00:00:00Z`,
+          to: `${year}-03-04T00:00:00Z`,
+          timeZone: "UTC",
+        },
+      );
+      expect(result.map((entry) => entry.startsAt)).toEqual(
+        dates.map((date) => `${year}-${date}`),
+      );
+    },
+  );
+
+  it("finds the Gregorian last day of each month in a historical series", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:gregorian-month-end",
+          "DTSTART;VALUE=DATE:17000131",
+          "RRULE:FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "1700-02-01T00:00:00Z",
+        to: "1700-04-01T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      { startsAt: "1700-02-28", endsAt: "1700-03-01" },
+      { startsAt: "1700-03-31", endsAt: "1700-04-01" },
+    ]);
+  });
+
+  it("counts only Gregorian February 29 occurrences in a yearly rule", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:gregorian-leap-day",
+          "DTSTART;VALUE=DATE:16960229",
+          "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=2",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "1704-02-28T00:00:00Z",
+        to: "1704-03-02T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result).toMatchObject([
+      { startsAt: "1704-02-29", endsAt: "1704-03-01" },
+    ]);
+  });
+
+  it("keeps its Gregorian weekday when a weekly series starts in year zero", () => {
+    const result = expandCalendar(
+      calendar(
+        [
+          "BEGIN:VEVENT",
+          "UID:gregorian-week",
+          "DTSTART;VALUE=DATE:00000103",
+          "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=2",
+          "END:VEVENT",
+        ].join("\r\n"),
+      ),
+      {
+        sourceId: "source",
+        from: "0000-01-01T00:00:00Z",
+        to: "0000-01-20T00:00:00Z",
+        timeZone: "UTC",
+      },
+    );
+    expect(result.map((entry) => entry.startsAt)).toEqual([
+      "0000-01-03",
+      "0000-01-10",
+    ]);
+  });
+
   it("can filter a moved all-day occurrence by its source zone without changing its dates", () => {
     const content = calendar(
       `BEGIN:VEVENT\r\nUID:moved-day\r\nDTSTART;VALUE=DATE:20261001\r\nDTEND;VALUE=DATE:20261002\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:moved-day\r\nRECURRENCE-ID;VALUE=DATE:20261002\r\nDTSTART;VALUE=DATE:20261004\r\nDTEND;VALUE=DATE:20261005\r\nEND:VEVENT`,

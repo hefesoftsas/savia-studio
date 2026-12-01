@@ -327,6 +327,40 @@ it("releases booking time when a UTC exclusion matches a zoned recurrence", asyn
   ]);
 });
 
+it("reads timed booking intervals across Gregorian February in a non-leap century", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Gregorian schedule",
+    content: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:gregorian-schedule",
+      "DTSTART;TZID=Etc/GMT-5:17000228T093000",
+      "DURATION:PT30M",
+      "RRULE:FREQ=DAILY;COUNT=3",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+    timeZone: "UTC",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "1700-03-01T00:00:00.000Z",
+      to: "1700-03-03T00:00:00.000Z",
+    }),
+  ).resolves.toEqual([
+    { start: "1700-03-01T04:30:00.000Z", end: "1700-03-01T05:00:00.000Z" },
+    { start: "1700-03-02T04:30:00.000Z", end: "1700-03-02T05:00:00.000Z" },
+  ]);
+});
+
 it("blocks the UTC interval of an explicitly added recurrence period", async () => {
   const input = await owner();
   const calendars = new PersonalCalendarService(env.DB, { secret });
