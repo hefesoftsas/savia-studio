@@ -31,9 +31,14 @@ const { transport, studioTenants, mockedServices } = vi.hoisted(() => ({
       })),
     },
     localData: {
-      cachedMetadata: vi.fn(async () => ({
-        data: [{ name: "claims", label: "Before" }],
-      })),
+      cachedMetadata: vi.fn(
+        async (): Promise<{
+          data: Array<{ name: string; label: string; config?: unknown }>;
+          pluginNavigation?: unknown;
+        }> => ({
+          data: [{ name: "claims", label: "Before" }],
+        }),
+      ),
     },
   },
 }));
@@ -477,3 +482,74 @@ it.each([503, 403])(
     expect(item()?.count).toBe(10);
   },
 );
+
+it("reads pluginNavigation from /api/objects and updates or clears it via navigation messages", async () => {
+  studioTenants.mockResolvedValue([tenant]);
+  const initialPluginNav = {
+    sections: [
+      {
+        id: "ops",
+        label: "Operaciones",
+        submenus: [{ id: "cases", label: "Casos", screens: ["claims"] }],
+      },
+    ],
+    pluginGroups: [],
+  };
+  mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+    data: [{ name: "claims", label: "Siniestros" }],
+    pluginNavigation: initialPluginNav,
+  });
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+      {children}
+    </MemoryRouter>
+  );
+  const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+    wrapper,
+  });
+
+  await waitFor(() =>
+    expect(result.current.pluginNavigation).toEqual(initialPluginNav),
+  );
+
+  const updatedPluginNav = {
+    sections: [],
+    pluginGroups: [
+      { id: "plugin-suite", label: "Suite", screens: ["claims", "payments"] },
+    ],
+  };
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "savia-studio-navigation",
+          tenantId: 42,
+          sessionGeneration: getSessionGeneration(),
+          objects: [
+            { name: "claims", label: "Siniestros" },
+            { name: "payments", label: "Pagos" },
+          ],
+          pluginNavigation: updatedPluginNav,
+        },
+      }),
+    );
+  });
+  expect(result.current.pluginNavigation).toEqual(updatedPluginNav);
+
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "savia-studio-navigation",
+          tenantId: 42,
+          sessionGeneration: getSessionGeneration(),
+          objects: [{ name: "claims", label: "Siniestros" }],
+          pluginNavigation: null,
+        },
+      }),
+    );
+  });
+  expect(result.current.pluginNavigation).toBeUndefined();
+});

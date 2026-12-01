@@ -172,6 +172,7 @@ import {
   screenNamesFromLayout,
   type ScreenMenuLayout,
 } from "@savia/studio-shared/screen-menu-layout";
+import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
 import { inspectDocument } from "@savia/studio-shared/openapi";
 import "./style.css";
@@ -202,6 +203,7 @@ type ScreenCatalog = {
   data: StudioObject[];
   menuLayout?: ScreenMenuLayout | null;
   menuLayoutRevision?: string;
+  pluginNavigation?: PluginSidebarNavigation | null;
 };
 const workspaceStudioViews = new Set([
   "audit",
@@ -1013,6 +1015,7 @@ function App({
           hubspotTotal === undefined
             ? undefined
             : { name: resolvedObjectName, total: hubspotTotal },
+        pluginNavigation: objectsResponse?.pluginNavigation ?? null,
         objects: objects.map((item) => {
           const hidden = isObjectHidden(item);
           return {
@@ -1038,6 +1041,7 @@ function App({
   }, [
     objects,
     objectsQuery.isSuccess,
+    objectsResponse?.pluginNavigation,
     ready,
     resolvedObjectName,
     hubspotTotal,
