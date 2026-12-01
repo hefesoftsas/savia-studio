@@ -417,6 +417,8 @@ export const storeRecordMonitorSchema = z
       .object({
         changedTitle: z.string().trim().min(1).max(500),
         changedBody: z.string().max(4000),
+        deadlineChangedTitle: z.string().trim().min(1).max(500).optional(),
+        deadlineChangedBody: z.string().trim().min(1).max(4000).optional(),
         closingTitle: z.string().trim().min(1).max(500),
         closingBody: z.string().max(4000),
         connectionTitle: z.string().trim().min(1).max(500),
@@ -426,8 +428,25 @@ export const storeRecordMonitorSchema = z
   })
   .strict()
   .superRefine((monitor, ctx) => {
+    const { deadlineChangedTitle, deadlineChangedBody } = monitor.notifications;
+    if (
+      (deadlineChangedTitle === undefined) !==
+      (deadlineChangedBody === undefined)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          "notifications",
+          deadlineChangedTitle === undefined
+            ? "deadlineChangedTitle"
+            : "deadlineChangedBody",
+        ],
+        message:
+          "Configure both the title and body of the deadline change notice.",
+      });
     for (const [key, value] of Object.entries(monitor.notifications))
-      validateMonitorTemplate(value, ctx, ["notifications", key]);
+      if (value !== undefined)
+        validateMonitorTemplate(value, ctx, ["notifications", key]);
   });
 
 export type StoreRecordMonitor = z.infer<typeof storeRecordMonitorSchema>;

@@ -243,9 +243,35 @@ export function planMonitorCheck(args: {
     if (deadlineAt === null) {
       errorCode = "invalid_deadline";
     } else if (deadlineAt !== state.deadline) {
+      const previousDeadline = state.deadline;
       state.deadlineRevision += 1;
       state.notifiedHours = [];
       state.deadline = deadlineAt;
+      const { deadlineChangedTitle, deadlineChangedBody } =
+        monitor.notifications;
+      if (
+        typeof previousDeadline === "number" &&
+        Number.isFinite(new Date(previousDeadline).getTime()) &&
+        deadlineChangedTitle?.trim() &&
+        deadlineChangedBody?.trim()
+      ) {
+        const current = formatDeadline(deadlineAt, monitor.timeZone);
+        alerts.push(
+          makeAlert(
+            monitor,
+            "deadline",
+            `deadline-changed:${state.deadlineRevision}`,
+            deadlineChangedTitle,
+            deadlineChangedBody,
+            {
+              name: text(record[monitor.titleField], 500),
+              previous: formatDeadline(previousDeadline, monitor.timeZone),
+              current,
+              deadline: current,
+            },
+          ),
+        );
+      }
     }
   } else {
     if (state.deadline !== null) {
