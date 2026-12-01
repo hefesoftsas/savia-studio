@@ -21,6 +21,7 @@ export function RegistrationCaptcha({
   useEffect(() => {
     let active = true;
     let widget: { remove(): void } | undefined;
+    onToken("");
     const verified = (value: string) => {
       if (active) onToken(value);
     };

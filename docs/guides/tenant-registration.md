@@ -35,6 +35,8 @@ Correcting the name keeps the verification already completed.
 
 If CAPTCHA fails to load or complete, **Retry verification** reloads the
 challenge and keeps the details already entered.
+Changing the language reloads the challenge and keeps the entered details.
+Complete the new challenge before starting a new submission.
 
 The registration page waits up to 15 seconds to load registration settings or
 receive and validate a submission response. After a temporary load failure,
