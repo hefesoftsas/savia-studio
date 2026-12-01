@@ -187,42 +187,56 @@ function AudioFilesPage({
   const load = async (next?: string) => {
     const request = ++listGeneration.current;
     const hadCurrentList = loadedListClient === client;
+    const isCurrent = () =>
+      mounted.current && request === listGeneration.current;
     setLoading(true);
     setError(null);
     try {
-      let result = await client.list(next);
+      // Refill the visible portion on refresh so selection can survive beyond
+      // the first server page.
+      const minimumRows =
+        !next && hadCurrentList ? Math.max(1, recordings.length) : 1;
+      const refreshed = new Map<string, Recording>();
       const visited = new Set<string>();
-      while (!result.recordings.length && result.cursor && visited.size < 20) {
-        if (visited.has(result.cursor))
+      let pageCursor = next;
+      let pagesWithoutNewRows = 0;
+      do {
+        if (pageCursor) visited.add(pageCursor);
+        const page = await client.list(pageCursor);
+        if (!isCurrent()) return;
+        if (page.cursor && visited.has(page.cursor))
           throw new Error("Recording pagination did not advance");
-        visited.add(result.cursor);
-        result = await client.list(result.cursor);
-      }
-      if (!mounted.current || request !== listGeneration.current) return;
+        const previousSize = refreshed.size;
+        for (const recording of page.recordings)
+          refreshed.set(recording.id, recording);
+        pagesWithoutNewRows =
+          refreshed.size === previousSize ? pagesWithoutNewRows + 1 : 0;
+        pageCursor = page.cursor ?? undefined;
+      } while (
+        pageCursor &&
+        refreshed.size < minimumRows &&
+        pagesWithoutNewRows <= 20
+      );
+      const rows = [...refreshed.values()];
       setSuccessfulListClient(client);
       setRecordings((previous) =>
         next
           ? [
               ...previous,
-              ...result.recordings.filter(
-                (r) => !previous.some((p) => p.id === r.id),
-              ),
+              ...rows.filter((r) => !previous.some((p) => p.id === r.id)),
             ]
-          : result.recordings,
+          : rows,
       );
-      setCursor(result.cursor);
+      setCursor(pageCursor ?? null);
       if (!next) setDetailRevision((value) => value + 1);
-      if (next)
-        setSelected((current) => current ?? result.recordings[0] ?? null);
+      if (next) setSelected((current) => current ?? rows[0] ?? null);
       if (!next)
         setSelected(
           (current) =>
-            result.recordings.find((r) => r.id === current?.id) ??
-            result.recordings[0] ??
-            null,
+            rows.find((r) => r.id === current?.id) ?? rows[0] ?? null,
         );
     } catch (e) {
-      if (mounted.current && request === listGeneration.current) {
+      if (isCurrent()) {
         setError(
           e instanceof Error ? e.message : t("Unable to load recordings."),
         );
@@ -240,7 +254,7 @@ function AudioFilesPage({
         }
       }
     } finally {
-      if (mounted.current && request === listGeneration.current) {
+      if (isCurrent()) {
         setLoading(false);
         setLoadedListClient(client);
       }

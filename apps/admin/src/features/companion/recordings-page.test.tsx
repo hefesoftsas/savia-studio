@@ -921,6 +921,49 @@ it("keeps focus on the desktop list when the mobile picker trigger is hidden", a
   ).toBeVisible();
 });
 
+it("refreshes a selected recording on a previously loaded page", async () => {
+  const client = mockClient();
+  const older = { ...recording, id: "older", name: "Older meeting" };
+  client.list.mockImplementation(async (cursor?: string) =>
+    cursor === "older-page"
+      ? { recordings: [older], cursor: null }
+      : { recordings: [recording], cursor: "older-page" },
+  );
+  const user = userEvent.setup();
+  show(client);
+  await user.click(await screen.findByRole("button", { name: "Load more" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Older meeting/ }),
+  );
+  await waitFor(() => expect(client.notes).toHaveBeenCalledWith("older"));
+  client.notes.mockImplementation(async (id: string) =>
+    id === "older"
+      ? {
+          ...result,
+          summary: { ...result.summary, summary: "Updated meeting notes" },
+        }
+      : { transcript: null, summary: null },
+  );
+
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+  expect(await screen.findByText("Updated meeting notes")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Older meeting" })).toBeVisible();
+  expect(client.list.mock.calls).toEqual([
+    [undefined],
+    ["older-page"],
+    [undefined],
+    ["older-page"],
+  ]);
+
+  client.list.mockResolvedValue({ recordings: [recording], cursor: null });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(
+    await screen.findByRole("heading", { name: "System audio" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Older meeting/ })).toBeNull();
+});
+
 it("confirms deletion, supports cancellation, and clears the last recording", async () => {
   const client = mockClient(),
     user = userEvent.setup();

@@ -40,6 +40,9 @@ Unsaved audio remains temporary and is cleared on normal application exit.
 Uploaded compressed samples and generated notes persist privately in R2, fetched
 from the backend when Savia opens a recording. A failed summary retains the
 successful transcript. Completed notes are returned without another provider call.
+Refreshing the Audio files library reloads at least as many recordings as were
+already visible when available and keeps the selected recording if it appears in
+the refreshed list.
 An R2 lease coordinates note generation and deletion per recording across Worker
 isolates. A request that encounters another active holder receives a conflict
 and can try again. Saved notes remain readable during processing. A lease left by
