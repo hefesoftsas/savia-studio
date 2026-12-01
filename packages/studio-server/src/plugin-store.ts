@@ -43,6 +43,12 @@ import {
 } from "@savia/studio-shared/solution-package";
 import type { ExtensionObjectRequirement } from "@savia/studio-shared/extension-package";
 import type { ExtensionConnectorDefinition } from "@savia/studio-shared/extension-runtime";
+import type {
+  PluginSidebarNavigation,
+  SidebarLocalizedLabels,
+  SidebarPresetSection,
+  SidebarPresetSubmenu,
+} from "@savia/studio-shared/sidebar-preset";
 import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
 import { type Env, fail } from "./context";
@@ -881,6 +887,233 @@ export async function storePluginCatalogWithConfigs(
     });
   }
   return catalog;
+}
+
+function isMissingExtensionInstallationsTable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:no such table:\s*studio_extension_installations|table ["']?studio_extension_installations["']? does not exist)/i.test(
+    message,
+  );
+}
+
+function parseManifestSafely(raw: string): PluginStoreManifest | null {
+  try {
+    const parsed = pluginStoreManifestSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectPluginCandidateScreens(config: StoreJson): string[] {
+  const screens: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: unknown) => {
+    if (typeof name !== "string" || !name || seen.has(name)) return;
+    seen.add(name);
+    screens.push(name);
+  };
+  for (const collection of config.collections ?? []) {
+    const obj = collection.object as { name?: unknown } | null;
+    add(obj?.name);
+  }
+  for (const screen of config.screens ?? []) {
+    add(screen.object);
+  }
+  return screens;
+}
+
+function pluginGroupSlug(pluginId: string): string {
+  const slug = pluginId
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return slug || "plugin";
+}
+
+/**
+ * Resolve explicit plugin navigation sections/submenus and automatic
+ * multi-collection plugin submenus for all enabled Store plugins in a tenant,
+ * filtered strictly to `allowedObjectNames`.
+ */
+export async function storePluginSidebarNavigation(
+  db: D1Database,
+  tenant: string,
+  allowedObjectNames: ReadonlySet<string>,
+): Promise<PluginSidebarNavigation | undefined> {
+  if (allowedObjectNames.size === 0) return undefined;
+  if (!(await storeTableExists(db))) return undefined;
+
+  let installedRows: Array<{ id: string; version: string; manifest: string }>;
+  try {
+    const result = await db
+      .prepare(
+        "SELECT id,version,manifest FROM studio_extension_installations WHERE tenant_id=? AND enabled=1 ORDER BY id",
+      )
+      .bind(tenant)
+      .all<{ id: string; version: string; manifest: string }>();
+    installedRows = result.results;
+  } catch (error) {
+    if (isMissingExtensionInstallationsTable(error)) return undefined;
+    throw error;
+  }
+  if (!installedRows.length) return undefined;
+
+  const loaded: Array<{
+    id: string;
+    manifest: PluginStoreManifest | null;
+    config: StoreJson;
+  }> = [];
+  for (const row of installedRows) {
+    const config = await storeConfigFor(db, tenant, row.id, {
+      version: row.version,
+    });
+    if (!config) continue;
+    loaded.push({
+      id: row.id,
+      manifest: parseManifestSafely(row.manifest),
+      config,
+    });
+  }
+  if (!loaded.length) return undefined;
+
+  type MutableSubmenu = {
+    id: string;
+    label: string;
+    labels?: SidebarLocalizedLabels;
+    screens: string[];
+  };
+  type MutableSection = {
+    id: string;
+    label: string;
+    labels?: SidebarLocalizedLabels;
+    order: number;
+    firstSeenIndex: number;
+    screens: string[];
+    submenus: Map<string, MutableSubmenu>;
+  };
+
+  const mergedSections = new Map<string, MutableSection>();
+  const assignedScreens = new Set<string>();
+  let seenOrder = 0;
+
+  for (const entry of loaded) {
+    for (const section of entry.config.navigation?.sections ?? []) {
+      let target = mergedSections.get(section.id);
+      if (!target) {
+        target = {
+          id: section.id,
+          label: section.label,
+          ...(section.labels ? { labels: section.labels } : {}),
+          order: section.order ?? 1000,
+          firstSeenIndex: seenOrder++,
+          screens: [],
+          submenus: new Map(),
+        };
+        mergedSections.set(section.id, target);
+      } else {
+        if (section.order !== undefined && section.order < target.order) {
+          target.order = section.order;
+        }
+        if (!target.labels && section.labels) {
+          target.labels = section.labels;
+        }
+      }
+
+      for (const screen of section.screens ?? []) {
+        if (!allowedObjectNames.has(screen) || assignedScreens.has(screen)) {
+          continue;
+        }
+        assignedScreens.add(screen);
+        target.screens.push(screen);
+      }
+
+      for (const submenu of section.submenus ?? []) {
+        let subTarget = target.submenus.get(submenu.id);
+        if (!subTarget) {
+          subTarget = {
+            id: submenu.id,
+            label: submenu.label,
+            ...(submenu.labels ? { labels: submenu.labels } : {}),
+            screens: [],
+          };
+          target.submenus.set(submenu.id, subTarget);
+        } else if (!subTarget.labels && submenu.labels) {
+          subTarget.labels = submenu.labels;
+        }
+        for (const screen of submenu.screens) {
+          if (!allowedObjectNames.has(screen) || assignedScreens.has(screen)) {
+            continue;
+          }
+          assignedScreens.add(screen);
+          subTarget.screens.push(screen);
+        }
+      }
+    }
+  }
+
+  const sections: SidebarPresetSection[] = [...mergedSections.values()]
+    .sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.firstSeenIndex - b.firstSeenIndex ||
+        a.id.localeCompare(b.id),
+    )
+    .flatMap((section) => {
+      const submenus: SidebarPresetSubmenu[] = [];
+      for (const submenu of section.submenus.values()) {
+        if (!submenu.screens.length) continue;
+        submenus.push({
+          id: submenu.id,
+          label: submenu.label,
+          ...(submenu.labels ? { labels: submenu.labels } : {}),
+          screens: submenu.screens,
+        });
+      }
+      if (!section.screens.length && !submenus.length) return [];
+      return [
+        {
+          id: section.id,
+          label: section.label,
+          ...(section.labels ? { labels: section.labels } : {}),
+          ...(section.order !== 1000 ? { order: section.order } : {}),
+          ...(section.screens.length ? { screens: section.screens } : {}),
+          ...(submenus.length ? { submenus } : {}),
+        },
+      ];
+    });
+
+  const groupedScreens = new Set<string>();
+  const usedGroupIds = new Set<string>();
+  const pluginGroups: SidebarPresetSubmenu[] = [];
+
+  for (const [index, entry] of loaded.entries()) {
+    const remaining = collectPluginCandidateScreens(entry.config).filter(
+      (name) =>
+        allowedObjectNames.has(name) &&
+        !assignedScreens.has(name) &&
+        !groupedScreens.has(name),
+    );
+    if (remaining.length < 2) continue;
+
+    for (const name of remaining) groupedScreens.add(name);
+    let groupId = `plugin-${pluginGroupSlug(entry.id)}`;
+    if (usedGroupIds.has(groupId)) {
+      groupId = `${groupId.slice(0, 42)}-${index}`;
+    }
+    usedGroupIds.add(groupId);
+
+    pluginGroups.push({
+      id: groupId,
+      label: entry.manifest?.label ?? entry.id,
+      ...(entry.manifest?.labels ? { labels: entry.manifest.labels } : {}),
+      screens: remaining,
+    });
+  }
+
+  if (!sections.length && !pluginGroups.length) return undefined;
+  return { sections, pluginGroups };
 }
 
 async function latestArtifactRow<T>(

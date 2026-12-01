@@ -10,6 +10,7 @@
     "./public-forms": "./src/public-forms.ts",
     "./whatsapp": "./src/whatsapp.ts",
     "./public-ui": "./src/public-ui.ts",
+    "./sidebar-presets": "./src/sidebar-presets.ts",
     "./assistant-api-client": "./src/assistant-api-client.ts",
     "./assistant-operations": "./src/assistant-operations.ts"
   },

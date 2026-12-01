@@ -1,4 +1,5 @@
 import { registerPluginDevelopment } from "./plugin-development";
+import { storePluginSidebarNavigation } from "./plugin-store";
 import { daneLookupRequest } from "./dane-lookup";
 import {
   getMaintainedSummary,
@@ -377,10 +378,21 @@ export function createStudioApp(
         .map((object) => object.name)
         .sort(),
     );
+    const visibleNames = new Set(
+      data
+        .filter((object) => !object.config.studio?.screen?.hidden)
+        .map((object) => object.name),
+    );
+    const pluginNavigation = await storePluginSidebarNavigation(
+      c.env.DB,
+      c.get("tenant"),
+      visibleNames,
+    );
     return c.json({
       data,
       menuLayout: menu.data,
       menuLayoutRevision: menu.revision,
+      ...(pluginNavigation ? { pluginNavigation } : {}),
     });
   });
   app.post("/api/objects", async (c) =>

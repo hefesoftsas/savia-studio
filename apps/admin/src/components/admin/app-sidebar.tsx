@@ -1,6 +1,10 @@
+import {
+  sidebarPresetAnchorScreens,
+  sidebarPresetSections,
+} from "@savia/release-catalog/sidebar-presets";
 import { PagesSidebar } from "@/features/pages/pages-sidebar";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
-import { useMessages } from "@/i18n/core";
+import { useAppLocale, useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
 import { useTenantBranding } from "@/features/tenant-branding/tenant-branding-provider";
 import {
@@ -14,6 +18,7 @@ import {
   Fragment,
   type ComponentProps,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import {
   closestCenter,
@@ -128,6 +133,13 @@ import {
   type SidebarNavigationItemId,
   type SidebarNavigationLayout,
 } from "./sidebar-navigation";
+import {
+  applySidebarPreset,
+  isSidebarPresetBlock,
+  mergeSidebarPresetSections,
+  resolvePluginAutoSubmenus,
+  resolveSidebarPreset,
+} from "./sidebar-release-preset";
 
 const navigationSaveErrorKey = "savia.sidebar.saveOrderError";
 const navigationDismissSaveErrorKey = "savia.sidebar.dismissSaveError";
@@ -362,6 +374,7 @@ function normalizeNavigationText(value: string) {
 export function AppSidebar() {
   const t = useMessages(settingsMessages);
   const translate = useTranslate();
+  const locale = useAppLocale();
   const currentTenant = useCurrentTenant();
   const platformConsole = usePlatformConsole();
   const { branding } = useTenantBranding();
@@ -378,6 +391,7 @@ export function AppSidebar() {
   const {
     children: studioChildren,
     tenantId,
+    pluginNavigation,
     loadFailure: studioLoadFailure,
   } = useStudioSidebarNavigation(Boolean(staticItems["studio"]));
   const pageAdmin = studioChildren.find((child) => child.id === "studio:admin");
@@ -530,16 +544,107 @@ export function AppSidebar() {
     () => defaultLayout,
     [defaultLayout],
   );
+  const activeCatalogSections = useMemo(() => {
+    if (
+      sidebarPresetAnchorScreens.length &&
+      (tenantId === undefined ||
+        !sidebarPresetAnchorScreens.some((name) =>
+          visibleItemIds.includes(
+            `page:${encodeURIComponent(tenantId)}:${name}`,
+          ),
+        ))
+    ) {
+      return [];
+    }
+    return sidebarPresetSections;
+  }, [tenantId, visibleItemIds]);
+  const releasePreset = useMemo(
+    () =>
+      resolveSidebarPreset(
+        mergeSidebarPresetSections(
+          activeCatalogSections,
+          pluginNavigation?.sections ?? [],
+        ),
+        tenantId,
+        visibleItemIds,
+        locale,
+      ),
+    [
+      activeCatalogSections,
+      pluginNavigation?.sections,
+      tenantId,
+      visibleItemIds,
+      locale,
+    ],
+  );
+  const presetByBlock = useMemo(
+    () => new Map(releasePreset.map((section) => [section.id, section])),
+    [releasePreset],
+  );
+  const presetAssignedIds = useMemo(
+    () =>
+      new Set<SidebarNavigationItemId>(
+        releasePreset.flatMap((section) => [
+          ...section.items,
+          ...section.submenus.flatMap((submenu) => submenu.items),
+        ]),
+      ),
+    [releasePreset],
+  );
+  const operationPluginSubmenus = useMemo(
+    () =>
+      resolvePluginAutoSubmenus(
+        pluginNavigation?.pluginGroups ?? [],
+        tenantId,
+        visibleItemIds,
+        presetAssignedIds,
+        locale,
+      ),
+    [
+      pluginNavigation?.pluginGroups,
+      tenantId,
+      visibleItemIds,
+      presetAssignedIds,
+      locale,
+    ],
+  );
+  const presetSearchTerms = useMemo(() => {
+    const terms = new Map<SidebarNavigationItemId, string>();
+    for (const section of releasePreset) {
+      for (const item of section.items) terms.set(item, section.label);
+      for (const submenu of section.submenus) {
+        for (const item of submenu.items) {
+          terms.set(item, `${section.label} ${submenu.label}`);
+        }
+      }
+    }
+    for (const submenu of operationPluginSubmenus) {
+      for (const item of submenu.items) {
+        if (!terms.has(item)) terms.set(item, submenu.label);
+      }
+    }
+    return terms;
+  }, [releasePreset, operationPluginSubmenus]);
+  const matchesItemSearch = (item: SidebarNavigationItem) =>
+    matchesNavigationSearch(
+      search,
+      `${item.label} ${item.searchTerms ?? ""} ${presetSearchTerms.get(item.id) ?? ""}`,
+    );
+  const sourceLayout = layout ?? fallbackLayout;
   const displayedLayout = useMemo(
     () =>
       reconcileSidebarNavigation(
-        layout ?? fallbackLayout,
+        applySidebarPreset(sourceLayout, releasePreset),
         visibleItemIds,
         pageDefaultSections,
       ),
-    [fallbackLayout, layout, pageDefaultSections, visibleItemIds],
+    [sourceLayout, releasePreset, visibleItemIds, pageDefaultSections],
   );
-  const layoutForSave = () => layout ?? confirmedLayout ?? displayedLayout;
+  const layoutForSave = () =>
+    applySidebarPreset(
+      layout ?? confirmedLayout ?? displayedLayout,
+      releasePreset,
+    );
   const blockSortableIds = useMemo(
     () =>
       displayedLayout.blocks.map((block) =>
@@ -1041,6 +1146,23 @@ export function AppSidebar() {
                   </TruncatedWithTooltip>
                 </Button>
               </div>
+              {releasePreset.length ? (
+                <Button
+                  className="mt-1.5 h-auto min-h-8 w-full whitespace-normal"
+                  disabled={saving}
+                  onClick={() =>
+                    void persistLayout(
+                      applySidebarPreset(layoutForSave(), releasePreset, "all"),
+                    )
+                  }
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <ListTree className="size-3.5 shrink-0" aria-hidden="true" />
+                  {translate("savia.sidebar.applyPreset")}
+                </Button>
+              ) : null}
               <Button
                 aria-label={translate("savia.sidebar.resetOrder")}
                 className="mt-1.5 h-7 w-full min-w-0 text-xs text-muted-foreground hover:text-foreground"
@@ -1136,13 +1258,7 @@ export function AppSidebar() {
                   ) {
                     return false;
                   }
-                  return (
-                    organizationMode ||
-                    matchesNavigationSearch(
-                      search,
-                      `${item.label} ${item.searchTerms ?? ""}`,
-                    )
-                  );
+                  return organizationMode || matchesItemSearch(item);
                 });
                 const items = itemIds
                   .map((id) => itemsById[id])
@@ -1152,7 +1268,9 @@ export function AppSidebar() {
                 if (
                   !organizationMode &&
                   items.length === 0 &&
-                  block.kind !== "custom"
+                  (searching ||
+                    block.kind !== "custom" ||
+                    isSidebarPresetBlock(blockId))
                 ) {
                   return null;
                 }
@@ -1165,6 +1283,24 @@ export function AppSidebar() {
                         )!.labelKey,
                       )
                     : block.label;
+                const preset =
+                  block.kind === "custom"
+                    ? presetByBlock.get(block.id)
+                    : undefined;
+                const sectionSubmenus =
+                  block.kind === "custom"
+                    ? preset?.submenus
+                    : block.kind === "builtin" &&
+                        block.id === "operation" &&
+                        operationPluginSubmenus.length
+                      ? operationPluginSubmenus
+                      : undefined;
+                const revealInitialSelection =
+                  preset &&
+                  items.some((item) => item.active) &&
+                  !sourceLayout.blocks.some(
+                    (original) => blockKey(original) === blockId,
+                  );
                 const previousBlock = displayedLayout.blocks[blockIndex - 1];
                 const nextBlock = displayedLayout.blocks[blockIndex + 1];
                 const showSectionDropBefore =
@@ -1186,7 +1322,9 @@ export function AppSidebar() {
                       block={block}
                       blockId={blockId}
                       blockSortableId={sidebarBlockSortableId(blockId)}
-                      collapsed={block.collapsed === true}
+                      collapsed={
+                        block.collapsed === true && !revealInitialSelection
+                      }
                       displayedLayout={displayedLayout}
                       dropTarget={dropTarget}
                       items={items}
@@ -1223,6 +1361,7 @@ export function AppSidebar() {
                           : undefined
                       }
                       organizationMode={organizationMode}
+                      submenus={sectionSubmenus}
                       previousBlockId={
                         previousBlock ? blockKey(previousBlock) : undefined
                       }
@@ -1255,13 +1394,7 @@ export function AppSidebar() {
         displayedLayout.blocks.every((block) =>
           blockItems(block).every((id) => {
             const item = itemsById[id];
-            return (
-              !item ||
-              !matchesNavigationSearch(
-                search,
-                `${item.label} ${item.searchTerms ?? ""}`,
-              )
-            );
+            return !item || !matchesItemSearch(item);
           }),
         ) ? (
           <SidebarGroup className="py-2">
@@ -1294,6 +1427,50 @@ export function AppSidebar() {
   );
 }
 
+type ReleaseSubmenu = ReturnType<
+  typeof resolveSidebarPreset
+>[number]["submenus"][number];
+
+function SidebarSubmenu({
+  active,
+  searching,
+  label,
+  children,
+}: {
+  active: boolean;
+  searching: boolean;
+  label: string;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState<boolean>();
+  return (
+    <SidebarMenuItem>
+      <Collapsible
+        className="group/submenu"
+        open={searching || (expanded ?? active)}
+        onOpenChange={(open) => {
+          if (!searching) setExpanded(open);
+        }}
+      >
+        <CollapsibleTrigger asChild>
+          <SidebarMenuButton type="button" tooltip={label}>
+            <ChevronRight
+              aria-hidden="true"
+              className="transition-transform motion-reduce:transition-none group-data-[state=open]/submenu:rotate-90"
+            />
+            <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+          </SidebarMenuButton>
+        </CollapsibleTrigger>
+        <CollapsibleContent asChild>
+          <SidebarMenu className="ml-2 w-auto border-l border-sidebar-border pl-2 group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:pl-0">
+            {children}
+          </SidebarMenu>
+        </CollapsibleContent>
+      </Collapsible>
+    </SidebarMenuItem>
+  );
+}
+
 function NavigationSection({
   block,
   blockId,
@@ -1302,6 +1479,7 @@ function NavigationSection({
   displayedLayout,
   title,
   items,
+  submenus,
   search,
   organizationMode,
   saviaRequestActive,
@@ -1325,6 +1503,7 @@ function NavigationSection({
   displayedLayout: SidebarNavigationLayout;
   title: string;
   items: SidebarNavigationItem[];
+  submenus?: readonly ReleaseSubmenu[];
   organizationMode: boolean;
   saviaRequestActive: boolean;
   saving: boolean;
@@ -1375,6 +1554,43 @@ function NavigationSection({
 
   const searching = search.trim().length > 0;
   const sectionOpen = organizationMode || searching || !collapsed;
+  const submenuForItem = new Map<SidebarNavigationItemId, ReleaseSubmenu>();
+  if (!organizationMode) {
+    for (const submenu of submenus ?? []) {
+      for (const item of submenu.items) submenuForItem.set(item, submenu);
+    }
+  }
+  const visibleSubmenus = new Map<
+    string,
+    Array<{ item: SidebarNavigationItem; position: number }>
+  >();
+  for (const [position, item] of items.entries()) {
+    const submenu = submenuForItem.get(item.id);
+    if (!submenu) continue;
+    const entries = visibleSubmenus.get(submenu.id) ?? [];
+    entries.push({ item, position });
+    visibleSubmenus.set(submenu.id, entries);
+  }
+  const renderItem = (item: SidebarNavigationItem, index: number) => (
+    <SortableNavigationItem
+      activeDragId={activeDragId}
+      blockId={blockId}
+      dropTarget={dropTarget}
+      isHidden={isNavigationItemHidden(displayedLayout, item.id)}
+      item={item}
+      key={item.id}
+      nextBlockId={nextBlockId}
+      onMove={onMove}
+      onNavigate={onNavigate}
+      onToggleVisibility={onToggleVisibility}
+      organizationMode={organizationMode}
+      position={index}
+      previousBlockId={previousBlockId}
+      saviaRequestActive={saviaRequestActive}
+      saving={saving}
+      sectionLength={items.length}
+    />
+  );
 
   return (
     <Collapsible
@@ -1410,26 +1626,24 @@ function NavigationSection({
               strategy={verticalListSortingStrategy}
             >
               <SidebarMenu>
-                {items.map((item, index) => (
-                  <SortableNavigationItem
-                    activeDragId={activeDragId}
-                    blockId={blockId}
-                    dropTarget={dropTarget}
-                    isHidden={isNavigationItemHidden(displayedLayout, item.id)}
-                    item={item}
-                    key={item.id}
-                    nextBlockId={nextBlockId}
-                    onMove={onMove}
-                    onNavigate={onNavigate}
-                    onToggleVisibility={onToggleVisibility}
-                    organizationMode={organizationMode}
-                    position={index}
-                    previousBlockId={previousBlockId}
-                    saviaRequestActive={saviaRequestActive}
-                    saving={saving}
-                    sectionLength={items.length}
-                  />
-                ))}
+                {items.map((item, index) => {
+                  const submenu = submenuForItem.get(item.id);
+                  if (!submenu) return renderItem(item, index);
+                  const entries = visibleSubmenus.get(submenu.id)!;
+                  if (entries[0].item.id !== item.id) return null;
+                  return (
+                    <SidebarSubmenu
+                      key={submenu.id}
+                      label={submenu.label}
+                      active={entries.some(({ item }) => item.active)}
+                      searching={searching}
+                    >
+                      {entries.map(({ item, position }) =>
+                        renderItem(item, position),
+                      )}
+                    </SidebarSubmenu>
+                  );
+                })}
                 {organizationMode &&
                 dropTarget?.blockId === blockId &&
                 dropTarget.index === items.length &&

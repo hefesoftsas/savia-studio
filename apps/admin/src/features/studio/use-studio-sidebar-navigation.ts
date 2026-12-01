@@ -28,10 +28,12 @@ import {
   type StudioNavigationObject,
   type StudioSidebarChild,
 } from "./studio-navigation";
+import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 
 export function useStudioSidebarNavigation(enabled: boolean): {
   tenantId?: number;
   children: StudioSidebarChild[];
+  pluginNavigation?: PluginSidebarNavigation;
   loadFailure?: {
     resource: "workspaces" | "screens";
     retrying: boolean;
@@ -77,6 +79,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
           status: "ready";
           objects: StudioNavigationObject[];
           hubspotCount?: { name: string; total: number };
+          pluginNavigation?: PluginSidebarNavigation;
         }
       | { status: "denied" }
     )
@@ -171,10 +174,10 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         : previous,
     );
     const load = () =>
-      services.apiClient.get<{ data: unknown[] }>(
-        `${apiBasePath}/api/objects`,
-        { signal },
-      );
+      services.apiClient.get<{
+        data: unknown[];
+        pluginNavigation?: PluginSidebarNavigation;
+      }>(`${apiBasePath}/api/objects`, { signal });
     void (
       services.localData && refreshRevision === 0 && catalogRevision === 0
         ? services.localData.cachedMetadata(`navigation:${apiBasePath}`, load)
@@ -197,6 +200,7 @@ export function useStudioSidebarNavigation(enabled: boolean): {
             previous?.scope === tenantScope && previous.status === "ready"
               ? previous.hubspotCount
               : undefined,
+          pluginNavigation: response.pluginNavigation,
         }));
         setMetadataFailure(undefined);
       })
@@ -245,10 +249,24 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         count.total >= 0
           ? count
           : undefined;
+      const hasPluginNavigation = "pluginNavigation" in event.data;
+      const messagePluginNavigation = hasPluginNavigation
+        ? (event.data.pluginNavigation ?? undefined)
+        : undefined;
       setSnapshot((previous) =>
         previous?.scope === scope && previous.status === "denied"
           ? previous
-          : { scope, status: "ready", objects, hubspotCount },
+          : {
+              scope,
+              status: "ready",
+              objects,
+              hubspotCount,
+              pluginNavigation: hasPluginNavigation
+                ? messagePluginNavigation
+                : previous?.scope === scope && previous.status === "ready"
+                  ? previous.pluginNavigation
+                  : undefined,
+            },
       );
       setMetadataFailure(undefined);
     }
@@ -285,11 +303,19 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         : item,
     );
   }, [canLoad, snapshot, tenantId, tenantScope, activeObject, locale]);
+  const currentSnapshot =
+    canLoad &&
+    snapshot &&
+    snapshot.scope === tenantScope &&
+    snapshot.status === "ready"
+      ? snapshot
+      : undefined;
   const currentFailure =
     metadataFailure?.scope === tenantScope ? metadataFailure : undefined;
   return {
     tenantId,
     children,
+    pluginNavigation: currentSnapshot?.pluginNavigation,
     loadFailure: currentCatalog?.failure
       ? {
           resource: "workspaces",

@@ -560,6 +560,99 @@ export const storeScreenSchema = z
 
 export type StoreScreen = z.infer<typeof storeScreenSchema>;
 
+export const storeNavigationSubmenuSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1)
+      .max(48)
+      .regex(/^[a-z0-9_-]+$/),
+    label: z.string().trim().min(1).max(60),
+    labels: z
+      .object({
+        es: z.string().trim().min(1).max(60).optional(),
+        en: z.string().trim().min(1).max(60).optional(),
+        pt: z.string().trim().min(1).max(60).optional(),
+      })
+      .strict()
+      .optional(),
+    screens: z.array(identifier).min(1).max(50),
+  })
+  .strict();
+
+export type StoreNavigationSubmenu = z.infer<
+  typeof storeNavigationSubmenuSchema
+>;
+
+export const storeNavigationSectionSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1)
+      .max(32)
+      .regex(/^[a-z0-9_-]+$/),
+    label: z.string().trim().min(1).max(40),
+    labels: z
+      .object({
+        es: z.string().trim().min(1).max(40).optional(),
+        en: z.string().trim().min(1).max(40).optional(),
+        pt: z.string().trim().min(1).max(40).optional(),
+      })
+      .strict()
+      .optional(),
+    order: z.number().int().min(0).max(9999).optional(),
+    screens: z.array(identifier).max(50).default([]),
+    submenus: z.array(storeNavigationSubmenuSchema).max(20).default([]),
+  })
+  .strict()
+  .superRefine((section, ctx) => {
+    if (section.screens.length === 0 && section.submenus.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["screens"],
+        message: "La sección de navegación debe incluir pantallas o submenús.",
+      });
+    }
+    const submenuIds = new Set<string>();
+    for (const [index, submenu] of section.submenus.entries()) {
+      if (submenuIds.has(submenu.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["submenus", index, "id"],
+          message: `Submenú duplicado: ${submenu.id}.`,
+        });
+      }
+      submenuIds.add(submenu.id);
+    }
+  });
+
+export type StoreNavigationSection = z.infer<
+  typeof storeNavigationSectionSchema
+>;
+
+export const storeNavigationSchema = z
+  .object({
+    sections: z.array(storeNavigationSectionSchema).min(1).max(20),
+  })
+  .strict()
+  .superRefine((navigation, ctx) => {
+    const sectionIds = new Set<string>();
+    for (const [index, section] of navigation.sections.entries()) {
+      if (sectionIds.has(section.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sections", index, "id"],
+          message: `Sección de navegación duplicada: ${section.id}.`,
+        });
+      }
+      sectionIds.add(section.id);
+    }
+  });
+
+export type StoreNavigation = z.infer<typeof storeNavigationSchema>;
+
 /**
  * Paquete de automatización declarativo. El contenido profundo se
  * valida al preparar (igual que los compilados); aquí solo estructura.
@@ -675,6 +768,7 @@ export const storeJsonSchema = z
     bundles: z.array(storeWorkflowBundleSchema).max(20).default([]),
     widgets: z.array(storeWidgetSchema).max(20).default([]),
     screens: z.array(storeScreenSchema).max(20).default([]),
+    navigation: storeNavigationSchema.optional(),
     settings: z
       .object({ defaults: z.record(z.string(), z.unknown()) })
       .strict()

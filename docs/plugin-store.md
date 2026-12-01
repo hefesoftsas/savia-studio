@@ -697,3 +697,35 @@ saving or invoking AI. CAPTCHA/access challenges return a distinct error without
 saving the response or calling AI.
 
 OpenRouter [documents its native/OCR default and the deprecated `pdf-text` alias](https://openrouter.ai/docs/guides/overview/multimodal/pdfs). The host leaves engine selection to that default instead of forcing the legacy text-only path.
+
+## Sidebar sections and submenus (`navigation`)
+
+An installed plugin can optionally declare `navigation.sections` in `store.json` to group its screens into collapsible sidebar sections and nested submenus:
+
+```json
+{
+  "navigation": {
+    "sections": [
+      {
+        "id": "billing",
+        "label": "Facturación",
+        "labels": { "en": "Billing", "pt": "Faturamento" },
+        "order": 20,
+        "screens": ["billing_invoices"],
+        "submenus": [
+          {
+            "id": "reconciliation",
+            "label": "Conciliaciones",
+            "labels": { "en": "Reconciliation" },
+            "screens": ["billing_payments", "billing_reconciliation_reports"]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Contract limits:** Section IDs match `^[a-z0-9_-]{1,32}$`, section labels (and `labels.{es,en,pt}`) are up to 40 characters, submenu IDs match `^[a-z0-9_-]{1,48}$`, submenu labels are up to 60 characters, and each section must declare at least one screen or submenu. Sections sharing an `id` across enabled plugins merge their submenus in `order` sequence.
+- **Permission filtering:** `GET /api/objects` filters all declared screens, submenus, and sections strictly to the current user's visible authorized screens, omitting empty submenus and empty sections.
+- **Automatic multi-collection fallback:** If an enabled plugin omits `navigation` (or leaves two or more visible screens unassigned) and exposes at least two visible collections/screens, the server automatically groups those remaining screens into a collapsible submenu under **Work** using the plugin's localized manifest label.
