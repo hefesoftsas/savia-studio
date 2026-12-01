@@ -66,6 +66,7 @@ import {
   addDays,
   dateKey,
   eventsForDay,
+  localDate,
   moveCalendarDate,
 } from "./calendar-dates";
 import { CalendarSourceManager } from "./calendar-source-manager";
@@ -152,10 +153,13 @@ function eventTime(
         minute: "2-digit",
       });
 }
+function calendarEra(date: Date): "short" | undefined {
+  return date.getFullYear() <= 0 ? "short" : undefined;
+}
 function allDayPeriod(event: CalendarOccurrence, locale: string): string {
   const parseDate = (value: string) => {
     const [year, month, day] = value.split("-").map(Number);
-    return new Date(year, month - 1, day);
+    return localDate(year, month - 1, day);
   };
   const first = parseDate(event.startsAt),
     last = addDays(parseDate(event.endsAt), -1);
@@ -164,6 +168,7 @@ function allDayPeriod(event: CalendarOccurrence, locale: string): string {
       day: "numeric",
       month: "long",
       year: "numeric",
+      era: calendarEra(date),
     });
   return dateKey(first) === dateKey(last)
     ? format(first)
@@ -296,14 +301,16 @@ export function CalendarView({
       ? selectedDay.toLocaleDateString(locale, {
           month: "long",
           year: "numeric",
+          era: calendarEra(selectedDay),
         })
       : view === "week"
-        ? `${bounds.start.toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${days[6].toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`
+        ? `${bounds.start.toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${days[6].toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric", era: calendarEra(days[6]) })}`
         : selectedDay.toLocaleDateString(locale, {
             weekday: "long",
             day: "numeric",
             month: "long",
             year: "numeric",
+            era: calendarEra(selectedDay),
           });
   const compactLabel =
     view === "day"
@@ -312,6 +319,7 @@ export function CalendarView({
           day: "numeric",
           month: "short",
           year: "numeric",
+          era: calendarEra(selectedDay),
         })
       : label;
   function sourceName(id: string) {

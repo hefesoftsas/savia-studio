@@ -166,6 +166,39 @@ it("blocks booking times until an imported all-day event ends in its source time
   ).resolves.toEqual([]);
 });
 
+it("uses the source timezone for an all-day booking interval in year zero", async () => {
+  const input = await owner();
+  const calendars = new PersonalCalendarService(env.DB, { secret });
+  await calendars.create(input.principalId, {
+    kind: "import",
+    name: "Early all-day schedule",
+    content: content
+      .replace("DTSTART:20261004T120000Z", "DTSTART;VALUE=DATE:00000101")
+      .replace("DTEND:20261004T130000Z", "DTEND;VALUE=DATE:00000102"),
+    timeZone: "Etc/GMT-5",
+    color: "blue",
+  });
+  const agenda = new BookingAgenda(env.DB, { calendars });
+  await agenda.authorize(input.tenantId, input.principalId, true);
+
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "0000-01-01T18:00:00.000Z",
+      to: "0000-01-01T19:00:00.000Z",
+    }),
+  ).resolves.toEqual([
+    { start: "-000001-12-31T19:00:00.000Z", end: "0000-01-01T19:00:00.000Z" },
+  ]);
+  await expect(
+    agenda.busy({
+      ...input,
+      from: "0000-01-01T19:00:00.000Z",
+      to: "0000-01-01T19:30:00.000Z",
+    }),
+  ).resolves.toEqual([]);
+});
+
 it.each([
   {
     change: "repeated",

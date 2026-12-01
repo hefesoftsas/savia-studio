@@ -5,6 +5,8 @@ function wallFormatter(zone: string) {
   if (!formatter) {
     formatter = new Intl.DateTimeFormat("en-CA", {
       timeZone: zone,
+      calendar: "iso8601",
+      era: "short",
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -22,7 +24,13 @@ function wallFormatter(zone: string) {
 export const localDateTime = (instant: number, zone: string) => {
   const p = wallFormatter(zone).formatToParts(instant);
   const get = (key: string) => p.find((v) => v.type === key)?.value ?? "";
-  return `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
+  const yearOfEra = Number(get("year"));
+  const year = get("era") === "BC" ? 1 - yearOfEra : yearOfEra;
+  const isoYear =
+    year >= 0 && year <= 9999
+      ? String(year).padStart(4, "0")
+      : `${year < 0 ? "-" : "+"}${String(Math.abs(year)).padStart(6, "0")}`;
+  return `${isoYear}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
 };
 
 export function localTimeOffsetsNear(instant: number, zone: string): number[] {
@@ -101,7 +109,8 @@ export function localDayStart(date: string, zone: string): number | null {
   let after = midnight / 1000 + 2 * 86400;
   while (after - before > 1) {
     const middle = Math.floor((before + after) / 2);
-    if (localDateTime(middle * 1000, zone).slice(0, 10) < date) before = middle;
+    if (Date.parse(`${localDateTime(middle * 1000, zone)}Z`) < midnight)
+      before = middle;
     else after = middle;
   }
   return after * 1000;

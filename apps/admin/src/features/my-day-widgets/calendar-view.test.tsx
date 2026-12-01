@@ -80,11 +80,13 @@ function service(count = 1) {
 }
 function Harness({
   client,
+  selectedDay = new Date(2026, 9, 3),
 }: {
   client: PersonalIntegrationsLike & CalendarSourcesClient;
+  selectedDay?: Date;
 }) {
   const agenda = useMyDayAgenda(client);
-  useEffect(() => agenda.setSelectedDay(new Date(2026, 9, 3)), []);
+  useEffect(() => agenda.setSelectedDay(selectedDay), []);
   return (
     <>
       <AgendaWidgetBody agenda={agenda} />
@@ -174,6 +176,49 @@ describe("My Day calendar views", () => {
     expect(within(event).getByText("Todo el día")).toBeVisible();
     expect(within(event).queryByText(/^Hasta /)).not.toBeInTheDocument();
   });
+  it.each(["0000", "0050"])(
+    "keeps imported all-day detail dates in Gregorian year %s",
+    async (year) => {
+      const user = userEvent.setup();
+      const client = service(0);
+      const date = new Date(`${year}-02-28T00:00:00`);
+      vi.mocked(client.listCalendarSourceEvents).mockResolvedValue({
+        data: [
+          {
+            id: `early-${year}`,
+            sourceId: "team",
+            title: "Evento histórico",
+            startsAt: `${year}-02-28`,
+            endsAt: `${year}-03-02`,
+            allDay: true,
+            timeZone: "UTC",
+            webLink: null,
+          },
+        ],
+        stale: false,
+        error: null,
+        lastSyncedAt: null,
+      });
+      render(<Harness client={client} selectedDay={date} />);
+
+      await user.click(
+        await screen.findByRole("button", { name: /Evento histórico/ }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Evento histórico",
+      });
+      const format = (date: Date) =>
+        date.toLocaleDateString("es-CO", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          era: year === "0000" ? "short" : undefined,
+        });
+      expect(dialog).toHaveTextContent(
+        `${format(date)} – ${format(new Date(`${year}-03-01T00:00:00`))}`,
+      );
+    },
+  );
 
   it.each(["confirmation", "pending delete"])(
     "clears a %s when the account changes but the event ID stays the same",

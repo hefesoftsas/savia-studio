@@ -580,6 +580,77 @@ describe("iCalendar expansion", () => {
     });
   });
 
+  it.each(["0000", "0050", "0099"])(
+    "preserves four-digit all-day dates and recurrence IDs in %s",
+    (year) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:early-all-day",
+            `DTSTART;VALUE=DATE:${year}0329`,
+            `DTEND;VALUE=DATE:${year}0330`,
+            `RRULE:FREQ=DAILY;UNTIL=${year}0331`,
+            `EXDATE;VALUE=DATE:${year}0330`,
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:early-all-day",
+            `RECURRENCE-ID;VALUE=DATE:${year}0331`,
+            `DTSTART;VALUE=DATE:${year}0402`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: `${year}-03-29T00:00:00Z`,
+          to: `${year}-04-04T00:00:00Z`,
+          timeZone: "UTC",
+        },
+      );
+      expect(result).toMatchObject([
+        {
+          id: `source:early-all-day:${year}-03-29`,
+          startsAt: `${year}-03-29`,
+          endsAt: `${year}-03-30`,
+          allDay: true,
+        },
+        {
+          id: `source:early-all-day:${year}-03-31`,
+          startsAt: `${year}-04-02`,
+          endsAt: `${year}-04-03`,
+          allDay: true,
+        },
+      ]);
+    },
+  );
+
+  it.each(["COUNT=2", "UNTIL=01000101"])(
+    "expands a date-only rule across the year 0100 boundary with %s",
+    (limit) => {
+      const result = expandCalendar(
+        calendar(
+          [
+            "BEGIN:VEVENT",
+            "UID:century-boundary",
+            "DTSTART;VALUE=DATE:00991231",
+            `RRULE:FREQ=DAILY;${limit}`,
+            "END:VEVENT",
+          ].join("\r\n"),
+        ),
+        {
+          sourceId: "source",
+          from: "0099-12-31T00:00:00Z",
+          to: "0100-01-03T00:00:00Z",
+          timeZone: "UTC",
+        },
+      );
+      expect(result).toMatchObject([
+        { startsAt: "0099-12-31", endsAt: "0100-01-01", allDay: true },
+        { startsAt: "0100-01-01", endsAt: "0100-01-02", allDay: true },
+      ]);
+    },
+  );
+
   it("can filter a moved all-day occurrence by its source zone without changing its dates", () => {
     const content = calendar(
       `BEGIN:VEVENT\r\nUID:moved-day\r\nDTSTART;VALUE=DATE:20261001\r\nDTEND;VALUE=DATE:20261002\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:moved-day\r\nRECURRENCE-ID;VALUE=DATE:20261002\r\nDTSTART;VALUE=DATE:20261004\r\nDTEND;VALUE=DATE:20261005\r\nEND:VEVENT`,

@@ -68,6 +68,28 @@ function wallTimeEpoch({
   return date.setUTCHours(hour, minute, second);
 }
 
+// Keep ICAL.js comparisons in the correct century while expanding early rules.
+class RecurrenceTime extends ICAL.Time {
+  override clone(): RecurrenceTime {
+    return new RecurrenceTime(this.toJSON(), this.zone);
+  }
+
+  override toUnixTime(): number {
+    return wallTimeEpoch(this) / 1_000 - this.utcOffset();
+  }
+}
+
+function recurrenceStart(master: ICAL.Event): ICAL.Time {
+  const start = master.startDate;
+  if (start.year >= 100) return start;
+  for (const property of master.component.getAllProperties("rrule")) {
+    const rule = property.getFirstValue() as ICAL.Recur;
+    if (rule.until && rule.until.year < 100)
+      rule.until = new RecurrenceTime(rule.until.toJSON(), rule.until.zone);
+  }
+  return new RecurrenceTime(start.toJSON(), start.zone);
+}
+
 type EmbeddedZoneChange = CalendarDateTimeFields & {
   utcOffset: number;
   prevUtcOffset: number;
@@ -274,7 +296,11 @@ function occurrenceId(
   uid: string,
   original: ICAL.Time | string,
 ): string {
-  return `${sourceId}:${uid}:${original.toString()}`;
+  const value =
+    typeof original !== "string" && original.isDate
+      ? wallDateTime(original)
+      : original.toString();
+  return `${sourceId}:${uid}:${value}`;
 }
 
 function compareRevisions(left: ICAL.Event, right: ICAL.Event): number {
@@ -393,8 +419,27 @@ export function expandCalendar(
     ? input.timeZone
     : undefined;
   const explicitDurations = new WeakMap<ICAL.Event, number>();
+  const allDayDurations = new WeakMap<ICAL.Event, number>();
   const instant = (time: ICAL.Time, zone: string | undefined) =>
     toInstant(time, input.timeZone, embeddedTimeZones, zone);
+
+  function allDayDuration(event: ICAL.Event): number {
+    const cached = allDayDurations.get(event);
+    if (cached !== undefined) return cached;
+    const explicitEnd = event.component.getFirstPropertyValue(
+      "dtend",
+    ) as ICAL.Time | null;
+    const duration = event.component.getFirstPropertyValue(
+      "duration",
+    ) as ICAL.Duration | null;
+    // Date-only lengths count calendar days, independently of the source zone.
+    const length = explicitEnd
+      ? wallTimeEpoch(explicitEnd) - wallTimeEpoch(event.startDate)
+      : (duration?.toSeconds() ?? (event.startDate.isDate ? 86_400 : 0)) *
+        1_000;
+    allDayDurations.set(event, length);
+    return length;
+  }
 
   function durationEnd(
     start: ICAL.Time,
@@ -425,13 +470,14 @@ export function expandCalendar(
   function occurrenceTimes(
     event: ICAL.Event,
     start: ICAL.Time,
-    end: ICAL.Time,
     resolvedStart?: ResolvedOccurrenceStart,
   ) {
     if (start.isDate) {
       return {
-        startsAt: start.toString(),
-        endsAt: end.toString(),
+        startsAt: wallDateTime(start),
+        endsAt: new Date(wallTimeEpoch(start) + allDayDuration(event))
+          .toISOString()
+          .split("T", 1)[0],
         allDay: true,
         timeZone: input.timeZone,
       };
@@ -485,10 +531,9 @@ export function expandCalendar(
     master: ICAL.Event | undefined,
     id: string,
     start: ICAL.Time,
-    end: ICAL.Time,
     resolvedStart?: ResolvedOccurrenceStart,
   ): void {
-    const times = occurrenceTimes(item, start, end, resolvedStart);
+    const times = occurrenceTimes(item, start, resolvedStart);
     if (
       !occurrenceOverlapsRange(
         times.startsAt,
@@ -563,7 +608,7 @@ export function expandCalendar(
     )
       return;
     matchedExceptions.add(event);
-    addOccurrence(event, master, id, event.startDate, event.endDate);
+    addOccurrence(event, master, id, event.startDate);
   }
 
   // Compare wall times with enough margin to cover any source timezone offset.
@@ -621,15 +666,11 @@ export function expandCalendar(
         }
       }
 
-      const start = addition?.time ?? original;
-      const end = start.isDate ? start.clone() : start;
-      if (start.isDate) end.addDuration(master.duration);
       addOccurrence(
         master,
         master,
         id,
-        start,
-        end,
+        addition?.time ?? original,
         key === undefined ? undefined : { startsAt: key, addition },
       );
     }
@@ -640,7 +681,7 @@ export function expandCalendar(
       originalStartCutoff,
       instant,
     );
-    const iterator = master.iterator();
+    const iterator = master.iterator(recurrenceStart(master));
     while (true) {
       const original = iterator.next();
       if (!original) break;

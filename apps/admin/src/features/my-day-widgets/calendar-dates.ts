@@ -1,11 +1,17 @@
 import type { CalendarOccurrence } from "@savia/studio-shared/calendar-contracts";
 
 export type CalendarViewMode = "day" | "week" | "month";
+export function localDate(year: number, month: number, day: number): Date {
+  // An unset date makes setFullYear construct local midnight with the given year.
+  const date = new Date(Number.NaN);
+  date.setFullYear(year, month, day);
+  return date;
+}
 export function localDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return localDate(date.getFullYear(), date.getMonth(), date.getDate());
 }
 export function dateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 export function addDays(date: Date, count: number): Date {
   const next = localDay(date);
@@ -23,8 +29,8 @@ export function calendarRange(date: Date, view: CalendarViewMode) {
     end = addDays(start, 7);
   }
   if (view === "month") {
-    start = monday(new Date(date.getFullYear(), date.getMonth(), 1));
-    const nextMonth = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    start = monday(localDate(date.getFullYear(), date.getMonth(), 1));
+    const nextMonth = localDate(date.getFullYear(), date.getMonth() + 1, 1);
     end = nextMonth.getDay() === 1 ? nextMonth : addDays(monday(nextMonth), 7);
   }
   return { start, end, from: start.toISOString(), to: end.toISOString() };
@@ -36,11 +42,11 @@ export function moveCalendarDate(
 ): Date {
   if (view !== "month")
     return addDays(date, direction * (view === "week" ? 7 : 1));
-  const next = new Date(date.getFullYear(), date.getMonth() + direction, 1);
+  const next = localDate(date.getFullYear(), date.getMonth() + direction, 1);
   next.setDate(
     Math.min(
       date.getDate(),
-      new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate(),
+      localDate(next.getFullYear(), next.getMonth() + 1, 0).getDate(),
     ),
   );
   return next;
