@@ -248,6 +248,9 @@ Native workflows support every implemented Studio workflow capability:
 - Per-endpoint incoming secrets, rotation, duplicate receipt/conflict detection,
   quotas, encrypted outgoing credentials and pinned destination revisions.
 
+An `empty` condition treats an omitted field in an existing record as empty.
+An invalid path or an unavailable step output raises a reference error.
+
 The transactional runtime is `@savia/flows-native` in `apps/flows/packages/native`.
 Core hosts it so record writes, receipts, tasks and notifications can commit in
 one database transaction. It reads the canonical existing workflow tables in
