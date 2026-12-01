@@ -647,6 +647,11 @@ metadata before accepting the package. Its bounded scheduler owns claims,
 retries, record updates and notifications; the plugin package contains no
 executable scheduled code.
 
+Set both `deadlineChangedTitle` and `deadlineChangedBody` to notify when a
+known deadline changes to another valid date. The templates can use
+`{previous}` and `{current}` for the two dates. A change starts a new reminder
+cycle and can notify even when the new date is outside the reminder window.
+
 The interval defaults to 60 minutes and can be set from 15 to 1440 minutes.
 Reminder thresholds default to 168, 72 and 24 hours, and templates accept only
 the literal placeholders `{name}`, `{previous}`, `{current}`, `{deadline}` and

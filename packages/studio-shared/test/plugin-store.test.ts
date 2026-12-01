@@ -411,6 +411,8 @@ describe("store.json declarativo", () => {
           notifications: {
             changedTitle: "Status changed: {name}",
             changedBody: "{previous} → {current}",
+            deadlineChangedTitle: "Deadline changed: {name}",
+            deadlineChangedBody: "{previous} → {current}",
             closingTitle: "Closing soon: {name}",
             closingBody: "{hours} hours until {deadline}",
             connectionTitle: "Connection issue: {name}",
@@ -424,6 +426,20 @@ describe("store.json declarativo", () => {
       reminderHours: [168, 72, 24],
       timeZone: "America/Bogota",
     });
+    const [monitor] = parsed.monitors;
+    for (const key of ["deadlineChangedTitle", "deadlineChangedBody"] as const) {
+      expect(
+        storeJsonSchema.safeParse({
+          ...parsed,
+          monitors: [
+            {
+              ...monitor,
+              notifications: { ...monitor.notifications, [key]: undefined },
+            },
+          ],
+        }).success,
+      ).toBe(false);
+    }
   });
 
   it("rejects monitors that reference undeclared actions, collections, or fields", () => {

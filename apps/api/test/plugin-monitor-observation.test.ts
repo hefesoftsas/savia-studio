@@ -50,10 +50,14 @@ const record = {
 function plan(
   rows: Record<string, unknown>[],
   state?: MonitorObservationState,
-  overrides: { record?: Record<string, unknown>; now?: number } = {},
+  overrides: {
+    record?: Record<string, unknown>;
+    now?: number;
+    monitor?: StoreRecordMonitor;
+  } = {},
 ) {
   return planMonitorCheck({
-    monitor,
+    monitor: overrides.monitor ?? monitor,
     record: overrides.record ?? record,
     rows,
     ...(state ? { state } : {}),
@@ -222,5 +226,87 @@ describe("planMonitorCheck", () => {
     expect(moved.alerts.find((alert) => alert.kind === "deadline")?.key).toBe(
       `deadline:${moved.state.deadlineRevision}:${nextDeadline}:168`,
     );
+  });
+
+  it("notifies about a valid deadline change outside reminder thresholds once per revision", () => {
+    const notificationMonitor = {
+      ...monitor,
+      notifications: {
+        ...monitor.notifications,
+        deadlineChangedTitle: "{name} deadline changed",
+        deadlineChangedBody: "Before {previous}. Now {current}",
+      },
+    } satisfies StoreRecordMonitor;
+    const previousDeadline = Date.UTC(2026, 10, 15, 18);
+    const nextDeadline = Date.UTC(2026, 10, 30, 18);
+    const priorState: MonitorObservationState = {
+      status: "Publicado",
+      deadline: previousDeadline,
+      notifiedHours: [],
+      sequence: 0,
+      deadlineRevision: 7,
+    };
+
+    const moved = plan(
+      [
+        {
+          id: "source-1",
+          estado: "Publicado",
+          fecha_limite: new Date(nextDeadline).toISOString(),
+        },
+      ],
+      priorState,
+      { monitor: notificationMonitor },
+    );
+
+    expect(moved.alerts).toEqual([
+      {
+        kind: "deadline",
+        key: "deadline-changed:8",
+        title: "Tender alpha deadline changed",
+        body: expect.stringMatching(/^Before .+\. Now .+$/),
+      },
+    ]);
+    expect(moved.state.deadlineRevision).toBe(8);
+    expect(moved.state.notifiedHours).toEqual([]);
+
+    const replay = plan(
+      [
+        {
+          id: "source-1",
+          estado: "Publicado",
+          fecha_limite: new Date(nextDeadline).toISOString(),
+        },
+      ],
+      moved.state,
+      { monitor: notificationMonitor },
+    );
+    expect(replay.alerts).toEqual([]);
+    expect(replay.state.deadlineRevision).toBe(8);
+  });
+
+  it("does not notify when the initial saved deadline is missing", () => {
+    const notificationMonitor = {
+      ...monitor,
+      notifications: {
+        ...monitor.notifications,
+        deadlineChangedTitle: "{name} deadline changed",
+        deadlineChangedBody: "Before {previous}. Now {current}",
+      },
+    } satisfies StoreRecordMonitor;
+    const result = plan(
+      [
+        {
+          id: "source-1",
+          estado: "Publicado",
+          fecha_limite: "2026-11-30T18:00:00Z",
+        },
+      ],
+      undefined,
+      { monitor: notificationMonitor, record: { ...record, deadline: null } },
+    );
+
+    expect(result.alerts).toEqual([]);
+    expect(result.state.deadlineRevision).toBe(1);
   });
 });
