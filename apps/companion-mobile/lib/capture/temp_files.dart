@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../recordings/models.dart';
+import '../recordings/session_models.dart';
 import 'draft.dart';
 import 'document_import.dart';
 import 'audio_segmenter.dart';
@@ -90,6 +92,46 @@ class TempFiles {
     final temporary = File('$path.tmp');
     await temporary.writeAsString(jsonEncode(value), flush: true);
     await temporary.rename(path);
+  }
+
+  Future<bool> matchesAudio(String path, int bytes, String? hash) async {
+    final file = File(path);
+    if (hash == null || file.parent.absolute.path != root.absolute.path) {
+      return false;
+    }
+    try {
+      if (await file.length() != bytes) return false;
+      final digest = await sha256.bind(file.openRead()).single;
+      return digest.toString() == hash;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  Future<Set<int>> verifySavedSessionChunks(
+    List<AudioSegment> segments,
+    List<RecordingSessionChunk> chunks, {
+    void Function()? checkCancelled,
+  }) async {
+    final existing = <int>{};
+    for (final chunk in chunks) {
+      checkCancelled?.call();
+      if (chunk.source != 'microphone' ||
+          chunk.format != 'm4a' ||
+          chunk.sequence < 0 ||
+          chunk.sequence >= segments.length ||
+          !existing.add(chunk.sequence)) {
+        throw const FormatException('Server session has unexpected chunks.');
+      }
+      final segment = segments[chunk.sequence];
+      if ((chunk.startSeconds - segment.startSeconds).abs() > 0.1 ||
+          (chunk.durationSeconds - segment.durationSeconds).abs() > 0.1 ||
+          chunk.bytes != segment.bytes ||
+          !await matchesAudio(segment.path, segment.bytes, chunk.sha256)) {
+        throw const FormatException('Server chunk does not match this draft.');
+      }
+    }
+    return existing;
   }
 
   Future<void> removeDraftSegments(String draftId) async {

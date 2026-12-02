@@ -41,13 +41,16 @@ const clean = async (owner: string, tenantId?: number) => {
       const stored = await env.DOCUMENTS.get(object.key);
       const manifest = await stored?.json<{
         id: string;
-        job: { runId: string | null };
+        job?: { runId: string | null };
+        runId?: string | null;
       }>();
-      if (manifest?.job.runId)
+      const runId = manifest?.job?.runId ?? manifest?.runId;
+      const id = manifest?.id ?? stored?.customMetadata?.id;
+      if (runId && id)
         await new CompanionSessions(env.DOCUMENTS).deleteSchedule(
           ownerAccess(owner, tenantId),
-          manifest.id,
-          manifest.job.runId,
+          id,
+          runId,
         );
     }
     if (result.objects.length)
@@ -62,6 +65,50 @@ const ownerAccess = (ownerId: string, tenantId?: number): RecordingAccess => ({
 });
 
 describe("private Companion sessions", () => {
+  it("keeps a session created after an interrupted deletion checks its manifest", async () => {
+    const owner = crypto.randomUUID();
+    const access = ownerAccess(owner, 76);
+    const id = crypto.randomUUID();
+    const repository = new CompanionSessions(env.DOCUMENTS);
+    let created = false;
+    const storage = new Proxy(env.DOCUMENTS, {
+      get(target, property) {
+        if (property === "get")
+          return async (key: string) => {
+            const object = await target.get(key);
+            if (!object && key.endsWith("/manifest.json") && !created) {
+              created = true;
+              await repository.create(access, {
+                id,
+                name: "Newly created recording",
+                sources: ["microphone"],
+                consent: true,
+              });
+              await repository.putChunk(access, id, chunk());
+            }
+            return object;
+          };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    try {
+      await expect(
+        new CompanionSessions(storage).remove(access, id),
+      ).rejects.toMatchObject({
+        code: "SESSION_BUSY",
+        status: 409,
+      });
+      expect(await repository.get(access, id)).toMatchObject({
+        name: "Newly created recording",
+        chunks: [expect.objectContaining({ sequence: 0 })],
+      });
+    } finally {
+      await clean(owner, 76);
+    }
+  });
+
   it("loads long audio chunks concurrently without rereading the manifest", async () => {
     const owner = crypto.randomUUID();
     const access = ownerAccess(owner, 76);
@@ -180,6 +227,90 @@ describe("private Companion sessions", () => {
       await clean(owner, 77);
     }
   });
+
+  it.each(["retry", "extra chunk", "extra chunk with cleanup retry"] as const)(
+    "handles a delayed %s when another request finalizes the session",
+    async (scenario) => {
+      const owner = crypto.randomUUID();
+      const access = ownerAccess(owner, 77);
+      const id = crypto.randomUUID();
+      const bucket = env.DOCUMENTS;
+      const repo = new CompanionSessions(bucket);
+      await repo.create(access, {
+        id,
+        name: "Interrupted upload",
+        sources: ["microphone"],
+        consent: true,
+      });
+      const started = Promise.withResolvers<string>();
+      const resume = Promise.withResolvers<void>();
+      const failureOnCleanup = scenario === "extra chunk with cleanup retry";
+      const delayed = new CompanionSessions({
+        get: bucket.get.bind(bucket),
+        async delete(key: string) {
+          if (failureOnCleanup) throw new Error("R2 cleanup unavailable");
+          await bucket.delete(key);
+        },
+        async put(
+          key: string,
+          value: Uint8Array | string,
+          options: R2PutOptions,
+        ) {
+          if (key.includes("/chunks/")) {
+            started.resolve(key);
+            await resume.promise;
+          }
+          return bucket.put(key, value, options);
+        },
+      } as R2Bucket);
+      const payload = scenario === "retry" ? chunk() : chunk(1, 1);
+      const pending = delayed.putChunk(access, id, payload);
+      try {
+        const key = await Promise.race([
+          started.promise,
+          pending.then(() => {
+            throw new Error("Chunk upload finished before it could be delayed");
+          }),
+        ]);
+        await repo.putChunk(access, id, chunk());
+        const session = await repo.finalize(access, id, {
+          expectedChunks: 1,
+          durationSeconds: 1,
+        });
+        resume.resolve();
+        if (scenario === "retry") {
+          await expect(pending).resolves.toEqual(session);
+          await expect(repo.putChunk(access, id, payload)).resolves.toEqual(
+            session,
+          );
+          await expect(
+            repo.putChunk(access, id, { ...payload, startSeconds: 0.5 }),
+          ).rejects.toMatchObject({ code: "SESSION_FINALIZED" });
+          expect(await bucket.head(key)).not.toBeNull();
+        } else {
+          await expect(pending).rejects.toMatchObject({
+            code: failureOnCleanup
+              ? "STORAGE_UNAVAILABLE"
+              : "SESSION_FINALIZED",
+          });
+          if (failureOnCleanup) {
+            expect(await bucket.head(key)).not.toBeNull();
+            await expect(
+              repo.putChunk(access, id, payload),
+            ).rejects.toMatchObject({
+              code: "SESSION_FINALIZED",
+            });
+          }
+          expect(await bucket.head(key)).toBeNull();
+          await expect(repo.get(access, id)).resolves.toEqual(session);
+        }
+      } finally {
+        resume.resolve();
+        await pending.catch(() => {});
+        await clean(owner, 77);
+      }
+    },
+  );
 
   it("paginates sessions by directory when one workspace has over a thousand chunk objects", async () => {
     const owner = crypto.randomUUID();
@@ -619,13 +750,14 @@ describe("private Companion sessions", () => {
       service,
       async () => ({}) as EffectiveAssistantConfiguration,
     );
+    const creation = {
+      id,
+      name: "Recording fee82c71",
+      sources: ["microphone"],
+      consent: true,
+    } satisfies Parameters<CompanionSessions["create"]>[1];
     try {
-      await repo.create(access, {
-        id,
-        name: "Recording fee82c71",
-        sources: ["microphone"],
-        consent: true,
-      });
+      await repo.create(access, creation);
       await repo.putChunk(access, id, chunk());
       await repo.finalize(access, id, {
         expectedChunks: 1,
@@ -637,6 +769,7 @@ describe("private Companion sessions", () => {
       const done = await repo.get(access, id);
       expect(done.job.status).toBe("complete");
       expect(done.name).toBe("Launch date decision");
+      await expect(repo.create(access, creation)).resolves.toEqual(done);
     } finally {
       const session = await repo.get(access, id).catch(() => null);
       if (session) await repo.deleteSchedule(access, id, session.job.runId);

@@ -80,11 +80,13 @@ function service(count = 1) {
 }
 function Harness({
   client,
+  selectedDay = new Date(2026, 9, 3),
 }: {
   client: PersonalIntegrationsLike & CalendarSourcesClient;
+  selectedDay?: Date;
 }) {
   const agenda = useMyDayAgenda(client);
-  useEffect(() => agenda.setSelectedDay(new Date(2026, 9, 3)), []);
+  useEffect(() => agenda.setSelectedDay(selectedDay), []);
   return (
     <>
       <AgendaWidgetBody agenda={agenda} />
@@ -106,6 +108,118 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 describe("My Day calendar views", () => {
+  it("orders provider events by their actual start across UTC offsets", async () => {
+    const client = service(0);
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+      { status: "connected", provider: "outlook" },
+    ]);
+    const first = new Date(2026, 9, 3, 9);
+    const second = new Date(2026, 9, 3, 10);
+    const withEastOffset = (instant: Date) =>
+      new Date(instant.getTime() + 5 * 3_600_000)
+        .toISOString()
+        .replace(/Z$/, "+05:00");
+    vi.mocked(client.listEvents).mockImplementation(async ({ provider }) =>
+      provider === "google_calendar"
+        ? [
+            {
+              id: "earlier",
+              title: "Earlier meeting",
+              startsAt: withEastOffset(first),
+              endsAt: withEastOffset(new Date(first.getTime() + 30 * 60_000)),
+              webLink: null,
+            },
+          ]
+        : [
+            {
+              id: "later",
+              title: "Later meeting",
+              startsAt: second.toISOString(),
+              endsAt: new Date(second.getTime() + 30 * 60_000).toISOString(),
+              webLink: null,
+            },
+          ],
+    );
+    render(<Harness client={client} />);
+
+    const earlier = await screen.findByRole("button", {
+      name: /^Earlier meeting,/,
+    });
+    const later = await screen.findByRole("button", {
+      name: /^Later meeting,/,
+    });
+    expect(
+      earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+  it("renders a date-only provider event as all day in the legacy agenda", async () => {
+    const client = service(0);
+    delete client.deleteCalendarEvent;
+    vi.mocked(client.listConnections).mockResolvedValue([
+      { status: "connected", provider: "google_calendar" },
+    ]);
+    vi.mocked(client.listEvents).mockResolvedValue([
+      {
+        id: "date-only",
+        title: "Calendar conference",
+        startsAt: "2026-10-03",
+        endsAt: "2026-10-04",
+        webLink: "https://calendar.google.com/calendar/event?eid=conference",
+      },
+    ]);
+    render(<Harness client={client} />);
+
+    const event = (await screen.findByText("Calendar conference")).closest(
+      "li",
+    )!;
+    expect(within(event).getByText("Todo el día")).toBeVisible();
+    expect(within(event).queryByText(/^Hasta /)).not.toBeInTheDocument();
+  });
+  it.each(["0000", "0050"])(
+    "keeps imported all-day detail dates in Gregorian year %s",
+    async (year) => {
+      const user = userEvent.setup();
+      const client = service(0);
+      const date = new Date(`${year}-02-28T00:00:00`);
+      vi.mocked(client.listCalendarSourceEvents).mockResolvedValue({
+        data: [
+          {
+            id: `early-${year}`,
+            sourceId: "team",
+            title: "Evento histórico",
+            startsAt: `${year}-02-28`,
+            endsAt: `${year}-03-02`,
+            allDay: true,
+            timeZone: "UTC",
+            webLink: null,
+          },
+        ],
+        stale: false,
+        error: null,
+        lastSyncedAt: null,
+      });
+      render(<Harness client={client} selectedDay={date} />);
+
+      await user.click(
+        await screen.findByRole("button", { name: /Evento histórico/ }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Evento histórico",
+      });
+      const format = (date: Date) =>
+        date.toLocaleDateString("es-CO", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          era: year === "0000" ? "short" : undefined,
+        });
+      expect(dialog).toHaveTextContent(
+        `${format(date)} – ${format(new Date(`${year}-03-01T00:00:00`))}`,
+      );
+    },
+  );
+
   it.each(["confirmation", "pending delete"])(
     "clears a %s when the account changes but the event ID stays the same",
     async (stage) => {

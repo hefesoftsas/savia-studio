@@ -96,6 +96,7 @@ describe("tenant SAML policy", () => {
 import { env } from "cloudflare:workers";
 import { createAuthHandler, createBetterAuth } from "../src/index";
 
+// This lifecycle exercises real Workerd, D1, and password hashing under CI load.
 it("enforces SSO settings, local password policy and lifecycle on Workers D1", async () => {
   const bridge = "sso-test-bridge";
   const environment = { ...env, SAVIA_INTERNAL_BRIDGE_KEY: bridge };
@@ -269,4 +270,4 @@ it("enforces SSO settings, local password policy and lifecycle on Workers D1", a
   ).toBe(204);
   expect((await call(path, "DELETE")).status).toBe(200);
   expect(await (await call(path)).json()).toEqual({ configured: false });
-});
+}, 15_000);

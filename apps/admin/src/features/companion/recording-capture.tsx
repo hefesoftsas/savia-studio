@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Mic, Square, X } from "lucide-react";
+import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { companionMessages } from "@/i18n/locales/companion";
@@ -25,6 +26,17 @@ const sanitizeFileName = (name: string, fallback: string) => {
     .slice(0, 200);
   return cleaned || fallback;
 };
+
+const captureErrors = {
+  denied:
+    "Microphone access was denied. Allow it in your browser and try again.",
+  empty: "No audio was captured. Check your microphone and try again.",
+  unsupported:
+    "This browser cannot record audio. Use a recent Chrome, Edge, Firefox or Safari.",
+  deleted:
+    "This recording was deleted. Your audio is still here. Save again to create a new recording.",
+  save: "Unable to save the recording. Try again.",
+} as const;
 
 export function RecordingCapture({
   client,
@@ -63,9 +75,7 @@ export function RecordingCapture({
     id: string;
   } | null>(null);
   const retry = uploadAttempt?.client === client ? uploadAttempt : null;
-  const [error, setError] = useState<
-    "denied" | "unsupported" | "save" | "empty" | null
-  >(null);
+  const [error, setError] = useState<keyof typeof captureErrors | null>(null);
   const handle = useRef<Awaited<ReturnType<typeof startMicCapture>> | null>(
     null,
   );
@@ -166,8 +176,19 @@ export function RecordingCapture({
         setUploadAttempt(null);
         onSaved(recording);
       }
-    } catch {
-      if (mounted.current) setError("save");
+    } catch (error) {
+      if (mounted.current) {
+        if (
+          error instanceof ApiClientError &&
+          error.status === 409 &&
+          error.code === "RECORDING_DELETED"
+        ) {
+          setUploadAttempt(null);
+          setError("deleted");
+        } else {
+          setError("save");
+        }
+      }
     } finally {
       onBusy(false);
       if (mounted.current) setSaving(false);
@@ -195,15 +216,7 @@ export function RecordingCapture({
           role="alert"
           className="mt-3 rounded-lg border border-destructive/40 p-3 text-sm text-destructive"
         >
-          {t(
-            error === "denied"
-              ? "Microphone access was denied. Allow it in your browser and try again."
-              : error === "empty"
-                ? "No audio was captured. Check your microphone and try again."
-                : error === "unsupported"
-                  ? "This browser cannot record audio. Use a recent Chrome, Edge, Firefox or Safari."
-                  : "Unable to save the recording. Try again.",
-          )}
+          {t(captureErrors[error])}
         </p>
       )}
       {phase === "consent" && (

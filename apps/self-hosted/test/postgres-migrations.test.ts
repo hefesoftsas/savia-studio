@@ -596,79 +596,117 @@ live("native baseline parity", () => {
 });
 
 live("native migration compatibility", () => {
-  it("repairs an already-applied Flows trigger migration with its old checksum", async () => {
-    await withPostgresFixture(async (_db, connectionString) => {
-      const repair = "0063_savia_flows_reserved_alias.sql";
-      const legacyDirectory = await mkdtemp(join(tmpdir(), "savia-pg-legacy-"));
-      try {
-        await Promise.all(
-          readdirSync(coreDirectory)
-            .filter((file) => file.endsWith(".sql") && file < repair)
-            .map((file) =>
-              copyFile(join(coreDirectory, file), join(legacyDirectory, file)),
+  it.each([
+    { inputAlias: "current_schema", repairedAlias: "active_schema" },
+    { inputAlias: "object_schema", repairedAlias: "object_schema" },
+    { inputAlias: "object_schema_unrecognized", repairedAlias: null },
+  ])(
+    "applies the Flows alias repair to $inputAlias",
+    async ({ inputAlias, repairedAlias }) => {
+      await withPostgresFixture(async (db, connectionString) => {
+        const repair = "0063_savia_flows_reserved_alias.sql";
+        const legacyDirectory = await mkdtemp(
+          join(tmpdir(), "savia-pg-legacy-"),
+        );
+        try {
+          await Promise.all(
+            readdirSync(coreDirectory)
+              .filter((file) => file.endsWith(".sql") && file < repair)
+              .map((file) =>
+                copyFile(
+                  join(coreDirectory, file),
+                  join(legacyDirectory, file),
+                ),
+              ),
+          );
+          await migratePostgres({
+            connectionString,
+            schema: "savia_core",
+            directory: legacyDirectory,
+            seed: false,
+          });
+        } finally {
+          await rm(legacyDirectory, { recursive: true, force: true });
+        }
+        const pool = createPostgresPool({ connectionString });
+        const client = await pool.connect();
+        try {
+          await client.query("SET check_function_bodies TO off");
+          const definition = await client.query<{ definition: string }>(
+            "SELECT pg_get_functiondef('savia_core.savia_flows_capture_collection_event()'::regprocedure) AS definition",
+          );
+          await client.query(
+            definition.rows[0].definition.replace(
+              /\b(?:active_schema|object_schema)\b/g,
+              inputAlias,
             ),
-        );
-        await migratePostgres({
-          connectionString,
-          schema: "savia_core",
-          directory: legacyDirectory,
-          seed: false,
-        });
-      } finally {
-        await rm(legacyDirectory, { recursive: true, force: true });
-      }
-      const pool = createPostgresPool({ connectionString });
-      const client = await pool.connect();
-      try {
-        await client.query("SET check_function_bodies TO off");
-        const definition = await client.query<{ definition: string }>(
-          "SELECT pg_get_functiondef('savia_core.savia_flows_capture_collection_event()'::regprocedure) AS definition",
-        );
-        await client.query(
-          definition.rows[0].definition.replaceAll(
-            "active_schema",
-            "current_schema",
-          ),
-        );
-        await client.query(
-          "UPDATE savia_core._savia_postgres_migrations SET checksum=$1 WHERE filename=$2",
-          [
-            "35aa3bd9d34a2b1f73e704b3f88cb70bcdb699ce9111eca8206a70a30593ade0",
-            "0057_savia_flows_collection_events.sql",
-          ],
-        );
-        await client.query(
-          "UPDATE savia_core._savia_postgres_migrations SET checksum=$1 WHERE filename=$2",
-          [
-            "b358d11b71f37983bbae64bdc8b764281bd1973b8f1996fc99ef918d41f76a92",
-            "0058_savia_flows_native_causation.sql",
-          ],
-        );
-      } finally {
-        client.release();
-        await closePostgresPool(pool);
-      }
+          );
+          await client.query(
+            "UPDATE savia_core._savia_postgres_migrations SET checksum=$1 WHERE filename=$2",
+            [
+              "35aa3bd9d34a2b1f73e704b3f88cb70bcdb699ce9111eca8206a70a30593ade0",
+              "0057_savia_flows_collection_events.sql",
+            ],
+          );
+          await client.query(
+            "UPDATE savia_core._savia_postgres_migrations SET checksum=$1 WHERE filename=$2",
+            [
+              "b358d11b71f37983bbae64bdc8b764281bd1973b8f1996fc99ef918d41f76a92",
+              "0058_savia_flows_native_causation.sql",
+            ],
+          );
+        } finally {
+          client.release();
+          await closePostgresPool(pool);
+        }
 
-      expect(
-        await migratePostgres({
+        const options = {
           connectionString,
-          schema: "savia_core",
+          schema: "savia_core" as const,
           directory: coreDirectory,
           seed: false,
-        }),
-      ).toContain(repair);
-      const verify = createPostgresPool({ connectionString });
-      try {
-        const definition = await verify.query<{ definition: string }>(
-          "SELECT pg_get_functiondef('savia_core.savia_flows_capture_collection_event()'::regprocedure) AS definition",
-        );
-        expect(definition.rows[0].definition).toContain("active_schema");
-        expect(definition.rows[0].definition).not.toContain("current_schema");
-      } finally {
-        await closePostgresPool(verify);
-      }
-    });
-  });
+        };
+        const getChecksum = () =>
+          db
+            .prepare(
+              "SELECT checksum FROM _savia_postgres_migrations WHERE filename=?",
+            )
+            .bind(repair)
+            .first("checksum");
+        if (!repairedAlias) {
+          await expect(migratePostgres(options)).rejects.toMatchObject({
+            cause: {
+              message: "Unexpected Savia Flows collection trigger definition.",
+            },
+          });
+          expect(await getChecksum()).toBeNull();
+          return;
+        }
+
+        expect(await migratePostgres(options)).toContain(repair);
+        const definition = await db
+          .prepare(
+            "SELECT pg_get_functiondef('savia_core.savia_flows_capture_collection_event()'::regprocedure) AS definition",
+          )
+          .first("definition");
+        expect(definition).toContain(`studio_objects ${repairedAlias}\n`);
+        expect(definition).not.toContain("current_schema");
+
+        if (inputAlias === "current_schema") {
+          const originalChecksum =
+            "5b73e71c228e2a9a5aa359dbfadd34258ee40b66bd044aa69f959e0db441f509";
+          await db
+            .prepare(
+              "UPDATE _savia_postgres_migrations SET checksum=? WHERE filename=?",
+            )
+            .bind(originalChecksum, repair)
+            .run();
+          expect(await migratePostgres(options)).toEqual([]);
+          expect(await getChecksum()).toBe(originalChecksum);
+        }
+      });
+    },
+  );
 });
 
 it("pins every source migration checksum for both native baselines", () => {

@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { ApiClient } from "@/api/api-client";
+import { rotateSessionScope } from "@/auth/session-scope";
 import { RecordingSessions } from "./recording-sessions";
 import type { RecordingSession } from "./sessions-client";
 vi.mock("../assistant/recording-assistant", () => ({
@@ -60,6 +61,14 @@ const session = (id: string): RecordingSession => ({
   },
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 it("refreshes pending recording status on focus without polling", async () => {
   const queued = {
     ...session("one"),
@@ -98,6 +107,93 @@ it("refreshes pending recording status on focus without polling", async () => {
   });
   expect(detailCalls).toBe(initialDetailCalls + 1);
 });
+
+it.each(["session details", "session list", "failed session details"])(
+  "keeps confirmed cancellation when a stale %s response arrives",
+  async (staleSource) => {
+    const queued: RecordingSession = {
+      ...session("one"),
+      job: { ...session("one").job, status: "queued" },
+    };
+    const cancelled: RecordingSession = {
+      ...queued,
+      job: { ...queued.job, status: "cancelled" },
+    };
+    const stale = deferred<Response>();
+    const fresh = deferred<Response>();
+    const staleList = staleSource === "session list";
+    let staleStarted = false;
+    let listed = false;
+    let didCancel = false;
+    const api = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/cancel") && init?.method === "POST") {
+          didCancel = true;
+          return Response.json(cancelled);
+        }
+        if (path === "/v1/companion/sessions") {
+          if (staleList && listed) {
+            staleStarted = true;
+            return stale.promise;
+          }
+          listed = true;
+          return Response.json({ sessions: [queued], cursor: null });
+        }
+        if (!staleList && !staleStarted) {
+          staleStarted = true;
+          return stale.promise;
+        }
+        return didCancel ? fresh.promise : Response.json(queued);
+      },
+    });
+    render(
+      <StoreContextProvider value={memoryStore({ locale: "en" })}>
+        <RecordingSessions api={api} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel processing",
+    });
+    if (staleList)
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(staleStarted).toBe(true));
+    await user.click(cancel);
+    const acknowledgment = "I accept that retrying may incur another charge.";
+    expect(await screen.findByLabelText(acknowledgment)).toBeVisible();
+
+    await act(async () => {
+      stale.resolve(
+        staleList
+          ? Response.json({ sessions: [queued], cursor: null })
+          : staleSource === "failed session details"
+            ? Response.json(
+                { error: { code: "STORAGE_UNAVAILABLE" } },
+                { status: 503 },
+              )
+            : Response.json(queued),
+      );
+    });
+    try {
+      expect(screen.getByLabelText(acknowledgment)).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Cancel processing" }),
+      ).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      await act(async () =>
+        fresh.resolve(Response.json({ ...cancelled, name: "Updated detail" })),
+      );
+    }
+    if (staleList)
+      expect(
+        await screen.findByRole("heading", { name: "Updated detail" }),
+      ).toBeVisible();
+  },
+);
 
 it("hides sessions from the prior API scope while the new list is loading", async () => {
   let oldListCalls = 0;
@@ -923,6 +1019,156 @@ it("deletes a session after confirmation and removes it from the list", async ()
   expect(await screen.findByText("No recording sessions yet")).toBeVisible();
 });
 
+it("finishes a deletion retry when the first response was lost", async () => {
+  let deleteAttempts = 0;
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "DELETE") {
+        if (++deleteAttempts === 1)
+          throw new TypeError("Connection interrupted");
+        return Response.json(
+          {
+            error: { code: "SESSION_NOT_FOUND", message: "Session not found." },
+          },
+          { status: 404 },
+        );
+      }
+      return Response.json(
+        path === "/v1/companion/sessions"
+          ? { sessions: [session("one")], cursor: null }
+          : session("one"),
+      );
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Delete session" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Unable to delete this session",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+
+  expect(await screen.findByText("No recording sessions yet")).toBeVisible();
+  expect(deleteAttempts).toBe(2);
+});
+
+it.each(["deletion", "refresh"])(
+  "keeps the refreshed list accurate when the %s finishes first",
+  async (first) => {
+    const refresh = deferred<Response>();
+    const deletion = deferred<Response>();
+    let listRequests = 0;
+    let deletionStarted = false;
+    const api = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (request.method === "DELETE") {
+          deletionStarted = true;
+          expect(path).toBe("/v1/companion/sessions/one");
+          return deletion.promise;
+        }
+        if (path === "/v1/companion/sessions") {
+          if (++listRequests === 1)
+            return Response.json({
+              sessions: [session("one"), session("two")],
+              cursor: null,
+            });
+          return refresh.promise;
+        }
+        return Response.json(session(path.split("/").at(-1)!));
+      },
+    });
+    render(
+      <StoreContextProvider value={memoryStore({ locale: "en" })}>
+        <RecordingSessions api={api} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "Interview one" });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listRequests).toBe(2));
+    await user.click(screen.getByRole("button", { name: "Delete session" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete permanently" }),
+    );
+    await waitFor(() => expect(deletionStarted).toBe(true));
+
+    const finishRefresh = () =>
+      act(async () =>
+        refresh.resolve(
+          Response.json({
+            sessions: [session("one"), session("two"), session("three")],
+            cursor: null,
+          }),
+        ),
+      );
+    const finishDeletion = () =>
+      act(async () => deletion.resolve(new Response(null, { status: 204 })));
+
+    if (first === "deletion") {
+      await finishDeletion();
+      await finishRefresh();
+    } else {
+      await finishRefresh();
+      expect(screen.getByText("Interview three")).toBeInTheDocument();
+      await finishDeletion();
+    }
+
+    expect(screen.queryByRole("button", { name: /Interview one/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Interview three/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Interview two" }),
+    ).toBeVisible();
+  },
+);
+
+it("can load a recording after an empty page of deleted sessions", async () => {
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/v1/companion/sessions")
+        return Response.json(session("one"));
+      return Response.json(
+        url.searchParams.has("cursor")
+          ? { sessions: [session("one")], cursor: null }
+          : { sessions: [], cursor: "next-page" },
+      );
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Load more" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Interview one" }),
+  ).toBeVisible();
+});
+
 it("opens the desktop review link directly on recording sessions", async () => {
   const { MemoryRouter } = await import("react-router-dom");
   const { CompanionRecordingsPage } = await import("./recordings-page");
@@ -994,3 +1240,161 @@ it("renames a session from its detail header", async () => {
     },
   ]);
 });
+
+it("publishes a completed rename after switching sessions and ignores stale list refreshes", async () => {
+  const rename = deferred<Response>();
+  const staleList = deferred<Response>();
+  let firstList = true;
+  let listRequests = 0;
+  let oneName = "Interview one";
+  const api = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => "test" },
+    fetcher: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "PATCH") {
+        const body = (await request.json()) as { name: string };
+        return rename.promise.then((response) => {
+          oneName = body.name;
+          return response;
+        });
+      }
+      if (request.method === "GET" && path === "/v1/companion/sessions") {
+        listRequests++;
+        if (firstList) {
+          firstList = false;
+          return Response.json({
+            sessions: [session("one"), session("two")],
+            cursor: null,
+          });
+        }
+        return staleList.promise;
+      }
+      return Response.json({
+        ...session(path.endsWith("/two") ? "two" : "one"),
+        name: path.endsWith("/two") ? "Interview two" : oneName,
+      });
+    },
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RecordingSessions api={api} />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Rename session" }),
+  );
+  const field = screen.getByLabelText("Session name");
+  await user.clear(field);
+  await user.type(field, "Budget review");
+  await user.click(screen.getByRole("button", { name: "Save name" }));
+
+  await user.click(
+    await screen.findByRole("button", { name: /Interview two/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Interview two" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(listRequests).toBe(2));
+
+  await act(async () =>
+    rename.resolve(Response.json({ ...session("one"), name: "Budget review" })),
+  );
+  expect(
+    await screen.findByRole("button", { name: /Budget review/ }),
+  ).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Interview two" })).toBeVisible();
+
+  await act(async () =>
+    staleList.resolve(
+      Response.json({
+        sessions: [session("one"), session("two"), session("three")],
+        cursor: null,
+      }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: /Budget review/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Interview two" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Interview three/ })).toBeVisible();
+});
+
+it.each(["client", "principal"])(
+  "does not publish a rename after changing %s scope",
+  async (change) => {
+    const rename = deferred<Response>();
+    let renameStarted = false;
+    let changedPrincipal = false;
+    const newSession = { ...session("one"), name: "New account session" };
+    const accountResponse = (path: string) =>
+      Response.json(
+        path === "/v1/companion/sessions"
+          ? { sessions: [newSession], cursor: null }
+          : newSession,
+      );
+    const oldApi = new ApiClient({
+      baseUrl: "https://old.savia.test",
+      tokenSource: { getAccessToken: async () => "old" },
+      fetcher: async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (changedPrincipal) return accountResponse(path);
+        if (request.method === "PATCH") {
+          renameStarted = true;
+          return rename.promise;
+        }
+        if (path === "/v1/companion/sessions")
+          return Response.json({ sessions: [session("one")], cursor: null });
+        return Response.json(session("one"));
+      },
+    });
+    const newApi = new ApiClient({
+      baseUrl: "https://new.savia.test",
+      tokenSource: { getAccessToken: async () => "new" },
+      fetcher: async (input) =>
+        accountResponse(new URL(String(input)).pathname),
+    });
+    const store = memoryStore({ locale: "en" });
+    const view = render(
+      <StoreContextProvider value={store}>
+        <RecordingSessions api={oldApi} />
+      </StoreContextProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Rename session" }),
+    );
+    const field = screen.getByLabelText("Session name");
+    await user.clear(field);
+    await user.type(field, "Old account rename");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    await waitFor(() => expect(renameStarted).toBe(true));
+
+    if (change === "principal") {
+      changedPrincipal = true;
+      act(() => rotateSessionScope("principal-change"));
+    } else {
+      view.rerender(
+        <StoreContextProvider value={store}>
+          <RecordingSessions api={newApi} />
+        </StoreContextProvider>,
+      );
+    }
+    expect(
+      await screen.findByRole("button", { name: /New account session/ }),
+    ).toBeVisible();
+    await act(async () =>
+      rename.resolve(
+        Response.json({ ...session("one"), name: "Old account rename" }),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: /New account session/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Old account rename/ }),
+    ).toBeNull();
+  },
+);

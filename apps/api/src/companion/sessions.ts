@@ -128,10 +128,19 @@ const manifestSchema = z.object({
   chunks: z.array(chunkSchema).max(240),
   job: jobSchema,
 });
+const deletionSchema = z
+  .object({ deleted: z.literal(true), runId: sessionIdSchema.nullable() })
+  .strict();
 type Manifest = z.infer<typeof manifestSchema>;
 type Chunk = z.infer<typeof chunkSchema>;
 const failMissing = () =>
   new CompanionError("SESSION_NOT_FOUND", "Session not found.", 404);
+const sessionBusy = () =>
+  new CompanionError(
+    "SESSION_BUSY",
+    "Session changed concurrently; retry the request.",
+    409,
+  );
 const storageUnavailable = () =>
   new CompanionError(
     "STORAGE_UNAVAILABLE",
@@ -165,6 +174,12 @@ const chunkKeyPart = (source: string, sequence: number, format = "ogg") =>
   `${source}/${String(sequence).padStart(3, "0")}.${format}`;
 const chunkIdentity = (source: string, sequence: number) =>
   `${source}:${sequence}`;
+const finalizedChunk = () =>
+  new CompanionError(
+    "SESSION_FINALIZED",
+    "Finalized session chunks cannot be changed.",
+    409,
+  );
 const publicJobSchema = jobSchema.omit({ lease: true, summaryWork: true });
 export const sessionSchema = manifestSchema
   .omit({ ownerId: true })
@@ -201,7 +216,7 @@ export class CompanionSessions {
     )
       throw failMissing();
   }
-  private async readManifest(access: RecordingAccess, id: string) {
+  private async findSessionRecord(access: RecordingAccess, id: string) {
     const key = await this.manifestKey(access, id);
     let object: R2ObjectBody | null;
     try {
@@ -209,7 +224,7 @@ export class CompanionSessions {
     } catch {
       throw storageUnavailable();
     }
-    if (!object) throw failMissing();
+    if (!object) return null;
     const custom = object.customMetadata ?? {};
     const expectedOwnerHash = (await this.prefix(access)).split("/")[2];
     if (
@@ -235,6 +250,14 @@ export class CompanionSessions {
         503,
       );
     }
+    const deletion = deletionSchema.safeParse(candidate);
+    if (deletion.success)
+      return {
+        manifest: null,
+        deletion: deletion.data,
+        etag: object.etag,
+        key,
+      };
     const parsed = manifestSchema.safeParse(candidate);
     if (!parsed.success)
       throw new CompanionError(
@@ -243,7 +266,12 @@ export class CompanionSessions {
         503,
       );
     this.checkAccess(access, parsed.data);
-    return { manifest: parsed.data, etag: object.etag, key };
+    return { manifest: parsed.data, deletion: null, etag: object.etag, key };
+  }
+  private async readManifest(access: RecordingAccess, id: string) {
+    const stored = await this.findSessionRecord(access, id);
+    if (!stored?.manifest) throw failMissing();
+    return { ...stored, manifest: stored.manifest };
   }
   /** CAS mutation hook used by the durable processing engine. */
   async mutate(
@@ -280,11 +308,7 @@ export class CompanionSessions {
         throw storageUnavailable();
       }
     }
-    throw new CompanionError(
-      "SESSION_BUSY",
-      "Session changed concurrently; retry the request.",
-      409,
-    );
+    throw sessionBusy();
   }
   async create(
     access: RecordingAccess,
@@ -339,11 +363,16 @@ export class CompanionSessions {
         },
       });
       if (object) return publicSession(manifest);
-      const existing = await this.readManifest(access, parsed.data.id);
+      const existing = await this.findSessionRecord(access, parsed.data.id);
+      if (!existing) throw failMissing();
+      if (existing.deletion)
+        throw new CompanionError(
+          "SESSION_CONFLICT",
+          "This session identifier was deleted. Use a new session identifier.",
+          409,
+        );
       if (
-        existing.manifest.ownerId === access.ownerId &&
-        existing.manifest.tenantId === access.tenantId &&
-        existing.manifest.name === parsed.data.name &&
+        existing.manifest &&
         JSON.stringify(existing.manifest.sources) ===
           JSON.stringify(parsed.data.sources)
       )
@@ -360,6 +389,16 @@ export class CompanionSessions {
   }
   async get(access: RecordingAccess, id: string): Promise<Session> {
     return publicSession((await this.readManifest(access, id)).manifest);
+  }
+  async getForReview(access: RecordingAccess, id: string): Promise<Session> {
+    const session = await this.get(access, id);
+    const { runId, status } = session.job;
+    if (runId && ["queued", "transcribing", "summarizing"].includes(status)) {
+      // The manifest can commit before the original queue write fails. Keep
+      // details readable during an outage and retry on the next detail read.
+      await this.ensureScheduled(access, id, runId).catch(() => {});
+    }
+    return session;
   }
   async list(access: RecordingAccess, cursor?: string) {
     let decoded: { storageCursor?: string } = {};
@@ -422,30 +461,47 @@ export class CompanionSessions {
     const parsed = chunkInputSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError("INVALID_REQUEST", "Invalid session chunk.");
-    const manifest = (await this.readManifest(access, id)).manifest;
-    if (manifest.state !== "uploading")
-      throw new CompanionError(
-        "SESSION_FINALIZED",
-        "Finalized session chunks cannot be changed.",
-        409,
-      );
-    if (!manifest.sources.includes(parsed.data.source))
+    const { manifest, key: manifestKey } = await this.readManifest(access, id);
+    const { source, sequence, startSeconds, audio } = parsed.data;
+    const sameSlot = (candidate: Chunk) =>
+      candidate.source === source && candidate.sequence === sequence;
+    const audioKey = manifestKey.replace(
+      /manifest\.json$/,
+      `chunks/${chunkKeyPart(source, sequence, audio.format)}`,
+    );
+    const bucket = this.storage();
+    const rejectFinalized = async (adopted?: Chunk): Promise<never> => {
+      // A finalized session cannot adopt another audio key. Retrying an upload
+      // can finish cleanup if the first request lost access to storage.
+      if (adopted?.format !== audio.format) {
+        try {
+          await bucket.delete(audioKey);
+        } catch {
+          throw storageUnavailable();
+        }
+      }
+      throw finalizedChunk();
+    };
+    const existing = manifest.chunks.find(sameSlot);
+    if (manifest.state === "ready" && existing?.format !== audio.format)
+      return rejectFinalized(existing);
+    if (!manifest.sources.includes(source))
       throw new CompanionError(
         "INVALID_REQUEST",
         "Source is not part of this session.",
       );
     // Both formats share the compressed segment budget; inspection below is format-specific.
-    const bytes = decodeAudio(parsed.data.audio.data, "ogg");
+    const bytes = decodeAudio(audio.data, "ogg");
     let durationSeconds: number;
     try {
       const inspected =
-        parsed.data.audio.format === "ogg"
+        audio.format === "ogg"
           ? inspectOggOpus(bytes).durationSeconds
           : inspectImportedAudio(bytes, "m4a").durationSeconds;
       if (
         inspected === null ||
         inspected <= 0 ||
-        inspected > (parsed.data.audio.format === "m4a" ? 60.1 : 60)
+        inspected > (audio.format === "m4a" ? 60.1 : 60)
       )
         throw new Error("Invalid segment duration");
       durationSeconds = inspected;
@@ -455,41 +511,30 @@ export class CompanionSessions {
         "Expected a valid Ogg Opus or M4A audio segment of at most 60 seconds.",
       );
     }
-    const startSeconds = parsed.data.startSeconds;
     const sha = await sha256(bytes);
     const chunk: Chunk = {
-      format: parsed.data.audio.format,
-      source: parsed.data.source,
-      sequence: parsed.data.sequence,
+      format: audio.format,
+      source,
+      sequence,
       startSeconds,
       durationSeconds,
       bytes: bytes.byteLength,
       sha256: sha,
     };
-    const audioKey = `${await this.manifestKey(access, id)}`.replace(
-      /manifest\.json$/,
-      `chunks/${chunkKeyPart(chunk.source, chunk.sequence, chunk.format)}`,
-    );
-    const existing = manifest.chunks.find(
-      (candidate) =>
-        candidate.source === chunk.source &&
-        candidate.sequence === chunk.sequence,
-    );
-    if (existing) {
-      if (
-        existing.format === chunk.format &&
-        existing.sha256 === sha &&
-        existing.startSeconds === startSeconds &&
-        existing.durationSeconds === durationSeconds &&
-        existing.bytes === bytes.byteLength
-      )
-        return publicSession(manifest);
+    const sameChunk = (candidate: Chunk) =>
+      candidate.format === chunk.format &&
+      candidate.sha256 === sha &&
+      candidate.startSeconds === startSeconds &&
+      candidate.durationSeconds === durationSeconds &&
+      candidate.bytes === chunk.bytes;
+    if (existing && sameChunk(existing)) return publicSession(manifest);
+    if (manifest.state === "ready") throw finalizedChunk();
+    if (existing)
       throw new CompanionError(
         "CHUNK_CONFLICT",
         "Chunk sequence already contains different audio.",
         409,
       );
-    }
     if (
       manifest.chunks.length >= 240 ||
       manifest.chunks.filter((c) => c.source === chunk.source).length >= 120 ||
@@ -501,7 +546,6 @@ export class CompanionSessions {
         "Session exceeds its recording limits.",
         413,
       );
-    const bucket = this.storage();
     let stored: R2Object | null;
     try {
       stored = await bucket.put(audioKey, bytes, {
@@ -561,25 +605,16 @@ export class CompanionSessions {
           409,
         );
     }
+    let finalized: Manifest | undefined;
     try {
       const next = await this.mutate(access, id, (current) => {
-        if (current.state !== "uploading")
-          throw new CompanionError(
-            "SESSION_FINALIZED",
-            "Finalized session chunks cannot be changed.",
-            409,
-          );
-        const duplicate = current.chunks.find(
-          (c) => c.source === chunk.source && c.sequence === chunk.sequence,
-        );
+        if (current.state === "ready") {
+          finalized = current;
+          throw finalizedChunk();
+        }
+        const duplicate = current.chunks.find(sameSlot);
         if (duplicate) {
-          if (
-            duplicate.format === chunk.format &&
-            duplicate.sha256 === sha &&
-            duplicate.startSeconds === startSeconds &&
-            duplicate.durationSeconds === durationSeconds
-          )
-            return current;
+          if (sameChunk(duplicate)) return current;
           throw new CompanionError(
             "CHUNK_CONFLICT",
             "Chunk sequence already contains different audio.",
@@ -602,8 +637,11 @@ export class CompanionSessions {
       });
       return publicSession(next);
     } catch (error) {
-      // Immutable chunk writes may precede a racing manifest update. Keep only a valid exact retry.
-      if (error instanceof CompanionError && error.status === 409) throw error;
+      if (finalized) {
+        const adopted = finalized.chunks.find(sameSlot);
+        if (adopted && sameChunk(adopted)) return publicSession(finalized);
+        return rejectFinalized(adopted);
+      }
       if (error instanceof CompanionError && error.status === 404) {
         // The session was deleted concurrently after the audio object was
         // written. Remove the orphan so private audio never outlives its session.
@@ -856,14 +894,55 @@ export class CompanionSessions {
   }
   /** Permanently delete an owned session, its audio chunks and job schedule. */
   async remove(access: RecordingAccess, id: string): Promise<void> {
-    const { manifest } = await this.readManifest(access, id);
-    await this.deleteSchedule(access, id, manifest.job.runId);
-    const sessionPrefix = `${await this.prefix(access)}${id}/`;
+    const stored = await this.findSessionRecord(access, id);
+    const manifestKey = stored?.key ?? (await this.manifestKey(access, id));
+    const sessionPrefix = manifestKey.slice(0, -"manifest.json".length);
     const bucket = this.storage();
+    const runId =
+      stored?.deletion?.runId ?? stored?.manifest?.job.runId ?? null;
+    if (!stored?.deletion) {
+      // Claim the manifest key before deleting any audio. This prevents a
+      // concurrent create or update from reusing keys being deleted.
+      try {
+        if (!stored) {
+          const remaining = await bucket.list({
+            prefix: sessionPrefix,
+            limit: 1,
+          });
+          if (!remaining.objects.length) throw failMissing();
+        }
+        const marked = await bucket.put(
+          manifestKey,
+          JSON.stringify({ deleted: true, runId }),
+          {
+            onlyIf: stored
+              ? { etagMatches: stored.etag }
+              : { etagDoesNotMatch: "*" },
+            httpMetadata: {
+              contentType: "application/json; charset=utf-8",
+              cacheControl: "private, no-store",
+            },
+            customMetadata: {
+              id,
+              ownerIdHash: manifestKey.split("/")[2],
+              ...(access.tenantId !== undefined
+                ? { tenantId: String(access.tenantId) }
+                : {}),
+            },
+          },
+        );
+        if (!marked) throw sessionBusy();
+      } catch (error) {
+        if (error instanceof CompanionError) throw error;
+        throw storageUnavailable();
+      }
+    }
+    await this.deleteSchedule(access, id, runId);
+    let foundSessionData = !stored?.deletion;
     // Two passes: a chunk uploaded concurrently with the first pass lands
     // after its snapshot, so list again to catch stragglers. Anything still
     // racing is reaped by putChunk's orphan cleanup once its manifest write
-    // fails against the deleted session.
+    // fails against the deletion marker.
     for (let pass = 0; pass < 2; pass++) {
       let cursor: string | undefined;
       do {
@@ -877,8 +956,11 @@ export class CompanionSessions {
         } catch {
           throw storageUnavailable();
         }
-        const keys = page.objects.map((object) => object.key);
+        const keys = page.objects
+          .map((object) => object.key)
+          .filter((key) => key !== manifestKey);
         if (keys.length) {
+          foundSessionData = true;
           try {
             await bucket.delete(keys);
           } catch {
@@ -888,6 +970,7 @@ export class CompanionSessions {
         cursor = page.truncated ? page.cursor : undefined;
       } while (cursor);
     }
+    if (!foundSessionData) throw failMissing();
   }
   async requestProcessing(
     access: RecordingAccess,
@@ -911,15 +994,32 @@ export class CompanionSessions {
       const savedTranscripts = Object.keys(manifest.job.transcripts).length;
       const requestedLanguage =
         parsed.data.language ??
-        (savedTranscripts > 0 ? currentLanguage : "auto");
-      const switchLanguage =
-        savedTranscripts > 0 && requestedLanguage !== currentLanguage;
+        (manifest.job.status === "idle" && savedTranscripts === 0
+          ? "auto"
+          : currentLanguage);
+      const languageChanged = requestedLanguage !== currentLanguage;
+      if (languageChanged && manifest.job.lease)
+        throw new CompanionError(
+          "PROCESSING_CONFLICT",
+          "The transcription language cannot change while a processing step is in progress.",
+          409,
+        );
+      const switchLanguage = savedTranscripts > 0 && languageChanged;
       if (switchLanguage && !parsed.data.retranscribe)
         throw new CompanionError(
           "RETRANSCRIBE_REQUIRED",
           currentLanguage === "auto"
             ? `This session already has an automatically detected transcript. Confirm retranscription to force ${requestedLanguage}; saved results are replaced and provider usage may be billed again.`
             : `This session already has a transcript in ${currentLanguage}. Confirm retranscription to switch to ${requestedLanguage}; saved results are replaced and provider usage may be billed again.`,
+          409,
+        );
+      const retryRequired =
+        manifest.job.status === "needs_attention" ||
+        manifest.job.status === "cancelled";
+      if (retryRequired && !parsed.data.retryAmbiguous)
+        throw new CompanionError(
+          "PROCESSING_RECONCILIATION_REQUIRED",
+          "Confirm retry after checking provider usage.",
           409,
         );
       if (switchLanguage) {
@@ -938,16 +1038,7 @@ export class CompanionSessions {
           "This session cannot be processed in its current state.",
           409,
         );
-      } else if (
-        manifest.job.status === "needs_attention" ||
-        manifest.job.status === "cancelled"
-      ) {
-        if (!parsed.data.retryAmbiguous)
-          throw new CompanionError(
-            "PROCESSING_RECONCILIATION_REQUIRED",
-            "Confirm retry after checking provider usage.",
-            409,
-          );
+      } else if (retryRequired) {
         manifest.job.runId = crypto.randomUUID();
         manifest.job.lease = null;
         manifest.job.error = undefined;
@@ -966,9 +1057,7 @@ export class CompanionSessions {
             : "summarizing";
         manifest.job.error = undefined;
       }
-      if (!switchLanguage && savedTranscripts === 0) {
-        // No transcripts yet: an explicit choice is honored immediately,
-        // otherwise a fresh run starts in detection mode.
+      if (savedTranscripts === 0) {
         manifest.job.language = requestedLanguage;
       }
       manifest.job.totalChunks = manifest.chunks.length;
@@ -1062,35 +1151,50 @@ export class CompanionSessions {
     return result.objects.map((object) => object.key).sort();
   }
   async schedule(access: RecordingAccess, id: string) {
-    const prefix = await this.prefix(access);
     const manifest = await this.get(access, id);
-    if (!manifest.job.runId) return manifest;
-    const indexKey = `companion/session-jobs/${await keyPart(`${prefix}${id}`)}/${manifest.job.runId}.json`;
-    await this.storage().put(
-      indexKey,
-      JSON.stringify({
-        id,
-        runId: manifest.job.runId,
-        ownerId: access.ownerId,
-        ...(access.tenantId !== undefined ? { tenantId: access.tenantId } : {}),
-        manifestKey: `${prefix}${id}/manifest.json`,
-      }),
-      {
-        onlyIf: { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: "application/json; charset=utf-8",
-          cacheControl: "private, no-store",
-        },
-        customMetadata: {
-          id,
-          ownerIdHash: prefix.split("/")[2],
-          ...(access.tenantId !== undefined
-            ? { tenantId: String(access.tenantId) }
-            : {}),
-        },
-      },
-    );
+    if (manifest.job.runId)
+      await this.ensureScheduled(access, id, manifest.job.runId);
     return manifest;
+  }
+  private async ensureScheduled(
+    access: RecordingAccess,
+    id: string,
+    runId: string,
+  ) {
+    const prefix = await this.prefix(access);
+    const indexKey = `companion/session-jobs/${await keyPart(`${prefix}${id}`)}/${runId}.json`;
+    const bucket = this.storage();
+    try {
+      if (await bucket.head(indexKey)) return;
+      await bucket.put(
+        indexKey,
+        JSON.stringify({
+          id,
+          runId,
+          ownerId: access.ownerId,
+          ...(access.tenantId !== undefined
+            ? { tenantId: access.tenantId }
+            : {}),
+          manifestKey: `${prefix}${id}/manifest.json`,
+        }),
+        {
+          onlyIf: { etagDoesNotMatch: "*" },
+          httpMetadata: {
+            contentType: "application/json; charset=utf-8",
+            cacheControl: "private, no-store",
+          },
+          customMetadata: {
+            id,
+            ownerIdHash: prefix.split("/")[2],
+            ...(access.tenantId !== undefined
+              ? { tenantId: String(access.tenantId) }
+              : {}),
+          },
+        },
+      );
+    } catch {
+      throw storageUnavailable();
+    }
   }
   async deleteSchedule(
     access: RecordingAccess,

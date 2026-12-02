@@ -133,13 +133,22 @@ describe("personal shared calendar routes", () => {
       stale: false,
     });
 
-    const other = await appFor(
-      "calendar-other",
-      "calendar shared test secret",
-    ).request(
+    const otherApp = appFor("calendar-other", "calendar shared test secret");
+    const other = await otherApp.request(
       `https://savia.test/v1/personal-integrations/calendars/${source.id}/events?from=2026-10-03T00%3A00%3A00.000Z&to=2026-10-04T00%3A00%3A00.000Z&timeZone=UTC`,
     );
     expect(other.status).toBe(404);
+
+    const refreshPath = `https://savia.test/v1/personal-integrations/calendars/${source.id}/refresh`;
+    const ownerRefresh = await owner.request(refreshPath, { method: "POST" });
+    expect(ownerRefresh.status).toBe(422);
+    expect(await ownerRefresh.json()).toMatchObject({
+      error: { message: "Imported calendar copies cannot be refreshed." },
+    });
+    const otherRefresh = await otherApp.request(refreshPath, {
+      method: "POST",
+    });
+    expect(otherRefresh.status).toBe(404);
   });
 
   it("works without Nango and persists caller-scoped provider visibility defaults", async () => {

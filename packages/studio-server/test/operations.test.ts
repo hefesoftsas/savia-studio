@@ -1367,6 +1367,134 @@ describe("Operations with real D1 and R2", () => {
     expect(await files.head(uploadedKey!)).toBeNull();
   });
 
+  it.each(["draft", "direct"] as const)(
+    "discards a %s upload when its target record is deleted after the bytes are stored",
+    async (kind) => {
+      const db = platform.env.DB;
+      const files = platform.env.FILES;
+      const target = await createRecord(db, "demo", object.name, {
+        name: "Deleted during upload",
+      });
+      const name = `deleted-target-${kind}.pdf`;
+      const file = new File(["in-flight bytes"], name, {
+        type: "application/pdf",
+      });
+      const key = crypto.randomUUID();
+      const put = vi.fn(
+        async (path: string, bytes: ArrayBuffer, options: R2PutOptions) => {
+          await files.put(path, bytes, options);
+          await deleteRecord(db, "demo", object.name, target.id, {
+            version: target._version,
+          });
+        },
+      );
+      const bucket = new Proxy(files, {
+        get(bucket, property, receiver) {
+          return property === "put"
+            ? put
+            : Reflect.get(bucket, property, receiver);
+        },
+      });
+      const env = { ...platform.env, FILES: bucket };
+      const upload = () => {
+        if (kind === "draft")
+          return uploadDraft(key, file, { recordId: target.id, env });
+        const form = new FormData();
+        form.set("field", "contract");
+        form.set("file", file);
+        return app.request(
+          `http://localhost/api/files/${object.name}/${target.id}`,
+          { method: "POST", body: form },
+          env,
+        );
+      };
+
+      const response = await upload();
+      expect.soft(response.status, await response.text()).toBe(409);
+      expect(put).toHaveBeenCalledOnce();
+      const [[uploadedKey]] = put.mock.calls;
+      expect.soft(await files.head(uploadedKey)).toBeNull();
+      const [drafts, attached, receipts] = await db.batch([
+        db
+          .prepare(
+            "SELECT id FROM studio_file_drafts WHERE tenant_id=? AND target_record_id=?",
+          )
+          .bind("demo", target.id),
+        db
+          .prepare(
+            "SELECT id FROM studio_files WHERE tenant_id=? AND record_id=?",
+          )
+          .bind("demo", target.id),
+        db
+          .prepare(
+            "SELECT file_id FROM studio_file_upload_receipts WHERE tenant_id=? AND request_key=?",
+          )
+          .bind("demo", key),
+      ]);
+      expect.soft(drafts.results).toEqual([]);
+      expect.soft(attached.results).toEqual([]);
+      expect.soft(receipts.results).toEqual([]);
+      expect((await upload()).status).toBe(404);
+      expect(put).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("keeps the existing draft if its target is deleted during association", async () => {
+    const db = platform.env.DB;
+    const target = await createRecord(db, "demo", object.name, {
+      name: "Deleted during association",
+    });
+    const uploaded = await uploadDraft(
+      crypto.randomUUID(),
+      new File(["staged bytes"], "staged-for-deletion.pdf", {
+        type: "application/pdf",
+      }),
+      { recordId: target.id },
+    );
+    expect(uploaded.status).toBe(201);
+    const { data: draft } = (await uploaded.json()) as {
+      data: { id: string; version: number };
+    };
+    const racingDatabase = new Proxy(db, {
+      get(targetDb, property, receiver) {
+        if (property === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            await deleteRecord(db, "demo", object.name, target.id, {
+              version: target._version,
+            });
+            return targetDb.batch(statements);
+          };
+        const value = Reflect.get(targetDb, property, receiver);
+        return typeof value === "function" ? value.bind(targetDb) : value;
+      },
+    });
+    const associated = await request(
+      `/file-drafts/${draft.id}/attach`,
+      "POST",
+      { recordId: target.id, version: draft.version },
+      { ...platform.env, DB: racingDatabase },
+    );
+    expect.soft(associated.status).toBe(409);
+    expect
+      .soft(
+        await db
+          .prepare("SELECT id FROM studio_files WHERE tenant_id=? AND id=?")
+          .bind("demo", draft.id)
+          .first(),
+      )
+      .toBeNull();
+    const saved = await db
+      .prepare(
+        "SELECT storage_key FROM studio_file_drafts WHERE tenant_id=? AND id=?",
+      )
+      .bind("demo", draft.id)
+      .first<{ storage_key: string }>();
+    expect(saved).not.toBeNull();
+    expect(
+      await (await platform.env.FILES.get(saved!.storage_key))?.text(),
+    ).toBe("staged bytes");
+  });
+
   it("retries the same upload key after a failed R2 write", async () => {
     const key = crypto.randomUUID();
     const file = new File(["R2 reply lost"], "r2-retry.pdf", {

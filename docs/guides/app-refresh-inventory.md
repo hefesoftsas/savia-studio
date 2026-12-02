@@ -188,7 +188,11 @@ every value to its starting point before a save attempt clears a newly created
 draft. If the form opened a recovered draft, that draft keeps its original
 values and version checks.
 Once the record and its relations are saved, the discard action is removed.
-Pending file attachments can be retried on the saved record.
+Pending file attachments can be retried on the saved record. Studio checks saved
+records in batches when listing recoverable attachments so drafts with missing
+target records do not trigger a separate database lookup for each draft. When
+recovering attachments for a specific record, drafts hidden by field permissions
+do not prevent later authorized drafts from appearing.
 Edits made during an attachment retry use the last confirmed receipt for
 record IDs, versions, and link selections. Until the receipt is available,
 the form keeps the relation fields read-only and can load the saved links
@@ -205,15 +209,21 @@ the original receipt first and uses the confirmed record for the new upload.
 Studio keeps temporary files that were submitted with a save when the editor
 closes. On reopening the record, the uploader can associate or discard the
 pending files before they expire. A new editor can also show pending files from
-confirmed creates in that collection and open their saved records. If a create
-with attachments loses its confirmation, the open editor refreshes this list
-to offer the original record when the server committed the save. If an upload
-expires in the meantime, retrying the original create recovers the record
-before Studio uploads the selected file again.
+confirmed creates in that collection and open their saved records. A confirmed
+association or discard removes that file from both pending lists even if a
+refresh fails. If a create with attachments loses its confirmation, the open
+editor refreshes this list to offer the original record when the server
+committed the save. If an upload expires in the meantime, retrying the original
+create recovers the record before Studio uploads the selected file again.
+If a record is deleted during an attachment upload or association, Studio
+rejects the write. Bytes from a new upload are queued for cleanup. A file
+that was already staged remains a temporary draft with its original expiry.
 When the last attachment slot is filled, the editor still lets users remove
-files waiting to be attached. The saved file list keeps its entries through a
-temporary error, then clears them if the record becomes unavailable or access
-is denied. Retry restores the list once the record is readable again.
+files waiting to be attached. A confirmed deletion frees the slot and removes
+the file from the record's attachment lists even if a refresh fails. The saved
+file list keeps its other entries through a temporary error, then clears them
+if the record becomes unavailable or access is denied. Retry restores the list
+once the record is readable again.
 
 ## Controlled browser evidence
 

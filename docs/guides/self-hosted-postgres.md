@@ -101,8 +101,10 @@ silently skipping native tests. Tests create uniquely named databases and remove
 only their own fixtures.
 
 The migration suite verifies both a fresh database and an upgrade from the
-original Flows trigger migrations. Migration 0063 repairs the trigger on an
-existing database while preserving the recorded migration history.
+original Flows trigger migrations. Migration 0063 repairs the old reserved
+alias and accepts the equivalent trigger definitions used by self-hosted and
+hosted builds. An installation that already ran the original 0063 keeps its
+recorded checksum.
 
 The [SQL compatibility inventory](postgres-sql-compatibility.md) describes the native query and migration boundaries.
 

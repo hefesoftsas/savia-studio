@@ -135,20 +135,65 @@ The agenda now reads selected day/week/month ranges. OAuth caches are keyed by
 the requested range; shared-source display caches also include the display
 timezone and keep at most sixteen ranges per client. Switching ranges cannot
 display a previous range's rows while the new range loads. Removing or modifying
-a source invalidates cached source ranges. When a refresh finds that a shared
-source is hidden, removed, or no longer accessible, its events are dropped from
-all cached ranges. Events from other sources remain available. Session/identity
-events clear private state and obsolete responses cannot restore it.
+a source invalidates cached source ranges. A confirmed addition or edit updates
+the source list immediately, even when its next refresh fails. Hiding a source
+removes its events as soon as the server confirms the change. When a refresh
+finds that a shared source is hidden, removed, or no longer accessible, its
+events are dropped from all cached ranges. Events from other sources remain
+available. A confirmed Google Calendar or Outlook visibility change stays in
+effect while an earlier preference request finishes. Calendar events from that
+refresh can still update. Session/identity events clear private state and
+obsolete responses cannot restore it. Timed events are ordered by their actual
+start even when providers return different UTC offsets. All-day entries keep
+their calendar dates and stay separate from timed entries that start at midnight.
+Calendar entries supplied as dates are labeled all day in both agenda views.
+Imported all-day events retain their four-digit calendar years, including
+leading zeros. Their end remains exclusive in My Day and in booking availability.
+Recurring imports use Gregorian month lengths and weekdays, including for
+historical dates. Leap-day series count only February 29 dates in Gregorian
+leap years.
+Rules with `BYSETPOS` select positions within their recurrence period before
+applying `COUNT` or `UNTIL`. Internal candidates count toward the same expansion
+limit as returned occurrences. Periods are ranked as a whole, and expansion can
+skip a period when its earliest candidate is beyond the requested range.
+Recurrence keywords, date-time markers, and duration units accept either case.
 
 Added iCalendar sources use an independent caller-owned D1 repository. Feed
 bodies and URL tokens are encrypted; imported files are persisted snapshots.
 Subscriptions use a five-minute freshness window, conditional HTTP validators,
 and bounded server fetch/parsing. Ordinary range reads reuse fresh bodies and
-expand only the requested occurrences. Manual Synchronize bypasses freshness.
+expand only the requested occurrences. Manual Synchronize bypasses freshness
+and updates the subscription without expanding occurrences for a date range.
+Replacement responses store their own HTTP validators. A not-modified
+response can renew the saved copy after a matching conditional request.
 Revision checks stop old upstream responses from replacing edited/deleted rows.
-Imported event start and end times use their declared zones. When an event
-supplies an explicit end time, recurrences retain its elapsed duration across
-clock changes.
+Concurrent refreshes can share the committed copy when they verify the same
+content with the same source timezone.
+Before saving a feed, Savia validates the intervals of current event revisions
+and explicit recurrence periods across the entire feed. A rejected refresh
+keeps the last valid copy and its HTTP validators.
+Imported event start and end times use their declared zones, including embedded
+timezone definitions. A repeated wall time uses its first occurrence. A wall
+time skipped when the clock moves forward uses the offset before the change,
+including for recurring events. Recurrences with an explicit end time retain
+the original event's elapsed duration. Events that specify a duration add weeks
+and days in local calendar time before adding elapsed hours, minutes, and seconds.
+For a zoned recurring event, a UTC `UNTIL` includes a recurrence whose original
+start matches that instant. Explicit recurrence dates use their own timezone
+and can extend the series beyond that limit. They retain the series duration
+unless they specify a period with its own end or duration. An added date that
+matches an existing occurrence shares its entry. A series made of explicit
+dates also includes its original start unless that start is excluded.
+Exclusions and detached changes match the original date or instant in their
+series across timezone representations. A moved occurrence keeps its identity
+when a range omits its original slot. The newest revision takes precedence.
+When copies share a sequence number, `DTSTAMP` determines which copy wins.
+Cancelling a whole series removes its moved occurrences from the agenda and
+frees their time in Bookings. Cancellation status is case-insensitive. Imports
+reject `RANGE=THISANDFUTURE` exceptions regardless of capitalization. Ongoing
+series expand only as far as needed for the requested range. Timed UTC series
+with a single rule at a fixed interval and no BY filters can also start near the
+range, preserving occurrence limits, overlaps, and explicit changes.
 
 Visible online pages refresh calendars every five minutes and refresh on focus
 or connectivity recovery. Timers pause reads while hidden/offline and are removed

@@ -3,8 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore, useLocaleState } from "ra-core";
 import { ApiClientError } from "@/api/api-client";
+import { beginLogout, resumeSessionReads } from "@/auth/logout-progress";
+import { rotateSessionScope } from "@/auth/session-scope";
 import { CompanionRecordingsPage } from "./recordings-page";
 import type { CompanionRecordingsClient } from "./client";
+import { startMicCapture } from "./mic-capture";
+vi.mock("./mic-capture", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./mic-capture")>()),
+  startMicCapture: vi.fn(),
+}));
 vi.mock("../assistant/recording-assistant", () => ({
   RecordingAssistant: ({
     context,
@@ -59,17 +66,34 @@ function LocaleButton({ locale, label }: { locale: string; label: string }) {
   return <button onClick={() => setLocale(locale)}>{label}</button>;
 }
 function show(client: ReturnType<typeof mockClient>) {
-  return render(
-    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+  const store = memoryStore({ locale: "en" });
+  const page = (recordingsClient: ReturnType<typeof mockClient>) => (
+    <StoreContextProvider value={store}>
       <>
         <LocaleButton locale="es" label="Español" />
         <CompanionRecordingsPage
-          client={client as unknown as CompanionRecordingsClient}
+          client={recordingsClient as unknown as CompanionRecordingsClient}
         />
       </>
-    </StoreContextProvider>,
+    </StoreContextProvider>
   );
+  const view = render(page(client));
+  return {
+    ...view,
+    replaceClient: (replacement: ReturnType<typeof mockClient>) =>
+      view.rerender(page(replacement)),
+  };
 }
+
+async function startRecording(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", { name: "System audio" });
+  await user.click(screen.getByRole("button", { name: "Record audio" }));
+  await user.click(
+    screen.getByLabelText("I have permission to record this audio."),
+  );
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+}
+
 it("starts processing without a routine consent checkbox and restores saved notes", async () => {
   const client = mockClient(),
     user = userEvent.setup();
@@ -96,6 +120,27 @@ it("starts processing without a routine consent checkbox and restores saved note
   show(client);
   expect(await screen.findByText("Backend saved notes")).toBeVisible();
   expect(client.generate).toHaveBeenCalledTimes(1);
+});
+
+it("shows when another request is processing the recording and allows retry", async () => {
+  const client = mockClient();
+  client.generate.mockRejectedValueOnce(
+    new ApiClientError(409, "PROCESSING_CONFLICT", "Recording is busy."),
+  );
+  const user = userEvent.setup();
+  show(client);
+  const generate = await screen.findByRole("button", {
+    name: "Generate summary",
+  });
+  await user.click(generate);
+  expect(
+    await screen.findByText(
+      "Another request is using this recording. Try again shortly.",
+    ),
+  ).toBeVisible();
+  expect(generate).toBeEnabled();
+  await user.click(generate);
+  expect(await screen.findByText("Backend saved notes")).toBeVisible();
 });
 
 it("shows safe provider diagnostics and recovers a transcript after summary processing fails", async () => {
@@ -322,6 +367,100 @@ it("hides the previous account list immediately and ignores its late refresh", a
   ).not.toBeInTheDocument();
 });
 
+it("ignores a late notes generation after switching recording clients", async () => {
+  let finishGenerate!: (value: typeof result) => void;
+  const oldClient = mockClient();
+  oldClient.generate.mockImplementation(
+    () => new Promise((resolve) => (finishGenerate = resolve)),
+  );
+  const newClient = mockClient();
+  newClient.list.mockResolvedValue({
+    recordings: [{ ...recording, id: "new", name: "New workspace recording" }],
+    cursor: null,
+  });
+  newClient.notes.mockResolvedValue({
+    transcript: null,
+    summary: {
+      summary: "New workspace notes",
+      decisions: [],
+      actions: [],
+      openQuestions: [],
+    },
+  });
+  const store = memoryStore({ locale: "en" });
+  const view = render(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={oldClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Generate summary" }),
+  );
+  await waitFor(() => expect(oldClient.generate).toHaveBeenCalledOnce());
+
+  view.rerender(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={newClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  expect(await screen.findByText("New workspace notes")).toBeVisible();
+
+  await act(async () => finishGenerate(result));
+  expect(screen.getByText("New workspace notes")).toBeVisible();
+  expect(screen.queryByText("Backend saved notes")).not.toBeInTheDocument();
+});
+
+it("ignores a late deletion after switching recording clients", async () => {
+  let finishDelete!: () => void;
+  const oldClient = mockClient();
+  oldClient.remove.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      }),
+  );
+  const newClient = mockClient();
+  newClient.list.mockResolvedValue({
+    recordings: [{ ...recording, id: "new", name: "New workspace recording" }],
+    cursor: null,
+  });
+  const store = memoryStore({ locale: "en" });
+  const view = render(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={oldClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Delete recording" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+  await waitFor(() => expect(oldClient.remove).toHaveBeenCalledOnce());
+
+  view.rerender(
+    <StoreContextProvider value={store}>
+      <CompanionRecordingsPage
+        client={newClient as unknown as CompanionRecordingsClient}
+      />
+    </StoreContextProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: /New workspace recording/ }),
+  ).toBeVisible();
+
+  await act(async () => finishDelete());
+  expect(
+    screen.getByRole("button", { name: /New workspace recording/ }),
+  ).toBeVisible();
+});
+
 it("clears protected recordings on 403 and lets the user retry", async () => {
   const client = mockClient();
   client.list
@@ -379,6 +518,125 @@ it("hides selected detail data when its media or notes read is denied", async ()
   expect(screen.getByRole("button", { name: /System audio/ })).toBeVisible();
 });
 
+it.each(["recordings client", "authenticated session"])(
+  "stops microphone capture after the %s changes",
+  async (boundary) => {
+    const cancel = vi.fn();
+    vi.mocked(startMicCapture).mockResolvedValueOnce({
+      cancel,
+      stop: vi.fn(),
+      maximumSeconds: 600,
+    });
+    const client = mockClient();
+    const view = show(client);
+    await startRecording(userEvent.setup());
+    expect(
+      await screen.findByRole("button", { name: "Stop recording" }),
+    ).toBeVisible();
+
+    if (boundary === "recordings client") {
+      view.replaceClient(mockClient());
+    } else {
+      act(() => rotateSessionScope("principal-change"));
+    }
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "System audio" }),
+    ).toBeVisible();
+  },
+);
+
+it("stops capture immediately and suspends library reads during logout", async () => {
+  const cancel = vi.fn();
+  vi.mocked(startMicCapture).mockResolvedValueOnce({
+    cancel,
+    stop: vi.fn(),
+    maximumSeconds: 600,
+  });
+  const client = mockClient();
+  show(client);
+  await startRecording(userEvent.setup());
+  expect(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  ).toBeVisible();
+
+  let finish!: (completed?: boolean) => void;
+  act(() => {
+    finish = beginLogout();
+  });
+  try {
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+    act(() => {
+      rotateSessionScope("logout");
+      finish(true);
+    });
+    expect(client.list).toHaveBeenCalledOnce();
+  } finally {
+    act(() => {
+      finish();
+      resumeSessionReads();
+    });
+  }
+  expect(
+    await screen.findByRole("heading", { name: "System audio" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+});
+
+it("keeps a late microphone upload out of the new workspace library", async () => {
+  vi.mocked(startMicCapture).mockResolvedValueOnce({
+    stop: vi.fn().mockResolvedValue({
+      blob: new Blob([new Uint8Array(46)], { type: "audio/wav" }),
+      durationSeconds: 1,
+    }),
+    cancel: vi.fn(),
+    maximumSeconds: 600,
+  });
+  const saved = { ...recording, id: "old-take", name: "Previous capture" };
+  let finishUpload!: (recording: typeof saved) => void;
+  const previousClient = {
+    ...mockClient(),
+    upload: vi.fn(
+      () =>
+        new Promise<typeof saved>((resolve) => {
+          finishUpload = resolve;
+        }),
+    ),
+  };
+  const currentClient = mockClient();
+  currentClient.list.mockResolvedValue({
+    recordings: [
+      { ...recording, id: "current", name: "Current workspace recording" },
+    ],
+    cursor: null,
+  });
+  const view = show(previousClient);
+  const user = userEvent.setup();
+  await startRecording(user);
+  await user.click(
+    await screen.findByRole("button", { name: "Stop recording" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Save recording" }),
+  );
+  await waitFor(() => expect(previousClient.upload).toHaveBeenCalledOnce());
+
+  view.replaceClient(currentClient);
+  const current = await screen.findByRole("heading", {
+    name: "Current workspace recording",
+  });
+  await act(async () => finishUpload(saved));
+
+  expect(current).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Previous capture/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Upload recording" }),
+  ).toBeEnabled();
+});
+
 it("uploads from disk and selects the saved recording without processing it", async () => {
   const client = {
     ...mockClient(),
@@ -431,6 +689,39 @@ it("retries a disk upload with the same file and recording identifier", async ()
     [file, client.upload.mock.calls[0][1]],
   ]);
   expect(client.generate).not.toHaveBeenCalled();
+});
+
+it("uses a new ID after the selected local upload was deleted", async () => {
+  const file = new File(["audio"], "Meeting.mp3", { type: "audio/mpeg" });
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi.fn().mockResolvedValue([]),
+    upload: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError(409, "RECORDING_DELETED", "Recording was deleted"),
+      )
+      .mockResolvedValue({ ...recording, id: "new", name: file.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  const input = screen.getByLabelText("Audio file");
+  await user.upload(input, file);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This recording was deleted. Select the file again to create a new recording.",
+  );
+  expect(screen.queryByRole("button", { name: "Retry upload" })).toBeNull();
+  await user.upload(input, file);
+
+  expect(await screen.findByRole("heading", { name: file.name })).toBeVisible();
+  expect(client.upload.mock.calls).toHaveLength(2);
+  expect(client.upload.mock.calls[0][1]).not.toBe(
+    client.upload.mock.calls[1][1],
+  );
 });
 
 it("offers only connected drives and reuses the recording identifier for a failed import", async () => {
@@ -497,6 +788,54 @@ it("offers only connected drives and reuses the recording identifier for a faile
     ["google_drive", "cloud-one", client.importFile.mock.calls[0][2]],
   ]);
   expect(client.generate).not.toHaveBeenCalled();
+});
+
+it("uses a new ID when an imported recording was deleted before retry", async () => {
+  const file = {
+    id: "cloud-one",
+    name: "Cloud meeting.mp3",
+    mimeType: "audio/mpeg",
+  };
+  const client = {
+    ...mockClient(),
+    connectedDrives: vi.fn().mockResolvedValue([googleDrive]),
+    searchFiles: vi.fn().mockResolvedValue([file]),
+    importFile: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError(409, "RECORDING_DELETED", "Recording was deleted"),
+      )
+      .mockResolvedValue({ ...recording, id: "cloud-new", name: file.name }),
+  };
+  const user = userEvent.setup();
+  show(client);
+  await user.click(
+    await screen.findByRole("button", { name: "Upload recording" }),
+  );
+  await user.selectOptions(
+    await screen.findByLabelText("Source"),
+    "google_drive",
+  );
+  await user.type(screen.getByLabelText("Search audio files"), "meeting");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Import Cloud meeting.mp3" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This recording was deleted. Choose Import again to create a new recording.",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Import Cloud meeting.mp3" }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "Cloud meeting.mp3" }),
+  ).toBeVisible();
+  expect(client.importFile.mock.calls).toHaveLength(2);
+  expect(client.importFile.mock.calls[0][2]).not.toBe(
+    client.importFile.mock.calls[1][2],
+  );
 });
 
 it("falls back to disk and ignores earlier cloud reads after a drive disconnects", async () => {
@@ -804,6 +1143,49 @@ it("keeps focus on the desktop list when the mobile picker trigger is hidden", a
   expect(
     await screen.findByRole("heading", { name: "Second meeting" }),
   ).toBeVisible();
+});
+
+it("refreshes a selected recording on a previously loaded page", async () => {
+  const client = mockClient();
+  const older = { ...recording, id: "older", name: "Older meeting" };
+  client.list.mockImplementation(async (cursor?: string) =>
+    cursor === "older-page"
+      ? { recordings: [older], cursor: null }
+      : { recordings: [recording], cursor: "older-page" },
+  );
+  const user = userEvent.setup();
+  show(client);
+  await user.click(await screen.findByRole("button", { name: "Load more" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Older meeting/ }),
+  );
+  await waitFor(() => expect(client.notes).toHaveBeenCalledWith("older"));
+  client.notes.mockImplementation(async (id: string) =>
+    id === "older"
+      ? {
+          ...result,
+          summary: { ...result.summary, summary: "Updated meeting notes" },
+        }
+      : { transcript: null, summary: null },
+  );
+
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+  expect(await screen.findByText("Updated meeting notes")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Older meeting" })).toBeVisible();
+  expect(client.list.mock.calls).toEqual([
+    [undefined],
+    ["older-page"],
+    [undefined],
+    ["older-page"],
+  ]);
+
+  client.list.mockResolvedValue({ recordings: [recording], cursor: null });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(
+    await screen.findByRole("heading", { name: "System audio" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Older meeting/ })).toBeNull();
 });
 
 it("confirms deletion, supports cancellation, and clears the last recording", async () => {

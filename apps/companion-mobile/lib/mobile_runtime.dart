@@ -16,7 +16,6 @@ import 'session/secure_session_store.dart';
 import 'recordings/recordings_api.dart';
 import 'recordings/recordings_controller.dart';
 import 'recordings/recording_sessions_controller.dart';
-import 'recordings/session_models.dart';
 import 'recordings/models.dart';
 import 'playback/audio_player_adapter.dart';
 import 'playback/playback_controller.dart';
@@ -274,12 +273,10 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
 
   Future<void> _reload() async {
     await Future.wait([s.recordings.reload(), s.sessions.reload()]);
-    await s.capture.reconcile({
-      ...s.recordings.recordings.map((r) => r.id),
-      ...s.sessions.sessions
-          .where((session) => session.state == RecordingSessionState.ready)
-          .map((session) => session.id),
-    });
+    await s.capture.reconcile(
+      recordings: s.recordings.recordings,
+      sessions: s.sessions.sessions,
+    );
   }
 
   void _selectSession(String id) {

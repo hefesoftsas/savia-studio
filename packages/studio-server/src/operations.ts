@@ -170,6 +170,31 @@ async function attachmentUploadFingerprint(
   return btoa(String.fromCharCode(...new Uint8Array(fingerprint)));
 }
 
+function attachmentRecordGuard(
+  db: D1Database,
+  tenant: string,
+  object: string,
+  record: StudioRecord,
+) {
+  const scoped = Boolean(policyFor(db));
+  const version = scoped ? " AND version=?" : "";
+  const lock = dialectFor(db).name === "postgres" ? " FOR UPDATE" : "";
+  return guard(
+    db,
+    `SELECT EXISTS (
+      SELECT 1 FROM studio_records
+      WHERE tenant_id=? AND object_name=? AND id=? AND created_at=? AND deleted_at IS NULL${version}${lock}
+    )`,
+    [
+      tenant,
+      object,
+      record.id,
+      record.created_at,
+      ...(scoped ? [record._version] : []),
+    ],
+  );
+}
+
 function attachmentLimits(
   db: D1Database,
   tenant: string,
@@ -514,14 +539,15 @@ export function registerOperations(app: Hono<Env>) {
       accessDenied();
     await assertLocalCollection(db, tenant, object);
 
-    if (recordId)
-      await requireAttachmentRecord(
-        db,
-        tenant,
-        { object_name: object, field_name: "" },
-        recordId,
-        "read",
-      );
+    const selectedRecord = recordId
+      ? await requireAttachmentRecord(
+          db,
+          tenant,
+          { object_name: object, field_name: "" },
+          recordId,
+          "read",
+        )
+      : undefined;
 
     const expiryClock = dialectFor(db).utcNow();
 
@@ -535,39 +561,17 @@ export function registerOperations(app: Hono<Env>) {
       expiresAt: string;
       recordId: string;
     }> = [];
-    const appendDraft = async (
+    const appendDraft = (
       draft: ResumableDraftAttachment,
+      record: StudioRecord,
       created?: AttachmentCreationReceipt,
     ) => {
       const field = definition.config.fields[draft.field_name];
       if (field?.type !== R2_ATTACHMENT_TYPE) return;
+      if (!draft.create_request_key && draft.target_record_id !== record.id)
+        return;
       try {
-        let associatedRecordId: string;
-        if (draft.create_request_key) {
-          if (!created) return;
-          associatedRecordId = created.id;
-          if (recordId && associatedRecordId !== recordId) return;
-          await authorizeAttachmentDraftRead(
-            db,
-            tenant,
-            draft,
-            associatedRecordId,
-            principalId,
-            false,
-            created,
-          );
-        } else {
-          if (!recordId || draft.target_record_id !== recordId) return;
-          associatedRecordId = recordId;
-          await authorizeAttachmentDraftRead(
-            db,
-            tenant,
-            draft,
-            associatedRecordId,
-            principalId,
-            true,
-          );
-        }
+        authorizeAttachmentDraftRead(db, draft, record, principalId, created);
         data.push({
           id: draft.id,
           name: draft.name,
@@ -576,7 +580,7 @@ export function registerOperations(app: Hono<Env>) {
           field: draft.field_name,
           version: draft.version,
           expiresAt: draft.expires_at,
-          recordId: associatedRecordId,
+          recordId: record.id,
         });
       } catch (error) {
         if (
@@ -588,24 +592,42 @@ export function registerOperations(app: Hono<Env>) {
       }
     };
 
-    const directDrafts = recordId
-      ? await db
+    if (selectedRecord) {
+      const directPageSize = 100;
+      let cursor = { expires_at: "", id: "" };
+      while (data.length < 100) {
+        const { results } = await db
           .prepare(
             `SELECT id,object_name,field_name,name,mime,size,version,expires_at,
                     created_by,create_request_key,target_record_id
                FROM studio_file_drafts
               WHERE tenant_id=? AND object_name=? AND created_by=?
                 AND expires_at>${expiryClock} AND target_record_id=?
-                AND create_request_key IS NULL
-              ORDER BY expires_at,id LIMIT 100`,
+                AND create_request_key IS NULL AND (expires_at,id)>(?,?)
+              ORDER BY expires_at,id LIMIT ?`,
           )
-          .bind(tenant, object, principalId, recordId)
-          .all<ResumableDraftAttachment>()
-      : { results: [] as ResumableDraftAttachment[] };
-    for (const draft of directDrafts.results) {
-      await appendDraft(draft);
+          .bind(
+            tenant,
+            object,
+            principalId,
+            selectedRecord.id,
+            cursor.expires_at,
+            cursor.id,
+            directPageSize,
+          )
+          .all<ResumableDraftAttachment>();
+        for (const draft of results) {
+          appendDraft(draft, selectedRecord);
+          if (data.length >= 100) break;
+        }
+        const last = results.at(-1);
+        if (!last || results.length < directPageSize) break;
+        cursor = last;
+      }
     }
 
+    // Leave room for the tenant and collection bindings when loading records.
+    const receiptPageSize = 90;
     let afterId = "";
     while (data.length < 100) {
       const { results } = await db
@@ -620,11 +642,15 @@ export function registerOperations(app: Hono<Env>) {
               AND d.expires_at>${expiryClock} AND d.target_record_id IS NULL
               AND d.create_request_key IS NOT NULL AND r.response IS NOT NULL
               AND d.id>?
-            ORDER BY d.id LIMIT 100`,
+            ORDER BY d.id LIMIT ?`,
         )
-        .bind(tenant, object, principalId, afterId)
+        .bind(tenant, object, principalId, afterId, receiptPageSize)
         .all<ResumableDraftAttachment>();
       if (!results.length) break;
+      const candidates: Array<{
+        draft: ResumableDraftAttachment;
+        created: AttachmentCreationReceipt;
+      }> = [];
       for (const draft of results) {
         afterId = draft.id;
         let response: unknown;
@@ -639,11 +665,35 @@ export function registerOperations(app: Hono<Env>) {
         if (!parsed.success) continue;
         const created =
           "result" in parsed.data ? parsed.data.result.data : parsed.data;
-        if (recordId && created.id !== recordId) continue;
-        await appendDraft(draft, created);
-        if (data.length >= 100) break;
+        if (selectedRecord && created.id !== selectedRecord.id) continue;
+        candidates.push({ draft, created });
       }
-      if (results.length < 100 || data.length >= 100) break;
+      if (candidates.length) {
+        const records = new Map<string, StudioRecord>();
+        if (selectedRecord) {
+          records.set(selectedRecord.id, selectedRecord);
+        } else {
+          const ids = [...new Set(candidates.map(({ created }) => created.id))];
+          const { results: rows } = await db
+            .prepare(
+              `SELECT * FROM studio_records
+                WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL
+                  AND id IN (${ids.map(() => "?").join(",")})`,
+            )
+            .bind(tenant, object, ...ids)
+            .all();
+          for (const row of rows) {
+            const record = parseRecord(row);
+            records.set(record.id, record);
+          }
+        }
+        for (const { draft, created } of candidates) {
+          const record = records.get(created.id);
+          if (record) appendDraft(draft, record, created);
+          if (data.length >= 100) break;
+        }
+      }
+      if (results.length < receiptPageSize) break;
     }
     data.sort(
       (a, b) =>
@@ -673,6 +723,7 @@ export function registerOperations(app: Hono<Env>) {
     });
     const access = policyFor(db);
     const principalId = access?.principalId ?? (c.get("principalId") || null);
+    const target = { object_name: object, field_name: field };
     if (access) {
       if (
         definition.config.studio?.business ||
@@ -680,14 +731,14 @@ export function registerOperations(app: Hono<Env>) {
       )
         accessDenied();
       await assertLocalCollection(db, tenant, object);
-      const target = { object_name: object, field_name: field };
-      if (recordId)
-        await requireAttachmentRecord(db, tenant, target, recordId, "update");
-      else {
+      if (!recordId) {
         if (!createRequestKey) accessDenied();
         requireAttachmentCreateGrant(access, target);
       }
     }
+    const record = recordId
+      ? await requireAttachmentRecord(db, tenant, target, recordId, "update")
+      : null;
     const fieldDefinition = definition.config.fields[field];
     if (fieldDefinition?.type !== R2_ATTACHMENT_TYPE)
       return fail("El campo no admite archivos R2.", 422);
@@ -801,8 +852,11 @@ export function registerOperations(app: Hono<Env>) {
       "SELECT count(*)=1 FROM studio_objects WHERE tenant_id=? AND name=? AND version=? AND created_at=?",
       [tenant, object, definition.version, objectCreatedAt],
     );
+    const recordGuard =
+      record && attachmentRecordGuard(db, tenant, object, record);
     const uploadStatements = [
       objectGuard.start,
+      ...(recordGuard ? [recordGuard.start] : []),
       ...(createGuard ? [createGuard.start] : []),
       db
         .prepare(
@@ -829,6 +883,7 @@ export function registerOperations(app: Hono<Env>) {
         expiresAt,
       }),
       ...(createGuard ? [createGuard.end] : []),
+      ...(recordGuard ? [recordGuard.end] : []),
       objectGuard.end,
     ];
     if (requestKey) {
@@ -863,7 +918,7 @@ export function registerOperations(app: Hono<Env>) {
       object = c.req.param("object"),
       recordId = c.req.param("recordId");
     const definition = await getObject(db, tenant, object);
-    await getRecord(db, tenant, object, recordId);
+    const record = await getRecord(db, tenant, object, recordId);
     if (!c.env.FILES)
       return fail("El almacenamiento de archivos no está configurado.", 503);
     const form = await c.req.formData();
@@ -910,6 +965,7 @@ export function registerOperations(app: Hono<Env>) {
       file.name.replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || "adjunto";
     const id = crypto.randomUUID(),
       key = `${tenant}/${recordId}/${id}`;
+    const recordGuard = attachmentRecordGuard(db, tenant, object, record);
     const limitGuard = limits.writeGuard();
     try {
       await uploadAttachment(
@@ -923,6 +979,7 @@ export function registerOperations(app: Hono<Env>) {
           mime,
         },
         [
+          recordGuard.start,
           limitGuard.start,
           db
             .prepare(
@@ -945,6 +1002,7 @@ export function registerOperations(app: Hono<Env>) {
             size: file.size,
           }),
           limitGuard.end,
+          recordGuard.end,
         ],
       );
     } catch (error) {
@@ -1050,13 +1108,12 @@ export function registerOperations(app: Hono<Env>) {
       input.recordId,
       principalId,
     );
-    const recordGuard =
-      policyFor(db) &&
-      guard(
-        db,
-        "SELECT version=? AND deleted_at IS NULL FROM studio_records WHERE tenant_id=? AND object_name=? AND id=?",
-        [record._version, tenant, row.object_name, input.recordId],
-      );
+    const recordGuard = attachmentRecordGuard(
+      db,
+      tenant,
+      row.object_name,
+      record,
+    );
     const policy = r2AttachmentPolicy(
       fieldDefinition.config as Record<string, unknown>,
     );
@@ -1085,7 +1142,7 @@ export function registerOperations(app: Hono<Env>) {
       await commitAttachment(db, [
         lockDraft,
         draftGuard.start,
-        ...(recordGuard ? [recordGuard.start] : []),
+        recordGuard.start,
         limitGuard.start,
         db
           .prepare(
@@ -1116,7 +1173,7 @@ export function registerOperations(app: Hono<Env>) {
           temporaryId: row.id,
         }),
         limitGuard.end,
-        ...(recordGuard ? [recordGuard.end] : []),
+        recordGuard.end,
         draftGuard.end,
       ]);
     } catch (error) {

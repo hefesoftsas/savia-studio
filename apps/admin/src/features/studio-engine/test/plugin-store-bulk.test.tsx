@@ -209,30 +209,28 @@ it("keeps a large plugin selection within the server limit", async () => {
 
   renderStore();
   await screen.findByText("Extra");
-  expect(screen.getByRole("button", { name: "Eliminar todos" })).toBeDisabled();
   expect(
-    screen.getByRole("checkbox", { name: "Seleccionar todos" }),
+    screen.getByText("Eliminar todos", { selector: "button" }),
   ).toBeDisabled();
+  expect(screen.getByLabelText("Seleccionar todos")).toBeDisabled();
   expect(screen.getByText(/hasta 200 plugins por operación/)).toBeVisible();
 
-  const search = screen.getByRole("searchbox");
+  const search = screen.getByLabelText("Buscar plugins");
   fireEvent.change(search, { target: { value: "Batch" } });
-  const selectVisible = screen.getByRole("checkbox", {
-    name: "Seleccionar visibles",
-  });
+  const selectVisible = screen.getByLabelText("Seleccionar visibles");
   expect(selectVisible).toBeEnabled();
   fireEvent.click(selectVisible);
   expect(screen.getByText("200 seleccionados")).toBeVisible();
 
   fireEvent.change(search, { target: { value: "" } });
-  const extra = screen.getByRole("checkbox", { name: "Seleccionar Extra" });
+  const extra = screen.getByLabelText("Seleccionar Extra");
   expect(extra).toBeDisabled();
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "Seleccionar Batch 001" }),
-  );
+  fireEvent.click(screen.getByLabelText("Seleccionar Batch 001"));
   expect(extra).toBeEnabled();
   fireEvent.click(extra);
-  fireEvent.click(screen.getByRole("button", { name: "Eliminar del espacio" }));
+  fireEvent.click(
+    screen.getByText("Eliminar del espacio", { selector: "button" }),
+  );
   const dialog = screen.getByRole("dialog", {
     name: "Eliminar 200 plugins del espacio",
   });
@@ -247,5 +245,7 @@ it("keeps a large plugin selection within the server limit", async () => {
     }),
   );
   expect(await screen.findByText("Batch 001")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Eliminar todos" })).toBeEnabled();
+  expect(
+    screen.getByText("Eliminar todos", { selector: "button" }),
+  ).toBeEnabled();
 });

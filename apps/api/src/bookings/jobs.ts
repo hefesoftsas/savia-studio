@@ -1,3 +1,4 @@
+import { dialectFor } from "@savia/db/dialect";
 import type { createBookingCalendarAdapter } from "./calendar";
 import { readBooking, readSettings, readGrant } from "./repository";
 import { formatBookingEmail } from "./email";
@@ -231,18 +232,18 @@ export async function runBookingJobs(
             cancelled: booking.status === "cancelled",
           });
           const externalId = synced.externalId;
-          // Preserve a recovered ID even if a new native revision arrived during I/O.
-          // The next revision can then update/cancel the same provider event.
+          // Keep an ID recovered during I/O for the next revision. Compare
+          // with the ID this job read so it cannot overwrite newer evidence.
           if (externalId)
             await db
               .prepare(
-                "UPDATE tenant_bookings SET external_id=? WHERE tenant_id=? AND id=? AND (external_id IS NULL OR external_id=?) AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)",
+                `UPDATE tenant_bookings SET external_id=? WHERE tenant_id=? AND id=? AND external_id ${dialectFor(db).nullSafeEqual} ? AND EXISTS(SELECT 1 FROM tenant_booking_delivery_locks WHERE tenant_id=? AND booking_id=? AND lease_token=?)`,
               )
               .bind(
                 externalId,
                 job.tenant_id,
                 booking.id,
-                externalId,
+                booking.external_id,
                 job.tenant_id,
                 booking.id,
                 lease,

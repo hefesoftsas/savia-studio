@@ -282,6 +282,69 @@ void main() {
   });
 
   test(
+    'a successful upload reply must describe the submitted recording',
+    () async {
+      const id = '8b87d175-a584-4e3d-95cb-e96c84248e15';
+      final path = '${temp.path}/interview.wav';
+      await File(path).writeAsBytes([1, 2, 3, 4]);
+      final draft = RecordingDraft(
+        id: id,
+        path: path,
+        name: 'interview.wav',
+        format: 'wav',
+        bytes: 4,
+      );
+      final replies = [
+        recordingJson(id: '1f2c83ab-4d6e-4a10-9f71-c11a3f4d2e80'),
+        {...recordingJson(id: id), 'bytes': 5},
+        {...recordingJson(id: id), 'format': 'mp3'},
+      ];
+      for (final reply in replies) {
+        adapter.enqueue(200, jsonEncode(reply));
+        final failure = await captureFailure(() => api.upload(draft));
+        expect(failure.code, 'INVALID_RESPONSE');
+        expect(failure.status, 200);
+        expect(failure.unknownOutcome, isTrue);
+      }
+      expect(adapter.requests, hasLength(replies.length));
+      expect(await File(path).exists(), isTrue);
+    },
+  );
+
+  test(
+    'a successful finalize reply must confirm the submitted session',
+    () async {
+      const id = '8b87d175-a584-4e3d-95cb-e96c84248e15';
+      final confirmed = sessionJson(
+        id: id,
+        state: 'ready',
+        chunks: [sessionChunkJson()],
+        durationSeconds: 30,
+      );
+      final replies = [
+        {...confirmed, 'id': '1f2c83ab-4d6e-4a10-9f71-c11a3f4d2e80'},
+        {...confirmed, 'state': 'uploading'},
+        {...confirmed, 'chunks': []},
+        {...confirmed, 'durationSeconds': 31},
+      ];
+      for (final reply in replies) {
+        adapter.enqueue(200, jsonEncode(reply));
+        final failure = await captureFailure(
+          () => api.finalizeSession(
+            id: id,
+            expectedChunks: 1,
+            durationSeconds: 30,
+          ),
+        );
+        expect(failure.code, 'INVALID_RESPONSE');
+        expect(failure.status, 200);
+        expect(failure.unknownOutcome, isTrue);
+      }
+      expect(adapter.requests, hasLength(replies.length));
+    },
+  );
+
+  test(
     'session discovery does not send an unselected workspace header',
     () async {
       workspaceId = null;

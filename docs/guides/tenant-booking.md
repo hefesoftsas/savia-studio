@@ -273,7 +273,7 @@ management token. Rescheduling and cancellation are reflected when My Day
 refreshes through **Synchronize**, when you return to the visible calendar, or
 when connectivity recovers. See [My Day widgets](../my-day-widgets.md).
 
-The confirmation contains a private management link. Anyone possessing this link can view, cancel or reschedule that single reservation, so treat it as private. Customers can change a confirmed reservation before the tenant's cutoff. Cancelled reservations release their intervals. Rescheduling replaces the old occupancy atomically and keeps the old time if the new time conflicts. Changing a service's duration or buffer requires contacting the business before rescheduling an existing reservation. Administrators and assigned professionals can cancel through their authenticated agenda without the customer cutoff.
+The confirmation contains a private management link. Anyone possessing this link can view, cancel or reschedule that single reservation, so treat it as private. Customers can change a confirmed reservation before the tenant's cutoff. If the cutoff passes during the calendar availability check, the reservation keeps its original time. Cancelled reservations release their intervals. Rescheduling replaces the old occupancy atomically and keeps the old time if the new time conflicts. Changing a service's duration or buffer requires contacting the business before rescheduling an existing reservation. Administrators and assigned professionals can cancel through their authenticated agenda without the customer cutoff.
 
 Choose **Reschedule** from the private management page to use the same inline calendar, time buttons and display time zone as a new booking. The service and professional remain fixed to the reservation. Choose a different time, review the existing and proposed appointment, then confirm the change; navigating back or leaving the editor does not change the appointment. Successful changes refresh the reservation's revision and retain its private management link. A stale slot returns to refreshed availability; an identical retry after a lost success response checks the current appointment before claiming success.
 
@@ -309,13 +309,32 @@ booking availability open.
 
 Authorization is tenant-scoped and snapshots source identities. Use **Update calendar access** after adding a calendar or reconnecting an account, or **Stop using My Day** to revoke this additional access. Administrators cannot authorize another professional's agenda. The separate calendar choice below still controls where appointment events are created.
 
-Availability and confirmation/rescheduling share the same conflict check, including appointment duration and trailing buffer. Subscriptions are refreshed again when confirming or rescheduling. A failed or stale authorized source stops booking instead of presenting unknown time as free. When another meeting or appointment occupies the requested interval, the form explains the conflict and reloads available times while preserving customer details. Reprogramming excludes only the appointment's saved event in the same connected account; another overlapping meeting still blocks the move. External providers cannot participate in the booking transaction, so changes made outside Savia after its final check can still require review.
+Availability and confirmation/rescheduling share the same conflict check, including appointment duration and trailing buffer. Subscriptions are refreshed again when confirming or rescheduling. A failed or stale authorized source stops booking instead of presenting unknown time as free. When another meeting or appointment occupies the requested interval, the form explains the conflict and reloads available times while preserving customer details. Rescheduling excludes the appointment's own event in the same connected account. Another overlapping meeting still blocks the move. External providers cannot participate in the booking transaction, so changes made outside Savia after its final check can still require review.
+
+When checking a move against Google Calendar, timed events without a numeric
+offset use the timezone specified on the event. An omitted event status uses
+Google's confirmed default. A timed event without enough timezone information
+stops the availability check.
 
 Connect a personal Google Calendar or Outlook integration first. Each professional then explicitly grants booking access to their own connected calendar. Administrators cannot grant access to someone else's personal integration. Grants are scoped to the tenant and pinned to the connection; reconnecting requires a fresh grant.
 
 Availability checks the Google primary calendar or the user's Outlook calendar. Google uses its complete free/busy response; Outlook follows pagination. Malformed responses, disconnected grants and provider failures stop new bookings instead of treating unknown availability as free. A professional may revoke the booking grant and use only the native agenda.
 
-Calendar jobs create, update or cancel a corresponding event. Google events use a deterministic identifier; Outlook events use a transaction identifier and a persistent booking marker to recover an event when a creation response is lost. Revoked grants do not authorize further external writes. Rescheduling ignores only this appointment's saved event in the same connected account; other meetings still block the requested interval. External calendar providers do not participate in Savia's database transaction, so simultaneous changes made outside Savia can still conflict and require review.
+Outlook events marked **Working elsewhere** or **Free** leave booking times
+available. Tentative, busy, and out-of-office events still block their intervals.
+
+Calendar jobs create, update or cancel a corresponding event. Google events use a deterministic identifier; Outlook events use a transaction identifier and a persistent booking marker to recover an event when a creation response is lost. Revoked grants do not authorize further external writes. During rescheduling, Savia can also use the deterministic identifier or marker if the provider event ID has yet to be saved. External calendar providers do not participate in Savia's database transaction, so simultaneous changes made outside Savia can still conflict and require review.
+
+Moving an Outlook event between calendars can change its ID. If Outlook no
+longer recognizes the saved ID, Savia uses the booking marker to locate the
+event before updating or cancelling it. If the calendar view has busy events
+and the saved ID is missing, a rescheduling check also uses the marker to
+exclude the booking's own event from availability. Outlook recovery reads every
+result page before accepting a single match. If the search is incomplete or
+more than one event matches, the check or synchronization fails.
+
+If a video-link request attaches a calendar while an appointment is being
+rescheduled or cancelled, calendar synchronization follows the new revision.
 
 The authenticated **Reservations** list shows each reservation's saved calendar provider and its current delivery state. A completed calendar job is shown as saved only when Savia also has evidence of the provider event; otherwise the list reports that no event was saved. Pending and failed calendar writes remain visible, and a reservation without a calendar request is marked **Not requested**. Cancelling requires confirmation; the reservation remains in history as cancelled, and Savia requests cancellation of the linked provider event and video meeting when a calendar grant was saved. Calendar cancellation remains pending or failed until its job completes.
 

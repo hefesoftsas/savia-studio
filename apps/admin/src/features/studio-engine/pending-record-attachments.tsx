@@ -103,18 +103,45 @@ export function PendingRecordAttachments({
     setActionError("");
     setFailedAction(undefined);
     let operationError: unknown;
+    let confirmed = false;
     const targetRecordId = recordId ?? entry.recordId;
+    const relatedKey = pendingRecordAttachmentsKey(
+      runtime,
+      object,
+      recordId ? undefined : targetRecordId,
+    );
+    const affectedKeys = [pendingKey, relatedKey];
     try {
       if (action === "attach") {
         await attachTemporaryR2Attachments(targetRecordId, [entry], request);
       } else {
         await deleteTemporaryR2Attachments([entry], request);
       }
+      confirmed = true;
     } catch (error) {
       operationError = error;
     }
     try {
-      const refreshes = [client.invalidateQueries({ queryKey: pendingKey })];
+      if (confirmed) {
+        await Promise.all(
+          affectedKeys.map((queryKey) =>
+            client.cancelQueries({ queryKey, exact: true }),
+          ),
+        );
+        for (const queryKey of affectedKeys) {
+          const cached = client
+            .getQueryCache()
+            .find<PendingRecordAttachment[]>({ queryKey, exact: true });
+          if (!cached?.state.data) continue;
+          // Preserve the result of the last read while removing the confirmed draft.
+          cached.setState({
+            data: cached.state.data.filter(({ id }) => id !== entry.id),
+          });
+        }
+      }
+      const refreshes = affectedKeys.map((queryKey) =>
+        client.invalidateQueries({ queryKey }),
+      );
       if (action === "attach") {
         refreshes.push(
           client.invalidateQueries({
@@ -126,7 +153,7 @@ export function PendingRecordAttachments({
         );
       }
       await Promise.all(refreshes);
-      if (operationError) {
+      if (!confirmed) {
         const latestError = client.getQueryState(pendingKey)?.error;
         const remainsPending = client
           .getQueryData<PendingRecordAttachment[]>(pendingKey)
@@ -149,7 +176,7 @@ export function PendingRecordAttachments({
         }
       }
     } catch (error) {
-      if (operationError) {
+      if (!confirmed) {
         setFailedAction({ entry, action });
         setActionError(
           operationError instanceof Error && operationError.message

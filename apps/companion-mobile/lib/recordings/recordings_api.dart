@@ -109,6 +109,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
     required String id,
     required String name,
     required bool consent,
+    CancelToken? cancellation,
   }) {
     if (!consent) throw const CompanionFailure('CONSENT_REQUIRED');
     return _requestJson(
@@ -120,9 +121,16 @@ class RecordingsApi implements RecordingSessionUploadApi {
         'sources': ['microphone'],
         'consent': true,
       },
+      cancellation: cancellation,
       mutation: true,
-      decode: RecordingSession.fromJson,
+      decode: (value) => _uploadSessionResponse(value, id),
     );
+  }
+
+  RecordingSession _uploadSessionResponse(Object? value, String id) {
+    final session = RecordingSession.fromJson(value);
+    if (session.id != id) throw const FormatException();
+    return session;
   }
 
   @override
@@ -173,7 +181,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
       );
       return await _decodeResponse(
         response,
-        RecordingSession.fromJson,
+        (value) => _uploadSessionResponse(value, sessionId),
         mutation: true,
       );
     } on CompanionFailure {
@@ -198,6 +206,7 @@ class RecordingsApi implements RecordingSessionUploadApi {
     required String id,
     required int expectedChunks,
     required double durationSeconds,
+    CancelToken? cancellation,
   }) => _requestJson(
     'POST',
     '/v1/companion/sessions/${Uri.encodeComponent(id)}/finalize',
@@ -205,8 +214,17 @@ class RecordingsApi implements RecordingSessionUploadApi {
       'expectedChunks': expectedChunks,
       'durationSeconds': durationSeconds,
     },
+    cancellation: cancellation,
     mutation: true,
-    decode: RecordingSession.fromJson,
+    decode: (value) {
+      final session = _uploadSessionResponse(value, id);
+      if (session.state != RecordingSessionState.ready ||
+          session.chunks.length != expectedChunks ||
+          session.durationSeconds != durationSeconds) {
+        throw const FormatException();
+      }
+      return session;
+    },
   );
 
   Future<RecordingSession> processSession(
@@ -372,11 +390,16 @@ class RecordingsApi implements RecordingSessionUploadApi {
           headers: {Headers.contentLengthHeader: actualLength.toString()},
         ),
       );
-      return await _decodeResponse(
-        response,
-        Recording.fromJson,
-        mutation: true,
-      );
+      return await _decodeResponse(response, (value) {
+        final recording = Recording.fromJson(value);
+        if (recording.id != draft.id ||
+            recording.source != 'upload' ||
+            recording.format != format ||
+            recording.bytes != actualLength) {
+          throw const FormatException();
+        }
+        return recording;
+      }, mutation: true);
     } on CompanionFailure {
       rethrow;
     } on DioException catch (error) {

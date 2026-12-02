@@ -12,6 +12,7 @@ abstract interface class RecordingSessionUploadApi {
     required String id,
     required String name,
     required bool consent,
+    CancelToken? cancellation,
   });
 
   Future<RecordingSession> uploadSessionChunk({
@@ -28,6 +29,7 @@ abstract interface class RecordingSessionUploadApi {
     required String id,
     required int expectedChunks,
     required double durationSeconds,
+    CancelToken? cancellation,
   });
 }
 
@@ -71,17 +73,14 @@ class CapturedSessionUploader {
       id: draft.id,
       name: draft.name,
       consent: true,
+      cancellation: cancellation,
     );
     if (created.id != draft.id) throw const FormatException();
-    if (created.state == RecordingSessionState.ready) {
-      await files.removeDraftSegments(draft.id);
-      return created;
-    }
+    _throwIfCancelled(cancellation);
 
-    List<AudioSegment> segments = const [];
     var complete = false;
     try {
-      segments =
+      final segments =
           await files.loadDraftSegments(
             draftId: draft.id,
             sourcePath: draft.path,
@@ -105,46 +104,35 @@ class CapturedSessionUploader {
         0,
         (sum, segment) => sum + segment.bytes,
       );
-      final existing = <int, RecordingSessionChunk>{};
-      for (final chunk in created.chunks) {
-        if (chunk.source != 'microphone' ||
-            chunk.format != 'm4a' ||
-            chunk.sequence >= segments.length ||
-            existing.containsKey(chunk.sequence)) {
+      final existing = await files.verifySavedSessionChunks(
+        segments,
+        created.chunks,
+        checkCancelled: () => _throwIfCancelled(cancellation),
+      );
+      _throwIfCancelled(cancellation);
+      if (created.state == RecordingSessionState.ready) {
+        if (existing.length != segments.length) {
           throw const FormatException('Server session has unexpected chunks.');
         }
-        final segment = segments[chunk.sequence];
-        if ((chunk.startSeconds - segment.startSeconds).abs() > 0.1 ||
-            (chunk.durationSeconds - segment.durationSeconds).abs() > 0.1 ||
-            chunk.bytes != segment.bytes) {
-          throw const FormatException(
-            'Server chunk does not match this draft.',
-          );
-        }
-        existing[chunk.sequence] = chunk;
+        complete = true;
+        return created;
       }
 
       var completedBytes = 0;
       for (var sequence = 0; sequence < segments.length; sequence++) {
         _throwIfCancelled(cancellation);
         final segment = segments[sequence];
-        if (existing.containsKey(sequence)) {
+        if (existing.contains(sequence)) {
           completedBytes += segment.bytes;
           onProgress?.call(completedBytes, totalBytes);
           continue;
         }
-        final file = File(segment.path);
-        if (file.parent.absolute.path != files.root.absolute.path ||
-            await file.length().catchError((_) => -1) != segment.bytes) {
-          throw const FormatException(
-            'Native segment is outside the private temporary directory.',
-          );
-        }
+        final file = await _checkedSegment(segment);
         await api.uploadSessionChunk(
           sessionId: draft.id,
           sequence: sequence,
           startSeconds: segment.startSeconds,
-          path: segment.path,
+          path: file.path,
           expectedBytes: segment.bytes,
           cancellation: cancellation,
           onProgress: (sent, requestBytes) {
@@ -173,7 +161,9 @@ class CapturedSessionUploader {
         id: draft.id,
         expectedChunks: segments.length,
         durationSeconds: duration,
+        cancellation: cancellation,
       );
+      _throwIfCancelled(cancellation);
       if (finalized.state != RecordingSessionState.ready) {
         throw const FormatException('Session finalization was not confirmed.');
       }
@@ -182,6 +172,17 @@ class CapturedSessionUploader {
     } finally {
       if (complete) await files.removeDraftSegments(draft.id);
     }
+  }
+
+  Future<File> _checkedSegment(AudioSegment segment) async {
+    final file = File(segment.path);
+    if (file.parent.absolute.path != files.root.absolute.path ||
+        await file.length().catchError((_) => -1) != segment.bytes) {
+      throw const FormatException(
+        'Native segment is outside the private temporary directory.',
+      );
+    }
+    return file;
   }
 
   bool _isUuid(String value) => RegExp(

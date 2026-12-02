@@ -165,6 +165,90 @@ describe("booking calendar adapter", () => {
 
   it.each([
     {
+      scenario: "a local time with an explicit zone",
+      status: "confirmed",
+      start: {
+        dateTime: "2026-03-01T10:00:00.123",
+        timeZone: "America/Bogota",
+      },
+      end: { dateTime: "2026-03-01T10:30:00.456", timeZone: "America/Bogota" },
+      busy: {
+        start: "2026-03-01T15:00:00.123Z",
+        end: "2026-03-01T15:30:00.456Z",
+      },
+    },
+    {
+      scenario: "a local event spanning a clock change",
+      status: "confirmed",
+      start: { dateTime: "2026-03-29T01:30:00", timeZone: "Europe/Berlin" },
+      end: { dateTime: "2026-03-29T03:30:00", timeZone: "Europe/Berlin" },
+      busy: {
+        start: "2026-03-29T00:30:00.000Z",
+        end: "2026-03-29T01:30:00.000Z",
+      },
+    },
+    {
+      scenario: "a timed event whose optional status is absent",
+      status: undefined,
+      start: {
+        dateTime: "2026-10-25T02:00:00+01:00",
+        timeZone: "Europe/Berlin",
+      },
+      end: { dateTime: "2026-10-25T02:30:00+01:00", timeZone: "Europe/Berlin" },
+      busy: {
+        start: "2026-10-25T01:00:00.000Z",
+        end: "2026-10-25T01:30:00.000Z",
+      },
+    },
+  ])(
+    "reads Google busy time for $scenario",
+    async ({ status, start, end, busy }) => {
+      await seedConnection();
+      const nango = fakeNango(async () =>
+        Response.json({
+          timeZone: "America/New_York",
+          items: [{ id: "other", status, start, end }],
+        }),
+      );
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).busy({
+          ...calendarInput,
+          from: busy.start,
+          to: busy.end,
+          excludeExternalId: "own-booking",
+        }),
+      ).resolves.toEqual([busy]);
+    },
+  );
+
+  it.each([undefined, "Not/AZone"])(
+    "rejects a Google local time without a usable event zone %s",
+    async (timeZone) => {
+      await seedConnection();
+      const nango = fakeNango(async () =>
+        Response.json({
+          timeZone: "America/New_York",
+          items: [
+            {
+              id: "other",
+              status: "confirmed",
+              start: { dateTime: "2026-03-01T10:00:00", timeZone },
+              end: { dateTime: "2026-03-01T10:30:00", timeZone },
+            },
+          ],
+        }),
+      );
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).busy({
+          ...calendarInput,
+          excludeExternalId: "own-booking",
+        }),
+      ).rejects.toThrow("Booking calendar is unavailable");
+    },
+  );
+
+  it.each([
+    {
       zone: "America/Sao_Paulo",
       start: "2018-11-04",
       end: "2018-11-05",
@@ -226,17 +310,36 @@ describe("booking calendar adapter", () => {
     );
   });
 
-  it("follows every Outlook page and ignores free and cancelled events", async () => {
+  it("follows every Outlook page and retains only blocking events", async () => {
     await seedConnection("outlook");
     const nango = fakeNango(async ({ path }) =>
       path.includes("skiptoken")
         ? Response.json({
             value: [
               {
+                start: { dateTime: "2026-03-01T00:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-02T00:00:00", timeZone: "UTC" },
+                isAllDay: true,
+                showAs: "workingElsewhere",
+                isCancelled: false,
+              },
+              {
                 start: { dateTime: "2026-03-01T12:00:00", timeZone: "UTC" },
                 end: { dateTime: "2026-03-01T13:00:00", timeZone: "UTC" },
                 showAs: "busy",
                 isCancelled: true,
+              },
+              {
+                start: { dateTime: "2026-03-01T13:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-01T14:00:00", timeZone: "UTC" },
+                showAs: "tentative",
+                isCancelled: false,
+              },
+              {
+                start: { dateTime: "2026-03-01T15:00:00", timeZone: "UTC" },
+                end: { dateTime: "2026-03-01T16:00:00", timeZone: "UTC" },
+                showAs: "oof",
+                isCancelled: false,
               },
             ],
           })
@@ -263,12 +366,96 @@ describe("booking calendar adapter", () => {
     const adapter = createBookingCalendarAdapter(env.DB, nango);
     const busy = await adapter.busy({ ...calendarInput, provider: "outlook" });
     expect(nango.proxy).toHaveBeenCalledTimes(2);
-    expect(busy).toHaveLength(1);
-    expect(busy[0]).toEqual({
-      start: "2026-03-01T00:00:00.000Z",
-      end: "2026-03-02T00:00:00.000Z",
-    });
+    expect(busy).toEqual([
+      { start: "2026-03-01T00:00:00.000Z", end: "2026-03-02T00:00:00.000Z" },
+      { start: "2026-03-01T13:00:00.000Z", end: "2026-03-01T14:00:00.000Z" },
+      { start: "2026-03-01T15:00:00.000Z", end: "2026-03-01T16:00:00.000Z" },
+    ]);
   });
+
+  it.each([
+    { externalId: null, sameConnection: true, looksUpMarker: true },
+    {
+      externalId: "stale-outlook-id",
+      sameConnection: true,
+      looksUpMarker: true,
+    },
+    {
+      externalId: "own-outlook-event",
+      sameConnection: true,
+      looksUpMarker: false,
+    },
+    {
+      externalId: "stale-outlook-id",
+      sameConnection: false,
+      looksUpMarker: false,
+    },
+  ])(
+    "excludes an Outlook event with saved ID $externalId only on the same connection ($sameConnection)",
+    async ({ externalId, sameConnection, looksUpMarker }) => {
+      await seedConnection("outlook");
+      const nango = fakeNango(async ({ path }) => {
+        if (path.startsWith("/v1.0/me/events?"))
+          return Response.json({
+            value: [
+              {
+                id: "own-outlook-event",
+                singleValueExtendedProperties: [
+                  {
+                    id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+                    value: "booking-outlook-move",
+                  },
+                ],
+              },
+            ],
+          });
+        const busy = {
+          isCancelled: false,
+          showAs: "busy",
+          start: { dateTime: "2026-03-01T10:00:00", timeZone: "UTC" },
+          end: { dateTime: "2026-03-01T10:30:00", timeZone: "UTC" },
+        };
+        return Response.json({
+          value: [
+            { ...busy, id: "own-outlook-event" },
+            {
+              ...busy,
+              id: "another-outlook-event",
+              start: { dateTime: "2026-03-01T10:15:00", timeZone: "UTC" },
+            },
+          ],
+        });
+      });
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).busy({
+          ...calendarInput,
+          provider: "outlook",
+          excludeEvent: {
+            provider: "outlook",
+            connectionId: sameConnection
+              ? localConnectionId
+              : "previous-connection",
+            bookingId: "booking-outlook-move",
+            externalId,
+          },
+        }),
+      ).resolves.toEqual([
+        ...(!sameConnection
+          ? [
+              {
+                start: "2026-03-01T10:00:00.000Z",
+                end: "2026-03-01T10:30:00.000Z",
+              },
+            ]
+          : []),
+        { start: "2026-03-01T10:15:00.000Z", end: "2026-03-01T10:30:00.000Z" },
+      ]);
+      const markerLookups = vi
+        .mocked(nango.proxy)
+        .mock.calls.filter(([{ path }]) => path.startsWith("/v1.0/me/events?"));
+      expect(markerLookups).toHaveLength(looksUpMarker ? 1 : 0);
+    },
+  );
 
   it("ignores interval details for Outlook events that cannot block a booking", async () => {
     await seedConnection("outlook");
@@ -277,6 +464,7 @@ describe("booking calendar adapter", () => {
         value: [
           { isCancelled: true, showAs: "busy" },
           { isCancelled: false, showAs: "free" },
+          { isCancelled: false, showAs: "workingElsewhere" },
           {
             id: "occupied",
             isCancelled: false,
@@ -1008,7 +1196,11 @@ describe("booking calendar adapter", () => {
       });
     }
     await seedConnection("outlook");
-    const outlook = fakeNango(async () => new Response(null, { status: 404 }));
+    const outlook = fakeNango(async ({ method }) =>
+      method === "DELETE"
+        ? new Response(null, { status: 404 })
+        : Response.json({ value: [] }),
+    );
     await expect(
       createBookingCalendarAdapter(env.DB, outlook).sync({
         ...input,
@@ -1112,11 +1304,70 @@ describe("booking calendar adapter", () => {
     expect(requests[2]?.body).not.toHaveProperty("attendees");
   });
 
-  it("recovers an Outlook create whose response was lost by finding its booking marker", async () => {
+  it.each(["GET", "PATCH"])(
+    "updates a moved Outlook event when the saved ID returns 404 on %s",
+    async (missingOn) => {
+      await seedConnection("outlook");
+      const nango = fakeNango(async ({ method, path }) => {
+        if (path.startsWith("/v1.0/me/events?"))
+          return Response.json({
+            value: [
+              {
+                id: "moved-outlook-event",
+                singleValueExtendedProperties: [
+                  {
+                    id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+                    value: "booking-outlook-update",
+                  },
+                ],
+              },
+            ],
+          });
+        if (path.startsWith("/v1.0/me/events/stale-outlook-id")) {
+          if (method === missingOn) return new Response(null, { status: 404 });
+          if (method === "GET")
+            return Response.json({ id: "stale-outlook-id" });
+        }
+        if (path.startsWith("/v1.0/me/events/moved-outlook-event"))
+          return Response.json({ id: "moved-outlook-event" });
+        throw new Error("Unexpected Outlook request");
+      });
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).sync({
+          ...calendarInput,
+          provider: "outlook",
+          id: "booking-outlook-update",
+          title: "Consultation",
+          startsAt: "2026-03-01T09:00:00Z",
+          endsAt: "2026-03-01T10:00:00Z",
+          externalId: "stale-outlook-id",
+          cancelled: false,
+        }),
+      ).resolves.toEqual({
+        externalId: "moved-outlook-event",
+        conference: noConference,
+      });
+      expect(nango.proxy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          method: "PATCH",
+          path: "/v1.0/me/events/moved-outlook-event",
+          body: expect.objectContaining({
+            start: { dateTime: "2026-03-01T09:00:00.000Z", timeZone: "UTC" },
+          }),
+        }),
+      );
+      expect(nango.proxy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ method: "POST" }),
+      );
+    },
+  );
+
+  it("recovers an Outlook create whose response was lost when its marker is on a later page", async () => {
     await seedConnection("outlook");
     const requests: Array<{ method: string; path: string; body?: unknown }> =
       [];
     let lookupCount = 0;
+    const nextPath = "/v1.0/me/events?$skiptoken=next";
     const nango = fakeNango(async ({ method, path, body }) => {
       requests.push({ method, path, body });
       if (path.startsWith("/v1.0/me/calendar?"))
@@ -1124,9 +1375,14 @@ describe("booking calendar adapter", () => {
           allowedOnlineMeetingProviders: ["teamsForBusiness"],
         });
       if (method === "POST") throw new Error("simulated lost create response");
-      if (method === "GET" && lookupCount++ === 0)
-        return Response.json({ value: [] });
-      if (method === "GET" && path.includes("filter"))
+      if (method === "GET" && path.includes("filter")) {
+        if (lookupCount++ === 0) return Response.json({ value: [] });
+        return Response.json({
+          value: [],
+          "@odata.nextLink": `https://graph.microsoft.com${nextPath}`,
+        });
+      }
+      if (method === "GET" && path === nextPath)
         return Response.json({
           value: [
             {
@@ -1167,9 +1423,11 @@ describe("booking calendar adapter", () => {
       "GET",
       "GET",
       "GET",
+      "GET",
       "PATCH",
     ]);
-    expect(requests[5]?.path).toContain(
+    expect(requests[5]?.path).toBe(nextPath);
+    expect(requests[6]?.path).toContain(
       "/v1.0/me/events/recovered-outlook-event?",
     );
     expect(decodeURIComponent(requests[1]?.path ?? "")).toContain(input.id);
@@ -1199,44 +1457,117 @@ describe("booking calendar adapter", () => {
     }
   });
 
-  it("cancels an Outlook event recovered by its marker when its ID was not persisted", async () => {
-    await seedConnection("outlook");
-    const requests: Array<{ method: string; path: string }> = [];
-    const nango = fakeNango(async ({ method, path }) => {
-      requests.push({ method, path });
-      if (method === "GET")
-        return Response.json({
-          value: [
-            {
-              id: "lost-outlook-event",
-              singleValueExtendedProperties: [
-                {
-                  id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
-                  value: "booking-outlook-cancel",
-                },
-              ],
-            },
-          ],
-        });
-      return new Response(null, { status: 204 });
-    });
-    const result = await createBookingCalendarAdapter(env.DB, nango).sync({
-      ...calendarInput,
-      provider: "outlook",
-      id: "booking-outlook-cancel",
-      title: "Service only",
-      startsAt: "2026-03-01T09:00:00Z",
-      endsAt: "2026-03-01T10:00:00Z",
-      externalId: null,
-      cancelled: true,
-    });
-    expect(result).toEqual({
-      externalId: "lost-outlook-event",
-      conference: null,
-    });
-    expect(requests.map(({ method }) => method)).toEqual(["GET", "DELETE"]);
-    expect(requests[1]?.path).toBe("/v1.0/me/events/lost-outlook-event");
-  });
+  it.each([null, "stale-outlook-id"])(
+    "cancels an Outlook event whose marker is on a later page when its saved ID is %s",
+    async (externalId) => {
+      await seedConnection("outlook");
+      const requests: Array<{ method: string; path: string }> = [];
+      const nextPath = "/v1.0/me/events?$skiptoken=next";
+      const nango = fakeNango(async ({ method, path }) => {
+        requests.push({ method, path });
+        if (method === "DELETE" && path === "/v1.0/me/events/stale-outlook-id")
+          return new Response(null, { status: 404 });
+        if (method === "GET" && path !== nextPath)
+          return Response.json({
+            value: [],
+            "@odata.nextLink": `https://graph.microsoft.com${nextPath}`,
+          });
+        if (method === "GET")
+          return Response.json({
+            value: [
+              {
+                id: "lost-outlook-event",
+                singleValueExtendedProperties: [
+                  {
+                    id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+                    value: "booking-outlook-cancel",
+                  },
+                ],
+              },
+            ],
+          });
+        return new Response(null, { status: 204 });
+      });
+      const result = await createBookingCalendarAdapter(env.DB, nango).sync({
+        ...calendarInput,
+        provider: "outlook",
+        id: "booking-outlook-cancel",
+        title: "Service only",
+        startsAt: "2026-03-01T09:00:00Z",
+        endsAt: "2026-03-01T10:00:00Z",
+        externalId,
+        cancelled: true,
+      });
+      expect(result).toEqual({
+        externalId: "lost-outlook-event",
+        conference: null,
+      });
+      expect(requests.map(({ method }) => method)).toEqual([
+        ...(externalId ? ["DELETE"] : []),
+        "GET",
+        "GET",
+        "DELETE",
+      ]);
+      expect(requests.at(-2)?.path).toBe(nextPath);
+      expect(requests.at(-1)?.path).toBe("/v1.0/me/events/lost-outlook-event");
+    },
+  );
+
+  it.each([
+    { scenario: "duplicate", externalId: null },
+    { scenario: "repeated page", externalId: null },
+    { scenario: "duplicate", externalId: "stale-outlook-id" },
+  ])(
+    "avoids cancelling a recovered Outlook event with saved ID $externalId when the lookup has a $scenario",
+    async ({ scenario, externalId }) => {
+      await seedConnection("outlook");
+      const nextPath = "/v1.0/me/events?$skiptoken=next";
+      const nextLink = `https://graph.microsoft.com${nextPath}`;
+      const candidate = {
+        id: "first-event",
+        singleValueExtendedProperties: [
+          {
+            id: "String {6f8d1c44-1ab2-4e1e-9e8f-0123456789ab} Name SaviaBookingId",
+            value: "booking-ambiguous",
+          },
+        ],
+      };
+      const nango = fakeNango(async ({ method, path }) => {
+        if (method === "DELETE")
+          return new Response(null, {
+            status: path === "/v1.0/me/events/stale-outlook-id" ? 404 : 204,
+          });
+        if (path !== nextPath)
+          return Response.json({
+            value: [candidate],
+            "@odata.nextLink": nextLink,
+          });
+        return scenario === "duplicate"
+          ? Response.json({ value: [{ ...candidate, id: "second-event" }] })
+          : Response.json({ value: [], "@odata.nextLink": nextLink });
+      });
+      await expect(
+        createBookingCalendarAdapter(env.DB, nango).sync({
+          ...calendarInput,
+          provider: "outlook",
+          id: "booking-ambiguous",
+          title: "Service",
+          startsAt: "2026-03-01T09:00:00Z",
+          endsAt: "2026-03-01T10:00:00Z",
+          externalId,
+          cancelled: true,
+        }),
+      ).rejects.toThrow(/unavailable/i);
+      const deletedPaths = vi
+        .mocked(nango.proxy)
+        .mock.calls.map(([request]) => request)
+        .filter(({ method }) => method === "DELETE")
+        .map(({ path }) => path);
+      expect(deletedPaths).toEqual(
+        externalId ? ["/v1.0/me/events/stale-outlook-id"] : [],
+      );
+    },
+  );
 
   it("writes a Zoom join link into the booking calendar event", async () => {
     await seedConnection();

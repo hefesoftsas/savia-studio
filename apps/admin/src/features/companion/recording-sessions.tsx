@@ -4,6 +4,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,10 @@ import {
 import { AudioLines, Download, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { ApiClient } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -53,7 +58,11 @@ export const TRANSCRIPT_LANGUAGES = [
 const languageName = (code: string) =>
   TRANSCRIPT_LANGUAGES.find((item) => item.code === code)?.name ?? code;
 export function RecordingSessions({ api }: { api: ApiClient }) {
-  const client = useMemo(() => new CompanionSessionsClient(api), [api]);
+  const sessionGeneration = useSessionGeneration();
+  const client = useMemo(
+    () => new CompanionSessionsClient(api),
+    [api, sessionGeneration],
+  );
   const t = useMessages(companionMessages);
   const locale = useAppLocale();
   const formatDate = (value: string) => {
@@ -66,9 +75,11 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       return value;
     }
   };
-  const [sessions, setSessions] = useState<RecordingSession[]>([]);
+  const [{ sessions, selected }, setList] = useState<{
+    sessions: RecordingSession[];
+    selected: string | null;
+  }>({ sessions: [], selected: null });
   const [cursor, setCursor] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
   const [loadedListClient, setLoadedListClient] =
     useState<CompanionSessionsClient | null>(null);
   const [successfulListClient, setSuccessfulListClient] =
@@ -76,50 +87,121 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
+  const scope = useRef({
+    client,
+    sessionGeneration,
+    mounted: true,
+    revision: 0,
+    changes: new Map<string, { name: string | null; revision: number }>(),
+  });
+  if (
+    scope.current.client !== client ||
+    scope.current.sessionGeneration !== sessionGeneration
+  )
+    scope.current = {
+      client,
+      sessionGeneration,
+      mounted: scope.current.mounted,
+      revision: 0,
+      changes: new Map(),
+    };
+  useEffect(() => {
+    scope.current.mounted = true;
+    return () => {
+      scope.current.mounted = false;
+    };
+  }, []);
   const hasCurrentScope = loadedListClient === client;
   const hasSuccessfulList = successfulListClient === client;
   const handleDetailDenied = useCallback(() => {
-    setSelected(null);
+    setList((previous) => ({ ...previous, selected: null }));
     setError(true);
   }, []);
+  const renderScope = scope.current;
+  const publishChange = (id: string, name: string | null) => {
+    if (
+      !renderScope.mounted ||
+      scope.current !== renderScope ||
+      getSessionGeneration() !== sessionGeneration
+    )
+      return;
+    if (name !== null && renderScope.changes.get(id)?.name === null) return;
+    renderScope.changes.set(id, { name, revision: ++renderScope.revision });
+    setList((previous) => {
+      if (name !== null)
+        return {
+          ...previous,
+          sessions: previous.sessions.map((item) =>
+            item.id === id ? { ...item, name } : item,
+          ),
+        };
+      const remaining = previous.sessions.filter((item) => item.id !== id);
+      return {
+        sessions: remaining,
+        selected:
+          previous.selected === id
+            ? (remaining[0]?.id ?? null)
+            : previous.selected,
+      };
+    });
+  };
   async function load(next?: string) {
     const version = ++generation.current;
     const hadCurrentScope = loadedListClient === client;
+    const requestScope = scope.current;
+    const revisionAtStart = requestScope.revision;
+    const isCurrent = () =>
+      version === generation.current &&
+      scope.current === requestScope &&
+      getSessionGeneration() === sessionGeneration;
     setLoading(true);
     setError(false);
     try {
       const result = await client.list(next);
-      if (version !== generation.current) return;
+      if (!isCurrent()) return;
+      // Keep changes that completed after this request started.
+      const currentRows = result.sessions.flatMap((item) => {
+        const change = requestScope.changes.get(item.id);
+        if (!change || change.revision <= revisionAtStart) return [item];
+        return change.name === null ? [] : [{ ...item, name: change.name }];
+      });
       setSuccessfulListClient(client);
-      setSessions((previous) =>
+      setList((previous) =>
         next
-          ? [
-              ...previous,
-              ...result.sessions.filter(
-                (item) => !previous.some((old) => old.id === item.id),
-              ),
-            ]
-          : result.sessions,
+          ? {
+              sessions: [
+                ...previous.sessions,
+                ...currentRows.filter(
+                  (item) =>
+                    !previous.sessions.some((old) => old.id === item.id),
+                ),
+              ],
+              selected: previous.sessions.length
+                ? previous.selected
+                : (currentRows[0]?.id ?? null),
+            }
+          : {
+              sessions: currentRows,
+              selected: currentRows.some(
+                (item) => item.id === previous.selected,
+              )
+                ? previous.selected
+                : (currentRows[0]?.id ?? null),
+            },
       );
+      requestScope.changes.clear();
       setCursor(result.cursor);
-      if (!next)
-        setSelected((current) =>
-          result.sessions.some((item) => item.id === current)
-            ? current
-            : (result.sessions[0]?.id ?? null),
-        );
     } catch (error) {
-      if (version === generation.current) {
+      if (isCurrent()) {
         setError(true);
         if (!hadCurrentScope || isReadAccessDenied(error)) {
-          setSessions([]);
+          setList({ sessions: [], selected: null });
           setCursor(null);
-          setSelected(null);
           setSuccessfulListClient(null);
         }
       }
     } finally {
-      if (version === generation.current) {
+      if (isCurrent()) {
         setLoading(false);
         setLoadedListClient(client);
       }
@@ -161,7 +243,7 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       )}
       {!hasCurrentScope || (loading && !sessions.length) ? (
         <p role="status">{t("Loading recordings…")}</p>
-      ) : !hasSuccessfulList ? null : !sessions.length ? (
+      ) : !hasSuccessfulList ? null : !sessions.length && !cursor ? (
         <div className="border-t py-12">
           <AudioLines
             className="mb-4 size-8 text-muted-foreground"
@@ -187,7 +269,10 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
                     aria-current={selected === item.id ? "true" : undefined}
                     onClick={() => {
                       setError(false);
-                      setSelected(item.id);
+                      setList((previous) => ({
+                        ...previous,
+                        selected: item.id,
+                      }));
                     }}
                   >
                     <span className="block break-words font-medium">
@@ -227,20 +312,8 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
               initial={session}
               client={client}
               onReadDenied={handleDetailDenied}
-              onRenamed={(id, name) =>
-                setSessions((previous) =>
-                  previous.map((item) =>
-                    item.id === id ? { ...item, name } : item,
-                  ),
-                )
-              }
-              onDeleted={(id) => {
-                const remaining = sessions.filter((item) => item.id !== id);
-                setSessions(remaining);
-                setSelected((current) =>
-                  current === id ? (remaining[0]?.id ?? null) : current,
-                );
-              }}
+              onRenamed={publishChange}
+              onDeleted={(id) => publishChange(id, null)}
             />
           )}
         </div>
@@ -278,34 +351,14 @@ function SessionDetail({
   const [retranscribeAck, setRetranscribeAck] = useState(false);
   const inFlight = useRef(false),
     mounted = useRef(true);
-  const nameRevision = useRef(0);
+  const detailRevision = useRef(0);
+  const isProcessing = useEffectEvent(() => active(session));
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    const abort = new AbortController();
-    const revision = nameRevision.current;
-    setSession(initial);
-    setEditing(false);
-    setDraftName(initial.name);
-    setRenameError(false);
-    void client
-      .get(initial.id, abort.signal)
-      .then((next) => {
-        if (!abort.signal.aborted && revision === nameRevision.current)
-          setSession(next);
-      })
-      .catch((error) => {
-        if (!abort.signal.aborted) {
-          if (isReadAccessDenied(error)) onReadDenied();
-          else setError(true);
-        }
-      });
-    return () => abort.abort();
-  }, [initial, client, onReadDenied]);
   useEffect(() => {
     if (!editing) setDraftName(session.name);
   }, [session.name, editing]);
@@ -318,38 +371,39 @@ function SessionDetail({
   const switchLanguage =
     savedTranscripts > 0 && language !== currentJobLanguage;
   useEffect(() => {
-    if (!running) return;
     const abort = new AbortController();
-    let inFlight = false;
+    let pendingRevision: number | undefined;
     const refresh = async () => {
-      if (abort.signal.aborted || inFlight) return;
-      inFlight = true;
+      const revision = detailRevision.current;
+      if (abort.signal.aborted || pendingRevision === revision) return;
+      pendingRevision = revision;
       try {
         const next = await client.get(initial.id, abort.signal);
-        if (!abort.signal.aborted) {
+        if (!abort.signal.aborted && revision === detailRevision.current) {
           setSession(next);
           setError(false);
         }
       } catch (error) {
-        if (!abort.signal.aborted) {
-          if (isReadAccessDenied(error)) {
-            onReadDenied();
-            return;
-          }
-          setError(true);
-        }
+        if (abort.signal.aborted) return;
+        if (isReadAccessDenied(error)) onReadDenied();
+        else if (revision === detailRevision.current) setError(true);
       } finally {
-        inFlight = false;
+        if (pendingRevision === revision) pendingRevision = undefined;
       }
     };
     const refreshVisible = () => {
-      if (document.visibilityState !== "hidden" && navigator.onLine)
+      if (
+        isProcessing() &&
+        document.visibilityState !== "hidden" &&
+        navigator.onLine
+      )
         void refresh();
     };
-    // A row already active when opened gets one catch-up read. A status
-    // returned directly from the user's own process/cancel action is current
-    // and should not be immediately overwritten by a racing GET.
-    if (active(initial)) void refresh();
+    // An updated list row triggers a fresh detail read. Keep the displayed
+    // detail until that read completes because the list may predate an action.
+    setEditing(false);
+    setRenameError(false);
+    void refresh();
     window.addEventListener("focus", refreshVisible);
     window.addEventListener("online", refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
@@ -359,7 +413,7 @@ function SessionDetail({
       window.removeEventListener("online", refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
-  }, [client, initial, onReadDenied, running]);
+  }, [client, initial, onReadDenied]);
   async function run(cancel: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -375,6 +429,7 @@ function SessionDetail({
             switchLanguage && retranscribeAck,
           );
       if (mounted.current) {
+        detailRevision.current++;
         setSession(next);
       }
     } catch {
@@ -414,12 +469,12 @@ function SessionDetail({
     setRenameError(false);
     try {
       const next = await client.rename(session.id, trimmed);
+      onRenamed(next.id, next.name);
       if (mounted.current) {
-        nameRevision.current++;
+        detailRevision.current++;
         setSession(next);
         setDraftName(next.name);
         setEditing(false);
-        onRenamed(next.id, next.name);
       }
     } catch {
       if (mounted.current) setRenameError(true);
@@ -433,10 +488,8 @@ function SessionDetail({
     setDeleteError(false);
     try {
       await client.remove(session.id);
-      if (mounted.current) {
-        setDeleteOpen(false);
-        onDeleted(session.id);
-      }
+      if (mounted.current) setDeleteOpen(false);
+      onDeleted(session.id);
     } catch {
       if (mounted.current) setDeleteError(true);
     } finally {
@@ -445,7 +498,7 @@ function SessionDetail({
   }
   return (
     <article className="min-w-0">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         {editing ? (
           <div className="min-w-0 flex-1">
             <label className="block text-sm font-medium">
@@ -500,7 +553,7 @@ function SessionDetail({
           </div>
         ) : (
           <>
-            <div className="min-w-0">
+            <div className="min-w-0 grow basis-56">
               <h2 className="break-words text-xl font-semibold">
                 {session.name}
               </h2>
@@ -520,7 +573,7 @@ function SessionDetail({
                 })()}
               </time>
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex max-w-full flex-wrap gap-2">
               <Button
                 size="sm"
                 variant="outline"

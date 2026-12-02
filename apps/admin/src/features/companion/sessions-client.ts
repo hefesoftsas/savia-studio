@@ -1,5 +1,5 @@
 import { encodeStoredZipBlob } from "@savia/plugin-authoring/zip";
-import { ApiClient } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
 import type { RecordingNotes } from "./client";
 const FULL_AUDIO_REQUEST_TIMEOUT_MS = 60_000;
 export type SessionChunk = {
@@ -70,8 +70,17 @@ export class CompanionSessionsClient {
       name,
     });
   }
-  remove(id: string): Promise<void> {
-    return this.api.delete(`/v1/companion/sessions/${encodeURIComponent(id)}`);
+  async remove(id: string): Promise<void> {
+    try {
+      await this.api.delete(`/v1/companion/sessions/${encodeURIComponent(id)}`);
+    } catch (failure) {
+      if (
+        !(failure instanceof ApiClientError) ||
+        failure.status !== 404 ||
+        failure.code !== "SESSION_NOT_FOUND"
+      )
+        throw failure;
+    }
   }
   async audio(
     id: string,

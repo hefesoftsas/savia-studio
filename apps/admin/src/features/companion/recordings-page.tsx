@@ -14,6 +14,9 @@ import {
   Trash2,
 } from "lucide-react";
 import type { AppServices } from "@/app-services";
+import { ApiClientError } from "@/api/api-client";
+import { useSessionReadsPaused } from "@/auth/logout-progress";
+import { useSessionGeneration } from "@/auth/session-scope";
 import { Button } from "@/components/ui/button";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
@@ -41,6 +44,12 @@ import {
   type ProcessingFailure,
   type ProviderFailure,
 } from "./provider-error";
+
+function isRecordingBusy(error: unknown) {
+  return (
+    error instanceof ApiClientError && error.code === "PROCESSING_CONFLICT"
+  );
+}
 
 const RecordingAssistant = lazy(() =>
   import("../assistant/recording-assistant").then((module) => ({
@@ -127,14 +136,29 @@ function AudioFilesPage({
     () => supplied ?? new CompanionRecordingsClient(services!.apiClient),
     [services?.apiClient, supplied],
   );
+  const sessionGeneration = useSessionGeneration();
+  const readsPaused = useSessionReadsPaused();
+  const [clientScope, setClientScope] = useState({ client, generation: 0 });
+  if (clientScope.client !== client)
+    setClientScope({ client, generation: clientScope.generation + 1 });
+
+  // Unmount the previous library and release any live microphone capture.
+  if (readsPaused) return null;
+  return (
+    <AudioFilesLibrary
+      key={`${sessionGeneration}:${clientScope.generation}`}
+      client={client}
+    />
+  );
+}
+
+function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
   const t = useMessages(companionMessages),
     locale = useAppLocale();
   const [recordings, setRecordings] = useState<Recording[]>([]),
     [cursor, setCursor] = useState<string | null>(null);
-  const [loadedListClient, setLoadedListClient] =
-    useState<CompanionRecordingsClient | null>(null);
-  const [successfulListClient, setSuccessfulListClient] =
-    useState<CompanionRecordingsClient | null>(null);
+  const [hasCurrentList, setHasCurrentList] = useState(false);
+  const [hasSuccessfulList, setHasSuccessfulList] = useState(false);
   const [selected, setSelected] = useState<Recording | null>(null),
     [notes, setNotes] = useState<RecordingNotes | null>(null);
   const [audio, setAudio] = useState<string | null>(null),
@@ -157,8 +181,6 @@ function AudioFilesPage({
   const mounted = useRef(true),
     inFlight = useRef(false);
   const listGeneration = useRef(0);
-  const hasCurrentList = loadedListClient === client;
-  const hasSuccessfulList = successfulListClient === client;
   const source = (r: Recording) =>
     r.name ??
     t(
@@ -178,43 +200,57 @@ function AudioFilesPage({
     });
   const load = async (next?: string) => {
     const request = ++listGeneration.current;
-    const hadCurrentList = loadedListClient === client;
+    const hadCurrentList = hasCurrentList;
+    const isCurrent = () =>
+      mounted.current && request === listGeneration.current;
     setLoading(true);
     setError(null);
     try {
-      let result = await client.list(next);
+      // Refill the visible portion on refresh so selection can survive beyond
+      // the first server page.
+      const minimumRows =
+        !next && hadCurrentList ? Math.max(1, recordings.length) : 1;
+      const refreshed = new Map<string, Recording>();
       const visited = new Set<string>();
-      while (!result.recordings.length && result.cursor && visited.size < 20) {
-        if (visited.has(result.cursor))
+      let pageCursor = next;
+      let pagesWithoutNewRows = 0;
+      do {
+        if (pageCursor) visited.add(pageCursor);
+        const page = await client.list(pageCursor);
+        if (!isCurrent()) return;
+        if (page.cursor && visited.has(page.cursor))
           throw new Error("Recording pagination did not advance");
-        visited.add(result.cursor);
-        result = await client.list(result.cursor);
-      }
-      if (!mounted.current || request !== listGeneration.current) return;
-      setSuccessfulListClient(client);
+        const previousSize = refreshed.size;
+        for (const recording of page.recordings)
+          refreshed.set(recording.id, recording);
+        pagesWithoutNewRows =
+          refreshed.size === previousSize ? pagesWithoutNewRows + 1 : 0;
+        pageCursor = page.cursor ?? undefined;
+      } while (
+        pageCursor &&
+        refreshed.size < minimumRows &&
+        pagesWithoutNewRows <= 20
+      );
+      const rows = [...refreshed.values()];
+      setHasSuccessfulList(true);
       setRecordings((previous) =>
         next
           ? [
               ...previous,
-              ...result.recordings.filter(
-                (r) => !previous.some((p) => p.id === r.id),
-              ),
+              ...rows.filter((r) => !previous.some((p) => p.id === r.id)),
             ]
-          : result.recordings,
+          : rows,
       );
-      setCursor(result.cursor);
+      setCursor(pageCursor ?? null);
       if (!next) setDetailRevision((value) => value + 1);
-      if (next)
-        setSelected((current) => current ?? result.recordings[0] ?? null);
+      if (next) setSelected((current) => current ?? rows[0] ?? null);
       if (!next)
         setSelected(
           (current) =>
-            result.recordings.find((r) => r.id === current?.id) ??
-            result.recordings[0] ??
-            null,
+            rows.find((r) => r.id === current?.id) ?? rows[0] ?? null,
         );
     } catch (e) {
-      if (mounted.current && request === listGeneration.current) {
+      if (isCurrent()) {
         setError(
           e instanceof Error ? e.message : t("Unable to load recordings."),
         );
@@ -224,7 +260,7 @@ function AudioFilesPage({
           setSelected(null);
           setAudio(null);
           setNotes(null);
-          setSuccessfulListClient(null);
+          setHasSuccessfulList(false);
         }
         if (isReadAccessDenied(e)) {
           setUploadOpen(false);
@@ -232,9 +268,9 @@ function AudioFilesPage({
         }
       }
     } finally {
-      if (mounted.current && request === listGeneration.current) {
+      if (isCurrent()) {
         setLoading(false);
-        setLoadedListClient(client);
+        setHasCurrentList(true);
       }
     }
   };
@@ -317,14 +353,20 @@ function AudioFilesPage({
       setRecordings(remaining);
       setSelected(remaining[0] ?? null);
       setDeleteOpen(false);
-    } catch {
+    } catch (error) {
       if (mounted.current) {
         setDeleteOpen(false);
-        setError(t("Unable to delete this recording. Try again."));
+        setError(
+          isRecordingBusy(error)
+            ? t("Another request is using this recording. Try again shortly.")
+            : t("Unable to delete this recording. Try again."),
+        );
       }
     } finally {
-      inFlight.current = false;
-      if (mounted.current) setDeleting(false);
+      if (mounted.current) {
+        inFlight.current = false;
+        setDeleting(false);
+      }
     }
   };
   const generate = async () => {
@@ -345,6 +387,12 @@ function AudioFilesPage({
       }
     } catch (error) {
       if (mounted.current) {
+        if (isRecordingBusy(error)) {
+          setError(
+            t("Another request is using this recording. Try again shortly."),
+          );
+          return;
+        }
         setError(readProviderFailure(error) ?? processingFailure);
         const partial = await client.notes(selected.id).catch(() => null);
         if (mounted.current && partial) {
@@ -353,8 +401,10 @@ function AudioFilesPage({
         }
       }
     } finally {
-      inFlight.current = false;
-      if (mounted.current) setProcessing(false);
+      if (mounted.current) {
+        inFlight.current = false;
+        setProcessing(false);
+      }
     }
   };
   return (

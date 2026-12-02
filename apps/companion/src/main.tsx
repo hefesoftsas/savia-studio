@@ -10,6 +10,8 @@ import React, {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   apiOrigin as validateApiOrigin,
   companionRequest,
@@ -47,6 +49,20 @@ const empty: CaptureStatus = {
 };
 const DEFAULT_API_ORIGIN = "https://savia-preview.hefesoft.com";
 const DEFAULT_APP_ORIGIN = "https://savia-preview.hefesoft.com";
+
+type SessionUploadResponse = {
+  id: string;
+  state: "uploading" | "ready";
+  durationSeconds: number | null;
+  chunks: {
+    source: Source;
+    sequence: number;
+    startSeconds: number;
+    bytes: number;
+    format: string;
+    sha256: string;
+  }[];
+};
 
 function recordingReviewHref(value: string): string | null {
   try {
@@ -535,32 +551,74 @@ function App() {
         });
         sessionNameDirty.current = false;
       }
-      const session = await companionRequest<{
-        state: string;
-        chunks: { source: string; sequence: number }[];
-      }>(apiOrigin, token, "sessioncreate", {
-        id: meetingId,
-        name: trimmedName,
-        sources: [...new Set(meeting.chunks.map((chunk) => chunk.source))],
-        consent: true,
-      });
+      const session = await companionRequest<SessionUploadResponse>(
+        apiOrigin,
+        token,
+        "sessioncreate",
+        {
+          id: meetingId,
+          name: trimmedName,
+          sources: [...new Set(meeting.chunks.map((chunk) => chunk.source))],
+          consent: true,
+        },
+      );
+      const savedAudioConflict = () =>
+        localizedOperationError(
+          "Saved audio differs from this draft. Review the saved session in Savia.",
+        );
+      if (session.id !== meetingId) throw savedAudioConflict();
+      const chunkKey = ({
+        source,
+        sequence,
+      }: {
+        source: Source;
+        sequence: number;
+      }) => `${source}:${sequence}`;
+      const readChunk = ({
+        source,
+        sequence,
+      }: LocalMeeting["chunks"][number]) =>
+        native<{ base64: string; format: "ogg" }>("read_capture_chunk", {
+          sessionId: meetingId,
+          source,
+          sequence,
+        });
+      const localChunks = new Map(
+        meeting.chunks.map((chunk) => [chunkKey(chunk), chunk]),
+      );
+      const savedChunks = new Set<string>();
+      // Confirm the previously saved part of the recording before appending audio.
+      for (const saved of session.chunks) {
+        const key = chunkKey(saved);
+        const local = localChunks.get(key);
+        if (
+          !local ||
+          savedChunks.has(key) ||
+          local.startSeconds !== saved.startSeconds ||
+          local.bytes !== saved.bytes
+        )
+          throw savedAudioConflict();
+        const audio = await readChunk(local);
+        const bytes = Uint8Array.from(atob(audio.base64), (character) =>
+          character.charCodeAt(0),
+        );
+        if (
+          audio.format !== saved.format ||
+          bytes.length !== saved.bytes ||
+          bytesToHex(sha256(bytes)) !== saved.sha256
+        )
+          throw savedAudioConflict();
+        savedChunks.add(key);
+      }
+      if (
+        session.state === "ready" &&
+        savedChunks.size !== meeting.chunks.length
+      )
+        throw savedAudioConflict();
       let uploaded = 0;
       for (const chunk of meeting.chunks) {
-        if (
-          !session.chunks.some(
-            (saved) =>
-              saved.source === chunk.source &&
-              saved.sequence === chunk.sequence,
-          )
-        ) {
-          const audio = await native<{ base64: string; format: "ogg" }>(
-            "read_capture_chunk",
-            {
-              sessionId: meetingId,
-              source: chunk.source,
-              sequence: chunk.sequence,
-            },
-          );
+        if (!savedChunks.has(chunkKey(chunk))) {
+          const audio = await readChunk(chunk);
           await companionRequest(apiOrigin, token, "sessionchunk", {
             sessionId: meetingId,
             payload: {
@@ -579,20 +637,38 @@ function App() {
           }),
         );
       }
-      await companionRequest(apiOrigin, token, "sessionfinalize", {
-        sessionId: meetingId,
-        payload: {
-          expectedChunks: meeting.chunks.length,
-          durationSeconds: Math.min(
-            3600,
-            Math.max(
-              ...meeting.chunks.map(
-                (chunk) => chunk.startSeconds + chunk.durationSeconds,
-              ),
-            ),
+      const durationSeconds = Math.min(
+        3600,
+        Math.max(
+          ...meeting.chunks.map(
+            (chunk) => chunk.startSeconds + chunk.durationSeconds,
           ),
+        ),
+      );
+      const finalized = await companionRequest<SessionUploadResponse>(
+        apiOrigin,
+        token,
+        "sessionfinalize",
+        {
+          sessionId: meetingId,
+          payload: {
+            expectedChunks: meeting.chunks.length,
+            durationSeconds,
+          },
         },
-      });
+      );
+      if (
+        !finalized ||
+        finalized.id !== meetingId ||
+        finalized.state !== "ready" ||
+        finalized.durationSeconds !== durationSeconds ||
+        !Array.isArray(finalized.chunks) ||
+        finalized.chunks.length !== meeting.chunks.length
+      ) {
+        throw localizedOperationError(
+          "Upload confirmation is incomplete. Review the session in Savia before retrying.",
+        );
+      }
       await native<void>("meeting_mark_uploaded", {
         sessionId: meetingId,
         origin: validateApiOrigin(apiOrigin),

@@ -588,12 +588,13 @@ export function registerBookingRoutes(
       ? await readBooking(db, tenantId, exceptId)
       : null;
     const excludeEvent =
-      currentBooking?.calendar_provider &&
-      currentBooking.external_id &&
+      currentBooking?.principal_id === principalId &&
+      currentBooking.calendar_provider &&
       currentBooking.calendar_connection_id
         ? {
+            bookingId: currentBooking.id,
             provider: currentBooking.calendar_provider,
-            id: currentBooking.external_id,
+            externalId: currentBooking.external_id,
             connectionId: currentBooking.calendar_connection_id,
           }
         : undefined;
@@ -607,10 +608,7 @@ export function registerBookingRoutes(
             connectionId: grant.connection_id,
             from,
             to,
-            ...(excludeEvent?.provider === grant.provider &&
-            excludeEvent.connectionId === grant.connection_id
-              ? { excludeExternalId: excludeEvent.id }
-              : {}),
+            excludeEvent,
           })),
         );
       } catch {
@@ -1901,16 +1899,17 @@ export function registerBookingRoutes(
         return c.json({ data: await reservationView(db, row) });
       const startsAt = new Date(requestedStart).toISOString();
       const result = await slots(
-          { tenantId: row.tenant_id, settings: state.settings },
-          {
-            serviceId: row.service_id,
-            professionalId: row.professional_id,
-            date: dateInZone(startsAt, state.settings.timeZone),
-          },
-          row,
-          true,
-        ),
-        selected = result.slots.find((s) => s.startsAt === startsAt);
+        { tenantId: row.tenant_id, settings: state.settings },
+        {
+          serviceId: row.service_id,
+          professionalId: row.professional_id,
+          date: dateInZone(startsAt, state.settings.timeZone),
+        },
+        row,
+        true,
+      );
+      cutoff(row, state.settings);
+      const selected = result.slots.find((s) => s.startsAt === startsAt);
       if (!selected) {
         const start = Date.parse(startsAt);
         const end =

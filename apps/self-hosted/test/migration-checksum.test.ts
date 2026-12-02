@@ -20,6 +20,10 @@ const previousFlowsChecksums = new Map([
     "0058_savia_flows_native_causation.sql",
     "b358d11b71f37983bbae64bdc8b764281bd1973b8f1996fc99ef918d41f76a92",
   ],
+  [
+    "0063_savia_flows_reserved_alias.sql",
+    "5b73e71c228e2a9a5aa359dbfadd34258ee40b66bd044aa69f959e0db441f509",
+  ],
 ]);
 
 function checksum(directory: string) {

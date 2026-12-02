@@ -71,14 +71,28 @@ before saving from keychain write/read failure and audio-helper startup failure.
 ## Upload and workspace isolation
 
 A recording session has a stable UUID, owner, selected workspace, sources and an
-immutable timeline. Upload requires consent and `recordings:upload`. Create is
-idempotent for identical metadata; clients compare saved segment identities and
-send only pending audio. Each independently validated Ogg or M4A segment has an
-actual byte count, SHA-256, source, sequence, start and duration. Conflicting retries
-are rejected. Finalization checks declared counts, contiguous sequences and
-non-overlap within each source. M4A timelines tolerate at most 100 ms of AAC
-container padding at a boundary; Ogg tolerance is 1 ms. Declared session duration
-never exceeds 3,600 seconds. Incomplete uploads cannot be processed.
+immutable timeline. Upload requires consent and `recordings:upload`. Retrying
+with the same session UUID and source list in the same owner and workspace scope
+returns the saved title and upload progress, even after a rename. Clients compare
+saved segment identities and send only pending audio. Each independently validated
+Ogg or M4A segment has an actual byte count, SHA-256, source, sequence, start and
+duration. When resuming, the desktop and mobile apps check the SHA-256 of every
+saved segment against the local draft before sending pending audio. A mismatch
+stops the upload and leaves the draft available locally.
+The mobile app shares one cancellation signal across creation, segment upload
+and finalization. A cancelled request can be reconciled on an explicit retry
+using the same session UUID.
+Desktop and mobile keep the local draft until Savia confirms the submitted
+session, its segment count and its duration.
+
+Conflicting retries are rejected. An exact retry still succeeds if the
+session was finalized in the meantime. A new segment racing with finalization is
+discarded if the finalized session has no reference to its audio. If storage
+cleanup fails, retrying the segment can finish cleanup. Finalization checks declared
+counts, contiguous sequences and non-overlap within each source. M4A timelines
+tolerate at most 100 ms of AAC container padding at a boundary; Ogg tolerance is
+1 ms. Declared session duration never exceeds 3,600 seconds. Incomplete uploads
+cannot be processed.
 
 R2 is authoritative for session manifests, immutable audio and job results.
 Owner/workspace namespaces and scopes apply to every read and write. No public
@@ -99,6 +113,9 @@ each session one operation per visit, instead of letting the first long recordin
 consume every step while later sessions wait. Small queues can complete multiple
 sweeps within one invocation. Concurrent scans use compare-and-swap to advance
 the checkpoint.
+
+If the initial queue entry could not be written, opening or refreshing the
+session details repairs the entry for the already authorized processing run.
 
 The checkpoint is a scan position, not a completion acknowledgment. Entries remain
 until their processing run terminates. A crash, active lease, temporary read error,
@@ -127,20 +144,25 @@ Transcripts persist after each segment. Summaries reduce bounded transcript grou
 and preserve structured decisions, actions and open questions before final output.
 Progress survives browser closure and backend restarts. Cancellation stops future
 submissions, preserves saved results and does not undo a request already submitted.
+The admin review keeps a confirmed start or cancellation visible when an earlier
+refresh arrives late.
 A provider timeout or crash after submission enters `needs_attention`; the system
 does not automatically repeat a possibly billable request. A new explicit retry
 requires renewed consent and acknowledgment of possible additional charges.
 Each processing run has its own queue identity so cleanup of an older run cannot
 remove a later retry.
 
-Transcription first tries automatic language detection (`auto`, the default for
-new runs). The processing request accepts an optional `language`: `auto` or a
-two-letter code (for example `en`, `pt`, `fr`, `de`, `it`). An explicit user
+Transcription defaults to automatic language detection (`auto`) when processing
+starts for the first time. The optional `language` accepts `auto` or a two-letter
+code (for example `en`, `pt`, `fr`, `de`, `it`). An explicit user
 choice is stored on the job, used for every chunk, and always wins over
-detection; the summary follows the transcript language. Switching language
-after transcripts exist requires explicit `retranscribe` consent, replaces
-saved transcripts and summaries, and may be billed again. Short audio-file
-notes accept the same `language`/`retranscribe` options.
+detection. The summary follows the transcript language. Later requests that
+omit `language` keep the saved choice. The language can change between processing
+steps. Switching language after transcripts exist requires explicit
+`retranscribe` consent, replaces saved transcripts and summaries, and may be
+billed again. Cancelled jobs and jobs that need attention also require
+`retryAmbiguous` when switching language. Short audio-file notes accept the same
+`language` and `retranscribe` options.
 
 ## Session names
 
@@ -151,6 +173,9 @@ editing before upload. Any owner with `recordings:upload` can rename a
 session later with `PATCH /v1/companion/sessions/{id}` (`{name: 1..255 chars}`;
 see the generated OpenAPI/Scalar Companion group for the exact contract);
 admin and mobile review screens expose a rename action.
+In the admin review screen, a completed rename updates the session list even if
+you switch to another session while the save is in progress.
+A completed deletion also updates the list if a refresh is still in progress.
 
 When summary processing completes, a session whose name is still a generic
 default (`Recording <hex>`, localized variants, or `Recording.m4a`) is
@@ -220,10 +245,16 @@ external messages automatically.
 Any owner with `recordings:delete` can permanently delete a session with
 `DELETE /v1/companion/sessions/{id}` (see the generated OpenAPI/Scalar
 Companion group for the exact contract); the admin review screen exposes a
-delete action with confirmation. Deletion removes the manifest, every audio
-chunk and the pending job-schedule entry for that owner/workspace namespace;
-cross-workspace deletes return 404. It does not discard the local Companion
-draft or revoke provider usage already billed.
+delete action with confirmation. Deletion removes the recording data, every
+audio chunk and the pending job-schedule entry for that owner/workspace.
+Cross-workspace deletes return 404. The local Companion draft and billed
+provider usage are unaffected.
+
+Retry an interrupted deletion from the review screen. Savia resumes cleaning
+up any audio still stored for the session in that workspace. If the session
+was already removed, the screen closes the dialog and updates the list. Savia
+retains a small deletion marker that prevents reuse of the old session ID.
+To upload a local recording again, create a session with a new ID.
 
 ## Validation and limits
 

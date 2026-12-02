@@ -34,6 +34,13 @@ const postgresMigrationChecksumGroups = [
       "5f4ef047bf69392003eee30497692a04dd8eb5fa32a2aeeb1975a04022e56922",
     ]),
   },
+  {
+    filename: "0063_savia_flows_reserved_alias.sql",
+    checksums: new Set([
+      "5b73e71c228e2a9a5aa359dbfadd34258ee40b66bd044aa69f959e0db441f509",
+      "049f1acb203749a81c379b2dcd036a58746c169da6a8a2c89bfe7bb4b2e05005",
+    ]),
+  },
 ];
 
 export function migrationChecksumMatches(

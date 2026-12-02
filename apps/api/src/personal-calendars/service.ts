@@ -2,7 +2,6 @@ import {
   calendarLimits,
   calendarPreferencesSchema,
   createCalendarSourceSchema,
-  type CalendarOccurrence,
   type CalendarPreferences,
   type CalendarRange,
   type CalendarSource,
@@ -12,10 +11,10 @@ import {
 } from "@savia/studio-shared/calendar-contracts";
 import { CalendarCipher } from "./cipher";
 import {
-  CalendarSourceInputError,
   CalendarSourceNotFoundError,
   PersonalCalendarRepository,
   type StoredCalendarPayload,
+  type StoredCalendarSource,
   type StoredCalendarValidators,
 } from "./repository";
 import { expandCalendar, validateCalendar, CalendarIcalError } from "./ical";
@@ -31,6 +30,13 @@ export class PersonalCalendarServiceError extends Error {
     this.name = "PersonalCalendarServiceError";
   }
 }
+
+type CalendarSnapshot = {
+  payload: StoredCalendarPayload;
+  lastSyncedAt: string | null;
+  timeZone: string;
+  error: string | null;
+};
 
 export class PersonalCalendarService {
   private readonly repository: PersonalCalendarRepository;
@@ -59,7 +65,7 @@ export class PersonalCalendarService {
     let lastSyncedAt: string | null = null;
     if (input.kind === "import") {
       try {
-        validateCalendar(input.content);
+        validateCalendar(input.content, input.timeZone);
       } catch (error) {
         throw new CalendarIcalError(
           error instanceof Error
@@ -78,7 +84,7 @@ export class PersonalCalendarService {
         throw new CalendarTransportError(
           "The new calendar subscription did not return a valid calendar.",
         );
-      validateCalendar(fetched.content);
+      validateCalendar(fetched.content, input.timeZone);
       payload = { url: url.href, content: fetched.content };
       validators = fetched.validators;
       lastSyncedAt = new Date().toISOString();
@@ -124,88 +130,35 @@ export class PersonalCalendarService {
     }
     // This owner-scoped lookup deliberately precedes any decryption or fetch.
     const stored = await this.repository.readPrivate(principalId, sourceId);
-    let payload = stored.payload;
-    let validators = stored.validators;
-    let lastSyncedAt = stored.row.last_synced_at;
-    let sourceTimeZone = stored.row.time_zone;
-    let stale = false;
-    let error: string | null = null;
+    const lastSyncedAt = stored.row.last_synced_at;
     const shouldRefresh =
       stored.row.kind === "subscription" &&
       (range.refresh === true ||
         !lastSyncedAt ||
         Date.now() - Date.parse(lastSyncedAt) >= calendarLimits.freshnessMs);
-    if (shouldRefresh) {
-      try {
-        if (!payload.url)
-          throw new CalendarTransportError(
-            "The saved subscription address is missing.",
-          );
-        const fetched = await fetchCalendar({
-          url: payload.url,
-          validators,
-          fetcher: this.options.fetcher,
-        });
-        const refreshed =
-          fetched.status === 304
-            ? payload
-            : { url: payload.url, content: fetched.content! };
-        if (fetched.status === 200) validateCalendar(refreshed.content);
-        const syncedAt = new Date().toISOString();
-        const saved =
-          fetched.status === 304
-            ? await this.repository.saveValidatorsAfterNotModified({
-                principalId,
-                sourceId,
-                expectedRevision: stored.row.revision,
-                validators: fetched.validators,
-                syncedAt,
-              })
-            : await this.repository.replaceAfterRefresh({
-                principalId,
-                sourceId,
-                expectedRevision: stored.row.revision,
-                payload: refreshed,
-                validators: fetched.validators,
-                syncedAt,
-              });
-        if (saved) {
-          payload = refreshed;
-          validators = fetched.validators;
-          lastSyncedAt = syncedAt;
-        } else {
-          const currentRow = await this.repository.get(principalId, sourceId);
-          if (!currentRow) throw new CalendarSourceNotFoundError();
-          const current = await this.repository.readPrivate(
-            principalId,
-            sourceId,
-          );
-          payload = current.payload;
-          validators = current.validators;
-          lastSyncedAt = current.row.last_synced_at;
-          sourceTimeZone = current.row.time_zone;
-          stale = true;
-          error = "The calendar source changed during synchronization.";
-        }
-      } catch (cause) {
-        if (cause instanceof CalendarSourceNotFoundError) throw cause;
-        stale = true;
-        error =
-          cause instanceof CalendarIcalError ||
-          cause instanceof CalendarTransportError
-            ? cause.message
-            : "The calendar feed could not be refreshed.";
-      }
-    }
+    const snapshot = shouldRefresh
+      ? await this.synchronize(stored)
+      : {
+          payload: stored.payload,
+          lastSyncedAt,
+          timeZone: stored.row.time_zone,
+          error: null,
+        };
+
     try {
-      const data = expandCalendar(payload.content, {
-        sourceId: sourceId,
+      const data = expandCalendar(snapshot.payload.content, {
+        sourceId,
         from: range.from,
         to: range.to,
-        timeZone: sourceTimeZone,
+        timeZone: snapshot.timeZone,
         allDayInSourceTimeZone: range.allDayInSourceTimeZone,
       });
-      return { data, stale, error, lastSyncedAt };
+      return {
+        data,
+        stale: snapshot.error !== null,
+        error: snapshot.error,
+        lastSyncedAt: snapshot.lastSyncedAt,
+      };
     } catch (cause) {
       if (cause instanceof CalendarIcalError)
         throw new PersonalCalendarServiceError(cause.message);
@@ -217,24 +170,93 @@ export class PersonalCalendarService {
     principalId: string,
     sourceId: string,
   ): Promise<CalendarSource> {
-    const before = await this.repository.get(principalId, sourceId);
-    if (!before) throw new CalendarSourceNotFoundError();
+    const before = await this.repository.readMetadata(principalId, sourceId);
     if (before.kind !== "subscription")
       throw new PersonalCalendarServiceError(
         "Imported calendar copies cannot be refreshed.",
       );
-    const result = await this.events(principalId, sourceId, {
-      from: new Date(Date.now() - 1).toISOString(),
-      to: new Date(Date.now() + 1).toISOString(),
-      timeZone: before.time_zone,
-      refresh: true,
-    });
+    const stored = await this.repository.readPrivate(principalId, sourceId);
+    const result = await this.synchronize(stored);
     if (result.error) throw new PersonalCalendarServiceError(result.error);
-    const after = await this.repository.get(principalId, sourceId);
-    if (!after) throw new CalendarSourceNotFoundError();
-    return (await this.repository.list(principalId)).find(
-      ({ id }) => id === sourceId,
-    )!;
+    return this.repository.readMetadata(principalId, sourceId);
+  }
+
+  private async synchronize(
+    stored: StoredCalendarSource,
+  ): Promise<CalendarSnapshot> {
+    const { row, payload } = stored;
+    const sourceId = row.id;
+    const principalId = row.principal_id;
+    const timeZone = row.time_zone;
+    try {
+      if (!payload.url)
+        throw new CalendarTransportError(
+          "The saved subscription address is missing.",
+        );
+      const fetched = await fetchCalendar({
+        url: payload.url,
+        validators: stored.validators,
+        fetcher: this.options.fetcher,
+      });
+      const refreshed =
+        fetched.status === 304
+          ? payload
+          : { url: payload.url, content: fetched.content! };
+      if (fetched.status === 200) validateCalendar(refreshed.content, timeZone);
+      const write = {
+        principalId,
+        sourceId,
+        expectedRevision: row.revision,
+        validators: fetched.validators,
+        syncedAt: new Date().toISOString(),
+      };
+      const saved =
+        fetched.status === 304
+          ? await this.repository.saveValidatorsAfterNotModified(write)
+          : await this.repository.replaceAfterRefresh({
+              ...write,
+              payload: refreshed,
+            });
+      if (saved)
+        return {
+          payload: refreshed,
+          lastSyncedAt: write.syncedAt,
+          timeZone,
+          error: null,
+        };
+
+      const current = await this.repository.readPrivate(principalId, sourceId);
+      // Both successful refresh paths reseal the validators, even for
+      // unchanged data or timestamps. Metadata edits leave them intact.
+      const refreshedMeanwhile =
+        current.row.last_synced_at !== null &&
+        current.row.encrypted_validators !== row.encrypted_validators;
+      const matchesVerifiedFeed =
+        current.payload.url === refreshed.url &&
+        current.payload.content === refreshed.content &&
+        current.row.time_zone === timeZone;
+      return {
+        payload: current.payload,
+        lastSyncedAt: current.row.last_synced_at,
+        timeZone: current.row.time_zone,
+        error:
+          refreshedMeanwhile && matchesVerifiedFeed
+            ? null
+            : "The calendar source changed during synchronization.",
+      };
+    } catch (cause) {
+      if (cause instanceof CalendarSourceNotFoundError) throw cause;
+      return {
+        payload,
+        lastSyncedAt: row.last_synced_at,
+        timeZone,
+        error:
+          cause instanceof CalendarIcalError ||
+          cause instanceof CalendarTransportError
+            ? cause.message
+            : "The calendar feed could not be refreshed.",
+      };
+    }
   }
 
   async getPreferences(principalId: string): Promise<CalendarPreferences> {

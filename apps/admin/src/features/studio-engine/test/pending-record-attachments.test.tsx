@@ -11,8 +11,12 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "./locale-test-render";
-import { PendingRecordAttachments } from "../pending-record-attachments";
+import {
+  PendingRecordAttachments,
+  pendingRecordAttachmentsKey,
+} from "../pending-record-attachments";
 import { createStudioRequest } from "../api";
+import { getStudioRuntime } from "../runtime";
 
 const { request, runtime } = vi.hoisted(() => ({
   request: vi.fn(),
@@ -142,6 +146,67 @@ it("discards only the selected draft and can open its saved record", async () =>
     version: 1,
     draftOnly: true,
   });
+});
+
+it.each([
+  ["association", "Asociar archivo", pending.recordId],
+  ["discard", "Descartar archivo pendiente", undefined],
+])(
+  "removes a confirmed %s when the pending list fails to refresh",
+  async (_action, button, recordId) => {
+    const other = { ...pending, id: "draft-2", name: "unchanged.pdf" };
+    request
+      .mockResolvedValueOnce({ data: [pending, other] })
+      .mockResolvedValueOnce({ data: { id: pending.id }, ok: true })
+      .mockRejectedValueOnce(new Error("Draft refresh unavailable"));
+    const { client } = renderPanel({ recordId });
+    const collectionKey = pendingRecordAttachmentsKey(
+      getStudioRuntime(),
+      "contracts",
+    );
+    const recordKey = pendingRecordAttachmentsKey(
+      getStudioRuntime(),
+      "contracts",
+      pending.recordId,
+    );
+
+    expect(await screen.findByText(pending.name)).toBeInTheDocument();
+    client.setQueryData(recordId ? collectionKey : recordKey, [pending, other]);
+    fireEvent.click(screen.getAllByRole("button", { name: button })[0]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Draft refresh unavailable",
+    );
+    expect(screen.queryByText(pending.name)).not.toBeInTheDocument();
+    expect(screen.getByText(other.name)).toBeInTheDocument();
+    expect(client.getQueryData(collectionKey)).toEqual([other]);
+    expect(client.getQueryData(recordKey)).toEqual([other]);
+    expect(request).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("keeps a denied related query denied when an association succeeds", async () => {
+  const denied = Object.assign(new Error("Forbidden"), { status: 403 });
+  request
+    .mockResolvedValueOnce({ data: [pending] })
+    .mockResolvedValueOnce({ data: { id: pending.id } })
+    .mockResolvedValueOnce({ data: [] });
+  const { client } = renderPanel({ recordId: pending.recordId });
+  const collectionKey = pendingRecordAttachmentsKey(
+    getStudioRuntime(),
+    "contracts",
+  );
+  await screen.findByText(pending.name);
+  client.setQueryData(collectionKey, [pending]);
+  client
+    .getQueryCache()
+    .find({ queryKey: collectionKey, exact: true })!
+    .setState({ error: denied, status: "error" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Asociar archivo" }));
+
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  expect(client.getQueryState(collectionKey)?.error).toBe(denied);
 });
 
 it("keeps an actionable error and retries after a failed association", async () => {
