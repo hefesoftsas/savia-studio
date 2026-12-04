@@ -7,6 +7,7 @@ export type RequestSelectionAIOptions = {
   instruction: string;
   employeeId?: string;
   model?: string;
+  provider?: "openrouter" | "companion-runner";
   signal?: AbortSignal;
   onText?: (text: string) => void;
   history?: UIMessage[];
@@ -80,6 +81,7 @@ export async function requestSelectionAI(
     instruction,
     employeeId,
     model,
+    provider,
     signal,
     onText,
     history = [],
@@ -110,7 +112,8 @@ export async function requestSelectionAI(
     body: {
       inferEmployeeFromMentions: false,
       responseMode: "text",
-      ...(model ? { model } : {}),
+      ...(provider ? { provider } : {}),
+      ...(model && provider !== "companion-runner" ? { model } : {}),
       ...(employeeId ? { employeeId } : {}),
     },
     fetch: (input, init) => checkedResponse(api, input, init),

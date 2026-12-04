@@ -173,11 +173,56 @@ export async function prepareApiRuntime(
   return configs;
 }
 
+export async function tickCompanionScheduler(key, fetcher = fetch) {
+  const response = await fetcher(
+    "http://127.0.0.1:8787/__dev/companion/scheduled",
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        connection: "close",
+      },
+      signal: AbortSignal.timeout(120_000),
+      redirect: "error",
+    },
+  );
+  if (!response.ok)
+    throw new Error(`Local Companion scheduler: HTTP ${response.status}`);
+}
+
+export function startCompanionScheduler(key) {
+  let pending = false;
+  let unavailable = false;
+  const timer = setInterval(async () => {
+    if (pending) return;
+    pending = true;
+    try {
+      await tickCompanionScheduler(key);
+      if (unavailable) console.info("Local Companion scheduler reconnected.");
+      unavailable = false;
+    } catch {
+      if (!unavailable)
+        console.warn("Local Companion scheduler waiting for the API.");
+      unavailable = true;
+    } finally {
+      pending = false;
+    }
+  }, 5_000);
+  return () => clearInterval(timer);
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const configs = await prepareApiRuntime();
+  const coreVariables = await environmentFile(
+    resolve(dirname(configs[0]), ".dev.vars"),
+  );
+  const stopCompanionScheduler =
+    coreVariables.COMPANION_ENABLED === "true"
+      ? startCompanionScheduler(coreVariables.SAVIA_PLUGIN_DEV_KEY)
+      : undefined;
   const child = spawn(
     "pnpm",
     [
@@ -220,6 +265,7 @@ if (
     }
   }
   function stopRuntime(signal) {
+    stopCompanionScheduler?.();
     if (killTimer || !signalRuntime(signal)) return;
     // A wrapper can exit while a descendant still holds the API port.
     killTimer = setTimeout(() => signalRuntime("SIGKILL"), 1000);
@@ -229,10 +275,12 @@ if (
       stopRuntime(signal === "SIGHUP" ? "SIGTERM" : signal),
     );
   child.on("error", () => {
+    stopCompanionScheduler?.();
     console.error("Could not start the local API runtime.");
     process.exitCode = 1;
   });
   child.on("exit", (code) => {
+    stopCompanionScheduler?.();
     process.exitCode = code ?? 1;
     if (killTimer && !signalRuntime(0)) clearTimeout(killTimer);
     else stopRuntime("SIGTERM");

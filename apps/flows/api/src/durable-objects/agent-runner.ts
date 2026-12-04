@@ -32,6 +32,11 @@ import {
 } from "../services/durable-backup";
 import { callAgentLLM } from "./agent-llm";
 import {
+  callSaviaInference,
+  type SaviaInferenceProvider,
+  type SaviaInferenceRequest,
+} from "../agents/workflow-generator/savia-inference-client";
+import {
   applyCodeMode,
   buildNodeToolProvider,
   resolveTools,
@@ -47,8 +52,9 @@ export interface AgentRunRequest {
   executionInstanceId?: string;
   /** Node ID within the workflow (for async event routing) */
   nodeId?: string;
-  provider: AgentProvider;
+  provider: AgentProvider | "savia";
   model: string;
+  saviaInference?: { provider: SaviaInferenceProvider; principalId: string };
   /** Token pricing for usage calculation (for async /start mode) */
   pricing?: TokenPricing;
   instructions: string;
@@ -580,12 +586,53 @@ export class AgentRunner extends Agent<Bindings, AgentRunnerState> {
   } {
     const builtInTools = this.buildGeminiBuiltInTools(body);
     const jsonSchema = toJsonSchema(body.schema);
-    const llm = (
+    const llm = async (
       messages: AgentMessage[],
       tools: ToolDefinition[],
       schema?: Record<string, unknown>
-    ) =>
-      callAgentLLM(this.env, {
+    ): Promise<LLMResponse> => {
+      if (body.provider === "savia") {
+        if (!body.saviaInference) throw new Error("Savia inference authority is required");
+        const { provider, principalId } = body.saviaInference;
+        const result = await callSaviaInference(this.env, {
+          provider,
+          system: body.instructions,
+          messages: messages.map((message): SaviaInferenceRequest["messages"][number] => {
+            if (message.role === "tool") {
+              if (!message.toolCallId || !message.toolName)
+                throw new Error("Savia agent tool results require a tool and a call ID");
+              return {
+                role: "tool",
+                content: message.content,
+                toolCallId: message.toolCallId,
+                toolName: message.toolName,
+              };
+            }
+            return {
+              role: message.role,
+              content: message.content,
+              ...(message.role === "assistant" && message.toolCalls?.length && {
+                toolCalls: message.toolCalls.map(({ id, name, arguments: args }) => ({
+                  id,
+                  name,
+                  arguments: args,
+                })),
+              }),
+            };
+          }),
+          ...(tools.length && {
+            tools: tools.map(({ name, description, parameters }) => ({
+              name,
+              description,
+              parameters,
+            })),
+          }),
+          ...(schema && { schema }),
+          maxTokens: body.maxTokens ?? 8192,
+        }, { principalId, tenant: body.organizationId });
+        return { ...result, toolCalls: result.toolCalls ?? [] };
+      }
+      return callAgentLLM(this.env, {
         provider: body.provider,
         model: body.model,
         instructions: body.instructions,
@@ -595,6 +642,7 @@ export class AgentRunner extends Agent<Bindings, AgentRunnerState> {
         schema,
         maxTokens: body.maxTokens,
       });
+    };
     return {
       callLLM: (messages, tools) => llm(messages, tools),
       callFinalLLM: jsonSchema

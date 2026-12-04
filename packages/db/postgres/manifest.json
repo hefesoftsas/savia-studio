@@ -339,12 +339,28 @@
       "sha256": "6d61bb11e71d53dee7ae2120f806b9a9ebce847dd758bf07df134d33f07f36cd"
     },
     {
+      "filename": "0081_companion_runner_jobs.sql",
+      "sha256": "ff77a98c039700a15236fa106c9a6613fda74d682dd4d7e987d46a54523b7cac"
+    },
+    {
       "filename": "0081_notification_audience_progress.sql",
       "sha256": "aef3d065f35092d155f92279860d9f1f37da4ced3b8d31147302da5cad3af5ec"
     },
     {
       "filename": "0082_studio_object_creation_receipts.sql",
       "sha256": "cdda1aab6291d8dbdd27322c26a9fccba9d3202d3dfb5af526d33018bba2696d"
+    },
+    {
+      "filename": "0120_companion_runner_presence.sql",
+      "sha256": "f526037f32f70a52626e8e89eb93150ec4b15f25b016dacdb8b516dd7c5b3d15"
+    },
+    {
+      "filename": "0121_companion_runner_credentials.sql",
+      "sha256": "52e673d0821e57f5db39864731823801ea457341ad648caa6bdb1c29e8f299ea"
+    },
+    {
+      "filename": "0122_employee_inference_provider.sql",
+      "sha256": "2e855f102ce9cf9699c31a5df5fe7647b9bb9d6a2ca8c172ed8c043cd2697b26"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2214,8 +2230,7 @@
       "type": "table",
       "name": "retired_secop_sources",
       "table": "retired_secop_sources"
-    }
-,
+    },
     {
       "type": "index",
       "name": "realtime_event_outbox_pending",
@@ -2270,6 +2285,31 @@
       "type": "table",
       "name": "studio_object_creation_receipts",
       "table": "studio_object_creation_receipts"
+    },
+    {
+      "type": "index",
+      "name": "companion_runner_jobs_active",
+      "table": "companion_runner_jobs"
+    },
+    {
+      "type": "index",
+      "name": "companion_runner_jobs_recent",
+      "table": "companion_runner_jobs"
+    },
+    {
+      "type": "table",
+      "name": "companion_runner_jobs",
+      "table": "companion_runner_jobs"
+    },
+    {
+      "type": "table",
+      "name": "companion_runner_presence",
+      "table": "companion_runner_presence"
+    },
+    {
+      "type": "table",
+      "name": "companion_runner_credentials",
+      "table": "companion_runner_credentials"
     }
   ],
   "tables": [
@@ -3493,6 +3533,14 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "inference_provider",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -3529,7 +3577,7 @@
           "origin": "pk"
         }
       ],
-      "checkCount": 1
+      "checkCount": 2
     },
     {
       "name": "bundle_flow_state",
@@ -12564,7 +12612,9 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": ["tenant_id"],
+          "columns": [
+            "tenant_id"
+          ],
           "origin": "pk"
         }
       ],
@@ -12611,7 +12661,9 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": ["principal_id"],
+          "columns": [
+            "principal_id"
+          ],
           "origin": "pk"
         }
       ],
@@ -19150,8 +19202,7 @@
       "seedRows": 0,
       "uniqueKeys": [],
       "checkCount": 0
-    }
-,
+    },
     {
       "name": "realtime_event_outbox",
       "columns": [
@@ -19400,6 +19451,262 @@
             "tenant_id",
             "principal_id",
             "request_key"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "companion_runner_jobs",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "capability",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "scope",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "scope_context_json",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "state",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "created_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "lease_hash",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "lease_expires_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "input_json",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "progress_json",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "result_json",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "failure_json",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "table": "identity_principal",
+          "from": "principal_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "principal_id"
+          ],
+          "origin": "c"
+        },
+        {
+          "columns": [
+            "id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 6
+    },
+    {
+      "name": "companion_runner_presence",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "capability",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "last_seen_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "table": "identity_principal",
+          "from": "principal_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "principal_id",
+            "capability"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "companion_runner_credentials",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "token_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "expires_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "table": "identity_principal",
+          "from": "principal_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "token_hash"
+          ],
+          "origin": "u"
+        },
+        {
+          "columns": [
+            "principal_id"
           ],
           "origin": "pk"
         }

@@ -181,6 +181,65 @@ describe("plugin authoring service", () => {
     );
   });
 
+  it("uses the explicitly selected Companion Runner model", async () => {
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const generate = vi.fn(async () => ({
+      object: { message: "Runner proposal", files },
+    }));
+    const resolveCompanionModel = vi.fn(async (principalId: string) => {
+      expect(principalId).toBe("author-1");
+      return runnerModel as never;
+    });
+    const service = createPluginAuthoringService(
+      {
+        effectiveConfigurationForTenant: vi.fn(async () => ({
+          model: "selected/model",
+        })),
+        assertTenantAdministrator: vi.fn(async () => undefined),
+      } as never,
+      { generateObject: generate as never, resolveCompanionModel },
+    );
+
+    await expect(
+      service.generate({
+        principalId: "author-1",
+        tenantId: 4,
+        prompt: "Add a dashboard",
+        files,
+        provider: "companion-runner",
+      }),
+    ).resolves.toEqual({ message: "Runner proposal", files });
+    expect(resolveCompanionModel).toHaveBeenCalledWith("author-1");
+    expect(generate.mock.calls[0]?.[0].model).toBe(runnerModel);
+  });
+
+  it("does not fall back when the selected Companion Runner is unavailable", async () => {
+    const generate = vi.fn();
+    const service = createPluginAuthoringService(
+      {
+        effectiveConfigurationForTenant: vi.fn(async () => ({
+          model: "selected/model",
+        })),
+        assertTenantAdministrator: vi.fn(async () => undefined),
+      } as never,
+      {
+        generateObject: generate as never,
+        resolveCompanionModel: vi.fn(async () => undefined),
+      },
+    );
+
+    await expect(
+      service.generate({
+        principalId: "author-1",
+        tenantId: 4,
+        prompt: "Add a dashboard",
+        files,
+        provider: "companion-runner",
+      }),
+    ).rejects.toMatchObject({ code: "PLUGIN_AUTHORING_UNAVAILABLE" });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it("includes bounded permitted schema metadata without collection config or record values", async () => {
     const generate = vi.fn(async () => ({
       object: { message: "Used the existing collection", files },

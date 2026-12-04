@@ -23,6 +23,7 @@ import { TelegramBotField } from "./telegram-bot-field";
 import { TextField } from "./text-field";
 import type { FieldProps, ObjectReference } from "./types";
 import { VideoField } from "./video-field";
+import { cn } from "@/utils/utils";
 
 export interface FieldRouterProps extends FieldProps {
   createObjectUrl?: (objectReference: ObjectReference) => string;
@@ -36,8 +37,32 @@ export function Field(props: FieldRouterProps) {
       return <BooleanField {...props} />;
     case "number":
       return <NumberField {...props} />;
-    case "string":
+    case "string": {
+      const choices = parameter.enum;
+      const labels = parameter.enumLabels;
+      if (choices?.length && labels) {
+        const value = typeof props.value === "string" ? props.value : "";
+        const hasChoice = choices.includes(value);
+        return (
+          <select
+            aria-label={parameter.description ?? parameter.name}
+            value={value}
+            disabled={props.disabled || props.connected}
+            onChange={(event) => props.onChange(event.target.value)}
+            className={cn(
+              "h-9 w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50",
+              props.className,
+            )}
+          >
+            {!hasChoice && <option value={value} disabled>{value || "Select an option"}</option>}
+            {choices.map((choice) => (
+              <option key={choice} value={choice}>{labels[choice] ?? choice}</option>
+            ))}
+          </select>
+        );
+      }
       return <TextField {...props} />;
+    }
     case "date":
       return <DateField {...props} />;
     case "json":

@@ -41,6 +41,7 @@ import {
   getQueueTrigger,
   resolveOrganizationBillingOptions,
   saviaHttpExecutionAuthorities,
+  saviaScheduledInferenceAuthorities,
   saviaCollectionTriggers,
   stampOnboardingStage,
   upsertQueueTrigger as upsertDbQueueTrigger,
@@ -58,6 +59,7 @@ import {
   canConfigureSaviaHttpAuthority,
   hasSaviaCollectionNode,
 } from "../services/savia-http-authority";
+import { fingerprintWorkflowData, hasSaviaAgent } from "../services/savia-scheduled-inference";
 import { findHttpTrigger } from "./http-triggers";
 import { getAuthContext } from "../utils/auth-context";
 import { isCreditExhausted } from "../utils/credits";
@@ -1018,6 +1020,7 @@ workflowRoutes.patch(
       let httpTrigger: "worker" | "workflow" | null = null;
       let hasNativeNodes = false;
       let userId: string | undefined;
+      let scheduledFingerprint: string | undefined;
       if (enabled) {
         const fullWorkflow = await workflowStore.getWithData(
           workflow.id,
@@ -1028,6 +1031,11 @@ workflowRoutes.patch(
         }
         httpTrigger = findHttpTrigger(fullWorkflow.data.nodes);
         hasNativeNodes = hasSaviaCollectionNode(fullWorkflow.data.nodes);
+        if (fullWorkflow.data.trigger === "scheduled" && hasSaviaAgent(fullWorkflow.data.nodes)) {
+          if (!c.env.SAVIA_HOST || !c.env.SAVIA_FLOWS_BRIDGE_SECRET)
+            return c.json({ error: "Scheduled Savia Agents require a configured Savia host" }, 503);
+          scheduledFingerprint = await fingerprintWorkflowData(fullWorkflow.data);
+        }
 
         if (httpTrigger && hasNativeNodes && !c.env.SAVIA_HOST) {
           return c.json(
@@ -1039,7 +1047,7 @@ workflowRoutes.patch(
           );
         }
 
-        if (httpTrigger && c.env.SAVIA_HOST) {
+        if ((httpTrigger || scheduledFingerprint) && c.env.SAVIA_HOST) {
           const role = payload?.organization?.role ?? payload?.role;
           if (
             !payload?.sub ||
@@ -1048,7 +1056,9 @@ workflowRoutes.patch(
             return c.json(
               {
                 error:
-                  "Only an authenticated organization manager can enable an HTTP workflow from Savia",
+                  scheduledFingerprint
+                    ? "Only an authenticated organization manager can enable a scheduled Savia Agent"
+                    : "Only an authenticated organization manager can enable an HTTP workflow from Savia",
               },
               403,
             );
@@ -1089,6 +1099,27 @@ workflowRoutes.patch(
       const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
         workflowUpdate,
       ];
+
+      if (scheduledFingerprint && userId) {
+        const authorization = {
+          organizationId,
+          principalId: userId,
+          workflowFingerprint: scheduledFingerprint,
+        };
+        statements.push(
+          db.insert(saviaScheduledInferenceAuthorities)
+            .values({ workflowId: workflow.id, ...authorization })
+            .onConflictDoUpdate({
+              target: saviaScheduledInferenceAuthorities.workflowId,
+              set: authorization,
+            }),
+        );
+      } else if (workflow.trigger === "scheduled") {
+        statements.push(
+          db.delete(saviaScheduledInferenceAuthorities)
+            .where(eq(saviaScheduledInferenceAuthorities.workflowId, workflow.id)),
+        );
+      }
 
       if (enabled && httpTrigger && c.env.SAVIA_HOST && userId) {
         statements.push(

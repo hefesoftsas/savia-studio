@@ -1,4 +1,10 @@
 import { z } from "@hono/zod-openapi";
+import { CompanionInferenceUnavailableError } from "../companion-runner/inference";
+import {
+  companionInferenceCompletionSchema,
+  companionRunnerModelId,
+  type CompanionInferenceRequest,
+} from "../companion-runner/model";
 import { inspectOggOpus, MAX_OPUS_BYTES } from "./ogg";
 import {
   transcriptionEndpointForModel,
@@ -6,6 +12,7 @@ import {
 } from "../assistant/configuration";
 import {
   importedAudioFormatSchema,
+  type ImportedAudioFormat,
   inspectImportedAudio,
   MAX_RECORDING_BYTES,
 } from "./imported-audio";
@@ -13,6 +20,11 @@ import {
 export const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 export const MAX_AUDIO_BASE64 = 4 * Math.ceil(MAX_AUDIO_BYTES / 3);
 export const sourceSchema = z.enum(["microphone", "system", "upload"]);
+export const companionTextProviderSchema = z.enum([
+  "openrouter",
+  "companion-runner",
+]);
+type CompanionTextProvider = z.infer<typeof companionTextProviderSchema>;
 export const transcribeSchema = z
   .object({
     source: sourceSchema,
@@ -27,8 +39,20 @@ export const transcribeSchema = z
       .regex(/^[a-z]{2}$/)
       .optional(),
     consent: z.literal(true),
+    provider: companionTextProviderSchema.optional(),
   })
   .strict();
+export type CompanionRecordingInference = (
+  principalId: string,
+  request: CompanionInferenceRequest,
+  signal: AbortSignal,
+) => Promise<unknown>;
+
+export type CompanionRecordingTranscription = (
+  principalId: string,
+  input: { bytes: Uint8Array; format: ImportedAudioFormat; language?: string },
+) => Promise<string>;
+
 export const summarizeSchema = z
   .object({
     transcripts: z
@@ -43,6 +67,7 @@ export const summarizeSchema = z
       .min(1)
       .max(2),
     consent: z.literal(true),
+    provider: companionTextProviderSchema.optional(),
   })
   .strict();
 export const summarySchema = z
@@ -84,6 +109,7 @@ export const recordingQuestionSchema = z
   .object({
     question: z.string().trim().min(1).max(2000),
     consent: z.literal(true),
+    provider: companionTextProviderSchema.optional(),
   })
   .strict();
 export const recordingAnswerSchema = z
@@ -149,7 +175,10 @@ export function validateAudio(
   data: string,
   format: "wav" | "ogg" = "wav",
 ): { durationSeconds: number } {
-  const bytes = decodeAudio(data, format);
+  return validateAudioBytes(decodeAudio(data, format), format);
+}
+
+function validateAudioBytes(bytes: Uint8Array, format: "wav" | "ogg") {
   if (format === "ogg") {
     try {
       return inspectOggOpus(bytes);
@@ -278,7 +307,19 @@ function nativeTranscriptionText(output: any): string {
 export class CompanionService {
   readonly sttModel: string;
   private send: typeof fetch;
-  constructor(options: { fetch?: typeof fetch; sttModel?: string } = {}) {
+  private readonly executeInference?: CompanionRecordingInference;
+  private readonly executeTranscription?: CompanionRecordingTranscription;
+
+  constructor(
+    options: {
+      fetch?: typeof fetch;
+      sttModel?: string;
+      executeInference?: CompanionRecordingInference;
+      executeTranscription?: CompanionRecordingTranscription;
+    } = {},
+  ) {
+    this.executeInference = options.executeInference;
+    this.executeTranscription = options.executeTranscription;
     // Workers' native fetch requires the global receiver, not this service.
     this.send =
       options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -338,9 +379,56 @@ export class CompanionService {
       clearTimeout(timer);
     }
   }
+  private async transcribeWithRunner(
+    principalId: string | undefined,
+    input: {
+      bytes: Uint8Array;
+      format: z.infer<typeof importedAudioFormatSchema>;
+      language?: string;
+      source: z.infer<typeof sourceSchema>;
+      durationSeconds: number | null;
+    },
+  ) {
+    const { bytes, format, source, durationSeconds, language } = input;
+    if (format === "ogg") validateAudioBytes(bytes, format);
+    const execute = this.executeTranscription;
+    try {
+      if (!principalId || !execute)
+        throw new CompanionInferenceUnavailableError();
+      const text = await execute(principalId, { bytes, format, language });
+      if (typeof text !== "string" || text.length > 60_000)
+        throw new CompanionError(
+          "PROVIDER_INVALID_RESPONSE",
+          "Companion Runner returned an invalid transcript.",
+          502,
+        );
+      return { text, source, model: companionRunnerModelId, durationSeconds };
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      if (error instanceof CompanionInferenceUnavailableError)
+        throw new CompanionError(
+          "COMPANION_RUNNER_UNAVAILABLE",
+          "Connect a Companion Runner that supports audio transcription.",
+          503,
+        );
+      if (error instanceof Error && error.name === "TimeoutError")
+        throw new CompanionError(
+          "PROVIDER_TIMEOUT",
+          "Companion Runner did not respond in time.",
+          504,
+        );
+      throw new CompanionError(
+        "PROVIDER_UNAVAILABLE",
+        "Companion Runner could not transcribe this audio.",
+        502,
+      );
+    }
+  }
+
   async transcribe(
     configuration: EffectiveAssistantConfiguration,
     input: z.input<typeof transcribeSchema>,
+    principalId?: string,
   ) {
     const parsed = transcribeSchema.safeParse(input);
     if (!parsed.success)
@@ -349,7 +437,16 @@ export class CompanionService {
         "Invalid transcription request.",
       );
     const { audio, source, language } = parsed.data;
-    const { durationSeconds } = validateAudio(audio.data, audio.format);
+    const bytes = decodeAudio(audio.data, audio.format);
+    const { durationSeconds } = validateAudioBytes(bytes, audio.format);
+    if (parsed.data.provider === "companion-runner")
+      return this.transcribeWithRunner(principalId, {
+        bytes,
+        format: audio.format,
+        source,
+        language,
+        durationSeconds,
+      });
     const model = configuration.transcriptionModel ?? this.sttModel;
     const endpoint =
       configuration.transcriptionEndpoint ??
@@ -403,7 +500,9 @@ export class CompanionService {
       source: z.infer<typeof sourceSchema>;
       durationSeconds: number | null;
       language?: string;
+      provider?: CompanionTextProvider;
     },
+    principalId?: string,
   ) {
     if (
       input?.bytes instanceof Uint8Array &&
@@ -444,6 +543,8 @@ export class CompanionService {
           ? undefined
           : input.language
         : undefined;
+    if (input.provider === "companion-runner")
+      return this.transcribeWithRunner(principalId, { ...input, language });
     const encoder = new TextEncoder();
     const prefix =
       endpoint === "audio/transcriptions"
@@ -503,10 +604,76 @@ export class CompanionService {
       durationSeconds: input.durationSeconds,
     };
   }
+  private async requestTranscriptCompletion(
+    configuration: EffectiveAssistantConfiguration,
+    provider: CompanionTextProvider | undefined,
+    principalId: string | undefined,
+    operation: "summary" | "question",
+    request: Pick<
+      CompanionInferenceRequest,
+      "messages" | "max_tokens" | "temperature" | "response_format"
+    >,
+  ) {
+    if (provider !== "companion-runner") {
+      const output = await this.request(
+        configuration,
+        "chat/completions",
+        {
+          model: configuration.summaryModel ?? configuration.model,
+          ...request,
+        },
+        operation,
+      );
+      return output?.choices?.[0]?.message?.content;
+    }
+    const signal = AbortSignal.timeout(55_000);
+    try {
+      if (!principalId || !this.executeInference)
+        throw new CompanionInferenceUnavailableError();
+      const output = companionInferenceCompletionSchema.safeParse(
+        await this.executeInference(
+          principalId,
+          {
+            ...request,
+            model: companionRunnerModelId,
+            reasoning_effort: "low",
+            stream: false,
+          },
+          signal,
+        ),
+      );
+      return output.success
+        ? output.data.choices[0]?.message.content
+        : undefined;
+    } catch (error) {
+      if (error instanceof CompanionInferenceUnavailableError)
+        throw new CompanionError(
+          "COMPANION_RUNNER_UNAVAILABLE",
+          error.message,
+          503,
+        );
+      if (
+        signal.aborted ||
+        (error instanceof Error && error.name === "TimeoutError")
+      )
+        throw new CompanionError(
+          "PROVIDER_TIMEOUT",
+          "Companion Runner did not respond in time.",
+          504,
+        );
+      throw new CompanionError(
+        "PROVIDER_UNAVAILABLE",
+        "Companion Runner could not complete the request.",
+        502,
+      );
+    }
+  }
+
   async answer(
     configuration: EffectiveAssistantConfiguration,
     transcript: string,
     input: z.input<typeof recordingQuestionSchema>,
+    principalId?: string,
   ) {
     const parsed = recordingQuestionSchema.safeParse(input);
     if (!parsed.success)
@@ -520,11 +687,12 @@ export class CompanionService {
         "Generate a transcript before asking about this recording.",
         409,
       );
-    const output = await this.request(
+    const content = await this.requestTranscriptCompletion(
       configuration,
-      "chat/completions",
+      parsed.data.provider,
+      principalId,
+      "question",
       {
-        model: configuration.summaryModel ?? configuration.model,
         max_tokens: 2000,
         temperature: 0,
         response_format: { type: "json_object" },
@@ -543,11 +711,10 @@ export class CompanionService {
           },
         ],
       },
-      "question",
     );
     let candidate: unknown;
     try {
-      candidate = JSON.parse(output?.choices?.[0]?.message?.content);
+      candidate = JSON.parse(content ?? "");
     } catch {
       /* validated below */
     }
@@ -563,16 +730,17 @@ export class CompanionService {
   async summarize(
     configuration: EffectiveAssistantConfiguration,
     input: z.input<typeof summarizeSchema>,
+    principalId?: string,
   ) {
     const parsed = summarizeSchema.safeParse(input);
     if (!parsed.success)
       throw new CompanionError("INVALID_REQUEST", "Invalid summary request.");
-    const model = configuration.summaryModel ?? configuration.model;
-    const output = await this.request(
+    const content = await this.requestTranscriptCompletion(
       configuration,
-      "chat/completions",
+      parsed.data.provider,
+      principalId,
+      "summary",
       {
-        model,
         max_tokens: 3000,
         temperature: 0,
         response_format: { type: "json_object" },
@@ -588,11 +756,10 @@ export class CompanionService {
           },
         ],
       },
-      "summary",
     );
     let candidate: unknown;
     try {
-      candidate = JSON.parse(output?.choices?.[0]?.message?.content);
+      candidate = JSON.parse(content ?? "");
     } catch {
       throw new CompanionError(
         "PROVIDER_INVALID_RESPONSE",

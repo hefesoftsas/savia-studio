@@ -225,6 +225,8 @@ export interface NodeContext extends TriggerContext {
   organizationId: string;
   /** Backend-established actor for this workflow execution. */
   userId?: string;
+  /** Separately authorized Savia inference principal for an automated run. */
+  saviaInferencePrincipalId?: string;
   /** Workflow execution instance ID (for async node completion events) */
   executionId?: string;
   /** Whether the runtime supports async node execution via waitForEvent */

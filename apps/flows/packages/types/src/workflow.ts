@@ -252,6 +252,8 @@ export type Parameter = {
   minimum?: number;
   maximum?: number;
   enum?: string[];
+  /** Labels for enumerated values rendered as choices in the workflow editor. */
+  enumLabels?: Record<string, string>;
   format?: string;
   default?: string | number | boolean;
 } & ParameterType;

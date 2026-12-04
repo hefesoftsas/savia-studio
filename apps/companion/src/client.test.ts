@@ -157,3 +157,30 @@ it("sends session segments only to fixed UUID routes and strips the routing enve
   ).rejects.toThrow("Invalid recording session");
   expect(requests).toHaveLength(1);
 });
+
+it("uses fixed Runner job paths for renewal and progress", async () => {
+  const received: Request[] = [];
+  const send: typeof fetch = async (url, options) => {
+    received.push(new Request(url, options));
+    return Response.json({ data: { id: "job-1" } });
+  };
+  await companionRequest(
+    "https://savia.example",
+    "runner-token",
+    "runnerrenew",
+    { id: "job-1", payload: { lease: "opaque" } },
+    send,
+  );
+  await companionRequest(
+    "https://savia.example",
+    "runner-token",
+    "runnerprogress",
+    { id: "job-1", payload: { lease: "opaque", progress: { percent: 25 } } },
+    send,
+  );
+  expect(received.map(({ url, method }) => [url, method])).toEqual([
+    ["https://savia.example/v1/companion/runner/jobs/job-1/renew", "POST"],
+    ["https://savia.example/v1/companion/runner/jobs/job-1/progress", "POST"],
+  ]);
+  expect(await received[0].json()).toEqual({ lease: "opaque" });
+});

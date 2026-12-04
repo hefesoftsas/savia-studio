@@ -151,6 +151,15 @@ describe("Virtual Employees API Routes", () => {
       },
     );
     expect(deniedPatch.status).toBe(403);
+    const deniedProvider = await membersApp.request(
+      `/api/assistant/employees/${memberEmployee.data.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ inferenceProvider: "companion-runner" }),
+      },
+    );
+    expect(deniedProvider.status).toBe(403);
     const inheritedPromptUpdate = await membersApp.request(
       `/api/assistant/employees/${memberEmployee.data.id}`,
       {

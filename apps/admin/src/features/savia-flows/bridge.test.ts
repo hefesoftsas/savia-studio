@@ -192,28 +192,32 @@ describe("Savia Flows host bridge", () => {
     host.dispose();
   });
 
-  it("uses the host ticket endpoint for editable workflow sockets", async () => {
-    let request: Request | undefined;
-    const { frame, host, channel } = setup(async (input, init) => {
-      request = new Request(input, init);
-      return Response.json({
-        url: "wss://savia.test/api/public/savia-flows/ws?ticket=short",
+  it.each(["ws", "generate"])(
+    "uses the host ticket endpoint for %s workflow sockets",
+    async (route) => {
+      const path = `/tenant:7/${route}/workflow_1`;
+      let request: Request | undefined;
+      const { frame, host, channel } = setup(async (input, init) => {
+        request = new Request(input, init);
+        return Response.json({
+          url: "wss://savia.test/api/public/savia-flows/ws?ticket=short",
+        });
       });
-    });
-    message(frame, {
-      namespace: "savia-flows",
-      channel,
-      id: "socket",
-      type: "socket-ticket",
-      path: "/tenant:7/ws/workflow_1",
-    });
-    await vi.waitFor(() => expect(request).toBeDefined());
-    expect(request?.url).toBe(
-      `${window.location.origin}/v1/savia-flows/ws-ticket?tenant=tenant%3A7`,
-    );
-    expect(await request?.json()).toEqual({ path: "/tenant:7/ws/workflow_1" });
-    host.dispose();
-  });
+      message(frame, {
+        namespace: "savia-flows",
+        channel,
+        id: "socket",
+        type: "socket-ticket",
+        path,
+      });
+      await vi.waitFor(() => expect(request).toBeDefined());
+      expect(request?.url).toBe(
+        `${window.location.origin}/v1/savia-flows/ws-ticket?tenant=tenant%3A7`,
+      );
+      expect(await request?.json()).toEqual({ path });
+      host.dispose();
+    },
+  );
 
   it("gives a newly selected tenant a fresh iframe and isolated message channel", () => {
     const first = setup();

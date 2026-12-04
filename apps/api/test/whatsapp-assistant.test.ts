@@ -4,6 +4,11 @@ import {
   sendWhatsappReply,
 } from "../src/whatsapp/assistant";
 import type { WhatsappAssistantBinding } from "../src/whatsapp/inbound-contracts";
+import { defaultNativeConfiguration } from "../src/whatsapp/native";
+import {
+  companionVisionRequestSchema,
+  createCompanionRunnerModel,
+} from "../src/companion-runner/model";
 
 const binding: WhatsappAssistantBinding = {
   connectionId: "connection",
@@ -67,6 +72,180 @@ function setup(employeeOverride = {}) {
 }
 
 describe("restricted WhatsApp assistant", () => {
+  it("routes a text employee through the channel owner's Companion without an OpenRouter key", async () => {
+    const s = setup({ inferenceProvider: "companion-runner" });
+    s.configuration.effectiveConfigurationForTenant.mockResolvedValue({
+      model: "test/model",
+      tenantId: 7,
+    });
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
+    const generate = createWhatsappAssistant({ ...s, resolveCompanionModel });
+
+    await expect(generate(binding, [], "Hola")).resolves.toContain("Hola");
+    expect(resolveCompanionModel).toHaveBeenCalledWith("owner");
+    expect(s.complete).toHaveBeenCalledWith(
+      expect.objectContaining({ runnerModel, model: runnerModel.modelId }),
+    );
+  });
+
+  it("fails a Companion employee turn when the owner's Runner is offline", async () => {
+    const s = setup({ inferenceProvider: "companion-runner" });
+    const generate = createWhatsappAssistant({
+      ...s,
+      resolveCompanionModel: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await expect(generate(binding, [], "Hola")).rejects.toThrow(
+      "WHATSAPP_COMPANION_UNAVAILABLE",
+    );
+    expect(s.complete).not.toHaveBeenCalled();
+  });
+
+  it("passes eligible attachments to the owner's Companion when media analysis is enabled", async () => {
+    const s = setup({ inferenceProvider: "companion-runner" });
+    const image = {
+      type: "image",
+      data: new Uint8Array([1]),
+      mediaType: "image/png",
+    } as const;
+    const prepareInput = vi
+      .fn()
+      .mockResolvedValue({ text: "Mira esta imagen", attachments: [image] });
+    const canReadCompanionImages = vi.fn().mockResolvedValue(true);
+    const configured = {
+      ...binding,
+      native: { ...defaultNativeConfiguration, mediaUnderstanding: true },
+    };
+    const generate = createWhatsappAssistant({
+      ...s,
+      prepareInput,
+      canReadCompanionImages,
+      resolveCompanionModel: vi.fn().mockResolvedValue("runner-model"),
+    });
+
+    const input = {
+      phoneNumberId: "123456789",
+      wabaId: "987654321",
+      messageId: "qa-image",
+      contactPhone: "573001234567",
+      timestamp: "1796385600",
+      text: "Mira esta imagen",
+      native: {
+        kind: "media",
+        mediaType: "image",
+        mediaId: "qa-media",
+        mimeType: "image/png",
+      },
+    } as const;
+    await generate(configured, [], "Mira esta imagen", input);
+
+    expect(prepareInput).toHaveBeenCalledWith(
+      configured,
+      input,
+      expect.anything(),
+      "companion-runner",
+    );
+    expect(canReadCompanionImages).toHaveBeenCalledWith("owner");
+    expect(s.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [image],
+        messages: [{ role: "user", content: input.text }],
+      }),
+    );
+    s.complete.mockClear();
+    canReadCompanionImages.mockResolvedValue(false);
+    await generate(configured, [], input.text, input);
+    expect(s.complete).toHaveBeenCalledWith(
+      expect.not.objectContaining({ attachments: [image] }),
+    );
+    expect(s.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          {
+            role: "user",
+            content: expect.stringContaining("describe them in text"),
+          },
+        ],
+      }),
+    );
+    prepareInput.mockClear();
+    await generate(binding, [], input.text, input);
+    expect(prepareInput).not.toHaveBeenCalled();
+  });
+
+  it("encodes WhatsApp image bytes as inline Runner vision input with no OpenRouter key", async () => {
+    const s = setup({ inferenceProvider: "companion-runner" });
+    s.configuration.effectiveConfigurationForTenant.mockResolvedValue({
+      model: "test/model",
+      tenantId: 7,
+    });
+    const execute = vi.fn().mockResolvedValue({
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "La imagen es de prueba." },
+          finish_reason: "stop",
+        },
+      ],
+    });
+    const companion = createCompanionRunnerModel(execute);
+    const generate = createWhatsappAssistant({
+      ...s,
+      complete: undefined,
+      resolveCompanionModel: async () => companion,
+      canReadCompanionImages: async () => true,
+      prepareInput: async (_binding, input) => ({
+        text: input.text,
+        attachments: [
+          {
+            type: "image",
+            data: Uint8Array.from(atob("iVBORw0KGgo="), (byte) =>
+              byte.charCodeAt(0),
+            ),
+            mediaType: "image/png",
+          },
+        ],
+      }),
+    });
+    const reply = await generate(
+      {
+        ...binding,
+        native: { ...defaultNativeConfiguration, mediaUnderstanding: true },
+      },
+      [],
+      "¿Qué hay en la imagen?",
+      {
+        phoneNumberId: "123456789",
+        wabaId: "987654321",
+        messageId: "synthetic-whatsapp-image",
+        contactPhone: "573001234567",
+        timestamp: "1796385600",
+        text: "¿Qué hay en la imagen?",
+        native: {
+          kind: "media",
+          mediaType: "image",
+          mediaId: "fixture",
+          mimeType: "image/png",
+        },
+      },
+    );
+    expect(reply).toBe("La imagen es de prueba.");
+    const { messages } = companionVisionRequestSchema.parse(
+      execute.mock.calls[0][0],
+    );
+    expect(messages.at(-1)).toMatchObject({
+      role: "user",
+      content: [
+        { type: "text", text: "¿Qué hay en la imagen?" },
+        {
+          type: "image_url",
+          image_url: { url: "data:image/png;base64,iVBORw0KGgo=" },
+        },
+      ],
+    });
+  });
+
   it("returns the failure menu without another model call when quote preflight fails", async () => {
     const s = setup();
     const input = { messageId: "failed-quote", text: "Una nueva" } as any;

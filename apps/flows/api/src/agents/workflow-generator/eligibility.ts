@@ -9,7 +9,7 @@ import { RESOURCE_FAMILY_NOUNS } from "@savia/flows-utils";
  * create one — see `offerableResources` in org-resources.ts.
  */
 const ORG_RESOURCE_TYPES: ReadonlySet<string> = new Set(
-  Object.keys(RESOURCE_FAMILY_NOUNS)
+  Object.keys(RESOURCE_FAMILY_NOUNS),
 );
 
 /** Raw Workers AI nodes are withheld in favour of the curated pseudo types. */
@@ -58,7 +58,7 @@ export const AI_CAPABILITIES: readonly AiCapability[] = [
     // cheaper tier is the one someone picks in the editor, where the trade is
     // visible and theirs to make.
     work: "judgement, summarizing, classifying, drafting or any other writing",
-    types: ["agent-claude-opus-5"],
+    types: ["agent-savia", "agent-claude-opus-5"],
   },
   // Curated Workers AI stand-ins. No Anthropic model replaces either, and they
   // need no credentials, which keeps image and audio workflows runnable.
@@ -85,7 +85,7 @@ export const AI_CAPABILITIES: readonly AiCapability[] = [
 
 /** The same list flattened, which is what eligibility actually filters on. */
 export const OFFERED_AI_TYPES: ReadonlySet<string> = new Set(
-  AI_CAPABILITIES.flatMap((capability) => capability.types)
+  AI_CAPABILITIES.flatMap((capability) => capability.types),
 );
 
 /**
@@ -142,7 +142,7 @@ function orgResourcesNeeded(nodeType: NodeType): string[] {
       nodeType.inputs
         .filter((p: Parameter) => p.required)
         .map((p: Parameter) => p.type)
-        .filter((type) => ORG_RESOURCE_TYPES.has(type))
+        .filter((type) => ORG_RESOURCE_TYPES.has(type)),
     ),
   ];
 }
@@ -178,8 +178,8 @@ export function withheldResources(withheld: Ineligible[]): string[] {
       withheld.flatMap((entry) =>
         entry.reason === "org-resource" && entry.resource && entry.relevant
           ? [entry.resource]
-          : []
-      )
+          : [],
+      ),
     ),
   ];
 }
@@ -191,8 +191,8 @@ export function withheldProviders(withheld: Ineligible[]): string[] {
       withheld.flatMap((entry) =>
         entry.reason === "integration" && entry.provider && entry.relevant
           ? [entry.provider]
-          : []
-      )
+          : [],
+      ),
     ),
   ];
 }
@@ -210,7 +210,7 @@ export function withheldProviders(withheld: Ineligible[]): string[] {
  */
 export function filterEligible(
   nodeTypes: NodeType[],
-  context: EligibilityContext
+  context: EligibilityContext,
 ): {
   eligible: NodeType[];
   /** Same entries as `eligible`, keyed by type for direct lookup. */
@@ -259,7 +259,7 @@ export function filterEligible(
 
     const offerable = context.offerableResources ?? new Set<string>();
     const unsuppliable = orgResourcesNeeded(nodeType).find(
-      (resource) => !offerable.has(resource)
+      (resource) => !offerable.has(resource),
     );
     if (unsuppliable) {
       withheld.push({

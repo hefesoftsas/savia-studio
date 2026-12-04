@@ -63,6 +63,123 @@ export function isValidSessionName(value: string): boolean {
 }
 
 const messages = {
+  "Companion functions": {
+    es: "Funciones de Companion",
+    en: "Companion functions",
+    pt: "Funções do Companion",
+  },
+  "Recording tab": { es: "Grabación", en: "Recording", pt: "Gravação" },
+  Runner: { es: "Runner", en: "Runner", pt: "Runner" },
+  "Runner API address": {
+    es: "Dirección de API del Runner",
+    en: "Runner API address",
+    pt: "Endereço da API do Runner",
+  },
+  "Runner access token": {
+    es: "Token de acceso del Runner",
+    en: "Runner access token",
+    pt: "Token de acesso do Runner",
+  },
+  "Runner credentials separate": {
+    es: "Esta credencial solo se usa para trabajos del Runner y queda en memoria.",
+    en: "This credential is only used for Runner jobs and stays in memory.",
+    pt: "Esta credencial só é usada nas tarefas do Runner e fica na memória.",
+  },
+  "Runner connect": { es: "Conectar", en: "Connect", pt: "Conectar" },
+  "Runner change": { es: "Cambiar", en: "Change", pt: "Alterar" },
+  "Change runner connection": {
+    es: "Cambiar conexión",
+    en: "Change connection",
+    pt: "Alterar conexão",
+  },
+  "Runner reconnect": { es: "Reconectar", en: "Reconnect", pt: "Reconectar" },
+  "Runner connection failed": {
+    es: "No se pudo conectar el Runner. Revisa la dirección y el token.",
+    en: "Runner could not connect. Check the address and token.",
+    pt: "Não foi possível conectar o Runner. Confira o endereço e o token.",
+  },
+  "Runner request failed": {
+    es: "No se pudo solicitar el diagnóstico.",
+    en: "Could not request the diagnostic.",
+    pt: "Não foi possível solicitar o diagnóstico.",
+  },
+  "Runner polling failed": {
+    es: "El Runner no pudo consultar o completar el trabajo.",
+    en: "Runner could not check or complete the job.",
+    pt: "O Runner não conseguiu consultar ou concluir o trabalho.",
+  },
+  "Runner active": { es: "Activo", en: "Active", pt: "Ativo" },
+  "Runner stopped": { es: "Detenido", en: "Stopped", pt: "Parado" },
+  "Queue diagnostic": {
+    es: "Solicitar diagnóstico",
+    en: "Queue diagnostic",
+    pt: "Solicitar diagnóstico",
+  },
+  "Start Runner": {
+    es: "Iniciar Runner",
+    en: "Start Runner",
+    pt: "Iniciar Runner",
+  },
+  "Stop Runner": {
+    es: "Detener Runner",
+    en: "Stop Runner",
+    pt: "Parar Runner",
+  },
+  "Runner desktop only": {
+    es: "La ejecución está disponible en la app de escritorio.",
+    en: "Execution is available in the desktop app.",
+    pt: "A execução está disponível no app de desktop.",
+  },
+  "Recent runner jobs": {
+    es: "Trabajos recientes",
+    en: "Recent jobs",
+    pt: "Tarefas recentes",
+  },
+  "No runner jobs": {
+    es: "Todavía no hay trabajos.",
+    en: "No jobs yet.",
+    pt: "Ainda não há tarefas.",
+  },
+  "Diagnostic job": { es: "Diagnóstico", en: "Diagnostic", pt: "Diagnóstico" },
+  "Runner chat job": { es: "Chat con IA", en: "AI chat", pt: "Chat com IA" },
+  "Runner vision job": {
+    es: "Análisis de imagen",
+    en: "Image analysis",
+    pt: "Análise de imagem",
+  },
+  "Runner document job": {
+    es: "Análisis de documento",
+    en: "Document analysis",
+    pt: "Análise de documento",
+  },
+  "Runner WhatsApp PDF job": {
+    es: "PDF de WhatsApp",
+    en: "WhatsApp PDF",
+    pt: "PDF do WhatsApp",
+  },
+  "Runner transcription job": {
+    es: "Transcripción",
+    en: "Transcription",
+    pt: "Transcrição",
+  },
+  "Runner job queued": { es: "En cola", en: "Queued", pt: "Na fila" },
+  "Runner job running": {
+    es: "En ejecución",
+    en: "Running",
+    pt: "Em execução",
+  },
+  "Runner job succeeded": {
+    es: "Completado",
+    en: "Succeeded",
+    pt: "Concluído",
+  },
+  "Runner job failed": { es: "Fallido", en: "Failed", pt: "Falhou" },
+  "Runner job cancelled": { es: "Cancelado", en: "Cancelled", pt: "Cancelado" },
+  "Runner job interrupted": {
+    es: "Interrumpido",
+    en: "Interrupted",
+    pt: "Interrompido",
+  },
   Connected: {
     es: "Conectado",
     en: "Connected",

@@ -441,6 +441,7 @@ export function registerCompanionSessionRoutes(
             await options.configuration(c, owner),
             selection.text,
             input,
+            owner.ownerId,
           )
         : {
             answer:

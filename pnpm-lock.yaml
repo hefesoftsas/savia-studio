@@ -584,6 +584,9 @@ importers:
       '@tauri-apps/api':
         specifier: 2.12.1
         version: 2.12.1
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       react:
         specifier: 19.2.8
         version: 19.2.8

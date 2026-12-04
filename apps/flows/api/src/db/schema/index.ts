@@ -455,6 +455,18 @@ export const saviaHttpExecutionAuthorities = sqliteTable(
   ],
 );
 
+export const saviaScheduledInferenceAuthorities = sqliteTable(
+  "savia_scheduled_inference_authorities",
+  {
+    workflowId: text("workflow_id")
+      .primaryKey()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id").notNull(),
+    principalId: text("principal_id").notNull(),
+    workflowFingerprint: text("workflow_fingerprint").notNull(),
+  },
+);
+
 // Scheduled Triggers - Scheduled triggers for workflows
 export const scheduledTriggers = sqliteTable(
   "scheduled_triggers",

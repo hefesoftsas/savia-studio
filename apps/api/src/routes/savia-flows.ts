@@ -98,7 +98,7 @@ function isPlatformAdmin(actor: AppActor): boolean {
   return actor.globalRoles.includes("platform_admin");
 }
 
-function canManage(actor: AppActor, tenant: string): boolean {
+export function canManageSaviaFlows(actor: AppActor, tenant: string): boolean {
   return (
     isPlatformAdmin(actor) ||
     FLOW_ROLE.has(membershipFor(actor, tenant)?.role ?? "")
@@ -357,7 +357,7 @@ export function registerSaviaFlowsRoutes(
         "Tenant membership is required.",
         403,
       );
-    if (!canManage(actor, tenant))
+    if (!canManageSaviaFlows(actor, tenant))
       return jsonError(
         "AUTHORIZATION_FORBIDDEN",
         "Tenant administrator access is required for the editor socket.",
@@ -651,7 +651,7 @@ export function registerSaviaFlowsRoutes(
       c.req.method !== "GET" &&
       c.req.method !== "HEAD"
     ) {
-      if (!isExecutionRequest(c.req.method, path) && !canManage(actor, tenant!))
+      if (!isExecutionRequest(c.req.method, path) && !canManageSaviaFlows(actor, tenant!))
         return jsonError(
           "AUTHORIZATION_FORBIDDEN",
           "Tenant administrator access is required.",
@@ -661,7 +661,7 @@ export function registerSaviaFlowsRoutes(
     if (
       target.organization &&
       /^\/tenant:[^/]+\/api-keys(?:\/|$)/.test(path) &&
-      !canManage(actor, tenant!)
+      !canManageSaviaFlows(actor, tenant!)
     )
       return jsonError(
         "AUTHORIZATION_FORBIDDEN",

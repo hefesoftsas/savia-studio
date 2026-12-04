@@ -41,6 +41,7 @@ import type {
   GenerationPhase,
   GenerationStatus,
   GeneratorClientMessage,
+  GeneratorInferenceProvider,
   GeneratorServerMessage,
   Workflow,
   WorkflowExample,
@@ -141,6 +142,16 @@ export interface GenerationHost {
   saveWorkflowRecord(record: SaveWorkflowRecord): Promise<void>;
 }
 
+interface GenerationInference {
+  provider: GeneratorInferenceProvider;
+  userId: string;
+  organizationId: string;
+}
+
+function isGeneratorInferenceProvider(value: unknown): value is GeneratorInferenceProvider {
+  return value === "openrouter" || value === "companion-runner";
+}
+
 /**
  * One analytics row, as the turn that produced it sees it. Named rather than
  * inlined because both turns build one and the brief turn fills a subset —
@@ -238,6 +249,7 @@ export class GenerationSession {
       // adopted workflow keeps its curated examples, a generated one gets
       // the model's.
       `adopted INTEGER NOT NULL DEFAULT 0`,
+      `inference_provider TEXT`,
     ]) {
       try {
         this.sql.exec(`ALTER TABLE gen_runs ADD COLUMN ${column}`);
@@ -253,7 +265,7 @@ export class GenerationSession {
     this.ensureSchema();
     const rows = this.sql
       .exec(
-        `SELECT status, prompt, cancelled, updated_at, turn, brief, workflow_id, execution_id, disarmed, adopted FROM gen_runs WHERE session_id = ?`,
+        `SELECT status, prompt, cancelled, updated_at, turn, brief, workflow_id, execution_id, disarmed, adopted, inference_provider FROM gen_runs WHERE session_id = ?`,
         this.sessionId
       )
       .toArray() as Array<{
@@ -267,6 +279,7 @@ export class GenerationSession {
       execution_id: string | null;
       disarmed: string | null;
       adopted: number;
+      inference_provider: GeneratorInferenceProvider | null;
     }>;
     return rows[0];
   }
@@ -283,6 +296,7 @@ export class GenerationSession {
    */
   private claimTurn(options: {
     prompt?: string;
+    provider?: GeneratorInferenceProvider | null;
     from: GenerationStatus[];
   }): number | undefined {
     this.ensureSchema();
@@ -292,10 +306,11 @@ export class GenerationSession {
       // A first turn can only be an opening move.
       if (!options.from.includes("idle")) return undefined;
       this.sql.exec(
-        `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at) VALUES (?, 'running', ?, 0, ?)`,
+        `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at, inference_provider) VALUES (?, 'running', ?, 0, ?, ?)`,
         this.sessionId,
         options.prompt ?? "",
-        Date.now()
+        Date.now(),
+        options.provider ?? null,
       );
       return 0;
     }
@@ -331,10 +346,11 @@ export class GenerationSession {
     // `cancelled` is sticky and polled cooperatively, so a cancel during one
     // turn would silently poison the next one if it were not cleared here.
     this.sql.exec(
-      `UPDATE gen_runs SET status = 'running', cancelled = 0, turn = ?, prompt = ?, updated_at = ? WHERE session_id = ?`,
+      `UPDATE gen_runs SET status = 'running', cancelled = 0, turn = ?, prompt = ?, updated_at = ?, inference_provider = ? WHERE session_id = ?`,
       turn,
       options.prompt ?? existing.prompt,
       Date.now(),
+      options.provider === undefined ? existing.inference_provider ?? null : options.provider,
       this.sessionId
     );
     return turn;
@@ -474,7 +490,8 @@ export class GenerationSession {
 
   async onConnect(
     connection: Connection,
-    ctx: ConnectionContext
+    ctx: ConnectionContext,
+    accept?: (userId: string, organizationId: string) => void,
   ): Promise<void> {
     const userId = ctx.request.headers.get("X-User-Id") || "";
     const organizationId = ctx.request.headers.get("X-Organization-Id") || "";
@@ -498,7 +515,8 @@ export class GenerationSession {
       const owner = await new WorkflowStore(this.host.env).owningOrganization(
         this.sessionId
       );
-      if (owner && owner.organizationId !== organizationId) {
+      const existingOrganization = owner?.organizationId ?? this.host.genState.organizationId;
+      if (existingOrganization && existingOrganization !== organizationId) {
         connection.close(1008, "Session unavailable");
         return;
       }
@@ -542,6 +560,7 @@ export class GenerationSession {
       developerMode,
       apiHost: new URL(ctx.request.url).origin,
     });
+    accept?.(userId, organizationId);
 
     connection.send(
       JSON.stringify({
@@ -579,6 +598,25 @@ export class GenerationSession {
       return;
     }
 
+    if (!parsed || typeof parsed !== "object") {
+      connection.close(1003, "Malformed message");
+      return;
+    }
+    let provider: GeneratorInferenceProvider | undefined;
+    if (parsed.type === "ask" || parsed.type === "resolve" || parsed.type === "critique") {
+      provider = (parsed.type === "ask" ? parsed.provider : undefined) ??
+        this.currentRun()?.inference_provider ?? undefined;
+    }
+    let inference: GenerationInference | undefined;
+    if (provider !== undefined) {
+      const state = connection.state as Partial<GenerationInference> | undefined;
+      if (!isGeneratorInferenceProvider(provider) || !state?.userId || state.userId === "api" || !state.organizationId) {
+        connection.close(1008, "Invalid workflow inference selection");
+        return;
+      }
+      inference = { provider, userId: state.userId, organizationId: state.organizationId };
+    }
+
     switch (parsed.type) {
       case "ask": {
         // The opening move, and allowed again from any settled state:
@@ -588,10 +626,11 @@ export class GenerationSession {
         // still be received.
         const turn = this.claimTurn({
           prompt: parsed.prompt,
+          provider: inference?.provider ?? null,
           from: ["idle", "awaiting", "done", "failed"],
         });
         if (turn !== undefined) {
-          this.host.waitUntil(this.runBrief(turn, parsed.prompt));
+          this.host.waitUntil(this.runBrief(turn, parsed.prompt, inference));
         }
         return;
       }
@@ -604,7 +643,7 @@ export class GenerationSession {
         if (turn !== undefined) {
           // The honest "they committed to what we understood" event, and the
           // only one of the funnel's stages that this flow alone can report.
-          const userId = this.host.genState.userId;
+          const userId = inference?.userId ?? this.host.genState.userId;
           if (userId) {
             this.host.waitUntil(
               stampOnboardingStage(
@@ -620,7 +659,7 @@ export class GenerationSession {
             this.runPipeline(turn, {
               brief,
               answers: parsed.answers,
-            })
+            }, inference)
           );
         }
         return;
@@ -638,7 +677,7 @@ export class GenerationSession {
         const turn = this.claimTurn({ from: ["done", "failed"] });
         if (turn !== undefined) {
           this.host.waitUntil(
-            this.runCritique(turn, parsed.note, stored.workflow_id)
+            this.runCritique(turn, parsed.note, stored.workflow_id, inference)
           );
         }
         return;
@@ -745,9 +784,9 @@ export class GenerationSession {
    * and it is this object that has to say no. What could be generated is
    * `loadWorkspace`'s, because both turns have to be held to one answer.
    */
-  private async prepare() {
-    const userId = this.host.genState.userId;
-    const organizationId = this.host.genState.organizationId;
+  private async prepare(inference?: GenerationInference) {
+    const userId = inference?.userId ?? this.host.genState.userId;
+    const organizationId = inference?.organizationId ?? this.host.genState.organizationId;
     if (!userId || !organizationId) return undefined;
 
     const db = createDatabase(this.host.env.DB);
@@ -834,11 +873,20 @@ export class GenerationSession {
 
     // The AI Gateway helpers silently degrade to an unusable client when any
     // of these is missing, producing a confusing 404 deep in the SDK.
-    if (
+    if (inference && (!this.host.env.SAVIA_HOST || !this.host.env.SAVIA_FLOWS_BRIDGE_SECRET)) {
+      this.fail({
+        type: "error",
+        code: "MISCONFIGURED",
+        message: "The selected AI provider is unavailable to this workflow generator.",
+        recoverable: true,
+      });
+      return undefined;
+    }
+    if (!inference && (
       !this.host.env.CLOUDFLARE_ACCOUNT_ID ||
       !this.host.env.CLOUDFLARE_AI_GATEWAY_ID ||
       !this.host.env.CLOUDFLARE_API_TOKEN
-    ) {
+    )) {
       this.fail({
         type: "error",
         code: "MISCONFIGURED",
@@ -859,8 +907,8 @@ export class GenerationSession {
    * destinations are real for this org, and therefore what the brief is even
    * allowed to offer.
    */
-  private async runBrief(turn: number, prompt: string): Promise<void> {
-    const context = await this.prepare();
+  private async runBrief(turn: number, prompt: string, inference?: GenerationInference): Promise<void> {
+    const context = await this.prepare(inference);
     if (!context) return;
 
     // The brief is a model call the person waits on before anything visible
@@ -889,14 +937,14 @@ export class GenerationSession {
       const outcome = await generateBrief({
         request: prompt,
         workspace: context.workspace,
-        callLLM: (call: GenerateCall) => this.callModel(call),
+        callLLM: (call: GenerateCall) => this.callModel(call, inference),
       });
 
       const usage: TierUsage = {
         fast: outcome.usage,
         synthesis: { inputTokens: 0, outputTokens: 0 },
       };
-      this.logUsage(context.organizationId, "brief", usage);
+      this.logUsage(context.organizationId, "brief", usage, inference?.provider);
 
       // Our end broke. Say so, and keep it recoverable — the request was fine
       // and retyping it is not what needs to happen. The diagnostic goes to
@@ -1033,7 +1081,7 @@ export class GenerationSession {
           )
         : { input: 0, output: 0 };
 
-      this.host.env.GENERATIONS.writeDataPoint({
+      this.host.env.GENERATIONS?.writeDataPoint({
         indexes: [input.organizationId],
         blobs: [
           this.sessionId,
@@ -1073,13 +1121,14 @@ export class GenerationSession {
   private logUsage(
     organizationId: string,
     stage: string,
-    usage: TierUsage
+    usage: TierUsage,
+    provider?: GeneratorInferenceProvider,
   ): void {
     // Measured, not charged: generation is free while the feature is gated,
     // but the number is what will set GA pricing. Priced per tier — the two
     // are an order of magnitude apart, so summing the tokens first and
     // applying one rate would misprice every mixed run.
-    const credits = (Object.keys(usage) as Array<keyof TierUsage>).reduce(
+    const credits = provider ? null : (Object.keys(usage) as Array<keyof TierUsage>).reduce(
       (total, tier) =>
         total +
         calculateTokenUsage(
@@ -1090,7 +1139,7 @@ export class GenerationSession {
       0
     );
     console.log(
-      `[WorkflowGenerator] session=${this.sessionId} org=${organizationId} stage=${stage} fast=${usage.fast.inputTokens}/${usage.fast.outputTokens} synthesis=${usage.synthesis.inputTokens}/${usage.synthesis.outputTokens} credits=${credits}`
+      `[WorkflowGenerator] session=${this.sessionId} org=${organizationId} stage=${stage} provider=${provider ?? "workspace-default"} fast=${usage.fast.inputTokens}/${usage.fast.outputTokens} synthesis=${usage.synthesis.inputTokens}/${usage.synthesis.outputTokens} estimatedCredits=${credits ?? "unavailable"}`
     );
   }
 
@@ -1108,17 +1157,18 @@ export class GenerationSession {
   private async runCritique(
     turn: number,
     note: string,
-    workflowId: string
+    workflowId: string,
+    inference?: GenerationInference,
   ): Promise<void> {
     const conversation = this.latestConversation();
     if (conversation) {
       await this.runPipeline(turn, {
         resume: { ...conversation, note, workflowId },
-      });
+      }, inference);
       return;
     }
 
-    const organizationId = this.host.genState.organizationId;
+    const organizationId = inference?.organizationId ?? this.host.genState.organizationId;
     if (!organizationId) return;
 
     const stored = await new WorkflowStore(this.host.env).getWithData(
@@ -1157,7 +1207,7 @@ export class GenerationSession {
         note,
         workflowId,
       },
-    });
+    }, inference);
   }
 
   /**
@@ -1176,9 +1226,10 @@ export class GenerationSession {
         note: string;
         workflowId: string;
       };
-    }
+    },
+    inference?: GenerationInference,
   ): Promise<void> {
-    const context = await this.prepare();
+    const context = await this.prepare(inference);
     if (!context) return;
 
     const { userId, organizationId, billingInfo } = context;
@@ -1237,7 +1288,7 @@ export class GenerationSession {
         prompt,
         destination,
         resume: input.resume,
-        earlyPlan: true,
+        earlyPlan: inference?.provider !== "companion-runner",
         onConversation: (system, messages) =>
           this.storeConversation(turn, system, messages),
         workspace: context.workspace,
@@ -1258,7 +1309,7 @@ export class GenerationSession {
           }
           this.emit(frame);
         },
-        callLLM: (call: GenerateCall) => this.callModel(call),
+        callLLM: (call: GenerateCall) => this.callModel(call, inference),
         save: (workflow, examples, workflowId) =>
           this.saveWorkflow(
             workflow,
@@ -1280,7 +1331,7 @@ export class GenerationSession {
           ),
       });
 
-      this.logUsage(organizationId, `build:${result.outcome}`, result.usage);
+      this.logUsage(organizationId, `build:${result.outcome}`, result.usage, inference?.provider);
       this.recordGeneration({
         organizationId,
         outcome: result.outcome,
@@ -1362,8 +1413,8 @@ export class GenerationSession {
    * Never overridden here: a model sweep is an experiment, and a deployment
    * serving one is a deployment nobody chose.
    */
-  private async callModel(call: GenerateCall) {
-    return createModelRouter(this.host.env)(call);
+  private async callModel(call: GenerateCall, inference?: GenerationInference) {
+    return createModelRouter(this.host.env, undefined, inference)(call);
   }
 
   /**

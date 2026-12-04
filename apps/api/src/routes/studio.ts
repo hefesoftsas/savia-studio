@@ -1,3 +1,5 @@
+import { createStudioDocumentRunner } from "../companion-runner/studio-document";
+import type { CompanionRunnerOptions } from "../companion-runner/routes";
 import { documentDeliveryBridge } from "../personal-integrations/document-delivery";
 import type { PersonalIntegrationRouteDependencies } from "./personal-integrations";
 import type { AssistantConfigurationRepository } from "../assistant/configuration";
@@ -69,6 +71,7 @@ export function registerStudioRoutes(
   realtime?: RealtimeHubClient,
   personalIntegrations?: PersonalIntegrationRouteDependencies,
   assistantConfiguration?: AssistantConfigurationRepository,
+  companionRunner?: CompanionRunnerOptions,
 ) {
   const handleStudioRequest = async (c: any) => {
     const actor = actorFromContext(c);
@@ -370,6 +373,14 @@ export function registerStudioRoutes(
         actor,
         extensionId,
         assistantConfiguration,
+        executeWithRunner: companionRunner
+          ? createStudioDocumentRunner(db, companionRunner, {
+              principalId: actor.principal.id,
+              tenantId: tenantKey,
+              extensionId,
+              signal: c.req.raw.signal,
+            })
+          : undefined,
         isExtensionAvailable: (id) =>
           isExtensionAvailable(
             db,

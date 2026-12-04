@@ -14,6 +14,14 @@ import { registerOfficeDocumentRoutes } from "./routes/office-documents";
 import { registerConnectedOfficeDocumentRoutes } from "./routes/connected-office-documents";
 import { registerWorkspaceOptionRoutes } from "./routes/workspace-options";
 import { registerOfficeSettingsRoutes } from "./routes/office-settings";
+import {
+  createRunnerTranscription,
+  runnerTranscriptionOptions,
+} from "./companion-runner/transcription";
+import { studioDocumentRunnerOptions } from "./companion-runner/studio-document";
+import { whatsappPdfRunnerOptions } from "./companion-runner/whatsapp-pdf";
+import { executeCompanionInference } from "./companion-runner/inference";
+import { registerCompanionRunnerRoutes, type CompanionRunnerOptions } from "./companion-runner/routes";
 import { registerPublicPagesRoutes } from "./pages/public-routes";
 import {
   createCompanionAssistantContextLoader,
@@ -40,6 +48,7 @@ import { registerTenantHomeRoutes } from "./tenant-home/routes";
 import { createCollectionGateway } from "./studio/collection-gateway";
 import { registerWorkflowWebhookRoutes } from "./workflow-webhooks";
 import { registerSaviaCollectionHostRoutes } from "./savia-flows/collection-host";
+import { registerSaviaFlowsInferenceHostRoutes } from "./savia-flows/inference-host";
 import { registerSaviaNativeHostRoutes } from "./savia-flows/native-host";
 import { installSaviaCollectionEventDelivery } from "./savia-flows/event-dispatch";
 import { registerTenantBrandingRoutes } from "./tenant-branding/routes";
@@ -173,6 +182,7 @@ export function createApp(
   whatsappWebhook?: WhatsappWebhookDependencies,
   saviaFlows?: SaviaFlowsOptions,
   realtimeOutboxRecoveryEnabled = false,
+  companionRunner?: CompanionRunnerOptions,
 ): OpenAPIHono {
   const resolvedAuthService = serviceBinding ?? authService;
   const canonicalHost = canonicalHostForApi(oauthUrls.authorizationUrl);
@@ -189,11 +199,26 @@ export function createApp(
     publicForms,
   );
   installSaviaCollectionEventDelivery(app, db, saviaFlows);
+  const documentRunnerOptions = documents
+    ? whatsappPdfRunnerOptions(
+        db,
+        documents,
+        studioDocumentRunnerOptions(db, documents, companionRunner),
+      )
+    : companionRunner;
+  const audioStorage = companion?.storage ?? documents;
+  const runnerOptions = audioStorage && companion?.enabled
+    ? runnerTranscriptionOptions(audioStorage, documentRunnerOptions)
+    : documentRunnerOptions;
+  registerCompanionRunnerRoutes(app, db, runnerOptions);
   registerCompanionRoutes(
     app,
     companion
       ? {
           ...companion,
+          executeTranscription: companion.executeTranscription ?? (audioStorage && createRunnerTranscription(db, audioStorage)),
+          executeInference: (principal, input, signal) =>
+            executeCompanionInference(db, principal, input, signal),
           deleteRecordingConversations: (ownerId, recordingId) =>
             new AssistantThreadRepository(db).deleteRecordingConversations(
               ownerId,
@@ -275,6 +300,11 @@ export function createApp(
   registerSaviaRequestRoutes(app, db, saviaRequestService);
   registerSaviaFlowsRoutes(app, saviaFlows, canonicalHost);
   registerSaviaCollectionHostRoutes(app, db, saviaFlows);
+  registerSaviaFlowsInferenceHostRoutes(app, {
+    db,
+    secret: saviaFlows?.bridgeSecret,
+    configuration: assistantConfiguration,
+  });
   registerSaviaNativeHostRoutes(app, {
     db,
     realtime,
@@ -352,6 +382,7 @@ export function createApp(
     realtime,
     personalIntegrations,
     assistantConfiguration,
+    documents ? runnerOptions : undefined,
   );
   registerTenantWorkspaceRoutes(app, db);
   registerTenantUserCapacityRoutes(app, db);

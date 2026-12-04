@@ -264,6 +264,12 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          onOpenAutoFocus={(event) => {
+            if (event.currentTarget instanceof HTMLElement) {
+              event.preventDefault();
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
           className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden"
           style={
             {

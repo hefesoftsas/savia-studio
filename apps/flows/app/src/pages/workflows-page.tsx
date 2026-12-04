@@ -377,6 +377,14 @@ export function WorkflowsPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             {canManage ? (
+              <Button variant="outline" asChild>
+                <Link to={getOrgUrl("start")}>
+                  <Wand className="mr-2 size-4" />
+                  Generate with AI
+                </Link>
+              </Button>
+            ) : null}
+            {canManage ? (
               <Button
                 variant="outline"
                 onClick={() => setIsCreateDialogOpen(true)}

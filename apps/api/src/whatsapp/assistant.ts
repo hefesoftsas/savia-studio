@@ -12,7 +12,12 @@ import {
   type NativeConfiguration,
 } from "./native";
 import type { WhatsappInboundInput } from "./inbound-contracts";
-import { generateText, isStepCount, type ToolSet } from "ai";
+import {
+  generateText,
+  isStepCount,
+  type LanguageModel,
+  type ToolSet,
+} from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type { EffectiveAssistantConfiguration } from "../assistant/configuration";
 import type { VirtualEmployee } from "../assistant/virtual-employees";
@@ -23,6 +28,7 @@ import type {
 } from "./inbound-contracts";
 
 import { humanSupportInstructions } from "./human-support";
+import { uninspectedWhatsappAttachment } from "./media-input";
 
 /** Keep the newest context within a budget; persisted history is unchanged. */
 function recentContext(history: WhatsappChatMessage[]): WhatsappChatMessage[] {
@@ -49,7 +55,8 @@ export type WhatsappAttachment = {
 
 type CompletionInput = {
   diagnosticContext?: WhatsappDiagnosticContext;
-  apiKey: string;
+  apiKey?: string;
+  runnerModel?: LanguageModel;
   model: string;
   system: string;
   tools?: ToolSet;
@@ -77,6 +84,7 @@ export type WhatsappAssistantDependencies = {
       | "name"
       | "systemPrompt"
       | "model"
+      | "inferenceProvider"
       | "allowedCollections"
     > | null>;
   };
@@ -89,8 +97,13 @@ export type WhatsappAssistantDependencies = {
     binding: WhatsappAssistantBinding,
     input: WhatsappInboundInput,
     configuration: EffectiveAssistantConfiguration,
+    provider?: "companion-runner",
   ): Promise<{ text: string; attachments?: WhatsappAttachment[] }>;
+  canReadCompanionImages?(ownerPrincipalId: string): Promise<boolean>;
   complete?: (input: CompletionInput) => Promise<string>;
+  resolveCompanionModel?(
+    ownerPrincipalId: string,
+  ): Promise<LanguageModel | undefined>;
   quoteFailureReply?(
     binding: WhatsappAssistantBinding,
     input: WhatsappInboundInput,
@@ -111,12 +124,15 @@ export type WhatsappAssistantDependencies = {
 };
 
 async function complete(input: CompletionInput): Promise<string> {
-  const provider = createOpenRouter({ apiKey: input.apiKey });
+  const model =
+    input.runnerModel ??
+    (input.apiKey && createOpenRouter({ apiKey: input.apiKey })(input.model));
+  if (!model) throw new Error("WHATSAPP_ASSISTANT_UNAVAILABLE");
   const context = input.diagnosticContext ?? {};
   const pendingCalls = new Map<string, number>();
   try {
     const result = await generateText({
-      model: provider(input.model),
+      model,
       system: input.system,
       messages: input.attachments?.length
         ? [
@@ -151,9 +167,13 @@ async function complete(input: CompletionInput): Promise<string> {
               stepNumber >= 4 ? { toolChoice: "none" as const } : {},
           }
         : {}),
-      providerOptions: {
-        openrouter: { reasoning: { effort: "none", exclude: true } },
-      },
+      ...(input.runnerModel
+        ? {}
+        : {
+            providerOptions: {
+              openrouter: { reasoning: { effort: "none", exclude: true } },
+            },
+          }),
       onLanguageModelCallStart: ({ callId }) => {
         pendingCalls.set(callId, Date.now());
         logWhatsappDiagnostic("whatsapp_model_call", context, {
@@ -219,9 +239,8 @@ export function createWhatsappAssistant(
         binding.ownerPrincipalId,
         binding.tenantId,
       );
-    if (!configuration.apiKey || configuration.tenantId !== binding.tenantId)
+    if (configuration.tenantId !== binding.tenantId)
       throw new Error("WHATSAPP_ASSISTANT_UNAVAILABLE");
-    const apiKey = configuration.apiKey;
     const employee = await dependencies.employees.getById(
       binding.employeeId,
       binding.tenantId,
@@ -232,8 +251,21 @@ export function createWhatsappAssistant(
       employee.status !== "active"
     )
       throw new Error("WHATSAPP_EMPLOYEE_UNAVAILABLE");
-    const model = employee.model ?? configuration.model;
+    const useCompanion = employee.inferenceProvider === "companion-runner";
+    const apiKey = useCompanion ? undefined : configuration.apiKey;
+    const runnerModel = useCompanion
+      ? await dependencies.resolveCompanionModel?.(binding.ownerPrincipalId)
+      : undefined;
+    if (useCompanion && !runnerModel)
+      throw new Error("WHATSAPP_COMPANION_UNAVAILABLE");
+    if (!runnerModel && !apiKey)
+      throw new Error("WHATSAPP_ASSISTANT_UNAVAILABLE");
+    const model =
+      typeof runnerModel === "object"
+        ? runnerModel.modelId
+        : (runnerModel ?? employee.model ?? configuration.model);
     if (
+      !runnerModel &&
       model !== configuration.model &&
       !configuration.allowedModels?.includes(model)
     )
@@ -248,10 +280,34 @@ export function createWhatsappAssistant(
     )
       return dependencies.quoteFailureReply(binding, input);
     if (capabilities?.directReply) return capabilities.directReply;
-    const prepared =
-      input && dependencies.prepareInput
-        ? await dependencies.prepareInput(binding, input, configuration)
-        : { text: message };
+    let prepared: { text: string; attachments?: WhatsappAttachment[] } = {
+      text: message,
+    };
+    if (input && useCompanion) {
+      if (
+        input.native?.kind === "media" &&
+        (!binding.native?.mediaUnderstanding || !dependencies.prepareInput)
+      ) {
+        prepared = { text: uninspectedWhatsappAttachment(input.text) };
+      } else if (dependencies.prepareInput) {
+        prepared = await dependencies.prepareInput(
+          binding,
+          input,
+          configuration,
+          "companion-runner",
+        );
+        if (
+          prepared.attachments?.length &&
+          !(await dependencies.canReadCompanionImages?.(
+            binding.ownerPrincipalId,
+          ))
+        ) {
+          prepared = { text: uninspectedWhatsappAttachment(input.text) };
+        }
+      }
+    } else if (input && dependencies.prepareInput) {
+      prepared = await dependencies.prepareInput(binding, input, configuration);
+    }
     timing("input");
     message = prepared.text.slice(0, 20000);
     const chunks = employee.allowedCollections.length
@@ -288,6 +344,7 @@ export function createWhatsappAssistant(
           (dependencies.complete ?? complete)({
             diagnosticContext,
             apiKey,
+            ...(runnerModel ? { runnerModel } : {}),
             model,
             system,
             stopAfterTools: () =>

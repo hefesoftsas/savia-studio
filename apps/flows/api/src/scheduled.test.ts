@@ -17,6 +17,11 @@ const mocks = vi.hoisted(() => ({
   flushSaviaCollectionEventBatch: vi.fn(),
   getWithData: vi.fn(),
   execute: vi.fn(),
+  authorizeEditorCommand: vi.fn(),
+}));
+
+vi.mock("./editor-authorizer", () => ({
+  authorizeEditorCommand: mocks.authorizeEditorCommand,
 }));
 
 vi.mock("cron-parser", () => ({
@@ -104,6 +109,7 @@ beforeEach(async () => {
   await bindings.DB.prepare(
     "DELETE FROM savia_scheduled_trigger_occurrences",
   ).run();
+  await bindings.DB.prepare("DELETE FROM savia_scheduled_inference_authorities").run();
   await bindings.DB.prepare(
     "INSERT OR IGNORE INTO organizations (id, name) VALUES (?, ?)",
   )
@@ -143,6 +149,60 @@ beforeEach(async () => {
 });
 
 describe("scheduled workflow cron dispatch", () => {
+  it("does not dispatch a scheduled Savia Agent without current authorization", async () => {
+    mocks.getWithData.mockResolvedValue({
+      data: { trigger: "scheduled", runtime: "worker", nodes: [{ type: "agent-savia" }], edges: [] },
+    });
+    await handleScheduledEvent(
+      { cron: "* * * * *", scheduledTime: Date.now(), type: "scheduled" } as ScheduledEvent,
+      bindings,
+      {} as ExecutionContext,
+    );
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("dispatches a Savia Agent as the verified inference principal while retaining the scheduled actor", async () => {
+    const data = { trigger: "scheduled", runtime: "worker", nodes: [{ type: "agent-savia" }], edges: [] };
+    mocks.getWithData.mockResolvedValue({ data });
+    mocks.authorizeEditorCommand.mockResolvedValue(true);
+    await bindings.DB.prepare(
+      "INSERT INTO savia_scheduled_inference_authorities (workflow_id, organization_id, principal_id, workflow_fingerprint) VALUES (?, ?, ?, ?)",
+    ).bind("workflow-123", "organization-123", "scheduled-admin", await workflowFingerprint(data)).run();
+    await handleScheduledEvent(
+      { cron: "* * * * *", scheduledTime: Date.now(), type: "scheduled" } as ScheduledEvent,
+      bindings,
+      {} as ExecutionContext,
+    );
+    expect(mocks.authorizeEditorCommand).toHaveBeenCalledWith(bindings, {
+      userId: "scheduled-admin", organizationId: "organization-123", workflowId: "workflow-123",
+    });
+    expect(mocks.execute).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "scheduled_trigger",
+      saviaInferencePrincipalId: "scheduled-admin",
+    }));
+  });
+
+  it.each(["edited", "revoked"])(
+    "does not dispatch using %s Savia Agent authority",
+    async (reason) => {
+      const data = { trigger: "scheduled", runtime: "worker", nodes: [{ type: "agent-savia" }], edges: [] };
+      mocks.getWithData.mockResolvedValue({ data });
+      mocks.authorizeEditorCommand.mockResolvedValue(reason !== "revoked");
+      await bindings.DB.prepare(
+        "INSERT INTO savia_scheduled_inference_authorities (workflow_id, organization_id, principal_id, workflow_fingerprint) VALUES (?, ?, ?, ?)",
+      ).bind(
+        "workflow-123", "organization-123", "scheduled-admin",
+        await workflowFingerprint(reason === "edited" ? { ...data, nodes: [] } : data),
+      ).run();
+      await handleScheduledEvent(
+        { cron: "* * * * *", scheduledTime: Date.now(), type: "scheduled" } as ScheduledEvent,
+        bindings,
+        {} as ExecutionContext,
+      );
+      expect(mocks.execute).not.toHaveBeenCalled();
+    },
+  );
+
   it("dispatches a due occurrence once when two cron invocations overlap", async () => {
     const event = {
       cron: "* * * * *",

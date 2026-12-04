@@ -3,6 +3,12 @@ export { readOnlyTools, applyCollectionScoping } from "./tool-policy";
 import { assistantQuoteInputSchema } from "@savia/release-catalog/assistant-contracts";
 import { createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import {
+  companionInferenceAvailable,
+  companionInferenceModel,
+} from "../companion-runner/inference";
+import { companionVisionCapability } from "../companion-runner/routes";
+import { companionChatAttachments } from "../companion-runner/vision";
 import { z } from "@hono/zod-openapi";
 import {
   APICallError,
@@ -77,6 +83,10 @@ export type AssistantServiceDependencies = {
   };
   virtualEmployeesRepo?: VirtualEmployeesRepository;
   ragEnv?: RagEnvironment;
+  resolveCompanionModel?: (
+    principalId: string,
+    requiresVision?: true,
+  ) => Promise<ReturnType<typeof companionInferenceModel> | undefined>;
 };
 
 function unavailableResponse(): Response {
@@ -122,6 +132,9 @@ function isMcpToolError(result: unknown): boolean {
 }
 
 export class SaviaAssistantService implements AssistantService {
+  private readonly resolveCompanionModel: NonNullable<
+    AssistantServiceDependencies["resolveCompanionModel"]
+  >;
   private readonly actions: PendingActionRepository;
   private readonly mcpClientFactory: AssistantMcpClientFactory;
   private readonly configurationResolver: NonNullable<
@@ -135,6 +148,16 @@ export class SaviaAssistantService implements AssistantService {
     private readonly configuration: AssistantServiceConfiguration,
     dependencies: AssistantServiceDependencies = {},
   ) {
+    this.resolveCompanionModel =
+      dependencies.resolveCompanionModel ??
+      (async (principalId, requiresVision) =>
+        (await companionInferenceAvailable(
+          configuration.database,
+          principalId,
+          requiresVision ? companionVisionCapability : undefined,
+        ))
+          ? companionInferenceModel(configuration.database, principalId)
+          : undefined);
     this.actions = new PendingActionRepository(configuration.database);
     this.personalActionPayloadCipher = new PersonalActionPayloadCipher(
       configuration.mcpSharedSecret,
@@ -181,25 +204,6 @@ export class SaviaAssistantService implements AssistantService {
       }
       throw error;
     }
-    if (!effective.apiKey) return unavailableResponse();
-    if (
-      request.model !== undefined &&
-      (request.responseMode !== "text" ||
-        (request.model !== effective.model &&
-          !effective.allowedModels?.includes(request.model)))
-    ) {
-      return Response.json(
-        {
-          error: {
-            code: "ASSISTANT_MODEL_NOT_ALLOWED",
-            message:
-              "This model is not enabled by your administrator. Choose an enabled model or use the assistant default.",
-          },
-        },
-        { status: 403 },
-      );
-    }
-
     // The configuration resolver checks current tenant membership, including revocations.
     const tenantId = effective.tenantId;
     let canResolveGlobalEmployees = false;
@@ -319,6 +323,61 @@ export class SaviaAssistantService implements AssistantService {
           },
         },
         { status: 404 },
+      );
+    }
+
+    const useCompanion = (request.provider ?? employee?.inferenceProvider) === "companion-runner";
+    if (!useCompanion && !effective.apiKey) return unavailableResponse();
+    if (
+      request.model !== undefined &&
+      (useCompanion ||
+        request.responseMode !== "text" ||
+        (request.model !== effective.model &&
+          !effective.allowedModels?.includes(request.model)))
+    ) {
+      return Response.json(
+        {
+          error: {
+            code: "ASSISTANT_MODEL_NOT_ALLOWED",
+            message:
+              "This model is not enabled by your administrator. Choose an enabled model or use the assistant default.",
+          },
+        },
+        { status: 403 },
+      );
+    }
+    const attachments = useCompanion
+      ? companionChatAttachments(request.messages)
+      : "text";
+    if (attachments === "unsupported") {
+      return Response.json(
+        {
+          error: {
+            code: "ASSISTANT_COMPANION_UNSUPPORTED_ATTACHMENT",
+            message: "Companion Runner accepts inline PNG, JPEG, and WebP images up to 512 KiB in total.",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    const runnerModel = useCompanion
+      ? attachments === "vision"
+        ? await this.resolveCompanionModel(request.principalId, true)
+        : await this.resolveCompanionModel(request.principalId)
+      : undefined;
+    if (useCompanion && !runnerModel) {
+      return Response.json(
+        {
+          error: {
+            code: attachments === "vision"
+              ? "ASSISTANT_COMPANION_VISION_UNAVAILABLE"
+              : "ASSISTANT_COMPANION_UNAVAILABLE",
+            message: attachments === "vision"
+              ? "Start an updated Companion Runner with image support for your account."
+              : "Start a connected Companion Runner with AI enabled for your account.",
+          },
+        },
+        { status: 503 },
       );
     }
 
@@ -483,10 +542,6 @@ export class SaviaAssistantService implements AssistantService {
         ? undefined
         : applyCollectionScoping(rawTools, employee);
 
-      const openrouter = createOpenRouter({
-        apiKey: effective.apiKey,
-      });
-
       const systemInstructions: string[] = [];
       if (employee) {
         systemInstructions.push(
@@ -558,10 +613,17 @@ export class SaviaAssistantService implements AssistantService {
       );
 
       const chosenModel =
-        request.model || employee?.model?.trim() || effective.model;
+        runnerModel?.modelId ||
+        request.model ||
+        employee?.model?.trim() ||
+        effective.model;
 
       const result = streamText({
-        model: openrouter(chosenModel),
+        model:
+          runnerModel ??
+          createOpenRouter({ apiKey: effective.apiKey })(chosenModel),
+        ...(request.signal ? { abortSignal: request.signal } : {}),
+        ...(runnerModel ? { maxRetries: 0 } : {}),
         system: systemInstructions.filter(Boolean).join(" "),
         messages: await convertToModelMessages(
           request.messages as UIMessage[],
@@ -593,11 +655,16 @@ export class SaviaAssistantService implements AssistantService {
           : undefined,
         onError: ({ error }) => {
           const cause = RetryError.isInstance(error) ? error.lastError : error;
-          console.error("assistant_openrouter_stream_error", {
-            upstreamStatus: APICallError.isInstance(cause)
-              ? (cause.statusCode ?? null)
-              : null,
-          });
+          console.error(
+            runnerModel
+              ? "assistant_companion_stream_error"
+              : "assistant_openrouter_stream_error",
+            {
+              upstreamStatus: APICallError.isInstance(cause)
+                ? (cause.statusCode ?? null)
+                : null,
+            },
+          );
         },
         onEnd: () => {
           void mcpClient?.close().catch(() => undefined);

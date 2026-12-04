@@ -14,6 +14,11 @@ import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { AppServicesProvider } from "./assistant-context";
 import { AssistantBar } from "./assistant-bar";
 import {
+  AssistantConversation,
+  getRunnerVisionAttachmentError,
+  hasRunnerVisionCapability,
+} from "./assistant-conversation";
+import {
   closePluginAssistantProvider,
   openPluginAssistantProvider,
   type PluginAssistantProvider,
@@ -775,6 +780,102 @@ describe("AssistantBar History & Thread Switching", () => {
     expect(badge).toBeVisible();
     expect(badge.textContent).toContain("Cotización");
     expect(badge.textContent).toContain("Contrato comercial de transportes");
+  });
+});
+
+describe("Runner vision attachment constraints", () => {
+  afterEach(() => cleanup());
+
+  it("accepts only announced Runner vision capability", () => {
+    expect(
+      hasRunnerVisionCapability({
+        connected: true,
+        capabilities: ["savia-ai", "savia-ai-vision"],
+      }),
+    ).toBe(true);
+    expect(
+      hasRunnerVisionCapability({
+        connected: false,
+        capabilities: ["savia-ai-vision"],
+      }),
+    ).toBe(false);
+    expect(
+      hasRunnerVisionCapability({
+        connected: true,
+        capabilities: ["savia-ai"],
+      }),
+    ).toBe(false);
+  });
+
+  it("allows only inline PNG, JPEG, or WebP files within per-file and total limits", () => {
+    const image = (type: string, size: number) => ({
+      contentType: type,
+      file: { type, size } as File,
+    });
+    expect(getRunnerVisionAttachmentError([image("image/png", 200_000)])).toBe(
+      null,
+    );
+    expect(
+      getRunnerVisionAttachmentError([image("application/pdf", 100_000)]),
+    ).toBe("unsupported");
+    expect(
+      getRunnerVisionAttachmentError([image("image/png", 512 * 1024 + 1)]),
+    ).toBe("too-large");
+    expect(
+      getRunnerVisionAttachmentError([
+        image("image/png", 300_000),
+        image("image/webp", 300_000),
+      ]),
+    ).toBe("total-too-large");
+    expect(
+      getRunnerVisionAttachmentError([
+        { contentType: "image/jpeg" },
+      ]),
+    ).toBe("inline-only");
+  });
+
+  it("offers an image-only picker for explicit Runner when vision is announced", async () => {
+    const user = userEvent.setup();
+    const services = createMockServices();
+    const originalGet = services.apiClient.get.bind(services.apiClient);
+    vi.spyOn(services.apiClient, "get").mockImplementation((
+      path: string,
+      options?: unknown,
+    ) =>
+      path === "/v1/companion/runner/status"
+        ? Promise.resolve({
+            connected: true,
+            capabilities: ["savia-ai-vision"],
+          })
+        : originalGet(path, options as never),
+    );
+    let picker: HTMLInputElement | undefined;
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(
+      function (this: HTMLInputElement) {
+        picker = this;
+      },
+    );
+
+    render(
+      <AppServicesProvider services={services}>
+        <AssistantConversation
+          threadId="runner-vision-test"
+          initialMessages={[]}
+          onSaveThread={async () => {}}
+          onOpenHistory={() => {}}
+        />
+      </AppServicesProvider>,
+    );
+    await user.click(await screen.findByText("Opciones del asistente"));
+    await user.selectOptions(screen.getByLabelText("Proveedor de IA"), "companion-runner");
+
+    const attach = await screen.findByRole("button", {
+      name: "Adjuntar imagen al Runner",
+    });
+    await user.click(attach);
+
+    expect(picker?.accept).toBe("image/png,image/jpeg,image/webp");
+    expect(picker?.multiple).toBe(true);
   });
 });
 

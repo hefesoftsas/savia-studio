@@ -30,6 +30,7 @@ import { WhatsappConnectionsPage } from "@/features/whatsapp/whatsapp-connection
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { CompanionDownloads } from "./companion-downloads";
+import { CompanionRunnerStatus } from "./companion-runner-status";
 import { AiAssistantsConnect } from "./ai-assistants-connect";
 import { VirtualEmployeesManagement } from "./virtual-employees-management";
 import { useMessages } from "@/i18n/core";
@@ -338,6 +339,7 @@ export function PersonalIntegrationsPage({
     | "dataProvider"
     | "virtualEmployees"
   > &
+    Partial<Pick<AppServices, "apiClient">> &
     Partial<Pick<AppServices, "whatsapp">> & {
       assistantConfiguration?: AppServices["assistantConfiguration"];
     };
@@ -674,6 +676,9 @@ export function PersonalIntegrationsPage({
               ))}
             </div>
           )}
+          {services.apiClient ? (
+            <CompanionRunnerStatus apiClient={services.apiClient} />
+          ) : null}
         </TabsContent>
 
         <TabsContent value="apps" className="space-y-6">
@@ -688,7 +693,7 @@ export function PersonalIntegrationsPage({
           {services.whatsapp ? (
             <WhatsappConnectionsPage
               embedded
-              services={{ whatsapp: services.whatsapp }}
+              services={{ whatsapp: services.whatsapp, apiClient: services.apiClient }}
             />
           ) : (
             <IntegrationGroup title="WhatsApp">

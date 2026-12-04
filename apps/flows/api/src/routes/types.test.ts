@@ -11,8 +11,14 @@ import typeRoutes from "./types";
 // Mock the CloudflareNodeRegistry to use MockNodeRegistry instead
 vi.mock("../runtime/cloudflare-node-registry", () => ({
   CloudflareNodeRegistry: class {
+    private readonly inner: MockNodeRegistry;
+
     constructor(_env: any, _developerMode: boolean) {
-      return new MockNodeRegistry(env as Bindings, true);
+      this.inner = new MockNodeRegistry(env as Bindings, true);
+    }
+
+    getCatalogNodeTypes() {
+      return this.inner.getNodeTypes();
     }
   },
 }));
@@ -34,7 +40,7 @@ describe("Types Route Tests", () => {
 
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain(
-        "application/json"
+        "application/json",
       );
     });
 
@@ -248,7 +254,7 @@ describe("Types Route Tests", () => {
 
     it("should handle multiple concurrent requests", async () => {
       const requests = Array.from({ length: 5 }, () =>
-        app.request("/types", { method: "GET" })
+        app.request("/types", { method: "GET" }),
       );
 
       const responses = await Promise.all(requests);
@@ -271,7 +277,7 @@ describe("Types Route Tests", () => {
 
       // Should return the same node types in the same order
       expect(data1.nodeTypes.map((n) => n.id)).toEqual(
-        data2.nodeTypes.map((n) => n.id)
+        data2.nodeTypes.map((n) => n.id),
       );
     });
   });

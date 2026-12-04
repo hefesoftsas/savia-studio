@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { workflowTemplates } from "../../templates";
 import {
   isProjectable,
+  projectableTemplates,
   selectExamples,
   templateToEmitFormat,
 } from "./template-examples";
@@ -24,10 +25,31 @@ const AGENT_TYPE = "agent-claude-opus-5";
 /** Ports that belong to the Workers AI node and must not survive projection. */
 const MODEL_PORTS = { input: "prompt", output: "response" };
 
+describe("runtime template catalog", () => {
+  it("withholds image and audio templates without Workers AI", () => {
+    const ids = new Set(
+      projectableTemplates(false).map((template) => template.id),
+    );
+
+    expect(ids.has("image-generation")).toBe(false);
+    expect(ids.has("speech-to-text")).toBe(false);
+    expect(ids.has("text-summarization")).toBe(true);
+  });
+
+  it("keeps those templates when Workers AI is available", () => {
+    const ids = new Set(
+      projectableTemplates(true).map((template) => template.id),
+    );
+
+    expect(ids.has("image-generation")).toBe(true);
+    expect(ids.has("speech-to-text")).toBe(true);
+  });
+});
+
 describe("templateToEmitFormat", () => {
   it("projects pinned text models onto the agent node", () => {
     const template = workflowTemplates.find(
-      (t) => t.id === "text-summarization"
+      (t) => t.id === "text-summarization",
     );
     expect(template).toBeDefined();
 
@@ -43,7 +65,7 @@ describe("templateToEmitFormat", () => {
     for (const template of workflowTemplates) {
       const draft = templateToEmitFormat(template);
       const agents = new Set(
-        draft.nodes.filter((n) => n.type === AGENT_TYPE).map((n) => n.id)
+        draft.nodes.filter((n) => n.type === AGENT_TYPE).map((n) => n.id),
       );
       if (agents.size === 0) continue;
 
@@ -51,7 +73,7 @@ describe("templateToEmitFormat", () => {
         if (!agents.has(node.id) || !node.inputs) continue;
         expect(
           Object.keys(node.inputs),
-          `${template.id}/${node.id} literal inputs`
+          `${template.id}/${node.id} literal inputs`,
         ).not.toContain(MODEL_PORTS.input);
       }
 
@@ -73,7 +95,7 @@ describe("templateToEmitFormat", () => {
     // equivalent. Templates with no stand-in at all keep `cloudflare-model`,
     // which is exactly why they must not be selectable — asserted separately.
     const projected = workflowTemplates
-      .filter(isProjectable)
+      .filter((template) => isProjectable(template))
       .flatMap((t) => templateToEmitFormat(t).nodes.map((n) => n.type));
 
     expect(projected).not.toContain("cloudflare-model");
@@ -96,14 +118,16 @@ describe("templateToEmitFormat", () => {
     const declared = {
       inputs: new Set(AgentClaudeOpus5Node.nodeType.inputs.map((p) => p.name)),
       outputs: new Set(
-        AgentClaudeOpus5Node.nodeType.outputs.map((p) => p.name)
+        AgentClaudeOpus5Node.nodeType.outputs.map((p) => p.name),
       ),
     };
 
-    for (const template of workflowTemplates.filter(isProjectable)) {
+    for (const template of workflowTemplates.filter((entry) =>
+      isProjectable(entry),
+    )) {
       const draft = templateToEmitFormat(template);
       const agents = new Set(
-        draft.nodes.filter((n) => n.type === AGENT_TYPE).map((n) => n.id)
+        draft.nodes.filter((n) => n.type === AGENT_TYPE).map((n) => n.id),
       );
 
       for (const node of draft.nodes) {
@@ -111,7 +135,7 @@ describe("templateToEmitFormat", () => {
         for (const name of Object.keys(node.inputs ?? {})) {
           expect(
             declared.inputs,
-            `${template.id}/${node.id} literal`
+            `${template.id}/${node.id} literal`,
           ).toContain(name);
         }
       }
@@ -119,13 +143,13 @@ describe("templateToEmitFormat", () => {
       for (const edge of draft.edges) {
         if (agents.has(edge.target)) {
           expect(declared.inputs, `${template.id} -> ${edge.target}`).toContain(
-            edge.targetInput
+            edge.targetInput,
           );
         }
         if (agents.has(edge.source)) {
           expect(
             declared.outputs,
-            `${template.id} <- ${edge.source}`
+            `${template.id} <- ${edge.source}`,
           ).toContain(edge.sourceOutput);
         }
       }
@@ -142,7 +166,7 @@ describe("templateToEmitFormat", () => {
     ]) {
       for (const template of selectExamples(query, 3)) {
         expect(isProjectable(template), `${query} -> ${template.id}`).toBe(
-          true
+          true,
         );
       }
     }

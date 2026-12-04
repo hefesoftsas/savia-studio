@@ -12,6 +12,11 @@ import { policyStatus } from "./services/execution-policy";
 import { maintainLocalExecutionHistory } from "./services/execution-retention";
 import { WorkflowExecutor } from "./services/workflow-executor";
 import {
+  fingerprintWorkflowData,
+  hasSaviaAgent,
+  resolveScheduledInferencePrincipal,
+} from "./services/savia-scheduled-inference";
+import {
   claimScheduledTriggerOccurrence,
   completeScheduledTriggerOccurrence,
   listExpiredScheduledTriggerOccurrences,
@@ -41,14 +46,6 @@ function expressionMatchesOccurrence(
     .prev()
     .toDate();
   return previous.getTime() === scheduledTime;
-}
-
-async function fingerprintWorkflowData(data: unknown): Promise<string> {
-  const encoded = new TextEncoder().encode(JSON.stringify(data));
-  const digest = await crypto.subtle.digest("SHA-256", encoded);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 function keepClaimAlive(
@@ -107,6 +104,16 @@ async function dispatchScheduledOccurrence(
     }
     const workflowData = workflowWithData.data;
     const workflowFingerprint = await fingerprintWorkflowData(workflowData);
+    let saviaInferencePrincipalId: string | undefined;
+    if (hasSaviaAgent(workflowData.nodes)) {
+      saviaInferencePrincipalId = await resolveScheduledInferencePrincipal(
+        env, workflow.id, workflow.organizationId, workflowFingerprint,
+      );
+      if (!saviaInferencePrincipalId) {
+        console.warn(`Scheduled Savia Agent needs an authorized account for workflow ${workflow.id}`);
+        return;
+      }
+    }
     claim = await claimScheduledTriggerOccurrence(env, {
       workflowId: workflow.id,
       scheduledTime,
@@ -153,6 +160,7 @@ async function dispatchScheduledOccurrence(
     dispatched = true;
     const execution = await WorkflowExecutor.execute({
       userId: "scheduled_trigger",
+      saviaInferencePrincipalId,
       organizationId: workflow.organizationId,
       ...resolveOrganizationBillingOptions(organizationBilling),
       workflow: {

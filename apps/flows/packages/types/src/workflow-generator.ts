@@ -99,9 +99,11 @@ export interface RehearsalReport {
  */
 export const GENERATOR_PROTOCOL_VERSION = 2;
 
+export type GeneratorInferenceProvider = "openrouter" | "companion-runner";
+
 export type GeneratorClientMessage =
   /** Read a request back as a brief, and wait. */
-  | { type: "ask"; prompt: string }
+  | { type: "ask"; prompt: string; provider?: GeneratorInferenceProvider }
   /** Accept the brief — answered, or skipped wholesale — and build it. */
   | { type: "resolve"; turn: number; answers: BriefAnswers }
   /** "What should be different?" — another pass on what was just built. */

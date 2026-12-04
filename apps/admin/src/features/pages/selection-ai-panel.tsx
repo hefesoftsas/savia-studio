@@ -25,6 +25,10 @@ import { requestSelectionAI } from "./selection-ai-request";
 import { translationLabels, translationVariants } from "./translation-variants";
 import { translationEmployeeTemplate } from "../personal-integrations/translation-employee-template";
 
+const companionModel = "muse-spark-1.3-contributor";
+const companionModelLabel =
+  "Muse Spark 1.3 Contributor · Savia Companion Runner";
+
 export function SelectionAIPanel({
   api,
   text,
@@ -41,6 +45,7 @@ export function SelectionAIPanel({
   const t = useMessages(selectionAIMessages);
   const id = useId();
   const [modelChoices, setModelChoices] = useState<AssistantModel[]>([]);
+  const [runnerReady, setRunnerReady] = useState(false);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [modelLoading, setModelLoading] = useState(true);
   const [modelError, setModelError] = useState(false);
@@ -100,6 +105,26 @@ export function SelectionAIPanel({
       active = false;
     };
   }, [api, modelRetry]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void api
+      .get<{ connected: boolean; capabilities: string[] }>(
+        "/v1/companion/runner/status",
+        { signal: abort.signal },
+      )
+      .then((presence) => {
+        if (!abort.signal.aborted)
+          setRunnerReady(
+            presence.connected === true &&
+              presence.capabilities?.includes("savia-ai"),
+          );
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setRunnerReady(false);
+      });
+    return () => abort.abort();
+  }, [api]);
 
   useEffect(() => {
     let active = true;
@@ -183,6 +208,8 @@ export function SelectionAIPanel({
         instruction: instruction.trim(),
         employeeId: employeeId || undefined,
         model: selectedModel || undefined,
+        provider:
+          selectedModel === companionModel ? "companion-runner" : selectedModel ? "openrouter" : undefined,
         signal: current.signal,
         history: continuing ? history : [],
         clarification: continuing ? clarification.trim() : undefined,
@@ -327,22 +354,25 @@ export function SelectionAIPanel({
                 {t("Options")}
               </summary>
               <div className="space-y-3 pb-2">
-                {modelChoices.length > 0 && (
+                {(modelChoices.length > 0 || runnerReady) && (
                   <div className="space-y-2">
                     <Label htmlFor={`${id}-model`}>{t("Choose model")}</Label>
                     <select
                       id={`${id}-model`}
                       className="border-input bg-background focus-visible:ring-ring h-10 w-full min-w-0 rounded-md border px-3 text-sm focus-visible:ring-2"
                       value={selectedModel}
-                      disabled={
-                        running || modelLoading || modelChoices.length === 0
-                      }
+                      disabled={running || (modelLoading && !runnerReady)}
                       onChange={(event) => {
                         setSelectedModel(event.target.value);
                         setResolvedModel(null);
                       }}
                     >
                       <option value="">{t("Assistant default model")}</option>
+                      {runnerReady && (
+                        <option value={companionModel}>
+                          {companionModelLabel}
+                        </option>
+                      )}
                       {modelChoices.map((model) => (
                         <option key={model.id} value={model.id}>
                           {model.name} ({model.id})
@@ -351,7 +381,7 @@ export function SelectionAIPanel({
                     </select>
                   </div>
                 )}
-                {modelError ? (
+                {!modelLoading && modelError ? (
                   <div className="text-sm text-muted-foreground">
                     <p role="status">{t("Models failed")}</p>
                     <Button
@@ -368,11 +398,13 @@ export function SelectionAIPanel({
                 <p className="text-sm text-muted-foreground">
                   {t("Model")}:{" "}
                   <span className="break-words">
-                    {resolvedModel ||
-                      selectedModel ||
-                      selectedEmployee?.model ||
-                      defaultModel ||
-                      t("Inherited model")}
+                    {selectedModel === companionModel
+                      ? companionModelLabel
+                      : resolvedModel ||
+                        selectedModel ||
+                        selectedEmployee?.model ||
+                        defaultModel ||
+                        t("Inherited model")}
                   </span>
                 </p>
                 {selectedEmployee && (

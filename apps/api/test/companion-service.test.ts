@@ -30,6 +30,134 @@ function audio(seconds = 0.1) {
 }
 const config = { apiKey: "test-key", model: "test/summary" };
 describe("Companion bounded provider adapter", () => {
+  it("transcribes validated WAV through the signed-in Runner and bypasses OpenRouter", async () => {
+    const fetch = vi.fn();
+    const executeTranscription = vi.fn(async () => "The test words.");
+    const service = new CompanionService({ fetch, executeTranscription });
+    const request = {
+      source: "microphone" as const,
+      audio: { data: audio(), format: "wav" as const },
+      language: "en",
+      provider: "companion-runner" as const,
+      consent: true as const,
+    };
+    await expect(
+      service.transcribe({ model: config.model }, request, "owner"),
+    ).resolves.toEqual({
+      source: "microphone",
+      text: "The test words.",
+      model: "muse-spark-1.3-contributor",
+      durationSeconds: 0.1,
+    });
+    expect(executeTranscription).toHaveBeenCalledWith("owner", {
+      bytes: expect.any(Uint8Array),
+      format: "wav",
+      language: "en",
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(
+      service.transcribe(
+        config,
+        { ...request, audio: { data: "broken", format: "wav" } },
+        "owner",
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_AUDIO" });
+    expect(executeTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the signed-in principal's Runner for transcript text without an OpenRouter key", async () => {
+    const fetch = vi.fn();
+    const completion = {
+      summary: "The team approved the release.",
+      decisions: ["Approve the release"],
+      actions: [],
+      openQuestions: [],
+    };
+    const executeInference = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: JSON.stringify(completion) },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: '{"answer":"Yes","insufficientEvidence":false}',
+            },
+          },
+        ],
+      });
+    const service = new CompanionService({ fetch, executeInference });
+    const noKey = { model: config.model };
+    await expect(
+      service.summarize(
+        noKey,
+        {
+          provider: "companion-runner",
+          consent: true,
+          transcripts: [
+            { source: "upload", text: "The team approved the release." },
+          ],
+        },
+        "owner",
+      ),
+    ).resolves.toEqual(completion);
+    await expect(
+      service.answer(
+        noKey,
+        "The team approved the release.",
+        {
+          provider: "companion-runner",
+          consent: true,
+          question: "Was it approved?",
+        },
+        "owner",
+      ),
+    ).resolves.toEqual({ answer: "Yes", insufficientEvidence: false });
+    expect(executeInference).toHaveBeenCalledTimes(2);
+    expect(executeInference).toHaveBeenCalledWith(
+      "owner",
+      expect.objectContaining({
+        model: "muse-spark-1.3-contributor",
+        response_format: { type: "json_object" },
+        reasoning_effort: "low",
+        stream: false,
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to OpenRouter when the selected Runner is unavailable", async () => {
+    const fetch = vi.fn();
+    const service = new CompanionService({ fetch });
+    await expect(
+      service.answer(
+        config,
+        "Transcript",
+        {
+          provider: "companion-runner",
+          question: "What was mentioned?",
+          consent: true,
+        },
+        "owner",
+      ),
+    ).rejects.toMatchObject({
+      code: "COMPANION_RUNNER_UNAVAILABLE",
+      status: 503,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("calls the default runtime fetch with its global receiver", async () => {
     // Workers rejects native fetch when invoked as a CompanionService method.
     const runtimeFetch = vi.fn(function (this: unknown) {

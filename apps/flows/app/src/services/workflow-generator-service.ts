@@ -1,6 +1,7 @@
 import type {
   BriefAnswers,
   GeneratorClientMessage,
+  GeneratorInferenceProvider,
   GeneratorServerMessage,
 } from "@savia/flows-types";
 
@@ -81,6 +82,7 @@ export class WorkflowGeneratorWebSocket {
    * an empty session showing a blank form.
    */
   private everOpened = false;
+  private sessionReady = false;
   private ticketPending = false;
 
   constructor(
@@ -101,24 +103,22 @@ export class WorkflowGeneratorWebSocket {
         if (!this.shouldReconnect) return;
         this.ws = new WebSocket(url);
 
-        this.ws.onopen = () => {
-          this.reconnectAttempts = 0;
-          this.reconnectDelay = 1000;
-          this.everOpened = true;
-          this.options.onConnectionChange?.("connected");
-          // A message submitted before the socket opened is flushed here.
-          if (this.pending) {
-            const message = this.pending;
-            this.pending = null;
-            this.send(message);
-          }
-        };
-
         this.ws.onmessage = (event) => {
           try {
-            this.options.onFrame?.(
-              JSON.parse(event.data as string) as GeneratorServerMessage,
-            );
+            const frame = JSON.parse(event.data as string) as GeneratorServerMessage;
+            if (frame.type === "session" && !this.sessionReady) {
+              this.sessionReady = true;
+              this.everOpened = true;
+              this.reconnectAttempts = 0;
+              this.reconnectDelay = 1000;
+              this.options.onConnectionChange?.("connected");
+              if (this.pending) {
+                const pending = this.pending;
+                this.pending = null;
+                this.send(pending);
+              }
+            }
+            this.options.onFrame?.(frame);
           } catch (error) {
             console.error("[GeneratorWS] Malformed frame:", error);
           }
@@ -137,8 +137,16 @@ export class WorkflowGeneratorWebSocket {
           // had a chance to receive it — by the time the socket is back it
           // replays the session's real state. Before the first successful
           // handshake there is nothing to duplicate, so the turn is kept and
-          // flushed by `onopen`.
+          // flushed when the server confirms ownership of the session.
           if (this.everOpened) this.pending = null;
+          this.sessionReady = false;
+          if (event.code === 1008) {
+            this.options.onConnectionChange?.(
+              "lost",
+              "This workflow session is unavailable.",
+            );
+            return;
+          }
 
           if (!this.shouldAttemptReconnect(event)) {
             // Out of retries, or closed on purpose. Only now is the connection
@@ -259,9 +267,9 @@ export class WorkflowGeneratorWebSocket {
     );
   }
 
-  /** Sends now, or queues until the socket opens. */
+  /** Sends now, or queues until the server attaches the session. */
   private send(message: GeneratorClientMessage): void {
-    if (this.ws?.readyState !== WebSocket.OPEN) {
+    if (!this.sessionReady || this.ws?.readyState !== WebSocket.OPEN) {
       this.pending = message;
       return;
     }
@@ -269,8 +277,8 @@ export class WorkflowGeneratorWebSocket {
   }
 
   /** Read a request back as a brief. */
-  ask(prompt: string): void {
-    this.send({ type: "ask", prompt });
+  ask(prompt: string, provider?: GeneratorInferenceProvider): void {
+    this.send({ type: "ask", prompt, ...(provider ? { provider } : {}) });
   }
 
   /** Accept the brief — answered, or skipped wholesale — and build it. */
@@ -291,7 +299,7 @@ export class WorkflowGeneratorWebSocket {
   cancel(): void {
     // Never queued: a cancel that arrives after a reconnect would apply to
     // whatever the session is doing by then.
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (!this.sessionReady || this.ws?.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: "cancel" }));
   }
 

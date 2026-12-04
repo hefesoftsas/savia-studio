@@ -173,6 +173,13 @@ export const pluginIdeMessages = {
     "Project files",
     "Arquivos do projeto",
   ],
+  aiProvider: ["Proveedor de IA", "AI provider", "Provedor de IA"],
+  aiProviderOpenRouter: ["OpenRouter", "OpenRouter", "OpenRouter"],
+  aiProviderCompanion: [
+    "Savia Companion Runner",
+    "Savia Companion Runner",
+    "Savia Companion Runner",
+  ],
   tryPreview: ["Probar", "Run", "Testar"],
   publishAndActivate: [
     "Publicar y activar en este espacio",

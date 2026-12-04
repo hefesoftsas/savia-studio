@@ -4,7 +4,10 @@ import {
   pluginCompletionResultSchema,
 } from "@savia/studio-shared/plugin-completion";
 import { APICallError, generateText } from "ai";
+import type { LanguageModel } from "ai";
 import type { AssistantConfigurationRepository } from "./configuration";
+
+export type PluginAIProvider = "openrouter" | "companion-runner";
 
 export type PluginCompletionInput = {
   principalId: string;
@@ -13,6 +16,7 @@ export type PluginCompletionInput = {
   filename?: string;
   prefix: string;
   suffix: string;
+  provider?: PluginAIProvider;
   signal?: AbortSignal;
 };
 
@@ -56,12 +60,16 @@ function sanitizeCompletion(text: string): string {
 }
 
 const defaultCompletionTimeoutMs = 12_000;
+const companionRunnerCompletionTimeoutMs = 50_000;
 
 export function createPluginCompletionService(
   configuration: PluginCompletionConfiguration,
   dependencies: {
     generateText?: GenerateText;
     timeoutMs?: number;
+    resolveCompanionModel?: (
+      principalId: string,
+    ) => Promise<LanguageModel | undefined>;
   } = {},
 ) {
   const generate = dependencies.generateText ?? generateText;
@@ -70,8 +78,20 @@ export function createPluginCompletionService(
     async complete(
       input: PluginCompletionInput,
     ): Promise<{ completion: string }> {
-      const { principalId, isPlatformAdministrator, signal, ...wireInput } =
-        input;
+      const {
+        principalId,
+        isPlatformAdministrator,
+        signal,
+        provider = "openrouter",
+        ...wireInput
+      } = input;
+      if (provider !== "openrouter" && provider !== "companion-runner") {
+        throw new PluginCompletionError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid plugin completion request",
+        );
+      }
       const parsed = pluginCompletionRequestSchema.safeParse(wireInput);
       if (!parsed.success) {
         throw new PluginCompletionError(
@@ -81,7 +101,10 @@ export function createPluginCompletionService(
         );
       }
       const deadlineSignal = AbortSignal.timeout(
-        dependencies.timeoutMs ?? defaultCompletionTimeoutMs,
+        dependencies.timeoutMs ??
+          (provider === "companion-runner"
+            ? companionRunnerCompletionTimeoutMs
+            : defaultCompletionTimeoutMs),
       );
       const operationSignal = signal
         ? AbortSignal.any([signal, deadlineSignal])
@@ -102,7 +125,7 @@ export function createPluginCompletionService(
           input.tenantId,
         );
       }
-      if (!effective.apiKey) {
+      if (provider === "openrouter" && !effective.apiKey) {
         throw new PluginCompletionError(
           503,
           "PLUGIN_COMPLETION_NOT_CONFIGURED",
@@ -110,13 +133,31 @@ export function createPluginCompletionService(
         );
       }
 
-      const openrouter = createOpenRouter({ apiKey: effective.apiKey });
+      let model: LanguageModel;
+      if (provider === "companion-runner") {
+        try {
+          const runnerModel =
+            await dependencies.resolveCompanionModel?.(principalId);
+          if (!runnerModel) throw new Error("Runner unavailable");
+          model = runnerModel;
+        } catch {
+          throw new PluginCompletionError(
+            503,
+            "PLUGIN_COMPLETION_UNAVAILABLE",
+            "The selected Companion Runner is unavailable.",
+          );
+        }
+      } else {
+        // The OpenRouter provider remains gated by the existing workspace key.
+        const openrouter = createOpenRouter({ apiKey: effective.apiKey });
+        model = openrouter(effective.model);
+      }
       try {
         const result = await generate({
-          model: openrouter(effective.model),
+          model,
           system: completionSystem,
           prompt: `<prefix>${parsed.data.prefix}</prefix><cursor/><suffix>${parsed.data.suffix}</suffix>`,
-          maxOutputTokens: 256,
+          maxOutputTokens: provider === "companion-runner" ? 512 : 256,
           temperature: 0.1,
           abortSignal: operationSignal,
           maxRetries: 0,

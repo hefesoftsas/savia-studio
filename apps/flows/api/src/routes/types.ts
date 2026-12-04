@@ -16,8 +16,13 @@ typeRoutes.get("/", optionalJwtMiddleware, async (c) => {
       c.env,
       jwtPayload?.developerMode ?? false,
     );
-    const staticNodeTypes = registry.getNodeTypes();
+    const staticNodeTypes = registry.getCatalogNodeTypes();
     if (c.env?.SAVIA_FLOWS_LOCAL_ONLY === "true") {
+      return c.json({ nodeTypes: staticNodeTypes } as GetNodeTypesResponse);
+    }
+    // Dynamic Cloudflare catalogs describe inference paths too. Do not surface
+    // them when this runtime has no Workers AI binding.
+    if (!c.env?.AI) {
       return c.json({ nodeTypes: staticNodeTypes } as GetNodeTypesResponse);
     }
 

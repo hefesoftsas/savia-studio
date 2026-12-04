@@ -147,6 +147,21 @@ export const companionMessages = {
     "Full download is only available for desktop recordings.",
     "O download completo está disponível apenas para gravações de desktop.",
   ],
+  "Summary provider": [
+    "Proveedor del resumen",
+    "Summary provider",
+    "Provedor do resumo",
+  ],
+  "Transcription provider": [
+    "Proveedor de transcripción",
+    "Transcription provider",
+    "Provedor da transcrição",
+  ],
+  "Connect Companion Runner to generate the summary.": [
+    "Conecta Companion Runner para generar el resumen.",
+    "Connect Companion Runner to generate the summary.",
+    "Conecte o Companion Runner para gerar o resumo.",
+  ],
   "Transcript language": [
     "Idioma de transcripción",
     "Transcript language",

@@ -39,6 +39,7 @@ export type AppActor = {
         tenantId: number;
         scopes: import("./personal-api-keys").ApiKeyScope[];
       }
+    | { kind: "companion-runner" }
     | { kind: "oauth"; scopes: string[] }
     | { kind: "interactive" };
   principal: IdentityPrincipal;

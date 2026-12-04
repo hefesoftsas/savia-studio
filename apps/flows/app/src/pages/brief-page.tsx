@@ -1,4 +1,4 @@
-import type { BriefAnswers } from "@savia/flows-types";
+import type { BriefAnswers, GeneratorInferenceProvider } from "@savia/flows-types";
 import {
   BRIEF_EXAMPLES,
   renderBriefSentence,
@@ -6,7 +6,7 @@ import {
   unansweredAssumptions,
 } from "@savia/flows-utils";
 import ArrowRight from "lucide-react/icons/arrow-right";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAuth } from "@/components/auth-context";
@@ -86,16 +86,6 @@ function Centered({
   );
 }
 
-/**
- * The front door, and only the front door.
- *
- * /start owns the making of a first version: the request, the brief
- * readback, and the early build. The moment a first version of the workflow
- * exists, the stage moves to the workflow page's Describe mode — the same
- * rail, the same canvas — and everything after the save (the approval gate,
- * the trial run, the outcome, the arm card) plays there. One place per
- * screen, and the workflow's own page is where the workflow lives.
- */
 export function BriefPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
@@ -116,28 +106,9 @@ export function BriefPage() {
     useWorkflowBrief(orgId, { sessionId, onSessionStarted });
 
   const [request, setRequest] = useState("");
+  const [provider, setProvider] = useState<GeneratorInferenceProvider>("openrouter");
   const [answers, setAnswers] = useState<BriefAnswers>({});
   const [openBlankId, setOpenBlankId] = useState<string | null>(null);
-
-  // ── The handoff ─────────────────────────────────────────────────────────
-  // The first `saved` frame is the workflow coming into existence, and it is
-  // the moment this page's job ends: navigate to the workflow page, whose
-  // Describe mode attaches to the same session and replays it — the running
-  // screen continues there, then the outcome, then the arm.
-  // The same effect also redirects a revisited settled session (its
-  // `session` frame carries the workflowId), which is why /start needs no
-  // "already built" screen of its own.
-  const handedOff = useRef(false);
-  useEffect(() => {
-    if (!state.workflowId || handedOff.current) return;
-    handedOff.current = true;
-    // The arrival replaces the old "Open it" click; the stamp rides along.
-    void markWorkflowKept().catch(() => {});
-    navigate(
-      getOrgUrl(`workflows/${state.workflowId}?mode=describe&view=overview`),
-      { replace: true },
-    );
-  }, [state.workflowId, navigate, getOrgUrl]);
 
   const openBlank = state.brief?.blanks.find(
     (blank) => blank.id === openBlankId,
@@ -167,14 +138,24 @@ export function BriefPage() {
     navigate(getOrgUrl("start"), { replace: true });
   };
 
-  const submitRequest = (prompt: string) => {
+  const submitRequest = (prompt: string, selectedProvider?: GeneratorInferenceProvider) => {
     setAnswers({});
     setOpenBlankId(null);
-    ask(prompt);
+    ask(prompt, selectedProvider);
   };
 
   const railActions = { critique, cancel, arm, reconnect };
   const screen = railScreen(state);
+  const openWorkflow = state.workflowId && (
+    <Button asChild>
+      <Link
+        to={getOrgUrl(`workflows/${state.workflowId}`)}
+        onClick={() => void markWorkflowKept().catch(() => {})}
+      >
+        Open workflow
+      </Link>
+    </Button>
+  );
 
   // ── Fetching a named session ────────────────────────────────────────────
   // A URL session the server has not yet described. Rendering the pristine
@@ -215,20 +196,18 @@ export function BriefPage() {
             screen of an account that has not agreed to anything yet. Quiet,
             and above the fold: an exit found by scrolling past the thing you
             are trying to escape is not an exit. */}
-        {isFirstRun && (
-          <div className="flex justify-end">
+        <div className="flex justify-end">
             <Link
               className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
-              to={getOrgUrl("dashboard")}
+              to={getOrgUrl(isFirstRun ? "dashboard" : "workflows")}
             >
-              Skip for now
+              {isFirstRun ? "Skip for now" : "Back to workflows"}
             </Link>
           </div>
-        )}
         {/* A bookmarked session that was reclaimed: it never built anything,
             so there is nothing to point at — and silence here read as the
             page having eaten it. Sessions that did build carry their pointer
-            in the session frame and redirect to the workflow page. */}
+            in the session frame. */}
         {sessionId && (
           <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
             This session has ended. If it built a workflow, you'll find it under
@@ -243,7 +222,7 @@ export function BriefPage() {
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            submitRequest(request);
+            submitRequest(request, provider);
           }}
         >
           {/* Not a boxed form field: the request is typed in the exact style
@@ -263,7 +242,7 @@ export function BriefPage() {
               // every chat-shaped box has taught people it does.
               if (event.key === "Enter" && !event.shiftKey && request.trim()) {
                 event.preventDefault();
-                submitRequest(request);
+                submitRequest(request, provider);
               }
             }}
             placeholder={REQUEST_PLACEHOLDER}
@@ -285,9 +264,25 @@ export function BriefPage() {
               ))}
             </div>
           )}
-          <Button type="submit" disabled={!request.trim()}>
-            Continue
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              <span>AI provider</span>
+              <select
+                value={provider}
+                onChange={(event) => {
+                  const choice = event.target.value;
+                  if (choice === "openrouter" || choice === "companion-runner") setProvider(choice);
+                }}
+                className="rounded-md border border-input bg-background px-2 py-1.5 text-foreground"
+              >
+                <option value="openrouter">OpenRouter</option>
+                <option value="companion-runner">Savia Companion Runner</option>
+              </select>
+            </label>
+            <Button type="submit" disabled={!request.trim()}>
+              Continue
+            </Button>
+          </div>
         </form>
 
         {/* The same three sentences, at the weight someone needs who does not
@@ -308,7 +303,7 @@ export function BriefPage() {
                   type="button"
                   onClick={() => {
                     setRequest(example);
-                    submitRequest(example);
+                    submitRequest(example, provider);
                   }}
                   className="block w-full rounded-lg border p-4 text-left text-base transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
@@ -431,10 +426,7 @@ export function BriefPage() {
     );
   }
 
-  // ── Running, pre-save ───────────────────────────────────────────────────
-  // Only the early phases play here — briefing through saving. The first
-  // `saved` frame triggers the handoff above, and the rest of the build
-  // continues on the workflow page.
+  // ── Running ─────────────────────────────────────────────────────────────
   if (screen === "running") {
     return (
       <Centered banner={banner}>
@@ -504,13 +496,18 @@ export function BriefPage() {
     );
   }
 
-  // ── Everything else lives on the workflow page ──────────────────────────
-  // The remaining screens — approval, outcome, the settled pointer — all
-  // imply a saved workflow, so the handoff effect above is already
-  // navigating. This renders for at most a frame.
   return (
     <Centered banner={banner}>
-      <SessionSkeleton />
+      {screen === "outcome" && (
+        <ConversationRail
+          state={state}
+          actions={railActions}
+          getOrgUrl={getOrgUrl}
+          voice="creation"
+          onStartOver={startOver}
+        />
+      )}
+      {openWorkflow}
     </Centered>
   );
 }

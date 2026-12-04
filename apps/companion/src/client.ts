@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+export { isTauri };
 export type Source = "microphone" | "system";
 export type CaptureErrorCode =
   | "microphonePermissionDenied"
@@ -105,7 +106,14 @@ export async function companionRequest<T = unknown>(
     | "recordings"
     | "sessioncreate"
     | "sessionchunk"
-    | "sessionfinalize",
+    | "sessionfinalize"
+    | "runnerjobs"
+    | "runnercreate"
+    | "runnerclaim"
+    | "runnercomplete"
+    | "runnerrenew"
+    | "runnerprogress"
+    | "runnerfail",
   body?: unknown,
   send?: typeof fetch,
 ): Promise<T> {
@@ -142,9 +150,36 @@ export async function companionRequest<T = unknown>(
     path = `sessions/${envelope.sessionId}/${operation === "sessionchunk" ? "chunks" : "finalize"}`;
     body = envelope.payload;
   }
+  const runnerAction = {
+    runnercomplete: "complete",
+    runnerrenew: "renew",
+    runnerprogress: "progress",
+    runnerfail: "fail",
+  } as const;
+  if (
+    operation === "runnercomplete" ||
+    operation === "runnerrenew" ||
+    operation === "runnerprogress" ||
+    operation === "runnerfail"
+  ) {
+    const envelope = body as { id?: string; payload?: unknown };
+    if (!envelope?.id || !/^[A-Za-z0-9_-]{1,128}$/.test(envelope.id))
+      throw new Error("Invalid runner job identifier.");
+    path = `runner/jobs/${envelope.id}/${runnerAction[operation]}`;
+    body = envelope.payload;
+  } else if (operation === "runnerclaim") {
+    path = "runner/claim";
+  } else if (operation === "runnerjobs" || operation === "runnercreate") {
+    path = "runner/jobs";
+  }
   // Browser preview supports layout/tests; deployed desktop calls through the native boundary.
   const response = await (send ?? fetch)(`${base}/v1/companion/${path}`, {
-    method: body === undefined ? "GET" : "POST",
+    method:
+      body === undefined &&
+      operation !== "runnercreate" &&
+      operation !== "runnerclaim"
+        ? "GET"
+        : "POST",
     headers: {
       authorization: `Bearer ${token.trim()}`,
       "content-type": "application/json",
@@ -162,13 +197,14 @@ export async function companionRequest<T = unknown>(
 }
 export async function native<T>(
   command: string,
-  args?: Record<string, unknown>,
+  args?: Parameters<typeof invoke>[1],
+  options?: Parameters<typeof invoke>[2],
 ): Promise<T> {
   if (!isTauri())
     throw new Error(
       "Open the desktop app to capture audio. This browser view only previews the interface.",
     );
-  return invoke<T>(command, args);
+  return invoke<T>(command, args, options);
 }
 
 export function canUploadRecording(capabilities: Capabilities | null): boolean {

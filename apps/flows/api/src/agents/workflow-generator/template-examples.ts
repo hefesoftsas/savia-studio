@@ -2,6 +2,7 @@ import type { Node, WorkflowTemplate } from "@savia/flows-types";
 
 import { workflowTemplates } from "../../templates";
 import type { DraftNode, GeneratedWorkflowDraft } from "./draft-types";
+import { hasWorkersAiCapability } from "./ai-nodes";
 import { scoreNodeTypes } from "./node-search";
 
 /**
@@ -55,11 +56,17 @@ function isTextGeneration(node: Node): boolean {
  * The type a pinned Workers AI model stands in for, or `undefined` when the
  * catalog has nothing that can represent it.
  */
-function standInTypeForModel(node: Node): string | undefined {
+function standInTypeForModel(
+  node: Node,
+  workersAiAvailable: boolean,
+): string | undefined {
   const model = node.inputs.find((i) => i.name === "model")?.value;
   if (typeof model === "string") {
-    if (model.includes("whisper")) return "ai-transcribe";
-    if (model.includes("flux") || model.includes("stable-diffusion")) {
+    if (workersAiAvailable && model.includes("whisper")) return "ai-transcribe";
+    if (
+      workersAiAvailable &&
+      (model.includes("flux") || model.includes("stable-diffusion"))
+    ) {
       return "ai-image";
     }
   }
@@ -74,11 +81,23 @@ function standInTypeForModel(node: Node): string | undefined {
  * does not exist. Losing an example is the smaller harm — the model follows
  * examples over the schema, so a broken one is worse than none.
  */
-export function isProjectable(template: WorkflowTemplate): boolean {
+export function isProjectable(
+  template: WorkflowTemplate,
+  workersAiAvailable = true,
+): boolean {
   return template.nodes.every(
     (node) =>
       node.type !== "cloudflare-model" ||
-      standInTypeForModel(node) !== undefined
+      standInTypeForModel(node, workersAiAvailable) !== undefined,
+  );
+}
+
+/** Templates whose AI nodes can be represented by this runtime's catalog. */
+export function projectableTemplates(
+  workersAiAvailable = true,
+): WorkflowTemplate[] {
+  return workflowTemplates.filter((template) =>
+    isProjectable(template, workersAiAvailable),
   );
 }
 
@@ -95,7 +114,7 @@ function draftInputs(node: Node): Record<string, unknown> | undefined {
 
 /** `prompt` carries the instruction on both nodes; the agent calls it `input`. */
 function renamePromptInput(
-  inputs: Record<string, unknown> | undefined
+  inputs: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (!inputs || !(MODEL_PROMPT in inputs)) return inputs;
   const { [MODEL_PROMPT]: prompt, ...rest } = inputs;
@@ -103,7 +122,7 @@ function renamePromptInput(
 }
 
 export function templateToEmitFormat(
-  template: WorkflowTemplate
+  template: WorkflowTemplate,
 ): GeneratedWorkflowDraft {
   // Which nodes became agents, so the edges touching them can be renamed too.
   // An edge still pointing at `prompt` would validate against nothing.
@@ -114,7 +133,7 @@ export function templateToEmitFormat(
       node.type === "cloudflare-model"
         ? // Unreachable for templates that passed `isProjectable`, which is how
           // they are selected; kept total rather than throwing here.
-          (standInTypeForModel(node) ?? node.type)
+          (standInTypeForModel(node, true) ?? node.type)
         : node.type;
     if (type === AGENT_TEXT_TYPE) asAgent.add(node.id);
 
@@ -153,12 +172,15 @@ export function templateToEmitFormat(
  * regardless; anything shown to a *person* as "did you mean" needs to know
  * that there was no match, so it can stop pretending it understood.
  */
-export function rankExamples(query: string, limit: number): WorkflowTemplate[] {
+export function rankExamples(
+  query: string,
+  limit: number,
+  workersAiAvailable = true,
+): WorkflowTemplate[] {
   if (limit <= 0) return [];
 
-  const asNodeTypes = workflowTemplates
-    .filter(isProjectable)
-    .map((template) => ({
+  const asNodeTypes = projectableTemplates(workersAiAvailable).map(
+    (template) => ({
       id: template.id,
       name: template.name,
       type: template.id,
@@ -167,12 +189,13 @@ export function rankExamples(query: string, limit: number): WorkflowTemplate[] {
       icon: template.icon,
       inputs: [],
       outputs: [],
-    }));
+    }),
+  );
 
   return scoreNodeTypes(query, asNodeTypes)
     .slice(0, limit)
     .map((scored) =>
-      workflowTemplates.find((t) => t.id === scored.nodeType.type)
+      workflowTemplates.find((t) => t.id === scored.nodeType.type),
     )
     .filter((t): t is WorkflowTemplate => t !== undefined);
 }
@@ -184,9 +207,10 @@ export function rankExamples(query: string, limit: number): WorkflowTemplate[] {
  */
 export function selectExamples(
   query: string,
-  limit: number
+  limit: number,
+  workersAiAvailable = true,
 ): WorkflowTemplate[] {
-  const ranked = rankExamples(query, limit);
+  const ranked = rankExamples(query, limit, workersAiAvailable);
   if (ranked.length > 0) return ranked;
 
   // Always ship at least one example; a request that matches nothing is exactly
@@ -194,7 +218,7 @@ export function selectExamples(
   // through `isProjectable` — an unprojectable fallback would put a broken
   // example in front of precisely the requests that had nothing else to go on.
   if (limit <= 0) return [];
-  const projectable = workflowTemplates.filter(isProjectable);
+  const projectable = projectableTemplates(workersAiAvailable);
   const fallback = projectable.find((t) => t.id === "text-summarization");
   return fallback ? [fallback] : projectable.slice(0, 1);
 }

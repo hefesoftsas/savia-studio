@@ -22,6 +22,7 @@ import {
 import { RESPONDER_NODE_ID, TRIGGER_NODE_ID } from "../hydrate";
 import { PLACE_RESOURCE_TYPES, SHAPE_RESOURCE_TYPES } from "../org-resources";
 import { selectExamples, templateToEmitFormat } from "../template-examples";
+import { hasWorkersAiCapability } from "../ai-nodes";
 import { projectCatalog } from "./catalog";
 
 /** `"a"|"b"|"c"` — the union form a JSON Schema description states inline. */
@@ -58,7 +59,7 @@ function describeResources(): string {
  */
 function describeTriggerPayloads(): string {
   const lines = Object.entries(TRIGGER_SAMPLE_KEYS).map(
-    ([trigger, keys]) => `${trigger}: {${(keys ?? []).join(", ")}}`
+    ([trigger, keys]) => `${trigger}: {${(keys ?? []).join(", ")}}`,
   );
   return `Simulated trigger payload. ${lines.join(". ")}. Omit for other triggers.`;
 }
@@ -165,7 +166,7 @@ export const DRAFT_SCHEMA = {
  */
 function configurableTriggerInputs(nodeType: NodeType): NodeType["inputs"] {
   return nodeType.inputs.filter(
-    (input) => !NON_LITERAL_PARAMETER_TYPES.has(input.type)
+    (input) => !NON_LITERAL_PARAMETER_TYPES.has(input.type),
   );
 }
 
@@ -244,7 +245,7 @@ const REJECTED_EXAMPLES: ReadonlyArray<readonly [string, string]> = [
  */
 function describeTypeRules(): string {
   const rejections = REJECTED_EXAMPLES.map(([from, to]) =>
-    explainIncompatibility(from, to)
+    explainIncompatibility(from, to),
   ).filter((reason): reason is string => reason !== null);
 
   // A pair that became legal would silently shorten this section. Better to
@@ -302,7 +303,7 @@ function describeAgentRule(nodeTypes: NodeType[]): string {
   const agents = nodeTypes
     .filter(
       (nodeType) =>
-        OFFERED_AI_TYPES.has(nodeType.type) && isAgentNodeType(nodeType)
+        OFFERED_AI_TYPES.has(nodeType.type) && isAgentNodeType(nodeType),
     )
     .map((nodeType) => nodeType.type);
 
@@ -324,7 +325,7 @@ function describeWithheld(withheld: Ineligible[]): string {
   const notes: string[] = [];
   if (providers.length) {
     notes.push(
-      `These services are NOT available on this deployment: ${providers.join(", ")}. If the request needs one, build the workflow up to that point, end that branch in an "output-text" node named after the intended action, and say so in "description". Never pretend the step happened.`
+      `These services are NOT available on this deployment: ${providers.join(", ")}. If the request needs one, build the workflow up to that point, end that branch in an "output-text" node named after the intended action, and say so in "description". Never pretend the step happened.`,
     );
   }
   return notes.join("\n");
@@ -346,7 +347,7 @@ function describeUnconnected(providers: string[]): string {
  */
 export function renderCatalog(
   catalog: NodeType[],
-  nodeTypes: NodeType[]
+  nodeTypes: NodeType[],
 ): string {
   return projectCatalog(catalog, { agentTools: agentToolCatalog(nodeTypes) });
 }
@@ -399,9 +400,11 @@ function describeDelivery(destination: BriefDestination | undefined): string {
 }
 
 export function buildSystemPrompt(input: SystemPromptInput): string {
-  const examples = selectExamples(input.query, 2).map((template) =>
-    JSON.stringify(templateToEmitFormat(template), null, 2)
-  );
+  const examples = selectExamples(
+    input.query,
+    2,
+    hasWorkersAiCapability(input.nodeTypes),
+  ).map((template) => JSON.stringify(templateToEmitFormat(template), null, 2));
 
   return `You design workflows for Dafthunk, a visual automation platform. Given a plain-English request, you produce a directed acyclic graph of nodes.
 

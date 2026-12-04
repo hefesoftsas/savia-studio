@@ -29,11 +29,11 @@ const files = {
   "preview.json": JSON.stringify({ collections: {}, settings: {} }),
 };
 
-function configuration() {
+function configuration(withOpenRouterKey = true) {
   return {
     assertTenantAdministrator: vi.fn(async () => undefined),
     effectiveConfigurationForTenant: vi.fn(async () => ({
-      apiKey: "server-only-key",
+      ...(withOpenRouterKey ? { apiKey: "server-only-key" } : {}),
       model: "selected/model",
     })),
     effectiveConfigurationForPlatformTenant: vi.fn(async () => ({
@@ -61,15 +61,22 @@ async function run(input: {
   streamObject: unknown;
   prompt?: string;
   filesInput?: typeof files;
+  provider?: "openrouter" | "companion-runner";
+  resolveCompanionModel?: (principalId: string) => Promise<unknown>;
 }) {
-  const service = createPluginAuthoringService(configuration() as never, {
-    streamObject: input.streamObject as never,
-  });
+  const service = createPluginAuthoringService(
+    configuration(input.provider !== "companion-runner") as never,
+    {
+      streamObject: input.streamObject as never,
+      resolveCompanionModel: input.resolveCompanionModel as never,
+    },
+  );
   const prepared = await service.prepareStream({
     principalId: "author-1",
     tenantId: 4,
     prompt: input.prompt ?? "Add a dashboard",
     files: input.filesInput ?? files,
+    provider: input.provider,
   });
   const events: AuthoringStreamEvent[] = [];
   await service.runStream(prepared, (event) => {
@@ -94,6 +101,26 @@ describe("plugin authoring stream", () => {
       { type: "usage", input: 12, output: 34 },
       { type: "result", message: "Updated the board", files },
     ]);
+  });
+
+  it("streams with the explicitly selected Companion Runner model", async () => {
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    let selectedModel: unknown;
+    const events = await run({
+      provider: "companion-runner",
+      resolveCompanionModel: async () => runnerModel,
+      streamObject: (options: { model: unknown }) => {
+        selectedModel = options.model;
+        return fakeStream([], { message: "Runner stream", files });
+      },
+    });
+
+    expect(selectedModel).toBe(runnerModel);
+    expect(events.at(-1)).toEqual({
+      type: "result",
+      message: "Runner stream",
+      files,
+    });
   });
 
   it("repairs invalid files with a second streamed round", async () => {

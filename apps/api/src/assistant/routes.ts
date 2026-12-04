@@ -1,6 +1,7 @@
 import { registerEmployeeMcpRoutes } from "./employee-mcp";
 import { PendingActionRepository } from "./pending-actions";
 import { z } from "@hono/zod-openapi";
+import { companionInferenceAvailable, companionInferenceModel } from "../companion-runner/inference";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { actorFromContext } from "../auth/middleware";
@@ -63,6 +64,7 @@ const chatRequestSchema = z.object({
   employeeHandle: z.string().optional(),
   inferEmployeeFromMentions: z.boolean().optional(),
   responseMode: z.literal("text").optional(),
+  provider: z.enum(["openrouter", "companion-runner"]).optional(),
   model: z
     .string()
     .trim()
@@ -132,7 +134,7 @@ function assertEmployeeModelAdministrator(
     return;
   throw new AuthenticationError(
     "AUTHORIZATION_FORBIDDEN",
-    "Only an administrator can assign an employee model. Use the inherited default.",
+    "Only an administrator can assign an employee model or AI provider.",
   );
 }
 
@@ -145,6 +147,7 @@ const createEmployeeSchema = z.object({
   systemPrompt: z.string().trim().min(1, "System prompt is required"),
   allowedCollections: z.array(z.string()).optional(),
   model: z.string().trim().optional().nullable(),
+  inferenceProvider: z.enum(["openrouter", "companion-runner"]).nullable().optional(),
   status: z.enum(["active", "inactive"]).optional(),
 });
 
@@ -191,8 +194,16 @@ function authorizationFor(context: Context): string {
   return authorization;
 }
 
-function pluginAuthoringDependencies(app: OpenAPIHono, context: Context) {
+function resolvePluginCompanionModel(db?: D1Database) {
+  return async (principalId: string) =>
+    db && (await companionInferenceAvailable(db, principalId))
+      ? companionInferenceModel(db, principalId)
+      : undefined;
+}
+
+function pluginAuthoringDependencies(app: OpenAPIHono, context: Context, db?: D1Database) {
   return {
+    resolveCompanionModel: resolvePluginCompanionModel(db),
     loadCollectionMetadata: async (tenantId: number, signal?: AbortSignal) => {
       // Resolve through the same authenticated Studio route used by clients.
       // The fixed path keeps the client from selecting another source URL.
@@ -241,7 +252,7 @@ export function registerAssistantRoutes(
     assertWorkspaceTenant(actor, parsed.data.tenantId);
     const pluginAuthoring = createPluginAuthoringService(
       dependencies.configuration,
-      pluginAuthoringDependencies(app, context),
+      pluginAuthoringDependencies(app, context, dependencies.db),
     );
     try {
       const result = await pluginAuthoring.generate({
@@ -284,6 +295,7 @@ export function registerAssistantRoutes(
     assertWorkspaceTenant(actor, parsed.data.tenantId);
     const completions = createPluginCompletionService(
       dependencies.configuration,
+      { resolveCompanionModel: resolvePluginCompanionModel(dependencies.db) },
     );
     try {
       const result = await completions.complete({
@@ -325,7 +337,7 @@ export function registerAssistantRoutes(
     assertWorkspaceTenant(actor, parsed.data.tenantId);
     const pluginAuthoring = createPluginAuthoringService(
       dependencies.configuration,
-      pluginAuthoringDependencies(app, context),
+      pluginAuthoringDependencies(app, context, dependencies.db),
     );
     const runAbort = new AbortController();
     const runSignal = context.req.raw.signal
@@ -708,6 +720,8 @@ export function registerAssistantRoutes(
         employeeHandle: parsed.data.employeeHandle,
         inferEmployeeFromMentions: parsed.data.inferEmployeeFromMentions,
         responseMode: parsed.data.responseMode,
+        provider: parsed.data.provider,
+        signal: context.req.raw.signal,
         model: parsed.data.model,
         trustedContext,
         activeScreenContext: parsed.data.activeScreenContext,
@@ -848,6 +862,7 @@ export function registerAssistantRoutes(
     );
 
     assertEmployeeModelAdministrator(actor, agencyId, parsed.data.model);
+    assertEmployeeModelAdministrator(actor, agencyId, parsed.data.inferenceProvider);
     const repo = new VirtualEmployeesRepository(dependencies.db);
     try {
       const created = await repo.create({
@@ -920,6 +935,7 @@ export function registerAssistantRoutes(
     }
 
     assertEmployeeModelAdministrator(actor, agencyId, parsed.data.model, false);
+    assertEmployeeModelAdministrator(actor, agencyId, parsed.data.inferenceProvider, false);
     const repo = new VirtualEmployeesRepository(dependencies.db);
     const updated = await repo.update(
       context.req.param("id"),

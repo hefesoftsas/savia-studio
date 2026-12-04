@@ -329,6 +329,7 @@ export class NodeExecutor<Env = unknown> {
       asyncSupported: this.asyncSupported,
       inputs: resolvedInputs,
       ...context.trigger,
+      saviaInferencePrincipalId: context.saviaInferencePrincipalId,
       onProgress: () => {},
       toolRegistry: this.wrapToolRegistry(this.deps.toolRegistry, context),
       objectStore: this.deps.objectStore,

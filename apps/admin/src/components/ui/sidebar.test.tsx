@@ -1,13 +1,22 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { SidebarProvider, useSidebar } from "./sidebar";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  Sidebar,
+  SidebarInput,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from "./sidebar";
 
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: vi.fn() }));
 vi.mock("@/i18n/core", () => ({
   useMessages: () => (message: string) => message,
 }));
 
 afterEach(cleanup);
+beforeEach(() => vi.mocked(useIsMobile).mockReturnValue(false));
 
 function SidebarState() {
   const { state } = useSidebar();
@@ -15,6 +24,26 @@ function SidebarState() {
 }
 
 describe("sidebar controls", () => {
+  it("focuses the mobile panel on open and lets the user focus search", async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    const user = userEvent.setup();
+    render(
+      <SidebarProvider>
+        <SidebarTrigger />
+        <Sidebar>
+          <SidebarInput type="search" aria-label="Search menu" />
+        </Sidebar>
+      </SidebarProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    expect(screen.getByRole("dialog", { name: "Sidebar" })).toHaveFocus();
+
+    const search = screen.getByRole("searchbox", { name: "Search menu" });
+    await user.click(search);
+    expect(search).toHaveFocus();
+  });
+
   it("does not render a resize handle or capture the shortcut without a sidebar", () => {
     render(
       <SidebarProvider controlsEnabled={false}>

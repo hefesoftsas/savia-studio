@@ -6,6 +6,7 @@ import type {
   GenerationPlan,
   GenerationStatus,
   GeneratorServerMessage,
+  GeneratorInferenceProvider,
   RehearsalReport,
   Workflow,
   WorkflowExecution,
@@ -406,7 +407,7 @@ export function useWorkflowBrief(
   );
 
   const ask = useCallback(
-    (prompt: string) => {
+    (prompt: string, provider?: GeneratorInferenceProvider) => {
       if (!orgId || !prompt.trim()) return;
 
       setState((current) => ({
@@ -435,14 +436,14 @@ export function useWorkflowBrief(
       // Reuse the live socket when there is one: asking again after a result
       // is another turn in the same session, not a new session.
       if (socketRef.current && attachedRef.current) {
-        socketRef.current.ask(prompt);
+        socketRef.current.ask(prompt, provider);
         return;
       }
 
       // This id is the workflow id: the server's agent is keyed by it, and
       // the workflow the session builds is saved under it.
       const session = crypto.randomUUID();
-      connect(session).ask(prompt);
+      connect(session).ask(prompt, provider);
       onSessionStarted?.(session);
     },
     [orgId, connect, onSessionStarted]

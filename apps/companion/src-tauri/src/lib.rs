@@ -1,9 +1,13 @@
 pub mod backend;
 pub mod capture;
 mod capture_error;
+mod companion_inference;
 mod credential;
 mod diagnostics;
+mod hosted_runner_downloads;
+mod legacy_office_conversion;
 mod preferences;
+mod runner_assets;
 
 use std::{
     path::{Path, PathBuf},
@@ -566,18 +570,15 @@ fn start_capture_blocking(
     };
     let temp_path = temp_dir.path().to_path_buf();
     session.temp_dir = Some(temp_dir);
-    let generation = match start_session_sources(
-        &mut session,
-        &temp_path,
-        std::time::Duration::ZERO,
-    ) {
-        Ok(generation) => generation,
-        Err(error) => {
-            let _ = session.discard();
-            session.lifecycle.fail(error);
-            return session.status();
-        }
-    };
+    let generation =
+        match start_session_sources(&mut session, &temp_path, std::time::Duration::ZERO) {
+            Ok(generation) => generation,
+            Err(error) => {
+                let _ = session.discard();
+                session.lifecycle.fail(error);
+                return session.status();
+            }
+        };
     session.lifecycle.reanchor_start(generation);
     drop(session);
     spawn_elapsed_watcher(capture.clone(), generation);
@@ -1182,6 +1183,96 @@ async fn companion_request(
     result.map_err(|message| ApiError { message })
 }
 
+#[tauri::command]
+fn runner_metadata() -> Value {
+    let platform = if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    };
+    serde_json::json!({
+        "platform": platform,
+        "arch": std::env::consts::ARCH,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+async fn runner_fetch_asset(
+    origin: String,
+    token: String,
+    job_id: String,
+    lease: String,
+    asset_id: String,
+    max_bytes: Option<usize>,
+) -> Result<tauri::ipc::Response, String> {
+    runner_assets::download(&origin, &token, &job_id, &lease, &asset_id, max_bytes)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn runner_upload_artifact(
+    origin: String,
+    token: String,
+    job_id: String,
+    lease: String,
+    index: u16,
+    name: String,
+    bytes_base64: String,
+) -> Result<Value, String> {
+    runner_assets::upload(
+        &origin,
+        &token,
+        &job_id,
+        &lease,
+        index,
+        &name,
+        &bytes_base64,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn runner_fetch_public_asset(
+    source: String,
+    reference: String,
+) -> Result<tauri::ipc::Response, String> {
+    hosted_runner_downloads::download(&source, &reference)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn runner_convert_legacy_document(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("LEGACY_OFFICE_INVALID_INPUT".into());
+    };
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+        return Err("LEGACY_OFFICE_INVALID_INPUT".into());
+    }
+    let format = match request
+        .headers()
+        .get("x-savia-office-format")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some("doc") => "doc",
+        Some("wps") => "wps",
+        _ => return Err("LEGACY_OFFICE_INVALID_INPUT".into()),
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        legacy_office_conversion::convert_document(&bytes, format)
+    })
+    .await
+    .map_err(|_| "LEGACY_OFFICE_CONVERSION_FAILED".to_string())?
+    .map(tauri::ipc::Response::new)
+}
+
 #[cfg(target_os = "macos")]
 fn log_macos_environment() {
     if let Ok(output) = std::process::Command::new("/usr/bin/sw_vers")
@@ -1306,6 +1397,15 @@ pub fn run() {
             diagnostics_export,
             open_savia,
             companion_request,
+            runner_metadata,
+            companion_inference::runner_ai_ready,
+            companion_inference::runner_ai_generate,
+            companion_inference::runner_ai_analyze_pdf,
+            companion_inference::runner_ai_transcribe_audio,
+            runner_fetch_asset,
+            runner_upload_artifact,
+            runner_fetch_public_asset,
+            runner_convert_legacy_document,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Savia Companion")
@@ -1346,6 +1446,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runner_metadata_contains_only_native_diagnostic_fields() {
+        let metadata = runner_metadata();
+        assert!(matches!(
+            metadata["platform"].as_str(),
+            Some("macos" | "windows" | "linux")
+        ));
+        assert_eq!(metadata["arch"], std::env::consts::ARCH);
+        assert_eq!(metadata["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(metadata.as_object().unwrap().len(), 3);
+    }
 
     #[test]
     fn repeated_close_and_quit_requests_share_one_cleanup() {

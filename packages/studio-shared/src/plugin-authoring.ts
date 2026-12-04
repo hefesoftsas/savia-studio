@@ -72,6 +72,7 @@ export const pluginAuthoringRequestSchema = z
     files: pluginAuthoringFilesSchema,
     history: z.array(historyEntrySchema).max(10).optional(),
     diagnostics: z.string().max(12_000).optional(),
+    provider: z.enum(["openrouter", "companion-runner"]).optional(),
   })
   .strict()
   .superRefine((request, context) => {

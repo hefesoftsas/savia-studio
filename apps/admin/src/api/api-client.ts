@@ -97,6 +97,18 @@ export class ApiClient {
     this.fetcher = fetcher ?? ((input, init) => globalThis.fetch(input, init));
   }
 
+  withHeader(name: string, value: string): ApiClient {
+    return new ApiClient({
+      baseUrl: this.baseUrl,
+      tokenSource: this.tokenSource,
+      fetcher: (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set(name, value);
+        return this.fetcher(input, { ...init, headers });
+      },
+    });
+  }
+
   async get<T>(path: string, init?: RequestInit): Promise<T> {
     return this.request<T>(path, { ...init, method: "GET" });
   }

@@ -38,6 +38,107 @@ describe("plugin completion service", () => {
     expect(generateText.mock.calls[0]?.[0].maxOutputTokens).toBe(256);
     expect(generateText.mock.calls[0]?.[0].maxRetries).toBe(0);
     expect(generateText.mock.calls[0]?.[0].system).toContain("no import");
+    expect(generateText.mock.calls[0]?.[0].model.modelId).toBe(
+      "selected/model",
+    );
+  });
+
+  it("uses the explicitly selected Companion Runner model", async () => {
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const resolveCompanionModel = vi.fn(async (principalId: string) => {
+      expect(principalId).toBe("author-1");
+      return runnerModel as never;
+    });
+    const generateText = vi.fn(async () => ({ text: "runner completion" }));
+    const runnerConfiguration = {
+      assertTenantAdministrator: vi.fn(async () => undefined),
+      effectiveConfigurationForTenant: vi.fn(async () => ({
+        model: "selected/model",
+      })),
+    };
+    const service = createPluginCompletionService(
+      runnerConfiguration as never,
+      { generateText: generateText as never, resolveCompanionModel },
+    );
+
+    await expect(
+      service.complete({
+        principalId: "author-1",
+        tenantId: 4,
+        prefix: "const value = ",
+        suffix: ";",
+        provider: "companion-runner",
+      }),
+    ).resolves.toEqual({ completion: "runner completion" });
+    expect(resolveCompanionModel).toHaveBeenCalledWith("author-1");
+    expect(generateText.mock.calls[0]?.[0].model).toBe(runnerModel);
+    expect(generateText.mock.calls[0]?.[0].maxOutputTokens).toBe(512);
+  });
+
+  it("allows the selected desktop Runner a longer, bounded deadline", async () => {
+    const timeouts: number[] = [];
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((milliseconds) => {
+        timeouts.push(milliseconds);
+        return new AbortController().signal;
+      });
+    try {
+      const service = createPluginCompletionService(
+        {
+          assertTenantAdministrator: vi.fn(async () => undefined),
+          effectiveConfigurationForTenant: vi.fn(async () => ({
+            model: "selected/model",
+          })),
+        } as never,
+        {
+          generateText: vi.fn(async () => ({
+            text: "runner completion",
+          })) as never,
+          resolveCompanionModel: vi.fn(
+            async () => ({ modelId: "runner" }) as never,
+          ),
+        },
+      );
+      await service.complete({
+        principalId: "author-1",
+        tenantId: 4,
+        prefix: "const value = ",
+        suffix: ";",
+        provider: "companion-runner",
+      });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+    expect(timeouts).toContain(50_000);
+  });
+
+  it("does not fall back when the selected Companion Runner is unavailable", async () => {
+    const generateText = vi.fn();
+    const runnerConfiguration = {
+      assertTenantAdministrator: vi.fn(async () => undefined),
+      effectiveConfigurationForTenant: vi.fn(async () => ({
+        model: "selected/model",
+      })),
+    };
+    const service = createPluginCompletionService(
+      runnerConfiguration as never,
+      {
+        generateText: generateText as never,
+        resolveCompanionModel: vi.fn(async () => undefined),
+      },
+    );
+
+    await expect(
+      service.complete({
+        principalId: "author-1",
+        tenantId: 4,
+        prefix: "const value = ",
+        suffix: ";",
+        provider: "companion-runner",
+      }),
+    ).rejects.toMatchObject({ code: "PLUGIN_COMPLETION_UNAVAILABLE" });
+    expect(generateText).not.toHaveBeenCalled();
   });
 
   it("strips import lines forbidden by the plugin source policy", async () => {

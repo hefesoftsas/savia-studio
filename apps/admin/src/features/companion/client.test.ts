@@ -57,6 +57,35 @@ it.each([200, 403])(
     }
   },
 );
+it("sends an explicitly selected transcription provider independently", async () => {
+  let request: Request | undefined;
+  const client = new CompanionRecordingsClient(
+    new ApiClient({
+      baseUrl: "https://api.savia.test",
+      tokenSource: { getAccessToken: async () => "token" },
+      fetcher: async (url, init) => {
+        request = new Request(url, init);
+        return Response.json({});
+      },
+    }),
+  );
+
+  await client.generate(
+    "sample",
+    "es",
+    false,
+    "openrouter",
+    "companion-runner",
+  );
+
+  expect(await request!.json()).toEqual({
+    consent: true,
+    language: "es",
+    retranscribe: false,
+    provider: "openrouter",
+    transcriptionProvider: "companion-runner",
+  });
+});
 it("does not automatically retry billable processing", async () => {
   const fetcher = vi
     .fn()

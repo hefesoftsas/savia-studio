@@ -19,6 +19,13 @@ pub enum Operation {
     Sessioncreate,
     Sessionchunk,
     Sessionfinalize,
+    Runnerjobs,
+    Runnercreate,
+    Runnerclaim,
+    Runnercomplete,
+    Runnerrenew,
+    Runnerprogress,
+    Runnerfail,
 }
 
 impl Operation {
@@ -32,6 +39,13 @@ impl Operation {
             Self::Sessioncreate => "backend_session_create",
             Self::Sessionchunk => "backend_session_chunk",
             Self::Sessionfinalize => "backend_session_finalize",
+            Self::Runnerjobs => "backend_runner_jobs",
+            Self::Runnercreate => "backend_runner_create",
+            Self::Runnerclaim => "backend_runner_claim",
+            Self::Runnercomplete => "backend_runner_complete",
+            Self::Runnerrenew => "backend_runner_renew",
+            Self::Runnerprogress => "backend_runner_progress",
+            Self::Runnerfail => "backend_runner_fail",
         }
     }
 
@@ -43,18 +57,31 @@ impl Operation {
             Self::Save => "recordings",
             Self::Recordings => "recordings",
             Self::Sessioncreate | Self::Sessionchunk | Self::Sessionfinalize => "sessions",
+            Self::Runnerjobs
+            | Self::Runnercreate
+            | Self::Runnercomplete
+            | Self::Runnerrenew
+            | Self::Runnerprogress
+            | Self::Runnerfail => "runner/jobs",
+            Self::Runnerclaim => "runner/claim",
         }
     }
 
     fn method(self) -> Method {
         match self {
-            Self::Capabilities | Self::Recordings => Method::GET,
+            Self::Capabilities | Self::Recordings | Self::Runnerjobs => Method::GET,
             Self::Transcribe
             | Self::Summarize
             | Self::Save
             | Self::Sessioncreate
             | Self::Sessionchunk
             | Self::Sessionfinalize => Method::POST,
+            Self::Runnercreate
+            | Self::Runnerclaim
+            | Self::Runnercomplete
+            | Self::Runnerrenew
+            | Self::Runnerprogress
+            | Self::Runnerfail => Method::POST,
         }
     }
 }
@@ -136,6 +163,31 @@ fn request_target(origin: &str, operation: Operation, body: Value) -> Result<(Ur
                 .ok_or("Missing session request data.")?,
         ));
     }
+    let runner_suffix = match operation {
+        Operation::Runnercomplete => Some("complete"),
+        Operation::Runnerrenew => Some("renew"),
+        Operation::Runnerprogress => Some("progress"),
+        Operation::Runnerfail => Some("fail"),
+        _ => None,
+    };
+    if let Some(suffix) = runner_suffix {
+        let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err("Invalid runner job identifier.".into());
+        }
+        url.set_path(&format!("/v1/companion/runner/jobs/{id}/{suffix}"));
+        return Ok((
+            url,
+            body.get("payload")
+                .cloned()
+                .ok_or("Missing runner job request data.")?,
+        ));
+    }
     Ok((url, body))
 }
 
@@ -152,6 +204,7 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
         );
         return Err(error);
     }
+    let has_body = request.body.is_some();
     let (url, body) = match request_target(
         &request.origin,
         request.operation,
@@ -210,7 +263,7 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
     let mut builder = client
         .request(request.operation.method(), url)
         .header(AUTHORIZATION, format!("Bearer {}", request.token));
-    if request.operation.method() == Method::POST {
+    if request.operation.method() == Method::POST && has_body {
         builder = builder
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body_bytes);
@@ -415,6 +468,10 @@ mod tests {
         assert_eq!(Operation::Summarize.method(), Method::POST);
         assert_eq!(Operation::Save.method(), Method::POST);
         assert_eq!(Operation::Recordings.method(), Method::GET);
+        assert_eq!(Operation::Runnerjobs.path(), "runner/jobs");
+        assert_eq!(Operation::Runnercreate.method(), Method::POST);
+        assert_eq!(Operation::Runnerclaim.path(), "runner/claim");
+        assert_eq!(Operation::Runnercomplete.method(), Method::POST);
         assert_eq!(
             build_url("https://savia.example", Operation::Save)
                 .unwrap()
@@ -453,6 +510,52 @@ mod tests {
             "https://savia.example",
             Operation::Sessionchunk,
             serde_json::json!({"sessionId": id})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn runner_lease_operations_keep_paths_fixed() {
+        for (operation, suffix) in [
+            (Operation::Runnerrenew, "renew"),
+            (Operation::Runnerprogress, "progress"),
+            (Operation::Runnerfail, "fail"),
+        ] {
+            let payload = serde_json::json!({"lease": "opaque"});
+            let (url, body) = request_target(
+                "https://savia.example",
+                operation,
+                serde_json::json!({"id": "job-1", "payload": payload}),
+            )
+            .unwrap();
+            assert_eq!(
+                url.path(),
+                format!("/v1/companion/runner/jobs/job-1/{suffix}")
+            );
+            assert_eq!(body, payload);
+        }
+    }
+
+    #[test]
+    fn runner_completion_uses_fixed_runner_route_and_strips_the_identifier() {
+        let (url, body) = request_target(
+            "https://savia.example",
+            Operation::Runnercomplete,
+            serde_json::json!({
+                "id": "job_123-abc",
+                "payload": {"lease": "lease-secret", "result": {"platform": "macos"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://savia.example/v1/companion/runner/jobs/job_123-abc/complete"
+        );
+        assert_eq!(body["lease"], "lease-secret");
+        assert!(request_target(
+            "https://savia.example",
+            Operation::Runnercomplete,
+            serde_json::json!({"id": "../other", "payload": {}})
         )
         .is_err());
     }

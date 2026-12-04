@@ -4,6 +4,11 @@ import type { ChannelOperationDependencies } from "./assistant/operation-adapter
 import { cleanupWhatsappMedia } from "./whatsapp/media-input";
 import { CompanionSessions } from "./companion/sessions";
 import { CompanionSessionJobs } from "./companion/session-jobs";
+import {
+  cleanupRunnerTranscription,
+  createRunnerTranscription,
+} from "./companion-runner/transcription";
+import { executeCompanionInference } from "./companion-runner/inference";
 import { CompanionService, CompanionError } from "./companion/service";
 import { runJiraPrivacyMaintenance } from "./personal-integrations/jira-privacy-runtime";
 import { runtimePluginRegistryForTenant } from "./studio/plugin-registry-config";
@@ -404,6 +409,51 @@ async function repairRealtimeOutbox(
     );
 }
 
+export async function runCompanionSessionJobs(
+  environment: RuntimeEnvironment,
+): Promise<void> {
+  if (
+    environment.SAVIA_MAINTENANCE === "true" ||
+    environment.COMPANION_ENABLED !== "true" ||
+    !environment.DOCUMENTS
+  )
+    return;
+  const configuration = assistantConfigurationFromEnvironment(environment);
+  const jobs = new CompanionSessionJobs(
+    new CompanionSessions(environment.DOCUMENTS),
+    new CompanionService({
+      sttModel: environment.COMPANION_STT_MODEL,
+      executeTranscription: createRunnerTranscription(
+        environment.DB,
+        environment.DOCUMENTS,
+      ),
+      executeInference: (principal, input, signal) =>
+        executeCompanionInference(environment.DB, principal, input, signal),
+    }),
+    async (ownerId, tenantId) => {
+      if (tenantId === undefined)
+        throw new CompanionError(
+          "WORKSPACE_REQUIRED",
+          "A workspace is required for recording processing.",
+          403,
+        );
+      return configuration.effectiveConfigurationForTenant(
+        ownerId,
+        tenantId,
+      );
+    },
+  );
+  // The durable scan rotates sessions; R2 leases fence overlapping invocations.
+  const [report] = await Promise.all([
+    jobs.processBatch(),
+    cleanupRunnerTranscription(environment.DOCUMENTS).catch(() =>
+      console.warn(JSON.stringify({ event: "companion_audio_cleanup_failed" })),
+    ),
+  ]);
+  if (report.scanned)
+    console.info(JSON.stringify({ event: "companion_session_batch", ...report }));
+}
+
 export type RuntimeOverrides = {
   workflowFetch?: typeof fetch;
   monitorFetch?: typeof fetch;
@@ -704,32 +754,7 @@ const runtime = {
         () => inbound.processActions(),
       );
     };
-    const runCompanion = async () => {
-      if (environment.COMPANION_ENABLED !== "true" || !environment.DOCUMENTS)
-        return;
-      const configuration = assistantConfigurationFromEnvironment(environment);
-      const jobs = new CompanionSessionJobs(
-        new CompanionSessions(environment.DOCUMENTS),
-        new CompanionService({ sttModel: environment.COMPANION_STT_MODEL }),
-        async (ownerId, tenantId) => {
-          if (tenantId === undefined)
-            throw new CompanionError(
-              "WORKSPACE_REQUIRED",
-              "A workspace is required for recording processing.",
-              403,
-            );
-          return configuration.effectiveConfigurationForTenant(
-            ownerId,
-            tenantId,
-          );
-        },
-      );
-      // The durable scan rotates sessions; R2 leases fence overlapping invocations.
-      const report = await jobs.processBatch();
-      console.info(
-        JSON.stringify({ event: "companion_session_batch", ...report }),
-      );
-    };
+    const runCompanion = () => runCompanionSessionJobs(environment);
     const runBookings = async () => {
       const bridgeKey = await identityAdministrationBridgeKey(
         environment.SAVIA_INTERNAL_BRIDGE_KEY,

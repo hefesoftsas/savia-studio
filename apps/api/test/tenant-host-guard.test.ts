@@ -42,6 +42,34 @@ beforeEach(async () => {
 });
 
 describe("tenantHostGuard", () => {
+  it("scopes platform WhatsApp requests to the selected commercial workspace", async () => {
+    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const headers = { "x-savia-tenant-slug": "example-organization" };
+    for (const resource of ["connections", "assistant"]) {
+      const url = `http://127.0.0.1:8787/v1/whatsapp/${resource}`;
+      expect(
+        (await app.request(url + "?agencyId=101", { headers })).status,
+      ).toBe(200);
+      expect(
+        (await app.request(url + "?agencyId=202", { headers })).status,
+      ).toBe(403);
+      expect((await app.request(url + "?agencyId=101")).status).toBe(
+        resource === "assistant" ? 200 : 403,
+      );
+    }
+    const createSession = (agencyId: number) =>
+      app.request(
+        "http://127.0.0.1:8787/v1/whatsapp/connections/connect-session",
+        {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ agencyId }),
+        },
+      );
+    expect((await createSession(101)).status).toBe(503);
+    expect((await createSession(202)).status).toBe(403);
+  });
+
   it("allows access when the host matches the actor's commercial tenant slug", async () => {
     const app = createTestApp({
       auth: agencyMemberAuthenticator(), // membership is tenant 101 ('example-organization')

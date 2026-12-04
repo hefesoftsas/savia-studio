@@ -46,6 +46,23 @@ describe("VirtualEmployeesRepository", () => {
     expect(handles).toContain("soporte");
   });
 
+  it("stores an employee's inference provider independently from its OpenRouter model", async () => {
+    const employee = await repo.create({
+      name: "Provider fixture",
+      handle: "provider-fixture",
+      systemPrompt: "Answer in one sentence.",
+      inferenceProvider: "companion-runner",
+      model: "tenant/allowed-model",
+    });
+    expect(employee.inferenceProvider).toBe("companion-runner");
+    expect(employee.model).toBe("tenant/allowed-model");
+    const updated = await repo.update(employee.id, {
+      inferenceProvider: "openrouter",
+    });
+    expect(updated?.inferenceProvider).toBe("openrouter");
+    expect(updated?.model).toBe(employee.model);
+  });
+
   it("finds an employee by handle with or without @ symbol", async () => {
     const emp1 = await repo.getByHandle("ventas");
     const emp2 = await repo.getByHandle("@ventas");

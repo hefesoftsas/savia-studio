@@ -2,9 +2,11 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { render } from "../studio-engine/test/locale-test-render";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
-import { ApiClientError } from "@/api/api-client";
+import { ApiClient, ApiClientError } from "@/api/api-client";
+import { WhatsappClient } from "@/api/whatsapp-client";
 import {
   WhatsappConnectionsPage,
   type WhatsappNangoConnectFactory,
@@ -13,7 +15,8 @@ import {
 const tenantState = vi.hoisted(() => ({
   id: null as number | null,
   isLoading: false,
-  scopeStatus: undefined as "error" | "resolved" | undefined,
+  scopeStatus: undefined as "error" | "platform" | "resolved" | undefined,
+  isPlatformAdmin: false,
 }));
 
 const realtime = vi.hoisted(() => ({
@@ -30,7 +33,7 @@ vi.mock("@/realtime/use-realtime-refresh", () => ({
 vi.mock("@/features/tenants/use-current-tenant", () => ({
   useCurrentTenant: () => ({
     id: tenantState.id,
-    isPlatformAdmin: false,
+    isPlatformAdmin: tenantState.isPlatformAdmin,
     isLoading: tenantState.isLoading,
     scopeStatus: tenantState.scopeStatus,
   }),
@@ -41,6 +44,7 @@ afterEach(() => {
   tenantState.id = null;
   tenantState.isLoading = false;
   tenantState.scopeStatus = undefined;
+  tenantState.isPlatformAdmin = false;
   realtime.refresh = undefined;
 });
 
@@ -237,6 +241,90 @@ describe("WhatsappConnectionsPage", () => {
     expect(
       await screen.findByRole("button", { name: "Desconectar" }),
     ).toBeVisible();
+  });
+
+  it("loads the linked number in the explicitly selected platform workspace", async () => {
+    tenantState.scopeStatus = "platform";
+    tenantState.isPlatformAdmin = true;
+    const user = userEvent.setup();
+    const fixture = createServices().whatsapp;
+    const provider = (await fixture.listProviders())[0];
+    const connection = {
+      id: "linked",
+      agencyId: 41002,
+      provider: "whatsapp",
+      status: "connected",
+      displayPhoneNumber: "+1 202-555-0101",
+      phoneNumberId: "12345",
+    };
+    const workspaces = [
+      {
+        id: 41001,
+        idSlug: "workspace-one",
+        name: "Test Workspace One",
+        kind: "commercial",
+        isActive: true,
+      },
+      {
+        id: 41002,
+        idSlug: "workspace-two",
+        name: "Test Workspace Two",
+        kind: "commercial",
+        isActive: true,
+      },
+    ];
+    const connectionScopes: Array<[string | null, string | null]> = [];
+    const api = new ApiClient({
+      baseUrl: "http://127.0.0.1:5173",
+      tokenSource: { getAccessToken: async () => "session" },
+      fetcher: async (input, init) => {
+        const url = new URL(String(input));
+        const slug = new Headers(init?.headers).get("x-savia-tenant-slug");
+        if (url.pathname === "/v1/tenants")
+          return Response.json({ data: workspaces });
+        if (url.pathname.endsWith("/providers"))
+          return Response.json({
+            data: [{ id: "whatsapp", attributes: provider }],
+          });
+        if (url.pathname.endsWith("/connections")) {
+          connectionScopes.push([slug, url.searchParams.get("agencyId")]);
+          return Response.json({
+            data:
+              slug === "workspace-two"
+                ? [{ id: connection.id, attributes: connection }]
+                : [],
+          });
+        }
+        if (url.pathname.endsWith("/assistant"))
+          return Response.json({ data: await fixture.getAssistant(41002) });
+        if (url.pathname.endsWith("/channel"))
+          return Response.json({ data: await fixture.getChannel(41002) });
+        if (url.pathname.endsWith("/native"))
+          return Response.json({ data: await fixture.getNative(41002) });
+        return Response.json({ data: {} });
+      },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <WhatsappConnectionsPage
+            services={{ whatsapp: new WhatsappClient(api), apiClient: api }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const picker = await screen.findByRole("combobox", {
+      name: "Espacio de trabajo",
+    });
+    await screen.findByRole("option", { name: "Test Workspace Two" });
+    await user.selectOptions(picker, "workspace-two");
+    await screen.findByDisplayValue("+1 202-555-0101");
+    expect(connectionScopes).toContainEqual(["workspace-two", "41002"]);
+    await user.selectOptions(picker, "workspace-one");
+    await waitFor(() =>
+      expect(connectionScopes).toContainEqual(["workspace-one", "41001"]),
+    );
+    expect(screen.queryByDisplayValue("+1 202-555-0101")).not.toBeInTheDocument();
   });
 
   it("does not let a late background failure hide a newer send result", async () => {

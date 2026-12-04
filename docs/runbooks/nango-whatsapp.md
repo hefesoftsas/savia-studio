@@ -80,6 +80,8 @@ integrations may need additional scopes. Local development forwards every
 
 ## Tenant connection flow
 
+On the platform host, a platform administrator can open **My Connections → WhatsApp** and select a workspace. The selected workspace is kept in the page URL. Savia loads the signed-in administrator's WhatsApp connection for that workspace. On a dedicated workspace host, Savia uses the workspace associated with the hostname.
+
 Every mutation requires an explicit `agencyId` naming the selected tenant.
 Membership alone never selects a tenant implicitly, and a platform role does
 not make the first active tenant a default. Keep each tenant's connection
@@ -376,6 +378,16 @@ an uncertain send outcome never sends again automatically. Meta acceptance is
 not a delivery guarantee; inspect delivery receipts before deciding to retry.
 
 ### Incoming attachments
+
+When an employee uses Companion Runner, the connection owner's Runner handles
+incoming audio transcription, PNG, JPEG, or WebP images up to 512 KiB, and PDFs
+up to 5 MiB.
+Attachment understanding must be enabled for the channel. Supported audio
+formats depend on the Runner platform. OpenCode Go processes the attachment
+content with the model configured on Companion. For oversized files or an
+unavailable Runner media capability, the employee asks the contact for a text
+description. OpenRouter remains available through the employee's provider
+setting.
 
 Attachment understanding is opt-in per tenant. The server verifies metadata,
 exact download host, SHA-256 checksum, MIME signature and an 8 MiB size limit.

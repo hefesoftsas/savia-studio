@@ -15,6 +15,7 @@ import {
 import {
   APICallError,
   generateObject,
+  type LanguageModel,
   NoObjectGeneratedError,
   streamObject,
 } from "ai";
@@ -28,6 +29,7 @@ export type PluginAuthoringInput = {
   files: PluginAuthoringFiles;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   diagnostics?: string;
+  provider?: "openrouter" | "companion-runner";
   signal?: AbortSignal;
 };
 
@@ -383,9 +385,7 @@ type AuthoringPromptInput = Pick<
 
 type ResolvedAuthoringContext = {
   request: AuthoringPromptInput & { tenantId: number };
-  effective: Awaited<
-    ReturnType<PluginAuthoringConfiguration["effectiveConfigurationForTenant"]>
-  >;
+  model: LanguageModel;
   collections: PluginAuthoringCollection[];
   operationSignal: AbortSignal;
   deadlineSignal: AbortSignal;
@@ -399,6 +399,9 @@ type ResolveDependencies = {
     signal?: AbortSignal,
   ) => Promise<PluginAuthoringCollection[]>;
   timeoutMs?: number;
+  resolveCompanionModel?: (
+    principalId: string,
+  ) => Promise<LanguageModel | undefined>;
 };
 
 async function resolveAuthoringContext(
@@ -406,7 +409,20 @@ async function resolveAuthoringContext(
   configuration: PluginAuthoringConfiguration,
   dependencies: ResolveDependencies,
 ): Promise<ResolvedAuthoringContext> {
-  const { principalId, isPlatformAdministrator, signal, ...wireInput } = input;
+  const {
+    principalId,
+    isPlatformAdministrator,
+    signal,
+    provider = "openrouter",
+    ...wireInput
+  } = input;
+  if (provider !== "openrouter" && provider !== "companion-runner") {
+    throw new PluginAuthoringError(
+      400,
+      "VALIDATION_ERROR",
+      "Invalid plugin authoring request",
+    );
+  }
   const parsedInput = pluginAuthoringRequestSchema.safeParse(wireInput);
   if (!parsedInput.success) {
     throw new PluginAuthoringError(
@@ -449,12 +465,32 @@ async function resolveAuthoringContext(
       deadlineSignal,
     );
   }
-  if (!effective.apiKey) {
+  if (provider === "openrouter" && !effective.apiKey) {
     throw new PluginAuthoringError(
       503,
       "PLUGIN_AUTHORING_NOT_CONFIGURED",
       "AI plugin authoring is not configured for this workspace.",
     );
+  }
+
+  let model: LanguageModel;
+  if (provider === "companion-runner") {
+    try {
+      const runnerModel =
+        await dependencies.resolveCompanionModel?.(principalId);
+      if (!runnerModel) throw new Error("Runner unavailable");
+      model = runnerModel;
+    } catch {
+      throw new PluginAuthoringError(
+        503,
+        "PLUGIN_AUTHORING_UNAVAILABLE",
+        "The selected Companion Runner is unavailable.",
+      );
+    }
+  } else {
+    // The OpenRouter provider remains gated by the existing workspace key.
+    const openrouter = createOpenRouter({ apiKey: effective.apiKey });
+    model = openrouter(effective.model);
   }
 
   let collections: PluginAuthoringCollection[];
@@ -484,7 +520,7 @@ async function resolveAuthoringContext(
       history: parsedInput.data.history,
       diagnostics: parsedInput.data.diagnostics,
     },
-    effective,
+    model,
     collections,
     operationSignal,
     deadlineSignal,
@@ -512,16 +548,10 @@ export function createPluginAuthoringService(
         configuration,
         dependencies,
       );
-      const {
-        effective,
-        collections,
-        operationSignal,
-        deadlineSignal,
-        signal,
-      } = context;
+      const { model, collections, operationSignal, deadlineSignal, signal } =
+        context;
       const startedAt = context.startedAt;
 
-      const openrouter = createOpenRouter({ apiKey: effective.apiKey });
       const generateProposal = async (
         currentFiles: PluginAuthoringFiles,
         validationDiagnostics: PluginAuthoringDiagnostic[] = [],
@@ -529,7 +559,7 @@ export function createPluginAuthoringService(
         try {
           return await awaitWithSignal(
             generate({
-              model: openrouter(effective.model),
+              model,
               schema: pluginAuthoringResultSchema,
               system: authoringSystem,
               prompt: authoringPrompt(
@@ -623,7 +653,7 @@ export function createPluginAuthoringService(
       onEvent: (event: AuthoringStreamEvent) => void | Promise<void>,
     ): Promise<void> {
       const {
-        effective,
+        model,
         collections,
         operationSignal,
         deadlineSignal,
@@ -644,7 +674,6 @@ export function createPluginAuthoringService(
         });
       };
 
-      const openrouter = createOpenRouter({ apiKey: effective.apiKey });
       const totalUsage = { input: 0, output: 0 };
       const streamProposal = async (
         currentFiles: PluginAuthoringFiles,
@@ -653,7 +682,7 @@ export function createPluginAuthoringService(
         let result: ReturnType<StreamObject>;
         try {
           result = stream({
-            model: openrouter(effective.model),
+            model,
             schema: pluginAuthoringResultSchema,
             system: authoringSystem,
             prompt: authoringPrompt(
