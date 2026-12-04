@@ -33,8 +33,11 @@ import {
   CompanionRecordingsClient,
   type Recording,
   type RecordingNotes,
+  type RecordingTextProvider,
+  type RecordingTranscriptionProvider,
 } from "./client";
 
+import { RecordingSummaryProvider } from "./recording-summary-provider";
 import { RecordingUpload } from "./recording-upload";
 import { RecordingCapture } from "./recording-capture";
 import {
@@ -176,6 +179,11 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
   const [detailRevision, setDetailRevision] = useState(0);
   const [recordingPickerOpen, setRecordingPickerOpen] = useState(false);
   const [language, setLanguage] = useState("auto");
+  const [provider, setProvider] = useState<RecordingTextProvider>("openrouter");
+  const [transcriptionProvider, setTranscriptionProvider] =
+    useState<RecordingTranscriptionProvider>("openrouter");
+  const [transcriptionProviderExplicit, setTranscriptionProviderExplicit] =
+    useState(false);
   const [retranscribeAck, setRetranscribeAck] = useState(false);
   const recordingPickerTrigger = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true),
@@ -286,6 +294,9 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
     setAudio(null);
     setNotes(null);
     setLanguage("auto");
+    setProvider("openrouter");
+    setTranscriptionProvider("openrouter");
+    setTranscriptionProviderExplicit(false);
     setRetranscribeAck(false);
     if (!selected || !hasCurrentList) {
       setLoadingDetail(false);
@@ -375,11 +386,15 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
     setProcessing(true);
     setError(null);
     try {
-      const result = await client.generate(
+      const generateArgs = [
         selected.id,
         language,
         hasSavedNotes && languageChanged && retranscribeAck,
-      );
+        provider,
+      ] as const;
+      const result = await (transcriptionProviderExplicit
+        ? client.generate(...generateArgs, transcriptionProvider)
+        : client.generate(...generateArgs));
       if (mounted.current) {
         setNotes(result);
         setLanguage(result.language ?? language);
@@ -393,7 +408,12 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
           );
           return;
         }
-        setError(readProviderFailure(error) ?? processingFailure);
+        setError(
+          error instanceof ApiClientError &&
+            error.code === "COMPANION_RUNNER_UNAVAILABLE"
+            ? t("Connect Companion Runner to generate the summary.")
+            : (readProviderFailure(error) ?? processingFailure),
+        );
         const partial = await client.notes(selected.id).catch(() => null);
         if (mounted.current && partial) {
           setNotes(partial);
@@ -775,6 +795,23 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
                       )}
                       {(!notes?.summary || languageChanged) && (
                         <>
+                          {(!notes?.transcript ||
+                            (languageChanged && retranscribeAck)) && (
+                            <RecordingSummaryProvider
+                              label="Transcription provider"
+                              value={transcriptionProvider}
+                              onChange={(value) => {
+                                setTranscriptionProvider(value);
+                                setTranscriptionProviderExplicit(true);
+                              }}
+                              disabled={processing || loadingDetail}
+                            />
+                          )}
+                          <RecordingSummaryProvider
+                            value={provider}
+                            onChange={setProvider}
+                            disabled={processing || loadingDetail}
+                          />
                           <Button
                             className="max-sm:h-11 max-sm:w-full"
                             disabled={
@@ -782,7 +819,8 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
                               processing ||
                               uploading ||
                               deleting ||
-                              !audio ||
+                              (!audio &&
+                                (!notes?.transcript || languageChanged)) ||
                               (languageChanged && !retranscribeAck)
                             }
                             onClick={() => void generate()}

@@ -14,7 +14,28 @@ import {
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
-import { prepareApiRuntime } from "./dev-api-runtime.mjs";
+import { prepareApiRuntime, tickCompanionScheduler } from "./dev-api-runtime.mjs";
+
+test("ticks only the private local Companion recording scheduler", async () => {
+  const key = "local-development-key";
+  let calls = 0;
+  await tickCompanionScheduler(key, async (url, init) => {
+    calls++;
+    assert.equal(url, "http://127.0.0.1:8787/__dev/companion/scheduled");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.authorization, `Bearer ${key}`);
+    assert.equal(init.redirect, "error");
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(calls, 1);
+  await assert.rejects(
+    tickCompanionScheduler(
+      key,
+      async () => new Response(null, { status: 503 }),
+    ),
+    /HTTP 503/,
+  );
+});
 
 async function assertRuntimeReleasesPort(t, termination) {
   const root = await mkdtemp(resolve(tmpdir(), "savia-runtime-hangup-"));

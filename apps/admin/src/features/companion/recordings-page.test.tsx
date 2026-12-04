@@ -143,6 +143,29 @@ it("shows when another request is processing the recording and allows retry", as
   expect(await screen.findByText("Backend saved notes")).toBeVisible();
 });
 
+it("submits an explicitly selected transcription provider without changing summary provider", async () => {
+  const client = mockClient();
+  const user = userEvent.setup();
+  show(client);
+
+  const transcriptionProvider = await screen.findByLabelText(
+    "Transcription provider",
+  );
+  await user.selectOptions(transcriptionProvider, "companion-runner");
+  await user.click(screen.getByRole("button", { name: "Generate summary" }));
+
+  await waitFor(() =>
+    expect(client.generate).toHaveBeenCalledWith(
+      "one",
+      "auto",
+      false,
+      "openrouter",
+      "companion-runner",
+    ),
+  );
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+});
+
 it("shows safe provider diagnostics and recovers a transcript after summary processing fails", async () => {
   const client = mockClient();
   client.generate.mockRejectedValue(
@@ -189,8 +212,18 @@ it("shows safe provider diagnostics and recovers a transcript after summary proc
   expect(
     screen.queryByLabelText("I understand saved results will be replaced."),
   ).not.toBeInTheDocument();
+  await user.selectOptions(
+    screen.getByLabelText("Summary provider"),
+    "companion-runner",
+  );
   await user.click(screen.getByRole("button", { name: "Generate summary" }));
-  expect(client.generate).toHaveBeenNthCalledWith(2, "one", "auto", false);
+  expect(client.generate).toHaveBeenNthCalledWith(
+    2,
+    "one",
+    "auto",
+    false,
+    "companion-runner",
+  );
   await user.click(screen.getByRole("button", { name: "Español" }));
   expect(
     await screen.findByText(
@@ -225,7 +258,12 @@ it("keeps the saved language selector available and asks consent only to change 
   expect(generate).toBeEnabled();
   await user.click(generate);
   await waitFor(() =>
-    expect(client.generate).toHaveBeenCalledWith("one", "en", true),
+    expect(client.generate).toHaveBeenCalledWith(
+      "one",
+      "en",
+      true,
+      "openrouter",
+    ),
   );
 });
 

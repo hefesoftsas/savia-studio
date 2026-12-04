@@ -5725,6 +5725,10 @@
         {
           "sha256": "e364a28c26b93dffab51d21027ec193fb4f0ae9328b9cad95e784aaf21d7ac4c",
           "reason": "Registers dynamically named Durable Objects for complete persistence backups."
+        },
+        {
+          "sha256": "6d3809a2ef93f8d5d5d07f3c6f870b58e30598e3db653ee2d7990920133afa99",
+          "reason": "Routes Savia Agent nodes through the authorized workspace provider and scopes persistent agent state to the inference principal."
         }
       ]
     },

@@ -649,6 +649,9 @@ export const assistantVirtualEmployees = sqliteTable(
     systemPrompt: text("system_prompt").notNull(),
     allowedCollections: text("allowed_collections").notNull().default('["*"]'),
     model: text("model"),
+    inferenceProvider: text("inference_provider", {
+      enum: ["openrouter", "companion-runner"],
+    }),
     status: text("status", { enum: ["active", "inactive"] })
       .notNull()
       .default("active"),
@@ -662,6 +665,10 @@ export const assistantVirtualEmployees = sqliteTable(
       table.handle,
     ),
     index("assistant_virtual_employees_agency_index").on(table.agencyId),
+    check(
+      "assistant_virtual_employees_inference_provider_check",
+      sql`${table.inferenceProvider} IN ('openrouter', 'companion-runner')`,
+    ),
   ],
 );
 

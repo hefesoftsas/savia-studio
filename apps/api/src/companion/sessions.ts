@@ -1,7 +1,12 @@
 import { inspectImportedAudio } from "./imported-audio";
 import { z } from "@hono/zod-openapi";
-import { CompanionError, summarySchema, transcriptSchema } from "./service";
-import { decodeAudio } from "./service";
+import {
+  CompanionError,
+  companionTextProviderSchema,
+  decodeAudio,
+  summarySchema,
+  transcriptSchema,
+} from "./service";
 import { inspectOggOpus, MAX_OPUS_BYTES } from "./ogg";
 import { appendOggOpusLink, MAX_OGG_CHAIN_BYTES } from "./ogg-chain";
 import type { RecordingAccess } from "./recordings";
@@ -66,6 +71,8 @@ export const processingRequestSchema = z
     retryAmbiguous: z.boolean().optional(),
     language: languageSchema.optional(),
     retranscribe: z.boolean().optional(),
+    provider: companionTextProviderSchema.optional(),
+    transcriptionProvider: companionTextProviderSchema.optional(),
   })
   .strict();
 
@@ -94,6 +101,8 @@ const jobSchema = z.object({
   // "auto" lets the provider detect the spoken language; a two-letter code
   // forces it. An explicit user choice always wins over detection.
   language: languageSchema.default("es"),
+  provider: companionTextProviderSchema.optional(),
+  transcriptionProvider: companionTextProviderSchema.optional(),
   completedChunks: z.number().int().min(0).max(240),
   totalChunks: z.number().int().min(0).max(240),
   error: z.string().max(80).optional(),
@@ -990,6 +999,7 @@ export class CompanionSessions {
           "Finalize the session before processing.",
           409,
         );
+      const previousRun = manifest.job.runId;
       const currentLanguage = manifest.job.language ?? "es";
       const savedTranscripts = Object.keys(manifest.job.transcripts).length;
       const requestedLanguage =
@@ -1057,7 +1067,23 @@ export class CompanionSessions {
             : "summarizing";
         manifest.job.error = undefined;
       }
-      if (savedTranscripts === 0) {
+      if (
+        manifest.job.runId !== previousRun &&
+        parsed.data.transcriptionProvider
+      )
+        manifest.job.transcriptionProvider = parsed.data.transcriptionProvider;
+      const provider = parsed.data.provider;
+      if (
+        manifest.job.runId !== previousRun &&
+        provider &&
+        provider !== manifest.job.provider
+      ) {
+        manifest.job.provider = provider;
+        manifest.job.summaryWork = [];
+      }
+      if (!switchLanguage && savedTranscripts === 0) {
+        // No transcripts yet: an explicit choice is honored immediately,
+        // otherwise a fresh run starts in detection mode.
         manifest.job.language = requestedLanguage;
       }
       manifest.job.totalChunks = manifest.chunks.length;

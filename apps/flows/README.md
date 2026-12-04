@@ -6,8 +6,9 @@ templates, resource management and tests live in this separate monorepo project.
 Savia supplies the session, tenant, permissions and visual theme.
 
 The first edition runs entirely in local Miniflare. It does not provision
-Cloudflare resources, deploy Workers, connect provider accounts or call billable
-services. Worker egress is denied, including loopback fetches. JavaScript runs
+Cloudflare resources or deploy Workers. AI workflow authoring uses OpenRouter
+or a desktop Companion Runner through the private Savia service binding.
+Worker egress is denied, including loopback fetches. JavaScript runs
 in a fresh bounded QuickJS guest through the private local executor Worker; the
 guest has no network access or application bindings.
 

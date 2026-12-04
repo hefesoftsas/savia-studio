@@ -26,6 +26,7 @@ import { AgentGemini31ProNode } from "@savia/flows-runtime/nodes/agent/agent-gem
 import { AgentGemini3FlashNode } from "@savia/flows-runtime/nodes/agent/agent-gemini-3-flash-node";
 import { AgentGlm47FlashNode } from "@savia/flows-runtime/nodes/agent/agent-glm-4-7-flash-node";
 import { AgentGpt41Node } from "@savia/flows-runtime/nodes/agent/agent-gpt-41-node";
+import { SaviaAgentNode } from "@savia/flows-runtime/nodes/agent/savia-agent-node";
 import { AgentQwen330BA3BFp8Node } from "@savia/flows-runtime/nodes/agent/agent-qwen3-30b-a3b-fp8-node";
 import { Claude3OpusNode } from "@savia/flows-runtime/nodes/anthropic/claude-3-opus-node";
 import { Claude35HaikuNode } from "@savia/flows-runtime/nodes/anthropic/claude-35-haiku-node";
@@ -491,11 +492,36 @@ import {
   FailingMultiStepNode,
   MultiStepAdditionNode,
 } from "@savia/flows-runtime/specification/multi-step-test-nodes";
+import type { NodeType } from "@savia/flows-types";
 import type { Bindings } from "../context";
 import { SAVIA_COLLECTION_NODES } from "../nodes/savia/collection-nodes";
 import { SaviaHttpWebhookNode } from "../nodes/savia/http-webhook-node";
 
 export class CloudflareNodeRegistry extends BaseNodeRegistry<Bindings> {
+  /**
+   * Keep legacy executors registered for saved graphs and validators, while
+   * advertising only the inference paths this runtime can offer.
+   */
+  public getCatalogNodeTypes(): NodeType[] {
+    const nodeTypes = super.getNodeTypes();
+
+    if (this.env.SAVIA_FLOWS_LOCAL_ONLY === "true") {
+      return nodeTypes.filter(
+        (nodeType) =>
+          !(nodeType.tags?.includes("AI") ?? false) ||
+          nodeType.type === "agent-savia",
+      );
+    }
+
+    if (this.env.AI) return nodeTypes;
+
+    return nodeTypes.filter(
+      (nodeType) =>
+        nodeType.type !== "cloudflare-model" &&
+        nodeType.type !== "cloudflare-gateway-model",
+    );
+  }
+
   protected registerNodes(): void {
     // Initialize environment feature flags as local variables
     const hasCloudflare = !!(
@@ -1141,6 +1167,9 @@ export class CloudflareNodeRegistry extends BaseNodeRegistry<Bindings> {
     this.registerImplementation(AgentGpt41Node);
     this.registerImplementation(AgentGlm47FlashNode);
     this.registerImplementation(AgentQwen330BA3BFp8Node);
+    if (this.env.SAVIA_HOST && this.env.SAVIA_FLOWS_BRIDGE_SECRET) {
+      this.registerImplementation(SaviaAgentNode);
+    }
 
     // Local collection operations are available only when the private host
     // binding is present. Missing authority removes the whole category.

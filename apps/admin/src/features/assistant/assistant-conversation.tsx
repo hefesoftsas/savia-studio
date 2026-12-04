@@ -26,6 +26,7 @@ import {
   getExternalStoreMessages,
   MessagePrimitive,
   ThreadPrimitive,
+  useAui,
   useAuiState,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
@@ -1660,14 +1661,79 @@ function VoiceDictationButton({
   );
 }
 
+const runnerVisionMaxBytes = 512 * 1024;
+const runnerVisionTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+type RunnerVisionAttachment = {
+  contentType?: string;
+  file?: Pick<File, "type" | "size">;
+};
+
+export function hasRunnerVisionCapability(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const presence = value as { connected?: unknown; capabilities?: unknown };
+  return (
+    presence.connected === true &&
+    Array.isArray(presence.capabilities) &&
+    presence.capabilities.includes("savia-ai-vision")
+  );
+}
+
+export function getRunnerVisionAttachmentError(
+  attachments: readonly RunnerVisionAttachment[],
+): "unsupported" | "too-large" | "total-too-large" | "inline-only" | null {
+  let totalBytes = 0;
+  for (const attachment of attachments) {
+    const file = attachment.file;
+    if (!file) return "inline-only";
+    if (!runnerVisionTypes.has(file.type || attachment.contentType || ""))
+      return "unsupported";
+    if (!Number.isFinite(file.size) || file.size < 0) return "inline-only";
+    if (file.size > runnerVisionMaxBytes) return "too-large";
+    totalBytes += file.size;
+  }
+  return totalBytes > runnerVisionMaxBytes ? "total-too-large" : null;
+}
+
 function ComposerAttachmentButton({
   canUpload,
   activeModelName,
+  runnerMode = false,
 }: {
   canUpload: boolean;
   activeModelName?: string;
+  runnerMode?: boolean;
 }) {
   const t = useMessages(uiMessages);
+  const aui = useAui();
+  const attachments = useAuiState((s) => s.composer.attachments);
+  const addRunnerImages = useCallback(
+    (files: FileList | null) => {
+      if (!files?.length) return;
+      const selectedFiles = Array.from(files);
+      const error = getRunnerVisionAttachmentError([
+        ...attachments,
+        ...selectedFiles.map((file) => ({ file, contentType: file.type })),
+      ]);
+      if (error) {
+        toast.error(
+          t(
+            error === "too-large"
+              ? "Each Runner image must be 512 KiB or smaller."
+              : error === "total-too-large"
+                ? "Runner images must total 512 KiB or less."
+                : "Runner accepts inline PNG, JPEG, and WebP images only.",
+          ),
+        );
+        return;
+      }
+      void Promise.all(
+        selectedFiles.map((file) => aui.composer.addAttachment(file)),
+      );
+    },
+    [attachments, aui, t],
+  );
+
   if (!canUpload) {
     return (
       <Tooltip>
@@ -1678,7 +1744,11 @@ function ComposerAttachmentButton({
             variant="ghost"
             disabled
             data-testid="composer-attachment-button"
-            aria-label={t("Attachments are not supported")}
+            aria-label={t(
+              runnerMode
+                ? "Runner image support is unavailable"
+                : "Attachments are not supported",
+            )}
             className="size-9 shrink-0 rounded-lg text-muted-foreground/30 cursor-not-allowed opacity-50"
           >
             <Paperclip className="size-4" />
@@ -1686,13 +1756,59 @@ function ComposerAttachmentButton({
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-xs text-xs">
           <p className="font-semibold text-amber-600 dark:text-amber-400">
-            {t("Attachments are not supported")}
+            {t(
+              runnerMode
+                ? "Runner image support is unavailable"
+                : "Attachments are not supported",
+            )}
           </p>
           <p className="text-muted-foreground">
-            {t(
-              "The current model (%{model}) does not support vision or files. Mention an employee or select a multimodal model with vision to attach files.",
-              { model: activeModelName || t("plain text") },
-            )}
+            {runnerMode
+              ? t("The connected Runner has not announced image support.")
+              : t(
+                  "The current model (%{model}) does not support vision or files. Mention an employee or select a multimodal model with vision to attach files.",
+                  { model: activeModelName || t("plain text") },
+                )}
+          </p>
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  if (runnerMode) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="icon"
+            type="button"
+            variant="ghost"
+            data-testid="composer-attachment-button"
+            aria-label={t("Attach Runner image")}
+            title={t("Attach Runner image")}
+            onClick={() => {
+              const input = document.createElement("input");
+              input.type = "file";
+              input.multiple = true;
+              input.accept = "image/png,image/jpeg,image/webp";
+              input.hidden = true;
+              document.body.appendChild(input);
+              input.onchange = (event) => {
+                addRunnerImages((event.target as HTMLInputElement).files);
+                input.remove();
+              };
+              input.oncancel = () => input.remove();
+              input.click();
+            }}
+            className="size-9 shrink-0 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted active:scale-95"
+          >
+            <Paperclip className="size-4" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          <p className="font-semibold text-xs">{t("Attach Runner image")}</p>
+          <p className="text-[11px] text-muted-foreground">
+            {t("PNG, JPEG, or WebP; up to 512 KiB total")}
           </p>
         </TooltipContent>
       </Tooltip>
@@ -1976,7 +2092,7 @@ function ComposerTextInput({
   );
 }
 
-function ComposerActionButton() {
+function ComposerActionButton({ disabled }: { disabled: boolean }) {
   const t = useMessages(uiMessages);
   const isRunning = useAuiState((s) => s.thread.isRunning);
 
@@ -1998,7 +2114,7 @@ function ComposerActionButton() {
   }
 
   return (
-    <ComposerPrimitive.Send asChild>
+    <ComposerPrimitive.Send asChild disabled={disabled}>
       <Button
         size="icon"
         type="submit"
@@ -2021,16 +2137,24 @@ function ComposerFooterInfo() {
   );
 }
 
+type AssistantProvider = "default" | "openrouter" | "companion-runner";
+
 function ComposerSection({
   employees = [],
   models = [],
   summary,
+  runnerVisionAvailable,
   placeholder,
+  provider,
+  onProviderChange,
 }: {
   employees: VirtualEmployee[];
   models: AssistantModel[];
   summary: AssistantConfigurationSummary | null;
+  runnerVisionAvailable: boolean;
   placeholder?: string;
+  provider: AssistantProvider;
+  onProviderChange: (provider: AssistantProvider) => void;
 }) {
   const t = useMessages(uiMessages);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -2056,12 +2180,29 @@ function ComposerSection({
     summary?.global?.model ||
     summary?.deployment?.model ||
     "";
-  const activeModelId = activeEmployee?.model || fallbackModelId;
+  const useRunner =
+    (provider === "default" ? activeEmployee?.inferenceProvider : provider) ===
+    "companion-runner";
+  const activeModelId = useRunner
+    ? "Muse Spark 1.3 Contributor"
+    : activeEmployee?.model || fallbackModelId;
   const resolvedModel = models.find((m) => m.id === activeModelId) ?? null;
 
-  const canUpload = resolvedModel
-    ? Boolean(resolvedModel.modalities?.image || resolvedModel.modalities?.file)
-    : true;
+  const canUpload = useRunner
+    ? runnerVisionAvailable
+    : resolvedModel
+      ? Boolean(
+          resolvedModel.modalities?.image || resolvedModel.modalities?.file,
+        )
+      : true;
+  const stagedAttachments = useAuiState((s) => s.composer.attachments);
+  const runnerAttachmentError = useRunner
+    ? stagedAttachments.length === 0
+      ? null
+      : runnerVisionAvailable
+        ? getRunnerVisionAttachmentError(stagedAttachments)
+        : "capability-unavailable"
+    : null;
 
   return (
     <div className="border-t border-border/60 bg-background/95 p-3.5 backdrop-blur-xs sm:p-4">
@@ -2069,6 +2210,24 @@ function ComposerSection({
         <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">
           {t("Assistant options")}
         </summary>
+        <label className="my-2 flex flex-wrap items-center gap-2">
+          <span>{t("AI provider")}</span>
+          <select
+            className="rounded-md border border-input bg-background px-2 py-1 text-foreground"
+            value={provider}
+            onChange={(event) =>
+              onProviderChange(
+                event.target.value === "companion-runner" || event.target.value === "openrouter"
+                  ? event.target.value
+                  : "default",
+              )
+            }
+          >
+            <option value="default">{t("Configured AI provider")}</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="companion-runner">Savia Companion Runner</option>
+          </select>
+        </label>
         <ComposerActiveContext
           activeEmployee={activeEmployee}
           model={resolvedModel}
@@ -2087,6 +2246,7 @@ function ComposerSection({
           <ComposerAttachmentButton
             canUpload={canUpload}
             activeModelName={resolvedModel?.name || activeModelId}
+            runnerMode={useRunner}
           />
           <VoiceDictationButton inputRef={composerInputRef} />
           <ComposerTextInput
@@ -2094,8 +2254,15 @@ function ComposerSection({
             inputRef={composerInputRef}
             placeholder={placeholder}
           />
-          <ComposerActionButton />
+          <ComposerActionButton disabled={Boolean(runnerAttachmentError)} />
         </div>
+        {runnerAttachmentError && (
+          <p role="status" className="px-2 pb-1 text-xs text-destructive">
+            {runnerAttachmentError === "capability-unavailable"
+              ? t("Runner image support is no longer available. Remove staged images or choose another provider.")
+              : t("These attachments cannot be sent to Runner. Remove them or choose another provider.")}
+          </p>
+        )}
       </ComposerPrimitive.Root>
       <ComposerFooterInfo />
     </div>
@@ -2128,10 +2295,12 @@ export function AssistantConversation({
   const syncText = useMessages(assistantSyncMessages);
   const saveRef = useRef(onSaveThread);
   saveRef.current = onSaveThread;
-  const { authSession, assistantConfiguration, virtualEmployees } =
+  const { apiClient, authSession, assistantConfiguration, virtualEmployees } =
     useAppServices();
   const [employees, setEmployees] = useState<VirtualEmployee[]>([]);
   const [models, setModels] = useState<AssistantModel[]>([]);
+  const [provider, setProvider] = useState<AssistantProvider>("default");
+  const [runnerVisionAvailable, setRunnerVisionAvailable] = useState(false);
   const [summary, setSummary] = useState<AssistantConfigurationSummary | null>(
     null,
   );
@@ -2178,6 +2347,31 @@ export function AssistantConversation({
     };
   }, [virtualEmployees]);
 
+  useEffect(() => {
+    let active = true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    const loadRunnerVision = async () => {
+      try {
+        const presence = await apiClient.get<unknown>(
+          "/v1/companion/runner/status",
+          { signal: controller.signal },
+        );
+        if (active) setRunnerVisionAvailable(hasRunnerVisionCapability(presence));
+      } catch {
+        if (active) setRunnerVisionAvailable(false);
+      } finally {
+        if (active) timeout = setTimeout(loadRunnerVision, 15_000);
+      }
+    };
+    void loadRunnerVision();
+    return () => {
+      active = false;
+      if (timeout) clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [apiClient]);
+
   const apiUrl = import.meta.env.VITE_SAVIA_API_URL ?? window.location.origin;
   const activeScreenContext = useActiveScreenContext();
   const transport = useMemo(
@@ -2187,6 +2381,7 @@ export function AssistantConversation({
         credentials: "include",
         body: {
           threadId,
+          ...(provider !== "default" ? { provider } : {}),
           ...(activeScreenContext ? { activeScreenContext } : {}),
         },
         fetch: async (input, init) => {
@@ -2205,7 +2400,7 @@ export function AssistantConversation({
           return headers;
         },
       }),
-    [apiUrl, authSession, threadId, activeScreenContext],
+    [apiUrl, authSession, threadId, activeScreenContext, provider],
   );
   const runtime = useChatRuntime({
     transport,
@@ -2381,6 +2576,9 @@ export function AssistantConversation({
             employees={employees}
             models={models}
             summary={summary}
+            runnerVisionAvailable={runnerVisionAvailable}
+            provider={provider}
+            onProviderChange={setProvider}
             placeholder={
               recordingContext ? syncText("Ask about these notes…") : undefined
             }

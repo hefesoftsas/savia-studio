@@ -47,6 +47,7 @@ import type {
   VirtualEmployee,
   VirtualEmployeeFile,
   CreateVirtualEmployeeInput,
+  EmployeeInferenceProvider,
   VirtualEmployeesClient,
   SystemCollection,
 } from "@/api/virtual-employees-client";
@@ -146,6 +147,8 @@ export function VirtualEmployeesManagement({
   ] = useState<number | null>(null);
   const [loadingCollections, setLoadingCollections] = useState(false);
   const [model, setModel] = useState("");
+  const [inferenceProvider, setInferenceProvider] =
+    useState<EmployeeInferenceProvider | null>(null);
   const [status, setStatus] = useState<"active" | "inactive">("active");
 
   // File upload state
@@ -305,6 +308,7 @@ export function VirtualEmployeesManagement({
     setCustomCollectionInput("");
     setCollectionSearch("");
     setModel("");
+    setInferenceProvider(null);
     setStatus("active");
     setCurrentFiles([]);
     setActiveTab("profile");
@@ -331,6 +335,7 @@ export function VirtualEmployeesManagement({
     setSelectedCollections(isAll ? [] : emp.allowedCollections);
     setCollectionSearch("");
     setModel(emp.model || "");
+    setInferenceProvider(emp.inferenceProvider ?? null);
     setStatus(emp.status);
 
     setIsCreateOpen(true);
@@ -400,6 +405,9 @@ export function VirtualEmployeesManagement({
           ...((model.trim() || null) !== (editingEmployee.model?.trim() || null)
             ? { model: model.trim() || null }
             : {}),
+          ...(inferenceProvider !== (editingEmployee.inferenceProvider ?? null)
+            ? { inferenceProvider }
+            : {}),
           status,
         });
         toast.success(t("Empleado virtual actualizado con éxito"));
@@ -413,6 +421,7 @@ export function VirtualEmployeesManagement({
           systemPrompt,
           allowedCollections: allowed,
           model: model.trim() || null,
+          ...(inferenceProvider ? { inferenceProvider } : {}),
           status,
         });
         toast.success(t("Empleado virtual creado con éxito"));
@@ -772,7 +781,11 @@ export function VirtualEmployeesManagement({
                         </span>
                       </span>
                     ) : null}
-                    {emp.model ? (
+                    {emp.inferenceProvider === "companion-runner" ? (
+                      <Badge variant="outline">
+                        {t("Savia Companion Runner")}
+                      </Badge>
+                    ) : emp.model ? (
                       <span className="inline-flex min-w-0 items-center gap-1.5">
                         <Cpu
                           className="size-3.5 shrink-0 text-primary"
@@ -1428,20 +1441,48 @@ export function VirtualEmployeesManagement({
 
               {/* TAB 5: MODELO LLM */}
               <TabsContent value="model" className="space-y-4 pt-3">
-                <ModelInput
-                  id="emp-model"
-                  label={t("Modelo LLM Específico (Opcional)")}
-                  value={model}
-                  onChange={setModel}
-                  models={models}
-                  fallbackModel=""
-                  fallbackLabel={t("Hereda de la organización o global")}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t(
-                    "Si especificas un modelo aquí, este empleado utilizará este modelo cuando sea invocado en el chat. Sus capacidades se activarán automáticamente.",
-                  )}
-                </p>
+                <div className="space-y-2">
+                  <Label htmlFor="emp-provider">{t("Proveedor de IA")}</Label>
+                  <select
+                    id="emp-provider"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    value={inferenceProvider ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setInferenceProvider(
+                        value === "openrouter" || value === "companion-runner"
+                          ? value
+                          : null,
+                      );
+                    }}
+                  >
+                    <option value="">
+                      {t("Hereda de la organización o global")}
+                    </option>
+                    <option value="openrouter">{t("OpenRouter")}</option>
+                    <option value="companion-runner">
+                      {t("Savia Companion Runner")}
+                    </option>
+                  </select>
+                </div>
+                {inferenceProvider !== "companion-runner" && (
+                  <ModelInput
+                    id="emp-model"
+                    label={t("Modelo LLM Específico (Opcional)")}
+                    value={model}
+                    onChange={setModel}
+                    models={models}
+                    fallbackModel=""
+                    fallbackLabel={t("Hereda de la organización o global")}
+                  />
+                )}
+                {inferenceProvider !== "companion-runner" && (
+                  <p className="text-xs text-muted-foreground">
+                    {t(
+                      "Si especificas un modelo aquí, este empleado utilizará este modelo cuando sea invocado en el chat. Sus capacidades se activarán automáticamente.",
+                    )}
+                  </p>
+                )}
               </TabsContent>
             </Tabs>
           </div>

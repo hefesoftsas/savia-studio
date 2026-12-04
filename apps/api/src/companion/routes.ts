@@ -25,6 +25,9 @@ import {
   transcribeSchema,
   transcriptSchema,
   summarizeSchema,
+  companionTextProviderSchema,
+  type CompanionRecordingInference,
+  type CompanionRecordingTranscription,
   summarySchema,
   recordingQuestionSchema,
   recordingAnswerSchema,
@@ -75,6 +78,8 @@ export type CompanionOptions = {
       >
     >;
   service?: CompanionService;
+  executeInference?: CompanionRecordingInference;
+  executeTranscription?: CompanionRecordingTranscription;
 };
 const errorSchema = z.object({
   error: z.object({
@@ -439,7 +444,12 @@ export function registerCompanionRoutes(
 ) {
   const uploadBodies = new WeakMap<Request, Uint8Array<ArrayBuffer>>();
   const service =
-    options?.service ?? new CompanionService({ sttModel: options?.sttModel });
+    options?.service ??
+    new CompanionService({
+      sttModel: options?.sttModel,
+      executeInference: options?.executeInference,
+      executeTranscription: options?.executeTranscription,
+    });
   app.use("/v1/companion/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     requireCompanionAccess(actorFromContext(c));
@@ -645,6 +655,7 @@ export function registerCompanionRoutes(
       await service.transcribe(
         await configuration(actorFromContext(c)),
         c.req.valid("json"),
+        actorFromContext(c).principal.id,
       ),
       200,
     ),
@@ -858,6 +869,8 @@ export function registerCompanionRoutes(
       consent: z.literal(true),
       language: recordingLanguageSchema.optional(),
       retranscribe: z.boolean().optional(),
+      provider: companionTextProviderSchema.optional(),
+      transcriptionProvider: companionTextProviderSchema.optional(),
     })
     .strict();
   app.openapi(
@@ -955,16 +968,26 @@ export function registerCompanionRoutes(
           assertLease();
           const transcript =
             audio.source === "upload"
-              ? await service.transcribeRecording(config, {
-                  ...audio,
-                  language: requestedLanguage,
-                })
-              : await service.transcribe(config, {
-                  source: audio.source,
-                  audio: { data: btoa(binary), format: "ogg" },
-                  language: requestedLanguage,
-                  consent: true,
-                });
+              ? await service.transcribeRecording(
+                  config,
+                  {
+                    ...audio,
+                    language: requestedLanguage,
+                    provider: body.transcriptionProvider,
+                  },
+                  owner.ownerId,
+                )
+              : await service.transcribe(
+                  config,
+                  {
+                    source: audio.source,
+                    audio: { data: btoa(binary), format: "ogg" },
+                    language: requestedLanguage,
+                    consent: true,
+                    provider: body.transcriptionProvider,
+                  },
+                  owner.ownerId,
+                );
           notes = {
             transcript,
             summary: null,
@@ -982,10 +1005,15 @@ export function registerCompanionRoutes(
             503,
           );
         assertLease();
-        const summary = await service.summarize(config, {
-          transcripts: [{ source: transcript.source, text: transcript.text }],
-          consent: true,
-        });
+        const summary = await service.summarize(
+          config,
+          {
+            transcripts: [{ source: transcript.source, text: transcript.text }],
+            consent: true,
+            provider: body.provider,
+          },
+          owner.ownerId,
+        );
         notes = {
           transcript,
           summary,
@@ -1033,6 +1061,7 @@ export function registerCompanionRoutes(
           await configuration(actorFromContext(c), owner),
           notes.transcript.text,
           c.req.valid("json"),
+          owner.ownerId,
         ),
         200,
       );
@@ -1058,6 +1087,7 @@ export function registerCompanionRoutes(
       await service.summarize(
         await configuration(actorFromContext(c)),
         c.req.valid("json"),
+        actorFromContext(c).principal.id,
       ),
       200,
     ),

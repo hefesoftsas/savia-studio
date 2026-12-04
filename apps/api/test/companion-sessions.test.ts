@@ -609,12 +609,19 @@ describe("private Companion sessions", () => {
     const ids = [crypto.randomUUID(), crypto.randomUUID()];
     const repo = new CompanionSessions(env.DOCUMENTS);
     let calls = 0;
+    const transcribed: Array<{ provider?: string; owner?: string }> = [];
+    const summarized: Array<{ provider?: string; owner?: string }> = [];
     let release!: () => void;
     const bothStarted = new Promise<void>((resolve) => {
       release = resolve;
     });
     const service = {
-      async transcribe() {
+      async transcribe(
+        _config: EffectiveAssistantConfiguration,
+        input: { provider?: string },
+        owner?: string,
+      ) {
+        transcribed.push({ provider: input.provider, owner });
         calls++;
         if (calls === 2) release();
         await bothStarted;
@@ -625,7 +632,12 @@ describe("private Companion sessions", () => {
           durationSeconds: 0.1,
         };
       },
-      async summarize() {
+      async summarize(
+        _config: EffectiveAssistantConfiguration,
+        input: { provider?: string },
+        owner?: string,
+      ) {
+        summarized.push({ provider: input.provider, owner });
         return {
           summary: "Session summary",
           decisions: [],
@@ -652,7 +664,21 @@ describe("private Companion sessions", () => {
           expectedChunks: 1,
           durationSeconds: 1,
         });
-        await repo.requestProcessing(access, id, { consent: true });
+        await repo.requestProcessing(access, id, {
+          consent: true,
+          ...(id === ids[0]
+            ? { provider: "companion-runner" }
+            : { transcriptionProvider: "companion-runner" }),
+        });
+        if (id === ids[0]) {
+          const repeated = await repo.requestProcessing(access, id, {
+            consent: true,
+            provider: "openrouter",
+            transcriptionProvider: "companion-runner",
+          });
+          expect(repeated.job.provider).toBe("companion-runner");
+          expect(repeated.job.transcriptionProvider).toBeUndefined();
+        }
       }
       expect(await repo.listJobCandidates()).toHaveLength(2);
       expect(await engine.processBatch({ maxCandidates: 2 })).toEqual({
@@ -661,6 +687,12 @@ describe("private Companion sessions", () => {
         failed: 0,
       });
       expect(calls).toBe(2);
+      expect(transcribed).toEqual(
+        expect.arrayContaining([
+          { provider: "companion-runner", owner: access.ownerId },
+          { provider: undefined, owner: access.ownerId },
+        ]),
+      );
       for (const id of ids)
         expect(await repo.get(access, id)).toMatchObject({
           job: { status: "summarizing", completedChunks: 1 },
@@ -670,6 +702,13 @@ describe("private Companion sessions", () => {
         processed: 2,
         failed: 0,
       });
+      expect(summarized).toHaveLength(2);
+      expect(summarized).toEqual(
+        expect.arrayContaining([
+          { provider: "companion-runner", owner: access.ownerId },
+          { provider: undefined, owner: access.ownerId },
+        ]),
+      );
       for (const id of ids)
         expect(await repo.get(access, id)).toMatchObject({
           job: { status: "complete", summary: { summary: "Session summary" } },

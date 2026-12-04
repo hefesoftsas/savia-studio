@@ -1,0 +1,115 @@
+import { cleanup, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiClientError } from "@/api/api-client";
+import { render } from "../studio-engine/test/locale-test-render";
+import { CompanionRunnerStatus } from "./companion-runner-status";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const connected = {
+  connected: true,
+  lastSeenAt: "2026-12-04T12:30:00.000Z",
+  capabilities: [
+    "savia-ai",
+    "savia-ai-documents",
+    "savia-ai-whatsapp-pdf",
+    "savia-ai-office-documents",
+    "savia-ai-transcription",
+    "savia-ai-vision",
+  ],
+};
+
+describe("Companion Runner status", () => {
+  it("loads authenticated runner presence and only advertises AI for savia-ai", async () => {
+    const apiClient = { get: vi.fn().mockResolvedValue(connected) };
+
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    expect(await screen.findByText("Conectado")).toBeVisible();
+    expect(
+      screen.getByText(/Modelo de IA: Muse Spark 1\.3 Contributor/),
+    ).toBeVisible();
+    expect(screen.getByText("Análisis de PDF disponible")).toBeVisible();
+    expect(screen.getByText("Análisis de PDF de WhatsApp disponible")).toBeVisible();
+    expect(
+      screen.getByText("Análisis de Word y Excel disponible"),
+    ).toBeVisible();
+    expect(screen.getByText("Transcripción de audio disponible")).toBeVisible();
+    expect(screen.getByText("Análisis de imágenes disponible")).toBeVisible();
+    expect(apiClient.get).toHaveBeenCalledWith(
+      "/v1/companion/runner/status",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("does not claim AI is ready when the runner lacks the savia-ai capability", async () => {
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({ ...connected, capabilities: [] }),
+    };
+
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    expect(await screen.findByText("Conectado")).toBeVisible();
+    expect(
+      screen.queryByText("Muse Spark 1.3 Contributor"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Análisis de PDF disponible"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Transcripción de audio disponible"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Análisis de imágenes disponible")).not.toBeInTheDocument();
+  });
+
+  it("shows offline presence and the last authenticated check-in", async () => {
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({ ...connected, connected: false }),
+    };
+
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    expect(await screen.findByText("Desconectado")).toBeVisible();
+    expect(screen.getByText(/Última conexión/)).toBeVisible();
+    expect(
+      screen.queryByText("Muse Spark 1.3 Contributor"),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([404, 405])(
+    "keeps unsupported status endpoints unobtrusive (%s)",
+    async (status) => {
+      const apiClient = {
+        get: vi
+          .fn()
+          .mockRejectedValue(
+            new ApiClientError(status, `HTTP_${status}`, "Not found"),
+          ),
+      };
+
+      render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+      expect(
+        await screen.findByText("Estado del Runner no disponible."),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("distinguishes a network error from an offline Runner and allows retry", async () => {
+    const apiClient = {
+      get: vi.fn().mockRejectedValue(new Error("network unavailable")),
+    };
+
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No pudimos consultar el estado del Runner.",
+    );
+    expect(screen.getByRole("button", { name: "Reintentar" })).toBeVisible();
+    expect(screen.queryByText("Desconectado")).not.toBeInTheDocument();
+  });
+});

@@ -1,5 +1,55 @@
 # Savia Companion
 
+## Companion Runner
+
+The desktop Companion can connect to a Savia API from its **Runner** tab. For
+local development, enter `http://127.0.0.1:8787` or the origin of the local API.
+Generate a Runner key in **Connections**, paste it into Companion, and select
+**Start Runner**. The key lasts 30 days and can be replaced or revoked from
+Connections. An existing Savia OAuth access token with `savia.api.read` and
+`savia.api.write` also works. A diagnostic can verify the
+connection. Personal **Connections** shows the last authenticated heartbeat
+and the active AI capability for your account.
+
+The Runner uses the `opencode-go` credential in the local OpenCode profile and
+defaults to Muse Spark 1.3 Contributor. In **Assistant options**, choose
+**Savia Companion Runner** to use it for a text conversation or virtual
+employee. The same Runner model is available for text edits in Pages and for
+plugin authoring and inline code suggestions in Studio. Savia still checks
+access and executes authorized assistant tools on the server. The selected
+context is processed by OpenCode Go,
+whose Contributor model may use prompts and responses for training.
+
+The assistant defaults to the configured OpenRouter model. It reports when the
+Runner is unavailable and leaves the provider selection in place so you can
+retry or choose OpenRouter. On an updated Companion, the assistant can analyze
+attached PNG, JPEG, and WebP images through Muse Spark. Each Runner request can
+include up to 512 KiB of images. Connections indicates when image analysis is
+available for your Runner.
+
+In **Recordings**, choose **Transcription provider** for the audio and
+**Summary provider** for the notes. OpenRouter is the default for both.
+Companion Runner transcribes WAV and captured Ogg Opus with Muse Spark 1.3
+Contributor, and macOS Companion converts imported M4A and MP3 to WAV before
+submitting them. The short-lived Runner job fetches the owner's authorized
+audio and removes the transfer copy after processing. Session jobs keep both
+provider choices while running. Retries can change the provider for remaining
+work, and existing transcripts can be summarized independently.
+In local development, `pnpm dev` runs the session queue when
+`COMPANION_ENABLED=true`. Keep Companion running while it processes Runner jobs.
+The saved recording and session question APIs also accept
+`provider: "companion-runner"` for transcript-based answers.
+
+Studio extensions can request `provider: "companion-runner"` for PDF, DOCX, or
+XLSX document analysis, including uploads and saved file retries. Remote imports
+use the same provider choice and the extension's configured download hosts.
+The Runner fetches the authorized file revision through its job lease. It sends
+PDFs to OpenCode Go and extracts readable Word text and Excel cell values on
+the device before sending the extracted text. It reports a readable-text error
+for Office files that cannot be extracted within the analysis limits.
+**Connections** shows which document formats the connected Runner supports.
+Extensions can continue to choose `provider: "openrouter"`.
+
 > Phase 2 update (2026-10-03): see [recording sessions](long-recording-next-phase.md)
 > for one-hour capture, native draft recovery and durable processing. Short-sample
 > limits and earlier verification results below describe the preceding increment.

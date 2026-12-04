@@ -1,7 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { GENERATOR_MODELS } from "./config";
-import { parseModelOverride, resolveTier } from "./model-router";
+import { createModelRouter, parseModelOverride, resolveTier } from "./model-router";
+import type { Bindings } from "../../context";
+
+const { gateway } = vi.hoisted(() => ({
+  gateway: vi.fn(async () => ({ content: "default", inputTokens: 1, outputTokens: 2 })),
+}));
+vi.mock("../../durable-objects/agent-llm", () => ({ callAgentLLM: gateway }));
+
+it("routes an alternate provider through Savia with the established tier limit", async () => {
+  const fetch = vi.fn(async (_: Request) => Response.json({ data: {
+    content: "{}", inputTokens: 12, outputTokens: 3,
+  } }));
+  const call = createModelRouter({
+    SAVIA_HOST: { fetch }, SAVIA_FLOWS_BRIDGE_SECRET: "x".repeat(32),
+  } as unknown as Bindings, undefined, {
+    provider: "companion-runner", userId: "runner-account", organizationId: "tenant:7",
+  });
+  await expect(call({ system: "Make a workflow", messages: [{ role: "user", content: "A sample" }], tier: "fast" }))
+    .resolves.toEqual({ content: "{}", inputTokens: 12, outputTokens: 3 });
+  expect(await fetch.mock.calls[0]?.[0].json()).toMatchObject({ provider: "companion-runner", maxTokens: 2048 });
+  expect(gateway).not.toHaveBeenCalled();
+});
 
 /**
  * The parser is deliberately forgiving, which makes it worth pinning.

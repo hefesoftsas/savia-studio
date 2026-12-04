@@ -1,7 +1,15 @@
 import { TenantScopeBoundary } from "@/features/tenants/tenant-scope-boundary";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
-import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCurrentTenant,
+  type CurrentTenantInfo,
+} from "@/features/tenants/use-current-tenant";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
+import { TENANT_SLUG_HEADER } from "@savia/tenant-host";
+import { useSessionGeneration } from "@/auth/session-scope";
+import { readKey } from "@/queries/query-keys";
 import Nango from "@nangohq/frontend";
 import Whatsapp from "@thesvg/react/whatsapp";
 import {
@@ -14,16 +22,17 @@ import {
   Send,
 } from "lucide-react";
 import type { AppServices } from "@/app-services";
-import type {
-  WhatsappConnection,
-  WhatsappProvider,
+import {
+  WhatsappClient,
+  type WhatsappConnection,
+  type WhatsappProvider,
 } from "@/api/whatsapp-client";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMessages } from "@/i18n/core";
 import { personalIntegrationsMessages } from "@/i18n/locales/integrations";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
   IntegrationGroup,
@@ -113,17 +122,141 @@ function feedbackFrom(exception: unknown): string {
     : "No fue posible completar la operación de WhatsApp.";
 }
 
-export function WhatsappConnectionsPage({
-  services,
-  nangoFactory = browserNangoFactory,
-  embedded = false,
-}: {
-  services: Pick<AppServices, "whatsapp">;
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+type WhatsappPageProps = {
+  services: Pick<AppServices, "whatsapp"> &
+    Partial<Pick<AppServices, "apiClient">>;
   nangoFactory?: WhatsappNangoConnectFactory;
   embedded?: boolean;
+};
+
+export function WhatsappConnectionsPage(props: WhatsappPageProps) {
+  const tenant = useCurrentTenant();
+  if (
+    tenant.scopeStatus === "platform" &&
+    tenant.isPlatformAdmin &&
+    props.services.apiClient
+  ) {
+    return (
+      <PlatformWhatsappConnections
+        {...props}
+        apiClient={props.services.apiClient}
+        tenant={tenant}
+      />
+    );
+  }
+  return <TenantWhatsappConnections {...props} currentTenant={tenant} />;
+}
+
+function PlatformWhatsappConnections({
+  apiClient,
+  tenant,
+  ...props
+}: WhatsappPageProps & {
+  apiClient: AppServices["apiClient"];
+  tenant: CurrentTenantInfo;
 }) {
   const t = useMessages(personalIntegrationsMessages);
-  const currentTenant = useCurrentTenant();
+  const [params, setParams] = useSearchParams();
+  const sessionGeneration = useSessionGeneration();
+  const workspaces = useQuery({
+    queryKey: readKey(
+      { sessionGeneration, kind: "platform", id: window.location.hostname },
+      "whatsapp-workspaces",
+    ),
+    queryFn: async ({ signal }) => {
+      const { data } = await apiClient.get<{
+        data: Array<{
+          id: number;
+          idSlug: string;
+          name: string;
+          kind: string;
+          isActive: boolean;
+        }>;
+      }>("/v1/tenants", { signal });
+      return data.filter(
+        (workspace) => workspace.kind === "commercial" && workspace.isActive,
+      );
+    },
+  });
+  const selected = workspaces.data?.find(
+    (workspace) => workspace.idSlug === params.get("workspace"),
+  );
+  const scopedServices = useMemo(
+    () =>
+      selected
+        ? {
+            whatsapp: new WhatsappClient(
+              apiClient.withHeader(TENANT_SLUG_HEADER, selected.idSlug),
+            ),
+          }
+        : null,
+    [apiClient, selected],
+  );
+  if (!isLoopbackHostname(window.location.hostname)) {
+    return (
+      <TenantWhatsappConnections {...props} currentTenant={tenant} />
+    );
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="whatsapp-workspace">{t("Espacio de trabajo")}</label>
+        <select
+          id="whatsapp-workspace"
+          className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+          disabled={workspaces.isPending || !workspaces.data?.length}
+          value={selected?.idSlug ?? ""}
+          onChange={(event) => {
+            const next = new URLSearchParams(params);
+            if (event.target.value) next.set("workspace", event.target.value);
+            else next.delete("workspace");
+            setParams(next, { replace: true });
+          }}
+        >
+          <option value="">{t("Selecciona un espacio de trabajo")}</option>
+          {workspaces.data?.map((workspace) => (
+            <option key={workspace.id} value={workspace.idSlug}>
+              {workspace.name}
+            </option>
+          ))}
+        </select>
+        {workspaces.isError ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void workspaces.refetch()}
+          >
+            {t("Reintentar")}
+          </Button>
+        ) : null}
+      </div>
+      {selected && scopedServices ? (
+        <TenantWhatsappConnections
+          key={selected.id}
+          {...props}
+          services={scopedServices}
+          currentTenant={{
+            ...tenant,
+            id: selected.id,
+            scopeStatus: "resolved",
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function TenantWhatsappConnections({
+  services,
+  currentTenant,
+  nangoFactory = browserNangoFactory,
+  embedded = false,
+}: WhatsappPageProps & { currentTenant: CurrentTenantInfo }) {
+  const t = useMessages(personalIntegrationsMessages);
   const [provider, setProvider] = useState<WhatsappProvider | null>(null);
   const [connection, setConnection] = useState<WhatsappConnection | null>(null);
   const [loading, setLoading] = useState(true);

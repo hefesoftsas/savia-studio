@@ -189,6 +189,26 @@ describe("virtual employee access modes", () => {
     });
   });
 
+  it("saves Companion as the employee provider without clearing its OpenRouter model", async () => {
+    const user = userEvent.setup();
+    const employee = { ...makeEmployee([]), model: "provider/admin-model" };
+    const { client } = setup({ employees: [employee], locale: "en" });
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("tab", { name: "Model" }));
+    await user.selectOptions(
+      screen.getByLabelText("AI provider"),
+      "companion-runner",
+    );
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(client.update).toHaveBeenCalledOnce());
+    expect(client.update.mock.calls[0][1]).toMatchObject({
+      inferenceProvider: "companion-runner",
+    });
+    expect(client.update.mock.calls[0][1]).not.toHaveProperty("model");
+  });
+
   it.each([null, "provider/admin-model"])(
     "does not resend an unchanged employee model (%s) when editing its prompt",
     async (model) => {

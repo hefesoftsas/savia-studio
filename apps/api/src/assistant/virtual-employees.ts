@@ -1,3 +1,5 @@
+export type EmployeeInferenceProvider = "openrouter" | "companion-runner";
+
 export type VirtualEmployee = {
   id: string;
   agencyId: number | null;
@@ -9,6 +11,7 @@ export type VirtualEmployee = {
   systemPrompt: string;
   allowedCollections: string[];
   model: string | null;
+  inferenceProvider?: EmployeeInferenceProvider | null;
   status: "active" | "inactive";
   createdAt: string;
   updatedAt: string;
@@ -38,6 +41,7 @@ export type CreateVirtualEmployeeInput = {
   systemPrompt: string;
   allowedCollections?: string[];
   model?: string | null;
+  inferenceProvider?: EmployeeInferenceProvider | null;
   status?: "active" | "inactive";
   createdBy?: string | null;
 };
@@ -60,6 +64,7 @@ type EmployeeRow = {
   system_prompt: string;
   allowed_collections: string;
   model: string | null;
+  inference_provider: EmployeeInferenceProvider | null;
   status: "active" | "inactive";
   created_at: string;
   updated_at: string;
@@ -96,6 +101,7 @@ function mapRow(row: EmployeeRow): VirtualEmployee {
     systemPrompt: row.system_prompt,
     allowedCollections,
     model: row.model,
+    inferenceProvider: row.inference_provider ?? null,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -207,9 +213,9 @@ export class VirtualEmployeesRepository {
       .prepare(
         `INSERT INTO assistant_virtual_employees (
           id, agency_id, name, handle, position, avatar, greeting,
-          system_prompt, allowed_collections, model, status,
+          system_prompt, allowed_collections, model, inference_provider, status,
           created_at, updated_at, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -222,6 +228,7 @@ export class VirtualEmployeesRepository {
         input.systemPrompt.trim(),
         allowed,
         input.model?.trim() ?? null,
+        input.inferenceProvider ?? null,
         input.status ?? "active",
         now,
         now,
@@ -276,6 +283,10 @@ export class VirtualEmployeesRepository {
     if (input.model !== undefined) {
       updates.push("model = ?");
       values.push(input.model?.trim() ?? null);
+    }
+    if (input.inferenceProvider !== undefined) {
+      updates.push("inference_provider = ?");
+      values.push(input.inferenceProvider);
     }
     if (input.status !== undefined) {
       updates.push("status = ?");

@@ -221,6 +221,35 @@ function createServices() {
 }
 
 describe("PersonalIntegrationsPage", () => {
+  it("shows authenticated Companion Runner status in personal connections", async () => {
+    const apiClient = {
+      get: vi.fn().mockResolvedValue({
+        connected: true,
+        lastSeenAt: null,
+        capabilities: [],
+      }),
+    };
+    const services = { ...createServices(), apiClient };
+
+    render(
+      <MemoryRouter initialEntries={["/integrations?tab=connections"]}>
+        <PersonalIntegrationsPage services={services as never} />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Savia Companion" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Companion Runner" }),
+    ).toBeVisible();
+    expect(await screen.findByText("Conectado")).toBeVisible();
+    expect(apiClient.get).toHaveBeenCalledWith(
+      "/v1/companion/runner/status",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
   it("uses the current ChatGPT Plugins setup in its connection guide", async () => {
     const user = userEvent.setup();
     render(

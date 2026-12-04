@@ -31,6 +31,13 @@ import { WhatsappInboundRepository } from "./inbound-repository";
 import { drainWhatsappInbox, processWhatsappInbox } from "./inbound-processor";
 import { createWhatsappAssistant, sendWhatsappReply } from "./assistant";
 import { VirtualEmployeesRepository } from "../assistant/virtual-employees";
+import {
+  companionInferenceAvailable,
+  companionInferenceModel,
+} from "../companion-runner/inference";
+import { companionVisionCapability } from "../companion-runner/routes";
+import { createRunnerTranscription } from "../companion-runner/transcription";
+import { createWhatsappPdfRunner } from "../companion-runner/whatsapp-pdf";
 import { retrieveRelevantChunks, type RagEnvironment } from "../assistant/rag";
 import type { AssistantConfigurationRepository } from "../assistant/configuration";
 import { createWhatsappQuotePresentationFactory } from "./quote-presentation";
@@ -80,10 +87,17 @@ export function whatsappInboundFromEnvironment(
     phone: string,
   ) => sendWhatsappReply(nango, binding, text, phone);
   const employees = new VirtualEmployeesRepository(environment.DB);
+  const resolveCompanionModel = async (principalId: string) =>
+    (await companionInferenceAvailable(environment.DB, principalId))
+      ? companionInferenceModel(environment.DB, principalId, {
+          reasoningEffort: "low",
+        })
+      : undefined;
   const productionQuotePresentation = createWhatsappQuotePresentationFactory({
     repository: channelRepository,
     configuration,
     employees,
+    resolveCompanionModel,
     resolveBinding,
     publicOrigin: environment.SAVIA_PUBLIC_ORIGIN,
     notifyProgress: (action) => progressPumps.get(action.id)?.notify(),
@@ -119,10 +133,24 @@ export function whatsappInboundFromEnvironment(
       prepareFailedQuoteReply(channelRepository, binding, input),
     ...(operations ? { capabilities: operations.capabilities } : {}),
     configuration,
+    resolveCompanionModel,
+    canReadCompanionImages: (principalId) =>
+      companionInferenceAvailable(
+        environment.DB,
+        principalId,
+        companionVisionCapability,
+      ),
     prepareInput: createWhatsappMediaInput(
       nango,
       environment.DOCUMENTS,
-      new CompanionService({ sttModel: environment.COMPANION_STT_MODEL }),
+      new CompanionService({
+        sttModel: environment.COMPANION_STT_MODEL,
+        executeTranscription: createRunnerTranscription(
+          environment.DB,
+          environment.DOCUMENTS,
+        ),
+      }),
+      createWhatsappPdfRunner(environment.DB, environment.DOCUMENTS),
     ),
     employees,
     knowledge: (employeeId, query) =>

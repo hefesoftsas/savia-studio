@@ -1,4 +1,9 @@
-import { generateText, NoObjectGeneratedError, Output } from "ai";
+import {
+  generateText,
+  NoObjectGeneratedError,
+  Output,
+  type LanguageModel,
+} from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type {
   PublicQuoteProposal,
@@ -35,7 +40,8 @@ const quoteAnalysisOutputSchema = quoteAnalysisSchema.extend({
 });
 
 export type QuoteCompletionInput = {
-  apiKey: string;
+  apiKey?: string;
+  runnerModel?: LanguageModel;
   model: string;
   system: string;
   prompt: string;
@@ -63,6 +69,9 @@ export type QuotePresentationDependencies = {
     tenantId: number,
   ): Promise<WhatsappAssistantBinding | undefined>;
   publicOrigin?: string;
+  resolveCompanionModel?(
+    principalId: string,
+  ): Promise<LanguageModel | undefined>;
   notifyProgress?(action: ChannelAction): void;
   complete?(
     input: QuoteCompletionInput,
@@ -75,10 +84,20 @@ export type QuotePresentationDependencies = {
 export async function completeWithOpenRouter(
   input: QuoteCompletionInput,
 ): Promise<QuoteAnalysisCompletion> {
-  const provider = createOpenRouter({ apiKey: input.apiKey });
+  if (!input.apiKey) throw new Error("WHATSAPP_QUOTE_ANALYSIS_NOT_CONFIGURED");
+  const model = createOpenRouter({ apiKey: input.apiKey })(input.model, {
+    provider: { require_parameters: true },
+  });
+  return completeQuoteAnalysis(input, model);
+}
+
+async function completeQuoteAnalysis(
+  input: QuoteCompletionInput,
+  model: LanguageModel,
+): Promise<QuoteAnalysisCompletion> {
   try {
     const result = await generateText({
-      model: provider(input.model, { provider: { require_parameters: true } }),
+      model,
       output: Output.object({
         schema: quoteAnalysisOutputSchema,
         name: "quote_analysis",
@@ -88,7 +107,7 @@ export async function completeWithOpenRouter(
       maxOutputTokens: input.maxOutputTokens,
       maxRetries: 0,
       abortSignal: input.signal,
-      ...OPENROUTER_QUOTE_ANALYSIS_OPTIONS,
+      ...(input.runnerModel ? {} : OPENROUTER_QUOTE_ANALYSIS_OPTIONS),
     });
     const output =
       result.finishReason !== "length" && result.text.trim()
@@ -226,16 +245,14 @@ export function createWhatsappQuotePresentationFactory(
               skippedReason = "authorization_unavailable";
               return "";
             }
+            const principalId =
+              action.session.access.principalId ?? binding.ownerPrincipalId;
             const effective = await dependencies.configuration
-              .effectiveConfigurationForTenant(
-                action.session.access.principalId ?? binding.ownerPrincipalId,
-                binding.tenantId,
-              )
+              .effectiveConfigurationForTenant(principalId, binding.tenantId)
               .catch(() => undefined);
             if (
               signal.aborted ||
               !effective ||
-              !effective.apiKey ||
               effective.tenantId !== binding.tenantId
             ) {
               skippedReason = signal.aborted
@@ -254,8 +271,23 @@ export function createWhatsappQuotePresentationFactory(
               skippedReason = "employee_unavailable";
               return "";
             }
-            const model = employee.model ?? effective.model;
+            const useCompanion =
+              employee.inferenceProvider === "companion-runner";
+            const runnerModel = useCompanion
+              ? await dependencies.resolveCompanionModel?.(principalId)
+              : undefined;
+            if (useCompanion ? !runnerModel : !effective.apiKey) {
+              skippedReason = useCompanion
+                ? "companion_unavailable"
+                : "configuration_unavailable";
+              return "";
+            }
+            const model =
+              typeof runnerModel === "object"
+                ? runnerModel.modelId
+                : (runnerModel ?? employee.model ?? effective.model);
             if (
+              !runnerModel &&
               model !== effective.model &&
               !effective.allowedModels?.includes(model)
             ) {
@@ -268,7 +300,12 @@ export function createWhatsappQuotePresentationFactory(
                 : "authorization_unavailable";
               return "";
             }
-            const complete = dependencies.complete ?? completeWithOpenRouter;
+            const complete =
+              dependencies.complete ??
+              (runnerModel
+                ? (input: QuoteCompletionInput) =>
+                    completeQuoteAnalysis(input, runnerModel)
+                : completeWithOpenRouter);
             const started = Date.now();
             const context = {
               action_id: action.id,
@@ -281,7 +318,8 @@ export function createWhatsappQuotePresentationFactory(
             });
             try {
               const result = await complete({
-                apiKey: effective.apiKey,
+                apiKey: useCompanion ? undefined : effective.apiKey,
+                ...(runnerModel ? { runnerModel } : {}),
                 model,
                 system: QUOTE_ANALYSIS_SYSTEM,
                 prompt: JSON.stringify(buildQuoteAnalysisEvidence(evidence)),

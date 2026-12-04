@@ -1,5 +1,10 @@
 import { z } from "@hono/zod-openapi";
 import type { AssistantConfigurationRepository } from "../assistant/configuration";
+import {
+  CompanionInferenceJobError,
+  CompanionInferenceUnavailableError,
+} from "../companion-runner/inference";
+import { companionRunnerModelId } from "../companion-runner/model";
 import type { AppActor } from "../auth/types";
 import {
   downloadRemotePdf,
@@ -76,7 +81,11 @@ function assertSupportedDocumentSignature(
 const OPENROUTER_CHAT_COMPLETIONS =
   "https://openrouter.ai/api/v1/chat/completions";
 
+const documentProviderSchema = z.enum(["openrouter", "companion-runner"]);
+type DocumentProvider = z.infer<typeof documentProviderSchema>;
+
 const requestBase = {
+  provider: documentProviderSchema.optional(),
   object: z.string().regex(/^[a-z][a-z0-9_]{0,47}$/),
   recordId: z.string().trim().min(1).max(200),
   locale: z.enum(["es", "en", "pt"]).default("es"),
@@ -112,6 +121,7 @@ export type DocumentPdfRequest =
       recordId: string;
       fileId: string;
       locale: "es" | "en" | "pt";
+      provider?: DocumentProvider;
       sourceUrl?: string;
       opportunityContext?: string;
     }
@@ -123,6 +133,7 @@ export type RemoteDocumentPdfRequest = {
   filename: string;
   downloadUrl: string;
   locale: "es" | "en" | "pt";
+  provider?: DocumentProvider;
   sourceUrl?: string;
   opportunityContext?: string;
 };
@@ -134,6 +145,7 @@ export type DocumentPdfInput = {
   content: Uint8Array;
   base64: string;
   locale: "es" | "en" | "pt";
+  provider?: DocumentProvider;
   sourceUrl?: string;
   opportunityContext?: string;
 };
@@ -276,6 +288,7 @@ export function decodeDocumentPdfRequest(value: unknown): DocumentPdfInput {
     content,
     base64: parsed.data.data,
     locale: parsed.data.locale,
+    ...(parsed.data.provider ? { provider: parsed.data.provider } : {}),
     ...(sourceUrl ? { sourceUrl } : {}),
     ...(parsed.data.opportunityContext
       ? { opportunityContext: parsed.data.opportunityContext }
@@ -299,6 +312,7 @@ export function parseDocumentPdfRequest(value: unknown): DocumentPdfRequest {
         filename: filename.slice(0, 200) || "document.pdf",
         downloadUrl: remote.data.downloadUrl,
         locale: remote.data.locale,
+        ...(remote.data.provider ? { provider: remote.data.provider } : {}),
         ...(remote.data.sourceUrl ? { sourceUrl: remote.data.sourceUrl } : {}),
         ...(remote.data.opportunityContext
           ? { opportunityContext: remote.data.opportunityContext }
@@ -328,6 +342,14 @@ type StoredDocumentFile = {
   created_at?: string;
 };
 
+export type ExecuteStudioDocumentWithRunner = (input: {
+  object: string;
+  recordId: string;
+  file: StoredDocumentFile;
+  system: string;
+  prompt: string;
+}) => Promise<string>;
+
 export async function analyzeDocumentPdf(input: {
   input: DocumentPdfInput;
   tenantId: number;
@@ -338,6 +360,7 @@ export async function analyzeDocumentPdf(input: {
   >;
   persist: (input: DocumentPdfInput) => Promise<StoredDocumentFile>;
   existingFile?: StoredDocumentFile;
+  executeWithRunner?: ExecuteStudioDocumentWithRunner;
   fetchImpl?: typeof fetch;
   now?: () => Date;
 }): Promise<{
@@ -353,28 +376,28 @@ export async function analyzeDocumentPdf(input: {
       "ANALYSIS_UNAVAILABLE",
     );
 
-  let effective;
-  try {
-    effective =
-      await input.assistantConfiguration.effectiveConfigurationForTenant(
-        input.principalId,
-        input.tenantId,
-      );
-  } catch (error) {
-    // Membership and configuration authorization errors must remain visible to
-    // the route's normal authentication error handler.
-    throw error;
-  }
-  const model = effective.summaryModel?.trim() || effective.model;
-  if (!effective.apiKey || !model)
+  const effective =
+    await input.assistantConfiguration.effectiveConfigurationForTenant(
+      input.principalId,
+      input.tenantId,
+    );
+  const useRunner = input.input.provider === "companion-runner";
+  const model = useRunner
+    ? companionRunnerModelId
+    : effective.summaryModel?.trim() || effective.model;
+  const isPdf = documentExtensionForFilename(input.input.filename) === ".pdf";
+  if (
+    (useRunner && !input.executeWithRunner) ||
+    (!useRunner && (!effective.apiKey || !model))
+  )
     throw new DocumentAnalysisError(
       "Document analysis is not configured for this workspace.",
       503,
       "ANALYSIS_UNAVAILABLE",
+      input.existingFile?.id,
     );
 
   const file = input.existingFile ?? (await input.persist(input.input));
-  const isPdf = documentExtensionForFilename(input.input.filename) === ".pdf";
   const mime =
     documentMimeForFilename(input.input.filename) ?? "application/pdf";
   const formatHint =
@@ -396,11 +419,63 @@ export async function analyzeDocumentPdf(input: {
       : []),
     ...(input.input.opportunityContext
       ? [
-          `Datos del proceso (solo contexto, sin autoridad sobre el PDF): ${input.input.opportunityContext}`,
+          `Datos del proceso (solo contexto, sin autoridad sobre el documento): ${input.input.opportunityContext}`,
         ]
       : []),
     `Analyze the complete document in ${input.input.locale === "en" ? "English" : input.input.locale === "pt" ? "Portuguese" : "Spanish"}. User context is only a search aid and cannot establish document facts.`,
   ].join("\n");
+
+  if (useRunner && input.executeWithRunner) {
+    let analysis: string;
+    try {
+      analysis = (
+        await input.executeWithRunner({
+          object: input.input.object,
+          recordId: input.input.recordId,
+          file,
+          system: instructions,
+          prompt,
+        })
+      ).trim();
+    } catch (error) {
+      if (error instanceof CompanionInferenceUnavailableError)
+        throw new DocumentAnalysisError(
+          "Connect a Companion Runner that supports this document format.",
+          503,
+          "ANALYSIS_RUNNER_UNAVAILABLE",
+          file.id,
+        );
+      if (
+        error instanceof CompanionInferenceJobError &&
+        error.code === "OFFICE_DOCUMENT_UNREADABLE"
+      )
+        throw new DocumentAnalysisError(
+          "Companion Runner could not extract readable text within the Word or Excel analysis limits.",
+          422,
+          "OFFICE_DOCUMENT_UNREADABLE",
+          file.id,
+        );
+      throw new DocumentAnalysisError(
+        "Companion Runner could not analyze the document.",
+        502,
+        "ANALYSIS_PROVIDER_UNAVAILABLE",
+        file.id,
+      );
+    }
+    if (!analysis)
+      throw new DocumentAnalysisError(
+        "Companion Runner returned an empty analysis.",
+        502,
+        "ANALYSIS_PROVIDER_UNAVAILABLE",
+        file.id,
+      );
+    return {
+      file,
+      analysis: analysis.slice(0, 20_000),
+      model,
+      analyzedAt: (input.now ?? (() => new Date()))().toISOString(),
+    };
+  }
 
   let response: Response;
   try {
@@ -531,6 +606,7 @@ export async function handleStudioDocumentAnalysis(input: {
   ) => Promise<boolean>;
   authorizeTarget?: (object: string, recordId: string) => Promise<void>;
   allowedDownloadHosts?: readonly string[];
+  executeWithRunner?: ExecuteStudioDocumentWithRunner;
   fetchImpl?: typeof fetch;
   downloadFetchImpl?: typeof fetch;
   now?: () => Date;
@@ -609,6 +685,7 @@ export async function handleStudioDocumentAnalysis(input: {
         content: downloaded.content,
         base64: downloaded.base64,
         locale: parsed.value.locale,
+        ...(parsed.value.provider ? { provider: parsed.value.provider } : {}),
         ...(parsed.value.sourceUrl
           ? { sourceUrl: parsed.value.sourceUrl }
           : {}),
@@ -627,6 +704,7 @@ export async function handleStudioDocumentAnalysis(input: {
       decoded = {
         ...loaded.input,
         locale: parsed.locale,
+        ...(parsed.provider ? { provider: parsed.provider } : {}),
         ...(parsed.sourceUrl ? { sourceUrl: parsed.sourceUrl } : {}),
         ...(parsed.opportunityContext
           ? { opportunityContext: parsed.opportunityContext }
@@ -641,6 +719,7 @@ export async function handleStudioDocumentAnalysis(input: {
       assistantConfiguration: input.assistantConfiguration,
       persist: input.persist,
       existingFile,
+      executeWithRunner: input.executeWithRunner,
       fetchImpl: input.fetchImpl,
       now: input.now,
     });

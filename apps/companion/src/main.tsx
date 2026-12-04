@@ -39,6 +39,7 @@ import {
 import { ActionIcon } from "./action-icon";
 import { MeetingPreview } from "./meeting-preview";
 import { loadCredential, saveCredential } from "./credentials";
+import { RunnerPanel } from "./runner";
 import "./styles.css";
 
 const empty: CaptureStatus = {
@@ -158,6 +159,9 @@ function App() {
   const [diagnosticsExportFailed, setDiagnosticsExportFailed] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<"recording" | "runner">(
+    "recording",
+  );
   const [consent, setConsent] = useState(false);
   const [permissionLoaded, setPermissionLoaded] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
@@ -770,47 +774,70 @@ function App() {
         </div>
         <div className="brand-copy">
           <h1>Savia Companion</h1>
-          <span
-            className={`connection-state${connected ? " is-connected" : ""}`}
-          >
-            <i aria-hidden="true" />
-            {connected ? t("Connected") : t("Not connected")}
-          </span>
-        </div>
-        <div className="header-actions">
-          {connected && reviewHref && (
-            <a
-              className="open-savia"
-              href={reviewHref}
-              target="_blank"
-              rel="noreferrer"
-              onClick={openSavia}
+          {activeView === "recording" && (
+            <span
+              className={`connection-state${connected ? " is-connected" : ""}`}
             >
-              {t("Open in Savia")} <span aria-hidden="true">↗</span>
-            </a>
+              <i aria-hidden="true" />
+              {connected ? t("Connected") : t("Not connected")}
+            </span>
           )}
-          <button
-            className={`settings-toggle${settingsOpen ? " is-open" : ""}`}
-            type="button"
-            aria-expanded={settingsOpen}
-            aria-controls="connection-settings"
-            aria-label={
-              settingsOpen
-                ? t("Close connection settings")
-                : t("Open connection settings")
-            }
-            title={t("Connection settings")}
-            onClick={() => setSettingsOpen((open) => !open)}
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M8.9 2.5h2.2l.45 1.75a6 6 0 0 1 1.18.69l1.73-.54 1.1 1.91-1.28 1.28c.14.5.2.98.2 1.46s-.06.97-.2 1.46l1.28 1.28-1.1 1.91-1.73-.54a6 6 0 0 1-1.18.69l-.45 1.75H8.9l-.45-1.75a6 6 0 0 1-1.18-.69l-1.73.54-1.1-1.91 1.28-1.28a5.4 5.4 0 0 1 0-2.92L4.44 6.31l1.1-1.91 1.73.54a6 6 0 0 1 1.18-.69L8.9 2.5Z" />
-              <circle cx="10" cy="9.05" r="2.25" />
-            </svg>
-          </button>
         </div>
+        {activeView === "recording" && (
+          <div className="header-actions">
+            {connected && reviewHref && (
+              <a
+                className="open-savia"
+                href={reviewHref}
+                target="_blank"
+                rel="noreferrer"
+                onClick={openSavia}
+              >
+                {t("Open in Savia")} <span aria-hidden="true">↗</span>
+              </a>
+            )}
+            <button
+              className={`settings-toggle${settingsOpen ? " is-open" : ""}`}
+              type="button"
+              aria-expanded={settingsOpen}
+              aria-controls="connection-settings"
+              aria-label={
+                settingsOpen
+                  ? t("Close connection settings")
+                  : t("Open connection settings")
+              }
+              title={t("Connection settings")}
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M8.9 2.5h2.2l.45 1.75a6 6 0 0 1 1.18.69l1.73-.54 1.1 1.91-1.28 1.28c.14.5.2.98.2 1.46s-.06.97-.2 1.46l1.28 1.28-1.1 1.91-1.73-.54a6 6 0 0 1-1.18.69l-.45 1.75H8.9l-.45-1.75a6 6 0 0 1-1.18-.69l-1.73.54-1.1-1.91 1.28-1.28a5.4 5.4 0 0 1 0-2.92L4.44 6.31l1.1-1.91 1.73.54a6 6 0 0 1 1.18-.69L8.9 2.5Z" />
+                <circle cx="10" cy="9.05" r="2.25" />
+              </svg>
+            </button>
+          </div>
+        )}
       </header>
 
-      {permissionLoaded && permissionOpen && (
+      <nav className="companion-views" aria-label={t("Companion functions")}>
+        <button
+          type="button"
+          className={activeView === "recording" ? "is-active" : ""}
+          aria-current={activeView === "recording" ? "page" : undefined}
+          onClick={() => setActiveView("recording")}
+        >
+          {t("Recording tab")}
+        </button>
+        <button
+          type="button"
+          className={activeView === "runner" ? "is-active" : ""}
+          aria-current={activeView === "runner" ? "page" : undefined}
+          onClick={() => setActiveView("runner")}
+        >
+          {t("Runner")}
+        </button>
+      </nav>
+
+      {activeView === "recording" && permissionLoaded && permissionOpen && (
         <section
           className="permission-disclaimer"
           aria-labelledby="permission-title"
@@ -838,7 +865,7 @@ function App() {
         </section>
       )}
 
-      {settingsOpen && (
+      {activeView === "recording" && settingsOpen && (
         <section
           className="settings-panel"
           id="connection-settings"
@@ -1002,7 +1029,7 @@ function App() {
         </section>
       )}
 
-      <main>
+      <main hidden={activeView !== "recording"}>
         <section
           className={`recording-stage${isRecording ? " is-recording" : ""}${isPaused ? " is-paused" : ""}`}
           aria-label={t("Recording status")}
@@ -1152,7 +1179,11 @@ function App() {
         </section>
       </main>
 
-      <section className="meeting-library" aria-label={t("Local meetings")}>
+      <section
+        className="meeting-library"
+        aria-label={t("Local meetings")}
+        hidden={activeView !== "recording"}
+      >
         <div className="meeting-library__heading">
           <div>
             <h2>{t("Local meetings")}</h2>
@@ -1402,7 +1433,7 @@ function App() {
         )}
       </section>
 
-      <footer className="capture-dock">
+      <footer className="capture-dock" hidden={activeView !== "recording"}>
         <div className="dock-actions">
           {(isRecording || isPaused) && (
             <button
@@ -1473,6 +1504,7 @@ function App() {
         <p className="privacy-line">{t("Audio stays on device")}</p>
         <p className="attribution-line">{t("Attribution")}</p>
       </footer>
+      <RunnerPanel locale={locale} hidden={activeView !== "runner"} />
     </div>
   );
 }

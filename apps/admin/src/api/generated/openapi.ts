@@ -817,6 +817,850 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/companion/runner/status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Runner presence for the signed-in account */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Runner presence */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              connected: boolean;
+              /** Format: date-time */
+              lastSeenAt: string | null;
+              capabilities: string[];
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/credential": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create or replace the signed-in account's Runner key */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Runner key shown once */
+        201: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              token: string;
+              /** Format: date-time */
+              expiresAt: string;
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    /** Revoke the signed-in account's Runner key */
+    delete: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Key revoked */
+        204: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List recent Runner jobs for the signed-in account */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Recent jobs */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+                /** @enum {string} */
+                state: "queued" | "running" | "succeeded" | "interrupted";
+                createdAt: string;
+                input?: unknown;
+                progress?: unknown;
+                error?: {
+                  code: string;
+                  message: string;
+                };
+                result?: unknown;
+              }[];
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    /**
+     * Queue a registered desktop Runner job
+     * @description Omit the request body to queue the built-in diagnostic. Trusted deployments may send JSON {kind, input} for a registered job kind.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Registered job queued */
+        201: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+                /** @enum {string} */
+                state: "queued" | "running" | "succeeded" | "interrupted";
+                createdAt: string;
+                input?: unknown;
+                progress?: unknown;
+                error?: {
+                  code: string;
+                  message: string;
+                };
+                result?: unknown;
+              };
+            };
+          };
+        };
+        /** @description Unknown kind or invalid job input */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description An active job already exists */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/claim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim a pending job for an advertised capability
+     * @description A bodyless POST claims only the built-in diagnostic for backward compatibility. Capability-aware workers may send JSON {capabilities: string[]} to claim one of the registered capabilities.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Job and lease, or no pending work */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json":
+              | {
+                  data: {
+                    /** Format: uuid */
+                    id: string;
+                    kind: string;
+                    input?: unknown;
+                    capability: string;
+                    /** Format: uuid */
+                    lease: string;
+                  };
+                }
+              | {
+                  data: null;
+                };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/complete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Deliver the result of a leased desktop Runner job */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            lease: string;
+            result?: unknown;
+          };
+        };
+      };
+      responses: {
+        /** @description Job result recorded */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+                /** @enum {string} */
+                state: "queued" | "running" | "succeeded" | "interrupted";
+                createdAt: string;
+                input?: unknown;
+                progress?: unknown;
+                error?: {
+                  code: string;
+                  message: string;
+                };
+                result?: unknown;
+              };
+            };
+          };
+        };
+        /** @description Result does not match the registered kind */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease expired, invalid, or result conflicts */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/renew": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Renew a live Runner job lease */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            lease: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Lease renewed */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                expiresAt: string;
+              };
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease expired or invalid */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record bounded JSON progress for a live Runner job */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            lease: string;
+            progress?: unknown;
+          };
+        };
+      };
+      responses: {
+        /** @description Progress recorded */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                state: "queued" | "running" | "succeeded" | "interrupted";
+                progress?: unknown;
+              };
+            };
+          };
+        };
+        /** @description Progress payload is too large */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease expired or invalid */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/fail": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Finish a Runner job after a handler failure */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            lease: string;
+            error: {
+              code: string;
+              message: string;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description Job failure recorded */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+                /** @enum {string} */
+                state: "queued" | "running" | "succeeded" | "interrupted";
+                createdAt: string;
+                input?: unknown;
+                progress?: unknown;
+                error?: {
+                  code: string;
+                  message: string;
+                };
+                result?: unknown;
+              };
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease expired or invalid */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/assets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Fetch an authorized source asset for a live Runner job
+     * @description The opaque assetId is resolved only by trusted deployment code after the job owner, lease, scope, and authorization hook are verified. The response is streamed as an attachment.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            lease: string;
+            assetId: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Authorized source asset bytes */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/octet-stream": string;
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Asset is unavailable for this job */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease is invalid, expired, or not live */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/jobs/{id}/artifacts/{index}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Stage one binary artifact for a live Runner job
+     * @description The request body is raw application/octet-stream. Supply the current lease and a URI-encoded filename in the request headers. The bytes are only made visible by a successful job completion.
+     */
+    put: {
+      parameters: {
+        query?: never;
+        header: {
+          "x-savia-runner-lease": string;
+          "x-savia-runner-filename": string;
+        };
+        path: {
+          id: string;
+          index: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/octet-stream": string;
+        };
+      };
+      responses: {
+        /** @description Staged artifact receipt */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                index: number;
+                name: string;
+                size: number;
+                sha256: string;
+              };
+            };
+          };
+        };
+        /** @description Invalid filename, index, media type, or body */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Artifact output is unavailable for this job */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Lease is invalid, expired, or the artifact conflicts */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The artifact exceeds the size limit */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The artifact could not be staged */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/companion/sessions": {
     parameters: {
       query?: never;
@@ -888,6 +1732,10 @@ export interface paths {
                     | "failed";
                   /** @default es */
                   language: string;
+                  /** @enum {string} */
+                  provider?: "openrouter" | "companion-runner";
+                  /** @enum {string} */
+                  transcriptionProvider?: "openrouter" | "companion-runner";
                   completedChunks: number;
                   totalChunks: number;
                   error?: string;
@@ -1225,6 +2073,10 @@ export interface paths {
                   | "failed";
                 /** @default es */
                 language: string;
+                /** @enum {string} */
+                provider?: "openrouter" | "companion-runner";
+                /** @enum {string} */
+                transcriptionProvider?: "openrouter" | "companion-runner";
                 completedChunks: number;
                 totalChunks: number;
                 error?: string;
@@ -1518,6 +2370,10 @@ export interface paths {
                   | "failed";
                 /** @default es */
                 language: string;
+                /** @enum {string} */
+                provider?: "openrouter" | "companion-runner";
+                /** @enum {string} */
+                transcriptionProvider?: "openrouter" | "companion-runner";
                 completedChunks: number;
                 totalChunks: number;
                 error?: string;
@@ -2230,6 +3086,10 @@ export interface paths {
             retryAmbiguous?: boolean;
             language?: string;
             retranscribe?: boolean;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
+            /** @enum {string} */
+            transcriptionProvider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -2285,6 +3145,10 @@ export interface paths {
                   | "failed";
                 /** @default es */
                 language: string;
+                /** @enum {string} */
+                provider?: "openrouter" | "companion-runner";
+                /** @enum {string} */
+                transcriptionProvider?: "openrouter" | "companion-runner";
                 completedChunks: number;
                 totalChunks: number;
                 error?: string;
@@ -2478,6 +3342,10 @@ export interface paths {
                   | "failed";
                 /** @default es */
                 language: string;
+                /** @enum {string} */
+                provider?: "openrouter" | "companion-runner";
+                /** @enum {string} */
+                transcriptionProvider?: "openrouter" | "companion-runner";
                 completedChunks: number;
                 totalChunks: number;
                 error?: string;
@@ -2624,6 +3492,8 @@ export interface paths {
             question: string;
             /** @enum {boolean} */
             consent: true;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -2979,6 +3849,8 @@ export interface paths {
             language?: string;
             /** @enum {boolean} */
             consent: true;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -4613,6 +5485,10 @@ export interface paths {
             consent: true;
             language?: string;
             retranscribe?: boolean;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
+            /** @enum {string} */
+            transcriptionProvider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -4833,6 +5709,8 @@ export interface paths {
             question: string;
             /** @enum {boolean} */
             consent: true;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -5037,6 +5915,8 @@ export interface paths {
             }[];
             /** @enum {boolean} */
             consent: true;
+            /** @enum {string} */
+            provider?: "openrouter" | "companion-runner";
           };
         };
       };
@@ -18239,7 +19119,7 @@ export interface paths {
             };
           };
         };
-        /** @description Attachment storage is unavailable */
+        /** @description Attachment storage is unavailable or the import outcome is unconfirmed */
         503: {
           headers: {
             [name: string]: unknown;
@@ -19635,6 +20515,20 @@ export interface paths {
         };
         /** @description Version conflict */
         409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Attachment storage is unavailable or the upload outcome is unconfirmed */
+        503: {
           headers: {
             [name: string]: unknown;
           };

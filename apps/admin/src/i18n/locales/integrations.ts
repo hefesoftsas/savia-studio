@@ -7,6 +7,19 @@ export const integrationMessages = {
 
 /** Personal integrations (connections) and virtual AI employees UI copy. Keys are the Spanish source. */
 export const personalIntegrationsMessages = {
+  "Espacio de trabajo": ["Espacio de trabajo", "Workspace", "Espaço de trabalho"],
+  "Selecciona un espacio de trabajo": [
+    "Selecciona un espacio de trabajo",
+    "Select a workspace",
+    "Selecione um espaço de trabalho",
+  ],
+  "Proveedor de IA": ["Proveedor de IA", "AI provider", "Provedor de IA"],
+  OpenRouter: ["OpenRouter", "OpenRouter", "OpenRouter"],
+  "Savia Companion Runner": [
+    "Savia Companion Runner",
+    "Savia Companion Runner",
+    "Savia Companion Runner",
+  ],
   Colaboración: ["Colaboración", "Collaboration", "Colaboração"],
   "Un administrador debe habilitar %{provider} en Nango. Después podrás conectar tu cuenta aquí.":
     [

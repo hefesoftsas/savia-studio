@@ -43,6 +43,76 @@ function configuration() {
 }
 
 describe("Studio extension document analysis", () => {
+  it.each([
+    { filename: "pliego.pdf", mime: "application/pdf", bytes: pdfBytes },
+    {
+      filename: "pliego.docx",
+      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+    },
+    {
+      filename: "pliego.xlsx",
+      mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+    },
+  ])(
+    "runs $filename analysis with the selected Runner and no OpenRouter credential",
+    async ({ filename, mime, bytes }) => {
+      const file = {
+        id: crypto.randomUUID(),
+        name: filename,
+        mime,
+        size: bytes.byteLength,
+        version: 1,
+      };
+      const executeWithRunner = vi.fn(async () => "Resumen generado.");
+      const fetchImpl = vi.fn();
+      const response = await handleStudioDocumentAnalysis({
+        request: new Request("https://savia.test/document-analysis", {
+          method: "POST",
+          body: JSON.stringify({
+            ...input,
+            filename,
+            data: base64(bytes),
+            provider: "companion-runner",
+          }),
+        }),
+        tenantId: 101,
+        actor: { principal: { id: "member-1" } } as Parameters<
+          typeof handleStudioDocumentAnalysis
+        >[0]["actor"],
+        extensionId: "example.documents",
+        assistantConfiguration: {
+          effectiveConfigurationForTenant: vi.fn(async () => ({
+            model: "provider/summary",
+          })),
+        },
+        isExtensionAvailable: async () => true,
+        isCollectionDeclared: async () => true,
+        persist: async () => file,
+        executeWithRunner,
+        fetchImpl,
+      });
+      expect(response.status).toBe(201);
+      expect(executeWithRunner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          object: input.object,
+          recordId: input.recordId,
+          file,
+          system: expect.any(String),
+          prompt: expect.any(String),
+        }),
+      );
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(await response.json()).toMatchObject({
+        data: {
+          model: "muse-spark-1.3-contributor",
+          analysis: "Resumen generado.",
+        },
+      });
+    },
+  );
+
   it("rejects non-PDF bytes and decoded files above 5 MB", () => {
     expect(() =>
       decodeDocumentPdfRequest({ ...input, data: btoa("not a pdf") }),

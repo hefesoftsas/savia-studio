@@ -38,6 +38,7 @@ export type { RuntimeDependencies } from "./runtime-dependencies";
 export interface RuntimeParams extends TriggerContext {
   readonly workflow: Workflow;
   readonly userId: string;
+  readonly saviaInferencePrincipalId?: string;
   readonly organizationId: string;
   readonly computeCredits: number;
   readonly subscriptionStatus?: string;
@@ -355,6 +356,7 @@ export abstract class Runtime<Env = unknown> {
           workflowId: workflow.id,
           organizationId,
           userId: params.userId,
+          saviaInferencePrincipalId: params.saviaInferencePrincipalId,
           executionId: instanceId,
           // Carried on the context rather than on `this`, so concurrent runs
           // through one Runtime instance cannot see each other's trigger.

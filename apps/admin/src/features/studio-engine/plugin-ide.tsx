@@ -259,6 +259,7 @@ export default function PluginIde({
     selectedOriginal ? [selectedOriginal] : [],
   );
   const [prompt, setPrompt] = useState("");
+  const [provider, setProvider] = useState<"openrouter" | "companion-runner">("openrouter");
   const [history, setHistory] = useState<ChatMessage[]>(initialHistory ?? []);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [undo, setUndo] = useState<IdeFiles | null>(null);
@@ -734,6 +735,7 @@ export default function PluginIde({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               tenantId,
+              ...(provider === "companion-runner" ? { provider } : {}),
               prompt: requestPrompt,
               files: authoringFiles,
               history: priorHistory.slice(-10).map((item) => ({
@@ -1608,6 +1610,7 @@ export default function PluginIde({
                             "/api/assistant/plugin-completion",
                             {
                               tenantId,
+                              ...(provider === "companion-runner" ? { provider } : {}),
                               filename: "entry.tsx",
                               prefix,
                               suffix,
@@ -1684,6 +1687,7 @@ export default function PluginIde({
                                             "/api/assistant/plugin-completion",
                                             {
                                               tenantId,
+                                              ...(provider === "companion-runner" ? { provider } : {}),
                                               filename: "entry.tsx",
                                               prefix,
                                               suffix,
@@ -2055,6 +2059,28 @@ export default function PluginIde({
                       <Files />
                       {t("projectContext")}
                     </span>
+                    <label className="inline-flex items-center gap-2 text-xs">
+                      <span className="sr-only">{t("aiProvider")}</span>
+                      <select
+                        className="min-w-0 rounded-md border border-input bg-background px-2 py-1 text-foreground"
+                        value={provider}
+                        disabled={generating || !!busy}
+                        onChange={(event) =>
+                          setProvider(
+                            event.target.value === "companion-runner"
+                              ? "companion-runner"
+                              : "openrouter",
+                          )
+                        }
+                      >
+                        <option value="openrouter">
+                          {t("aiProviderOpenRouter")}
+                        </option>
+                        <option value="companion-runner">
+                          {t("aiProviderCompanion")}
+                        </option>
+                      </select>
+                    </label>
                     {generating && (
                       <Button
                         type="button"

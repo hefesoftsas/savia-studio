@@ -1466,6 +1466,121 @@ it("uses an admin-enabled model override for selection text tasks", async () => 
   expect(mcpClientFactory).not.toHaveBeenCalled();
 });
 
+it.each([undefined, "companion-runner"] as const)(
+  "uses Companion for a virtual employee without an OpenRouter key (request provider %s)",
+  async (provider) => {
+    const employee = {
+      ...textOnlyEmployee([]),
+      inferenceProvider: "companion-runner" as const,
+    };
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
+    const service = new SaviaAssistantService(
+      {
+        database: env.DB,
+        mcpUrl: "http://mcp:8789/mcp",
+        mcpSharedSecret: "secret",
+      },
+      {
+        resolveCompanionModel,
+        configurationResolver: {
+          async effectiveConfigurationFor() {
+            return { model: "test-model", tenantId: 101 };
+          },
+        },
+        virtualEmployeesRepo: {
+          getById: vi.fn().mockResolvedValue(employee),
+        } as never,
+      },
+    );
+    const response = await service.chat({
+      principalId: "user",
+      authorization: "Bearer user",
+      provider,
+      employeeId: employee.id,
+      responseMode: "text",
+      messages: [
+        {
+          id: "user-1",
+          role: "user",
+          parts: [{ type: "text", text: "Translate" }],
+        },
+      ],
+    });
+    expect(response.status).toBe(200);
+    expect(resolveCompanionModel).toHaveBeenCalledWith("user");
+    expect(streamTextMock.mock.calls[0][0].model).toBe(runnerModel);
+    expect(uiMessageMetadataMock).toHaveBeenCalledWith({
+      model: runnerModel.modelId,
+    });
+  },
+);
+
+it("keeps a disconnected Companion request from falling back to OpenRouter", async () => {
+  const service = new SaviaAssistantService(
+    {
+      database: env.DB,
+      mcpUrl: "http://mcp:8789/mcp",
+      mcpSharedSecret: "secret",
+      openRouterApiKey: "fixture",
+    },
+    { resolveCompanionModel: vi.fn().mockResolvedValue(undefined) },
+  );
+  const response = await service.chat({
+    principalId: "user",
+    authorization: "Bearer user",
+    provider: "companion-runner",
+    messages: [],
+  });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({
+    error: { code: "ASSISTANT_COMPANION_UNAVAILABLE" },
+  });
+  expect(streamTextMock).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["data:image/png;base64,iVBORw0KGgo=", "image/png", 200],
+  ["https://example.invalid/image.png", "image/png", 400],
+  ["data:application/pdf;base64,JVBERi0=", "application/pdf", 400],
+] as const)(
+  "only routes supported inline Runner images (%s)",
+  async (url, mediaType, status) => {
+    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
+    const service = new SaviaAssistantService(
+      { database: env.DB, mcpUrl: "http://mcp:8789/mcp", mcpSharedSecret: "secret" },
+      {
+        resolveCompanionModel,
+        configurationResolver: {
+          async effectiveConfigurationFor() {
+            return { model: "test-model", tenantId: 101 };
+          },
+        },
+      },
+    );
+    const response = await service.chat({
+      principalId: "user",
+      authorization: "Bearer user",
+      provider: "companion-runner",
+      responseMode: "text",
+      messages: [{
+        id: "user-1",
+        role: "user",
+        parts: [{ type: "text", text: "Read the image" }, { type: "file", mediaType, url }],
+      }],
+    });
+    expect(response.status).toBe(status);
+    if (status === 200) {
+      expect(resolveCompanionModel).toHaveBeenCalledWith("user", true);
+      expect(streamTextMock.mock.calls[0][0].model).toBe(runnerModel);
+    } else {
+      expect(resolveCompanionModel).not.toHaveBeenCalled();
+      expect(streamTextMock).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it.each(["provider/not-enabled", "employee-text-model"])(
   "rejects an explicit disabled model %s before contacting the provider",
   async (model) => {

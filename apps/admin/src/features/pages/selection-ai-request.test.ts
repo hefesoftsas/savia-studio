@@ -31,6 +31,23 @@ function api(fetcher: typeof fetch) {
 }
 
 describe("requestSelectionAI", () => {
+  it("uses the Companion transport without setting an OpenRouter model", async () => {
+    const fetcher = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        sseResponse(assistantChunks("Edited text")),
+    );
+    await requestSelectionAI(api(fetcher), {
+      text: "selected",
+      instruction: "Summarize",
+      provider: "companion-runner",
+      model: "configured/openrouter-model",
+    });
+    const body = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(body.provider).toBe("companion-runner");
+    expect(body.model).toBeUndefined();
+    expect(body.responseMode).toBe("text");
+  });
+
   it("sends only the instruction and exact selection, authenticates, and streams the final text", async () => {
     const fetcher = vi.fn(async () =>
       sseResponse(assistantChunks("Edited text")),
@@ -249,10 +266,12 @@ it("sends an explicitly selected enabled model to the server", async () => {
     text: "Original",
     instruction: "Translate",
     model: "provider/enabled-model",
+    provider: "openrouter",
   });
-  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).model).toBe(
-    "provider/enabled-model",
-  );
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+    model: "provider/enabled-model",
+    provider: "openrouter",
+  });
 });
 
 it("preserves the server policy error code when a model was disabled", async () => {

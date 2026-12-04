@@ -11,6 +11,7 @@ export const pluginCompletionRequestSchema = z
     filename: z.string().trim().min(1).max(64).optional(),
     prefix: contextSchema,
     suffix: contextSchema,
+    provider: z.enum(["openrouter", "companion-runner"]).optional(),
   })
   .strict();
 

@@ -1,5 +1,9 @@
 import { ExecutableNode, type NodeContext } from "@savia/flows-runtime";
 import type { NodeExecution, NodeType } from "@savia/flows-types";
+import {
+  saviaInferenceProvider,
+  type SaviaInferenceProvider,
+} from "@savia/studio-shared/savia-flows-inference";
 import { calculateTokenUsage, type TokenPricing } from "../../utils/usage";
 
 // ── Public types ──────────────────────────────────────────────────────────
@@ -8,11 +12,15 @@ import { calculateTokenUsage, type TokenPricing } from "../../utils/usage";
 export type AgentProvider = "anthropic" | "google" | "openai" | "workers-ai";
 
 /** Runtime config that subclasses provide — only what execute() needs */
-export interface AgentNodeConfig {
-  provider: AgentProvider;
-  model: string;
-  pricing: TokenPricing;
-}
+export type AgentNodeConfig = { model: string } & (
+  | { provider: AgentProvider; pricing: TokenPricing }
+  | { provider: "savia"; pricing?: undefined }
+);
+
+type SaviaInferenceSelection = {
+  provider: SaviaInferenceProvider;
+  principalId: string;
+};
 
 // ── Shared node metadata ──────────────────────────────────────────────────
 
@@ -222,13 +230,49 @@ export abstract class BaseAgentNode extends ExecutableNode {
   /** Subclasses must define this to configure the provider + model */
   protected static readonly agentConfig: AgentNodeConfig;
 
+  private agentRunnerName(
+    context: NodeContext,
+    runId: string,
+    agentId?: string,
+    saviaInference?: SaviaInferenceSelection,
+  ): string {
+    if (!agentId) return runId;
+    if (!saviaInference) return `agent:${agentId}`;
+    return JSON.stringify([
+      "savia-agent",
+      context.organizationId,
+      saviaInference.principalId,
+      saviaInference.provider,
+      agentId,
+    ]);
+  }
+
   public async execute(context: NodeContext): Promise<NodeExecution> {
     const config = (this.constructor as typeof BaseAgentNode).agentConfig;
+    let saviaInference: SaviaInferenceSelection | undefined;
+    if (config.provider === "savia") {
+      const provider = saviaInferenceProvider.safeParse(
+        context.inputs.inference_provider ?? "openrouter",
+      );
+      if (!provider.success) {
+        return this.createErrorResult("Select a valid Savia AI provider");
+      }
+      const principalId = context.saviaInferencePrincipalId ?? context.userId;
+      if (
+        !principalId ||
+        ["api", "api_key", "anonymous", "scheduled_trigger"].includes(principalId)
+      ) {
+        return this.createErrorResult(
+          "An authorized Savia account is required for this execution",
+        );
+      }
+      saviaInference = { provider: provider.data, principalId };
+    }
 
     if (context.asyncSupported && context.executionId) {
-      return this.executeAsync(context, config);
+      return this.executeAsync(context, config, saviaInference);
     }
-    return this.executeSync(context, config);
+    return this.executeSync(context, config, saviaInference);
   }
 
   /**
@@ -237,7 +281,8 @@ export abstract class BaseAgentNode extends ExecutableNode {
    */
   private async executeAsync(
     context: NodeContext,
-    config: AgentNodeConfig
+    config: AgentNodeConfig,
+    saviaInference?: SaviaInferenceSelection,
   ): Promise<NodeExecution> {
     try {
       const {
@@ -267,7 +312,9 @@ export abstract class BaseAgentNode extends ExecutableNode {
       const runId = `${context.executionId}:${context.nodeId}`;
       // Stateful: route to a persistent DO keyed by agentId
       // Ephemeral: route to a per-execution DO (current behavior)
-      const doName = agentId ? `agent:${agentId}` : runId;
+      const doName = this.agentRunnerName(
+        context, runId, agentId, saviaInference,
+      );
       await context.durableObjectRegistry?.register("agent-runner", doName);
       const doId = agentRunner.idFromName(doName);
       const stub = agentRunner.get(doId);
@@ -282,6 +329,7 @@ export abstract class BaseAgentNode extends ExecutableNode {
           provider: config.provider,
           model: config.model,
           pricing: config.pricing,
+          ...(saviaInference && { saviaInference }),
           instructions: instructions || "",
           context: agentContext,
           input,
@@ -331,7 +379,8 @@ export abstract class BaseAgentNode extends ExecutableNode {
    */
   private async executeSync(
     context: NodeContext,
-    config: AgentNodeConfig
+    config: AgentNodeConfig,
+    saviaInference?: SaviaInferenceSelection,
   ): Promise<NodeExecution> {
     try {
       const {
@@ -361,7 +410,9 @@ export abstract class BaseAgentNode extends ExecutableNode {
       const runId = `${context.executionId ?? context.workflowId}:${context.nodeId}`;
       // Stateful: route to a persistent DO keyed by agentId
       // Ephemeral: route to a per-execution DO (current behavior)
-      const doName = agentId ? `agent:${agentId}` : runId;
+      const doName = this.agentRunnerName(
+        context, runId, agentId, saviaInference,
+      );
       await context.durableObjectRegistry?.register("agent-runner", doName);
       const doId = agentRunner.idFromName(doName);
       const stub = agentRunner.get(doId);
@@ -373,6 +424,7 @@ export abstract class BaseAgentNode extends ExecutableNode {
           runId,
           provider: config.provider,
           model: config.model,
+          ...(saviaInference && { saviaInference }),
           instructions: instructions || "",
           context: agentContext,
           input,
@@ -400,11 +452,13 @@ export abstract class BaseAgentNode extends ExecutableNode {
 
       const result = (await response.json()) as AgentRunResponse;
 
-      const usage = calculateTokenUsage(
-        result.totalInputTokens,
-        result.totalOutputTokens,
-        config.pricing
-      );
+      const usage = config.pricing
+        ? calculateTokenUsage(
+            result.totalInputTokens,
+            result.totalOutputTokens,
+            config.pricing,
+          )
+        : 1;
 
       if (result.finishReason === "error") {
         return this.createErrorResult(result.text || "Agent execution failed");

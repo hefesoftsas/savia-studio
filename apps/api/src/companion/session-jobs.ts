@@ -230,27 +230,36 @@ export class CompanionSessionJobs {
         const base64 = this.encodeBase64(audio.bytes);
         const started = await this.markProviderStarted(access, id, token);
         if (!started) return;
+        const language =
+          claimed.job.language === "auto"
+            ? undefined
+            : (claimed.job.language ?? "es");
+        const provider = claimed.job.transcriptionProvider;
         const transcript =
           audio.format === "m4a"
-            ? await this.service.transcribeRecording(config, {
-                bytes: audio.bytes,
-                format: "m4a",
-                source: chunk.source,
-                durationSeconds: chunk.durationSeconds,
-                language:
-                  claimed.job.language === "auto"
-                    ? undefined
-                    : (claimed.job.language ?? "es"),
-              })
-            : await this.service.transcribe(config, {
-                source: chunk.source,
-                audio: { data: base64, format: "ogg" },
-                language:
-                  claimed.job.language === "auto"
-                    ? undefined
-                    : (claimed.job.language ?? "es"),
-                consent: true,
-              });
+            ? await this.service.transcribeRecording(
+                config,
+                {
+                  bytes: audio.bytes,
+                  format: "m4a",
+                  source: chunk.source,
+                  durationSeconds: chunk.durationSeconds,
+                  language,
+                  provider,
+                },
+                access.ownerId,
+              )
+            : await this.service.transcribe(
+                config,
+                {
+                  source: chunk.source,
+                  audio: { data: base64, format: "ogg" },
+                  language,
+                  consent: true,
+                  provider,
+                },
+                access.ownerId,
+              );
         await this.sessions.writeJob(access, id, (manifest) => {
           if (
             manifest.job.lease?.token !== token ||
@@ -288,13 +297,18 @@ export class CompanionSessionJobs {
         const inputs = final ? work : work.slice(0, 2);
         const started = await this.markProviderStarted(access, id, token);
         if (!started) return;
-        const result = await this.service.summarize(config, {
-          transcripts: inputs.map((transcript) => ({
-            source: transcript.source,
-            text: transcript.text,
-          })),
-          consent: true,
-        });
+        const result = await this.service.summarize(
+          config,
+          {
+            transcripts: inputs.map((transcript) => ({
+              source: transcript.source,
+              text: transcript.text,
+            })),
+            consent: true,
+            provider: claimed.job.provider,
+          },
+          access.ownerId,
+        );
         await this.sessions.writeJob(access, id, (manifest) => {
           if (
             manifest.job.lease?.token !== token ||

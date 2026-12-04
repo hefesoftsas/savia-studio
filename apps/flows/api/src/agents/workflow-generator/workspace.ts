@@ -195,13 +195,13 @@ export interface LoadWorkspaceInput {
  * — which is exactly what shipped before any of them existed.
  */
 export async function loadWorkspace(
-  input: LoadWorkspaceInput
+  input: LoadWorkspaceInput,
 ): Promise<Workspace> {
   const { env, organizationId, userId } = input;
   const db = createDatabase(env.DB);
   const registry = new CloudflareNodeRegistry(
     env,
-    input.developerMode ?? false
+    input.developerMode ?? false,
   );
 
   const [integrations, orgResources, ownerEmail, modelCatalog] =
@@ -209,33 +209,35 @@ export async function loadWorkspace(
       getIntegrations(db, organizationId).catch((error) => {
         console.error(
           "[WorkflowGenerator] could not read integrations:",
-          error
+          error,
         );
         return [];
       }),
       loadOrgResources(db, organizationId).catch((error) => {
         console.error(
           "[WorkflowGenerator] could not read org resources:",
-          error
+          error,
         );
         return {} as OrgResources;
       }),
       readOwnerEmail(db, userId),
-      fetchCloudflareModelCatalog(env, {
-        waitUntil: input.waitUntil ?? (() => {}),
-      }).catch((error) => {
-        console.warn(
-          "[WorkflowGenerator] model catalog unavailable, using static descriptions:",
-          error instanceof Error ? error.message : error
-        );
-        return [] as CloudflareModelInfo[];
-      }),
+      env.AI
+        ? fetchCloudflareModelCatalog(env, {
+            waitUntil: input.waitUntil ?? (() => {}),
+          }).catch((error) => {
+            console.warn(
+              "[WorkflowGenerator] model catalog unavailable, using static descriptions:",
+              error instanceof Error ? error.message : error,
+            );
+            return [] as CloudflareModelInfo[];
+          })
+        : Promise.resolve([] as CloudflareModelInfo[]),
     ]);
 
   const integrationsByProvider = bindableIntegrations(integrations);
 
   return createWorkspace({
-    nodeTypes: registry.getNodeTypes() as NodeType[],
+    nodeTypes: registry.getCatalogNodeTypes() as NodeType[],
     orgResources,
     modelCatalog,
     ownerEmail,
@@ -255,7 +257,7 @@ export async function loadWorkspace(
  */
 async function readOwnerEmail(
   db: ReturnType<typeof createDatabase>,
-  userId: string
+  userId: string,
 ): Promise<string | undefined> {
   try {
     const [row] = await db
@@ -278,7 +280,7 @@ async function readOwnerEmail(
  * editor's integration field lets the user swap the choice.
  */
 function bindableIntegrations(
-  integrations: Awaited<ReturnType<typeof getIntegrations>>
+  integrations: Awaited<ReturnType<typeof getIntegrations>>,
 ): ReadonlyMap<string, { id: string; name: string }> {
   const byProvider = new Map<string, { id: string; name: string }>();
   const rank = (status: string) => (status === "active" ? 0 : 1);
@@ -288,7 +290,7 @@ function bindableIntegrations(
     .sort(
       (a, b) =>
         rank(a.status) - rank(b.status) ||
-        b.createdAt.getTime() - a.createdAt.getTime()
+        b.createdAt.getTime() - a.createdAt.getTime(),
     );
 
   for (const integration of usable) {

@@ -1,6 +1,10 @@
 import { encodeStoredZipBlob } from "@savia/plugin-authoring/zip";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
-import type { RecordingNotes } from "./client";
+import type {
+  RecordingNotes,
+  RecordingTextProvider,
+  RecordingTranscriptionProvider,
+} from "./client";
 const FULL_AUDIO_REQUEST_TIMEOUT_MS = 60_000;
 export type SessionChunk = {
   source: "microphone" | "system";
@@ -28,6 +32,8 @@ export type RecordingSession = {
       | "cancelled"
       | "failed";
     language: string;
+    provider?: RecordingTextProvider;
+    transcriptionProvider?: RecordingTranscriptionProvider;
     completedChunks: number;
     totalChunks: number;
     error?: string;
@@ -54,10 +60,19 @@ export class CompanionSessionsClient {
     retryAmbiguous: boolean,
     language?: string,
     retranscribe?: boolean,
+    provider?: RecordingTextProvider,
+    transcriptionProvider?: RecordingTranscriptionProvider,
   ): Promise<RecordingSession> {
     return this.api.post(
       `/v1/companion/sessions/${encodeURIComponent(id)}/notes`,
-      { consent: true, retryAmbiguous, language, retranscribe },
+      {
+        consent: true,
+        retryAmbiguous,
+        language,
+        retranscribe,
+        provider,
+        ...(transcriptionProvider ? { transcriptionProvider } : {}),
+      },
     );
   }
   cancel(id: string): Promise<RecordingSession> {

@@ -58,6 +58,10 @@ function presentationFactory(options: {
   apiKey?: string;
   model?: string;
   allowedModels?: string[];
+  inferenceProvider?: "openrouter" | "companion-runner";
+  resolveCompanionModel?: (
+    principalId: string,
+  ) => Promise<import("ai").LanguageModel | undefined>;
   publicOrigin?: string;
   complete?: (input: QuoteCompletionInput) => Promise<string>;
   publish?: (
@@ -70,6 +74,7 @@ function presentationFactory(options: {
     agencyId: 7,
     status: "active" as const,
     model: options.model ?? null,
+    inferenceProvider: options.inferenceProvider,
     allowedCollections: options.allowedCollections ?? [
       "cotizaciones",
       "cotizaciones_detalle",
@@ -124,6 +129,7 @@ function presentationFactory(options: {
     configuration,
     employees,
     resolveBinding: async () => binding,
+    resolveCompanionModel: options.resolveCompanionModel,
     publicOrigin: Object.prototype.hasOwnProperty.call(options, "publicOrigin")
       ? options.publicOrigin
       : "https://savia.test",
@@ -161,6 +167,31 @@ const proposals = [
     ],
   },
 ];
+
+it("uses the Companion employee provider for quote analysis without an OpenRouter key", async () => {
+  const runnerModel = "muse-spark-1.3-contributor";
+  const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
+  const { presentation, complete } = presentationFactory({
+    apiKey: undefined,
+    inferenceProvider: "companion-runner",
+    resolveCompanionModel,
+  });
+  presentation.record(proposals[0]);
+  await presentation.finish({
+    quoteId: "quote-runner",
+    proposals,
+    pricedOffers: 1,
+  });
+
+  expect(resolveCompanionModel).toHaveBeenCalledWith(binding.ownerPrincipalId);
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runnerModel,
+      model: runnerModel,
+      apiKey: undefined,
+    }),
+  );
+});
 
 it("disables OpenRouter reasoning and returns bounded finish metadata", async () => {
   const model = vi.fn((modelId: string) => modelId);

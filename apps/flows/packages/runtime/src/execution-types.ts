@@ -82,6 +82,7 @@ export interface WorkflowExecutionContext {
   readonly organizationId: string;
   /** Backend-established actor for this workflow execution. */
   readonly userId: string;
+  readonly saviaInferencePrincipalId?: string;
   /** Execution instance ID */
   readonly executionId: string;
   /** What caused this run, and the credentials needed to answer it */

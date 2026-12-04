@@ -34,7 +34,7 @@ function pseudo(
   model: string,
   meta: CloudflareModelMeta,
   inputs: NodeType["inputs"],
-  outputs: NodeType["outputs"]
+  outputs: NodeType["outputs"],
 ): PseudoNodeType {
   return {
     nodeType: {
@@ -85,7 +85,7 @@ const PSEUDO_NODE_TYPES: PseudoNodeType[] = [
         required: true,
       },
     ],
-    [{ name: "image", type: "image", description: "The generated image" }]
+    [{ name: "image", type: "image", description: "The generated image" }],
   ),
   pseudo(
     "ai-transcribe",
@@ -106,11 +106,23 @@ const PSEUDO_NODE_TYPES: PseudoNodeType[] = [
         required: true,
       },
     ],
-    [{ name: "text", type: "string", description: "The transcribed text" }]
+    [{ name: "text", type: "string", description: "The transcribed text" }],
   ),
 ];
 
 const BY_TYPE = new Map(PSEUDO_NODE_TYPES.map((p) => [p.nodeType.type, p]));
+
+/** The Workers AI stand-ins that are unavailable without its runtime binding. */
+export const WORKERS_AI_PSEUDO_TYPES: ReadonlySet<string> = new Set(
+  PSEUDO_NODE_TYPES.map(({ nodeType }) => nodeType.type),
+);
+
+/** Derive inference capabilities from the same catalog the planner can use. */
+export function hasWorkersAiCapability(
+  nodeTypes: readonly NodeType[],
+): boolean {
+  return nodeTypes.some((nodeType) => nodeType.type === "cloudflare-model");
+}
 
 /** Upstream text is a detail line in a catalog entry, not an essay. */
 const MAX_UPSTREAM_DESCRIPTION = 160;
@@ -156,7 +168,7 @@ export function expandPseudoNode(
     name?: string;
     position: { x: number; y: number };
     inputs?: Record<string, unknown>;
-  }
+  },
 ): Node | undefined {
   const entry = BY_TYPE.get(type);
   if (!entry) return undefined;

@@ -70,8 +70,8 @@ export const DEPLOYMENT_BINDINGS: Bindings = {
 /** Built once: the registry runs several hundred registrations. */
 export const DEPLOYMENT_CATALOG: NodeType[] = new CloudflareNodeRegistry(
   DEPLOYMENT_BINDINGS,
-  false
-).getNodeTypes();
+  false,
+).getCatalogNodeTypes();
 
 /**
  * The accounts the tenant has linked.
@@ -147,5 +147,5 @@ export const ORG_RESOURCES: OrgResources = {
  * to measure retrieval.
  */
 export const OFFERABLE_RESOURCES: ReadonlySet<string> = new Set(
-  Object.keys(ORG_RESOURCES) as OrgResourceType[]
+  Object.keys(ORG_RESOURCES) as OrgResourceType[],
 );

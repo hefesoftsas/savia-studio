@@ -115,7 +115,7 @@ type WorkflowAgentState = GenerationStateSlice;
  * send is not noise but a killed session.
  */
 interface ConnectionState {
-  kind: "editor" | "generation";
+  kind: "editor" | "generation" | "generation-pending";
   executionId?: string;
   workflowId?: string;
   userId?: string;
@@ -425,8 +425,10 @@ export class WorkflowAgent extends Agent<Bindings, WorkflowAgentState> {
     // rather than inferred from URL shape. Tagged synchronously, before any
     // await, so no fan-out can ever see an untagged connection.
     if (ctx.request.headers.get("X-Agent-Protocol") === "generation") {
-      connection.setState({ kind: "generation" } satisfies ConnectionState);
-      await this.generation.onConnect(connection, ctx);
+      connection.setState({ kind: "generation-pending" } satisfies ConnectionState);
+      await this.generation.onConnect(connection, ctx, (userId, organizationId) =>
+        connection.setState({ kind: "generation", userId, organizationId } satisfies ConnectionState),
+      );
       return;
     }
     const url = new URL(ctx.request.url);
@@ -488,9 +490,9 @@ export class WorkflowAgent extends Agent<Bindings, WorkflowAgentState> {
     // Per-connection protocol, per-protocol policy: generation ignores
     // unknown message types (a client one deploy ahead must not lose its
     // run), the editor closes on them.
-    if (
-      (connection.state as ConnectionState | undefined)?.kind === "generation"
-    ) {
+    const kind = (connection.state as ConnectionState | undefined)?.kind;
+    if (kind === "generation-pending") return;
+    if (kind === "generation") {
       await this.generation.onMessage(connection, message);
       return;
     }

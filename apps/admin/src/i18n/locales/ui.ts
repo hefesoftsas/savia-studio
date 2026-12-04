@@ -119,6 +119,46 @@ export const uiMessages = {
     "Attachments are not supported",
     "Anexos não são suportados",
   ],
+  "Attach Runner image": [
+    "Adjuntar imagen al Runner",
+    "Attach image to Runner",
+    "Anexar imagem ao Runner",
+  ],
+  "PNG, JPEG, or WebP; up to 512 KiB total": [
+    "PNG, JPEG o WebP; hasta 512 KiB en total",
+    "PNG, JPEG, or WebP; up to 512 KiB total",
+    "PNG, JPEG ou WebP; até 512 KiB no total",
+  ],
+  "Each Runner image must be 512 KiB or smaller.": [
+    "Cada imagen para Runner debe tener 512 KiB o menos.",
+    "Each Runner image must be 512 KiB or smaller.",
+    "Cada imagem para o Runner deve ter 512 KiB ou menos.",
+  ],
+  "Runner images must total 512 KiB or less.": [
+    "Las imágenes para Runner deben sumar 512 KiB o menos.",
+    "Runner images must total 512 KiB or less.",
+    "As imagens para o Runner devem somar 512 KiB ou menos.",
+  ],
+  "Runner accepts inline PNG, JPEG, and WebP images only.": [
+    "Runner solo admite imágenes PNG, JPEG y WebP en línea.",
+    "Runner accepts inline PNG, JPEG, and WebP images only.",
+    "O Runner aceita somente imagens PNG, JPEG e WebP em linha.",
+  ],
+  "Runner image support is unavailable": [
+    "La compatibilidad con imágenes no está disponible en Runner",
+    "Runner image support is unavailable",
+    "O suporte a imagens não está disponível no Runner",
+  ],
+  "Runner image support is no longer available. Remove staged images or choose another provider.": [
+    "La compatibilidad con imágenes de Runner ya no está disponible. Quita las imágenes adjuntas o elige otro proveedor.",
+    "Runner image support is no longer available. Remove staged images or choose another provider.",
+    "O suporte a imagens do Runner não está mais disponível. Remova as imagens anexadas ou escolha outro provedor.",
+  ],
+  "These attachments cannot be sent to Runner. Remove them or choose another provider.": [
+    "Estos adjuntos no se pueden enviar a Runner. Quítalos o elige otro proveedor.",
+    "These attachments cannot be sent to Runner. Remove them or choose another provider.",
+    "Não é possível enviar estes anexos ao Runner. Remova-os ou escolha outro provedor.",
+  ],
   "Voice dictation": ["Dictado por voz", "Voice dictation", "Ditado por voz"],
   "Voice dictation is not supported in this browser": [
     "El dictado por voz no es compatible con este navegador.",
@@ -160,6 +200,12 @@ export const uiMessages = {
     "Opciones del asistente",
     "Assistant options",
     "Opções do assistente",
+  ],
+  "AI provider": ["Proveedor de IA", "AI provider", "Provedor de IA"],
+  "Configured AI provider": [
+    "Proveedor configurado",
+    "Configured provider",
+    "Provedor configurado",
   ],
   History: ["Historial", "History", "Histórico"],
   "Personal calendars": [
@@ -215,6 +261,11 @@ export const uiMessages = {
       "The current model (%{model}) does not support vision or files. Mention an employee or select a multimodal model with vision to attach files.",
       "O modelo atual (%{model}) não oferece suporte a visão nem arquivos. Mencione um funcionário ou selecione um modelo multimodal com visão para anexar arquivos.",
     ],
+  "The connected Runner has not announced image support.": [
+    "El Runner conectado no ha anunciado compatibilidad con imágenes.",
+    "The connected Runner has not announced image support.",
+    "O Runner conectado não anunciou suporte a imagens.",
+  ],
   "The response was interrupted. Try again.": [
     "La respuesta se interrumpió. Intenta de nuevo.",
     "The response was interrupted. Try again.",

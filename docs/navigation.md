@@ -22,6 +22,8 @@ Personal account actions include profile, personal connections, appearance, lang
 
 ## Visibility and search
 
+On mobile, opening the sidebar focuses the panel. Tap the search field when you want to open the keyboard and search the menu.
+
 Three independent controls determine discoverability:
 
 1. Domain screen metadata determines whether a screen is eligible for the menu. Screens outside the menu remain available through authorized links.

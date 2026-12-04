@@ -31,6 +31,7 @@ import { AdminWorkflowDetailPage } from "./pages/admin/admin-workflow-detail-pag
 import { AdminWorkflowsPage } from "./pages/admin/admin-workflows-page";
 import { ApiKeysPage } from "./pages/api-keys-page";
 import { BillingPage } from "./pages/billing-page";
+import { BriefPage } from "./pages/brief-page";
 import { BotDiscordDetailPage } from "./pages/bot-discord-detail-page";
 import { BotSlackDetailPage } from "./pages/bot-slack-detail-page";
 import { BotTelegramDetailPage } from "./pages/bot-telegram-detail-page";
@@ -69,7 +70,6 @@ import { TemplateTryPage } from "./pages/template-try-page";
 import { TemplatesPage } from "./pages/templates-page";
 import { WorkflowsPage } from "./pages/workflows-page";
 import { NativeWorkflowEditorPage } from "./features/native-flows/native-workflow-editor-page";
-import { LocalModeNotice } from "./components/local-mode-notice";
 
 export interface RouteHandle {
   head?:
@@ -419,26 +419,13 @@ export const routes: AppRouteObject[] = (
       element: <OrgRedirect to="/org/:organizationId/start" />,
     },
     {
-      // Not nested under /workflows: a workflow is not a thing the user has yet,
-      // and will not be until they choose to keep what this produces.
-      path: "/org/:organizationId/start",
+      // An optional segment keeps the editor attached to the same socket as
+      // the first request adds its session to the URL.
+      path: "/org/:organizationId/start/:sessionId?",
       element: (
         <OrgLayout title="Start" focused>
           <ProtectedRoute>
-            <LocalModeNotice feature="AI workflow generation" />
-          </ProtectedRoute>
-        </OrgLayout>
-      ),
-      handle: { head: <HeadSeo title="Start - Savia Flows" /> },
-    },
-    {
-      // The session id survives a reload: the server replays the brief, the
-      // result, or whatever the session is in the middle of.
-      path: "/org/:organizationId/start/:sessionId",
-      element: (
-        <OrgLayout title="Start" focused>
-          <ProtectedRoute>
-            <LocalModeNotice feature="AI workflow generation" />
+            <BriefPage />
           </ProtectedRoute>
         </OrgLayout>
       ),

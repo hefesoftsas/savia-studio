@@ -52,8 +52,8 @@ const bindings = env as unknown as Bindings;
 
 const CATALOG: NodeType[] = new CloudflareNodeRegistry(
   bindings,
-  false
-).getNodeTypes();
+  false,
+).getCatalogNodeTypes();
 
 /** Delivered as bindings, since `process.env` does not cross into workerd. */
 interface EvalEnv {
@@ -85,7 +85,7 @@ const SYNTHESIS = resolveTier("synthesis", OVERRIDES);
 console.log(
   `[eval] ${RUNS} sample(s) per case, synthesis=${SYNTHESIS.provider}:${SYNTHESIS.model}${
     OVERRIDES ? " (overridden by EVAL_MODEL)" : ""
-  }`
+  }`,
 );
 
 /** Synthetic owner. Credit checks are off and the DB writes are best-effort. */
@@ -182,7 +182,7 @@ async function runSample(testCase: EvaluationCase): Promise<Sample> {
         workflowId,
         parameters,
         inputOverrides,
-        options
+        options,
       ) => {
         const outcome = await WorkflowExecutor.execute({
           workflow: {
@@ -252,7 +252,7 @@ async function runSample(testCase: EvaluationCase): Promise<Sample> {
     if (testCase.expectMentions?.length) {
       const haystack = delivered.join("\n").toLowerCase();
       const missing = testCase.expectMentions.filter(
-        (word) => !haystack.includes(word)
+        (word) => !haystack.includes(word),
       );
       if (missing.length) {
         problems.push({
@@ -326,7 +326,7 @@ function report(sample: Sample): void {
     `\n[eval] ${status} ${sample.caseId} ` +
       `(built=${sample.built} ran=${sample.ran} ` +
       `outcome=${sample.outcome ?? "?"} nodes=${sample.nodeTypes.length}` +
-      `${sample.stage ? ` broke-at=${sample.stage}` : ""})`
+      `${sample.stage ? ` broke-at=${sample.stage}` : ""})`,
   );
   if (sample.nodeTypes.length) {
     console.log(`  types: ${sample.nodeTypes.join(", ")}`);
@@ -368,7 +368,7 @@ describe("workflow generator evaluation", () => {
       // the first run of this suite is a measurement, and turning it into a
       // gate before anyone has seen the number just blocks the branch.
       expect(samples.some((sample) => sample.caseId === testCase.id)).toBe(
-        true
+        true,
       );
     }, 300_000);
   }
@@ -427,7 +427,7 @@ describe("workflow generator evaluation", () => {
             `  ${sample.caseId} [${sample.stage ?? "content"}]: ${
               sample.error ??
               sample.problems.map((problem) => problem.code).join(", ")
-            }\n    ${(sample.delivered[0] ?? "").slice(0, 400).replace(/\n/g, "\n    ")}`
+            }\n    ${(sample.delivered[0] ?? "").slice(0, 400).replace(/\n/g, "\n    ")}`,
         ),
     ].join("\n");
 

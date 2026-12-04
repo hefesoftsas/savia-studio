@@ -24,6 +24,9 @@ export function audioFormat(name: string): AudioFormat | null {
     ? (extension as AudioFormat)
     : null;
 }
+export type RecordingTextProvider = "openrouter" | "companion-runner";
+export type RecordingTranscriptionProvider = RecordingTextProvider;
+
 export type Recording = {
   id: string;
   source: "microphone" | "system" | "upload";
@@ -166,11 +169,31 @@ export class CompanionRecordingsClient {
     id: string,
     language?: string,
     retranscribe?: boolean,
+    provider?: RecordingTextProvider,
+    transcriptionProvider?: RecordingTranscriptionProvider,
   ): Promise<RecordingNotes> {
-    return this.api.post(
-      `/v1/companion/recordings/${encodeURIComponent(id)}/notes`,
-      { consent: true, language, retranscribe },
-    );
+    const path = `/v1/companion/recordings/${encodeURIComponent(id)}/notes`;
+    const body = {
+      consent: true,
+      language,
+      retranscribe,
+      provider,
+      ...(transcriptionProvider ? { transcriptionProvider } : {}),
+    };
+    if (
+      provider === "companion-runner" ||
+      transcriptionProvider === "companion-runner"
+    )
+      return this.api.request<RecordingNotes>(
+        path,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        150_000,
+      );
+    return this.api.post(path, body);
   }
   async remove(id: string): Promise<void> {
     try {

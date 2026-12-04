@@ -34,6 +34,7 @@ export interface WorkflowExecutorOptions {
     edges: any[];
   };
   userId: string;
+  saviaInferencePrincipalId?: string;
   organizationId: string;
   computeCredits: number;
   subscriptionStatus?: string;
@@ -97,6 +98,7 @@ export class WorkflowExecutor {
     const {
       workflow,
       userId,
+      saviaInferencePrincipalId,
       organizationId,
       computeCredits,
       subscriptionStatus,
@@ -157,6 +159,7 @@ export class WorkflowExecutor {
         edges: workflow.edges,
       },
       userId,
+      ...(saviaInferencePrincipalId && { saviaInferencePrincipalId }),
       organizationId,
       ...(scheduledTrigger && { scheduledTrigger }),
       computeCredits,

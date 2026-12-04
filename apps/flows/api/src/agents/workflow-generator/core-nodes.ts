@@ -100,4 +100,7 @@ export const CORE_NODE_TYPES: readonly string[] = [
    * shape that suits it has to be on the table before the model can choose it.
    */
   "agent-claude-opus-5",
+  // The workspace agent offers only OpenRouter or the authorized Companion
+  // Runner. Keep it available whenever the host binding made it register.
+  "agent-savia",
 ];

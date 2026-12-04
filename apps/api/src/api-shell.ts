@@ -1,6 +1,10 @@
 import { registerPersonalApiKeyRoutes } from "./auth/personal-api-key-routes";
 import { PersonalApiKeys } from "./auth/personal-api-keys";
 import {
+  authenticateRunnerCredential,
+  isRunnerExecutionRequest,
+} from "./companion-runner/credentials";
+import {
   registrationBridge,
   registrationReadiness,
 } from "./tenant-registration/settings-routes";
@@ -479,6 +483,23 @@ export function createApiShell(
   app.notFound((context) =>
     context.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404),
   );
+  app.use("*", async (context, next) => {
+    const bearer = context.req
+      .header("authorization")
+      ?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    if (
+      bearer?.startsWith("savia_runner_") &&
+      !isRunnerExecutionRequest(context.req.raw)
+    ) {
+      return authenticationErrorResponse(
+        new AuthenticationError(
+          "AUTHENTICATION_REQUIRED",
+          "A Companion Runner credential is limited to Runner execution routes",
+        ),
+      );
+    }
+    await next();
+  });
   installRequestResultEnvelope(app);
   configureMiddleware?.(app);
   const resolvedAuthService = authService;
@@ -702,16 +723,26 @@ export function createApiShell(
     ["/v1/public/registration", "/v1/public/registration/challenge"].includes(
       path,
     );
-  const authenticate = authenticationMiddleware(
-    db,
+  const baseAuthenticator =
     authenticator ??
       betterAuthAuthenticator(
         resolvedAuthService,
         oauthResource,
         new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
         identityBridgeKey,
-      ),
-  );
+      );
+  const runnerAwareAuthenticator: Authenticator = {
+    async recordSuccessfulUse(actor) {
+      if (actor.credential?.kind !== "companion-runner")
+        await baseAuthenticator.recordSuccessfulUse?.(actor);
+    },
+    async authenticate(request, database) {
+      const runnerActor = await authenticateRunnerCredential(request, database);
+      if (runnerActor) return runnerActor;
+      return baseAuthenticator.authenticate(request, database);
+    },
+  };
+  const authenticate = authenticationMiddleware(db, runnerAwareAuthenticator);
   app.use("/v1/*", (context, next) =>
     anonymousRegistration(context.req.path)
       ? next()

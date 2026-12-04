@@ -81,11 +81,17 @@ status when available and omits message bodies and credentials.
 See [Remote MCP](../remote-mcp.md) for connecting external clients and the
 employee discovery and invocation tools.
 
-Only platform administrators and administrators of the employee's organization
-can assign an explicit model when creating an employee or change or clear its
-model assignment when editing it. Other users
-can keep the inherited model and choose administrator-enabled alternatives in
-Pages **Ask AI**. Enabling alternatives does not change the employee's default.
+Platform administrators and administrators of the employee's organization can
+set or clear its AI provider in the **Model** tab. Choose **OpenRouter** to use
+the employee's configured model or the workspace default. Choose **Savia
+Companion Runner** to use Muse Spark 1.3 Contributor through the signed-in
+caller's connected Runner. Existing employees inherit OpenRouter until an
+administrator changes their provider.
+
+Chat's **Configured provider** option follows the employee's setting, including
+employees selected by mention. An explicit provider in chat or an explicit model
+in Pages **Ask AI** applies to that request. A Companion request needs a Runner
+with AI enabled in **My Connections**.
 
 Employee management lists each employee as a full-width row showing the name,
 @handle, status, role, access scope, knowledge-file count, and model. Selecting
@@ -105,6 +111,14 @@ Use the WhatsApp integration's task-routing settings to publish existing active
 employees. Choose a task label that describes the user's goal, audience and
 order. Customers see these labels rather than employee names; employee replies
 identify the responder. An unpublished or inactive employee is unavailable.
+
+WhatsApp uses the published employee's provider for replies. For a Companion
+employee, the WhatsApp binding owner's Runner must be connected with AI
+enabled. Companion can receive supported images, analyze PDFs, and transcribe
+audio when the Runner reports the corresponding capability. WhatsApp asks for
+a text description when it cannot process an attachment. An OpenRouter
+employee uses the configured models for media support. The optional quote
+explanation follows the employee's provider and the quote workflow's deadline.
 
 The server intersects the employee's collection grants with channel capabilities
 and the caller's current permissions. Staff numbers must be registered separately

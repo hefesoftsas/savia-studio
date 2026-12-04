@@ -483,6 +483,14 @@ it("keeps retry acknowledgement for ambiguous processing and passes session cont
   await user.click(
     screen.getByLabelText("I accept that retrying may incur another charge."),
   );
+  await user.selectOptions(
+    screen.getByLabelText("Summary provider"),
+    "companion-runner",
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Transcription provider"),
+    "companion-runner",
+  );
   await user.click(generate);
   expect(
     await screen.findByText(
@@ -496,6 +504,8 @@ it("keeps retry acknowledgement for ambiguous processing and passes session cont
         consent: true,
         retryAmbiguous: true,
         language: "es",
+        provider: "companion-runner",
+        transcriptionProvider: "companion-runner",
         retranscribe: false,
       },
     },
@@ -560,6 +570,7 @@ it("requires acknowledgement to switch transcript language", async () => {
         consent: true,
         retryAmbiguous: true,
         language: "en",
+        provider: "openrouter",
         retranscribe: true,
       },
     },

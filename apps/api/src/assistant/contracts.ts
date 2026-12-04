@@ -16,7 +16,9 @@ export type AssistantChatRequest = {
   employeeHandle?: string;
   inferEmployeeFromMentions?: boolean;
   responseMode?: "text";
+  provider?: "openrouter" | "companion-runner";
   model?: string;
+  signal?: AbortSignal;
   trustedContext?: {
     kind: "recording" | "session";
     title: string;

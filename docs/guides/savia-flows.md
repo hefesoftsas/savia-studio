@@ -27,8 +27,7 @@ The module runs a local Worker, Workflows, SQLite Durable Objects, D1, R2, KV,
 queues and the private QuickJS executor Worker. No remote bindings, AI bindings, browser rendering,
 cloud email service, container deployment, cloud cron or provider credentials
 are activated. Runtime outbound fetches are denied, including calls to other
-loopback services. Optional external integrations and AI authoring are disabled
-in the UI; their source implementations are retained for future authorized work.
+loopback services. Optional external integrations remain disabled in the UI.
 
 The imported inventory contains 1,897 files, 526 node implementation files in
 48 categories, and 24 workflow template definitions. The configured local
@@ -51,6 +50,45 @@ examples but cannot be executed successfully until their requirements are
 implemented and explicitly authorized. Container-backed language/video nodes
 are also unavailable in this Miniflare-only edition. A missing dependency is
 reported as an execution error; the module does not produce simulated results.
+
+## Generate a workflow with AI
+
+Workspace administrators can open **Workflows → Generate with AI** and choose
+**OpenRouter** or **Savia Companion Runner**. OpenRouter uses the workspace's
+existing assistant configuration. The Companion option uses the current user's
+connected desktop Runner and its OpenCode Go profile. Check **My Connections**
+in Savia before starting a generation with the Runner.
+
+The selected provider handles the brief and subsequent generation turns. If it
+is unavailable, the authoring session reports the error. Flows sends inference
+requests through the private Savia service binding. Workflow execution and
+provider requirements for individual nodes follow the workflow's configuration.
+
+## Run an AI agent in a workflow
+
+Add **Savia Agent** and select **OpenRouter** or **Companion Runner** in its
+provider input. OpenRouter uses the workspace configuration. Companion uses
+the authorized account's Runner with Muse Spark 1.3 Contributor. Flows executes
+the agent's configured tools and sends their results back to the selected
+provider. A disconnected Runner causes the agent step to fail. Model token
+counts appear in the step output. Provider usage belongs to the configured
+provider account, while Flows records its standard execution credit.
+
+The node picker and workflow generator offer the AI nodes that the installation
+can run. A local installation without legacy model bindings uses **Savia Agent**
+for new AI workflows. Previously saved workflows keep their existing node
+definitions, so they can still be opened and edited.
+
+Short workflow briefs reserve the output budget for JSON by setting reasoning
+effort to `none` with DeepSeek V4 Flash on OpenRouter. Draft synthesis and agent
+tool calls use the configured model's usual settings.
+
+For a scheduled workflow, a workspace manager must enable the saved workflow
+from Savia. That action authorizes the manager's account for inference only.
+Flows verifies that the manager still has access at each scheduled dispatch.
+After editing the workflow, enable it again to authorize the new definition.
+If it already shows as enabled, disable it and then enable it again from Savia.
+When using Companion, keep that manager's Runner connected in **My Connections**.
 
 JavaScript nodes, JSON transforms, the calculator and agent code mode use a
 fresh QuickJS guest for each call. The guest receives at most 256 KiB of source,

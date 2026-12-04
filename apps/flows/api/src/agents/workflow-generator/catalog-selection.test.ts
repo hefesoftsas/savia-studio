@@ -1,6 +1,9 @@
-import type { NodeType } from "@savia/flows-types";
+import type { Node, NodeType } from "@savia/flows-types";
+import { SaviaAgentNode } from "@savia/flows-runtime/nodes/agent/savia-agent-node";
 import { describe, expect, it } from "vitest";
 
+import type { Bindings } from "../../context";
+import { CloudflareNodeRegistry } from "../../runtime/cloudflare-node-registry";
 import { workflowTemplates } from "../../templates";
 import { pseudoNodeTypes } from "./ai-nodes";
 import { selectCandidates } from "./catalog-selection";
@@ -9,11 +12,12 @@ import type { Requirement } from "./eval/benchmark-cases";
 import { BENCHMARK_CASES, COVERAGE_CASES } from "./eval/benchmark-cases";
 import {
   CONNECTED_PROVIDERS,
+  DEPLOYMENT_BINDINGS,
   DEPLOYMENT_CATALOG,
   OFFERABLE_RESOURCES,
 } from "./eval/deployment";
 import { EVALUATION_CASES } from "./eval/evaluation-cases";
-import { templateToEmitFormat } from "./template-examples";
+import { selectExamples, templateToEmitFormat } from "./template-examples";
 
 /**
  * Can the model even see the nodes it would need?
@@ -69,9 +73,17 @@ function isInjected(type: string): boolean {
  *   keyword ranker did not surface it inside the cap. That is the failure worth
  *   gating, and it is invisible until the two cases are separated.
  */
-const ELIGIBLE = filterEligible([...CATALOG, ...pseudoNodeTypes()], {
-  connectedProviders: CONNECTED,
-}).byType;
+const ELIGIBLE = filterEligible(
+  [
+    ...CATALOG,
+    ...(CATALOG.some((nodeType) => nodeType.type === "cloudflare-model")
+      ? pseudoNodeTypes()
+      : []),
+  ],
+  {
+    connectedProviders: CONNECTED,
+  },
+).byType;
 
 /**
  * Retrieval misses that exist today, recorded rather than hidden.
@@ -115,7 +127,7 @@ describe("the catalog offers what a correct answer needs", () => {
   for (const testCase of BENCHMARK_CASES) {
     it(`offers the node types "${testCase.templateId}" is built from`, () => {
       const template = workflowTemplates.find(
-        (entry) => entry.id === testCase.templateId
+        (entry) => entry.id === testCase.templateId,
       );
       if (!template) {
         throw new Error(`No template "${testCase.templateId}"`);
@@ -128,7 +140,7 @@ describe("the catalog offers what a correct answer needs", () => {
         ...new Set(
           templateToEmitFormat(template)
             .nodes.map((node) => node.type)
-            .filter((type) => !isInjected(type) && ELIGIBLE.has(type))
+            .filter((type) => !isInjected(type) && ELIGIBLE.has(type)),
         ),
       ];
 
@@ -139,7 +151,7 @@ describe("the catalog offers what a correct answer needs", () => {
 
       expect(
         needed.filter((type) => !offered.has(type)).sort(),
-        `"${testCase.prompt}" — these are eligible, the shipped template is built from them, and retrieval did not surface them`
+        `"${testCase.prompt}" — these are eligible, the shipped template is built from them, and retrieval did not surface them`,
       ).toEqual([...(KNOWN_RETRIEVAL_GAPS[testCase.templateId] ?? [])].sort());
     });
   }
@@ -154,12 +166,14 @@ describe("the catalog offers what a correct answer needs", () => {
  */
 function unmetBy(
   offered: ReadonlySet<string>,
-  requirements: readonly Requirement[] = []
+  requirements: readonly Requirement[] = [],
 ): string[] {
   return requirements
     .filter(
       (requirement) =>
-        !requirement.anyOf.some((type) => offered.has(type) || isInjected(type))
+        !requirement.anyOf.some(
+          (type) => offered.has(type) || isInjected(type),
+        ),
     )
     .map((requirement) => requirement.capability);
 }
@@ -187,7 +201,7 @@ describe("the catalog offers every capability a coverage case requires", () => {
 
       expect(
         unmetBy(offered, requirements),
-        `"${testCase.prompt}" — the case needs these and retrieval offered nothing that does them`
+        `"${testCase.prompt}" — the case needs these and retrieval offered nothing that does them`,
       ).toEqual(KNOWN_CAPABILITY_GAPS[testCase.id] ?? []);
     });
   }
@@ -247,7 +261,7 @@ describe("dynamic pseudo-node descriptions", () => {
 
     expect(image.type).toBe("ai-image");
     expect(image.description).toContain(
-      "Generate an image from a text description."
+      "Generate an image from a text description.",
     );
     expect(image.description).toContain("rectified flow transformer");
   });
@@ -259,8 +273,97 @@ describe("dynamic pseudo-node descriptions", () => {
     ]);
 
     expect(withoutCatalog[0].description).toBe(
-      "Generate an image from a text description."
+      "Generate an image from a text description.",
     );
     expect(withUnrelated[0].description).toBe(withoutCatalog[0].description);
+  });
+});
+
+describe("Workers AI catalog availability", () => {
+  it("withholds the legacy nodes and pseudo stand-ins when no binding exists", () => {
+    const registry = new CloudflareNodeRegistry(
+      {
+        ...DEPLOYMENT_BINDINGS,
+        AI: undefined as unknown as Bindings["AI"],
+      },
+      false,
+    );
+    const visible = registry.getCatalogNodeTypes();
+    const visibleTypes = new Set(visible.map((nodeType) => nodeType.type));
+
+    expect(visibleTypes.has("cloudflare-model")).toBe(false);
+    expect(visibleTypes.has("cloudflare-gateway-model")).toBe(false);
+    expect(
+      registry
+        .getNodeTypes()
+        .some(
+          (nodeType) =>
+            nodeType.type === "cloudflare-model" ||
+            nodeType.type === "cloudflare-gateway-model",
+        ),
+    ).toBe(true);
+    expect(
+      registry.createExecutableNode({
+        id: "legacy-model",
+        name: "Legacy model",
+        type: "cloudflare-model",
+        position: { x: 0, y: 0 },
+        inputs: [],
+        outputs: [],
+      } satisfies Node),
+    ).toBeDefined();
+
+    const { candidates } = selectCandidates(
+      "generate an image and transcribe audio",
+      visible,
+      { connectedProviders: CONNECTED },
+    );
+    const offered = new Set(candidates.map((nodeType) => nodeType.type));
+    expect(offered.has("ai-image")).toBe(false);
+    expect(offered.has("ai-transcribe")).toBe(false);
+
+    const examples = selectExamples("generate an image", 2, false);
+    const exampleTypes = examples.flatMap((template) =>
+      templateToEmitFormat(template).nodes.map((node) => node.type),
+    );
+    expect(exampleTypes).not.toContain("ai-image");
+    expect(exampleTypes).not.toContain("ai-transcribe");
+  });
+
+  it("keeps Savia Agent available with both approved providers", () => {
+    const { candidates } = selectCandidates(
+      "use Savia Agent to summarize the report",
+      [SaviaAgentNode.nodeType],
+      { connectedProviders: CONNECTED },
+    );
+    const agent = candidates.find(
+      (nodeType) => nodeType.type === "agent-savia",
+    );
+    const provider = agent?.inputs.find(
+      (input) => input.name === "inference_provider",
+    );
+
+    expect(provider?.enum).toEqual(["openrouter", "companion-runner"]);
+  });
+
+  it("strict local catalog keeps Savia Agent and hides other AI node types", () => {
+    const registry = new CloudflareNodeRegistry(
+      {
+        ...DEPLOYMENT_BINDINGS,
+        AI: undefined as unknown as Bindings["AI"],
+        SAVIA_FLOWS_LOCAL_ONLY: "true",
+        SAVIA_HOST: {
+          fetch: async () => new Response("{}"),
+        } as unknown as Fetcher,
+        SAVIA_FLOWS_BRIDGE_SECRET: "test",
+      },
+      false,
+    );
+    const aiTypes = registry
+      .getCatalogNodeTypes()
+      .filter((nodeType) => nodeType.tags?.includes("AI"))
+      .map((nodeType) => nodeType.type);
+
+    expect(aiTypes).toEqual(["agent-savia"]);
   });
 });

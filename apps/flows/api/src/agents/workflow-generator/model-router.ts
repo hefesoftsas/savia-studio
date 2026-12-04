@@ -5,6 +5,7 @@ import { callAgentLLM } from "../../durable-objects/agent-llm";
 import type { ModelTier } from "./config";
 import { GENERATOR_MAX_TOKENS, GENERATOR_MODELS } from "./config";
 import type { GenerateCall, GenerateResult } from "./llm";
+import { callSaviaInference, type SaviaInferenceProvider } from "./savia-inference-client";
 
 /**
  * The one place a tiered `GenerateCall` becomes a real model call.
@@ -28,6 +29,12 @@ export interface ModelOverride {
 }
 
 export type ModelOverrides = Partial<Record<ModelTier, ModelOverride>>;
+
+interface SaviaInferenceRoute {
+  provider: SaviaInferenceProvider;
+  userId: string;
+  organizationId: string;
+}
 
 const PROVIDERS: ReadonlySet<string> = new Set([
   "anthropic",
@@ -88,10 +95,20 @@ export function resolveTier(
  */
 export function createModelRouter(
   env: Bindings,
-  overrides?: ModelOverrides
+  overrides?: ModelOverrides,
+  inference?: SaviaInferenceRoute,
 ): (call: GenerateCall) => Promise<GenerateResult> {
   return async (call: GenerateCall) => {
     const tierName = call.tier ?? "synthesis";
+    if (inference) {
+      return callSaviaInference(env, {
+        provider: inference.provider,
+        system: call.system,
+        messages: call.messages,
+        ...(call.schema ? { schema: call.schema } : {}),
+        maxTokens: GENERATOR_MAX_TOKENS[tierName],
+      }, { principalId: inference.userId, tenant: inference.organizationId });
+    }
     const { provider, model } = resolveTier(tierName, overrides);
 
     const response = await callAgentLLM(env, {

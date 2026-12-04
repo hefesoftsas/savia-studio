@@ -1,5 +1,7 @@
 import type { ApiClient } from "./api-client";
 
+export type EmployeeInferenceProvider = "openrouter" | "companion-runner";
+
 export type VirtualEmployee = {
   id: string;
   agencyId: number | null;
@@ -11,6 +13,7 @@ export type VirtualEmployee = {
   systemPrompt: string;
   allowedCollections: string[];
   model: string | null;
+  inferenceProvider?: EmployeeInferenceProvider | null;
   status: "active" | "inactive";
   createdAt: string;
   updatedAt: string;
@@ -39,6 +42,7 @@ export type CreateVirtualEmployeeInput = {
   systemPrompt: string;
   allowedCollections?: string[];
   model?: string | null;
+  inferenceProvider?: EmployeeInferenceProvider | null;
   status?: "active" | "inactive";
 };
 

@@ -1,6 +1,10 @@
 import type { CloudflareModelInfo, NodeType } from "@savia/flows-types";
 
-import { pseudoNodeTypes } from "./ai-nodes";
+import {
+  hasWorkersAiCapability,
+  pseudoNodeTypes,
+  WORKERS_AI_PSEUDO_TYPES,
+} from "./ai-nodes";
 import { MAX_CANDIDATE_NODE_TYPES, WITHHELD_RELEVANCE_RATIO } from "./config";
 import { CORE_NODE_TYPES } from "./core-nodes";
 import type { Ineligible } from "./eligibility";
@@ -61,7 +65,7 @@ export interface SelectCandidatesOptions {
 export function selectCandidates(
   query: string,
   nodeTypes: NodeType[],
-  options: SelectCandidatesOptions
+  options: SelectCandidatesOptions,
 ): CandidateSelection {
   const {
     connectedProviders,
@@ -71,14 +75,18 @@ export function selectCandidates(
     modelCatalog,
   } = options;
 
-  const withPseudo = [...nodeTypes, ...pseudoNodeTypes(modelCatalog)];
+  const workersAiAvailable = hasWorkersAiCapability(nodeTypes);
+  const withPseudo = [
+    ...nodeTypes,
+    ...(workersAiAvailable ? pseudoNodeTypes(modelCatalog) : []),
+  ];
   const { eligible, byType, withheld, unconnected } = filterEligible(
     withPseudo,
     {
       connectedProviders,
       availableProviders,
       offerableResources: offerable,
-    }
+    },
   );
 
   /**
@@ -101,7 +109,7 @@ export function selectCandidates(
   const withheldByType = new Map(withheld.map((entry) => [entry.type, entry]));
   const allRanked = scoreNodeTypes(
     query,
-    withPseudo.filter((nodeType) => !nodeType.trigger && !nodeType.responder)
+    withPseudo.filter((nodeType) => !nodeType.trigger && !nodeType.responder),
   );
   const topScore = allRanked[0]?.score ?? 0;
 
@@ -117,6 +125,7 @@ export function selectCandidates(
 
   const chosen = new Map(ranked.map((nt) => [nt.type, nt]));
   for (const type of [...required, ...CORE_NODE_TYPES]) {
+    if (!workersAiAvailable && WORKERS_AI_PSEUDO_TYPES.has(type)) continue;
     if (chosen.has(type)) continue;
     const nodeType = byType.get(type);
     if (nodeType) chosen.set(type, nodeType);

@@ -4,7 +4,10 @@ import type {
   NodeType,
   WorkflowTrigger,
 } from "@savia/flows-types";
-import { RESOURCE_FAMILY_NOUNS, TRIGGER_TO_NODE_TYPES } from "@savia/flows-utils";
+import {
+  RESOURCE_FAMILY_NOUNS,
+  TRIGGER_TO_NODE_TYPES,
+} from "@savia/flows-utils";
 import { describe, expect, it } from "vitest";
 
 import type { Bindings } from "../../../context";
@@ -72,13 +75,15 @@ const bindings: Bindings = {
 
 const CATALOG: NodeType[] = new CloudflareNodeRegistry(
   bindings,
-  false
-).getNodeTypes();
+  false,
+).getCatalogNodeTypes();
 
 /** Everything that exists, including the curated stand-ins. */
 const REGISTERED: ReadonlySet<string> = new Set([
   ...CATALOG.map((nodeType) => nodeType.type),
-  ...pseudoNodeTypes().map((nodeType) => nodeType.type),
+  ...(CATALOG.some((nodeType) => nodeType.type === "cloudflare-model")
+    ? pseudoNodeTypes().map((nodeType) => nodeType.type)
+    : []),
 ]);
 
 /**
@@ -109,11 +114,11 @@ const NOT_IDENTIFIERS: ReadonlySet<string> = new Set([
 
 /** Trigger kinds are identifier-shaped too, and they are platform facts. */
 const TRIGGER_KEYS: ReadonlySet<string> = new Set(
-  Object.keys(TRIGGER_TO_NODE_TYPES)
+  Object.keys(TRIGGER_TO_NODE_TYPES),
 );
 
 const FAMILY_KEYS: ReadonlySet<string> = new Set(
-  Object.keys(RESOURCE_FAMILY_NOUNS)
+  Object.keys(RESOURCE_FAMILY_NOUNS),
 );
 
 const RESOURCES: Parameters<typeof buildGroundingContext>[0]["orgResources"] = {
@@ -207,7 +212,7 @@ function namedIdentifiers(prompt: string): string[] {
       !TRIGGER_KEYS.has(token) &&
       !FAMILY_KEYS.has(token) &&
       token !== TRIGGER_NODE_ID &&
-      token !== RESPONDER_NODE_ID
+      token !== RESPONDER_NODE_ID,
   );
 }
 
@@ -231,11 +236,11 @@ describe("the sweep is looking at something", () => {
 describe("no prompt names a node type that does not exist", () => {
   it.each(PROMPTS)("$id", ({ prompt }) => {
     const unknown = namedIdentifiers(prompt).filter(
-      (type) => !REGISTERED.has(type)
+      (type) => !REGISTERED.has(type),
     );
     expect(
       unknown.sort(),
-      "named in a prompt and absent from the registry"
+      "named in a prompt and absent from the registry",
     ).toEqual([]);
   });
 });
@@ -253,7 +258,7 @@ describe("no prompt names a node type the model might not be shown", () => {
       .filter((type) => !PINNED.has(type));
     expect(
       unpinned.sort(),
-      "named in a prompt but not pinned into every catalog"
+      "named in a prompt but not pinned into every catalog",
     ).toEqual([]);
   });
 });
@@ -264,7 +269,7 @@ describe("the trigger section describes what the server will inject", () => {
     for (const [trigger, typeIds] of Object.entries(TRIGGER_TO_NODE_TYPES)) {
       if (typeIds.length === 0) continue;
       expect(triggers, `${trigger} is offered but never described`).toContain(
-        `"${trigger}"`
+        `"${trigger}"`,
       );
     }
   });
@@ -274,7 +279,7 @@ describe("the trigger section describes what the server will inject", () => {
     // catalog projection renders it derived two hundred lines away — so the
     // rule and the rendering can disagree without anything failing.
     const nodeType = CATALOG.find(
-      (entry) => entry.type === "var-string-template"
+      (entry) => entry.type === "var-string-template",
     );
     expect(nodeType?.dynamicInputs).toBeDefined();
     expect(PROMPTS[0].prompt).toContain(`${nodeType?.dynamicInputs?.prefix}_1`);

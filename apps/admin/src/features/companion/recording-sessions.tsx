@@ -11,6 +11,11 @@ import {
 } from "react";
 import { AudioLines, Download, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { ApiClient } from "@/api/api-client";
+import type {
+  RecordingTextProvider,
+  RecordingTranscriptionProvider,
+} from "./client";
+import { RecordingSummaryProvider } from "./recording-summary-provider";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
   getSessionGeneration,
@@ -348,6 +353,16 @@ function SessionDetail({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
   const [language, setLanguage] = useState(initial.job.language ?? "auto");
+  const [provider, setProvider] = useState<RecordingTextProvider>(
+    initial.job.provider ?? "openrouter",
+  );
+  const [transcriptionProvider, setTranscriptionProvider] =
+    useState<RecordingTranscriptionProvider>(
+      initial.job.transcriptionProvider ?? "openrouter",
+    );
+  const [transcriptionProviderExplicit, setTranscriptionProviderExplicit] =
+    useState(initial.job.transcriptionProvider === "companion-runner");
+  const transcriptionProviderTouched = useRef(false);
   const [retranscribeAck, setRetranscribeAck] = useState(false);
   const inFlight = useRef(false),
     mounted = useRef(true);
@@ -362,6 +377,12 @@ function SessionDetail({
   useEffect(() => {
     if (!editing) setDraftName(session.name);
   }, [session.name, editing]);
+  useEffect(() => {
+    if (transcriptionProviderTouched.current) return;
+    const savedProvider = session.job.transcriptionProvider ?? "openrouter";
+    setTranscriptionProvider(savedProvider);
+    setTranscriptionProviderExplicit(savedProvider === "companion-runner");
+  }, [session.job.transcriptionProvider]);
   const running = active(session);
   const hasTranscript = Object.values(session.job.transcripts).some((item) =>
     item.text.trim(),
@@ -370,6 +391,10 @@ function SessionDetail({
   const currentJobLanguage = session.job.language ?? "auto";
   const switchLanguage =
     savedTranscripts > 0 && language !== currentJobLanguage;
+  const needsTranscription =
+    savedTranscripts <
+      Math.max(session.chunks.length, session.job.totalChunks) ||
+    (switchLanguage && retranscribeAck);
   useEffect(() => {
     const abort = new AbortController();
     let pendingRevision: number | undefined;
@@ -420,14 +445,18 @@ function SessionDetail({
     setBusy(true);
     setError(false);
     try {
+      const processArgs = [
+        session.id,
+        retry,
+        language,
+        switchLanguage && retranscribeAck,
+        provider,
+      ] as const;
       const next = cancel
         ? await client.cancel(session.id)
-        : await client.process(
-            session.id,
-            retry,
-            language,
-            switchLanguage && retranscribeAck,
-          );
+        : await (transcriptionProviderExplicit
+            ? client.process(...processArgs, transcriptionProvider)
+            : client.process(...processArgs));
       if (mounted.current) {
         detailRevision.current++;
         setSession(next);
@@ -719,6 +748,23 @@ function SessionDetail({
                   ))}
                 </select>
               </label>
+              {needsTranscription && (
+                <RecordingSummaryProvider
+                  label="Transcription provider"
+                  value={transcriptionProvider}
+                  onChange={(value) => {
+                    transcriptionProviderTouched.current = true;
+                    setTranscriptionProvider(value);
+                    setTranscriptionProviderExplicit(true);
+                  }}
+                  disabled={busy}
+                />
+              )}
+              <RecordingSummaryProvider
+                value={provider}
+                onChange={setProvider}
+                disabled={busy}
+              />
               {switchLanguage && (
                 <>
                   <p className="text-sm text-muted-foreground">

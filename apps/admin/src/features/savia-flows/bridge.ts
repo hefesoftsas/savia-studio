@@ -219,6 +219,10 @@ export function createSaviaFlowsHostBridge(options: {
     const tenantPathMatch = path.match(/^\/tenant:(\d+)(?:\/|$)/);
     if (
       pending.has(id) ||
+      (socket &&
+        !/^\/tenant:(?:0|[1-9]\d*)\/(?:ws|generate)\/[A-Za-z0-9_-]{1,128}$/.test(
+          path,
+        )) ||
       (tenantPathMatch && Number(tenantPathMatch[1]) !== options.tenantId)
     ) {
       post({
@@ -237,12 +241,11 @@ export function createSaviaFlowsHostBridge(options: {
       return;
     }
     if (
-      (!socket &&
-        (/^\/admin(?:\/|$)/.test(path) ||
-          /^\/auth\/(?:login|refresh|logout)(?:\/|$)/.test(path) ||
-          (/\/integrations(?:\/|$)/.test(path) &&
-            !["GET", "HEAD"].includes(method)))) ||
-      (socket && /\/generate\//.test(path))
+      !socket &&
+      (/^\/admin(?:\/|$)/.test(path) ||
+        /^\/auth\/(?:login|refresh|logout)(?:\/|$)/.test(path) ||
+        (/\/integrations(?:\/|$)/.test(path) &&
+          !["GET", "HEAD"].includes(method)))
     ) {
       post({
         id,
