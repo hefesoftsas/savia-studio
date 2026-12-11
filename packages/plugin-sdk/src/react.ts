@@ -13,20 +13,28 @@ import type {
   PluginCollection,
   PluginCollectionListOptions,
   PluginRecordPage,
+  PluginRenderContext,
 } from "./index";
 import { definePlugin } from "./index";
 import { PluginLocaleProvider } from "@savia/studio-shared/plugin-locale-react";
 
-export type PluginReactProps = { savia: PluginApi };
+export type PluginReactProps = {
+  savia: PluginApi;
+  context?: PluginRenderContext;
+};
 
 /** Mount a React component as a plugin entry and reusable panel renderer. */
 export function defineReactPlugin(Component: ComponentType<PluginReactProps>) {
-  const mount = (element: HTMLElement, savia: PluginApi): (() => void) => {
+  const mount = (
+    element: HTMLElement,
+    savia: PluginApi,
+    context?: PluginRenderContext,
+  ): (() => void) => {
     const root = createRoot(element);
     root.render(
       createElement(PluginLocaleProvider, {
         locale: savia.i18n?.locale ?? "es",
-        children: createElement(Component, { savia }),
+        children: createElement(Component, { savia, context }),
       }),
     );
     return () => root.unmount();

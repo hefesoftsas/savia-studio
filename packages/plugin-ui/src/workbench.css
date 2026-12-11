@@ -530,26 +530,31 @@
   margin-top: 0;
 }
 
-.iw-record-lookup-current {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+.iw-record-lookup-control {
+  position: relative;
+}
+
+.iw-record-lookup-control:has(.iw-record-lookup-clear) input {
+  padding-inline-end: 2.75rem;
+}
+
+.iw-record-lookup-control .iw-record-lookup-clear {
+  position: absolute;
+  inset-inline-end: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--iw-muted);
-  font-size: 0.75rem;
-  margin-top: 0.4rem;
-  overflow-wrap: anywhere;
 }
 
-.iw-record-lookup-current strong {
+.iw-record-lookup-control .iw-record-lookup-clear:hover {
+  background: var(--iw-soft);
   color: var(--iw-ink);
-  font-weight: 550;
-}
-
-.iw-record-lookup-current button {
-  min-height: 28px;
-  padding: 0.2rem 0.5rem;
-  font-size: 0.75rem;
 }
 
 .iw-record-lookup-results {

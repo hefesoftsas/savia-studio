@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import type { PluginApi, PluginCollection } from "../src/index";
-import { useRecord } from "../src/react";
+import { defineReactPlugin, useRecord } from "../src/react";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -13,6 +13,40 @@ function deferred<T>() {
 }
 
 describe("plugin React hooks", () => {
+  it("provides the declared screen to React pages and their record panels", async () => {
+    (
+      globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT: boolean;
+      }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+    const context = {
+      kind: "screen",
+      id: "overview",
+      path: "reports/overview",
+    } as const;
+    const savia = {} as PluginApi;
+    const plugin = defineReactPlugin(
+      ({ context }: { savia: PluginApi; context?: unknown }) =>
+        createElement("p", null, JSON.stringify(context)),
+    );
+    const page = document.createElement("div");
+    const panel = document.createElement("div");
+    let releasePage: (() => void) | undefined;
+    let releasePanel: (() => void) | undefined;
+
+    await act(async () => {
+      releasePage = plugin.render(page, savia, context);
+      releasePanel = plugin.renderPanel(panel, savia, context);
+    });
+    expect(page.textContent).toBe(JSON.stringify(context));
+    expect(panel.textContent).toBe(JSON.stringify(context));
+
+    await act(async () => {
+      releasePage?.();
+      releasePanel?.();
+    });
+  });
+
   it("clears old data and ignores an older response after collection changes", async () => {
     (
       globalThis as typeof globalThis & {

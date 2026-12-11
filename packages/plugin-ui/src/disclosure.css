@@ -1,0 +1,75 @@
+.iw-disclosure {
+  min-inline-size: 0;
+  border-block-end: 1px solid var(--border);
+}
+.iw-disclosure > summary,
+.iw-disclosure > button.iw-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-block-size: 2.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius, 0.5rem);
+  color: var(--foreground);
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.iw-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.iw-disclosure > summary::after,
+.iw-disclosure > button.iw-disclosure-trigger::after {
+  content: "";
+  flex: none;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  margin-inline: 0.25rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  color: var(--muted-foreground);
+  transform: translateY(-0.15rem) rotate(45deg);
+}
+.iw-disclosure[open] > summary::after,
+.iw-disclosure > button.iw-disclosure-trigger[aria-expanded="true"]::after {
+  color: var(--primary);
+  transform: translateY(0.15rem) rotate(225deg);
+}
+.iw-disclosure > summary:hover,
+.iw-disclosure > button.iw-disclosure-trigger:hover:not(:disabled) {
+  background: var(--muted);
+}
+.iw-disclosure > summary:focus-visible,
+.iw-disclosure > button.iw-disclosure-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.iw-disclosure > button.iw-disclosure-trigger {
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  white-space: normal;
+}
+.iw-disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-inline-size: 0;
+  padding: 0.5rem 0.75rem 0.875rem;
+}
+
+.iw-disclosure-content :is(input, select, textarea) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+:where(.iw-disclosure-content) fieldset,
+fieldset.iw-disclosure-content {
+  min-inline-size: 0;
+  margin-inline: 0;
+  border: 0;
+}

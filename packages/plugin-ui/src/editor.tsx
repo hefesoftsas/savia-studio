@@ -334,6 +334,14 @@ export function RecordEditor({
                         fieldKey={field.key}
                         label={field.label}
                         mapping={field.lookupConfig}
+                        allowManual={field.allowManualLookup}
+                        onManualValueChange={(label) =>
+                          setValues((current) => ({
+                            ...current,
+                            [field.key]: label,
+                            [field.lookupConfig!.idField]: null,
+                          }))
+                        }
                         snapshot={String(values[field.key] ?? "")}
                         referenceId={String(
                           values[field.lookupConfig.idField] ?? "",

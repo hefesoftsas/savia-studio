@@ -1175,20 +1175,24 @@ export function CustomPluginFrame({
                 }
                 if (message.type === "close") requestClose();
                 if (message.type === "focus-host") closeRef.current?.focus();
+                if (message.type !== "complete") return;
+                const result = message.result as PluginPanelResult | undefined;
                 if (
-                  message.type === "complete" &&
-                  (message.result as PluginPanelResult)?.status === "saved"
-                )
+                  result?.status === "applied" &&
+                  active.request.params.data !== undefined &&
+                  typeof result.data === "string" &&
+                  result.data.length <= 2048
+                ) {
+                  finishPanel({ status: "applied", data: result.data });
+                }
+                if (result?.status === "saved")
                   finishPanel({
                     status: "saved",
-                    ...((message.result as PluginPanelResult).persistence ===
-                    "local"
-                      ? {
-                          persistence: "local",
-                          mutationId: (message.result as PluginPanelResult)
-                            .mutationId,
-                        }
-                      : {}),
+                    ...(result.persistence === "local"
+                      ? { persistence: "local", mutationId: result.mutationId }
+                      : result.persistence === "server"
+                        ? { persistence: "server" }
+                        : {}),
                   });
               },
             }}

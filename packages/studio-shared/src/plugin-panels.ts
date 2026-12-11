@@ -1,9 +1,27 @@
 export type PluginPanelRequest = {
   view: "record-editor";
   title: string;
-  params: { recordId?: string; mode?: "details" | "payment" };
+  params: {
+    recordId?: string;
+    mode?: "details" | "payment";
+    /** An identifier interpreted by this plugin's own panel renderer. */
+    editor?: string;
+    /** Transient input for the selected renderer. */
+    data?: string;
+  };
 };
-export type PluginPanelResult = { status: "saved" | "cancelled"; persistence?: "local" | "server"; mutationId?: string };
+export type PluginPanelResult =
+  | {
+      status: "saved" | "cancelled";
+      persistence?: "local" | "server";
+      mutationId?: string;
+    }
+  | {
+      status: "applied";
+      data: string;
+      persistence?: never;
+      mutationId?: never;
+    };
 export type PluginPanelState = { dirty: boolean; busy: boolean };
 export type PluginPanelContext = {
   panelId: string;
@@ -31,7 +49,11 @@ export function parsePanelRequest(value: unknown): PluginPanelRequest | null {
   if (!v.params || typeof v.params !== "object" || Array.isArray(v.params))
     return null;
   const p = v.params as Record<string, unknown>;
-  if (Object.keys(p).some((k) => !["recordId", "mode"].includes(k)))
+  if (
+    Object.keys(p).some(
+      (k) => !["recordId", "mode", "editor", "data"].includes(k),
+    )
+  )
     return null;
   if (
     p.recordId !== undefined &&
@@ -41,6 +63,16 @@ export function parsePanelRequest(value: unknown): PluginPanelRequest | null {
   )
     return null;
   if (p.mode !== undefined && p.mode !== "details" && p.mode !== "payment")
+    return null;
+  if (
+    p.editor !== undefined &&
+    (typeof p.editor !== "string" || !/^[a-z][a-z0-9-]{0,47}$/.test(p.editor))
+  )
+    return null;
+  if (
+    p.data !== undefined &&
+    (!p.editor || typeof p.data !== "string" || p.data.length > 2048)
+  )
     return null;
   if (JSON.stringify(v).length > 4096) return null;
   return {
@@ -54,7 +86,10 @@ export function parsePanelRequest(value: unknown): PluginPanelRequest | null {
 export function connectPluginPanelHost(
   win: Window,
   panelExpected: boolean,
-  options?: { standby?: boolean; onChange?: (api: PluginPanelApi | null) => void },
+  options?: {
+    standby?: boolean;
+    onChange?: (api: PluginPanelApi | null) => void;
+  },
 ): Promise<PluginPanelApi | undefined> {
   return new Promise((resolve, reject) => {
     const nonce = win.crypto.randomUUID();
@@ -126,20 +161,36 @@ export function connectPluginPanelHost(
           return;
         }
         if (!initialized || m.session !== session) return;
-        if (options?.standby && m.type === "activate" && !context &&
-            typeof m.panel?.panelId === "string" && m.panel.panelId &&
-            m.panel.request?.view === "record-editor") {
+        if (
+          options?.standby &&
+          m.type === "activate" &&
+          !context &&
+          typeof m.panel?.panelId === "string" &&
+          m.panel.panelId &&
+          m.panel.request?.view === "record-editor"
+        ) {
           context = m.panel;
           options.onChange?.(handlers.snapshot(context!));
         }
-        if (options?.standby && m.type === "deactivate" && context && m.panelId === context.panelId) {
+        if (
+          options?.standby &&
+          m.type === "deactivate" &&
+          context &&
+          m.panelId === context.panelId
+        ) {
           context = null;
           options.onChange?.(null);
         }
         if (m.type === "result" && pending && m.id === pending.id) {
           const slot = pending;
           pending = undefined;
-          if (m.result?.status === "saved" || m.result?.status === "cancelled")
+          if (
+            m.result?.status === "saved" ||
+            m.result?.status === "cancelled" ||
+            (m.result?.status === "applied" &&
+              typeof m.result.data === "string" &&
+              m.result.data.length <= 2048)
+          )
             slot.resolve(m.result);
           else slot.reject(new Error("Panel unavailable."));
         }
@@ -154,20 +205,29 @@ export function connectPluginPanelHost(
           panel: activation,
           openPanel: api.openPanel,
           setPanelState(state) {
-            if (!disposed && context === activation) handlers.send("state", { panelId: activation.panelId, state });
+            if (!disposed && context === activation)
+              handlers.send("state", { panelId: activation.panelId, state });
           },
           requestClose() {
-            if (!disposed && context === activation) handlers.send("close", { panelId: activation.panelId });
+            if (!disposed && context === activation)
+              handlers.send("close", { panelId: activation.panelId });
           },
           completePanel(result) {
-            if (!disposed && context === activation) handlers.send("complete", { panelId: activation.panelId, result });
+            if (!disposed && context === activation)
+              handlers.send("complete", {
+                panelId: activation.panelId,
+                result,
+              });
           },
         };
       },
       dispose() {
         if (disposed) return;
         disposed = true;
-        if (context) { context = null; options?.onChange?.(null); }
+        if (context) {
+          context = null;
+          options?.onChange?.(null);
+        }
         win.clearTimeout(timer);
         win.removeEventListener("message", handlers.onMessage);
         win.document.removeEventListener("keydown", handlers.onKey, true);

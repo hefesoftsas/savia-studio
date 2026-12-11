@@ -5,10 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./button": "./src/button.tsx",
     "./workbench": "./src/workbench.tsx",
     "./editor": "./src/editor.tsx",
     "./hosted-editor": "./src/hosted-record-editor.tsx",
     "./record-picker": "./src/record-lookup.tsx",
+    "./disclosure": "./src/disclosure.tsx",
+    "./file-input": "./src/file-input.tsx",
     "./integrations": "./src/integrations.tsx",
     "./data": "./src/data.ts",
     "./schema": "./src/schema.ts",
@@ -22,6 +25,7 @@
   },
   "dependencies": {
     "@savia/studio-shared": "workspace:*",
+    "lucide-react": "^1.39.0",
     "react": "^19.2.8"
   },
   "devDependencies": {

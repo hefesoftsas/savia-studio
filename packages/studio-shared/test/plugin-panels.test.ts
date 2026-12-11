@@ -4,7 +4,15 @@ it("accepts a bounded editor request", () => {
   const request = {
     view: "record-editor",
     title: "Account",
-    params: { recordId: "123", mode: "payment" },
+    params: { recordId: "123", mode: "payment", editor: "policy-terms" },
+  };
+  expect(parsePanelRequest(request)).toEqual(request);
+});
+it("accepts transient data for a named panel editor", () => {
+  const request = {
+    view: "record-editor",
+    title: "Filters",
+    params: { editor: "filters", data: '{"status":"active"}' },
   };
   expect(parsePanelRequest(request)).toEqual(request);
 });
@@ -24,6 +32,18 @@ it.each([
     params: { recordId: "x".repeat(257) },
   },
   { view: "record-editor", title: "Account", params: { mode: "delete" } },
+  { view: "record-editor", title: "Account", params: { editor: "../policy" } },
+  { view: "record-editor", title: "Filters", params: { data: "{}" } },
+  {
+    view: "record-editor",
+    title: "Filters",
+    params: { editor: "filters", data: {} },
+  },
+  {
+    view: "record-editor",
+    title: "Filters",
+    params: { editor: "filters", data: "x".repeat(2049) },
+  },
   null,
 ])("rejects invalid or scope-overriding panel requests", (value) => {
   expect(parsePanelRequest(value)).toBeNull();
@@ -79,6 +99,29 @@ it("ignores forged initialization, correlates results and rejects pending reques
   const rejected = expect(pending).rejects.toThrow("session ended");
   f.send({ type: "dispose" });
   await rejected;
+});
+it("returns bounded transient data for an applied panel", async () => {
+  const f = frame();
+  const connected = connectPluginPanelHost(f.win, false);
+  f.send({ type: "init", nonce: "nonce", panel: null });
+  const api = (await connected)!;
+  const request = {
+    view: "record-editor" as const,
+    title: "Filters",
+    params: { editor: "filters", data: "{}" },
+  };
+  const applied = api.openPanel(request);
+  const result = { status: "applied", data: '{"status":"active"}' };
+  f.send({ type: "result", id: "nonce", result });
+  await expect(applied).resolves.toEqual(result);
+
+  const oversized = api.openPanel(request);
+  f.send({
+    type: "result",
+    id: "nonce",
+    result: { ...result, data: "x".repeat(2049) },
+  });
+  await expect(oversized).rejects.toThrow("Panel unavailable.");
 });
 it("falls back on old hosts but never renders a list for an unconnected editor", async () => {
   vi.useFakeTimers();
@@ -153,12 +196,18 @@ it("keeps the serialized client self-contained after the Worker production trans
 it("keeps standby inert and gives each activation a revocable API", async () => {
   const f = frame();
   const changed = vi.fn();
-  const connected = connectPluginPanelHost(f.win, true, { standby: true, onChange: changed });
+  const connected = connectPluginPanelHost(f.win, true, {
+    standby: true,
+    onChange: changed,
+  });
   f.send({ type: "init", nonce: "nonce", panel: null });
   const api = (await connected)!;
   expect(api.panel).toBeNull();
   expect(changed).not.toHaveBeenCalled();
-  const panel = { panelId: "a", request: { view: "record-editor", title: "Account", params: {} } };
+  const panel = {
+    panelId: "a",
+    request: { view: "record-editor", title: "Account", params: {} },
+  };
   f.send({ type: "activate", panel }, {});
   f.send({ type: "activate", panel, session: "foreign" });
   expect(changed).not.toHaveBeenCalled();
@@ -177,7 +226,10 @@ it("keeps standby inert and gives each activation a revocable API", async () => 
   first.completePanel({ status: "saved" });
   expect(f.parent.postMessage).not.toHaveBeenCalled();
   changed.mock.calls[2][0].setPanelState({ dirty: false, busy: false });
-  expect(f.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state", panelId: "b" }), "*");
+  expect(f.parent.postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "state", panelId: "b" }),
+    "*",
+  );
   f.send({ type: "dispose" });
   expect(changed).toHaveBeenLastCalledWith(null);
 });

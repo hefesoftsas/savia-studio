@@ -60,6 +60,20 @@ version requires the normal explicit rollback flow.
 - `@savia/plugin-sdk/testing`: deterministic collection mocks and fault simulation.
 - `@savia/plugin-ui`: generic workbench, record editor, record picker, attachments,
   schema helpers, and shared styles.
+- Use `RecordPicker` from `@savia/plugin-ui/record-picker` to select a linked
+  record. Provide `optionDetail` to distinguish duplicate labels and
+  `onSelectRecord` when the plugin needs the selected row. By default typing
+  only searches. Enable `allowManualLookup` on a workbench field that accepts
+  free text to clear its old reference when the user edits the label.
+- Import `PluginButton` from `@savia/plugin-ui/button` for labeled actions. Use
+  `action` for a standard icon and set `type="button"` inside forms unless the
+  action submits the form.
+- Use `WorkbenchDisclosure` from `@savia/plugin-ui/disclosure` for native
+  expandable details or `WorkbenchDisclosureTrigger` with your own state and
+  `aria-expanded` for a controlled section.
+- Use `WorkbenchFileInput` from `@savia/plugin-ui/file-input` with a visible
+  `label`. Read files from `event.currentTarget.files` in `onChange`. The field
+  displays the selection and leaves upload and validation to the plugin.
 
 The checked-in `packages/plugin-example-tasks` is a runnable generic example.
 
@@ -83,6 +97,21 @@ Repeated mounting and cleanup are handled per element. The React adapter manages
 roots and locale context. A panel renderer must consume `savia.ui.panel`; the
 shared Workbench already implements the hosted record-editor flow. Arbitrary
 panel view names are not yet supported by the host's panel contract.
+
+The React adapter forwards the optional render context to the component.
+For a named screen, check `context.kind === "screen"` after narrowing with
+`context && "kind" in context`. Use its `id` to choose the plugin view.
+
+For filters and other transient forms, call `openPanel` with the
+`record-editor` view, a short lowercase `params.editor` identifier and a
+serialized `params.data` string. Return `{ status: "applied", data }` from
+`completePanel` and validate the returned string before using it. Both strings
+are limited to 2,048 characters. Applying a form does not persist records.
+
+`loadRecords` from `@savia/plugin-ui/data` normally stops at 100 pages.
+For complete reconciliation use `{ allPages: true }` as the third argument.
+The reader rejects duplicate IDs, inconsistent totals and premature empty
+pages. Use this option only when the complete result fits in memory.
 
 The parent document, credentials, and internal React state are not exposed.
 Operations cross the existing host bridge and the authenticated backend. Use
