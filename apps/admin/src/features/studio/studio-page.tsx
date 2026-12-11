@@ -13,7 +13,13 @@ import {
 import { createPortal } from "react-dom";
 import { useCanAccess } from "ra-core";
 import { RefreshCw } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import { parseStudioPluginPath } from "@savia/studio-shared/plugin-screens";
 import type { AppServices } from "@/app-services";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
 import {
@@ -74,12 +80,15 @@ export function StudioPage({
 }) {
   const t = useMessages(automationMessages);
   const isMobile = useIsMobile();
+  const location = useLocation();
   const { canAccess, isPending } = useCanAccess({
     resource: "studio",
     action: "list",
   });
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const pluginScreenRoute = parseStudioPluginPath(location.pathname);
+  const isPluginScreenPath = location.pathname.startsWith("/studio/plugins/");
   const sessionGeneration = useSessionGeneration();
   const readsPaused = useSessionReadsPaused();
   const scope = useMemo(
@@ -173,7 +182,7 @@ export function StudioPage({
   const { tenantId: requestedTenantId } = parseStudioSearch(params.toString());
   const recordLink = !pluginStudio && !!params.get("record");
   const selected =
-    recordLink && requestedTenantId === undefined
+    (recordLink || isPluginScreenPath) && requestedTenantId === undefined
       ? undefined
       : selectStudioTenant(tenants, requestedTenantId);
   useEffect(() => {
@@ -210,9 +219,7 @@ export function StudioPage({
           aria-label={t("Tenant")}
           className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:h-11 sm:max-w-64"
           value={String(selected.tenantId)}
-          onChange={(event) =>
-            setParams(studioTenantSearch(params, Number(event.target.value)))
-          }
+          onChange={(event) => selectTenant(Number(event.target.value))}
         >
           {tenants.map((tenant) => (
             <option key={tenant.id} value={tenant.tenantId}>
@@ -249,11 +256,7 @@ export function StudioPage({
                 className="h-9 w-full rounded-md border bg-background px-3 text-sm"
                 value=""
                 disabled={loading || !tenants.length}
-                onChange={(event) =>
-                  setParams(
-                    studioTenantSearch(params, Number(event.target.value)),
-                  )
-                }
+                onChange={(event) => selectTenant(Number(event.target.value))}
               >
                 <option value="">{t("Selecciona un tenant")}</option>
                 {tenants.map((tenant) => (
@@ -268,9 +271,7 @@ export function StudioPage({
             <button
               type="button"
               className="text-left text-sm text-primary underline"
-              onClick={() =>
-                setParams(studioTenantSearch(params, tenants[0].tenantId))
-              }
+              onClick={() => selectTenant(tenants[0].tenantId)}
             >
               {tenants[0].label}
             </button>
@@ -334,6 +335,12 @@ export function StudioPage({
             next.set("tenantId", String(selected.tenantId));
             next.delete("domain");
             next.delete("agencyId");
+            if (isPluginScreenPath) {
+              next.set("view", "plugin-screen");
+              next.set("plugin", pluginScreenRoute?.pluginId ?? "");
+              next.set("screenPath", pluginScreenRoute?.path ?? "");
+              next.delete("object");
+            }
             return next.toString();
           })()}
           onNavigate={(query, replace) => {
@@ -341,10 +348,24 @@ export function StudioPage({
             next.set("tenantId", String(selected.tenantId));
             next.delete("domain");
             next.delete("agencyId");
-            setParams(next, { replace });
+            if (isPluginScreenPath)
+              navigate(`/studio?${next.toString()}`, { replace });
+            else setParams(next, { replace });
           }}
         />
-      ) : error ? null : (
+      ) : error ? null : isPluginScreenPath ? (
+        <div className="py-8 text-muted-foreground">
+          <h2 className="mb-2 text-lg font-semibold text-foreground">
+            {t("Pantallas")}
+          </h2>
+          <p role="alert">
+            {t("La pantalla del plugin no está disponible para este tenant.")}
+          </p>
+          <Button type="button" variant="outline" className="mt-3" asChild>
+            <Link to="/studio">{t("Abrir Studio")}</Link>
+          </Button>
+        </div>
+      ) : (
         <div className="py-8 text-muted-foreground">
           <h2 className="mb-2 text-lg font-semibold text-foreground">
             {requestedTool?.label ?? t("Pantallas")}
@@ -364,6 +385,12 @@ export function StudioPage({
       )}
     </section>
   );
+
+  function selectTenant(tenantId: number) {
+    const next = studioTenantSearch(params, tenantId);
+    if (isPluginScreenPath) navigate(`/studio?${next.toString()}`);
+    else setParams(next);
+  }
 }
 
 /** Reuses Studio's tenant authorization and runtime, with a standalone editor surface. */

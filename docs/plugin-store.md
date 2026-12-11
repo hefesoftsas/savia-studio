@@ -509,7 +509,8 @@ Editors report `{ dirty, busy }` with `setPanelState`, use `requestClose` for
 Cancel, and call `completePanel({ status: "saved" })` only after a successful
 mutation. The host owns discard confirmation, full-viewport framing and focus
 transfer; the plugin owns fields, validation and a fixed action footer. The
-host drawer is at most 640 px wide on desktop and fills narrow screens.
+default drawer is at most 640 px wide on desktop and fills narrow screens.
+Set `presentation: "fullscreen"` on the panel request to use the entire viewport.
 If an editor fails to load, Tab moves between **Close** and **Retry** in the
 drawer. Retrying returns focus to **Close** while the editor reloads.
 Configured fields accept input immediately while relationship options load;
@@ -703,6 +704,41 @@ saving or invoking AI. CAPTCHA/access challenges return a distinct error without
 saving the response or calling AI.
 
 OpenRouter [documents its native/OCR default and the deprecated `pdf-text` alias](https://openrouter.ai/docs/guides/overview/multimodal/pdfs). The host leaves engine selection to that default instead of forcing the legacy text-only path.
+
+## Named screens
+
+A plugin can give several views of one collection distinct URLs. In `store.json`,
+declare a unique ID and relative path for each view.
+
+```json
+{
+  "format": "savia.store",
+  "formatVersion": 1,
+  "screens": [
+    { "id": "overview", "path": "overview", "label": "Overview", "object": "invoices" },
+    { "id": "overdue", "path": "reports/overdue", "label": "Overdue", "object": "invoices" }
+  ]
+}
+```
+
+Open the second view at `/studio/plugins/custom.billing/reports/overdue?tenantId=14`
+for plugin `custom.billing`. The shell resolves the path against the enabled
+version and passes the declared ID, path and optional object to the renderer.
+Use the ID in navigation sections. Sidebar preferences namespace it as
+`page:14:plugin:custom.billing:overdue`. Existing object and view links still work.
+
+Hiding a collection's default page leaves its authorized named screens available.
+Set `hidden: true` on a named screen to omit its menu entry. Hiding an entry
+does not revoke access. Policy-scoped sessions need read grants for both the
+collection and its page. Screens without an object are excluded from those
+sessions. Shared-only navigation omits plugin routes.
+
+A named screen with `nativeView: "calendar"` uses Savia's calendar. Its
+`object` supplies workspace events. Each record needs a JSON string in
+`payload` with valid `start` and `end` timestamps. Optional `title` and
+`timeZone` fields describe the event. The plugin's panel renderer handles
+`calendar-event` (with a record ID for edits) and `calendar-connection`.
+The host refreshes events after a successful save.
 
 ## Sidebar sections and submenus (`navigation`)
 

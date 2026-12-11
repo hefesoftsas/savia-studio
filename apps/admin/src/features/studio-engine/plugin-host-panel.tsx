@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import type { PluginPanelRequest } from "@savia/studio-shared/plugin-panels";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
 import { useMessages, type MessageCatalog } from "@/i18n/core";
@@ -19,6 +20,7 @@ const messages = {
 } satisfies MessageCatalog;
 export function PluginHostPanel({
   title,
+  presentation,
   open = true,
   retained = false,
   busy,
@@ -31,6 +33,7 @@ export function PluginHostPanel({
   children,
 }: {
   title: string;
+  presentation?: PluginPanelRequest["presentation"];
   open?: boolean;
   retained?: boolean;
   busy: boolean;
@@ -43,6 +46,7 @@ export function PluginHostPanel({
   children: ReactNode;
 }) {
   const t = useMessages(messages);
+  const fullscreen = presentation === "fullscreen";
   const contentRef = useRef<HTMLDivElement>(null);
   const confirmingRef = useRef(confirming);
   confirmingRef.current = confirming;
@@ -103,7 +107,11 @@ export function PluginHostPanel({
           style={!open ? { display: "none" } : undefined}
           aria-modal={open ? true : undefined}
           aria-describedby={undefined}
-          className="fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col border-l border-border bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200"
+          className={
+            fullscreen
+              ? "fixed inset-0 z-[151] flex h-dvh w-screen max-w-none flex-col overflow-hidden bg-background text-foreground outline-none"
+              : "fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col border-l border-border bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200"
+          }
           onEscapeKeyDown={(event) => {
             event.preventDefault();
             if (!confirming) onClose();
@@ -141,7 +149,7 @@ export function PluginHostPanel({
               {t("Close")}
             </Button>
           </header>
-          <div className="relative min-h-0 flex-1">{children}</div>
+          <div className={fullscreen ? "relative min-h-0 flex-1 overflow-auto overscroll-contain" : "relative min-h-0 flex-1"}>{children}</div>
           <Dialog.Root
             open={confirming}
             onOpenChange={(open) => {

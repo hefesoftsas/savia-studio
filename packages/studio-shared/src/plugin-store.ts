@@ -1,3 +1,5 @@
+import { screenNavigationIconSchema } from "./screen-navigation";
+import { pluginScreenPathPattern } from "./plugin-screens";
 import { mcpMappingSchema } from "./mcp-sources";
 import { z } from "zod";
 import {
@@ -549,14 +551,40 @@ export const storeConnectorSchema = z
  * ruta normal del objeto/vista cuando el plugin está activo,
  * reemplazando la vista CRM (igual que las pantallas compiladas).
  */
-export const storeScreenSchema = z
+const storeCollectionScreenSchema = z
   .object({
     object: identifier,
     lookupFields: z.array(identifier).max(100).optional(),
+    icon: screenNavigationIconSchema.optional(),
     view: z.string().trim().min(1).max(100).default("records"),
     hidden: z.boolean().default(false),
   })
   .strict();
+
+const storeNamedScreenSchema = z
+  .object({
+    id: identifier,
+    path: z.string().regex(pluginScreenPathPattern),
+    label: z.string().trim().min(1).max(100),
+    labels: z
+      .object({
+        es: z.string().trim().min(1).max(100).optional(),
+        en: z.string().trim().min(1).max(100).optional(),
+        pt: z.string().trim().min(1).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    icon: screenNavigationIconSchema.optional(),
+    hidden: z.boolean().default(false),
+    object: identifier.optional(),
+    nativeView: z.literal("calendar").optional(),
+  })
+  .strict();
+
+export const storeScreenSchema = z.union([
+  storeCollectionScreenSchema,
+  storeNamedScreenSchema,
+]);
 
 export type StoreScreen = z.infer<typeof storeScreenSchema>;
 
@@ -776,6 +804,26 @@ export const storeJsonSchema = z
   })
   .strict()
   .superRefine((config, ctx) => {
+    const namedScreenIds = new Set<string>();
+    const namedScreenPaths = new Set<string>();
+    for (const [index, screen] of config.screens.entries()) {
+      if (!("id" in screen)) continue;
+      if (namedScreenIds.has(screen.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["screens", index, "id"],
+          message: `Identificador de pantalla duplicado: ${screen.id}.`,
+        });
+      if (namedScreenPaths.has(screen.path))
+        ctx.addIssue({
+          code: "custom",
+          path: ["screens", index, "path"],
+          message: `Ruta de pantalla duplicada: ${screen.path}.`,
+        });
+      namedScreenIds.add(screen.id);
+      namedScreenPaths.add(screen.path);
+    }
+
     const monitorIds = new Set<string>();
     for (const [index, monitor] of config.monitors.entries()) {
       if (monitorIds.has(monitor.id))

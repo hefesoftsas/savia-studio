@@ -39,6 +39,34 @@ describe("plugin store manifest", () => {
 });
 
 describe("pantallas declaradas", () => {
+  it("accepts the native calendar only on a named screen", () => {
+    const store = { format: "savia.store", formatVersion: 1 };
+    const screen = {
+      id: "agenda",
+      path: "agenda",
+      label: "Calendario",
+      object: "events",
+    };
+    expect(
+      storeJsonSchema.parse({
+        ...store,
+        screens: [{ ...screen, nativeView: "calendar" }],
+      }).screens,
+    ).toMatchObject([{ nativeView: "calendar" }]);
+    expect(
+      storeJsonSchema.safeParse({
+        ...store,
+        screens: [{ ...screen, nativeView: "unknown" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      storeJsonSchema.safeParse({
+        ...store,
+        screens: [{ object: "events", nativeView: "calendar" }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("acepta pantallas objeto/vista con valores por defecto.", () => {
     const parsed = storeJsonSchema.parse({
       format: "savia.store",
@@ -48,6 +76,76 @@ describe("pantallas declaradas", () => {
     expect(parsed.screens).toEqual([
       { object: "cobros", view: "records", hidden: true },
     ]);
+  });
+
+  it("accepts a Lucide icon for collection screens and rejects unknown names", () => {
+    const store = { format: "savia.store", formatVersion: 1 };
+    expect(
+      storeJsonSchema.parse({
+        ...store,
+        screens: [{ object: "cobros", icon: "wallet-cards" }],
+      }).screens,
+    ).toMatchObject([{ object: "cobros", icon: "wallet-cards" }]);
+    expect(
+      storeJsonSchema.safeParse({
+        ...store,
+        screens: [{ object: "cobros", icon: "custom-not-a-lucide-icon" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts named screens with or without an access collection", () => {
+    const parsed = storeJsonSchema.parse({
+      format: "savia.store",
+      formatVersion: 1,
+      screens: [
+        {
+          id: "dashboard",
+          path: "dashboard",
+          label: "Resumen",
+          labels: { en: "Overview" },
+        },
+        {
+          id: "report_detail",
+          path: "reports/detail",
+          label: "Detalle",
+          icon: "chart-no-axes-combined",
+          object: "reports",
+        },
+      ],
+    });
+    expect(parsed.screens).toMatchObject([
+      { id: "dashboard", path: "dashboard", label: "Resumen" },
+      {
+        id: "report_detail",
+        path: "reports/detail",
+        object: "reports",
+      },
+    ]);
+  });
+
+  it("rejects duplicate screen IDs and paths", () => {
+    const screens = [
+      { id: "report", path: "reports", label: "Informes" },
+      { id: "report", path: "reports/monthly", label: "Mensual" },
+    ];
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens,
+      }),
+    ).toThrow();
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens: [
+          { id: "report", path: "reports", label: "Informes" },
+          { id: "monthly", path: "reports", label: "Mensual" },
+        ],
+      }),
+    ).toThrow();
   });
 });
 

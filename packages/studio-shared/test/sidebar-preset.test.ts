@@ -8,6 +8,37 @@ import {
 } from "../src/sidebar-preset";
 
 describe("sidebar-preset shared helpers", () => {
+  it("keeps only authorized collection icons and pages in shared-only navigation", () => {
+    const navigation = filterPluginSidebarNavigation(
+      {
+        sections: [
+          {
+            id: "ops",
+            label: "Operations",
+            screens: ["items", "plugin:custom.demo:report"],
+          },
+        ],
+        pluginGroups: [],
+        collectionIcons: { items: "box", private: "lock" },
+        routeScreens: [
+          {
+            pluginId: "custom.demo",
+            version: "1.0.0",
+            id: "report",
+            path: "report",
+            label: "Report",
+            hidden: false,
+            object: "items",
+          },
+        ],
+      },
+      new Set(["items"]),
+    );
+    expect(navigation?.sections[0]?.screens).toEqual(["items"]);
+    expect(navigation?.collectionIcons).toEqual({ items: "box" });
+    expect(navigation?.routeScreens).toBeUndefined();
+  });
+
   it("resolves localized labels with region subtags and fallback", () => {
     const entry = {
       label: "Default",

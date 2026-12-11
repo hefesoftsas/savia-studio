@@ -40,6 +40,8 @@ import {
   pendingRecordAttachmentsKey,
 } from "./pending-record-attachments";
 import { collectionCapabilities } from "./collection-capabilities";
+import { pluginScreenKey } from "@savia/studio-shared/plugin-screens";
+import { resolveLocalizedContent } from "@savia/studio-shared/plugin-localization";
 import {
   isHubspotArchive,
   isHubspotConnectionUnavailable,
@@ -57,6 +59,7 @@ import React, {
 } from "react";
 
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import {
   CoreAdminContext,
   ListBase,
@@ -196,6 +199,11 @@ import {
 import { CustomPluginFrame } from "./custom-plugin-frame";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 import "./screen-manager.css";
+const PluginCalendarPage = lazy(() =>
+  import("@/features/personal-integrations/plugin-calendar-page").then(
+    ({ PluginCalendarPage }) => ({ default: PluginCalendarPage }),
+  ),
+);
 const studioAppMessages = { ...automationMessages, ...studioMessages };
 
 type ScreenCatalog = {
@@ -211,6 +219,7 @@ const workspaceStudioViews = new Set([
   "integrations",
   "new-object",
   "operations",
+  "plugin-screen",
   "relations",
   "request-page-generator",
   "screens",
@@ -541,6 +550,14 @@ function App({
   const collectionName = location.get("object");
   const selected = collectionName ?? (embedded ? "clientes" : "opportunity"),
     view = location.get("view") ?? "records";
+  const namedPluginScreen =
+    view === "plugin-screen"
+      ? objectsResponse?.pluginNavigation?.routeScreens?.find(
+          (screen) =>
+            screen.pluginId === location.get("plugin") &&
+            screen.path === location.get("screenPath"),
+        )
+      : undefined;
   const [mobile, setMobile] = useState(false),
     [newObjectState, setNewObject] = useState(false);
   const screensTab = screenManagementTab(location);
@@ -650,7 +667,9 @@ function App({
       (view === "edit" && !linkedCapabilities.update));
   const unavailableCollectionLink = requiresCollection && !linkedObject;
   const object =
-    unavailableRecordLink || unavailableCollectionLink
+    view === "plugin-screen" ||
+    unavailableRecordLink ||
+    unavailableCollectionLink
       ? undefined
       : (recordObject ??
         (view === "designer" ? designerObjects[0] : visibleObjects[0]) ??
@@ -1510,6 +1529,70 @@ function App({
     ) : view === "audit" ? (
       <Audit />
     ) : null;
+  if (view === "plugin-screen") {
+    if (!ready || objectsQuery.isPending) return <Loading />;
+    if (!namedPluginScreen) {
+      return (
+        <main className="page-content">
+          <Alert>
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {t(
+                  "La pantalla del plugin no está disponible para este tenant.",
+                )}
+              </span>
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/studio?tenantId=${runtime.tenantId ?? ""}`}>
+                  {t("Abrir Studio")}
+                </Link>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </main>
+      );
+    }
+    const title = resolveLocalizedContent(
+      namedPluginScreen.label,
+      namedPluginScreen.labels,
+      extensionLocale,
+    );
+    return (
+      <Suspense fallback={<Loading />}>
+        {namedPluginScreen.nativeView === "calendar" ? (
+          <PluginCalendarPage
+            key={`${pluginScreenKey(namedPluginScreen.pluginId, namedPluginScreen.id)}:${namedPluginScreen.version}:${runtime.tenantId}`}
+            title={title}
+            pluginId={namedPluginScreen.pluginId}
+            installationVersion={namedPluginScreen.version}
+            tenantId={runtime.tenantId}
+            screen={{
+              kind: "screen",
+              id: namedPluginScreen.id,
+              path: namedPluginScreen.path,
+              ...(namedPluginScreen.object
+                ? { object: namedPluginScreen.object }
+                : {}),
+            }}
+          />
+        ) : (
+          <CustomPluginFrame
+            key={`${pluginScreenKey(namedPluginScreen.pluginId, namedPluginScreen.id)}:${namedPluginScreen.version}`}
+            pluginId={namedPluginScreen.pluginId}
+            installationVersion={namedPluginScreen.version}
+            title={title}
+            screen={{
+              kind: "screen",
+              id: namedPluginScreen.id,
+              path: namedPluginScreen.path,
+              ...(namedPluginScreen.object
+                ? { object: namedPluginScreen.object }
+                : {}),
+            }}
+          />
+        )}
+      </Suspense>
+    );
+  }
   if (!object)
     return objectsQuery.error ? (
       <Alert>
@@ -2071,23 +2154,31 @@ function App({
               <strong>
                 {view === "records" || view === "create" || view === "edit"
                   ? object.label
-                  : view === "collection-sources"
-                    ? t("Fuentes y colecciones")
-                    : view === "designer"
-                      ? t("Diseñador")
-                      : view === "integrations"
-                        ? t("Integraciones")
-                        : view === "service-credentials"
-                          ? t("Claves y servicios")
-                          : view === "operations"
-                            ? t("Operaciones")
-                            : view === "screens" || view === "remove-screen"
-                              ? t("Pantallas")
-                              : view === "screen-public-link"
-                                ? t("Enlace público")
-                                : view.startsWith("admin")
-                                  ? t("Administración")
-                                  : t("Historial")}
+                  : view === "plugin-screen"
+                    ? namedPluginScreen
+                      ? resolveLocalizedContent(
+                          namedPluginScreen.label,
+                          namedPluginScreen.labels,
+                          extensionLocale,
+                        )
+                      : t("Pantallas")
+                    : view === "collection-sources"
+                      ? t("Fuentes y colecciones")
+                      : view === "designer"
+                        ? t("Diseñador")
+                        : view === "integrations"
+                          ? t("Integraciones")
+                          : view === "service-credentials"
+                            ? t("Claves y servicios")
+                            : view === "operations"
+                              ? t("Operaciones")
+                              : view === "screens" || view === "remove-screen"
+                                ? t("Pantallas")
+                                : view === "screen-public-link"
+                                  ? t("Enlace público")
+                                  : view.startsWith("admin")
+                                    ? t("Administración")
+                                    : t("Historial")}
               </strong>
             </div>
             <span className="demo-label">

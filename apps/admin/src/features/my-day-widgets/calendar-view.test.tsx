@@ -25,6 +25,7 @@ import type {
   CalendarSource,
 } from "@savia/studio-shared/calendar-contracts";
 import { tenantBookingsLink } from "./calendar-view";
+import type { WorkspaceCalendar } from "./calendar-view";
 
 const source: CalendarSource = {
   id: "team",
@@ -81,15 +82,17 @@ function service(count = 1) {
 function Harness({
   client,
   selectedDay = new Date(2026, 9, 3),
+  workspace,
 }: {
   client: PersonalIntegrationsLike & CalendarSourcesClient;
   selectedDay?: Date;
+  workspace?: WorkspaceCalendar;
 }) {
   const agenda = useMyDayAgenda(client);
   useEffect(() => agenda.setSelectedDay(selectedDay), []);
   return (
     <>
-      <AgendaWidgetBody agenda={agenda} />
+      <AgendaWidgetBody agenda={agenda} workspace={workspace} />
       <p data-testid="agenda-feedback">{agenda.feedback}</p>
     </>
   );
@@ -108,6 +111,34 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 describe("My Day calendar views", () => {
+  it("renders generic workspace events and opens their host editor", async () => {
+    const client = service(0);
+    const onEdit = vi.fn();
+    const workspace: WorkspaceCalendar = {
+      sourceId: "plugin-calendar:example.calendar:events",
+      label: "Workspace calendar",
+      events: [
+        {
+          id: "record-1",
+          sourceId: "plugin-calendar:example.calendar:events",
+          title: "Workspace event",
+          startsAt: "2026-10-03",
+          endsAt: "2026-10-04",
+          allDay: true,
+          timeZone: "UTC",
+          webLink: null,
+        },
+      ],
+      onEdit,
+    };
+    render(<Harness client={client} workspace={workspace} />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Workspace event/ }),
+    );
+    expect(onEdit).toHaveBeenCalledWith("record-1");
+  });
+
   it("orders provider events by their actual start across UTC offsets", async () => {
     const client = service(0);
     vi.mocked(client.listConnections).mockResolvedValue([

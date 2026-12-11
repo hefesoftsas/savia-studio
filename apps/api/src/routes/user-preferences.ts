@@ -1,6 +1,7 @@
 import { appearanceColorThemeIds } from "@savia/tenant-host/color-theme";
 import { myDaySystemWidgetKinds } from "@savia/studio-shared/my-day-widgets";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { sidebarPageItemPattern } from "@savia/studio-shared/plugin-screens";
 import { actorFromContext } from "../auth/middleware";
 import {
   AppearancePreferencesError,
@@ -21,7 +22,7 @@ const sidebarNavigationItemSchema = z.union([
   z.enum(sidebarNavigationItemIds),
   // Legacy alias: stored layouts may still carry the pre-Studio item id.
   z.enum(legacySidebarNavigationItemIds),
-  z.string().regex(/^page:[a-zA-Z0-9_%.-]{1,160}:[a-z][a-z0-9_]{0,47}$/),
+  z.string().regex(sidebarPageItemPattern),
 ]);
 
 const sidebarNavigationBlockSchema = z.discriminatedUnion("kind", [

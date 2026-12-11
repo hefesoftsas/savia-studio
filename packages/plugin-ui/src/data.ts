@@ -87,10 +87,12 @@ export function csv(rows: unknown[][]): string {
 export async function loadRecords(
   savia: PluginApi,
   object: string,
-  options: { allPages?: boolean } = {},
+  options: { allPages?: boolean; preferServerReads?: boolean } = {},
 ): Promise<WorkRecord[]> {
   const collection = (
-    savia.localRecords ?? savia.collections
+    options.preferServerReads
+      ? savia.collections
+      : (savia.localRecords ?? savia.collections)
   ).collection<WorkRecord>(object);
   if (!(await collection.describe()))
     throw new Error(

@@ -25,3 +25,18 @@ it("stops a full read immediately when the host returns an invalid total", async
   await expect(loadRecords(api, "items", { allPages: true })).rejects.toThrow();
   expect(list).toHaveBeenCalledOnce();
 });
+
+it("uses local records by default and honors an explicit server read", async () => {
+  const server = source(1);
+  const local = source(1);
+  const api = {
+    ...server.api,
+    localRecords: local.api.collections,
+  } as unknown as PluginApi;
+  await loadRecords(api, "items");
+  expect(local.list).toHaveBeenCalledOnce();
+  expect(server.list).not.toHaveBeenCalled();
+  await loadRecords(api, "items", { preferServerReads: true });
+  expect(server.list).toHaveBeenCalledOnce();
+  expect(local.list).toHaveBeenCalledOnce();
+});

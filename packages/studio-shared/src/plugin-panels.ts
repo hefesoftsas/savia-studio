@@ -1,6 +1,7 @@
 export type PluginPanelRequest = {
   view: "record-editor";
   title: string;
+  presentation?: "fullscreen";
   params: {
     recordId?: string;
     mode?: "details" | "payment";
@@ -39,11 +40,14 @@ export function parsePanelRequest(value: unknown): PluginPanelRequest | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
   if (
-    Object.keys(v).some((k) => !["view", "title", "params"].includes(k)) ||
+    Object.keys(v).some(
+      (k) => !["view", "title", "params", "presentation"].includes(k),
+    ) ||
     v.view !== "record-editor" ||
     typeof v.title !== "string" ||
     !v.title.trim() ||
-    v.title.length > 160
+    v.title.length > 160 ||
+    (v.presentation !== undefined && v.presentation !== "fullscreen")
   )
     return null;
   if (!v.params || typeof v.params !== "object" || Array.isArray(v.params))
@@ -78,6 +82,7 @@ export function parsePanelRequest(value: unknown): PluginPanelRequest | null {
   return {
     view: "record-editor",
     title: v.title,
+    ...(v.presentation === "fullscreen" ? { presentation: "fullscreen" } : {}),
     params: { ...p },
   } as PluginPanelRequest;
 }

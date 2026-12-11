@@ -40,14 +40,16 @@ export function Shell({
 export function History({
   runs,
   stateLabels,
+  title,
 }: {
+  title?: string;
   runs: PluginExtensionActionRun[];
   stateLabels: Record<string, string>;
 }) {
   const t = useWorkbenchMessages();
   return (
     <section>
-      <h2>{t("Historial de operaciones")}</h2>
+      <h2>{title ?? t("Historial de operaciones")}</h2>
       {!runs.length ? (
         <p>{t("No hay operaciones registradas.")}</p>
       ) : (

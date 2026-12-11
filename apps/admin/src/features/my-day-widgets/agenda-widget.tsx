@@ -38,7 +38,7 @@ import {
   isCalendarSourcesClient,
   useCalendarSources,
 } from "./use-calendar-sources";
-import { CalendarView } from "./calendar-view";
+import { CalendarView, type WorkspaceCalendar } from "./calendar-view";
 import {
   useMyDayBookings,
   type BookingAgendaClient,
@@ -1046,13 +1046,20 @@ export function useMyDayAgenda(
 
 export type AgendaState = ReturnType<typeof useMyDayAgenda>;
 
-export function AgendaWidgetBody({ agenda }: { agenda: AgendaState }) {
+export function AgendaWidgetBody({
+  agenda,
+  workspace,
+}: {
+  agenda: AgendaState;
+  workspace?: WorkspaceCalendar;
+}) {
   const visibleEvents = agenda.events.filter(
     (event) => agenda.sources.preferences[event.provider],
   );
   return (
     <CalendarView
       agenda={agenda}
+      workspace={workspace}
       legacyDay={
         <ProviderAgendaBody
           agenda={{

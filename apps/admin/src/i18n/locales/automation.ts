@@ -3571,4 +3571,10 @@ export const automationMessages = {
     "Open Savia Flows",
     "Abrir Savia Flows",
   ],
+  "La pantalla del plugin no está disponible para este tenant.": [
+    "La pantalla del plugin no está disponible para este tenant.",
+    "This plugin screen is not available for this tenant.",
+    "Esta tela do plugin não está disponível para este tenant.",
+  ],
+  "Abrir Studio": ["Abrir Studio", "Open Studio", "Abrir Studio"],
 } as const;

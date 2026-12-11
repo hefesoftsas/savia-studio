@@ -126,7 +126,14 @@ before offering to upload the file again.
 Check optional capabilities before using them. Keep external-service secrets in
 backend-managed connections.
 
+See [named screens](../plugin-store.md#named-screens) for URL and permission rules.
+An editor can request `presentation: "fullscreen"` when it needs the whole viewport.
+
 ## Collections and connected fields
+
+The plugin UI helper `loadRecords` uses local records when available. Pass
+`{ preferServerReads: true }` for reports that need the current server state.
+Pending local changes appear in these reports after synchronization.
 
 ```ts
 const available = await savia.collections.list();

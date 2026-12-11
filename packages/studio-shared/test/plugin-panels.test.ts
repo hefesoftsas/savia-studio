@@ -8,6 +8,16 @@ it("accepts a bounded editor request", () => {
   };
   expect(parsePanelRequest(request)).toEqual(request);
 });
+it("allows fullscreen editors and rejects unknown presentations", () => {
+  const request = {
+    view: "record-editor",
+    title: "Quote",
+    params: {},
+    presentation: "fullscreen",
+  };
+  expect(parsePanelRequest(request)).toEqual(request);
+  expect(parsePanelRequest({ ...request, presentation: "popup" })).toBeNull();
+});
 it("accepts transient data for a named panel editor", () => {
   const request = {
     view: "record-editor",
