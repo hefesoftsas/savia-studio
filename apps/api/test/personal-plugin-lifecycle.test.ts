@@ -83,6 +83,9 @@ const screens = [
 const tenantId = 9491;
 const tenant = `tenant:${tenantId}`;
 const principal = "personal-plugin-lifecycle";
+const recordingKey =
+  "companion/samples/personal-plugin-lifecycle/synthetic.ogg";
+const attachmentKey = "pages/lifecycle-page/synthetic-attachment.txt";
 const app = createStudioApp(tenant, {
   principalId: principal,
   canManageExtension: () => true,
@@ -110,54 +113,232 @@ async function seedWorkspace() {
     .run();
   await env.DB.prepare(
     `INSERT INTO pages(id,tenant_id,owner_id,parent_id,root_id,title,content_json,search_text,version,share_version,created_at,updated_at)
-     VALUES ('lifecycle-page',?,?,NULL,'lifecycle-page','Lifecycle page','[{"type":"paragraph","children":[{"text":"persist me"}]}]','persist me',1,1,'2026-12-12','2026-12-12')`,
+     VALUES ('lifecycle-page',?,?,NULL,'lifecycle-page','Lifecycle page','[{"type":"attachment","fileId":"lifecycle-attachment","children":[{"text":""}]},{"type":"paragraph","children":[{"text":"persist me"}]}]','persist me',1,1,'2026-12-12','2026-12-12')`,
   )
     .bind(tenantId, principal)
     .run();
+  await env.DB.prepare(
+    `INSERT INTO page_files(id,page_id,root_id,tenant_id,storage_key,file_name,mime_type,size,created_at)
+     VALUES ('lifecycle-attachment','lifecycle-page','lifecycle-page',? ,?,'brief.txt','text/plain',20,'2026-12-12')`,
+  )
+    .bind(tenantId, attachmentKey)
+    .run();
+  await env.DOCUMENTS.put(attachmentKey, "synthetic attachment", {
+    httpMetadata: { contentType: "text/plain" },
+  });
   await env.DB.prepare(
     `INSERT INTO tenant_bookings(id,tenant_id,professional_id,principal_id,service_id,service_name,professional_name,starts_at,ends_at,buffer_minutes,customer_name,customer_email,manage_token,request_key,request_hash,status,created_at,customer_locale)
      VALUES ('lifecycle-booking',?,'lifecycle-professional',?,'consult','Consultation','Alex','2027-01-05T10:00:00Z','2027-01-05T10:30:00Z',0,'Synthetic Customer','synthetic@example.test','lifecycle-manage-token','lifecycle-request-key','synthetic-hash','confirmed','2026-12-12','en')`,
   )
     .bind(tenantId, principal)
     .run();
+  await env.DB.prepare(
+    `INSERT INTO tenant_bookings(id,tenant_id,professional_id,principal_id,service_id,service_name,professional_name,starts_at,ends_at,buffer_minutes,customer_name,customer_email,manage_token,request_key,request_hash,status,version,created_at,customer_locale)
+     VALUES ('lifecycle-cancelled-booking',?,'lifecycle-professional',?,'consult','Consultation','Alex','2027-01-06T10:00:00Z','2027-01-06T10:30:00Z',0,'Synthetic Cancelled Customer','cancelled@example.test','lifecycle-cancelled-token','lifecycle-cancelled-key','synthetic-cancelled-hash','cancelled',3,'2026-12-12','en')`,
+  )
+    .bind(tenantId, principal)
+    .run();
   await env.DOCUMENTS.put(
-    "companion/samples/personal-plugin-lifecycle/synthetic.ogg",
+    recordingKey,
     new Uint8Array([79, 103, 103, 83, 1, 2, 3]),
+    {
+      httpMetadata: { contentType: "audio/ogg" },
+      customMetadata: {
+        name: "Synthetic recording",
+        origin: "local",
+        format: "ogg",
+        tenantId: String(tenantId),
+      },
+    },
   );
 }
 
-async function persistedData() {
-  const [page, widgets, booking, audio] = await Promise.all([
-    env.DB.prepare(
-      "SELECT content_json FROM pages WHERE id='lifecycle-page'",
-    ).first<{ content_json: string }>(),
-    env.DB.prepare(
-      "SELECT layout FROM user_my_day_widgets WHERE principal_id=?",
+async function seedMutatedWidgetConfiguration() {
+  await env.DB.prepare(
+    "UPDATE user_my_day_widgets SET layout=?,updated_at='2026-12-13' WHERE principal_id=?",
+  )
+    .bind(
+      JSON.stringify({
+        widgets: ["agenda", "tasks"],
+        synthetic: true,
+        config: { agenda: { weekStartsOn: 1 }, tasks: { compact: true } },
+      }),
+      principal,
     )
-      .bind(principal)
-      .first<{ layout: string }>(),
-    env.DB.prepare(
-      "SELECT customer_name,status FROM tenant_bookings WHERE id='lifecycle-booking'",
-    ).first<{ customer_name: string; status: string }>(),
-    env.DOCUMENTS.get(
-      "companion/samples/personal-plugin-lifecycle/synthetic.ogg",
-    ),
-  ]);
+    .run();
+}
+
+async function persistedData() {
+  const [page, pageFiles, widgets, bookings, audio, attachment] =
+    await Promise.all([
+      env.DB.prepare(
+        "SELECT content_json,title,version FROM pages WHERE id='lifecycle-page'",
+      ).first<{ content_json: string; title: string; version: number }>(),
+      env.DB.prepare(
+        "SELECT id,storage_key,file_name,mime_type,size FROM page_files WHERE page_id='lifecycle-page' ORDER BY id",
+      ).all<{
+        id: string;
+        storage_key: string;
+        file_name: string;
+        mime_type: string;
+        size: number;
+      }>(),
+      env.DB.prepare(
+        "SELECT layout FROM user_my_day_widgets WHERE principal_id=?",
+      )
+        .bind(principal)
+        .first<{ layout: string }>(),
+      env.DB.prepare(
+        "SELECT id,customer_name,status,version FROM tenant_bookings WHERE tenant_id=? ORDER BY id",
+      )
+        .bind(tenantId)
+        .all<{
+          id: string;
+          customer_name: string;
+          status: string;
+          version: number;
+        }>(),
+      env.DOCUMENTS.get(recordingKey),
+      env.DOCUMENTS.get(attachmentKey),
+    ]);
   return {
-    page: page?.content_json,
+    page: page ? [page.title, page.version, page.content_json] : null,
+    pageFiles: pageFiles.results,
     widgets: widgets?.layout,
-    booking: booking ? [booking.customer_name, booking.status] : null,
-    audio: audio ? Array.from(new Uint8Array(await audio.arrayBuffer())) : null,
+    bookings: bookings.results,
+    recording: audio
+      ? {
+          bytes: Array.from(new Uint8Array(await audio.arrayBuffer())),
+          contentType: audio.httpMetadata?.contentType,
+          metadata: audio.customMetadata,
+        }
+      : null,
+    attachment: attachment
+      ? {
+          bytes: Array.from(new Uint8Array(await attachment.arrayBuffer())),
+          contentType: attachment.httpMetadata?.contentType,
+        }
+      : null,
   };
+}
+
+type FixtureBackup = {
+  page: Record<string, unknown>;
+  pageFiles: Record<string, unknown>[];
+  widgets: Record<string, unknown>;
+  bookings: Record<string, unknown>[];
+  attachment: { bytes: Uint8Array; contentType?: string };
+  recording: {
+    bytes: Uint8Array;
+    contentType?: string;
+    customMetadata?: Record<string, string>;
+  };
+};
+
+async function captureSyntheticBackup(): Promise<FixtureBackup> {
+  const [page, pageFiles, widgets, bookings, attachment, recording] =
+    await Promise.all([
+      env.DB.prepare("SELECT * FROM pages WHERE id='lifecycle-page'").first(),
+      env.DB.prepare(
+        "SELECT * FROM page_files WHERE page_id='lifecycle-page'",
+      ).all(),
+      env.DB.prepare("SELECT * FROM user_my_day_widgets WHERE principal_id=?")
+        .bind(principal)
+        .first(),
+      env.DB.prepare(
+        "SELECT * FROM tenant_bookings WHERE tenant_id=? ORDER BY id",
+      )
+        .bind(tenantId)
+        .all(),
+      env.DOCUMENTS.get(attachmentKey),
+      env.DOCUMENTS.get(recordingKey),
+    ]);
+  if (!page || !widgets || !attachment || !recording)
+    throw new Error("Synthetic backup fixture is incomplete");
+  return {
+    page,
+    pageFiles: pageFiles.results,
+    widgets,
+    bookings: bookings.results,
+    attachment: {
+      bytes: new Uint8Array(await attachment.arrayBuffer()),
+      contentType: attachment.httpMetadata?.contentType,
+    },
+    recording: {
+      bytes: new Uint8Array(await recording.arrayBuffer()),
+      contentType: recording.httpMetadata?.contentType,
+      customMetadata: recording.customMetadata,
+    },
+  };
+}
+
+async function restoreTableRows(
+  table: string,
+  rows: Record<string, unknown>[],
+) {
+  for (const row of rows) {
+    const columns = Object.keys(row);
+    await env.DB.prepare(
+      `INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
+    )
+      .bind(...columns.map((column) => row[column]))
+      .run();
+  }
+}
+
+async function restoreSyntheticBackup(backup: FixtureBackup) {
+  await restoreTableRows("pages", [backup.page]);
+  await restoreTableRows("page_files", backup.pageFiles);
+  await restoreTableRows("user_my_day_widgets", [backup.widgets]);
+  await restoreTableRows("tenant_bookings", backup.bookings);
+  await env.DOCUMENTS.put(attachmentKey, backup.attachment.bytes, {
+    httpMetadata: { contentType: backup.attachment.contentType },
+  });
+  await env.DOCUMENTS.put(recordingKey, backup.recording.bytes, {
+    httpMetadata: { contentType: backup.recording.contentType },
+    customMetadata: backup.recording.customMetadata,
+  });
 }
 
 it("upgrades, disables, reinstalls and preserves personal data for each first-party screen", async () => {
   await seedWorkspace();
+  await seedMutatedWidgetConfiguration();
   const expectedData = await persistedData();
-  expect(expectedData.page).toContain("persist me");
-  expect(expectedData.widgets).toContain("agenda");
-  expect(expectedData.booking).toEqual(["Synthetic Customer", "confirmed"]);
-  expect(expectedData.audio).toEqual([79, 103, 103, 83, 1, 2, 3]);
+  expect(expectedData.page?.[2]).toContain("persist me");
+  expect(expectedData.pageFiles).toMatchObject([
+    {
+      id: "lifecycle-attachment",
+      file_name: "brief.txt",
+      mime_type: "text/plain",
+      size: 20,
+    },
+  ]);
+  expect(expectedData.widgets).toContain('"tasks"');
+  expect(expectedData.bookings).toEqual([
+    {
+      id: "lifecycle-booking",
+      customer_name: "Synthetic Customer",
+      status: "confirmed",
+      version: 1,
+    },
+    {
+      id: "lifecycle-cancelled-booking",
+      customer_name: "Synthetic Cancelled Customer",
+      status: "cancelled",
+      version: 3,
+    },
+  ]);
+  expect(expectedData.recording?.bytes).toEqual([79, 103, 103, 83, 1, 2, 3]);
+  expect(expectedData.recording?.metadata).toMatchObject({
+    name: "Synthetic recording",
+    origin: "local",
+    format: "ogg",
+    tenantId: String(tenantId),
+  });
+  expect(expectedData.attachment?.bytes).toEqual(
+    Array.from(new TextEncoder().encode("synthetic attachment")),
+  );
+  const backup = await captureSyntheticBackup();
 
   for (const screen of screens) {
     const id = `custom.personal-${screen}`;
@@ -202,6 +383,29 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
     )
       .bind(oldManifest, tenant, id)
       .run();
+
+    // Force the final installation write to fail after any extension object
+    // provisioning writes have run. The D1 batch must restore the old install.
+    await env.DB.prepare(
+      `CREATE TRIGGER fail_personal_plugin_upgrade BEFORE UPDATE ON studio_extension_installations
+       WHEN OLD.version='1.0.0' AND NEW.version='2.0.0'
+       BEGIN SELECT RAISE(ABORT,'synthetic upgrade failure'); END`,
+    ).run();
+    const failedUpgrade = await request(`/extensions/${id}/install`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version: "2.0.0" }),
+    });
+    expect(failedUpgrade.status).toBeGreaterThanOrEqual(400);
+    expect(
+      await env.DB.prepare(
+        "SELECT version,enabled,manifest FROM studio_extension_installations WHERE tenant_id=? AND id=?",
+      )
+        .bind(tenant, id)
+        .first(),
+    ).toEqual({ version: "1.0.0", enabled: 1, manifest: oldManifest });
+    expect(await persistedData()).toEqual(expectedData);
+    await env.DB.prepare("DROP TRIGGER fail_personal_plugin_upgrade").run();
 
     const upgraded = await request(`/extensions/${id}/install`, {
       method: "POST",
@@ -286,4 +490,30 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
     ).toEqual({ version: "2.0.0", enabled: 1 });
     expect(await persistedData()).toEqual(expectedData);
   }
+
+  // A separate snapshot restore proves recovery after actual loss, rather than
+  // only observing that the lifecycle operations left data untouched.
+  await env.DB.prepare(
+    "DELETE FROM page_files WHERE page_id='lifecycle-page'",
+  ).run();
+  await env.DB.prepare("DELETE FROM pages WHERE id='lifecycle-page'").run();
+  await env.DB.prepare("DELETE FROM user_my_day_widgets WHERE principal_id=?")
+    .bind(principal)
+    .run();
+  await env.DB.prepare("DELETE FROM tenant_bookings WHERE tenant_id=?")
+    .bind(tenantId)
+    .run();
+  await env.DOCUMENTS.delete(attachmentKey);
+  await env.DOCUMENTS.delete(recordingKey);
+  expect(await persistedData()).toEqual({
+    page: null,
+    pageFiles: [],
+    widgets: undefined,
+    bookings: [],
+    recording: null,
+    attachment: null,
+  });
+
+  await restoreSyntheticBackup(backup);
+  expect(await persistedData()).toEqual(expectedData);
 });

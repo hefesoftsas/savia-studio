@@ -44,7 +44,10 @@ class TestDatabase {
 
   constructor(path: string) {
     this.connection = new DatabaseSync(path);
-    this.connection.exec("PRAGMA foreign_keys=ON");
+    // Avoid a full disk sync per migration statement in this disposable fixture.
+    this.connection.exec(
+      "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON",
+    );
   }
 
   prepare(sql: string) {
@@ -272,6 +275,51 @@ it("creates, reschedules, and cancels a booking through the public UI and live A
   expect(settingsResponse.status).toBe(200);
   const savedSettings = ((await settingsResponse.json()) as any).data;
   const token = new URL(savedSettings.publicUrl).pathname.split("/").at(-1)!;
+  const publicBase = `/api/public/bookings/${token}`;
+  const raceDate = new Date();
+  raceDate.setUTCDate(raceDate.getUTCDate() + 3);
+  const raceStart = new Date(raceDate);
+  raceStart.setUTCHours(10, 0, 0, 0);
+
+  const availability = await app.request(
+    `${publicBase}/availability?from=${raceDate.toISOString().slice(0, 10)}&to=${raceDate.toISOString().slice(0, 10)}&displayTimeZone=America%2FLos_Angeles&serviceId=${serviceId}&professionalId=${professionalId}`,
+  );
+  expect(availability.status).toBe(200);
+  const localized = ((await availability.json()) as any).data;
+  expect(localized).toMatchObject({
+    businessTimeZone: "UTC",
+    displayTimeZone: "America/Los_Angeles",
+  });
+  expect(
+    localized.days
+      .flatMap((day: any) => day.slots)
+      .some((slot: any) => slot.startsAt === raceStart.toISOString()),
+  ).toBe(true);
+
+  const reserveAtRaceTime = (email: string) =>
+    app.request(`${publicBase}/reservations`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({
+        serviceId,
+        professionalId,
+        startsAt: raceStart.toISOString(),
+        customerName: "Synthetic concurrent customer",
+        customerEmail: email,
+        captchaToken: "",
+      }),
+    });
+  const concurrentReservations = await Promise.all([
+    reserveAtRaceTime("race-one@example.test"),
+    reserveAtRaceTime("race-two@example.test"),
+  ]);
+  expect(
+    concurrentReservations.map((response) => response.status).sort(),
+  ).toEqual([201, 409]);
+
   const backendRequests: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -390,4 +438,4 @@ it("creates, reschedules, and cancels a booking through the public UI and live A
       (request) => request.includes("/manage/") && request.endsWith("/cancel"),
     ),
   ).toBe(true);
-});
+}, 60_000);
