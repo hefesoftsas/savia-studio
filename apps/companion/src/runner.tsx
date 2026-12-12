@@ -28,6 +28,12 @@ import {
   whatsappPdfAnalysisTask,
 } from "./hosted-runner-tasks";
 import { translate, type Locale, type MessageKey } from "./i18n";
+import {
+  appendRunnerHealthEvent,
+  serializeRunnerHealthHistory,
+  type RunnerHealthKind,
+  type RunnerHealthEvent,
+} from "./runner-health";
 
 const DEFAULT_RUNNER_ORIGIN =
   import.meta.env.VITE_SAVIA_RUNNER_ORIGIN ||
@@ -113,11 +119,31 @@ export function RunnerPanel({
   const [activity, setActivity] = useState<
     "processing" | "delivering" | "retrying"
   >();
+  const [healthHistory, setHealthHistory] = useState<RunnerHealthEvent[]>([]);
+  const [healthCopyState, setHealthCopyState] = useState<
+    "idle" | "copying" | "copied" | "failed"
+  >("idle");
   const [login, setLogin] = useState<boolean>();
   const [loginError, setLoginError] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const mac = isTauri() && navigator.platform.startsWith("Mac");
   const reachable = useRef(false);
+  const healthStatus = useRef<"unknown" | "online" | "offline" | "rejected">(
+    "unknown",
+  );
+  const noteHealth = (kind: RunnerHealthKind) =>
+    setHealthHistory((history) => appendRunnerHealthEvent(history, kind));
+  const copyHealthHistory = async () => {
+    setHealthCopyState("copying");
+    try {
+      await navigator.clipboard.writeText(
+        serializeRunnerHealthHistory(healthHistory),
+      );
+      setHealthCopyState("copied");
+    } catch {
+      setHealthCopyState("failed");
+    }
+  };
   useEffect(() => {
     if (!mac) return;
     let active = true;
@@ -171,6 +197,7 @@ export function RunnerPanel({
     setExpiresAt(undefined);
     setResume(false);
     reachable.current = false;
+    healthStatus.current = "unknown";
     setOffline(false);
     setConnected(false);
     setJobs([]);
@@ -185,6 +212,10 @@ export function RunnerPanel({
     try {
       const result = await listRunnerJobs(nextOrigin, nextToken);
       if (request !== revision.current || !apply()) return;
+      const previousStatus = healthStatus.current;
+      healthStatus.current = "online";
+      if (previousStatus === "offline") noteHealth("recovered");
+      else if (previousStatus === "unknown") noteHealth("connected");
       reachable.current = true;
       setOffline(false);
       setJobs(result.data);
@@ -198,6 +229,8 @@ export function RunnerPanel({
     } catch (error) {
       if (request === revision.current && apply()) {
         if (error === "RUNNER_CREDENTIAL_REJECTED") {
+          healthStatus.current = "rejected";
+          noteHealth("credential_rejected");
           resetConnection();
           setRunning(false);
           setConnectionOpen(true);
@@ -205,6 +238,8 @@ export function RunnerPanel({
           setError(t("Runner key rejected"));
           return false;
         }
+        if (healthStatus.current !== "offline") noteHealth("offline");
+        healthStatus.current = "offline";
         reachable.current = false;
         setOffline(true);
         setJobs([]);
@@ -354,6 +389,7 @@ export function RunnerPanel({
       else await createRunnerDiagnostic(origin, token);
       await loadJobs();
     } catch {
+      noteHealth("request_failed");
       setError(t("Runner request failed"));
     } finally {
       setBusy(false);
@@ -413,13 +449,19 @@ export function RunnerPanel({
             : registeredTasks,
           undefined,
           (state) => {
-            if (!cancelled) setActivity(state);
+            if (!cancelled) {
+              setActivity(state);
+              noteHealth(state);
+            }
           },
         );
 
         if (!cancelled) setError("");
       } catch {
-        if (!cancelled) setError(t("Runner polling failed"));
+        if (!cancelled) {
+          noteHealth("request_failed");
+          setError(t("Runner polling failed"));
+        }
       } finally {
         cycleInFlight.current = false;
         if (!cancelled) setActivity(undefined);
@@ -718,6 +760,48 @@ export function RunnerPanel({
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {healthHistory.length > 0 && (
+        <div className="runner-jobs runner-health">
+          <h3>{t("Runner health history")}</h3>
+          <button
+            className="runner-change"
+            type="button"
+            disabled={healthCopyState === "copying"}
+            onClick={() => void copyHealthHistory()}
+          >
+            {t(
+              healthCopyState === "copying"
+                ? "Copying Runner health history…"
+                : "Copy Runner health history",
+            )}
+          </button>
+          {healthCopyState === "copied" && (
+            <p role="status" className="runner-empty">
+              {t("Runner health history copied")}
+            </p>
+          )}
+          {healthCopyState === "failed" && (
+            <p role="alert" className="notice is-error">
+              {t("Runner health history copy failed")}
+            </p>
+          )}
+          <ul>
+            {healthHistory.map((event, index) => (
+              <li key={`${event.kind}-${event.at}-${index}`}>
+                <span className="runner-job-name">
+                  {t(`Runner health ${event.kind}` as MessageKey)}
+                </span>
+                <time dateTime={new Date(event.at).toISOString()}>
+                  {new Date(event.at).toLocaleString(locale, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                </time>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <p className="attribution-line">{t("Attribution")}</p>

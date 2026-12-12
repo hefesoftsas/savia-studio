@@ -1056,7 +1056,7 @@ function App() {
                 </button>
                 <HelpTooltip label={t("More information")}>
                   {t(
-                    "Export a diagnostic log to Downloads to share with support. API keys and audio are excluded.",
+                    "Export a diagnostic log to Downloads to share with support. It excludes credentials, server addresses, job data, recordings, transcripts and error text.",
                   )}
                 </HelpTooltip>
               </div>

@@ -194,6 +194,71 @@ const messages = {
   },
   "Runner active": { es: "Activo", en: "Active", pt: "Ativo" },
   "Runner stopped": { es: "Detenido", en: "Stopped", pt: "Parado" },
+  "Runner health history": {
+    es: "Historial de salud del Runner",
+    en: "Runner health history",
+    pt: "Histórico de saúde do Runner",
+  },
+  "Copy Runner health history": {
+    es: "Copiar historial de salud del Runner",
+    en: "Copy Runner health history",
+    pt: "Copiar histórico de saúde do Runner",
+  },
+  "Copying Runner health history…": {
+    es: "Copiando historial del Runner…",
+    en: "Copying Runner health history…",
+    pt: "Copiando histórico do Runner…",
+  },
+  "Runner health history copied": {
+    es: "Historial del Runner copiado al portapapeles.",
+    en: "Runner health history copied to clipboard.",
+    pt: "Histórico do Runner copiado para a área de transferência.",
+  },
+  "Runner health history copy failed": {
+    es: "No se pudo copiar el historial del Runner. Comprueba el permiso del portapapeles e inténtalo de nuevo.",
+    en: "Could not copy Runner health history. Check clipboard permission and try again.",
+    pt: "Não foi possível copiar o histórico do Runner. Verifique a permissão da área de transferência e tente novamente.",
+  },
+  "Runner health connected": {
+    es: "Conexión establecida",
+    en: "Connected",
+    pt: "Conectado",
+  },
+  "Runner health recovered": {
+    es: "Conexión recuperada",
+    en: "Connection recovered",
+    pt: "Conexão recuperada",
+  },
+  "Runner health offline": {
+    es: "Servidor no disponible",
+    en: "Server unavailable",
+    pt: "Servidor indisponível",
+  },
+  "Runner health credential_rejected": {
+    es: "Clave vencida o rechazada",
+    en: "Key expired or rejected",
+    pt: "Chave expirada ou rejeitada",
+  },
+  "Runner health request_failed": {
+    es: "La solicitud del Runner falló",
+    en: "Runner request failed",
+    pt: "A solicitação do Runner falhou",
+  },
+  "Runner health processing": {
+    es: "Trabajo iniciado",
+    en: "Job started",
+    pt: "Trabalho iniciado",
+  },
+  "Runner health delivering": {
+    es: "Enviando resultado",
+    en: "Sending result",
+    pt: "Enviando resultado",
+  },
+  "Runner health retrying": {
+    es: "Reintentando entrega",
+    en: "Retrying delivery",
+    pt: "Tentando entregar novamente",
+  },
   "Queue diagnostic": {
     es: "Solicitar diagnóstico",
     en: "Queue diagnostic",
@@ -344,11 +409,11 @@ const messages = {
     en: "Exporting diagnostics…",
     pt: "Exportando diagnóstico…",
   },
-  "Export a diagnostic log to Downloads to share with support. API keys and audio are excluded.":
+  "Export a diagnostic log to Downloads to share with support. It excludes credentials, server addresses, job data, recordings, transcripts and error text.":
     {
-      es: "Exporta un registro a Descargas para compartirlo con soporte. No incluye claves API ni audio.",
-      en: "Export a diagnostic log to Downloads to share with support. API keys and audio are excluded.",
-      pt: "Exporte um registro para Downloads e compartilhe com o suporte. Não inclui chaves API nem áudio.",
+      es: "Exporta un registro a Descargas para compartirlo con soporte. Excluye credenciales, direcciones de servidor, datos de trabajos, grabaciones, transcripciones y texto de errores.",
+      en: "Export a diagnostic log to Downloads to share with support. It excludes credentials, server addresses, job data, recordings, transcripts and error text.",
+      pt: "Exporte um registro para Downloads e compartilhe com o suporte. Ele exclui credenciais, endereços de servidor, dados de trabalhos, gravações, transcrições e texto de erros.",
     },
   "Saved in Downloads: {filename}": {
     es: "Guardado en Descargas: {filename}",

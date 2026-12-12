@@ -62,6 +62,29 @@ describe("Runner API boundary", () => {
     expect(requests[3].redirect).toBe("error");
   });
 
+  it("observes section changes on subsequent inventory refreshes", async () => {
+    const sections = ["pages", "companion-recordings"];
+    const send: typeof fetch = async () =>
+      Response.json({ data: [], sections: [...sections] });
+    const first = await listRunnerJobs("https://savia.example", "token", send);
+    sections.splice(0, sections.length, "my-day", "bookings");
+    const second = await listRunnerJobs("https://savia.example", "token", send);
+
+    expect(first.sections).toEqual(["pages", "companion-recordings"]);
+    expect(second.sections).toEqual(["my-day", "bookings"]);
+  });
+
+  it("keeps legacy inventories usable when the server omits sections", async () => {
+    const inventory = await listRunnerJobs(
+      "https://savia.example",
+      "token",
+      async () => Response.json({ data: [] }),
+    );
+
+    expect(inventory).toEqual({ data: [] });
+    expect(inventory.sections).toBeUndefined();
+  });
+
   it("rejects unsafe job identifiers before sending", async () => {
     let called = false;
     await expect(

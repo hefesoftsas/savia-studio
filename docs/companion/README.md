@@ -41,9 +41,21 @@ approval in Login Items. The default is off.
 
 If the network drops, the inventory refresh
 retries every ten seconds and when the window regains focus or the network
-returns. A refresh never resubmits a diagnostic. Check recent jobs before
+returns. Enabled workspace sections and the Recordings tab follow instance
+changes on the next successful refresh without restarting Companion. A refresh
+never resubmits a diagnostic. Check recent jobs before
 retrying a submission whose response was lost. An expired or rejected key
 requires a new connection.
+
+The Runner keeps the last eight connection, outage, recovery, credential and
+job-delivery health changes in memory. It shows categories and timestamps only;
+the history is discarded when the app closes. **Copy Runner health history**
+copies only allowlisted event categories and numeric timestamps after you select
+the button. **Export diagnostic log** in Settings saves a bounded support log
+with operation names, coarse outcomes, HTTP status codes, durations and basic
+build/platform metadata. The inspected export path excludes credentials, server
+addresses, job identifiers and payloads, recordings, transcripts and error
+response text.
 
 While processing, the status shows whether the Runner is working, sending
 a result or retrying delivery. After a transient delivery failure, the desktop

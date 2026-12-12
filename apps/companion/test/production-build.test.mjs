@@ -747,23 +747,32 @@ test("a tooltip stays visible on click and dismisses with Escape", async () => {
   }
 });
 
-test("Runner tracks enabled workspace sections and discards stale navigation on connection changes", async () => {
+test("Runner refreshes enabled workspace sections while connected without restarting", async () => {
   let sections = ["pages", "my-day", "pages", "https://untrusted.example"];
   const opened = [];
-  const dom = await renderProduction(async (command, args) => {
-    if (command === "capture_status") return empty;
-    if (command === "meeting_list") return [];
-    if (command === "credential_load") return null;
-    if (command === "open_savia") {
-      opened.push(args);
-      return;
-    }
-    if (command === "companion_request" && args.operation === "runnerjobs") {
-      if (sections === null) throw new Error("Expired key");
-      return { data: [], sections };
-    }
-    throw new Error("Unexpected command " + command);
-  });
+  const dom = await renderProduction(
+    async (command, args) => {
+      if (command === "capture_status") return empty;
+      if (command === "meeting_list") return [];
+      if (command === "credential_load") return null;
+      if (command === "open_savia") {
+        opened.push(args);
+        return;
+      }
+      if (command === "companion_request" && args.operation === "runnerjobs") {
+        if (sections === null) throw new Error("Expired key");
+        return { data: [], sections };
+      }
+      throw new Error("Unexpected command " + command);
+    },
+    {
+      prepareWindow: (win) => {
+        const original = win.setInterval.bind(win);
+        win.setInterval = (callback, delay, ...args) =>
+          original(callback, delay === 10000 ? 25 : delay, ...args);
+      },
+    },
+  );
   try {
     const { document, HTMLInputElement, Event } = dom.window;
     const setValue = (input, value) => {
@@ -794,21 +803,19 @@ test("Runner tracks enabled workspace sections and discards stale navigation on 
     assert.equal(opened[0].section, "pages");
     assert.equal(Object.hasOwn(opened[0], "token"), false);
     sections = ["bookings", "companion-recordings"];
-    dom.window.dispatchEvent(new Event("focus"));
-    await until(() => nav().children.length === 2);
+    await until(
+      () =>
+        links()
+          .map((link) => link.hash)
+          .join(",") === "#/bookings,#/companion-recordings?tab=sessions",
+    );
     assert.deepEqual(
       links().map((link) => link.hash),
       ["#/bookings", "#/companion-recordings?tab=sessions"],
     );
     nav().firstElementChild.click();
     sections = [];
-    dom.window.dispatchEvent(new Event("focus"));
-    await until(
-      () =>
-        nav().children.length === 1 &&
-        !document.querySelector(".runner-panel").hidden,
-    );
-    assert.equal(links().length, 0);
+    await until(() => links().length === 0);
     sections = ["pages"];
     dom.window.dispatchEvent(new Event("focus"));
     await until(() => links().length === 1);
@@ -825,6 +832,69 @@ test("Runner tracks enabled workspace sections and discards stale navigation on 
       "https://other.example",
     );
     await until(() => links().length === 0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner health export copies only safe fields and reports clipboard outcomes", async () => {
+  let copied;
+  let shouldFail = false;
+  const dom = await runnerWindow(
+    async (command, args) => {
+      if (command === "runner_credential_load") return null;
+      if (command === "companion_request" && args.operation === "runnerjobs")
+        return { data: [], sections: [] };
+    },
+    false,
+    (win) => {
+      Object.defineProperty(win.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (value) => {
+            if (shouldFail) throw new Error("simulated clipboard denial");
+            copied = value;
+          },
+        },
+      });
+    },
+  );
+  try {
+    const { document, HTMLInputElement, Event } = dom.window;
+    const nav = () => document.querySelector(".companion-views");
+    await until(() => nav());
+    nav().lastElementChild.click();
+    const panel = () => document.querySelector(".runner-panel");
+    const form = () => panel().querySelector("form");
+    const setValue = (input, value) => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    setValue(form().querySelector('[type="url"]'), runnerServer);
+    setValue(form().querySelector('[type="password"]'), "synthetic-secret");
+    await until(() => !form().querySelector('button[type="submit"]').disabled);
+    form().querySelector('button[type="submit"]').click();
+    await until(() => panel().querySelector(".runner-health button"));
+
+    panel().querySelector(".runner-health button").click();
+    await until(() => panel().textContent.includes("copied to clipboard"));
+    const exported = JSON.parse(copied);
+    assert.equal(exported.format, "savia-runner-health-v1");
+    assert.deepEqual(
+      exported.events.map(({ kind }) => kind),
+      ["connected"],
+    );
+    assert.deepEqual(Object.keys(exported.events[0]), ["kind", "at"]);
+    assert.equal(Number.isSafeInteger(exported.events[0].at), true);
+    assert.equal(copied.includes("synthetic-secret"), false);
+    assert.equal(copied.includes(runnerServer), false);
+
+    shouldFail = true;
+    panel().querySelector(".runner-health button").click();
+    await until(() => panel().querySelector(".runner-health [role=alert]"));
   } finally {
     dom.window.close();
   }
@@ -1013,6 +1083,14 @@ test("Runner rejects a mismatched keychain origin and stops polling rejected cre
     const panel = () => dom.window.document.querySelector(".runner-panel");
     await until(() => panel()?.textContent.includes("rejected"));
     assert.equal(panel().querySelector('[type="password"]').value, "");
+    assert.match(
+      panel().querySelector(".runner-health").textContent,
+      /Key expired or rejected/,
+    );
+    assert.equal(
+      panel().querySelector(".runner-health").textContent.includes("test-only"),
+      false,
+    );
     changeRunnerField(
       panel().querySelector('[type="url"]'),
       "https://elsewhere.example",
@@ -1066,6 +1144,10 @@ test("Runner resumes only after a successful inventory and warns about expiry", 
     online = true;
     dom.window.dispatchEvent(new dom.window.Event("online"));
     await until(() => panel().querySelector(".runner-expiration"));
+    assert.match(
+      panel().querySelector(".runner-health").textContent,
+      /Connection recovered/,
+    );
     const checkbox = panel().querySelector(".runner-option input");
     assert.equal(checkbox.checked, true);
     checkbox.click();
@@ -1157,7 +1239,7 @@ test("macOS login is independent of key storage and recovery is limited to eligi
     await until(() => login.checked && !login.disabled);
     assert.equal(resume.checked, false);
     assert.deepEqual(flags, [null, true]);
-    const buttons = panel().querySelectorAll(".runner-jobs button");
+    const buttons = panel().querySelectorAll(".runner-jobs li button");
     assert.equal(buttons.length, 1);
     buttons[0].click();
     await until(() => requests.length === 1);
