@@ -263,10 +263,16 @@ describe("AppSidebar navigation preferences", () => {
     ).mockImplementation(async (layout) => layout);
     const user = userEvent.setup();
     render(<App services={services} />);
-    await screen.findByText("Personal", {}, { timeout: 10_000 });
-    expect(
-      within(sidebarGroup("Personal")).getByRole("link", { name: /Empresas/ }),
-    ).toBeVisible();
+    // Saved groups and their workspace links are loaded independently.
+    await waitFor(
+      () =>
+        expect(
+          within(sidebarGroup("Personal")).getByRole("link", {
+            name: /Empresas/,
+          }),
+        ).toBeVisible(),
+      { timeout: 10_000 },
+    );
     expect(screen.queryByText("Finanzas")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Organizar menú" }));
     await user.click(
