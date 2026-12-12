@@ -87,14 +87,23 @@ export function csv(rows: unknown[][]): string {
 export async function loadRecords(
   savia: PluginApi,
   object: string,
-  options: { allPages?: boolean; preferServerReads?: boolean } = {},
+  options: {
+    allPages?: boolean;
+    preferServerReads?: boolean;
+    serverCatalog?: ReadonlySet<string>;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<WorkRecord[]> {
   const collection = (
     options.preferServerReads
       ? savia.collections
       : (savia.localRecords ?? savia.collections)
   ).collection<WorkRecord>(object);
-  if (!(await collection.describe()))
+  const available =
+    options.preferServerReads && options.serverCatalog
+      ? options.serverCatalog.has(object)
+      : await collection.describe();
+  if (!available)
     throw new Error(
       "Falta la colección requerida. Repara la instalación en Paquetes y extensiones.",
     );
@@ -102,6 +111,7 @@ export async function loadRecords(
   const ids = new Set<string>();
   let expectedTotal: number | undefined;
   for (let page = 1; options.allPages || page <= 100; page++) {
+    options.signal?.throwIfAborted();
     const result = await collection.list({
       page,
       perPage: 100,

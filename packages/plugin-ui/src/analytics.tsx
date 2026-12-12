@@ -23,6 +23,12 @@ export async function readAnalyticsSources<K extends string>(
   const data: Partial<Record<K, WorkRecord[]>> = {};
   const unavailable: K[] = [];
   const queue = Object.keys(sources) as K[];
+  signal?.throwIfAborted();
+  // describe() downloads the full catalog. Share a single authorized response
+  // within this snapshot only, never across principals or refreshes.
+  const serverCatalog = new Set(
+    (await api.collections.list()).map(({ name }) => name),
+  );
   async function readNext() {
     while (queue.length) {
       signal?.throwIfAborted();
@@ -31,6 +37,8 @@ export async function readAnalyticsSources<K extends string>(
         data[key] = await loadRecords(api, sources[key], {
           allPages: true,
           preferServerReads: true,
+          serverCatalog,
+          signal,
         });
       } catch {
         unavailable.push(key);

@@ -12,11 +12,15 @@ import {
 afterEach(cleanup);
 it("reads authorized server pages only and discards partial results on denial", async () => {
   const local = vi.fn();
+  const list = vi.fn(async () => [{ name: "items" }, { name: "restricted" }]);
   const api = {
     localRecords: { collection: local },
     collections: {
+      list,
       collection: (name: string) => ({
-        describe: async () => ({}),
+        describe: () => {
+          throw Error("repeated catalog request");
+        },
         list: async ({ page }: { page: number }) => {
           if (name === "restricted" && page === 2) throw Error("denied");
           return { total: 2, data: [{ id: String(page) }] };
@@ -27,11 +31,13 @@ it("reads authorized server pages only and discards partial results on denial", 
   const result = await readAnalyticsSources(api, {
     items: "items",
     restricted: "restricted",
+    absent: "absent",
   });
   expect(result).toEqual({
     data: { items: [{ id: "1" }, { id: "2" }] },
-    unavailable: ["restricted"],
+    unavailable: expect.arrayContaining(["restricted", "absent"]),
   });
+  expect(list).toHaveBeenCalledTimes(1);
   expect(local).not.toHaveBeenCalled();
   await expect(
     readAnalyticsSources(api, { items: "items" }, AbortSignal.abort()),
