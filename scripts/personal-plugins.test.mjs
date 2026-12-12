@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  packWorkspaceModules,
   packPersonalPlugins,
   personalMigration,
 } from "./pack-personal-plugins.mjs";
@@ -147,6 +148,99 @@ test("publishes independently built screen modules only with the operator-approv
       /different content/,
     );
   }
+});
+
+test("validates each workspace module independently and keeps the release catalog 1:1", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const { modules, shared, buildPersonalModule } =
+    await import("../apps/admin/scripts/personal-modules.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "savia-personal-prepublish-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const defaults = new DatabaseSync(":memory:");
+  let defaultRows;
+  try {
+    const currentRelease = readFileSync(
+      new URL(
+        "../packages/db/migrations/0124_workspace_module_releases.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ).split("--> statement-breakpoint")[0];
+    defaults.exec(currentRelease);
+    defaultRows = defaults
+      .prepare(
+        "SELECT id,version,store_json FROM workspace_module_release_v2 ORDER BY id",
+      )
+      .all();
+  } finally {
+    defaults.close();
+  }
+  assert.equal(defaultRows.length, Object.keys(modules).length);
+  assert.deepEqual(
+    defaultRows.map((row) => JSON.parse(row.store_json).personalScreen).sort(),
+    Object.keys(modules).sort(),
+  );
+  assert(
+    defaultRows.every((row) => {
+      const screen = JSON.parse(row.store_json).personalScreen;
+      return (
+        row.id === `custom.personal-${screen}` &&
+        row.version === modules[screen].version
+      );
+    }),
+    "database releases must match each module ID and version",
+  );
+
+  const expectedEntryInputs = {
+    bookings: "src/features/bookings/booking-route.tsx",
+    "companion-recordings": "src/features/companion/recordings-page.tsx",
+    "my-day": "src/features/personal-integrations/my-day-page.tsx",
+    pages: "src/features/pages/pages-page.tsx",
+  };
+  const usedHostImports = new Set();
+  for (const screen of Object.keys(modules)) {
+    const { manifest, files, inputs } = await buildPersonalModule(screen);
+    assert.equal(manifest.id, `custom.personal-${screen}`);
+    assert.equal(manifest.version, modules[screen].version);
+    for (const imported of manifest.imports) usedHostImports.add(imported);
+    assert.ok(files.length > 0, `${screen} must produce at least one asset`);
+    assert.ok(
+      inputs.includes(expectedEntryInputs[screen]),
+      `${screen} build must include its host screen entry`,
+    );
+    assert.equal(
+      manifest.assets.length,
+      files.length,
+      `${screen} manifest must list every built asset once`,
+    );
+    assert.deepEqual(
+      manifest.assets.map(({ name }) => name).sort(),
+      files.map(({ name }) => name).sort(),
+    );
+
+    const archive = (await packWorkspaceModules(dir, screen))[0];
+    const packedManifest = JSON.parse(
+      execFileSync("unzip", ["-p", archive, "workspace/manifest.json"], {
+        encoding: "utf8",
+      }),
+    );
+    const packedStore = JSON.parse(
+      execFileSync("unzip", ["-p", archive, "store.json"], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(packedStore.personalScreen, screen);
+    assert.equal(packedManifest.id, manifest.id);
+    assert.equal(packedManifest.version, manifest.version);
+    assert.deepEqual(packedManifest.assets, manifest.assets);
+    assert.doesNotMatch(
+      packedManifest.imports.join("\n"),
+      /react-dom|jsx-dev-runtime/,
+    );
+  }
+  assert.deepEqual([...usedHostImports].sort(), [...shared].sort());
 });
 
 test("upgrades only matched snapshots and retains explicit deletion, disablement and custom releases", async () => {
