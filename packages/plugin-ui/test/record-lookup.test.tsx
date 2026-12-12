@@ -112,6 +112,7 @@ it("searches paginated options with the configured fields and filter, then selec
       mapping={mapping}
       fieldKey="customer_name"
       label="Customer"
+      placeholder="Find a customer"
       snapshot=""
       referenceId=""
       t={(caption) => caption}
@@ -120,6 +121,7 @@ it("searches paginated options with the configured fields and filter, then selec
     />,
   );
   const input = screen.getByRole("combobox", { name: "Customer" });
+  expect(input).toHaveAttribute("placeholder", "Find a customer");
   fireEvent.focus(input);
   await screen.findByRole("option", { name: "Acme" });
   expect(list).toHaveBeenCalledWith({

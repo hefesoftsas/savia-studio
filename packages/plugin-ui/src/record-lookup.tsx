@@ -30,6 +30,7 @@ type InternalRecordPickerProps = {
   mapping: PluginLookup;
   fieldKey: string;
   label: string;
+  placeholder?: string;
   snapshot: string;
   referenceId: string;
   disabled?: boolean;
@@ -57,6 +58,7 @@ export function RecordLookup({
   mapping,
   fieldKey,
   label,
+  placeholder,
   snapshot,
   referenceId,
   disabled = false,
@@ -388,7 +390,10 @@ export function RecordLookup({
           maxLength={maxLength}
           autoComplete="off"
           disabled={disabled}
-          placeholder={t("Buscar por %{field}", { field: label.toLowerCase() })}
+          placeholder={
+            placeholder ??
+            t("Buscar por %{field}", { field: label.toLowerCase() })
+          }
           value={open && query !== null ? query : selectedLabel}
           onFocus={(event) => {
             openOptions();

@@ -5,6 +5,15 @@ Use the workspace SDK and UI packages to avoid reimplementing mounting, forms,
 collection access, pickers, and panel behavior. These packages are currently
 workspace packages, not published npm releases.
 
+Both object views and registered screen routes report their natural content
+height to Studio. Keep the plugin root in normal document flow so the host
+can scroll the whole page when rows load or filters expand. Editor panels
+keep the height assigned by the host.
+
+Pass a localized `placeholder` to `RecordPicker` when its accessible label
+already describes the search action. Otherwise the picker builds a search
+prompt from the field label.
+
 ## Create and run a plugin
 
 From the repository root:

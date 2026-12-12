@@ -1711,7 +1711,7 @@ function scheduleResize() {
     }
   });
 }
-if (params.has("screen") && params.get("panel") !== "1") {
+if (screenContext && params.get("panel") !== "1") {
   new ResizeObserver(scheduleResize).observe(root);
   addEventListener("resize", scheduleResize);
   document.fonts?.ready.then(scheduleResize);
