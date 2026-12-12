@@ -132,6 +132,7 @@ if (hashChanges.length) {
           const [a, b] = await Promise.all(files.map(decode));
           if (a.width !== b.width || a.height !== b.height) return null;
           let pixels = 0,
+            edges = 0,
             max = 0;
           for (let i = 0; i < a.data.length; i += 4) {
             let diff = 0;
@@ -139,9 +140,11 @@ if (hashChanges.length) {
               diff = Math.max(diff, Math.abs(a.data[j] - b.data[j]));
             if (diff) pixels++;
             max = Math.max(max, diff);
-            if (max > 2 || pixels > 1000) return null;
+            // Chromium also varies individual edge pixels on rounded audio controls.
+            if (diff > 2) edges++;
+            if (max > 8 || edges > 8 || pixels > 1000) return null;
           }
-          return { pixels, max };
+          return { pixels, max, edges };
         },
         [reference.toString("base64"), actual.toString("base64")],
       );
