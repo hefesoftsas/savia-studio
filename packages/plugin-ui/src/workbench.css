@@ -231,6 +231,11 @@
 }
 
 .iw-metrics small {
+  display: block;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  margin-block-start: 0.15rem;
   color: var(--iw-muted);
   font-size: 0.75rem;
 }
@@ -401,7 +406,7 @@
 }
 
 .iw-badge[data-tone="success"] {
-  color: color-mix(in oklab, var(--iw-success) 78%, var(--iw-ink));
+  color: color-mix(in oklab, var(--iw-success) 65%, var(--iw-ink));
   background: color-mix(in oklab, var(--iw-success) 10%, var(--iw-bg));
   border-color: color-mix(in oklab, var(--iw-success) 28%, var(--iw-line));
 }

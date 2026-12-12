@@ -564,3 +564,7 @@ Use **My plugins → Delete version** to remove a specific release, or expand **
 ## Native VS Code authoring
 
 Use the [native VS Code extension](vscode-plugin-development.md) to check out published workspace sources, edit ordinary files, build with the shared browser compiler, and publish guarded immutable versions.
+
+### Workbench metric accessibility
+
+Keep the metric label in a definition term and its value and supporting text together in the following definition description. This preserves the association in the accessibility tree. Provide a written status alongside the badge color and check contrast on both host themes.
