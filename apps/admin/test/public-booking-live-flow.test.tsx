@@ -117,6 +117,7 @@ class TestDatabase {
 
 afterEach(async () => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   await openDatabase?.close();
   openDatabase = undefined;
@@ -139,6 +140,9 @@ function dateButtonName(date: Date) {
 }
 
 it("creates, reschedules, and cancels a booking through the public UI and live API", async () => {
+  // Keep both appointments in the initially visible month, even on month-end CI runs.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-10T12:00:00Z"));
   const directory = await mkdtemp(resolve(tmpdir(), "savia-public-booking-"));
   directories.push(directory);
   const database = new TestDatabase(resolve(directory, "booking.sqlite"));
