@@ -262,10 +262,15 @@ export default function PluginStoreManager({
   const uploading = mutation === "upload";
   const [error, setError] = useState("");
   const [openPluginId, setOpenPluginId] = useState<string | null>(null);
-  const [params] = useSearchParams();
-  const [analyticsOnly, setAnalyticsOnly] = useState(
-    () => params.get("category") === "bi",
-  );
+  const [params, setParams] = useSearchParams();
+  const analyticsOnly = params.get("category") === "bi";
+  function setAnalyticsOnly(active: boolean) {
+    const next = new URLSearchParams(params);
+    if (active) next.set("category", "bi");
+    else if (analyticsOnly) next.delete("category");
+    else return;
+    setParams(next);
+  }
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [deleteTarget, setDeleteTarget] = useState<{

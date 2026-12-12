@@ -39,17 +39,21 @@ function fieldValue(
  * (incluidos secretos) se guardan cifrados en el host y solo se usan
  * en la ejecución server-side de sus acciones http.
  */
-export function StoreConnections({
-  extensionId,
-  connectors,
-  mutationPending = false,
-  runMutation = (operation) => operation(),
-}: {
+export function StoreConnections(props: StoreConnectionProps) {
+  return <ConnectionEditor key={props.extensionId} {...props} />;
+}
+type StoreConnectionProps = {
   extensionId: string;
   connectors: StoreConnectorDeclaration[];
   mutationPending?: boolean;
   runMutation?: (operation: () => Promise<void>) => Promise<void>;
-}) {
+};
+function ConnectionEditor({
+  extensionId,
+  connectors,
+  mutationPending = false,
+  runMutation = (operation) => operation(),
+}: StoreConnectionProps) {
   const t = useMessages(automationMessages);
   const [summaries, setSummaries] = useState<ConnectionSummary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
@@ -58,6 +62,17 @@ export function StoreConnections({
   const [checks, setChecks] = useState<Record<string, Record<string, boolean>>>(
     {},
   );
+  const isBi = extensionId.startsWith("custom.bi-");
+  const fieldLabels: Record<string, string> = isBi
+    ? {
+        accessToken: t("Token de acceso"),
+        serviceToken: t("Token de servicio"),
+        sessionToken: t("Token de sesión"),
+        apiKey: t("Clave de API"),
+        endpoint: t("URL del servidor"),
+      }
+    : {};
+  const [reading, setReading] = useState(true);
   const [readError, setReadError] = useState("");
   const [mutationError, setMutationError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -67,6 +82,7 @@ export function StoreConnections({
 
   async function reload() {
     const generation = ++readGeneration.current;
+    setReading(true);
     try {
       const response = await api<{ data: ConnectionSummary[] }>(
         `/extensions/${extensionId}/connections`,
@@ -78,6 +94,8 @@ export function StoreConnections({
     } catch (reason) {
       if (generation === readGeneration.current)
         setReadError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (generation === readGeneration.current) setReading(false);
     }
   }
 
@@ -108,6 +126,8 @@ export function StoreConnections({
         "PUT",
         { connectorId, values },
       );
+      setDrafts((current) => ({ ...current, [connectorId]: {} }));
+      setChecks((current) => ({ ...current, [connectorId]: {} }));
       await reload();
     } catch (reason) {
       setMutationError(
@@ -126,6 +146,8 @@ export function StoreConnections({
         `/extensions/${extensionId}/connections/${connectionId}`,
         "DELETE",
       );
+      setDrafts((current) => ({ ...current, [connectionId]: {} }));
+      setChecks((current) => ({ ...current, [connectionId]: {} }));
       await reload();
     } catch (reason) {
       setMutationError(
@@ -139,19 +161,39 @@ export function StoreConnections({
   const configured = new Set(summaries.map((item) => item.connectionId));
 
   return (
-    <div className="space-y-4 px-6 pb-5">
-      <h4 className="text-sm font-medium text-foreground">{t("Conexiones")}</h4>
-      {extensionId.startsWith("custom.bi-") && (
-        <span className="inline-flex rounded-md bg-muted px-2 py-1 text-xs font-medium">
-          {t("Analítica y BI")}
-        </span>
+    <div className="min-w-0 space-y-3 px-4 pb-5 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-medium text-foreground">
+          {t("Conexiones")}
+        </h4>
+        {isBi && (
+          <span className="inline-flex rounded-md bg-muted px-2 py-1 text-xs font-medium">
+            {t("Analítica y BI")}
+          </span>
+        )}
+      </div>
+      {reading && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("Cargando…")}
+        </p>
       )}
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
+          {readError && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              disabled={reading || operationPending}
+              onClick={() => void reload()}
+            >
+              {t("Reintentar")}
+            </Button>
+          )}
         </p>
       ) : null}
-      {summaries.length === 0 ? (
+      {!reading && !readError && summaries.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t("Sin conexiones configuradas.")}
         </p>
@@ -174,15 +216,16 @@ export function StoreConnections({
               </Button>
             ) : null}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
             {connector.fields.map((field) => (
-              <label key={field.name} className="space-y-1 text-sm">
+              <label key={field.name} className="min-w-0 space-y-1 text-sm">
                 <span className="text-muted-foreground">
-                  {field.name}
+                  {fieldLabels[field.name] ?? field.name}
                   {field.required ? " *" : ""}
                 </span>
                 {field.type === "boolean" ? (
                   <input
+                    disabled={operationPending}
                     type="checkbox"
                     checked={checks[connector.id]?.[field.name] ?? false}
                     onChange={(event) =>
@@ -215,6 +258,15 @@ export function StoreConnections({
                       }))
                     }
                     autoComplete="off"
+                    disabled={operationPending}
+                    aria-required={field.required}
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    placeholder={
+                      isBi && field.name === "endpoint"
+                        ? "https://…"
+                        : undefined
+                    }
                   />
                 )}
               </label>

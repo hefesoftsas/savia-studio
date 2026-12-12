@@ -60,6 +60,8 @@ export type AnalyticsCard = {
   percentage?: number | null;
   detail?: ReactNode;
   note?: string;
+  available?: boolean;
+  direction?: "higher" | "lower";
 };
 
 export function AnalyticsDashboard({
@@ -80,7 +82,12 @@ export function AnalyticsDashboard({
       {children}
       <div className="savia-analytics-grid">
         {cards.map((card) => (
-          <article key={card.id} aria-label={card.title}>
+          <article
+            key={card.id}
+            aria-label={card.title}
+            data-direction={card.direction}
+            data-available={card.available}
+          >
             <h3>{card.title}</h3>
             <strong>{card.value}</strong>
             {typeof card.percentage === "number" &&
@@ -114,7 +121,7 @@ export function AnalyticsDates({
   return (
     <>
       {(["from", "to"] as const).map((key) => (
-        <label key={key}>
+        <label key={key} className="analytics-date">
           {labels[key]}
           <input
             type="date"

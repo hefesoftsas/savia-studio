@@ -16,6 +16,10 @@ cards in the solution plugin. `AnalyticsDashboard` renders a responsive
 section with named articles, optional filters, textual values, explanatory
 notes and percentage bars. Provide a null percentage for missing values
 and absolute counts. Only bar lengths are clipped to 0–100.
+Set `available` and `direction` to expose data availability and the preferred
+direction on each article. Include readable labels for missing inputs and
+measures where a lower rate is better. Color alone cannot communicate these
+distinctions.
 `categoryCounts(records, field)` groups visible primitive values and skips
 missing, blank and nested fields. Percentages use the represented records.
 The browser holds all authorized pages in memory. For large datasets use
@@ -30,6 +34,11 @@ local Store packages with the `custom.bi-` prefix. This naming convention
 only affects discovery. It grants no permissions. Verify the source of a
 package before installing it. Upload an approved ZIP, activate it and use
 its Connections form when present. Each integration is optional.
+
+The inventory keeps `category=bi` in the Studio URL so Back restores the
+category. A failed connection lookup offers a retry. Wait for that lookup to
+finish before interpreting an empty list. The form clears local drafts after
+a successful save or deletion and when switching extensions.
 
 The category does not authenticate with providers. The Store host retains
 the existing encrypted tenant connection, action execution and access

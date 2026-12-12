@@ -1,5 +1,14 @@
 // Built-in automation, integration, and workspace messages. Protocol and brand names retain their spelling.
 export const automationMessages = {
+  "Token de acceso": ["Token de acceso", "Access token", "Token de acesso"],
+  "Token de servicio": [
+    "Token de servicio",
+    "Service token",
+    "Token de serviço",
+  ],
+  "Token de sesión": ["Token de sesión", "Session token", "Token de sessão"],
+  "Clave de API": ["Clave de API", "API key", "Chave de API"],
+  "URL del servidor": ["URL del servidor", "Server URL", "URL do servidor"],
   "Analítica y BI": ["Analítica y BI", "Analytics and BI", "Análise e BI"],
   "Could not load tenants.": [
     "No se pudieron cargar los tenants.",

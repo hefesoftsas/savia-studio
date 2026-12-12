@@ -193,3 +193,38 @@ it("shows existing connection data when an overlapping save fails", async () => 
   ).toBeVisible();
   expect(screen.getByText("Save rejected")).toBeVisible();
 });
+
+it("keeps BI credentials out of subsequent editors and clears successful drafts", async () => {
+  vi.mocked(api).mockResolvedValue({ data: [] });
+  const view = render(
+    <StoreConnections extensionId="custom.bi-one" connectors={connectors} />,
+  );
+  const label = /Clave de API/;
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: "mock-value" },
+  });
+  view.rerender(
+    <StoreConnections extensionId="custom.bi-two" connectors={connectors} />,
+  );
+  expect(screen.getByLabelText(label)).toHaveValue("");
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: "mock-value-2" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Configurar conexión de API demo" }),
+  );
+  await waitFor(() => expect(screen.getByLabelText(label)).toHaveValue(""));
+});
+
+it("distinguishes denied connection reads from empty results and supports retry", async () => {
+  vi.mocked(api)
+    .mockRejectedValueOnce(Error("denied"))
+    .mockResolvedValueOnce({ data: [] });
+  render(
+    <StoreConnections extensionId="custom.bi-demo" connectors={connectors} />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("denied");
+  expect(screen.queryByText("Sin conexiones configuradas.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByText("Sin conexiones configuradas.")).toBeVisible();
+});
