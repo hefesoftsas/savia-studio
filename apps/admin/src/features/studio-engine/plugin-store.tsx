@@ -1235,6 +1235,7 @@ export default function PluginStoreManager({
                               ? navigate(hostPath)
                               : setOpenPluginId(open ? null : item.manifest.id)
                           }
+                          disabled={Boolean(hostPath) && writesBlocked}
                           aria-label={t("Ver plugin %{value0}", {
                             value0: label,
                           })}

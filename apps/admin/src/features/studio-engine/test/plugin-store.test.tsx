@@ -714,3 +714,41 @@ it.each(["pages", "my-day", "bookings", "companion-recordings"])(
     expect(screen.queryByTestId("plugin-frame")).toBeNull();
   },
 );
+
+it("waits for the workspace access refresh before opening a reactivated module", async () => {
+  let enabled = false;
+  let finish!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const id = "custom.personal-pages";
+  vi.mocked(api).mockImplementation(async (path, method) => {
+    if (path === "/plugin-store")
+      return {
+        data: [
+          {
+            ...item,
+            manifest: { ...item.manifest, id },
+            installed: { version: item.version, enabled },
+            declarations: { personalScreen: "pages", connectors: [] },
+          },
+        ],
+      };
+    if (path === "/extensions/" + id && method === "PATCH") {
+      enabled = true;
+      return { data: { id, enabled } };
+    }
+    throw new Error("Unexpected API request: " + path);
+  });
+  renderStore({ onChanged: () => refresh });
+  fireEvent.click(await screen.findByRole("button", { name: "Activar Demo" }));
+  const open = await screen.findByRole("button", { name: "Ver plugin Demo" });
+  expect(open).toBeDisabled();
+  await act(async () => {
+    finish();
+    await refresh;
+  });
+  await waitFor(() => expect(open).toBeEnabled());
+  fireEvent.click(open);
+  expect(screen.getByTestId("current-route")).toHaveTextContent("/pages");
+});
