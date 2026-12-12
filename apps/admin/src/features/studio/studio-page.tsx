@@ -66,6 +66,9 @@ import type { LocalWorkspace } from "@/local-data/workspaces";
 import { loadStudioEngine } from "@/route-modules";
 import "./embedded.css";
 
+const DashboardBuilder = lazy(
+  () => import("../studio-engine/dashboard-builder"),
+);
 const StudioRoot = lazy(loadStudioEngine);
 const PluginProjectWorkspace = lazy(
   () => import("@/features/studio-engine/plugin-project-workspace"),
@@ -211,7 +214,8 @@ export function StudioPage({
     typeof document === "undefined"
       ? null
       : document.getElementById("header-actions");
-  const tenantContext =
+  const dashboards = !pluginStudio && params.get("view") === "dashboards";
+  const tenantSelector =
     selected && tenants.length > 1 ? (
       <label className="flex min-w-0 max-w-full items-center gap-2">
         <span className="sr-only">{t("Tenant")}</span>
@@ -230,6 +234,24 @@ export function StudioPage({
       </label>
     ) : null;
 
+  const tenantContext = (
+    <div className="flex flex-wrap items-center gap-2">
+      {tenantSelector}
+      {selected && !pluginStudio && (
+        <Button asChild variant="outline" size="sm">
+          <Link
+            to={
+              "/studio?tenantId=" +
+              selected.tenantId +
+              (dashboards ? "" : "&view=dashboards")
+            }
+          >
+            {dashboards ? "Volver a Studio" : "Tableros"}
+          </Link>
+        </Button>
+      )}
+    </div>
+  );
   return (
     <section
       className={
@@ -307,6 +329,14 @@ export function StudioPage({
       ) : null}
       {loading ? (
         <RouteLoading variant="screens" />
+      ) : selected && dashboards ? (
+        <Suspense fallback={<RouteLoading variant="screens" />}>
+          <DashboardBuilder
+            key={sessionGeneration + ":" + selected.id}
+            client={services.apiClient}
+            tenant={selected}
+          />
+        </Suspense>
       ) : selected ? (
         <StudioWorkspace
           key={`${sessionGeneration}:${selected.id}`}

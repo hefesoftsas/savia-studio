@@ -24,6 +24,7 @@ export function studioTenantSearch(current: URLSearchParams, tenantId: number) {
     "operations",
     "audit",
     "collection-sources",
+    "dashboards",
     "service-credentials",
     "import-spreadsheet",
     "request-page-generator",

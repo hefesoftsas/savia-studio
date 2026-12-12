@@ -1,0 +1,446 @@
+.db-builder,
+.db-dialog {
+  --db-line: #dce5df;
+  --db-green: #08684f;
+  --db-ink: #19362e;
+  --db-muted: #52665f;
+  color: var(--db-ink);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.db-builder {
+  background: #fff;
+  padding: 16px clamp(10px, 2vw, 28px) 36px;
+  container-type: inline-size;
+}
+.db-builder fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.db-tools,
+.db-title,
+.db-actions,
+.db-builder article header,
+.db-edit,
+.db-dialog header,
+.db-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.db-builder h1,
+.db-dialog h2,
+.db-empty h2 {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 0 12px 0 0;
+}
+.db-tools {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--db-line);
+}
+.db-tools [role="status"] {
+  margin-left: auto;
+  color: var(--db-muted);
+}
+:is(.db-builder, .db-dialog) :is(button, select, input) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--db-line);
+  background: #fff;
+  color: inherit;
+  padding: 7px 11px;
+  border-radius: 7px;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+:is(.db-builder, .db-dialog) :is(button, select) {
+  cursor: pointer;
+}
+:is(.db-builder, .db-dialog) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:is(.db-builder, .db-dialog) :is(button, select, input):focus-visible {
+  outline: 3px solid #168069;
+  outline-offset: 2px;
+}
+:is(.db-builder, .db-dialog) button:hover:enabled {
+  border-color: var(--db-green);
+}
+:is(.db-builder, .db-dialog) button.db-primary {
+  background: var(--db-green);
+  color: white;
+  font-weight: 600;
+  border-color: var(--db-green);
+}
+.db-builder svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.db-title {
+  margin: 22px 0 12px;
+}
+.db-builder .db-title input,
+.db-title h2 {
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  flex: 1;
+  border-color: transparent;
+  padding-left: 0;
+}
+.db-builder .db-title input:hover {
+  border-bottom-color: var(--db-line);
+}
+.db-actions {
+  margin-bottom: 22px;
+}
+.db-actions label {
+  font-weight: 600;
+  margin-right: auto;
+}
+.db-actions select,
+.db-tools select {
+  max-width: min(250px, 100%);
+}
+.db-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  grid-auto-flow: row;
+}
+.db-grid article {
+  min-width: 0;
+  grid-column: span var(--span);
+  grid-row: span var(--height);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--db-line);
+  border-radius: 10px;
+  padding: 16px;
+  background: white;
+}
+.db-grid article header {
+  justify-content: space-between;
+}
+.db-grid h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.db-grid small {
+  color: var(--db-muted);
+  margin: 5px 0 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.db-builder .db-edit button,
+.db-builder button.db-detail {
+  border: 1px solid transparent;
+  padding: 5px;
+  min-height: 30px;
+  color: var(--db-muted);
+}
+.db-edit {
+  gap: 2px;
+}
+.db-edit span {
+  cursor: grab;
+  padding: 5px;
+  color: var(--db-muted);
+}
+.db-builder button.db-detail {
+  color: var(--db-green);
+  align-self: flex-start;
+  font-size: 13px;
+}
+.db-chart {
+  overflow: auto;
+  flex: auto;
+  min-height: calc(var(--height) * 210px);
+  max-height: calc(var(--height) * 370px);
+}
+.db-chart .dashboard-visual {
+  border: 0;
+  border-radius: 0;
+}
+.db-builder [role="alert"] {
+  color: #972e1b;
+}
+.db-empty {
+  padding: 70px 8px;
+  text-align: center;
+  border-block: 1px solid var(--db-line);
+}
+.db-empty p {
+  color: var(--db-muted);
+  margin-top: 8px;
+}
+.db-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  background: white;
+  border: 1px solid var(--db-line);
+  width: min(600px, 95vw);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 22px;
+  border-radius: 12px;
+}
+.db-dialog::backdrop {
+  background: rgb(16 41 33/0.38);
+}
+.db-dialog header {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.db-dialog form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.db-wide {
+  grid-column: 1/-1;
+}
+.db-dialog label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+}
+.db-dialog :is(input, select) {
+  width: 100%;
+  font-weight: 400;
+  font-size: 14px;
+}
+.db-dialog footer {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.db-over {
+  max-height: 55vh;
+  overflow: auto;
+}
+.db-dialog table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.db-dialog :is(td, th) {
+  padding: 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--db-line);
+}
+.db-dialog th {
+  background: #edf5f0;
+  position: sticky;
+  top: 0;
+}
+.db-present {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  z-index: 100;
+  background: #fff;
+}
+@container (max-width:850px) {
+  .db-grid {
+    grid-template-columns: 1fr;
+  }
+  .db-grid article {
+    grid-column: 1;
+  }
+  .db-builder .db-title input {
+    flex-basis: 100%;
+  }
+  .db-builder .db-edit button {
+    min-height: 40px;
+    padding-inline: 9px;
+  }
+  .db-grid article {
+    padding: 10px;
+  }
+}
+@media (max-width: 500px) {
+  .db-dialog form {
+    grid-template-columns: 1fr;
+  }
+  .db-dialog {
+    padding: 14px;
+  }
+}
+@media print {
+  body:has(.db-builder)
+    :is(
+      aside,
+      nav,
+      [data-sidebar],
+      #header-actions,
+      .db-tools,
+      .db-actions,
+      .db-edit,
+      .db-detail,
+      .db-title button
+    ) {
+    display: none !important;
+  }
+  .db-builder,
+  .db-chart,
+  .db-grid article,
+  body:has(.db-builder) *:has(.db-builder) {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  .db-grid article {
+    break-inside: avoid;
+  }
+  .db-builder {
+    print-color-adjust: exact;
+  }
+}
+.db-templates {
+  position: relative;
+}
+.db-templates summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--db-green);
+  padding: 8px;
+}
+.db-templates > div {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  left: 0;
+  width: min(310px, 80vw);
+  padding: 16px;
+  border: 1px solid var(--db-line);
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 5px 18px #233d3014;
+}
+.db-templates p,
+.db-templates button {
+  margin-bottom: 12px;
+}
+.db-templates input {
+  width: 100%;
+  font-weight: 400;
+}
+.db-chart {
+  container-type: inline-size;
+}
+.db-builder .db-chart button {
+  border-color: transparent;
+  min-height: unset;
+}
+.db-builder .db-chart .dashboard-visual__kpi {
+  display: flex;
+  align-items: flex-start;
+  min-height: 190px;
+  padding: 14px 4px;
+}
+.db-builder .db-chart .dashboard-visual__kpi-value {
+  font-size: clamp(22px, 12cqw, 46px);
+}
+.db-builder .dashboard-visual__chart {
+  max-height: 275px;
+}
+.db-builder .dashboard-visual__label {
+  font-size: 11px;
+  fill: #3b5247;
+}
+.db-comparison {
+  font-size: 13px;
+  color: #285841;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.db-builder .dashboard-visual__legend button {
+  padding: 5px 2px;
+}
+.db-grid .db-chart .dashboard-visual {
+  overflow: auto;
+}
+@media print {
+  .db-templates {
+    display: none;
+  }
+}
+.db-print {
+  display: none;
+}
+@media print {
+  body:has(.db-builder) *:has(.db-builder),
+  .db-builder,
+  .db-builder fieldset {
+    display: block !important;
+    container-type: normal !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  body:has(.db-builder) header,
+  .db-builder .db-grid,
+  .db-builder .db-title,
+  .db-builder .db-actions,
+  .db-builder .db-tools,
+  .db-dialog {
+    display: none !important;
+  }
+  .db-builder .db-print {
+    display: block;
+    padding: 16px;
+  }
+  .db-print section {
+    break-inside: avoid;
+    margin: 12px 0;
+  }
+  .db-print h2 {
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .db-print h3 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .db-print p {
+    font-size: 12px;
+    color: #41554e;
+    margin: 3px 0;
+  }
+  .db-print table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .db-print :is(th, td) {
+    text-align: right;
+    border-bottom: 1px solid #dce5df;
+    padding: 3px 6px;
+    overflow-wrap: anywhere;
+  }
+  .db-print :is(th, td):first-child {
+    text-align: left;
+  }
+  .db-print th {
+    background: #edf5f0;
+  }
+}

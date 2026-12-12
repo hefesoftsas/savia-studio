@@ -91,6 +91,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [runbooks/](runbooks/) — operational procedures (each states owner and review date).
 - [Cloudflare spending circuit breaker](runbooks/cloudflare-cost-guard.md) — shutdown thresholds, AI limits, verification, and recovery.
 - [Cloudflare daily data cleanup](runbooks/cloudflare-data-cleanup.md) — retention rules, protected releases, and initial cleanup evidence.
+- [Personal dashboards in Studio](dashboard-layout.md) — data sources, widget configuration, export and release checks.
 - [../apps/admin/src/features/studio-engine/DESIGN.md](../apps/admin/src/features/studio-engine/DESIGN.md) — Studio engine design.
 - [../packages/studio-server/API.md](../packages/studio-server/API.md) · [../packages/studio-server/INTEGRATIONS.md](../packages/studio-server/INTEGRATIONS.md) — Studio engine contract.
 
