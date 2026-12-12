@@ -141,6 +141,11 @@ export function StoreConnections({
   return (
     <div className="space-y-4 px-6 pb-5">
       <h4 className="text-sm font-medium text-foreground">{t("Conexiones")}</h4>
+      {extensionId.startsWith("custom.bi-") && (
+        <span className="inline-flex rounded-md bg-muted px-2 py-1 text-xs font-medium">
+          {t("Analítica y BI")}
+        </span>
+      )}
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

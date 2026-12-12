@@ -7,7 +7,23 @@ export const integrationMessages = {
 
 /** Personal integrations (connections) and virtual AI employees UI copy. Keys are the Spanish source. */
 export const personalIntegrationsMessages = {
-  "Espacio de trabajo": ["Espacio de trabajo", "Workspace", "Espaço de trabalho"],
+  "Analítica y BI": ["Analítica y BI", "Analytics and BI", "Análise e BI"],
+  "Gestionar conexiones de BI": [
+    "Gestionar conexiones de BI",
+    "Manage BI connections",
+    "Gerenciar conexões de BI",
+  ],
+  "Configura los conectores del espacio en Studio. Se requieren permisos de administración.":
+    [
+      "Configura los conectores del espacio en Studio. Se requieren permisos de administración.",
+      "Configure workspace connectors in Studio. Administrator permissions are required.",
+      "Configure os conectores do espaço no Studio. São necessárias permissões de administração.",
+    ],
+  "Espacio de trabajo": [
+    "Espacio de trabajo",
+    "Workspace",
+    "Espaço de trabalho",
+  ],
   "Selecciona un espacio de trabajo": [
     "Selecciona un espacio de trabajo",
     "Select a workspace",

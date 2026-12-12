@@ -302,6 +302,12 @@ describe("PersonalIntegrationsPage", () => {
     ).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Cuentas y Conexiones" }));
     expect(
+      screen.getByRole("link", { name: "Gestionar conexiones de BI" }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("view=admin&tab=extensions&category=bi"),
+    );
+    expect(
       await screen.findByRole("heading", { name: "Google" }),
     ).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Aplicaciones" }));

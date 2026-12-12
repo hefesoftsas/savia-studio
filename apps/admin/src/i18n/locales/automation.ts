@@ -1,5 +1,6 @@
 // Built-in automation, integration, and workspace messages. Protocol and brand names retain their spelling.
 export const automationMessages = {
+  "Analítica y BI": ["Analítica y BI", "Analytics and BI", "Análise e BI"],
   "Could not load tenants.": [
     "No se pudieron cargar los tenants.",
     "Could not load tenants.",

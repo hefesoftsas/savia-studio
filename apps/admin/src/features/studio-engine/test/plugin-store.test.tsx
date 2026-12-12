@@ -687,3 +687,38 @@ it("allows local-only version deletion and reports a failed request without remo
   ).toBeVisible();
   expect(screen.getByText("Demo")).toBeInTheDocument();
 });
+
+it("opens the analytics category from Connections and keeps unrelated plugins out of the results", async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/plugin-store/registry")
+      return { configured: false, data: [] };
+    if (path === "/plugin-store")
+      return {
+        data: [
+          item,
+          {
+            ...item,
+            manifest: {
+              ...item.manifest,
+              id: "custom.bi-sample",
+              label: "Sample analytics",
+            },
+          },
+        ],
+      };
+    throw Error(String(path));
+  });
+  render(
+    <MemoryRouter
+      initialEntries={["/studio?view=admin&tab=extensions&category=bi"]}
+    >
+      <PluginStoreManager onChanged={vi.fn()} />
+    </MemoryRouter>,
+  );
+  const toggle = await screen.findByRole("button", { name: "Analítica y BI" });
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByText("Sample analytics")).toBeVisible();
+  expect(screen.queryByText("Demo")).toBeNull();
+  fireEvent.click(toggle);
+  expect(await screen.findByText("Demo")).toBeVisible();
+});

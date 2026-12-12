@@ -14,6 +14,7 @@
     "./file-input": "./src/file-input.tsx",
     "./integrations": "./src/integrations.tsx",
     "./data": "./src/data.ts",
+    "./analytics": "./src/analytics.tsx",
     "./schema": "./src/schema.ts",
     "./types": "./src/types.ts",
     "./localization": "./src/localization.ts",

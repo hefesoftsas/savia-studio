@@ -9,7 +9,7 @@ import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { pluginIdeMessages } from "./plugin-ide-messages";
 import {
   PackageOpen,
@@ -262,6 +262,10 @@ export default function PluginStoreManager({
   const uploading = mutation === "upload";
   const [error, setError] = useState("");
   const [openPluginId, setOpenPluginId] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const [analyticsOnly, setAnalyticsOnly] = useState(
+    () => params.get("category") === "bi",
+  );
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -469,6 +473,8 @@ export default function PluginStoreManager({
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     const list = grouped.filter(({ latest: item }) => {
+      if (analyticsOnly && !item.manifest.id.startsWith("custom.bi-"))
+        return false;
       if (statusFilter === "active" && statusOf(item) !== "active")
         return false;
       if (statusFilter === "inactive" && statusOf(item) !== "inactive")
@@ -504,9 +510,10 @@ export default function PluginStoreManager({
       );
       return labelA.localeCompare(labelB, locale);
     });
-  }, [grouped, query, statusFilter, locale]);
+  }, [grouped, query, statusFilter, locale, analyticsOnly]);
 
-  const isFiltering = query.trim() !== "" || statusFilter !== "all";
+  const isFiltering =
+    analyticsOnly || query.trim() !== "" || statusFilter !== "all";
 
   const groupIds = useMemo(
     () => new Set(grouped.map((group) => group.id)),
@@ -571,6 +578,7 @@ export default function PluginStoreManager({
   }
 
   function clearFilters() {
+    setAnalyticsOnly(false);
     setQuery("");
     setStatusFilter("all");
   }
@@ -679,6 +687,15 @@ export default function PluginStoreManager({
         </header>
 
         <div className="flex flex-col gap-3 border-b px-6 py-4 lg:flex-row lg:items-center">
+          <Button
+            type="button"
+            variant={analyticsOnly ? "default" : "outline"}
+            size="sm"
+            aria-pressed={analyticsOnly}
+            onClick={() => setAnalyticsOnly(!analyticsOnly)}
+          >
+            {t("Analítica y BI")}
+          </Button>
           <div className="relative min-w-0 flex-1">
             <Search
               aria-hidden="true"
