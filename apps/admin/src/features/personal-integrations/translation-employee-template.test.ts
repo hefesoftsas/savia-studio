@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTranslationEmployeeTemplate } from "./translation-employee-template";
+import { createTranslationEmployeeTemplate } from "../assistant/translation-employee-template";
 
 describe("Spanish to English translator template", () => {
   it("creates an active text-only employee with the requested translation styles", () => {

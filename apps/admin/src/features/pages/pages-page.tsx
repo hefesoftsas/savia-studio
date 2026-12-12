@@ -32,7 +32,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useMessages } from "@/i18n/core";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import { ticketSummaryConfigSchema } from "@savia/studio-shared/ticket-summary";
 import {
   Folder,

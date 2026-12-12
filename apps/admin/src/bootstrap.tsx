@@ -111,6 +111,20 @@ export function ApplicationRoot({
 }
 
 function PublicApplication({ pathname }: { pathname: string }) {
+  const booking = pathname.startsWith("/public/bookings/");
+  useEffect(() => {
+    if (!booking || !window.matchMedia) return;
+    const root = document.documentElement;
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const previous = root.classList.contains("dark");
+    const update = () => root.classList.toggle("dark", preference.matches);
+    update();
+    preference.addEventListener("change", update);
+    return () => {
+      preference.removeEventListener("change", update);
+      root.classList.toggle("dark", previous);
+    };
+  }, [booking]);
   const store = useMemo(
     () => memoryStore({ locale: resolveInitialAppLocale() }),
     [],

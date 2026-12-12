@@ -10,7 +10,23 @@ for (const id of Object.keys(modules))
   test("isolated workspace module: " + id, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "savia-screen-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const { files, manifest } = await buildPersonalModule(id);
+    const { files, manifest, inputs } = await buildPersonalModule(id);
+    const ownership = {
+      bookings: "bookings",
+      pages: "pages",
+      companion: "companion-recordings",
+      "my-day-widgets": "my-day",
+      "personal-integrations": "my-day",
+    };
+    for (const input of inputs) {
+      const owner = ownership[input.match(/^src\/features\/([^/]+)\//)?.[1]];
+      if (owner)
+        assert.equal(
+          owner,
+          id,
+          id + " bundles another screen through " + input,
+        );
+    }
     assert(manifest.imports.includes("react"));
     assert(
       !manifest.imports.some((path) =>

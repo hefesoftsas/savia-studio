@@ -4,7 +4,7 @@ import {
 } from "@/features/office-settings/office-availability";
 import { WorkspaceOptionAvailabilityProvider } from "@/features/workspace-options/workspace-option-availability";
 import { officeSuiteMessages } from "@/features/office-suite/messages";
-import { prefetchWidgetCatalogs } from "@/features/my-day-widgets/catalog-read";
+import { prefetchWidgetCatalogs } from "@/features/workspace-catalog/catalog-read";
 import { useMessages } from "@/i18n/core";
 import { uiMessages } from "@/i18n/locales/ui";
 import { loadingMessages } from "@/i18n/locales/loading";

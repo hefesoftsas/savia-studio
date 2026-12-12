@@ -5,7 +5,7 @@ import { orderRecordTableColumns } from "@savia/studio-shared/record-table-colum
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { pagesMessages } from "./messages";
-import { collectionCapabilities } from "../studio-engine/collection-capabilities";
+import { collectionCapabilities } from "../workspace-catalog/capabilities";
 export type CollectionReference = {
   domain: string;
   collection: string;

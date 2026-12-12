@@ -10,7 +10,7 @@ import {
 import type { MyDayWidget } from "@savia/studio-shared/my-day-widgets";
 import type { ApiClient } from "@/api/api-client";
 import { rotateSessionScope } from "@/auth/session-scope";
-import { prefetchWidgetCatalogs } from "./catalog-read";
+import { prefetchWidgetCatalogs } from "../workspace-catalog/catalog-read";
 
 const response: ObjectsResponse = {
   data: [

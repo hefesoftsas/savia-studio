@@ -1,3 +1,5 @@
+import { skeletonMessages } from "./skeletons";
+
 export const settingsMessages = {
   "No se pudo cargar el listado de usuarios. Comprueba tu conexión e inténtalo de nuevo.":
     [
@@ -1063,32 +1065,7 @@ export const settingsMessages = {
       "The key and model overrides for %{agency} will be deleted. This agency will use the global configuration.",
       "A chave e o modelo específicos de %{agency} serão excluídos. Esta agência usará a configuração global.",
     ],
-  "Cargando cabecera…": [
-    "Cargando cabecera…",
-    "Loading header…",
-    "Carregando cabeçalho…",
-  ],
-  "Cargando pantallas…": [
-    "Cargando pantallas…",
-    "Loading screens…",
-    "Carregando telas…",
-  ],
-  "Cargando contenido…": [
-    "Cargando contenido…",
-    "Loading content…",
-    "Carregando conteúdo…",
-  ],
-  "Cargando flujos…": [
-    "Cargando flujos…",
-    "Loading flows…",
-    "Carregando fluxos…",
-  ],
-  "Cargando configuración…": [
-    "Cargando configuración…",
-    "Loading settings…",
-    "Carregando configurações…",
-  ],
-  "Cargando datos…": ["Cargando datos…", "Loading data…", "Carregando dados…"],
+  ...skeletonMessages,
   "Toggle Menu": ["Alternar menú", "Toggle menu", "Alternar menu"],
   "Navigate to": ["Navegar a", "Navigate to", "Navegar para"],
   "Select a page to navigate to.": [

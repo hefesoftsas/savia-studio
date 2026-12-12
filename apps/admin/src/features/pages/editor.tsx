@@ -76,11 +76,11 @@ import {
 import {
   listWidgetCollections,
   listWidgetTenants,
-} from "@/features/my-day-widgets/data";
+} from "@/features/workspace-catalog/collections";
 import type {
   WidgetCollection,
   WidgetTenant,
-} from "@/features/my-day-widgets/types";
+} from "@/features/workspace-catalog/collections";
 import "./editor.css";
 import { navigateBlockEdge } from "./block-navigation";
 import { codeLanguage, fencedCodePaste } from "./code-input";

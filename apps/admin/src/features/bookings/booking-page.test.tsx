@@ -1167,7 +1167,7 @@ it.each(["Cancel reservation", "Generate video link"])(
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     mount(apiClient, 42, "/bookings?tab=reservations");
     fireEvent.click(await screen.findByRole("button", { name: action }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(3));
     await act(async () =>
       finishWrite({
@@ -1203,7 +1203,7 @@ it.each(["Cancel reservation", "Generate video link"])(
           },
         ],
       });
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       expect(
         await screen.findByRole("link", { name: "Join Google Meet" }),
       ).toBeVisible();
@@ -1273,7 +1273,7 @@ it("keeps the current date's reservations and cursor when a refresh fails", asyn
   mount(apiClient, 42, "/bookings?tab=reservations&date=2025-03-09");
   const customer = await screen.findByText("Saved customer");
   const more = screen.getByRole("button", { name: "Load more reservations" });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
   expect(screen.getByText("Saved customer")).toBe(customer);
   expect(more).toBeDisabled();
@@ -1323,7 +1323,7 @@ it("hides loaded reservations when access is revoked during a refresh", async ()
   };
   mount(apiClient, 42, "/bookings?tab=reservations&date=2025-03-09");
   expect(await screen.findByText("Saved customer")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
   expect(
     await screen.findByRole("link", { name: "Choose another organization" }),
@@ -1521,7 +1521,7 @@ it("refreshes reservation conference state for the current tenant", async () => 
     await screen.findByText(/link is being prepared/i),
   ).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(
     await screen.findByRole("link", { name: "Join Google Meet" }),
   ).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");

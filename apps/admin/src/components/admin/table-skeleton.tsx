@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { skeletonMessages } from "@/i18n/locales/skeletons";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -35,7 +35,7 @@ export function TableSkeleton({
   className,
   ariaLabel: configuredAriaLabel,
 }: TableSkeletonProps) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   const ariaLabel = configuredAriaLabel ?? t("Cargando datos…");
   const columnDefs: TableSkeletonColumn[] =
     typeof columns === "number"

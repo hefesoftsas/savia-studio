@@ -69,20 +69,7 @@ export const solutionPackageSchema = z
   });
 export type SolutionPackage = z.infer<typeof solutionPackageSchema>;
 
-export function canonicalJson(value: unknown): string {
-  const normalize = (input: unknown): unknown =>
-    Array.isArray(input)
-      ? input.map(normalize)
-      : input && typeof input === "object"
-        ? Object.fromEntries(
-            Object.entries(input)
-              .filter(([, v]) => v !== undefined)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, normalize(v)]),
-          )
-        : input;
-  return JSON.stringify(normalize(value));
-}
+export { canonicalJson } from "./canonical-json";
 
 export function compareSolutionVersions(a: string, b: string): number {
   const left = a.split("."),

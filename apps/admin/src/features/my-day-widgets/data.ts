@@ -1,15 +1,17 @@
 import type { ApiClient } from "@/api/api-client";
-import { fetchTenantWorkspaces } from "@/api/tenant-workspaces-client";
+import { isVisibleObject, objectLabel } from "../workspace-catalog/collections";
+export {
+  listWidgetCollections,
+  listWidgetTenants,
+  normalizeCollections,
+} from "../workspace-catalog/collections";
 import {
   isHubspotCollection,
   matchTenantApiBasePath,
-  studioCollectionCount,
-} from "@/features/studio/studio-navigation";
+} from "@/features/workspace-catalog/metadata";
 import type { MyDayWidget } from "@savia/studio-shared/my-day-widgets";
 import type {
-  WidgetCollection,
   WidgetCollectionSchema,
-  WidgetTenant,
   WidgetRecord,
   WidgetRecordsPage,
   WidgetSummaryGroup,
@@ -19,9 +21,9 @@ import {
   readWidgetObjects,
   type CatalogReadOptions,
   type ObjectsResponse,
-} from "./catalog-read";
+} from "../workspace-catalog/catalog-read";
 
-export type { ObjectsResponse } from "./catalog-read";
+export type { ObjectsResponse } from "../workspace-catalog/catalog-read";
 
 type RecordsResponse = {
   data: WidgetRecord[];
@@ -58,38 +60,6 @@ type SummaryResponse = {
   data: Array<{ value?: unknown; count?: unknown; amount?: unknown }>;
   total?: number;
 };
-
-function isVisibleObject(row: ObjectsResponse["data"][number]): boolean {
-  if (typeof row.name !== "string" || !row.name) return false;
-  if (row.hidden === true) return false;
-  if (row.config?.studio?.screen?.hidden === true) return false;
-  if (row.config?.studio?.requestPage) return false;
-  return true;
-}
-
-function objectLabel(row: ObjectsResponse["data"][number]): string {
-  return typeof row.label === "string" && row.label
-    ? row.label
-    : String(row.name);
-}
-
-export function normalizeCollections(
-  apiBasePath: string,
-  response: ObjectsResponse,
-): WidgetCollection[] {
-  return response.data
-    .filter(isVisibleObject)
-    .map((row) => {
-      const count = studioCollectionCount(row.config?.studio, row.count);
-      return {
-        apiBasePath,
-        name: String(row.name),
-        label: objectLabel(row),
-        ...(count !== undefined ? { count } : {}),
-      };
-    })
-    .sort((left, right) => left.label.localeCompare(right.label, "es"));
-}
 
 export function normalizeSchema(
   apiBasePath: string,
@@ -134,21 +104,6 @@ function recordsPath(widget: MyDayWidget): string {
     throw new Error("System widgets have no records endpoint");
   }
   return `${widget.apiBasePath}/api/records/${encodeURIComponent(widget.collection)}`;
-}
-
-export async function listWidgetTenants(
-  apiClient: ApiClient,
-): Promise<WidgetTenant[]> {
-  return await fetchTenantWorkspaces(apiClient);
-}
-
-export async function listWidgetCollections(
-  apiClient: ApiClient,
-  apiBasePath: string,
-  options?: CatalogReadOptions,
-): Promise<WidgetCollection[]> {
-  const response = await readWidgetObjects(apiClient, apiBasePath, options);
-  return normalizeCollections(apiBasePath, response);
 }
 
 export async function describeWidgetCollection(

@@ -1,5 +1,5 @@
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
-import { matchTenantApiBasePath } from "@/features/studio/studio-navigation";
+import { matchTenantApiBasePath } from "@/features/workspace-catalog/metadata";
 import {
   Component,
   useEffect,

@@ -5,20 +5,10 @@ import type {
 
 export type { MyDayWidget, MyDayWidgetsLayout };
 
-export type WidgetTenant = {
-  id: string;
-  tenantId: number;
-  label: string;
-  kind: "platform" | "tenant";
-  apiBasePath: string;
-};
-
-export type WidgetCollection = {
-  apiBasePath: string;
-  name: string;
-  label: string;
-  count?: number;
-};
+export type {
+  WidgetTenant,
+  WidgetCollection,
+} from "../workspace-catalog/collections";
 
 export type WidgetCollectionField = {
   name: string;

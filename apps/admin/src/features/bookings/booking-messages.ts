@@ -96,6 +96,7 @@ export const bookingMessages = {
     "Booking settings could not be loaded.",
     "Não foi possível carregar as configurações de agendamento.",
   ],
+  Refresh: ["Actualizar", "Refresh", "Atualizar"],
   Retry: ["Reintentar", "Retry", "Tentar novamente"],
   "Save settings": [
     "Guardar configuración",

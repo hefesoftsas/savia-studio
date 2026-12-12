@@ -1,0 +1,41 @@
+.reservation-list {
+  container: reservations / inline-size;
+}
+
+/* The shared table already stacks below 48rem. A sidebar can leave less
+   room than the eight columns require even on a larger display. */
+@media (width >= 48rem) {
+  @container reservations (width < 54rem) {
+    .reservation-list [data-stack-on-mobile],
+    .reservation-list tbody {
+      display: block;
+      min-width: 0;
+    }
+    .reservation-list thead,
+    .reservation-list td:has(> .stacked-table-value:empty) {
+      display: none;
+    }
+    .reservation-list tbody tr {
+      display: grid;
+      padding: 1rem;
+      gap: 0.6rem;
+    }
+    .reservation-list tbody td {
+      display: grid;
+      grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
+      gap: 0.75rem;
+      padding: 0;
+    }
+    .reservation-list tbody td:where(:not(:has(.stacked-table-label))) {
+      display: block;
+    }
+    .reservation-list .stacked-table-label {
+      display: block;
+      color: var(--muted-foreground);
+    }
+    .reservation-list .stacked-table-value {
+      display: block;
+      min-width: 0;
+    }
+  }
+}

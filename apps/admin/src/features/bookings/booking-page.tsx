@@ -1,3 +1,4 @@
+import "./reservation-list.css";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import type { AppServices } from "@/app-services";
@@ -38,7 +39,7 @@ import {
 import { bookingMessages } from "./booking-messages";
 import { bookingOrganizationPickerHref } from "./booking-organization-link";
 import { BookingSignInRecovery } from "./booking-sign-in-recovery";
-import { bookingDayRange } from "./booking-date";
+import { bookingDayRange } from "@/lib/calendar-date";
 import { bookingSetupMessages } from "./booking-setup-messages";
 import { validAvailabilityPeriods, validWeeklyHours } from "./booking-schedule";
 
@@ -1578,7 +1579,7 @@ function BookingWorkspace({
               variant="outline"
               onClick={() => setReservationsAttempt((value) => value + 1)}
             >
-              {t("Retry")}
+              {t(reservationsLoadFailed ? "Retry" : "Refresh")}
             </ResponsiveActionButton>
           </div>
           {appointmentDate && (
@@ -1632,7 +1633,7 @@ function BookingWorkspace({
               {t("No reservations in this period.")}
             </p>
           ) : (
-            <div className="min-w-0 rounded-lg border">
+            <div className="reservation-list min-w-0 rounded-lg border">
               <Table stackOnMobile className="md:min-w-[54rem]">
                 <TableHeader className="bg-muted/60">
                   <TableRow>

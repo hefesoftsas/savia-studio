@@ -428,7 +428,7 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
     }
   };
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
+    <div className="@container/audio mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -562,15 +562,15 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
           )}
         </section>
       ) : (
-        <div className="grid gap-5 md:grid-cols-[240px_minmax(0,1fr)] md:gap-8 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="grid gap-5 @2xl/audio:grid-cols-[240px_minmax(0,1fr)] @2xl/audio:gap-8 @4xl/audio:grid-cols-[280px_minmax(0,1fr)]">
           <nav
             aria-label={t("Recordings")}
-            className={`${recordings.length === 1 && !cursor ? "hidden md:block" : ""} md:border-r md:pr-6`}
+            className={`${recordings.length === 1 && !cursor ? "hidden @2xl/audio:block" : ""} @2xl/audio:border-r @2xl/audio:pr-6`}
           >
             <Button
               variant="outline"
               ref={recordingPickerTrigger}
-              className="w-full justify-between max-sm:h-11 md:hidden"
+              className="w-full justify-between max-sm:h-11 @2xl/audio:hidden"
               aria-expanded={recordingPickerOpen}
               aria-controls="recordings-list"
               onClick={() => setRecordingPickerOpen((open) => !open)}
@@ -580,7 +580,7 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
             </Button>
             <div
               id="recordings-list"
-              className={`${recordingPickerOpen ? "mt-2" : "hidden"} md:mt-0 md:block`}
+              className={`${recordingPickerOpen ? "mt-2" : "hidden"} @2xl/audio:mt-0 @2xl/audio:block`}
             >
               <ul className="space-y-1">
                 {recordings.map((r) => (

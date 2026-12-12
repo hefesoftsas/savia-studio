@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { skeletonMessages } from "@/i18n/locales/skeletons";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -12,7 +12,7 @@ export function PageHeaderSkeleton({
   hasActions?: boolean;
   className?: string;
 }) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   return (
     <div
       className={cn(
@@ -44,7 +44,7 @@ export function ScreenListSkeleton({
   count?: number;
   className?: string;
 }) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   return (
     <div
       className={cn("w-full space-y-5", className)}
@@ -122,7 +122,7 @@ export function CardsGridSkeleton({
   itemsPerCard?: number;
   className?: string;
 }) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   return (
     <div
       className={cn("w-full space-y-6", className)}
@@ -165,7 +165,7 @@ export function CardsGridSkeleton({
 }
 
 export function SidebarFlowsSkeleton({ count = 3 }: { count?: number }) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   return (
     <div
       className="space-y-1 px-2 py-1"
@@ -189,7 +189,7 @@ export function SidebarFlowsSkeleton({ count = 3 }: { count?: number }) {
 }
 
 export function SettingsPanelSkeleton({ className }: { className?: string }) {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(skeletonMessages);
   return (
     <div
       className={cn("w-full space-y-6", className)}

@@ -1647,7 +1647,7 @@ export function QuickTaskWidgetBody({
             required
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
           <div className="space-y-2">
             <Label htmlFor="my-day-time">{t("Hora")}</Label>
             <Input

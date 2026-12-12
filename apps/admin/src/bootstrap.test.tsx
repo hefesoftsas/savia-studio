@@ -232,3 +232,22 @@ it("asks the public bootstrap to retire a stale administrative controller", asyn
     else Reflect.deleteProperty(navigator, "serviceWorker");
   }
 });
+
+it("follows the device theme on public booking links and restores it on exit", () => {
+  const query = Object.assign(new EventTarget(), { matches: true });
+  const original = document.documentElement.classList.contains("dark");
+  vi.stubGlobal("matchMedia", () => query);
+  try {
+    const { unmount } = render(
+      <ApplicationRoot pathname="/public/bookings/0123456789abcdefghijkl" />,
+    );
+    expect(document.documentElement).toHaveClass("dark");
+    query.matches = false;
+    query.dispatchEvent(new Event("change"));
+    expect(document.documentElement).not.toHaveClass("dark");
+    unmount();
+    expect(document.documentElement.classList.contains("dark")).toBe(original);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

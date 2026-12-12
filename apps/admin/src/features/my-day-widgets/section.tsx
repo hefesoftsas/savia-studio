@@ -111,7 +111,7 @@ function useCollectionLabels(
 
 function widgetSpanClass(widget: MyDayWidget): string {
   if (widget.kind === "agenda" || widget.kind === "mail")
-    return "md:col-span-2 xl:col-span-2";
+    return "@2xl/widgets:col-span-2";
   return "";
 }
 
@@ -141,7 +141,7 @@ function SortableWidgetItem({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`min-w-0 ${expanded ? "md:col-span-2 xl:col-span-3" : widgetSpanClass(widget)} ${isDragging ? "opacity-40" : ""}`}
+      className={`min-w-0 ${expanded ? "@2xl/widgets:col-span-2 @5xl/widgets:col-span-3" : widgetSpanClass(widget)} ${isDragging ? "opacity-40" : ""}`}
     >
       {children({
         attributes: attributes as unknown as Record<string, unknown>,
@@ -276,7 +276,7 @@ export function MyDayWidgetsSection({
   }
 
   return (
-    <section aria-label={t("My widgets")} className="mt-8">
+    <section aria-label={t("My widgets")} className="@container/widgets mt-8">
       <RemoteChangesNotice
         {...remoteLayout}
         disabled={saving || loading || refreshing}
@@ -448,7 +448,7 @@ export function MyDayWidgetsSection({
 
       {loading ? (
         <div
-          className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3"
+          className="grid items-start gap-4 @2xl/widgets:grid-cols-2 @5xl/widgets:grid-cols-3"
           role="status"
           aria-label={t("Loading widgets…")}
         >
@@ -460,7 +460,7 @@ export function MyDayWidgetsSection({
               key={index}
               className={
                 index === 0
-                  ? "min-h-44 space-y-2 rounded-2xl border border-border/60 bg-card p-5 shadow-sm md:col-span-2 xl:col-span-2"
+                  ? "min-h-44 space-y-2 rounded-2xl border border-border/60 bg-card p-5 shadow-sm @2xl/widgets:col-span-2"
                   : "min-h-44 space-y-2 rounded-2xl border border-border/60 bg-card p-5 shadow-sm"
               }
             >
@@ -524,7 +524,7 @@ export function MyDayWidgetsSection({
           onDragCancel={handleDragCancel}
         >
           <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
-            <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid items-start gap-4 @2xl/widgets:grid-cols-2 @5xl/widgets:grid-cols-3">
               {visibleWidgets.map((widget, index) => (
                 <SortableWidgetItem
                   key={widget.id}

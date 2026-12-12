@@ -23,7 +23,7 @@ import { useMessages } from "@/i18n/core";
 import { selectionAIMessages } from "./selection-ai-messages";
 import { requestSelectionAI } from "./selection-ai-request";
 import { translationLabels, translationVariants } from "./translation-variants";
-import { translationEmployeeTemplate } from "../personal-integrations/translation-employee-template";
+import { translationEmployeeTemplate } from "../assistant/translation-employee-template";
 
 const companionModel = "muse-spark-1.3-contributor";
 const companionModelLabel =
@@ -209,7 +209,11 @@ export function SelectionAIPanel({
         employeeId: employeeId || undefined,
         model: selectedModel || undefined,
         provider:
-          selectedModel === companionModel ? "companion-runner" : selectedModel ? "openrouter" : undefined,
+          selectedModel === companionModel
+            ? "companion-runner"
+            : selectedModel
+              ? "openrouter"
+              : undefined,
         signal: current.signal,
         history: continuing ? history : [],
         clarification: continuing ? clarification.trim() : undefined,

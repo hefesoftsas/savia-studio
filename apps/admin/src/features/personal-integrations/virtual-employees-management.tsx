@@ -60,7 +60,7 @@ import { ModelCapabilityBadges } from "@/features/assistant-configuration/model-
 import { useMessages } from "@/i18n/core";
 import { personalIntegrationsMessages } from "@/i18n/locales/integrations";
 import { IntegrationHelpTooltip } from "./integration-ui";
-import { createTranslationEmployeeTemplate } from "./translation-employee-template";
+import { createTranslationEmployeeTemplate } from "../assistant/translation-employee-template";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { isReadAccessDenied } from "@/queries/read-state";

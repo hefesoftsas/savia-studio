@@ -1,7 +1,7 @@
 import { MailWidgetBody } from "./mail-widget";
 import type { MailState } from "./use-my-day-mail";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
-import { matchTenantApiBasePath } from "@/features/studio/studio-navigation";
+import { matchTenantApiBasePath } from "@/features/workspace-catalog/metadata";
 import {
   lazy,
   Suspense,

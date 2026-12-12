@@ -36,7 +36,7 @@ import type {
   CalendarOccurrence,
 } from "@savia/studio-shared/calendar-contracts";
 import type { BookingAgendaEntry } from "@savia/studio-shared/booking-agenda-contracts";
-import { bookingDateInZone } from "../bookings/booking-date";
+import { bookingDateInZone } from "@/lib/calendar-date";
 import {
   buildTenantOrigin,
   KNOWN_CANONICAL_HOSTS,
