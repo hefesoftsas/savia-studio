@@ -16517,6 +16517,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/tenant-workspaces/{tenantId}/my-day-widget-capabilities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read My Day widget catalog capabilities for one tenant */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number | null;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Catalog capabilities in the requested tenant workspace */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              canReadWidgetCollections: boolean;
+              canReadWidgetExtensions: boolean;
+            };
+          };
+        };
+        /** @description Workspace is not available to the current principal */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/tenants/{tenantId}/user-capacity": {
     parameters: {
       query?: never;

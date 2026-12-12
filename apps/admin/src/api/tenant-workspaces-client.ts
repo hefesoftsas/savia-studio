@@ -10,6 +10,22 @@ export type TenantWorkspace = {
   apiBasePath: string;
 };
 
+export type WidgetCatalogCapabilities = {
+  canReadWidgetCollections: boolean;
+  canReadWidgetExtensions: boolean;
+};
+
+export function readWidgetCatalogCapabilities(
+  client: ApiClient,
+  tenantId: number,
+  signal?: AbortSignal,
+): Promise<WidgetCatalogCapabilities> {
+  return client.get<WidgetCatalogCapabilities>(
+    `/v1/tenant-workspaces/${tenantId}/my-day-widget-capabilities`,
+    signal ? { signal } : undefined,
+  );
+}
+
 type WorkspaceCatalog = {
   generation: number;
   pending?: Promise<TenantWorkspace[]>;

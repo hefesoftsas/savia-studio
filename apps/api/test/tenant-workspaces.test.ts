@@ -21,7 +21,11 @@ async function apply(sql: string) {
   }
 }
 
-const actor = (global = false, tenantId?: number): AppActor => ({
+const actor = (
+  global = false,
+  tenantId?: number,
+  role = "tenant_admin",
+): AppActor => ({
   principal: {
     id: `tenant-catalog-${global ? "platform" : tenantId}`,
     issuer: "savia:test",
@@ -40,7 +44,7 @@ const actor = (global = false, tenantId?: number): AppActor => ({
           principalId: `tenant-catalog-${tenantId}`,
           agencyId: tenantId,
           tenantId,
-          role: "tenant_admin",
+          role,
           isActive: true,
           createdAt: "2026-01-01T00:00:00Z",
           updatedAt: "2026-01-01T00:00:00Z",
@@ -77,6 +81,14 @@ it("lists only authorized active tenant workspaces and exposes tenant zero only 
     apiBasePath: "/v1/studio/0",
   });
   expect((await admin.request("/v1/studio/0/api/objects")).status).toBe(200);
+  expect(
+    await (
+      await admin.request("/v1/tenant-workspaces/0/my-day-widget-capabilities")
+    ).json(),
+  ).toEqual({
+    canReadWidgetCollections: true,
+    canReadWidgetExtensions: true,
+  });
   expect(adminData).toContainEqual({
     id: "tenant:98201",
     tenantId: 98201,
@@ -98,6 +110,85 @@ it("lists only authorized active tenant workspaces and exposes tenant zero only 
   expect((await member.request("/v1/studio/98202/api/objects")).status).toBe(
     403,
   );
+
+  const viewer = createTestApp({
+    auth: { authenticate: async () => actor(false, 98201, "viewer") },
+  });
+  const viewerResponse = await viewer.request("/v1/tenant-workspaces");
+  expect(viewerResponse.status).toBe(200);
+  expect((await viewerResponse.json()).data).toEqual([
+    expect.objectContaining({
+      id: "tenant:98201",
+    }),
+  ]);
+  expect(
+    await (
+      await viewer.request(
+        "/v1/tenant-workspaces/98201/my-day-widget-capabilities",
+      )
+    ).json(),
+  ).toEqual({
+    canReadWidgetCollections: false,
+    canReadWidgetExtensions: false,
+  });
+  expect(
+    (
+      await viewer.request(
+        "/v1/tenant-workspaces/98202/my-day-widget-capabilities",
+      )
+    ).status,
+  ).toBe(404);
+
+  const hostScoped = createTestApp({
+    auth: {
+      authenticate: async () => ({ ...actor(true), workspaceTenantId: 98201 }),
+    },
+  });
+  expect(
+    (
+      await hostScoped.request(
+        "/v1/tenant-workspaces/98202/my-day-widget-capabilities",
+      )
+    ).status,
+  ).toBe(404);
+});
+
+it("lets viewers read a shared collection without requesting extension management", async () => {
+  const scope = "tenant:98202";
+  await env.DB.prepare(
+    "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES(?,?,?,?)",
+  )
+    .bind(scope, "contacts", "Contacts", "{}")
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO crm_collection_bindings(tenant_id,object_name,source_id,resource,config) VALUES(?,?,?,?,?)",
+  )
+    .bind(
+      scope,
+      "contacts",
+      "synthetic",
+      "contacts",
+      JSON.stringify({
+        kind: "crm",
+        provider: "hubspot",
+        accessScope: "tenant",
+      }),
+    )
+    .run();
+  const viewer = createTestApp({
+    documents: env.DOCUMENTS,
+    auth: { authenticate: async () => actor(false, 98202, "viewer") },
+  });
+  const capabilities = await viewer.request(
+    "/v1/tenant-workspaces/98202/my-day-widget-capabilities",
+  );
+  expect(await capabilities.json()).toEqual({
+    canReadWidgetCollections: true,
+    canReadWidgetExtensions: false,
+  });
+  const objects = await viewer.request("/v1/studio/98202/api/objects");
+  expect(objects.status, await objects.clone().text()).toBe(200);
+  expect(await objects.text()).toContain("contacts");
 });
 
 it("removes the data-domain catalog, creation, and runtime routes", async () => {

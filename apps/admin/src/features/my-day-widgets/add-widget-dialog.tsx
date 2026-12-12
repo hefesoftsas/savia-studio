@@ -6,7 +6,8 @@ import {
   PlusCircle,
   TableProperties,
 } from "lucide-react";
-import type { ApiClient } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
+import { readWidgetCatalogCapabilities } from "@/api/tenant-workspaces-client";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
@@ -49,7 +50,10 @@ type WidgetMessageKey = keyof typeof widgetMessages & string;
 type Source = "collection" | "system";
 
 type WorkspacePickerScope = { apiClient: ApiClient; sessionGeneration: number };
-type CollectionPickerScope = WorkspacePickerScope & { apiBasePath: string };
+type CollectionPickerScope = WorkspacePickerScope & {
+  apiBasePath: string;
+  tenantId: number;
+};
 
 function usePickerRead<Scope, Data>(
   scope: Scope | undefined,
@@ -90,6 +94,28 @@ function usePickerRead<Scope, Data>(
 
 function readWorkspaces({ apiClient }: WorkspacePickerScope) {
   return listWidgetTenants(apiClient);
+}
+
+async function readCapabilities(
+  { apiClient, tenantId }: CollectionPickerScope,
+  signal: AbortSignal,
+) {
+  try {
+    return await readWidgetCatalogCapabilities(apiClient, tenantId, signal);
+  } catch (error) {
+    // Older servers do not provide the capability route. Preserve their
+    // established catalog access behavior while new servers can avoid 403s.
+    if (
+      error instanceof ApiClientError &&
+      error.status === 404 &&
+      error.code === "HTTP_404"
+    )
+      return {
+        canReadWidgetCollections: true,
+        canReadWidgetExtensions: true,
+      };
+    throw error;
+  }
 }
 
 async function readObjects(
@@ -180,21 +206,31 @@ export function AddWidgetDialog({
     workspaceSelection?.scope === workspaceScope
       ? tenants.find((entry) => entry.apiBasePath === workspaceSelection?.path)
       : undefined;
-  const tenantApiBasePath =
-    (
-      chosenTenant ??
-      tenants.find((entry) => entry.kind === "platform") ??
-      tenants[0]
-    )?.apiBasePath ?? "";
+  const activeTenant =
+    chosenTenant ??
+    tenants.find((entry) => entry.kind === "platform") ??
+    tenants[0];
+  const tenantApiBasePath = activeTenant?.apiBasePath ?? "";
   const collectionScope = useMemo(
     () =>
-      workspaceScope && tenantApiBasePath
-        ? { ...workspaceScope, apiBasePath: tenantApiBasePath }
+      workspaceScope && activeTenant
+        ? {
+            ...workspaceScope,
+            apiBasePath: activeTenant.apiBasePath,
+            tenantId: activeTenant.tenantId,
+          }
         : undefined,
-    [workspaceScope, tenantApiBasePath],
+    [workspaceScope, activeTenant],
   );
-  const objects = usePickerRead(collectionScope, readObjects);
-  const plugins = usePickerRead(collectionScope, readExtensions);
+  const capabilities = usePickerRead(collectionScope, readCapabilities);
+  const objectsScope = capabilities.data?.canReadWidgetCollections
+    ? collectionScope
+    : undefined;
+  const extensionsScope = capabilities.data?.canReadWidgetExtensions
+    ? collectionScope
+    : undefined;
+  const objects = usePickerRead(objectsScope, readObjects);
+  const plugins = usePickerRead(extensionsScope, readExtensions);
   const collections = useMemo(
     () =>
       objects.data ? normalizeCollections(tenantApiBasePath, objects.data) : [],
@@ -447,6 +483,15 @@ export function AddWidgetDialog({
                 }
                 onRetry={workspaces.retry}
               />
+              <ReadRefreshStatus
+                refreshing={capabilities.loading}
+                error={
+                  capabilities.failed
+                    ? t("Could not check collection access for this tenant.")
+                    : undefined
+                }
+                onRetry={capabilities.retry}
+              />
               {tenants.length !== 1 ? (
                 <div className="space-y-2">
                   <Label htmlFor="widget-tenant">{t("Tenant")}</Label>
@@ -509,6 +554,14 @@ export function AddWidgetDialog({
                   }
                   onRetry={objects.retry}
                 />
+                {capabilities.data &&
+                !capabilities.data.canReadWidgetCollections ? (
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    {t(
+                      "You do not have access to collection widgets in this tenant.",
+                    )}
+                  </p>
+                ) : null}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="widget-kind">{t("Widget type")}</Label>

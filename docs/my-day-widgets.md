@@ -58,6 +58,10 @@ visible collection, then a summary, items, chart, or actions view. Hidden screen
 and request pages are excluded. Status, amount, and date fields are detected
 from the collection schema and can be adjusted where applicable.
 
+The collection picker reads only catalogs your current role can access. If your
+role cannot read collection catalogs in a workspace, choose a Personal widget;
+the picker skips the restricted catalog requests and explains the missing access.
+
 The Personal tab restores system widgets. At most twelve widgets can be saved.
 Collection widgets show at most ten items. System cards omit the redundant
 collection/kind subtitle. Drag handles support keyboard

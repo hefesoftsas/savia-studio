@@ -14,10 +14,20 @@ export const widgetMessages = {
     "Could not load the list of tenants.",
     "Não foi possível carregar a lista de tenants.",
   ],
+  "Could not check collection access for this tenant.": [
+    "No pudimos verificar el acceso a las colecciones de este tenant.",
+    "Could not check collection access for this tenant.",
+    "Não foi possível verificar o acesso às coleções deste tenant.",
+  ],
   "Could not load this tenant's collections.": [
     "No pudimos cargar las colecciones de este tenant.",
     "Could not load this tenant's collections.",
     "Não foi possível carregar as coleções deste tenant.",
+  ],
+  "You do not have access to collection widgets in this tenant.": [
+    "No tienes acceso a los widgets de colecciones de este tenant.",
+    "You do not have access to collection widgets in this tenant.",
+    "Você não tem acesso aos widgets de coleções deste tenant.",
   ],
   "Could not load this tenant's plugin widgets.": [
     "No pudimos cargar los widgets de plugins de este tenant.",

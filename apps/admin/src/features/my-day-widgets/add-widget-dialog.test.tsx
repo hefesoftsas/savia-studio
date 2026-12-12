@@ -1,7 +1,7 @@
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ApiClient } from "@/api/api-client";
+import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { render } from "../studio-engine/test/locale-test-render";
 import { AddWidgetDialog } from "./add-widget-dialog";
@@ -81,6 +81,11 @@ it("clears the previous collection and plugin choice before loading a different 
   });
   const get = vi.fn(async (path: string) => {
     if (path === "/v1/tenant-workspaces") return { data: [north, south] };
+    if (path.endsWith("/my-day-widget-capabilities"))
+      return {
+        canReadWidgetCollections: true,
+        canReadWidgetExtensions: true,
+      };
     if (path === `${north.apiBasePath}/api/objects`) return projects;
     if (path === `${south.apiBasePath}/api/objects`) return pending;
     if (path === `${north.apiBasePath}/api/extensions`) return catalog;
@@ -121,6 +126,11 @@ it("retries a failed plugin catalog without losing the selected collection", asy
   let extensionReads = 0;
   const get = vi.fn(async (path: string) => {
     if (path === "/v1/tenant-workspaces") return { data: [north] };
+    if (path.endsWith("/my-day-widget-capabilities"))
+      return {
+        canReadWidgetCollections: true,
+        canReadWidgetExtensions: true,
+      };
     if (path.endsWith("/objects")) return projects;
     if (path.endsWith("/extensions")) {
       if (++extensionReads === 1) throw new Error("Temporarily unavailable");
@@ -165,6 +175,11 @@ it("retries the workspace and collection catalogs independently", async () => {
   const extensions = vi.fn().mockResolvedValue(catalog);
   const { user } = openPicker(async (path) => {
     if (path === "/v1/tenant-workspaces") return workspaces();
+    if (path.endsWith("/my-day-widget-capabilities"))
+      return {
+        canReadWidgetCollections: true,
+        canReadWidgetExtensions: true,
+      };
     if (path.endsWith("/objects")) return objects();
     if (path.endsWith("/extensions")) return extensions();
     throw new Error(`Unexpected path: ${path}`);
@@ -186,6 +201,61 @@ it("retries the workspace and collection catalogs independently", async () => {
   expect(extensions).toHaveBeenCalledTimes(1);
 });
 
+it("skips restricted Studio catalogs while keeping Personal widgets usable", async () => {
+  const get = vi.fn(async (path: string) => {
+    if (path === "/v1/tenant-workspaces")
+      return {
+        data: [north],
+      };
+    if (path.endsWith("/my-day-widget-capabilities"))
+      return {
+        canReadWidgetCollections: false,
+        canReadWidgetExtensions: false,
+      };
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  const { user, onAdd } = openPicker(get);
+
+  await screen.findByText(
+    "No tienes acceso a los widgets de colecciones de este tenant.",
+  );
+  expect(
+    get.mock.calls.some(([path]) => String(path).endsWith("/objects")),
+  ).toBe(false);
+  expect(
+    get.mock.calls.some(([path]) => String(path).endsWith("/extensions")),
+  ).toBe(false);
+  expect(
+    screen.getByText(
+      "No tienes acceso a los widgets de colecciones de este tenant.",
+    ),
+  ).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Personal" }));
+  await user.click(submit());
+  expect(onAdd).toHaveBeenCalledWith({ id: "agenda", kind: "agenda" });
+});
+
+it("keeps catalog access on older APIs that do not expose capabilities", async () => {
+  const get = vi.fn(async (path: string) => {
+    if (path === "/v1/tenant-workspaces") return { data: [north] };
+    if (path.endsWith("/my-day-widget-capabilities"))
+      throw new ApiClientError(404, "HTTP_404", "Not found");
+    if (path.endsWith("/objects")) return projects;
+    if (path.endsWith("/extensions")) return catalog;
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  openPicker(get);
+
+  await waitFor(() => expect(collection()).toBeEnabled());
+  expect(
+    get.mock.calls.some(([path]) => String(path).endsWith("/objects")),
+  ).toBe(true);
+  expect(
+    get.mock.calls.some(([path]) => String(path).endsWith("/extensions")),
+  ).toBe(true);
+});
+
 it("removes the previous account's workspace choices and prevents submitting them", async () => {
   let finish!: (value: { data: (typeof north)[] }) => void;
   const pending = new Promise<{ data: (typeof north)[] }>((resolve) => {
@@ -197,6 +267,11 @@ it("removes the previous account's workspace choices and prevents submitting the
     .mockReturnValue(pending);
   const get = vi.fn(async (path: string) => {
     if (path === "/v1/tenant-workspaces") return catalogReads();
+    if (path.endsWith("/my-day-widget-capabilities"))
+      return {
+        canReadWidgetCollections: true,
+        canReadWidgetExtensions: true,
+      };
     if (path.endsWith("/objects")) return projects;
     if (path.endsWith("/extensions")) return { data: [] };
     throw new Error(`Unexpected path: ${path}`);
