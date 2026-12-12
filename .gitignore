@@ -70,3 +70,5 @@ apps/vscode/artifacts/
 # Pulumi migration metadata backups stay private
 infra/pulumi/**/Pulumi.*.yaml.bak.*
 infra/pulumi/branch-preview/Pulumi.branch-*.yaml
+
+artifacts/personal-visual/

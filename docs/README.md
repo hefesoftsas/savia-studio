@@ -33,6 +33,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 
 - [Workspace layout](guides/workspace-layout.md) — mobile and desktop assistant access.
 - [Assistant active screen context](guides/assistant-screen-context.md) — in-app screen context lifecycle, untrusted reference semantics, and security boundaries.
+- [Runner recovery and personal plugin regression](guides/runner-resilience.md) — isolated NAS checks, desktop and mobile comparisons, and plugin lifecycle coverage.
 - [Savia Companion](companion/README.md) — desktop meeting capture validation, architecture, detailed epics and cross-platform evidence gates.
 
 - [Codex orchestration](guides/codex-orchestration.md) — Astra coordination, Luna workers, and local permissions.
