@@ -148,18 +148,46 @@ function throwIfAborted(signal?: AbortSignal): void {
     );
 }
 
+export function runnerWebOrigin(origin: string) {
+  const url = new URL(origin);
+  if (
+    url.port === "8787" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  )
+    url.port = "5173";
+  return url.origin;
+}
+
+export const runnerSections = [
+  "my-day",
+  "pages",
+  "bookings",
+  "companion-recordings",
+] as const;
+export type RunnerSection = (typeof runnerSections)[number];
+export type RunnerWorkspace = { origin: string; sections: RunnerSection[] };
+type RunnerInventory = { data: RunnerJob[]; sections?: RunnerSection[] };
+
 export async function listRunnerJobs(
   origin: string,
   token: string,
   send?: typeof fetch,
-): Promise<{ data: RunnerJob[] }> {
-  return companionRequest(
+): Promise<RunnerInventory> {
+  const result = await companionRequest<RunnerInventory>(
     origin,
     token,
     "runnerjobs",
     undefined,
     send,
-  ) as Promise<{ data: RunnerJob[] }>;
+  );
+  if (!Array.isArray(result.data)) throw new Error("Invalid Runner inventory");
+  if (result.sections === undefined) return { data: result.data };
+  if (!Array.isArray(result.sections))
+    throw new Error("Invalid Runner sections");
+  return {
+    data: result.data,
+    sections: runnerSections.filter((id) => result.sections?.includes(id)),
+  };
 }
 
 export async function createRunnerDiagnostic(

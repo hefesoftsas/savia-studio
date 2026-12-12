@@ -724,3 +724,131 @@ test("a tooltip stays visible on click and dismisses with Escape", async () => {
     dom.window.close();
   }
 });
+
+test("Runner tracks enabled workspace sections and discards stale navigation on connection changes", async () => {
+  let sections = ["pages", "my-day", "pages", "https://untrusted.example"];
+  const opened = [];
+  const dom = await renderProduction(async (command, args) => {
+    if (command === "capture_status") return empty;
+    if (command === "meeting_list") return [];
+    if (command === "credential_load") return null;
+    if (command === "open_savia") {
+      opened.push(args);
+      return;
+    }
+    if (command === "companion_request" && args.operation === "runnerjobs") {
+      if (sections === null) throw new Error("Expired key");
+      return { data: [], sections };
+    }
+    throw new Error("Unexpected command " + command);
+  });
+  try {
+    const { document, HTMLInputElement, Event } = dom.window;
+    const setValue = (input, value) => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const nav = () => document.querySelector(".companion-views");
+    const links = () => [...document.querySelectorAll(".runner-sections a")];
+    await until(() => nav());
+    nav().lastElementChild.click();
+    const form = document.querySelector(".runner-panel form");
+    setValue(form.querySelector('[type="url"]'), "https://workspace.example");
+    setValue(form.querySelector('[type="password"]'), "test-only");
+    await until(() => !form.querySelector('button[type="submit"]').disabled);
+    form.querySelector('button[type="submit"]').click();
+    await until(() => links().length === 2);
+    assert.deepEqual(
+      links().map((link) => link.hash),
+      ["#/my-day", "#/pages"],
+    );
+    assert.equal(nav().children.length, 1);
+    links()[1].click();
+    await until(() => opened.length === 1);
+    assert.equal(opened[0].origin, "https://workspace.example");
+    assert.equal(opened[0].section, "pages");
+    assert.equal(Object.hasOwn(opened[0], "token"), false);
+    sections = ["bookings", "companion-recordings"];
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => nav().children.length === 2);
+    assert.deepEqual(
+      links().map((link) => link.hash),
+      ["#/bookings", "#/companion-recordings?tab=sessions"],
+    );
+    nav().firstElementChild.click();
+    sections = [];
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(
+      () =>
+        nav().children.length === 1 &&
+        !document.querySelector(".runner-panel").hidden,
+    );
+    assert.equal(links().length, 0);
+    sections = ["pages"];
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => links().length === 1);
+    sections = null;
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => links().length === 0);
+    sections = ["my-day"];
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => links().length === 1);
+    document.querySelector(".runner-change").click();
+    await until(() => document.querySelector(".runner-panel form"));
+    setValue(
+      document.querySelector('.runner-panel input[type="url"]'),
+      "https://other.example",
+    );
+    await until(() => links().length === 0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("disabling Recordings lets an active capture finish and preserves local meetings", async () => {
+  let recordingEnabled = false;
+  let capturing = true;
+  const commands = [];
+  const dom = await renderProduction(async (command) => {
+    commands.push(command);
+    if (command === "capture_status")
+      return capturing
+        ? { ...empty, state: "recording", sessionId: meetingId }
+        : empty;
+    if (command === "stop_capture") {
+      capturing = false;
+      return empty;
+    }
+    if (command === "meeting_list")
+      return [localMeeting(meetingId, "Local review", 20)];
+    if (command === "credential_load")
+      return { origin: "https://savia.example", token: "savia_pat_test_only" };
+    if (command === "companion_request")
+      return { storageAvailable: true, recordingEnabled };
+    throw new Error("Unexpected command " + command);
+  });
+  try {
+    const { document, Event } = dom.window;
+    const nav = () => document.querySelector(".companion-views");
+    await until(
+      () =>
+        document.body.textContent.includes("Connected") &&
+        document.querySelector(".capture-dock .primary-action"),
+    );
+    assert.equal(nav().children.length, 2);
+    document.querySelector(".capture-dock .primary-action").click();
+    await until(() => !capturing && nav().children.length === 1);
+    assert.equal(document.querySelector(".runner-panel").hidden, false);
+    recordingEnabled = true;
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => nav().children.length === 2);
+    nav().firstElementChild.click();
+    await until(() => document.body.textContent.includes("Local review"));
+    assert.equal(commands.includes("meeting_delete"), false);
+  } finally {
+    dom.window.close();
+  }
+});

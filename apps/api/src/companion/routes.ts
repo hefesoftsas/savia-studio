@@ -57,6 +57,7 @@ import {
 } from "./recordings";
 
 export type CompanionOptions = {
+  recordingEnabled?: (actor: AppActor, tenantId?: number) => Promise<boolean>;
   deleteRecordingConversations?: (
     ownerId: string,
     recordingId: string,
@@ -358,6 +359,7 @@ function cloudFormat(name: string) {
   return result.data;
 }
 const capabilitiesSchema = z.object({
+  recordingEnabled: z.boolean().optional(),
   sttModel: z.string(),
   summaryModel: z.string(),
   maxDurationSeconds: z.number(),
@@ -626,6 +628,12 @@ export function registerCompanionRoutes(
     const config = await configuration(actor, owner);
     return c.json(
       {
+        ...(options?.recordingEnabled && {
+          recordingEnabled: await options.recordingEnabled(
+            actor,
+            owner.tenantId,
+          ),
+        }),
         sttModel: config.transcriptionModel ?? service.sttModel,
         summaryModel: config.summaryModel ?? config.model,
         maxDurationSeconds: 60,

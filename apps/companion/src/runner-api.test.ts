@@ -7,6 +7,7 @@ import {
   failRunnerJob,
   MAX_RUNNER_ASSET_BYTES,
   listRunnerJobs,
+  runnerWebOrigin,
   processNextRegisteredRunnerJob,
   processNextRunnerJob,
   renewRunnerJob,
@@ -16,11 +17,19 @@ import {
 
 describe("Runner API boundary", () => {
   afterEach(() => vi.useRealTimers());
+  it("opens local development sections in the admin app and preserves hosted origins", () => {
+    expect(runnerWebOrigin("http://127.0.0.1:8787")).toBe(
+      "http://127.0.0.1:5173",
+    );
+    expect(runnerWebOrigin("https://workspace.example:8787")).toBe(
+      "https://workspace.example:8787",
+    );
+  });
   it("uses the runner routes with bearer auth and the agreed request bodies", async () => {
     const requests: Request[] = [];
     const send: typeof fetch = async (url, init) => {
       requests.push(new Request(url, init));
-      return Response.json({ data: null });
+      return Response.json({ data: init?.method === "GET" ? [] : null });
     };
     await listRunnerJobs("https://savia.example", "runner-token", send);
     await createRunnerDiagnostic("https://savia.example", "runner-token", send);
@@ -36,7 +45,7 @@ describe("Runner API boundary", () => {
       send,
     );
     expect(requests.map(({ url, method }) => [url, method])).toEqual([
-      ["https://savia.example/v1/companion/runner/jobs", "GET"],
+      ["https://savia.example/v1/companion/runner/jobs?sections=1", "GET"],
       ["https://savia.example/v1/companion/runner/jobs", "POST"],
       ["https://savia.example/v1/companion/runner/claim", "POST"],
       ["https://savia.example/v1/companion/runner/jobs/job-1/complete", "POST"],
@@ -280,9 +289,9 @@ describe("Runner API boundary", () => {
     await expect(fetchRunnerAsset(...args, send)).rejects.toThrow(
       "Runner asset exceeds the 16 MiB limit.",
     );
-    await expect(fetchRunnerAsset(...args, send, undefined, 25 * 1024 * 1024)).resolves.toHaveLength(
-      MAX_RUNNER_ASSET_BYTES + 1,
-    );
+    await expect(
+      fetchRunnerAsset(...args, send, undefined, 25 * 1024 * 1024),
+    ).resolves.toHaveLength(MAX_RUNNER_ASSET_BYTES + 1);
     await expect(
       fetchRunnerAsset(...args, send, undefined, 25 * 1024 * 1024 + 1),
     ).rejects.toThrow("Invalid Runner asset size limit");
@@ -317,7 +326,14 @@ describe("Runner API boundary", () => {
         renewRunnerJob: async () => null,
         reportRunnerProgress: async () => null,
         failRunnerJob: async () => null,
-        fetchRunnerAsset: async (_origin, _token, _job, _assetId, _signal, maxBytes) => {
+        fetchRunnerAsset: async (
+          _origin,
+          _token,
+          _job,
+          _assetId,
+          _signal,
+          maxBytes,
+        ) => {
           requestedLimit = maxBytes;
           return new Uint8Array([1]);
         },

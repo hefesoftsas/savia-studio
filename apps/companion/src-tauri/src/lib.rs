@@ -410,8 +410,8 @@ impl CaptureSession {
 }
 
 #[tauri::command]
-fn open_savia(origin: String) -> Result<(), String> {
-    backend::open_savia(&origin)
+fn open_savia(origin: String, section: Option<String>) -> Result<(), String> {
+    backend::open_savia(&origin, section.as_deref())
 }
 
 #[tauri::command]

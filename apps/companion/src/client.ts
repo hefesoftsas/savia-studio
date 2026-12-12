@@ -69,6 +69,7 @@ export type SavedRecording = {
   sha256: string;
 };
 export type Capabilities = {
+  recordingEnabled?: boolean;
   grantedRecordingScopes?: string[];
   storageAvailable: boolean;
   maxCompressedAudioBytes: number;
@@ -170,7 +171,8 @@ export async function companionRequest<T = unknown>(
   } else if (operation === "runnerclaim") {
     path = "runner/claim";
   } else if (operation === "runnerjobs" || operation === "runnercreate") {
-    path = "runner/jobs";
+    path =
+      operation === "runnerjobs" ? "runner/jobs?sections=1" : "runner/jobs";
   }
   // Browser preview supports layout/tests; deployed desktop calls through the native boundary.
   const response = await (send ?? fetch)(`${base}/v1/companion/${path}`, {
@@ -210,6 +212,7 @@ export async function native<T>(
 export function canUploadRecording(capabilities: Capabilities | null): boolean {
   return Boolean(
     capabilities?.storageAvailable &&
+    capabilities.recordingEnabled !== false &&
     (capabilities.grantedRecordingScopes === undefined ||
       capabilities.grantedRecordingScopes.includes("recordings:upload")),
   );

@@ -126,6 +126,9 @@ pub(crate) fn validate_token(token: &str) -> Result<(), String> {
 fn build_url(origin: &str, operation: Operation) -> Result<Url, String> {
     let mut url = validate_origin(origin)?;
     url.set_path(&format!("/v1/companion/{}", operation.path()));
+    if matches!(operation, Operation::Runnerjobs) {
+        url.set_query(Some("sections=1"));
+    }
     Ok(url)
 }
 
@@ -400,14 +403,21 @@ fn safe_error_message(candidate: &str, token: &str, fallback: &str) -> String {
     }
 }
 
-fn savia_page_url(origin: &str) -> Result<Url, String> {
+fn savia_page_url(origin: &str, section: Option<&str>) -> Result<Url, String> {
     let mut url = validate_origin(origin)?;
-    url.set_fragment(Some("/companion-recordings?tab=sessions"));
+    let route = match section {
+        None | Some("companion-recordings") => "/companion-recordings?tab=sessions",
+        Some("my-day") => "/my-day",
+        Some("pages") => "/pages",
+        Some("bookings") => "/bookings",
+        _ => return Err("Unknown Savia section.".into()),
+    };
+    url.set_fragment(Some(route));
     Ok(url)
 }
 
-pub fn open_savia(origin: &str) -> Result<(), String> {
-    let url = savia_page_url(origin)?;
+pub fn open_savia(origin: &str, section: Option<&str>) -> Result<(), String> {
+    let url = savia_page_url(origin, section)?;
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("/usr/bin/open")
         .arg(url.as_str())
@@ -427,13 +437,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_links_are_fixed_to_the_savia_recording_page() {
+    fn review_links_only_open_known_savia_sections() {
+        for section in ["my-day", "pages", "bookings"] {
+            assert_eq!(
+                savia_page_url("https://savia.example", Some(section))
+                    .unwrap()
+                    .as_str(),
+                format!("https://savia.example/#/{section}")
+            );
+        }
+        assert!(savia_page_url("https://savia.example", Some("https://other.test")).is_err());
         assert_eq!(
-            savia_page_url("https://savia.example").unwrap().as_str(),
+            build_url("https://savia.example", Operation::Runnerjobs)
+                .unwrap()
+                .query(),
+            Some("sections=1")
+        );
+        assert_eq!(
+            savia_page_url("https://savia.example", None)
+                .unwrap()
+                .as_str(),
             "https://savia.example/#/companion-recordings?tab=sessions"
         );
-        assert!(savia_page_url("https://savia.example/?token=secret").is_err());
-        assert!(savia_page_url("file:///tmp/sample").is_err());
+        assert!(savia_page_url("https://savia.example/?token=secret", None).is_err());
+        assert!(savia_page_url("file:///tmp/sample", None).is_err());
     }
 
     #[test]

@@ -4,8 +4,10 @@ import { apiOrigin, native } from "./client";
 import {
   createRunnerDiagnostic,
   listRunnerJobs,
+  runnerWebOrigin,
   processNextRegisteredRunnerJob,
   type RunnerJob,
+  type RunnerWorkspace,
   type RunnerResult,
 } from "./runner-api";
 import {
@@ -57,9 +59,13 @@ const jobLabels: Readonly<Record<string, MessageKey>> = {
 export function RunnerPanel({
   locale,
   hidden,
+  workspace,
+  onWorkspace,
 }: {
   locale: Locale;
   hidden: boolean;
+  workspace: RunnerWorkspace | null;
+  onWorkspace: (workspace: RunnerWorkspace | null) => void;
 }) {
   const t = (key: MessageKey) => translate(locale, key);
   const [origin, setOrigin] = useState(DEFAULT_RUNNER_ORIGIN);
@@ -73,15 +79,62 @@ export function RunnerPanel({
   const timer = useRef<number | null>(null);
   const cycleInFlight = useRef(false);
 
+  const revision = useRef(0);
+  const resetConnection = () => {
+    revision.current++;
+    setConnected(false);
+    setJobs([]);
+    onWorkspace(null);
+  };
   const loadJobs = async (
     nextOrigin = origin,
     nextToken = token,
     apply = () => true,
   ) => {
-    const result = await listRunnerJobs(nextOrigin, nextToken);
-    if (apply()) setJobs(result.data);
-    return result.data;
+    const request = ++revision.current;
+    try {
+      const result = await listRunnerJobs(nextOrigin, nextToken);
+      if (request !== revision.current || !apply()) return;
+      setJobs(result.data);
+      onWorkspace(
+        result.sections === undefined
+          ? null
+          : { origin: nextOrigin, sections: result.sections },
+      );
+    } catch (error) {
+      if (request === revision.current && apply()) {
+        setJobs([]);
+        onWorkspace({ origin: nextOrigin, sections: [] });
+      }
+      throw error;
+    }
   };
+
+  // Refresh navigation independently of job duration, even when processing is stopped.
+  useEffect(() => {
+    if (!connected || busy) return;
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        await loadJobs(origin, token, () => active);
+        if (active && !running) setError("");
+      } catch {
+        if (active) setError(t("Runner polling failed"));
+      } finally {
+        pending = false;
+      }
+    };
+    const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [connected, busy, origin, token, running, locale]);
 
   const connect = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -96,7 +149,7 @@ export function RunnerPanel({
       setConnected(true);
       setConnectionOpen(false);
     } catch {
-      setConnected(false);
+      resetConnection();
       setError(t("Runner connection failed"));
     } finally {
       setBusy(false);
@@ -165,7 +218,7 @@ export function RunnerPanel({
               }
             : registeredTasks,
         );
-        if (!cancelled) await loadJobs(origin, token, () => !cancelled);
+
         if (!cancelled) setError("");
       } catch {
         if (!cancelled) setError(t("Runner polling failed"));
@@ -230,8 +283,7 @@ export function RunnerPanel({
               disabled={busy || running}
               onChange={(event) => {
                 setOrigin(event.target.value);
-                setConnected(false);
-                setJobs([]);
+                resetConnection();
               }}
               spellCheck={false}
               autoCapitalize="off"
@@ -246,8 +298,7 @@ export function RunnerPanel({
               disabled={busy || running}
               onChange={(event) => {
                 setToken(event.target.value);
-                setConnected(false);
-                setJobs([]);
+                resetConnection();
               }}
               autoComplete="off"
             />
@@ -261,6 +312,36 @@ export function RunnerPanel({
           </button>
         </form>
       )}
+      {connected &&
+        workspace &&
+        workspace.origin === origin &&
+        workspace.sections.length > 0 && (
+          <nav className="runner-sections" aria-label={t("Workspace sections")}>
+            {workspace.sections.map((section) => (
+              <a
+                key={section}
+                href={
+                  runnerWebOrigin(origin) +
+                  "/#/" +
+                  section +
+                  (section === "companion-recordings" ? "?tab=sessions" : "")
+                }
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  if (!isTauri()) return;
+                  event.preventDefault();
+                  void native<void>("open_savia", {
+                    origin: runnerWebOrigin(origin),
+                    section,
+                  }).catch(() => setError(t("Runner request failed")));
+                }}
+              >
+                {t(section)} <span aria-hidden="true">↗</span>
+              </a>
+            ))}
+          </nav>
+        )}
       {connected && (
         <div className="runner-actions">
           <button

@@ -70,6 +70,19 @@ const messages = {
   },
   "Recording tab": { es: "Grabación", en: "Recording", pt: "Gravação" },
   Runner: { es: "Runner", en: "Runner", pt: "Runner" },
+  "Workspace sections": {
+    es: "Secciones de Savia",
+    en: "Savia sections",
+    pt: "Seções do Savia",
+  },
+  "my-day": { es: "Mi día", en: "My day", pt: "Meu dia" },
+  pages: { es: "Mis páginas", en: "My pages", pt: "Minhas páginas" },
+  bookings: { es: "Mis citas", en: "My bookings", pt: "Meus agendamentos" },
+  "companion-recordings": {
+    es: "Grabaciones",
+    en: "Recordings",
+    pt: "Gravações",
+  },
   "Runner API address": {
     es: "Dirección de API del Runner",
     en: "Runner API address",

@@ -4,6 +4,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppActor } from "../src/auth/types";
 import type { RealtimeHubClient } from "../src/realtime/hub-client";
 import { createApp } from "../src/app";
+import { createRunnerCredential } from "../src/companion-runner/credentials";
 
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -434,6 +435,84 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   expect(await availability(viewer)).toMatchObject({
     "companion-recordings": false,
   });
+});
+
+it("limits Runner sections to installed modules, deployment settings and the current member's roles", async () => {
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id=9471",
+  ).run();
+  const args: Parameters<typeof createApp> = [env.DB, env.DOCUMENTS];
+  let selectedWorkspace: number | undefined;
+  args[25] = {
+    enabled: true,
+    configuration: {
+      activeTenantFor: async () => selectedWorkspace,
+      effectiveConfigurationFor: async () => ({
+        apiKey: "unused",
+        model: "test/summary",
+      }),
+    },
+  };
+  const app = createApp(...args);
+  const { token } = await createRunnerCredential(env.DB, "viewer");
+  const other = await createRunnerCredential(env.DB, "other");
+  const jobs = "/v1/companion/runner/jobs";
+  const request = (path: string, key = token, slug?: string, server = app) =>
+    server.request(path, {
+      headers: {
+        authorization: "Bearer " + key,
+        ...(slug ? { "x-savia-tenant-slug": slug } : {}),
+      },
+    });
+  const sections = async (key = token, slug?: string, server = app) => {
+    const response = await request(jobs + "?sections=1", key, slug, server);
+    expect(response.status).toBe(200);
+    return (await response.json<{ sections: string[] }>()).sections;
+  };
+  const all = ["my-day", "pages", "bookings", "companion-recordings"];
+  expect(await sections()).toEqual(all);
+  selectedWorkspace = 9472;
+  expect(await sections()).toEqual([]);
+  expect(await sections(token, "workspace-9471")).toEqual(all);
+  selectedWorkspace = undefined;
+  expect(
+    (await request(jobs + "?sections=1", token, "workspace-9472")).status,
+  ).toBe(403);
+  expect(await (await request(jobs)).json()).toEqual({ data: [] });
+  expect((await request(current)).ok).toBe(false);
+  expect(await sections(token, undefined, createApp(env.DB))).toEqual(
+    all.slice(0, 3),
+  );
+  const admin = appFor("admin");
+  for (const id of all) {
+    const toggle = (enabled: boolean) =>
+      admin.request("/v1/studio/9471/api/extensions/custom.personal-" + id, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+    expect((await toggle(false)).status).toBe(200);
+    try {
+      expect(await sections()).toEqual(all.filter((section) => section !== id));
+      expect(await sections(other.token)).toEqual(all);
+    } finally {
+      expect((await toggle(true)).status).toBe(200);
+    }
+    expect(await sections()).toEqual(all);
+  }
+  expect(
+    (
+      await admin.request(
+        config + "/pages",
+        patch(true, ["builtin:tenant:9471:platform_admin"]),
+      )
+    ).status,
+  ).toBe(200);
+  expect(await sections()).not.toContain("pages");
+  expect(await sections(other.token)).toEqual(all);
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id=9471",
+  ).run();
 });
 
 it("keeps personal screen installations independent and tenant scoped", async () => {
