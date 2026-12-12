@@ -1,0 +1,11 @@
+{
+  "id": "custom.personal-companion-recordings",
+  "version": "2.0.0",
+  "path": "/companion-recordings",
+  "routes": {
+    "/companion-recordings": "CompanionRecordingsPage"
+  },
+  "icon": "AudioLines",
+  "access": "workspace",
+  "resource": "companion-recordings"
+}

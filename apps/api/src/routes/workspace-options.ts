@@ -42,6 +42,7 @@ const settingsSchema = z.object({
 const availabilitySchema = z.object({
   bookingTenantIds: z.array(z.number().int()),
   "my-day": z.boolean().optional(),
+  moduleVersions: z.record(z.string(), z.string()).optional(),
   pages: z.boolean(),
   "companion-recordings": z.boolean(),
 });
@@ -309,6 +310,7 @@ async function readAvailability(
   type PersonalPlugin = OptionId | "my-day";
   type TenantOptionRow = {
     plugin: PersonalPlugin | null;
+    plugin_version: string | null;
     tenant_id: number;
     is_member: number;
     option_id: OptionId | null;
@@ -321,13 +323,12 @@ async function readAvailability(
       db
         .prepare(
           `SELECT t.id AS tenant_id, CASE WHEN m.principal_id IS NULL THEN 0 ELSE 1 END AS is_member,
-              o.option_id,o.enabled,o.role_ids,${dialectFor(db).jsonText("a.store_json", "$.personalScreen")} AS plugin
+              o.option_id,o.enabled,o.role_ids,a.version AS plugin_version,${dialectFor(db).jsonText("a.store_json", "$.personalScreen")} AS plugin
        FROM tenants t
        JOIN identity_principal p ON p.id=? AND p.is_active=1
        LEFT JOIN identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
        LEFT JOIN studio_extension_installations i ON i.tenant_id='tenant:'||t.id
-         AND i.enabled=1 AND i.id IN ('custom.personal-bookings','custom.personal-pages',
-           'custom.personal-companion-recordings','custom.personal-my-day')
+         AND i.enabled=1 AND i.id LIKE 'custom.personal-%'
        LEFT JOIN plugin_store_artifacts a ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
          AND i.id='custom.personal-'||${dialectFor(db).jsonText("a.store_json", "$.personalScreen")}
        LEFT JOIN workspace_options o ON o.tenant_id=t.id AND i.id='custom.personal-'||o.option_id
@@ -348,6 +349,7 @@ async function readAvailability(
         .bind(principalId),
     ],
   );
+  const releases = new Map<number, Map<PersonalPlugin, string>>();
   const tenants = new Map<
     number,
     { member: boolean; rules: Map<PersonalPlugin, Rule> }
@@ -359,6 +361,11 @@ async function readAvailability(
       rules: new Map<PersonalPlugin, Rule>(),
     };
     if (row.plugin) {
+      if (row.plugin_version && row.plugin_version !== "1.0.0") {
+        const versions = releases.get(id) ?? new Map<PersonalPlugin, string>();
+        versions.set(row.plugin, row.plugin_version);
+        releases.set(id, versions);
+      }
       tenant.rules.set(
         row.plugin,
         row.option_id !== null && row.enabled !== null
@@ -382,7 +389,17 @@ async function readAvailability(
   };
   const memberTenantId = [...tenants].find(([, tenant]) => tenant.member)?.[0];
   const current = tenantId ?? memberTenantId;
+  const versions = current === undefined ? undefined : releases.get(current);
+  const moduleVersions =
+    versions && current !== undefined
+      ? Object.fromEntries(
+          [...versions].filter(([plugin]) => allowed(current, plugin)),
+        )
+      : undefined;
   return {
+    ...(moduleVersions && Object.keys(moduleVersions).length
+      ? { moduleVersions }
+      : {}),
     bookingTenantIds: [...tenants.keys()].filter((id) =>
       allowed(id, "bookings"),
     ),

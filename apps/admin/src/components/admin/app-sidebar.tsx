@@ -2,7 +2,7 @@ import {
   sidebarPresetAnchorScreens,
   sidebarPresetSections,
 } from "@savia/release-catalog/sidebar-presets";
-import { PagesSidebar } from "@/features/pages/pages-sidebar";
+import { workspaceSidebarSlot } from "@/features/personal-plugins/route-registry";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
@@ -1727,6 +1727,8 @@ function SortableNavigationItem({
     transition,
     isDragging,
   } = useSortable({ id: item.id, disabled: !organizationMode || saving });
+  const sidebarSlot =
+    !organizationMode && workspaceSidebarSlot(item.id, onNavigate);
   const showDropBefore =
     organizationMode &&
     activeDragId &&
@@ -1873,8 +1875,16 @@ function SortableNavigationItem({
             <Plus className="size-4" />
           </Button>
         </div>
-      ) : item.id === "pages" ? (
-        <PagesSidebar onNavigate={onNavigate} />
+      ) : sidebarSlot ? (
+        <Suspense
+          fallback={
+            <LinkBase to={item.route} onClick={onNavigate}>
+              {item.label}
+            </LinkBase>
+          }
+        >
+          {sidebarSlot}
+        </Suspense>
       ) : item.id === "provider-credentials" && saviaRequestActive ? (
         <SaviaRequestCollapsibleMenu item={item} onNavigate={onNavigate} />
       ) : (

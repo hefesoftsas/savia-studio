@@ -1,3 +1,4 @@
+import { workspaceModulesPlugin } from "./build/workspace-modules.ts";
 import { companionDownloadsResponse } from "./src/companion-downloads-catalog.ts";
 import { PUBLIC_VISITOR_ROUTE_DENYLIST } from "./src/pwa/deployment-recovery.ts";
 import {
@@ -52,6 +53,7 @@ export default defineConfig({
     ? { "import.meta.env.VITE_SAVIA_API_URL": "undefined" }
     : undefined,
   plugins: [
+    workspaceModulesPlugin(),
     compactBrandIcons(),
     {
       name: "savia-configurable-lucide-icons",

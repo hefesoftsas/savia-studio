@@ -1,4 +1,9 @@
-import { personalScreenPaths } from "@/features/personal-plugins/screens";
+import {
+  screens,
+  workspaceScreenVisible,
+  type PersonalScreen,
+} from "@/features/personal-plugins/screens";
+import { catalog } from "virtual:savia-workspace-modules";
 import { useOfficeAvailability } from "@/features/office-settings/office-availability";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import {
@@ -84,6 +89,33 @@ export const sidebarNavigationSections = [
   labelKey: string;
 }>;
 
+const workspaceIcons: Record<string, LucideIcon> = {
+  FileText,
+  CalendarDays,
+  AudioLines,
+};
+const workspaceNavigation = Object.fromEntries(
+  screens.map((id) => [
+    id,
+    {
+      id,
+      labelKey: "savia.sidebar.items." + id,
+      route: catalog[id].path,
+      section: "operation",
+      icon: workspaceIcons[catalog[id].icon] ?? Package,
+    },
+  ]),
+) as Record<
+  PersonalScreen,
+  {
+    id: PersonalScreen;
+    labelKey: string;
+    route: string;
+    section: "operation";
+    icon: LucideIcon;
+  }
+>;
+
 export const navigationDefinitions: Record<
   StaticSidebarNavigationItemId,
   Omit<SidebarNavigationItem, "active" | "label" | "labelKey"> & {
@@ -167,34 +199,7 @@ export const navigationDefinitions: Record<
     section: "operation",
     icon: FileText,
   },
-  pages: {
-    id: "pages",
-    labelKey: "savia.sidebar.items.pages",
-    route: personalScreenPaths["pages"],
-    section: "operation",
-    icon: FileText,
-  },
-  "my-day": {
-    id: "my-day",
-    labelKey: "savia.sidebar.items.my-day",
-    route: personalScreenPaths["my-day"],
-    section: "operation",
-    icon: CalendarDays,
-  },
-  bookings: {
-    id: "bookings",
-    labelKey: "savia.sidebar.items.bookings",
-    route: personalScreenPaths["bookings"],
-    section: "operation",
-    icon: CalendarDays,
-  },
-  "companion-recordings": {
-    id: "companion-recordings",
-    labelKey: "savia.sidebar.items.companion-recordings",
-    route: personalScreenPaths["companion-recordings"],
-    section: "operation",
-    icon: AudioLines,
-  },
+  ...workspaceNavigation,
   integrations: {
     id: "integrations",
     labelKey: "savia.sidebar.items.integrations",
@@ -302,21 +307,16 @@ export function useVisibleSidebarNavigation(): {
       )
         return false;
       if (id === "office-suite" && !office.enabled) return false;
-      if (hasWorkspaceOptionProvider) {
-        if (
-          id === "my-day" &&
-          (workspaceOptions ?? availability?.lastConfirmedData)?.["my-day"] ===
-            false
+      if (
+        hasWorkspaceOptionProvider &&
+        Object.hasOwn(catalog, id) &&
+        !workspaceScreenVisible(
+          id as PersonalScreen,
+          workspaceOptions,
+          availability?.lastConfirmedData,
         )
-          return false;
-        if (id === "bookings" && !workspaceOptions?.bookingTenantIds.length)
-          return false;
-        if (
-          (id === "pages" || id === "companion-recordings") &&
-          !workspaceOptions?.[id]
-        )
-          return false;
-      }
+      )
+        return false;
       if (
         id.startsWith("domain-") ||
         id === "assistant-configuration" ||

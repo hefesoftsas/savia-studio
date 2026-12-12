@@ -13,19 +13,35 @@ workspace can independently enable, disable, or remove these four plugins.
 | My day      | `custom.personal-my-day`               | `/my-day`, the default landing page  |
 | My bookings | `custom.personal-bookings`             | `/bookings` and the workspace picker |
 
-Apply database migration `0123_personal_screen_plugins.sql` before rolling out the API
-and admin changes. It installs the four defaults once for existing commercial
-workspaces and on creation of new ones. Existing installations and workspace
-role restrictions are preserved. Disabling or removing a plugin leaves personal
-data and preferences intact. When My day is disabled, its links open Account.
+Apply migrations 0123 and 0124 in order. Commercial workspaces receive the
+defaults once. Migration 0124 upgrades matching first-party 1.0.0 snapshots
+without enabling disabled installations or restoring deleted ones. Removing
+a plugin preserves its personal data and preferences. Disabled My day links
+open Account.
 
-The installed version declares a fixed `personalScreen` key in `store.json`.
-The host checks the matching package ID, enabled installation and existing
-access rules before opening the corresponding route. The host retains the
-authenticated UI, device access and widget services. The declaration grants
-no additional API permissions and accepts no custom URL or executable hook.
-To restore a deleted plugin, run `pnpm store:pack:personal`, upload its ZIP
-from `dist/plugin-store/` to the workspace, then install and enable it.
+Each directory under `apps/admin/workspace-modules/` declares its navigation,
+routes, entry points and version. The host registers these descriptors and
+provides shared React, authentication, permission and API services. Each ZIP
+contains the separately built UI and feature logic under `workspace/`.
+The initial Studio build includes the default releases. A new compatible
+version can be published independently without rebuilding Studio. Changes to
+the host contract or registered route set require a compatible host release.
+
+1. Bump the module version and run `pnpm store:pack:personal pages` (omit
+   `pages` to build all four). Review and approve the exact immutable ZIP
+   in `dist/plugin-store/` through the private release process.
+2. As a trusted operator, run
+   `node scripts/install-workspace-module.mjs <zip> <approved-sha256> <web-root>`.
+   Serve `/workspace-modules/<id>/<version>/` on Studio's origin with correct
+   JavaScript and CSS MIME types. Retain all versions in use.
+3. Upload that ZIP in **Mis plugins** and install or update it in one workspace.
+   Enable it as needed. Reinstall a removed release with the same ZIP.
+
+The Store cannot write executable assets to the web root. Never treat a digest
+supplied by a tenant as approval. A matching `personalScreen`, installation
+and workspace permissions determine the available version. The loader checks
+the manifest identity, allowed imports and script and stylesheet integrity.
+Ordinary uploaded plugins retain their sandbox.
 
 ## External links
 

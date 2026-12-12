@@ -10,8 +10,9 @@ opaco + bridge `savia`), and server-side capabilities are declarative
 (`store.json`: actions, connectors, collections, screens, widgets).
 
 The four [personal screen plugins](../plugin-store.md#personal-screen-plugins)
-are platform defaults. Their Store declarations select existing authenticated
-host routes. The database provisions them once per commercial workspace.
+are first-party defaults. Their ZIPs include separately built UI modules.
+A trusted operator publishes approved versions to the Studio origin. Each
+commercial workspace selects its installed version through the Store.
 
 ## The plugin surfaces
 
