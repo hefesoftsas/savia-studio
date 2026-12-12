@@ -76,8 +76,17 @@ function createApiClient(objects = objectsPayload) {
           ],
         };
       }
+      if (path === "/v1/tenant-workspaces/0/my-day-widget-capabilities") {
+        return {
+          canReadWidgetCollections: true,
+          canReadWidgetExtensions: true,
+        };
+      }
       if (path === "/v1/studio/0/api/objects") {
         return objects;
+      }
+      if (path === "/v1/studio/0/api/extensions") {
+        return { data: [] };
       }
       if (path.includes("/api/records/contracts/summary")) {
         return {
