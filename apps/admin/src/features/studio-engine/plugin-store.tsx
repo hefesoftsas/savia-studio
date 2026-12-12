@@ -51,6 +51,14 @@ import { StudioHelpTooltip } from "./studio-help-tooltip";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { PluginVscodeGuide } from "./plugin-vscode-guide";
 
+const workspaceModuleMessages = {
+  session: [
+    "Se abre en Savia con tu sesión y los permisos de este espacio.",
+    "Opens in Savia using your session and this workspace’s permissions.",
+    "Abre no Savia com sua sessão e as permissões deste espaço.",
+  ],
+} as const;
+
 const deletionMessages = {
   version: ["Eliminar versión", "Delete version", "Excluir versão"],
   title: [
@@ -242,6 +250,7 @@ export default function PluginStoreManager({
   hideBundledPlugins?: boolean;
 }) {
   const t = useMessages(automationMessages);
+  const moduleT = useMessages(workspaceModuleMessages);
   const deleteT = useMessages(deletionMessages);
   const bulkT = useMessages(bulkMessages);
   const ideT = useMessages(pluginIdeMessages);
@@ -957,6 +966,9 @@ export default function PluginStoreManager({
                 group.id,
                 installed?.declarations?.personalScreen,
               );
+              const workspaceModule =
+                hostPath ??
+                personalPluginPath(group.id, item.declarations?.personalScreen);
               const open = !hostPath && openPluginId === item.manifest.id;
               const selected = selectedSet.has(group.id);
               return (
@@ -1053,9 +1065,11 @@ export default function PluginStoreManager({
                       className="mt-0.5 size-3.5 shrink-0"
                     />
                     <span>
-                      {t(
-                        "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
-                      )}
+                      {workspaceModule
+                        ? moduleT("session")
+                        : t(
+                            "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
+                          )}
                     </span>
                   </p>
                   <div className="mt-auto pt-4">

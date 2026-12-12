@@ -701,6 +701,10 @@ it.each(["pages", "my-day", "bookings", "companion-recordings"])(
       data: [active, { ...active, version: "2.0.0", declarations: undefined }],
     });
     renderStore({ onChanged: vi.fn() });
+    expect(
+      await screen.findByText(/Se abre en Savia con tu sesión/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Se ejecuta aislado/)).toBeNull();
     fireEvent.click(
       await screen.findByRole("button", { name: "Ver plugin Demo" }),
     );
