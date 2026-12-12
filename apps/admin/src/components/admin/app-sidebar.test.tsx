@@ -263,10 +263,16 @@ describe("AppSidebar navigation preferences", () => {
     ).mockImplementation(async (layout) => layout);
     const user = userEvent.setup();
     render(<App services={services} />);
-    await screen.findByText("Personal", {}, { timeout: 10_000 });
-    expect(
-      within(sidebarGroup("Personal")).getByRole("link", { name: /Empresas/ }),
-    ).toBeVisible();
+    // Saved groups and their workspace links are loaded independently.
+    await waitFor(
+      () =>
+        expect(
+          within(sidebarGroup("Personal")).getByRole("link", {
+            name: /Empresas/,
+          }),
+        ).toBeVisible(),
+      { timeout: 10_000 },
+    );
     expect(screen.queryByText("Finanzas")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Organizar menú" }));
     await user.click(
@@ -530,6 +536,7 @@ describe("AppSidebar navigation preferences", () => {
         ? (Promise.resolve({
             data: {
               bookingTenantIds: [],
+              "my-day": false,
               pages: true,
               "companion-recordings": false,
             },
@@ -540,6 +547,7 @@ describe("AppSidebar navigation preferences", () => {
     render(<App services={services} />);
 
     expect(await screen.findByRole("link", { name: "Páginas" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Mi día" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Grabaciones" })).toBeNull();
   });

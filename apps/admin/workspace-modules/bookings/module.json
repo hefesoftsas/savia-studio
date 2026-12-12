@@ -1,0 +1,10 @@
+{
+  "id": "custom.personal-bookings",
+  "version": "2.0.0",
+  "path": "/bookings",
+  "routes": {
+    "/bookings": "BookingRoute"
+  },
+  "icon": "CalendarDays",
+  "access": "selection"
+}

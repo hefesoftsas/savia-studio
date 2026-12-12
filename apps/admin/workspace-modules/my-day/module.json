@@ -1,0 +1,10 @@
+{
+  "id": "custom.personal-my-day",
+  "version": "2.0.0",
+  "path": "/my-day",
+  "routes": {
+    "/my-day": "MyDayPage"
+  },
+  "icon": "CalendarDays",
+  "access": "landing"
+}

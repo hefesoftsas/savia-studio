@@ -591,6 +591,23 @@ export function registerStudioRoutes(
       const segments = path.split("/").filter(Boolean);
       if (
         segments[0] === "api" &&
+        ((segments[1] === "extensions" &&
+          segments[2]?.startsWith("custom.personal-") &&
+          (segments.length === 3 || segments[3] === "install")) ||
+          (segments[1] === "plugin-store" &&
+            (segments[2] === "bulk" ||
+              segments[2]?.startsWith("custom.personal-"))))
+      ) {
+        const event = {
+          topic: "settings" as const,
+          type: "updated" as const,
+          collection: "workspace-options",
+        };
+        publishRealtime(realtime, tenantRoom(tenantId), event);
+        publishRealtime(realtime, tenantRoom(0), event);
+      }
+      if (
+        segments[0] === "api" &&
         (((segments[1] === "records" || segments[1] === "views") &&
           segments[2]) ||
           syncMatch)

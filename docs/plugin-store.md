@@ -1,5 +1,53 @@
 # Store de plugins por tenant
 
+## Personal screen plugins
+
+Under **Manage screens → Packages and extensions → Mis plugins**, each commercial
+workspace can independently enable, disable, or remove these four plugins.
+**View** opens the existing personal screen in the current user session.
+
+| Plugin      | Installation ID                        | Preserved routes                     |
+| ----------- | -------------------------------------- | ------------------------------------ |
+| Recordings  | `custom.personal-companion-recordings` | `/companion-recordings`              |
+| My pages    | `custom.personal-pages`                | `/pages/:pageId?`, `/save-link`      |
+| My day      | `custom.personal-my-day`               | `/my-day`, the default landing page  |
+| My bookings | `custom.personal-bookings`             | `/bookings` and the workspace picker |
+
+Apply migrations 0123 and 0124 in order. Commercial workspaces receive the
+defaults once. Migration 0124 upgrades matching first-party 1.0.0 snapshots
+without enabling disabled installations or restoring deleted ones. Removing
+a plugin preserves its personal data and preferences. Disabled My day links
+open Account.
+
+Each directory under `apps/admin/workspace-modules/` declares its navigation,
+routes, entry points and version. The host registers these descriptors and
+provides shared React, authentication, permission and API services. Each ZIP
+contains the separately built UI and feature logic under `workspace/`.
+The initial Studio build includes the default releases. A new compatible
+version can be published independently without rebuilding Studio. Changes to
+the host contract or registered route set require a compatible host release.
+
+1. Bump the module version and run `pnpm store:pack:personal pages` (omit
+   `pages` to build all four). Review and approve the exact immutable ZIP
+   in `dist/plugin-store/` through the private release process.
+2. As a trusted operator, run
+   `node scripts/install-workspace-module.mjs <zip> <approved-sha256> <web-root>`.
+   Serve `/workspace-modules/<id>/<version>/` on Studio's origin with correct
+   JavaScript and CSS MIME types. Retain all versions in use.
+3. Upload that ZIP in **Mis plugins** and install or update it in one workspace.
+   Enable it as needed. Reinstall a removed release with the same ZIP.
+
+The Store cannot write executable assets to the web root. Never treat a digest
+supplied by a tenant as approval. A matching `personalScreen`, installation
+and workspace permissions determine the available version. The loader checks
+the manifest identity, allowed imports and script and stylesheet integrity.
+Ordinary uploaded plugins retain their sandbox.
+
+On shared hosts, the booking picker can switch between organizations with
+different installed versions. Only authorized organizations appear in the
+version map. Dedicated hosts always use their scoped installation, even if
+a link includes a different tenant ID.
+
 ## External links
 
 Plugin links with `target="_blank"` are routed through the host after a real user

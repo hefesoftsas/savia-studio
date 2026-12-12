@@ -756,6 +756,9 @@ const storeHttpActionSchema = z
 export const storeJsonSchema = z
   .object({
     format: z.literal("savia.store"),
+    personalScreen: z
+      .enum(["pages", "bookings", "my-day", "companion-recordings"])
+      .optional(),
     formatVersion: z.literal(1),
     actions: z.array(storeActionSchema).max(20).default([]),
     connectors: z.array(storeConnectorSchema).max(10).default([]),

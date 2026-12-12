@@ -6,25 +6,6 @@ export const loadSaviaRequestWorkspace = () =>
 export const loadLocalWorkspaceRuntime = () =>
   import("@/local-data/workspace-runtime");
 
-type MyDayPageModule =
-  typeof import("@/features/personal-integrations/my-day-page");
-let myDayPage: MyDayPageModule | undefined;
-let myDayPageRequest: Promise<MyDayPageModule> | undefined;
-
-export function getLoadedMyDayPage() {
-  return myDayPage;
-}
-
-export function loadMyDayPage() {
-  return (myDayPageRequest ??=
-    import("@/features/personal-integrations/my-day-page")
-      .then((module) => (myDayPage = module))
-      .catch((error: unknown) => {
-        myDayPageRequest = undefined;
-        throw error;
-      }));
-}
-
 export function opensMyDay({
   pathname,
   hash,

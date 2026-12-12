@@ -69,3 +69,37 @@ test("refuses to report a payload when an emitted static import is missing", asy
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("counts the landing module, sidebar and dynamically shared libraries in the authenticated budget", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "savia-module-metrics-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const files = {
+    "index.html": '<script src="/assets/main.js"></script>',
+    "assets/main.js": "export {};",
+    "assets/app-abcdefgh.js":
+      'export const host={"react":()=>import("./react.js"),"optional":()=>import("./optional.js")};',
+    "assets/react.js": "export const react=1;",
+  };
+  for (const [key, meta] of [
+    ["my-day", { access: "landing" }],
+    ["pages", { sidebar: "PagesSidebar" }],
+    ["bookings", {}],
+  ]) {
+    const directory = "workspace-modules/custom.personal-" + key + "/2.0.0/";
+    files[directory + "manifest.json"] = JSON.stringify({
+      ...meta,
+      assets: [{ name: "screen.js" }],
+      imports: ["react"],
+    });
+    files[directory + "screen.js"] = "export function createModule(){}";
+  }
+  for (const [path, data] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), data);
+  }
+  const report = await measureSpaBuild(root);
+  const assets = report.authenticatedMyDay.assets.map((x) => x.name);
+  assert.equal(assets.length, 7);
+  assert(assets.includes("assets/react.js"));
+  assert(!assets.some((x) => x.includes("bookings")));
+});

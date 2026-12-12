@@ -1,3 +1,7 @@
+import {
+  personalPluginPath,
+  type PersonalScreen,
+} from "@/features/personal-plugins/screens";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import {
   PluginInventoryRefreshNotice,
@@ -46,6 +50,14 @@ import {
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { PluginVscodeGuide } from "./plugin-vscode-guide";
+
+const workspaceModuleMessages = {
+  session: [
+    "Se abre en Savia con tu sesión y los permisos de este espacio.",
+    "Opens in Savia using your session and this workspace’s permissions.",
+    "Abre no Savia com sua sessão e as permissões deste espaço.",
+  ],
+} as const;
 
 const deletionMessages = {
   version: ["Eliminar versión", "Delete version", "Excluir versão"],
@@ -149,6 +161,7 @@ type StoreItem = {
   sizeBytes: number;
   createdAt: string;
   declarations?: {
+    personalScreen?: PersonalScreen;
     actions: Array<{ id: string; kind: string }>;
     connectors: StoreConnectorDeclaration[];
     hasSettings: boolean;
@@ -237,6 +250,7 @@ export default function PluginStoreManager({
   hideBundledPlugins?: boolean;
 }) {
   const t = useMessages(automationMessages);
+  const moduleT = useMessages(workspaceModuleMessages);
   const deleteT = useMessages(deletionMessages);
   const bulkT = useMessages(bulkMessages);
   const ideT = useMessages(pluginIdeMessages);
@@ -945,7 +959,17 @@ export default function PluginStoreManager({
               );
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
-              const open = openPluginId === item.manifest.id;
+              const installed = group.versions.find(
+                (version) => version.version === item.installed?.version,
+              );
+              const hostPath = personalPluginPath(
+                group.id,
+                installed?.declarations?.personalScreen,
+              );
+              const workspaceModule =
+                hostPath ??
+                personalPluginPath(group.id, item.declarations?.personalScreen);
+              const open = !hostPath && openPluginId === item.manifest.id;
               const selected = selectedSet.has(group.id);
               return (
                 <article
@@ -1041,9 +1065,11 @@ export default function PluginStoreManager({
                       className="mt-0.5 size-3.5 shrink-0"
                     />
                     <span>
-                      {t(
-                        "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
-                      )}
+                      {workspaceModule
+                        ? moduleT("session")
+                        : t(
+                            "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
+                          )}
                     </span>
                   </p>
                   <div className="mt-auto pt-4">
@@ -1205,12 +1231,15 @@ export default function PluginStoreManager({
                           size="sm"
                           variant="outline"
                           onClick={() =>
-                            setOpenPluginId(open ? null : item.manifest.id)
+                            hostPath
+                              ? navigate(hostPath)
+                              : setOpenPluginId(open ? null : item.manifest.id)
                           }
+                          disabled={Boolean(hostPath) && writesBlocked}
                           aria-label={t("Ver plugin %{value0}", {
                             value0: label,
                           })}
-                          aria-expanded={open}
+                          aria-expanded={hostPath ? undefined : open}
                         >
                           {open ? t("Ocultar") : t("Ver")}
                         </Button>

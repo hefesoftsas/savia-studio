@@ -22327,6 +22327,13 @@ export interface paths {
             "application/json": {
               data: {
                 bookingTenantIds: number[];
+                "my-day"?: boolean;
+                moduleVersions?: {
+                  [key: string]: string;
+                };
+                bookingModuleVersions?: {
+                  [key: string]: string;
+                };
                 pages: boolean;
                 "companion-recordings": boolean;
               };

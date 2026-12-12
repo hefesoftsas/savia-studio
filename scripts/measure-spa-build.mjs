@@ -41,8 +41,25 @@ export async function measureSpaBuild(directory) {
   // authenticated startup. Optional navigation prefetch and SW population are
   // reported separately from this deterministic cold dependency payload.
   const privateApp = pick(/^assets\/app-[\w-]+\.js$/);
+  const startupModules = [];
+  const sharedImports = new Set();
+  for (const [name] of original) {
+    if (!/^workspace-modules\/[^/]+\/[^/]+\/manifest\.json$/.test(name))
+      continue;
+    const manifest = JSON.parse(await readFile(join(root, name), "utf8"));
+    if (manifest.access !== "landing" && !manifest.sidebar) continue;
+    startupModules.push(
+      name,
+      ...manifest.assets.map((asset) => join(dirname(name), asset.name)),
+    );
+    for (const specifier of manifest.imports) sharedImports.add(specifier);
+  }
   const myDay = pick(/^assets\/my-day-page-[\w-]+\.js$/);
-  if (!privateApp || !myDay)
+  if (
+    !privateApp ||
+    (!myDay &&
+      !startupModules.some((name) => name.includes("custom.personal-my-day/")))
+  )
     throw new Error("Missing private app or My Day entry");
   const cache = new Map();
   const preloads = new Map();
@@ -64,6 +81,7 @@ export async function measureSpaBuild(directory) {
       ? specifier.slice(1)
       : join(dirname(name), specifier).replaceAll("\\", "/");
   }
+  const sharedEntries = new Set();
   async function dependencies(name) {
     if (cache.has(name)) return cache.get(name);
     const result = [];
@@ -123,6 +141,27 @@ export async function measureSpaBuild(directory) {
             ...new Set([...(preloads.get(target) ?? []), ...assets]),
           ]);
       });
+      // Resolve only the host dependencies requested by the initial modules.
+      if (sharedImports.size)
+        walkAst(ast, (node) => {
+          if (
+            node.type !== "Property" ||
+            !sharedImports.has(node.key.value ?? node.key.name) ||
+            node.value.type !== "ArrowFunctionExpression"
+          )
+            return;
+          walkAst(node.value, (child) => {
+            if (child.type !== "ImportExpression") return;
+            const source = child.source;
+            const specifier =
+              source.type === "TemplateLiteral" &&
+              source.expressions.length === 0
+                ? source.quasis[0].value.cooked
+                : source.value;
+            if (typeof specifier === "string")
+              sharedEntries.add(localImport(name, specifier));
+          });
+        });
       for (const node of ast.body) {
         if (
           node.type === "ImportDeclaration" ||
@@ -150,6 +189,10 @@ export async function measureSpaBuild(directory) {
         await visit(dependency);
     }
     for (const entry of entries) await visit(entry);
+    if (entries.includes(privateApp)) {
+      for (const name of sharedEntries) await visit(name);
+      entries = [...entries, ...sharedEntries];
+    }
     // Visiting parents discovers metadata for their lazy startup children.
     for (const entry of entries)
       for (const asset of preloads.get(entry) ?? []) await visit(asset);
@@ -197,7 +240,12 @@ export async function measureSpaBuild(directory) {
         original.reduce((n, x) => n + x[1], 0),
     },
     boot: await closure(initial),
-    authenticatedMyDay: await closure([...initial, privateApp, myDay]),
+    authenticatedMyDay: await closure([
+      ...initial,
+      privateApp,
+      ...(myDay ? [myDay] : []),
+      ...startupModules,
+    ]),
     largest: original
       .sort((a, b) => b[1] - a[1])
       .slice(0, 15)

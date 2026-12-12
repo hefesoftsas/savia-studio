@@ -1,0 +1,12 @@
+{
+  "id": "custom.personal-pages",
+  "version": "2.0.0",
+  "path": "/pages",
+  "routes": {
+    "/pages/:pageId?": "PagesPage",
+    "/save-link": "SaveLinkPage"
+  },
+  "sidebar": "PagesSidebar",
+  "icon": "FileText",
+  "access": "workspace"
+}

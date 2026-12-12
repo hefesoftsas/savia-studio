@@ -52,11 +52,12 @@ function appFor(
   id: string,
   realtime?: RealtimeHubClient,
   db: D1Database = env.DB,
+  globalRoles: AppActor["globalRoles"] = [],
 ) {
   const tenantId = id === "other" ? 9472 : 9471;
   const actor = {
     principal: { id, isActive: true },
-    globalRoles: [],
+    globalRoles,
     memberships: [
       {
         tenantId,
@@ -67,7 +68,7 @@ function appFor(
   } as AppActor;
   return createApp(
     db,
-    undefined,
+    env.DOCUMENTS,
     undefined,
     { authenticate: async () => actor },
     undefined,
@@ -133,6 +134,12 @@ function dbAfterWorkspaceRoleLookup(afterLookup: () => Promise<void>) {
 }
 
 const current = "/v1/workspace-options";
+const defaultModules = {
+  "my-day": "2.0.0",
+  "companion-recordings": "2.0.0",
+  pages: "2.0.0",
+  bookings: "2.0.0",
+};
 const config = "/v1/tenants/9471/workspace-options";
 const patch = (enabled: boolean, roleIds: string[] | null) => ({
   method: "PUT",
@@ -393,17 +400,24 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   const availability = async (app: OpenAPIHono) =>
     (await (await app.request(current)).json<{ data: unknown }>()).data;
   expect(await availability(viewer)).toEqual({
+    moduleVersions: { "my-day": "2.0.0", pages: "2.0.0" },
+    "my-day": true,
     bookingTenantIds: [],
     pages: true,
     "companion-recordings": false,
   });
   expect(await availability(admin)).toEqual({
+    moduleVersions: { "my-day": "2.0.0" },
+    "my-day": true,
     bookingTenantIds: [],
     pages: false,
     "companion-recordings": false,
   });
   expect(await availability(other)).toEqual({
+    moduleVersions: defaultModules,
+    "my-day": true,
     bookingTenantIds: [9472],
+    bookingModuleVersions: { 9472: "2.0.0" },
     pages: true,
     "companion-recordings": true,
   });
@@ -420,4 +434,221 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   expect(await availability(viewer)).toMatchObject({
     "companion-recordings": false,
   });
+});
+
+it("keeps personal screen installations independent and tenant scoped", async () => {
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id=9471",
+  ).run();
+  const viewer = appFor("viewer");
+  const admin = appFor("admin");
+  const read = async (app: OpenAPIHono) =>
+    (await (await app.request(current)).json<{ data: unknown }>()).data;
+  const inventory = await admin.request("/v1/studio/9471/api/plugin-store");
+  const { data: plugins } = await inventory.json<{
+    data: {
+      manifest: { id: string };
+      declarations: { personalScreen: string };
+    }[];
+  }>();
+  expect(plugins).toHaveLength(4);
+  for (const plugin of plugins) {
+    expect(plugin.manifest.id).toBe(
+      `custom.personal-${plugin.declarations.personalScreen}`,
+    );
+  }
+  const defaults = {
+    moduleVersions: defaultModules,
+    "my-day": true,
+    pages: true,
+    "companion-recordings": true,
+    bookingTenantIds: [9471],
+    bookingModuleVersions: { 9471: "2.0.0" },
+  };
+  expect(await read(viewer)).toEqual(defaults);
+  for (const screen of [
+    "my-day",
+    "pages",
+    "companion-recordings",
+    "bookings",
+  ]) {
+    const update = async (enabled: boolean) => {
+      const response = await admin.request(
+        `/v1/studio/9471/api/extensions/custom.personal-${screen}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        },
+      );
+      expect(response.status, await response.text()).toBe(200);
+    };
+    await update(false);
+    expect(await read(viewer)).toEqual({
+      ...defaults,
+      moduleVersions: Object.fromEntries(
+        Object.entries(defaultModules).filter(([id]) => id !== screen),
+      ),
+      ...(screen === "bookings"
+        ? { bookingTenantIds: [], bookingModuleVersions: undefined }
+        : { [screen]: false }),
+    });
+    expect(await read(appFor("other"))).toEqual({
+      ...defaults,
+      bookingTenantIds: [9472],
+      bookingModuleVersions: { 9472: "2.0.0" },
+    });
+    await update(true);
+    expect(await read(viewer)).toEqual(defaults);
+  }
+  const result = await admin.request("/v1/studio/9471/api/plugin-store/bulk", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete", ids: ["custom.personal-my-day"] }),
+  });
+  expect(result.status, await result.text()).toBe(200);
+  expect(await read(viewer)).toEqual({
+    ...defaults,
+    "my-day": false,
+    moduleVersions: { ...defaultModules, "my-day": undefined },
+  });
+});
+
+it("selects only the enabled workspace's installed module version and keeps role restrictions", async () => {
+  const db = env.DB;
+  const id = "custom.personal-pages";
+  const tenant = "tenant:9471";
+  const read = async (principal: "viewer" | "other") =>
+    (
+      await (
+        await appFor(principal).request(current)
+      ).json<{
+        data: { pages: boolean; moduleVersions?: Record<string, string> };
+      }>()
+    ).data;
+  const versions = ["2.1.0", "2.2.0"];
+  try {
+    await db
+      .prepare(
+        "DELETE FROM workspace_options WHERE tenant_id=9471 AND option_id='pages'",
+      )
+      .run();
+    for (const version of versions) {
+      await db
+        .prepare(
+          `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,entry_js,store_json,sha256,size_bytes)
+    SELECT tenant_id,id,?,json_set(manifest,'$.version',?),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version='2.0.0'`,
+        )
+        .bind(version, version, tenant, id)
+        .run();
+    }
+    expect((await read("viewer")).moduleVersions?.pages).toBe("2.0.0");
+    for (const version of versions) {
+      await db
+        .prepare(
+          "UPDATE studio_extension_installations SET version=?,enabled=1 WHERE tenant_id=? AND id=?",
+        )
+        .bind(version, tenant, id)
+        .run();
+      expect((await read("viewer")).moduleVersions?.pages).toBe(version);
+      expect((await read("other")).moduleVersions).toEqual(defaultModules);
+    }
+    await db
+      .prepare(
+        "UPDATE studio_extension_installations SET enabled=0 WHERE tenant_id=? AND id=?",
+      )
+      .bind(tenant, id)
+      .run();
+    expect((await read("viewer")).moduleVersions?.pages).toBeUndefined();
+    await db
+      .prepare(
+        "UPDATE studio_extension_installations SET enabled=1 WHERE tenant_id=? AND id=?",
+      )
+      .bind(tenant, id)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO workspace_options(tenant_id,option_id,enabled,role_ids) VALUES (9471,'pages',1,'[]')",
+      )
+      .run();
+    const restricted = await read("viewer");
+    expect(restricted.pages).toBe(false);
+    expect(restricted.moduleVersions?.pages).toBeUndefined();
+  } finally {
+    await db
+      .prepare(
+        "DELETE FROM workspace_options WHERE tenant_id=9471 AND option_id='pages'",
+      )
+      .run();
+    await db
+      .prepare(
+        "UPDATE studio_extension_installations SET version='2.0.0',enabled=1 WHERE tenant_id=? AND id=?",
+      )
+      .bind(tenant, id)
+      .run();
+    for (const version of versions)
+      await db
+        .prepare(
+          "DELETE FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version=?",
+        )
+        .bind(tenant, id, version)
+        .run();
+  }
+});
+
+it("resolves booking releases for each accessible organization on a shared host", async () => {
+  const app = appFor("admin", undefined, env.DB, ["platform_admin"]);
+  const id = "custom.personal-bookings";
+  const read = async (url = current) =>
+    (
+      await (
+        await app.request(url)
+      ).json<{
+        data: {
+          bookingTenantIds: number[];
+          bookingModuleVersions?: Record<string, string>;
+          moduleVersions?: Record<string, string>;
+        };
+      }>()
+    ).data;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,entry_js,store_json,sha256,size_bytes)
+      SELECT tenant_id,id,'2.1.0',json_set(manifest,'$.version','2.1.0'),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.0.0'`,
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "UPDATE studio_extension_installations SET version='2.1.0' WHERE tenant_id='tenant:9472' AND id=?",
+    )
+      .bind(id)
+      .run();
+    expect((await read()).bookingModuleVersions).toMatchObject({
+      9471: "2.0.0",
+      9472: "2.1.0",
+    });
+    const scoped = await read(current + "?tenantId=9472");
+    expect(scoped.moduleVersions?.bookings).toBe("2.1.0");
+    expect(scoped.bookingModuleVersions).toBeUndefined();
+    await env.DB.prepare(
+      "UPDATE studio_extension_installations SET enabled=0 WHERE tenant_id='tenant:9472' AND id=?",
+    )
+      .bind(id)
+      .run();
+    const remaining = await read();
+    expect(remaining.bookingModuleVersions?.[9471]).toBe("2.0.0");
+    expect(remaining.bookingModuleVersions?.[9472]).toBeUndefined();
+    expect(remaining.bookingTenantIds).not.toContain(9472);
+  } finally {
+    await env.DB.prepare(
+      "UPDATE studio_extension_installations SET enabled=1,version='2.0.0' WHERE tenant_id='tenant:9472' AND id=?",
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.1.0'",
+    )
+      .bind(id)
+      .run();
+  }
 });

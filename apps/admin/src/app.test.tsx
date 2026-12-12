@@ -632,6 +632,29 @@ describe("App", () => {
     );
   });
 
+  it("redirects My Day to account when availability explicitly disables it", async () => {
+    window.location.hash = "#/my-day";
+    const services = createServices();
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) =>
+      path === "/v1/workspace-options"
+        ? (Promise.resolve({
+            data: {
+              bookingTenantIds: [42],
+              pages: true,
+              "companion-recordings": true,
+              "my-day": false,
+            },
+          }) as ReturnType<typeof get>)
+        : fallback(path, options),
+    );
+
+    render(<App services={services} />);
+
+    await waitFor(() => expect(window.location.hash).toBe("#/account"));
+  });
+
   it("keeps CRM connections inside the integrations screen", async () => {
     window.location.hash = "#/my-integrations";
     const administrator = createServices();

@@ -1814,6 +1814,21 @@ const quoteStore = {
 };
 
 describe("acciones simuladas y configuración del store", () => {
+  it("binds personal screens only to their corresponding package IDs", async () => {
+    const store = {
+      format: "savia.store",
+      formatVersion: 1,
+      personalScreen: "pages",
+    };
+    const tenant = "personal-screen-test";
+    expect((await uploadZip(tenant, pluginZip({ store }))).status).toBe(422);
+    const uploaded = await uploadZip(
+      tenant,
+      pluginZip({ manifest: { id: "custom.personal-pages" }, store }),
+    );
+    expect(uploaded.status).toBe(200);
+  });
+
   it("rechaza un store.json inválido.", async () => {
     const bad = await uploadZip(
       "store-bad-json",
