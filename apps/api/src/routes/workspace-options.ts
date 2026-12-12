@@ -41,6 +41,7 @@ const settingsSchema = z.object({
 });
 const availabilitySchema = z.object({
   bookingTenantIds: z.array(z.number().int()),
+  "my-day": z.boolean().optional(),
   pages: z.boolean(),
   "companion-recordings": z.boolean(),
 });
@@ -305,7 +306,9 @@ async function readAvailability(
 ) {
   const principalId = actor.principal.id;
   const platform = actor.globalRoles.includes("platform_admin");
+  type PersonalPlugin = OptionId | "my-day";
   type TenantOptionRow = {
+    plugin: PersonalPlugin | null;
     tenant_id: number;
     is_member: number;
     option_id: OptionId | null;
@@ -318,11 +321,16 @@ async function readAvailability(
       db
         .prepare(
           `SELECT t.id AS tenant_id, CASE WHEN m.principal_id IS NULL THEN 0 ELSE 1 END AS is_member,
-              o.option_id,o.enabled,o.role_ids
+              o.option_id,o.enabled,o.role_ids,${dialectFor(db).jsonText("a.store_json", "$.personalScreen")} AS plugin
        FROM tenants t
        JOIN identity_principal p ON p.id=? AND p.is_active=1
        LEFT JOIN identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
-       LEFT JOIN workspace_options o ON o.tenant_id=t.id
+       LEFT JOIN studio_extension_installations i ON i.tenant_id='tenant:'||t.id
+         AND i.enabled=1 AND i.id IN ('custom.personal-bookings','custom.personal-pages',
+           'custom.personal-companion-recordings','custom.personal-my-day')
+       LEFT JOIN plugin_store_artifacts a ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
+         AND i.id='custom.personal-'||${dialectFor(db).jsonText("a.store_json", "$.personalScreen")}
+       LEFT JOIN workspace_options o ON o.tenant_id=t.id AND i.id='custom.personal-'||o.option_id
        WHERE t.kind='commercial' AND t.is_active=1 AND (?=0 OR t.id=?)
          AND (m.principal_id IS NOT NULL OR ?=1)
        ORDER BY t.id`,
@@ -342,25 +350,28 @@ async function readAvailability(
   );
   const tenants = new Map<
     number,
-    { member: boolean; rules: Map<OptionId, Rule> }
+    { member: boolean; rules: Map<PersonalPlugin, Rule> }
   >();
   for (const row of options.results as TenantOptionRow[]) {
     const id = Number(row.tenant_id);
     const tenant = tenants.get(id) ?? {
       member: row.is_member === 1,
-      rules: new Map<OptionId, Rule>(),
+      rules: new Map<PersonalPlugin, Rule>(),
     };
-    if (row.option_id !== null && row.enabled !== null)
+    if (row.plugin) {
       tenant.rules.set(
-        row.option_id,
-        readRule({ ...row, option_id: row.option_id, enabled: row.enabled }),
+        row.plugin,
+        row.option_id !== null && row.enabled !== null
+          ? readRule({ ...row, option_id: row.option_id, enabled: row.enabled })
+          : defaultRule,
       );
+    }
     tenants.set(id, tenant);
   }
-  const allowed = (id: number, optionId: OptionId) => {
-    const tenant = tenants.get(id);
-    if (!tenant) return false;
-    const { enabled, roleIds } = tenant.rules.get(optionId) ?? defaultRule;
+  const allowed = (id: number, optionId: PersonalPlugin) => {
+    const rule = tenants.get(id)?.rules.get(optionId);
+    if (!rule) return false;
+    const { enabled, roleIds } = rule;
     if (!enabled || roleIds === null) return enabled;
     return (
       (platform && roleIds.includes(platformRoleId(id))) ||
@@ -375,6 +386,7 @@ async function readAvailability(
     bookingTenantIds: [...tenants.keys()].filter((id) =>
       allowed(id, "bookings"),
     ),
+    "my-day": current === undefined || allowed(current, "my-day"),
     pages: current === undefined || allowed(current, "pages"),
     "companion-recordings":
       current === undefined

@@ -687,3 +687,26 @@ it("allows local-only version deletion and reports a failed request without remo
   ).toBeVisible();
   expect(screen.getByText("Demo")).toBeInTheDocument();
 });
+
+it.each(["pages", "my-day", "bookings", "companion-recordings"])(
+  "opens the installed %s screen through the host router",
+  async (screenId) => {
+    const active = {
+      ...item,
+      manifest: { ...item.manifest, id: `custom.personal-${screenId}` },
+      installed: { version: item.version, enabled: true },
+      declarations: { personalScreen: screenId, connectors: [] },
+    };
+    vi.mocked(api).mockResolvedValue({
+      data: [active, { ...active, version: "2.0.0", declarations: undefined }],
+    });
+    renderStore({ onChanged: vi.fn() });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ver plugin Demo" }),
+    );
+    expect(screen.getByTestId("current-route")).toHaveTextContent(
+      `/${screenId}`,
+    );
+    expect(screen.queryByTestId("plugin-frame")).toBeNull();
+  },
+);

@@ -9,6 +9,10 @@ plugin only for their own space. Execution is sandboxed (iframe
 opaco + bridge `savia`), and server-side capabilities are declarative
 (`store.json`: actions, connectors, collections, screens, widgets).
 
+The four [personal screen plugins](../plugin-store.md#personal-screen-plugins)
+are platform defaults. Their Store declarations select existing authenticated
+host routes. The database provisions them once per commercial workspace.
+
 ## The plugin surfaces
 
 1. **Screen** (`dist/plugin.js` → `render(element, savia, screen)`): replaces

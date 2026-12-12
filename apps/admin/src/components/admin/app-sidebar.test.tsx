@@ -530,6 +530,7 @@ describe("AppSidebar navigation preferences", () => {
         ? (Promise.resolve({
             data: {
               bookingTenantIds: [],
+              "my-day": false,
               pages: true,
               "companion-recordings": false,
             },
@@ -540,6 +541,7 @@ describe("AppSidebar navigation preferences", () => {
     render(<App services={services} />);
 
     expect(await screen.findByRole("link", { name: "Páginas" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Mi día" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Grabaciones" })).toBeNull();
   });

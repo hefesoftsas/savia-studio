@@ -361,6 +361,10 @@
     {
       "filename": "0122_employee_inference_provider.sql",
       "sha256": "2e855f102ce9cf9699c31a5df5fe7647b9bb9d6a2ca8c172ed8c043cd2697b26"
+    },
+    {
+      "filename": "0123_personal_screen_plugins.sql",
+      "sha256": "2a6c7c8ddc55f43d0996b8fcec550b9e7e6b7e6e27f1236e6907b61bf375ff2f"
     }
   ],
   "sqliteOnlyDerivedTables": [

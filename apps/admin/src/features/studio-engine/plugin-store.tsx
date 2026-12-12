@@ -1,3 +1,7 @@
+import {
+  personalPluginPath,
+  type PersonalScreen,
+} from "@/features/personal-plugins/screens";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import {
   PluginInventoryRefreshNotice,
@@ -149,6 +153,7 @@ type StoreItem = {
   sizeBytes: number;
   createdAt: string;
   declarations?: {
+    personalScreen?: PersonalScreen;
     actions: Array<{ id: string; kind: string }>;
     connectors: StoreConnectorDeclaration[];
     hasSettings: boolean;
@@ -945,7 +950,14 @@ export default function PluginStoreManager({
               );
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
-              const open = openPluginId === item.manifest.id;
+              const installed = group.versions.find(
+                (version) => version.version === item.installed?.version,
+              );
+              const hostPath = personalPluginPath(
+                group.id,
+                installed?.declarations?.personalScreen,
+              );
+              const open = !hostPath && openPluginId === item.manifest.id;
               const selected = selectedSet.has(group.id);
               return (
                 <article
@@ -1205,12 +1217,14 @@ export default function PluginStoreManager({
                           size="sm"
                           variant="outline"
                           onClick={() =>
-                            setOpenPluginId(open ? null : item.manifest.id)
+                            hostPath
+                              ? navigate(hostPath)
+                              : setOpenPluginId(open ? null : item.manifest.id)
                           }
                           aria-label={t("Ver plugin %{value0}", {
                             value0: label,
                           })}
-                          aria-expanded={open}
+                          aria-expanded={hostPath ? undefined : open}
                         >
                           {open ? t("Ocultar") : t("Ver")}
                         </Button>

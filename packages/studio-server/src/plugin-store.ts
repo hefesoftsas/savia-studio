@@ -298,6 +298,11 @@ export async function parsePluginStoreZip(
       store = storeJsonSchema.parse(
         JSON.parse(new TextDecoder().decode(storeEntry.data)),
       );
+      if (
+        store.personalScreen &&
+        manifest.id !== `custom.personal-${store.personalScreen}`
+      )
+        throw new Error("Personal screen does not match the plugin ID");
       for (const collection of store.collections ?? [])
         sanitizeStoreCollection(collection);
     } catch {
@@ -735,6 +740,7 @@ function storeDeclarations(storeJson: string | null | undefined) {
     if (!storeJson) return empty;
     const config = storeJsonSchema.parse(JSON.parse(storeJson));
     return {
+      personalScreen: config.personalScreen,
       actions: config.actions.map((action) => ({
         id: action.id,
         kind: action.kind,

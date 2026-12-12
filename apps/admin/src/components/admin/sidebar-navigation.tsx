@@ -1,3 +1,4 @@
+import { personalScreenPaths } from "@/features/personal-plugins/screens";
 import { useOfficeAvailability } from "@/features/office-settings/office-availability";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import {
@@ -169,28 +170,28 @@ export const navigationDefinitions: Record<
   pages: {
     id: "pages",
     labelKey: "savia.sidebar.items.pages",
-    route: "/pages",
+    route: personalScreenPaths["pages"],
     section: "operation",
     icon: FileText,
   },
   "my-day": {
     id: "my-day",
     labelKey: "savia.sidebar.items.my-day",
-    route: "/my-day",
+    route: personalScreenPaths["my-day"],
     section: "operation",
     icon: CalendarDays,
   },
   bookings: {
     id: "bookings",
     labelKey: "savia.sidebar.items.bookings",
-    route: "/bookings",
+    route: personalScreenPaths["bookings"],
     section: "operation",
     icon: CalendarDays,
   },
   "companion-recordings": {
     id: "companion-recordings",
     labelKey: "savia.sidebar.items.companion-recordings",
-    route: "/companion-recordings",
+    route: personalScreenPaths["companion-recordings"],
     section: "operation",
     icon: AudioLines,
   },
@@ -302,6 +303,12 @@ export function useVisibleSidebarNavigation(): {
         return false;
       if (id === "office-suite" && !office.enabled) return false;
       if (hasWorkspaceOptionProvider) {
+        if (
+          id === "my-day" &&
+          (workspaceOptions ?? availability?.lastConfirmedData)?.["my-day"] ===
+            false
+        )
+          return false;
         if (id === "bookings" && !workspaceOptions?.bookingTenantIds.length)
           return false;
         if (
@@ -379,6 +386,7 @@ export function useVisibleSidebarNavigation(): {
   }, [
     canAccess,
     hasWorkspaceOptionProvider,
+    availability?.lastConfirmedData,
     workspaceOptions,
     office.enabled,
     hasDashboard,

@@ -29,6 +29,7 @@
     "seed:demo": "node scripts/seed-demo.mjs",
     "favicons:generate": "node scripts/generate-favicons.mjs",
     "extension:pack": "node scripts/pack-extension.mjs",
+    "store:pack:personal": "node scripts/pack-personal-plugins.mjs",
     "store:pack": "node scripts/pack-store-plugin.mjs",
     "store:port": "node scripts/generate-store-port.mjs",
     "store:publish": "node scripts/publish-store-plugins.mjs",

@@ -1,5 +1,32 @@
 # Store de plugins por tenant
 
+## Personal screen plugins
+
+Under **Manage screens → Packages and extensions → Mis plugins**, each commercial
+workspace can independently enable, disable, or remove these four plugins.
+**View** opens the existing personal screen in the current user session.
+
+| Plugin      | Installation ID                        | Preserved routes                     |
+| ----------- | -------------------------------------- | ------------------------------------ |
+| Recordings  | `custom.personal-companion-recordings` | `/companion-recordings`              |
+| My pages    | `custom.personal-pages`                | `/pages/:pageId?`, `/save-link`      |
+| My day      | `custom.personal-my-day`               | `/my-day`, the default landing page  |
+| My bookings | `custom.personal-bookings`             | `/bookings` and the workspace picker |
+
+Apply database migration `0123_personal_screen_plugins.sql` before rolling out the API
+and admin changes. It installs the four defaults once for existing commercial
+workspaces and on creation of new ones. Existing installations and workspace
+role restrictions are preserved. Disabling or removing a plugin leaves personal
+data and preferences intact. When My day is disabled, its links open Account.
+
+The installed version declares a fixed `personalScreen` key in `store.json`.
+The host checks the matching package ID, enabled installation and existing
+access rules before opening the corresponding route. The host retains the
+authenticated UI, device access and widget services. The declaration grants
+no additional API permissions and accepts no custom URL or executable hook.
+To restore a deleted plugin, run `pnpm store:pack:personal`, upload its ZIP
+from `dist/plugin-store/` to the workspace, then install and enable it.
+
 ## External links
 
 Plugin links with `target="_blank"` are routed through the host after a real user

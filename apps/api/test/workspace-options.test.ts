@@ -67,7 +67,7 @@ function appFor(
   } as AppActor;
   return createApp(
     db,
-    undefined,
+    env.DOCUMENTS,
     undefined,
     { authenticate: async () => actor },
     undefined,
@@ -393,16 +393,19 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   const availability = async (app: OpenAPIHono) =>
     (await (await app.request(current)).json<{ data: unknown }>()).data;
   expect(await availability(viewer)).toEqual({
+    "my-day": true,
     bookingTenantIds: [],
     pages: true,
     "companion-recordings": false,
   });
   expect(await availability(admin)).toEqual({
+    "my-day": true,
     bookingTenantIds: [],
     pages: false,
     "companion-recordings": false,
   });
   expect(await availability(other)).toEqual({
+    "my-day": true,
     bookingTenantIds: [9472],
     pages: true,
     "companion-recordings": true,
@@ -420,4 +423,72 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   expect(await availability(viewer)).toMatchObject({
     "companion-recordings": false,
   });
+});
+
+it("keeps personal screen installations independent and tenant scoped", async () => {
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id=9471",
+  ).run();
+  const viewer = appFor("viewer");
+  const admin = appFor("admin");
+  const read = async (app: OpenAPIHono) =>
+    (await (await app.request(current)).json<{ data: unknown }>()).data;
+  const inventory = await admin.request("/v1/studio/9471/api/plugin-store");
+  const { data: plugins } = await inventory.json<{
+    data: {
+      manifest: { id: string };
+      declarations: { personalScreen: string };
+    }[];
+  }>();
+  expect(plugins).toHaveLength(4);
+  for (const plugin of plugins) {
+    expect(plugin.manifest.id).toBe(
+      `custom.personal-${plugin.declarations.personalScreen}`,
+    );
+  }
+  const defaults = {
+    "my-day": true,
+    pages: true,
+    "companion-recordings": true,
+    bookingTenantIds: [9471],
+  };
+  expect(await read(viewer)).toEqual(defaults);
+  for (const screen of [
+    "my-day",
+    "pages",
+    "companion-recordings",
+    "bookings",
+  ]) {
+    const update = async (enabled: boolean) => {
+      const response = await admin.request(
+        `/v1/studio/9471/api/extensions/custom.personal-${screen}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        },
+      );
+      expect(response.status, await response.text()).toBe(200);
+    };
+    await update(false);
+    expect(await read(viewer)).toEqual({
+      ...defaults,
+      ...(screen === "bookings"
+        ? { bookingTenantIds: [] }
+        : { [screen]: false }),
+    });
+    expect(await read(appFor("other"))).toEqual({
+      ...defaults,
+      bookingTenantIds: [9472],
+    });
+    await update(true);
+    expect(await read(viewer)).toEqual(defaults);
+  }
+  const result = await admin.request("/v1/studio/9471/api/plugin-store/bulk", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete", ids: ["custom.personal-my-day"] }),
+  });
+  expect(result.status, await result.text()).toBe(200);
+  expect(await read(viewer)).toEqual({ ...defaults, "my-day": false });
 });

@@ -22327,6 +22327,7 @@ export interface paths {
             "application/json": {
               data: {
                 bookingTenantIds: number[];
+                "my-day"?: boolean;
                 pages: boolean;
                 "companion-recordings": boolean;
               };
