@@ -8,6 +8,7 @@ mod hosted_runner_downloads;
 mod legacy_office_conversion;
 mod preferences;
 mod runner_assets;
+mod runner_credentials;
 
 use std::{
     path::{Path, PathBuf},
@@ -1392,6 +1393,9 @@ pub fn run() {
             credential_save,
             credential_load,
             credential_clear,
+            runner_credentials::runner_credential_load,
+            runner_credentials::runner_credential_save,
+            runner_credentials::runner_credential_clear,
             preferences::upload_permission_load,
             preferences::upload_permission_save,
             diagnostics_export,

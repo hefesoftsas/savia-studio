@@ -94,9 +94,44 @@ const messages = {
     pt: "Token de acesso do Runner",
   },
   "Runner credentials separate": {
-    es: "Esta credencial solo se usa para trabajos del Runner y queda en memoria.",
-    en: "This credential is only used for Runner jobs and stays in memory.",
-    pt: "Esta credencial só é usada nas tarefas do Runner e fica na memória.",
+    es: "La clave del Runner es independiente de la conexión de grabación.",
+    en: "The Runner key is separate from the recording connection.",
+    pt: "A chave do Runner é independente da conexão de gravação.",
+  },
+  "Remember Runner key": {
+    es: "Guardar en el llavero y reconectar al abrir",
+    en: "Save in the keychain and reconnect on launch",
+    pt: "Salvar no chaveiro e reconectar ao abrir",
+  },
+  "Use saved Runner key": {
+    es: "Usar clave guardada para este servidor",
+    en: "Use saved key for this server",
+    pt: "Usar chave salva para este servidor",
+  },
+  "Forget Runner key": {
+    es: "Olvidar clave y desconectar",
+    en: "Forget key and disconnect",
+    pt: "Esquecer chave e desconectar",
+  },
+  "No saved Runner key": {
+    es: "No hay una clave guardada para este servidor.",
+    en: "No saved key for this server.",
+    pt: "Não há chave salva para este servidor.",
+  },
+  "Runner reconnecting": {
+    es: "Reconectando…",
+    en: "Reconnecting…",
+    pt: "Reconectando…",
+  },
+  "Runner key rejected": {
+    es: "El servidor rechazó la clave. Verifica el acceso o introduce una clave nueva.",
+    en: "The server rejected the key. Check access or enter a new key.",
+    pt: "O servidor rejeitou a chave. Verifique o acesso ou insira uma nova chave.",
+  },
+  "Runner storage failed": {
+    es: "No se pudo acceder al llavero del Runner. Revisa los permisos e inténtalo de nuevo.",
+    en: "Could not access the Runner keychain. Check permissions and try again.",
+    pt: "Não foi possível acessar o chaveiro do Runner. Verifique as permissões e tente novamente.",
   },
   "Runner connect": { es: "Conectar", en: "Connect", pt: "Conectar" },
   "Runner change": { es: "Cambiar", en: "Change", pt: "Alterar" },

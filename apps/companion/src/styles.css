@@ -1380,6 +1380,23 @@ main {
   color: var(--ink);
   font-size: 12px;
 }
+.runner-connection .runner-remember {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.runner-remember input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
+}
+.runner-forget {
+  justify-self: end;
+}
 .runner-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -11,6 +11,29 @@ Connections. An existing Savia OAuth access token with `savia.api.read` and
 connection. Personal **Connections** shows the last authenticated heartbeat
 and the active AI capability for your account.
 
+### Remembering a Runner connection
+
+Keys stay in memory by default. Select **Save in the keychain and reconnect
+on launch** before connecting to save a verified key in the operating
+system credential store. Each desktop app identifier and server origin
+(scheme, hostname and port) has its own entry, separate from recording
+credentials. Use **Change** and enter another address to switch servers.
+Editing the address clears the key field. **Use saved key for this server**
+retrieves only that server's key.
+
+On launch, Companion reconnects to the last saved server. Select **Start
+Runner** to resume taking jobs. If the network drops, the inventory refresh
+retries every ten seconds and when the window regains focus or the network
+returns. A refresh never resubmits a diagnostic. Check recent jobs before
+retrying a submission whose response was lost. An expired or rejected key
+requires a new connection.
+
+Stop the Runner and select **Forget key and disconnect** to remove the
+current server's local key. Revocation is separate and is available in
+**Connections** on Savia. If the system credential store is unavailable,
+check its permissions. A successful server connection alone does not
+confirm that the key was saved.
+
 The Runner tab shows links for My Day, My Pages, My Appointments and
 Recordings when the connected workspace has enabled the corresponding plugins
 and your account has access. Recordings also requires Companion support on

@@ -310,6 +310,9 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
         Some(i64::from(status)),
         Some(started.elapsed().as_millis() as u64),
     );
+    if matches!(request.operation, Operation::Runnerjobs) && matches!(status, 401 | 403) {
+        return Err("RUNNER_CREDENTIAL_REJECTED".into());
+    }
     if !response.status().is_success() {
         let fallback = format!("Savia request failed (HTTP {status}).");
         let mut error_bytes = Vec::new();

@@ -23,16 +23,25 @@ function localMeeting(sessionId, name, createdAtMs, chunks = []) {
   };
 }
 
-async function renderProduction(invoke, { uploadPermission = true } = {}) {
+async function buildProductionScript() {
   const artifact = await build({
     root,
     configFile: path.join(root, "vite.config.ts"),
     logLevel: "silent",
     build: { write: false },
   });
-  const script = (Array.isArray(artifact) ? artifact[0] : artifact).output.find(
+  return (Array.isArray(artifact) ? artifact[0] : artifact).output.find(
     (item) => item.type === "chunk",
   ).code;
+}
+
+// Each test gets a fresh window with the same production bundle.
+let productionScript;
+async function renderProduction(
+  invoke,
+  { uploadPermission = true, runnerKeys = false } = {},
+) {
+  const script = await (productionScript ??= buildProductionScript());
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
     url: "http://localhost",
     runScripts: "outside-only",
@@ -42,6 +51,7 @@ async function renderProduction(invoke, { uploadPermission = true } = {}) {
   dom.window.__TAURI_INTERNALS__ = {
     invoke: (command, args) => {
       if (command === "upload_permission_load") return uploadPermission;
+      if (command === "runner_credential_load" && !runnerKeys) return null;
       return invoke(command, args);
     },
   };
@@ -224,8 +234,10 @@ test("a previously accepted permission stays remembered without starting an uplo
       "a remembered acceptance should not show the first-run notice again",
     );
     assert.equal(
-      dom.window.document.querySelector('input[type="checkbox"]'),
-      null,
+      dom.window.document.querySelectorAll(
+        'input[type="checkbox"]:not(.runner-remember input)',
+      ).length,
+      0,
       "a remembered acceptance should not require per-upload checkboxes",
     );
     assert.equal(
@@ -848,6 +860,161 @@ test("disabling Recordings lets an active capture finish and preserves local mee
     nav().firstElementChild.click();
     await until(() => document.body.textContent.includes("Local review"));
     assert.equal(commands.includes("meeting_delete"), false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+const runnerServer = "https://runner.example";
+function runnerWindow(handle) {
+  return renderProduction(
+    async (command, args) => {
+      if (command === "capture_status") return empty;
+      if (command === "meeting_list") return [];
+      if (command === "credential_load") return null;
+      return handle(command, args);
+    },
+    { runnerKeys: true },
+  );
+}
+
+function changeRunnerField(input, value) {
+  const view = input.ownerDocument.defaultView;
+  Object.getOwnPropertyDescriptor(
+    view.HTMLInputElement.prototype,
+    "value",
+  ).set.call(input, value);
+  input.dispatchEvent(new view.Event("input", { bubbles: true }));
+}
+
+test("Runner restores only its own origin and retries inventory without replaying work", async () => {
+  let online = false;
+  let saved = { origin: runnerServer, token: "test-only" };
+  let reads = 0;
+  const mutations = [];
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load") return saved;
+    if (command === "runner_credential_clear") {
+      assert.equal(args.origin, runnerServer);
+      saved = null;
+      return;
+    }
+    if (command === "companion_request" && args.operation === "runnerjobs") {
+      reads++;
+      assert.equal(args.origin, runnerServer);
+      assert.equal(args.token, "test-only");
+      if (!online) throw new Error("Network unavailable");
+      return { data: [], sections: ["pages"] };
+    }
+    mutations.push(command);
+  });
+  try {
+    const { document, Event } = dom.window;
+    const panel = () => document.querySelector(".runner-panel");
+    const links = () => document.querySelectorAll(".runner-sections a").length;
+    await until(
+      () => panel()?.textContent.includes("Reconnecting") && reads === 1,
+    );
+    assert.equal(links(), 0);
+    online = true;
+    dom.window.dispatchEvent(new Event("online"));
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => links() === 1);
+    assert.equal(reads, 2);
+    assert.ok(panel().textContent.includes("Start Runner"));
+    online = false;
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() => links() === 0);
+    online = true;
+    dom.window.dispatchEvent(new Event("online"));
+    await until(() => links() === 1);
+    document.querySelector(".runner-forget").click();
+    await until(() => panel().querySelector("form") && !saved);
+    assert.equal(links(), 0);
+    assert.equal(panel().querySelector('[type="password"]').value, "");
+    assert.deepEqual(mutations, []);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner saving is opt-in, starts after verification and never carries keys to another origin", async () => {
+  const events = [];
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load") return null;
+    if (command === "companion_request") {
+      events.push(args.operation);
+      return { data: [], sections: ["my-day"] };
+    }
+    if (command === "runner_credential_save") {
+      events.push("save " + args.origin);
+      assert.equal(args.token, "test-only");
+    }
+  });
+  try {
+    const panel = () => dom.window.document.querySelector(".runner-panel");
+    const field = (type) => panel().querySelector('input[type="' + type + '"]');
+    const submit = () => panel().querySelector('[type="submit"]');
+    await until(() => panel() && !field("url").disabled);
+    assert.equal(field("checkbox").checked, false);
+    changeRunnerField(field("url"), runnerServer);
+    changeRunnerField(field("password"), "test-only");
+    await until(() => !submit().disabled);
+    submit().click();
+    await until(() => panel().querySelector(".runner-connection-summary"));
+    assert.deepEqual(events, ["runnerjobs"]);
+    panel().querySelector(".runner-change").click();
+    await until(() => field("checkbox"));
+    field("checkbox").click();
+    await until(() => field("checkbox").checked);
+    submit().click();
+    await until(() => panel().querySelector(".runner-forget"));
+    assert.deepEqual(events, [
+      "runnerjobs",
+      "runnerjobs",
+      "save " + runnerServer,
+    ]);
+    panel().querySelector(".runner-connection-summary .runner-change").click();
+    await until(() => field("url"));
+    changeRunnerField(field("url"), "https://elsewhere.example");
+    await until(() => !field("password").value);
+    assert.equal(field("checkbox").checked, false);
+    assert.ok(submit().disabled);
+    assert.equal(panel().querySelector(".runner-forget"), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner rejects a mismatched keychain origin and stops polling rejected credentials", async () => {
+  const lookups = [];
+  let reads = 0;
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load") {
+      lookups.push(args.origin);
+      return { origin: runnerServer, token: "test-only" };
+    }
+    if (command === "companion_request") {
+      reads++;
+      throw "RUNNER_CREDENTIAL_REJECTED";
+    }
+  });
+  try {
+    const panel = () => dom.window.document.querySelector(".runner-panel");
+    await until(() => panel()?.textContent.includes("rejected"));
+    assert.equal(panel().querySelector('[type="password"]').value, "");
+    changeRunnerField(
+      panel().querySelector('[type="url"]'),
+      "https://elsewhere.example",
+    );
+    await until(() => !panel().querySelector(".runner-forget"));
+    panel().querySelector(".runner-restore").click();
+    await until(() =>
+      panel().querySelector('[role="alert"]')?.textContent.includes("keychain"),
+    );
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
+    assert.deepEqual(lookups, [null, "https://elsewhere.example"]);
+    assert.equal(reads, 1);
   } finally {
     dom.window.close();
   }

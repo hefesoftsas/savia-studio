@@ -74,7 +74,12 @@ export function RunnerPanel({
   const [connected, setConnected] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(true);
   const [running, setRunning] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(isTauri);
+  const [remember, setRemember] = useState(false);
+  const [savedOrigin, setSavedOrigin] = useState("");
+  const [storageError, setStorageError] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const reachable = useRef(false);
   const [error, setError] = useState("");
   const timer = useRef<number | null>(null);
   const cycleInFlight = useRef(false);
@@ -82,6 +87,8 @@ export function RunnerPanel({
   const revision = useRef(0);
   const resetConnection = () => {
     revision.current++;
+    reachable.current = false;
+    setOffline(false);
     setConnected(false);
     setJobs([]);
     onWorkspace(null);
@@ -95,18 +102,98 @@ export function RunnerPanel({
     try {
       const result = await listRunnerJobs(nextOrigin, nextToken);
       if (request !== revision.current || !apply()) return;
+      reachable.current = true;
+      setOffline(false);
       setJobs(result.data);
       onWorkspace(
         result.sections === undefined
           ? null
           : { origin: nextOrigin, sections: result.sections },
       );
+      return true;
     } catch (error) {
       if (request === revision.current && apply()) {
+        if (error === "RUNNER_CREDENTIAL_REJECTED") {
+          resetConnection();
+          setRunning(false);
+          setConnectionOpen(true);
+          setToken("");
+          setError(t("Runner key rejected"));
+          return false;
+        }
+        reachable.current = false;
+        setOffline(true);
         setJobs([]);
         onWorkspace({ origin: nextOrigin, sections: [] });
       }
       throw error;
+    }
+  };
+
+  // A stored key is only paired with the canonical origin read from the
+  // keychain. Never reuse it when the user edits the address.
+  const restore = async (requested: string | null, active: () => boolean) => {
+    setBusy(true);
+    setStorageError(false);
+    try {
+      const saved = await native<{ origin: string; token: string } | null>(
+        "runner_credential_load",
+        { origin: requested },
+      );
+      if (!active()) return;
+      if (!saved) {
+        if (requested) setError(t("No saved Runner key"));
+        return;
+      }
+      const server = apiOrigin(saved.origin);
+      if (
+        server !== saved.origin ||
+        (requested && server !== requested) ||
+        !saved.token
+      )
+        throw new Error("Invalid stored Runner connection");
+      setOrigin(server);
+      setSavedOrigin(server);
+      setRemember(true);
+      setToken(saved.token);
+      setConnected(true);
+      setOffline(true);
+      setConnectionOpen(false);
+      setError("");
+      // A temporary outage must not discard the key. The inventory poll
+      // retries only the read, never a diagnostic submission.
+      await loadJobs(server, saved.token, active).catch(() => {});
+    } catch {
+      if (active()) setStorageError(true);
+    } finally {
+      if (active()) setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void restore(null, () => active);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const forget = async () => {
+    if (busy || running || !savedOrigin) return;
+    setBusy(true);
+    try {
+      await native("runner_credential_clear", { origin: savedOrigin });
+      setToken("");
+      setSavedOrigin("");
+      setRemember(false);
+      setConnectionOpen(true);
+      setStorageError(false);
+      setError("");
+      resetConnection();
+    } catch {
+      setStorageError(true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -119,8 +206,8 @@ export function RunnerPanel({
       if (pending) return;
       pending = true;
       try {
-        await loadJobs(origin, token, () => active);
-        if (active && !running) setError("");
+        const loaded = await loadJobs(origin, token, () => active);
+        if (loaded && active && !running) setError("");
       } catch {
         if (active) setError(t("Runner polling failed"));
       } finally {
@@ -129,10 +216,12 @@ export function RunnerPanel({
     };
     const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
     window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [connected, busy, origin, token, running, locale]);
 
@@ -144,7 +233,19 @@ export function RunnerPanel({
     setJobs([]);
     try {
       const safeOrigin = apiOrigin(origin);
-      await loadJobs(safeOrigin, token);
+      if (!(await loadJobs(safeOrigin, token))) return;
+      setStorageError(false);
+      if (remember && isTauri()) {
+        try {
+          await native("runner_credential_save", {
+            origin: safeOrigin,
+            token: token.trim(),
+          });
+          setSavedOrigin(safeOrigin);
+        } catch {
+          setStorageError(true);
+        }
+      }
       setOrigin(safeOrigin);
       setConnected(true);
       setConnectionOpen(false);
@@ -190,6 +291,10 @@ export function RunnerPanel({
     };
     const cycle = async () => {
       if (cancelled) return;
+      if (!reachable.current) {
+        timer.current = window.setTimeout(() => void cycle(), POLL_INTERVAL_MS);
+        return;
+      }
       if (cycleInFlight.current) {
         timer.current = window.setTimeout(() => void cycle(), 250);
         return;
@@ -254,7 +359,7 @@ export function RunnerPanel({
       {connected && !connectionOpen ? (
         <div className="runner-connection-summary">
           <div className="runner-connection-copy">
-            <strong>{t("Connected")}</strong>
+            <strong>{t(offline ? "Runner reconnecting" : "Connected")}</strong>
             <span>{new URL(origin).host}</span>
           </div>
           <button
@@ -282,6 +387,10 @@ export function RunnerPanel({
               value={origin}
               disabled={busy || running}
               onChange={(event) => {
+                setToken("");
+                setRemember(false);
+                setError("");
+                setStorageError(false);
                 setOrigin(event.target.value);
                 resetConnection();
               }}
@@ -303,6 +412,37 @@ export function RunnerPanel({
               autoComplete="off"
             />
           </label>
+          {isTauri() && (
+            <>
+              <label className="runner-remember">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  disabled={
+                    busy || running || (remember && savedOrigin === origin)
+                  }
+                  onChange={(event) => setRemember(event.target.checked)}
+                />
+                {t("Remember Runner key")}
+              </label>
+              {!token && (
+                <button
+                  type="button"
+                  className="runner-change runner-restore"
+                  disabled={busy || running || !origin}
+                  onClick={() => {
+                    try {
+                      void restore(apiOrigin(origin), () => true);
+                    } catch {
+                      setError(t("Runner connection failed"));
+                    }
+                  }}
+                >
+                  {t("Use saved Runner key")}
+                </button>
+              )}
+            </>
+          )}
           <button
             className="runner-primary"
             type="submit"
@@ -311,6 +451,21 @@ export function RunnerPanel({
             {connected ? t("Runner reconnect") : t("Runner connect")}
           </button>
         </form>
+      )}
+      {savedOrigin && origin === savedOrigin && (
+        <button
+          className="runner-change runner-forget"
+          type="button"
+          disabled={busy || running}
+          onClick={() => void forget()}
+        >
+          {t("Forget Runner key")}
+        </button>
+      )}
+      {storageError && (
+        <p className="notice is-error" role="alert">
+          {t("Runner storage failed")}
+        </p>
       )}
       {connected &&
         workspace &&
@@ -347,7 +502,7 @@ export function RunnerPanel({
           <button
             className={running ? "runner-secondary" : "runner-primary"}
             type="button"
-            disabled={!isTauri()}
+            disabled={!isTauri() || (!running && (busy || offline))}
             onClick={() => setRunning(!running)}
           >
             {running ? t("Stop Runner") : t("Start Runner")}
@@ -355,7 +510,7 @@ export function RunnerPanel({
           <button
             className="runner-secondary"
             type="button"
-            disabled={busy || !isTauri()}
+            disabled={busy || offline || !isTauri()}
             onClick={() => void queueDiagnostic()}
           >
             {t("Queue diagnostic")}
