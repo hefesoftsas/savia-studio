@@ -182,7 +182,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
       ...JSON.parse(current!.manifest),
       version: "1.0.0",
     });
-    const oldEntry = `export function render(root){root.textContent=${JSON.stringify(screen)};}`;
+    const oldEntry = "export function render(root){root.textContent='legacy';}";
     await env.DB.prepare(
       `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes)
        VALUES (?,?, '1.0.0',?,?,?,?,?)`,
