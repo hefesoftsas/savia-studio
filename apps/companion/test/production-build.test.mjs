@@ -39,7 +39,7 @@ async function buildProductionScript() {
 let productionScript;
 async function renderProduction(
   invoke,
-  { uploadPermission = true, runnerKeys = false } = {},
+  { uploadPermission = true, runnerKeys = false, mac = false } = {},
 ) {
   const script = await (productionScript ??= buildProductionScript());
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
@@ -47,6 +47,10 @@ async function renderProduction(
     runScripts: "outside-only",
     pretendToBeVisual: true,
   });
+  if (mac)
+    Object.defineProperty(dom.window.navigator, "platform", {
+      value: "MacIntel",
+    });
   dom.window.isTauri = true;
   dom.window.__TAURI_INTERNALS__ = {
     invoke: (command, args) => {
@@ -866,7 +870,7 @@ test("disabling Recordings lets an active capture finish and preserves local mee
 });
 
 const runnerServer = "https://runner.example";
-function runnerWindow(handle) {
+function runnerWindow(handle, mac = false) {
   return renderProduction(
     async (command, args) => {
       if (command === "capture_status") return empty;
@@ -874,7 +878,7 @@ function runnerWindow(handle) {
       if (command === "credential_load") return null;
       return handle(command, args);
     },
-    { runnerKeys: true },
+    { runnerKeys: true, mac },
   );
 }
 
@@ -1015,6 +1019,145 @@ test("Runner rejects a mismatched keychain origin and stops polling rejected cre
     dom.window.dispatchEvent(new dom.window.Event("focus"));
     assert.deepEqual(lookups, [null, "https://elsewhere.example"]);
     assert.equal(reads, 1);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner resumes only after a successful inventory and warns about expiry", async () => {
+  let online = false;
+  let reads = 0;
+  let claims = 0;
+  let saved;
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load")
+      return { origin: runnerServer, token: "sample", resume: true };
+    if (command === "runner_credential_save") {
+      saved = args;
+      return;
+    }
+    if (command === "companion_request" && args.operation === "runnerjobs") {
+      reads++;
+      if (!online) throw new Error("offline");
+      return {
+        data: [],
+        sections: ["bookings"],
+        credentialExpiresAt: new Date(Date.now() + 3600000).toISOString(),
+      };
+    }
+    if (command === "companion_request" && args.operation === "runnerclaim") {
+      claims++;
+      return { data: null };
+    }
+    if (command === "runner_ai_ready") return false;
+  });
+  try {
+    const panel = () => dom.window.document.querySelector(".runner-panel");
+    await until(
+      () => reads === 1 && panel()?.textContent.includes("Reconnecting"),
+    );
+    assert.equal(claims, 0);
+    online = true;
+    dom.window.dispatchEvent(new dom.window.Event("online"));
+    await until(() => panel().querySelector(".runner-expiration"));
+    const checkbox = panel().querySelector(".runner-option input");
+    assert.equal(checkbox.checked, true);
+    checkbox.click();
+    await until(() => saved?.resume === false);
+    assert.equal(saved.origin, runnerServer);
+    assert.equal(saved.token, "sample");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner processes on an opted-in cold launch and keeps older keys manual", async () => {
+  for (const resume of [undefined, true]) {
+    let claims = 0;
+    const dom = await runnerWindow(async (command, args) => {
+      if (command === "runner_credential_load")
+        return { origin: runnerServer, token: "sample", resume };
+      if (command === "runner_ai_ready") return false;
+      if (command === "companion_request") {
+        if (args.operation === "runnerclaim") {
+          claims++;
+          return { data: null };
+        }
+        return {
+          data: [],
+          sections: [],
+          credentialExpiresAt: new Date(
+            Date.now() + 10 * 86400000,
+          ).toISOString(),
+        };
+      }
+    });
+    try {
+      const panel = () => dom.window.document.querySelector(".runner-panel");
+      await until(
+        () =>
+          panel()?.querySelector(".runner-option") &&
+          (resume
+            ? claims === 1
+            : panel().textContent.includes("Start Runner")),
+      );
+      assert.equal(claims, resume ? 1 : 0);
+      assert.equal(panel().querySelector(".runner-expiration"), null);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("macOS login is independent of key storage and recovery is limited to eligible diagnostics", async () => {
+  const flags = [];
+  const requests = [];
+  const id = "03f0035d-2252-42aa-b04b-699318032904";
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_login") {
+      flags.push(args.enabled);
+      return args.enabled ?? false;
+    }
+    if (command === "runner_credential_load")
+      return { origin: runnerServer, token: "sample" };
+    if (command === "companion_request") {
+      if (args.operation === "runnercreate") {
+        requests.push(args.body);
+        return { data: null };
+      }
+      return {
+        sections: [],
+        data: ["diagnostic", "savia.ai.chat", "diagnostic"].map(
+          (kind, index) => ({
+            id: index ? String(index) : id,
+            kind,
+            state: "interrupted",
+            createdAt: "2026-06-01T00:00:00Z",
+            canResume: index !== 2,
+            result: null,
+          }),
+        ),
+      };
+    }
+  }, true);
+  try {
+    const panel = () => dom.window.document.querySelector(".runner-panel");
+    await until(
+      () => panel()?.querySelectorAll(".runner-option input").length === 2,
+    );
+    const [resume, login] = panel().querySelectorAll(".runner-option input");
+    assert.equal(login.checked, false);
+    login.click();
+    await until(() => login.checked && !login.disabled);
+    assert.equal(resume.checked, false);
+    assert.deepEqual(flags, [null, true]);
+    const buttons = panel().querySelectorAll(".runner-jobs button");
+    assert.equal(buttons.length, 1);
+    buttons[0].click();
+    await until(() => requests.length === 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+      { kind: "diagnostic", input: { resumeId: id } },
+    ]);
   } finally {
     dom.window.close();
   }

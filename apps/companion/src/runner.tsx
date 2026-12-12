@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { apiOrigin, native } from "./client";
 import {
   createRunnerDiagnostic,
+  resumeRunnerDiagnostic,
   listRunnerJobs,
   runnerWebOrigin,
   processNextRegisteredRunnerJob,
@@ -79,7 +86,59 @@ export function RunnerPanel({
   const [savedOrigin, setSavedOrigin] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [expiresAt, setExpiresAt] = useState<string>();
+  const [resume, setResume] = useState(false);
+  const [activity, setActivity] = useState<
+    "processing" | "delivering" | "retrying"
+  >();
+  const [login, setLogin] = useState<boolean>();
+  const [loginError, setLoginError] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const mac = isTauri() && navigator.platform.startsWith("Mac");
   const reachable = useRef(false);
+  useEffect(() => {
+    if (!mac) return;
+    let active = true;
+    void native<boolean>("runner_login", { enabled: null })
+      .then((value) => {
+        if (active) setLogin(value);
+      })
+      .catch(() => {
+        if (active) setLoginError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mac]);
+
+  const toggleLogin = async () => {
+    setLoginBusy(true);
+    try {
+      setLogin(await native<boolean>("runner_login", { enabled: !login }));
+      setLoginError(false);
+    } catch {
+      setLoginError(true);
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+  const toggleResume = async () => {
+    if (busy || offline || !connected || savedOrigin !== origin) return;
+    setBusy(true);
+    try {
+      await native("runner_credential_save", {
+        origin,
+        token: token.trim(),
+        resume: !resume,
+      });
+      setResume(!resume);
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const [error, setError] = useState("");
   const timer = useRef<number | null>(null);
   const cycleInFlight = useRef(false);
@@ -87,6 +146,8 @@ export function RunnerPanel({
   const revision = useRef(0);
   const resetConnection = () => {
     revision.current++;
+    setExpiresAt(undefined);
+    setResume(false);
     reachable.current = false;
     setOffline(false);
     setConnected(false);
@@ -105,6 +166,7 @@ export function RunnerPanel({
       reachable.current = true;
       setOffline(false);
       setJobs(result.data);
+      setExpiresAt(result.credentialExpiresAt);
       onWorkspace(
         result.sections === undefined
           ? null
@@ -136,10 +198,11 @@ export function RunnerPanel({
     setBusy(true);
     setStorageError(false);
     try {
-      const saved = await native<{ origin: string; token: string } | null>(
-        "runner_credential_load",
-        { origin: requested },
-      );
+      const saved = await native<{
+        origin: string;
+        token: string;
+        resume?: boolean;
+      } | null>("runner_credential_load", { origin: requested });
       if (!active()) return;
       if (!saved) {
         if (requested) setError(t("No saved Runner key"));
@@ -156,6 +219,9 @@ export function RunnerPanel({
       setSavedOrigin(server);
       setRemember(true);
       setToken(saved.token);
+      setResume(saved.resume === true);
+      // Only a cold launch may start polling for work. A manual lookup never does.
+      if (requested === null && saved.resume === true) setRunning(true);
       setConnected(true);
       setOffline(true);
       setConnectionOpen(false);
@@ -197,8 +263,9 @@ export function RunnerPanel({
     }
   };
 
-  // Refresh navigation independently of job duration, even when processing is stopped.
-  useEffect(() => {
+  // Subscribe before painting the connection state so immediate online/focus
+  // events after restoration cannot be missed. Keep refreshing while stopped.
+  useLayoutEffect(() => {
     if (!connected || busy) return;
     let active = true;
     let pending = false;
@@ -235,11 +302,14 @@ export function RunnerPanel({
       const safeOrigin = apiOrigin(origin);
       if (!(await loadJobs(safeOrigin, token))) return;
       setStorageError(false);
+      setSavedOrigin("");
+      setResume(false);
       if (remember && isTauri()) {
         try {
           await native("runner_credential_save", {
             origin: safeOrigin,
             token: token.trim(),
+            resume: false,
           });
           setSavedOrigin(safeOrigin);
         } catch {
@@ -257,12 +327,13 @@ export function RunnerPanel({
     }
   };
 
-  const queueDiagnostic = async () => {
+  const queueDiagnostic = async (resumeId?: string) => {
     if (!connected || busy || !isTauri()) return;
     setBusy(true);
     setError("");
     try {
-      await createRunnerDiagnostic(origin, token);
+      if (resumeId) await resumeRunnerDiagnostic(origin, token, resumeId);
+      else await createRunnerDiagnostic(origin, token);
       await loadJobs();
     } catch {
       setError(t("Runner request failed"));
@@ -322,6 +393,10 @@ export function RunnerPanel({
                   : {}),
               }
             : registeredTasks,
+          undefined,
+          (state) => {
+            if (!cancelled) setActivity(state);
+          },
         );
 
         if (!cancelled) setError("");
@@ -329,6 +404,7 @@ export function RunnerPanel({
         if (!cancelled) setError(t("Runner polling failed"));
       } finally {
         cycleInFlight.current = false;
+        if (!cancelled) setActivity(undefined);
         if (!cancelled)
           timer.current = window.setTimeout(
             () => void cycle(),
@@ -339,6 +415,7 @@ export function RunnerPanel({
     void cycle();
     return () => {
       cancelled = true;
+      setActivity(undefined);
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
     };
@@ -353,7 +430,13 @@ export function RunnerPanel({
           role="status"
         >
           <i aria-hidden="true" />{" "}
-          {running ? t("Runner active") : t("Runner stopped")}
+          {!running
+            ? t("Runner stopped")
+            : offline
+              ? t("Runner reconnecting")
+              : activity
+                ? t(activity)
+                : t("Runner active")}
         </span>
       </header>
       {connected && !connectionOpen ? (
@@ -462,6 +545,44 @@ export function RunnerPanel({
           {t("Forget Runner key")}
         </button>
       )}
+      {connected &&
+        !connectionOpen &&
+        expiresAt &&
+        Date.parse(expiresAt) - Date.now() <= 7 * 86400000 && (
+          <p role="status" className="runner-expiration">
+            {t("Runner key expires")}{" "}
+            <time dateTime={expiresAt}>
+              {new Date(expiresAt).toLocaleString(locale)}
+            </time>
+          </p>
+        )}
+      {connected && !connectionOpen && savedOrigin === origin && (
+        <label className="runner-remember runner-option">
+          <input
+            type="checkbox"
+            checked={resume}
+            disabled={busy || offline}
+            onChange={() => void toggleResume()}
+          />
+          {t("Resume on launch")}
+        </label>
+      )}
+      {mac && login !== undefined && (
+        <label className="runner-remember runner-option">
+          <input
+            type="checkbox"
+            checked={login}
+            disabled={loginBusy}
+            onChange={() => void toggleLogin()}
+          />
+          {t("Open at login")}
+        </label>
+      )}
+      {loginError && (
+        <p role="alert" className="notice is-error">
+          {t("Login item failed")}
+        </p>
+      )}
       {storageError && (
         <p className="notice is-error" role="alert">
           {t("Runner storage failed")}
@@ -526,7 +647,9 @@ export function RunnerPanel({
       {(connected || jobs.length > 0) && (
         <div className="runner-jobs">
           <h3>{t("Recent runner jobs")}</h3>
-          {jobs.length === 0 ? (
+          {offline ? (
+            <p className="runner-empty">{t("Runner reconnecting")}</p>
+          ) : jobs.length === 0 ? (
             <p className="runner-empty">{t("No runner jobs")}</p>
           ) : (
             <ul>
@@ -542,6 +665,27 @@ export function RunnerPanel({
                   >
                     {t(`Runner job ${job.state}` as MessageKey)}
                   </span>
+                  {job.kind === "diagnostic" &&
+                    job.state === "interrupted" &&
+                    job.canResume && (
+                      <button
+                        className="runner-change"
+                        type="button"
+                        disabled={
+                          !isTauri() ||
+                          busy ||
+                          offline ||
+                          jobs.some(
+                            (item) =>
+                              item.state === "running" ||
+                              item.state === "queued",
+                          )
+                        }
+                        onClick={() => void queueDiagnostic(job.id)}
+                      >
+                        {t("Resume diagnostic")}
+                      </button>
+                    )}
                   <time dateTime={job.createdAt}>
                     {new Date(job.createdAt).toLocaleString(locale, {
                       dateStyle: "medium",

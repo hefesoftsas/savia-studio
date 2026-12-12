@@ -525,6 +525,49 @@ describe("Runner API boundary", () => {
     ]);
   });
 
+  it("retries only the exact receipt after an ambiguous network failure", async () => {
+    vi.useFakeTimers();
+    const claim = vi.fn(async () => ({
+      data: {
+        id: "receipt",
+        kind: "diagnostic",
+        capability: "diagnostic",
+        lease: "one-lease",
+      },
+    }));
+    const run = vi.fn(async () => ({ accepted: true }));
+    const complete = vi
+      .fn()
+      .mockRejectedValueOnce("RUNNER_COMPLETION_TRANSIENT")
+      .mockResolvedValueOnce({ data: null });
+    const activity = vi.fn();
+    const work = processNextRegisteredRunnerJob(
+      "https://savia.example",
+      "token",
+      { diagnostic: { capability: "diagnostic", run } },
+      {
+        claimRunnerJob: claim,
+        completeRunnerJob: complete,
+        renewRunnerJob: vi.fn(),
+        failRunnerJob: vi.fn(),
+        reportRunnerProgress: vi.fn(),
+        fetchRunnerAsset: vi.fn(),
+      },
+      activity,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await work).toBe(true);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(complete.mock.calls[1]).toEqual(complete.mock.calls[0]);
+    expect(activity.mock.calls.flat()).toEqual([
+      "processing",
+      "delivering",
+      "retrying",
+    ]);
+  });
+
   it("leaves a successful handler result retryable when completion transport fails", async () => {
     const failures: unknown[] = [];
     await expect(

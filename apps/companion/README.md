@@ -160,7 +160,9 @@ Enter the Savia API origin and a Runner key from **Connections**. An OAuth
 access token with `savia.api.read` and `savia.api.write` also works. The Runner
 keeps its credential in memory by default. To reconnect on launch, opt into
 [per-server keychain storage](../../docs/companion/README.md#remembering-a-runner-connection).
-Job processing starts only on request. Choose **Queue diagnostic** to
+Job processing is manual unless **Start processing on launch** is enabled for
+a saved Runner key. Opening at macOS login is a separate opt-in. Choose
+**Queue diagnostic** to
 request a device diagnostic, then **Start Runner** to check for jobs. While
 running, Companion polls about every ten seconds and reports native platform,
 architecture, and Companion version for claimed diagnostic jobs. **Stop Runner**

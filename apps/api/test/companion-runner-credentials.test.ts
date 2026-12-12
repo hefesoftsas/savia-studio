@@ -75,7 +75,7 @@ it("issues one hashed 30-day credential per active principal and replaces atomic
     db,
   );
   expect(actor).toMatchObject({
-    credential: { kind: "companion-runner" },
+    credential: { kind: "companion-runner", expiresAt: second.expiresAt },
     principal: { id: principalId, isActive: true },
     globalRoles: [],
     memberships: [],

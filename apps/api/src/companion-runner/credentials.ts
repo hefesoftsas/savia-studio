@@ -143,17 +143,17 @@ export async function authenticateRunnerCredential(
   const tokenHash = await hashToken(bearer);
   const row = await db
     .prepare(
-      `SELECT p.id, p.issuer, p.subject, p.email, p.display_name, p.is_active, p.created_at, p.updated_at
+      `SELECT c.expires_at, p.id, p.issuer, p.subject, p.email, p.display_name, p.is_active, p.created_at, p.updated_at
        FROM companion_runner_credentials c
        JOIN identity_principal p ON p.id = c.principal_id
        WHERE c.token_hash = ? AND c.expires_at > ? AND p.is_active = 1`,
     )
     .bind(tokenHash, new Date().toISOString())
-    .first<PrincipalRow>();
+    .first<PrincipalRow & { expires_at: string }>();
   if (!row) throw denied();
 
   return {
-    credential: { kind: "companion-runner" },
+    credential: { kind: "companion-runner", expiresAt: row.expires_at },
     principal: principalFromRow(row),
     globalRoles: [],
     memberships: [],

@@ -21,12 +21,38 @@ credentials. Use **Change** and enter another address to switch servers.
 Editing the address clears the key field. **Use saved key for this server**
 retrieves only that server's key.
 
-On launch, Companion reconnects to the last saved server. Select **Start
-Runner** to resume taking jobs. If the network drops, the inventory refresh
+On launch, Companion reconnects to the last saved server. By default, select
+**Start Runner** to take jobs. After saving a verified key, you can select
+**Start processing on launch** for that key. This setting travels with the
+keychain entry. Manually looking up a key never starts processing. **Stop
+Runner** pauses the current run. Clear the checkbox to stay stopped on the
+next launch. Replacing the saved key resets the checkbox. A new server can
+report the key expiration date. A warning appears in the final seven days.
+
+On macOS, **Open at macOS login** independently controls a per-user LaunchAgent
+for this application identifier. It takes effect on the next sign-in. It stores
+no key, URL or job data. Uncheck it before removing the app. macOS may require
+approval in Login Items. The default is off.
+
+If the network drops, the inventory refresh
 retries every ten seconds and when the window regains focus or the network
 returns. A refresh never resubmits a diagnostic. Check recent jobs before
 retrying a submission whose response was lost. An expired or rejected key
 requires a new connection.
+
+While processing, the status shows whether the Runner is working, sending
+a result or retrying delivery. After a transient delivery failure, the desktop
+app retries the same result with its original job ID and lease up to four
+times over 20 seconds plus request time. The server accepts a matching receipt
+once and returns it on identical replays. Closing the app clears the in-memory
+result. Job payloads are never saved in the keychain.
+
+On a compatible server, select **Resume diagnostic** on an interrupted device
+check after its lease expires. The original job returns to the queue when the
+account has no other active job. Only one Runner can acquire the new lease.
+A stale lease cannot finish the reclaimed job. AI and external operations
+are never re-executed automatically after a crash. Verify their outcome before
+submitting new work.
 
 Stop the Runner and select **Forget key and disconnect** to remove the
 current server's local key. Revocation is separate and is available in

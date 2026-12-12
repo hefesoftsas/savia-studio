@@ -991,6 +991,8 @@ export interface paths {
                 /** @enum {string} */
                 state: "queued" | "running" | "succeeded" | "interrupted";
                 createdAt: string;
+                /** @enum {boolean} */
+                canResume?: true;
                 input?: unknown;
                 progress?: unknown;
                 error?: {
@@ -1005,6 +1007,8 @@ export interface paths {
                 | "bookings"
                 | "companion-recordings"
               )[];
+              /** Format: date-time */
+              credentialExpiresAt?: string;
             };
           };
         };
@@ -1027,7 +1031,7 @@ export interface paths {
     put?: never;
     /**
      * Queue a registered desktop Runner job
-     * @description Omit the request body to queue the built-in diagnostic. Trusted deployments may send JSON {kind, input} for a registered job kind.
+     * @description Omit the request body to queue the built-in diagnostic. To resume an expired diagnostic, send {kind: diagnostic, input: {resumeId}}. Trusted deployments may send JSON {kind, input} for a registered job kind.
      */
     post: {
       parameters: {
@@ -1052,6 +1056,8 @@ export interface paths {
                 /** @enum {string} */
                 state: "queued" | "running" | "succeeded" | "interrupted";
                 createdAt: string;
+                /** @enum {boolean} */
+                canResume?: true;
                 input?: unknown;
                 progress?: unknown;
                 error?: {
@@ -1202,6 +1208,8 @@ export interface paths {
                 /** @enum {string} */
                 state: "queued" | "running" | "succeeded" | "interrupted";
                 createdAt: string;
+                /** @enum {boolean} */
+                canResume?: true;
                 input?: unknown;
                 progress?: unknown;
                 error?: {
@@ -1447,6 +1455,8 @@ export interface paths {
                 /** @enum {string} */
                 state: "queued" | "running" | "succeeded" | "interrupted";
                 createdAt: string;
+                /** @enum {boolean} */
+                canResume?: true;
                 input?: unknown;
                 progress?: unknown;
                 error?: {

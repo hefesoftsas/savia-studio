@@ -42,19 +42,27 @@ fn clear(item: &Entry) -> Result<(), String> {
     }
 }
 
-fn bound_secret(origin: &str, secret: &str) -> Result<SavedCredential, String> {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct RunnerKey {
+    #[serde(flatten)]
+    credential: SavedCredential,
+    #[serde(default)]
+    resume: bool,
+}
+
+fn bound_secret(origin: &str, secret: &str) -> Result<RunnerKey, String> {
     let saved = parse_envelope(secret)?;
     if saved.origin != origin {
         return Err(FAILURE.into());
     }
-    Ok(saved)
+    serde_json::from_str(secret).map_err(|_| FAILURE.into())
 }
 
 #[tauri::command]
 pub async fn runner_credential_load(
     app: AppHandle,
     origin: Option<String>,
-) -> Result<Option<SavedCredential>, String> {
+) -> Result<Option<RunnerKey>, String> {
     let service = service(&app.config().identifier);
     tauri::async_runtime::spawn_blocking(move || {
         let origin = match origin {
@@ -78,10 +86,16 @@ pub async fn runner_credential_save(
     app: AppHandle,
     origin: String,
     token: String,
+    resume: Option<bool>,
 ) -> Result<(), String> {
     let service = service(&app.config().identifier);
     let origin = canonical(&origin)?;
-    let secret = envelope(&origin, &token)?;
+    let key = RunnerKey {
+        credential: parse_envelope(&envelope(&origin, &token)?)?,
+        resume: resume.unwrap_or(false),
+    };
+    let secret = serde_json::to_string(&key).map_err(|_| FAILURE.to_string())?;
+    bound_secret(&origin, &secret)?;
     tauri::async_runtime::spawn_blocking(move || {
         let item = entry(&service, &origin)?;
         let last = entry(&service, LAST)?;
@@ -131,7 +145,14 @@ mod tests {
         let origin = canonical("https://EXAMPLE.org:443/").unwrap();
         assert_eq!(origin, "https://example.org");
         let value = envelope(&origin, "test-only").unwrap();
-        assert!(bound_secret(&origin, &value).is_ok());
+        let mut key = bound_secret(&origin, &value).unwrap();
+        assert!(!key.resume);
+        key.resume = true;
+        assert!(
+            bound_secret(&origin, &serde_json::to_string(&key).unwrap())
+                .unwrap()
+                .resume
+        );
         assert!(bound_secret("https://example.org:8080", &value).is_err());
         assert!(bound_secret("https://other.example.org", &value).is_err());
         assert!(canonical("http://example.org").is_err());

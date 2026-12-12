@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { generateText } from "ai";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import { companionInferenceModel } from "../src/companion-runner/inference";
 import { agencyMemberAuthenticator } from "./auth-fixtures";
@@ -8,7 +8,7 @@ import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
 import jobs from "../../../packages/db/migrations/0081_companion_runner_jobs.sql?raw";
 import presence from "../../../packages/db/migrations/0120_companion_runner_presence.sql?raw";
 
-it("shows recent Runner claims only to the account that made them", async () => {
+beforeAll(async () => {
   const db = env.DB;
   const principalTable = baseline.match(
     /CREATE TABLE (?:IF NOT EXISTS )?`identity_principal` \([\s\S]+?\);/i,
@@ -19,7 +19,7 @@ it("shows recent Runner claims only to the account that made them", async () => 
     .filter((sql) => sql.trim())) {
     await db.prepare(statement).run();
   }
-  for (const id of ["runner-owner", "runner-other"]) {
+  for (const id of ["runner-owner", "runner-other", "runner-recovery"]) {
     await db
       .prepare(
         "INSERT INTO identity_principal (id, issuer, subject, email, display_name, created_at, updated_at) VALUES (?, 'test', ?, ?, ?, '2026-01-01', '2026-01-01')",
@@ -27,6 +27,10 @@ it("shows recent Runner claims only to the account that made them", async () => 
       .bind(id, id, `${id}@example.test`, id)
       .run();
   }
+});
+
+function runnerFixture() {
+  const db = env.DB;
   const authenticator = {
     async authenticate(request: Request) {
       const actor = await agencyMemberAuthenticator().authenticate(request, db);
@@ -57,6 +61,61 @@ it("shows recent Runner claims only to the account that made them", async () => 
       },
     });
 
+  return { db, request };
+}
+
+it("reclaims only an expired diagnostic in place and fences its former lease", async () => {
+  const { db, request } = runnerFixture();
+  const post = (path: string, body?: unknown, principal = "runner-recovery") =>
+    request(path, principal, { method: "POST", body: JSON.stringify(body) });
+  const queued = await post("/jobs");
+  expect(queued.status).toBe(201);
+  const claim = async () =>
+    (
+      (await (await post("/claim")).json()) as {
+        data: { id: string; lease: string };
+      }
+    ).data;
+  const first = await claim();
+  const resume = { kind: "diagnostic", input: { resumeId: first.id } };
+  expect((await post("/jobs", resume)).status).toBe(409);
+  await db
+    .prepare(
+      "UPDATE companion_runner_jobs SET lease_expires_at = ? WHERE id = ?",
+    )
+    .bind("2000-01-01T00:00:00Z", first.id)
+    .run();
+  expect(
+    await (await request("/jobs", "runner-recovery")).json(),
+  ).toMatchObject({
+    data: [{ id: first.id, state: "interrupted", canResume: true }],
+  });
+  expect((await post("/jobs", resume, "runner-other")).status).toBe(409);
+  const attempts = await Promise.all([
+    post("/jobs", resume),
+    post("/jobs", resume),
+  ]);
+  expect(attempts.map((res) => res.status).sort()).toEqual([201, 409]);
+  const next = await claim();
+  expect(next.id).toBe(first.id);
+  expect(next.lease).not.toBe(first.lease);
+  const complete = (lease: string) =>
+    post(`/jobs/${first.id}/complete`, {
+      lease,
+      result: { platform: "macos", arch: "aarch64", version: "test" },
+    });
+  expect((await complete(first.lease)).status).toBe(409);
+  expect((await complete(next.lease)).status).toBe(200);
+  expect((await complete(next.lease)).status).toBe(200);
+  expect((await post("/jobs", resume)).status).toBe(409);
+  const history = await (await request("/jobs", "runner-recovery")).json();
+  expect(history).toMatchObject({
+    data: [{ id: first.id, state: "succeeded" }],
+  });
+});
+
+it("shows recent Runner claims only to the account that made them", async () => {
+  const { db, request } = runnerFixture();
   const initial = await request("/status", "runner-owner");
   expect(initial.status).toBe(200);
   expect(await initial.json()).toEqual({

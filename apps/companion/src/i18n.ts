@@ -118,6 +118,42 @@ const messages = {
     en: "No saved key for this server.",
     pt: "Não há chave salva para este servidor.",
   },
+  processing: { en: "Processing", es: "Procesando", pt: "Processando" },
+  delivering: {
+    en: "Sending result",
+    es: "Enviando resultado",
+    pt: "Enviando resultado",
+  },
+  retrying: {
+    en: "Retrying delivery",
+    es: "Reintentando envío",
+    pt: "Tentando reenviar",
+  },
+  "Runner key expires": {
+    en: "Runner key expires",
+    es: "La clave del Runner vence el",
+    pt: "A chave do Runner expira em",
+  },
+  "Resume on launch": {
+    en: "Start processing on launch",
+    es: "Procesar trabajos al abrir",
+    pt: "Processar tarefas ao abrir",
+  },
+  "Open at login": {
+    en: "Open at macOS login",
+    es: "Abrir al iniciar sesión en macOS",
+    pt: "Abrir ao iniciar sessão no macOS",
+  },
+  "Login item failed": {
+    en: "Could not access login settings.",
+    es: "No se pudo acceder a las opciones de inicio.",
+    pt: "Não foi possível acessar as opções de início.",
+  },
+  "Resume diagnostic": {
+    en: "Resume diagnostic",
+    es: "Reanudar diagnóstico",
+    pt: "Retomar diagnóstico",
+  },
   "Runner reconnecting": {
     es: "Reconectando…",
     en: "Reconnecting…",

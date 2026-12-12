@@ -1502,3 +1502,17 @@ main {
 .runner-jobs small {
   grid-column: 1 / -1;
 }
+
+.runner-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.runner-expiration {
+  margin: 0;
+  padding: 8px;
+  border-inline-start: 3px solid #b7791f;
+  font-size: 13px;
+}

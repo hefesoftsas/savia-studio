@@ -27,6 +27,7 @@ export type RunnerJob = {
   kind: string;
   state: "queued" | "running" | "succeeded" | "interrupted";
   createdAt: string;
+  canResume?: true;
   input?: RunnerJson;
   progress?: RunnerJson;
   error?: { code: string; message: string };
@@ -166,7 +167,11 @@ export const runnerSections = [
 ] as const;
 export type RunnerSection = (typeof runnerSections)[number];
 export type RunnerWorkspace = { origin: string; sections: RunnerSection[] };
-type RunnerInventory = { data: RunnerJob[]; sections?: RunnerSection[] };
+type RunnerInventory = {
+  credentialExpiresAt?: string;
+  data: RunnerJob[];
+  sections?: RunnerSection[];
+};
 
 export async function listRunnerJobs(
   origin: string,
@@ -186,8 +191,29 @@ export async function listRunnerJobs(
     throw new Error("Invalid Runner sections");
   return {
     data: result.data,
+    ...(typeof result.credentialExpiresAt === "string" &&
+    Number.isFinite(Date.parse(result.credentialExpiresAt))
+      ? { credentialExpiresAt: result.credentialExpiresAt }
+      : {}),
     sections: runnerSections.filter((id) => result.sections?.includes(id)),
   };
+}
+
+export async function resumeRunnerDiagnostic(
+  origin: string,
+  token: string,
+  resumeId: string,
+  send?: typeof fetch,
+): Promise<{ data: RunnerJob }> {
+  if (!runnerUuidIdentifier.test(resumeId))
+    throw new Error("Invalid diagnostic identifier.");
+  return companionRequest(
+    origin,
+    token,
+    "runnercreate",
+    { kind: "diagnostic", input: { resumeId } },
+    send,
+  );
 }
 
 export async function createRunnerDiagnostic(
@@ -661,6 +687,7 @@ export async function processNextRegisteredRunnerJob(
   token: string,
   registry: RunnerTaskRegistry,
   api: RunnerTaskApi = defaultTaskApi,
+  onActivity?: (state: "processing" | "delivering" | "retrying") => void,
 ): Promise<boolean> {
   const capabilities = [
     ...new Set(Object.values(registry).map(({ capability }) => capability)),
@@ -668,6 +695,7 @@ export async function processNextRegisteredRunnerJob(
   if (capabilities.length === 0) return false;
   const { data: job } = await api.claimRunnerJob(origin, token, capabilities);
   if (!job) return false;
+  onActivity?.("processing");
   const handler = registry[job.kind];
   if (!handler || job.capability !== handler.capability) {
     await api.failRunnerJob(origin, token, {
@@ -775,10 +803,20 @@ export async function processNextRegisteredRunnerJob(
   }
   // Completion transport errors leave the same leased result available for retry;
   // they are not evidence that the local task handler failed.
-  await api.completeRunnerJob(origin, token, {
-    id: job.id,
-    lease: job.lease,
-    result,
-  });
-  return true;
+  const completion = { id: job.id, lease: job.lease, result };
+  onActivity?.("delivering");
+  // The API accepts an exact replay of this receipt. Never repeat the handler,
+  // renew a stale lease, or persist task content to disk.
+  const backoff = [1000, 3000, 6000, 10000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await api.completeRunnerJob(origin, token, completion);
+      return true;
+    } catch (error) {
+      if (error !== "RUNNER_COMPLETION_TRANSIENT" || attempt >= backoff.length)
+        throw error;
+      onActivity?.("retrying");
+      await new Promise((resolve) => setTimeout(resolve, backoff[attempt]));
+    }
+  }
 }

@@ -291,6 +291,9 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
                 None,
                 Some(started.elapsed().as_millis() as u64),
             );
+            if matches!(request.operation, Operation::Runnercomplete) {
+                return Err("RUNNER_COMPLETION_TRANSIENT".into());
+            }
             return Err(if error.is_timeout() {
                 "The request timed out after submission. Its outcome may be billable; check Savia before retrying.".to_string()
             } else {
@@ -312,6 +315,9 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
     );
     if matches!(request.operation, Operation::Runnerjobs) && matches!(status, 401 | 403) {
         return Err("RUNNER_CREDENTIAL_REJECTED".into());
+    }
+    if matches!(request.operation, Operation::Runnercomplete) && matches!(status, 408 | 502..=504) {
+        return Err("RUNNER_COMPLETION_TRANSIENT".into());
     }
     if !response.status().is_success() {
         let fallback = format!("Savia request failed (HTTP {status}).");
@@ -368,6 +374,9 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
                 Some(i64::from(status)),
                 Some(started.elapsed().as_millis() as u64),
             );
+            if matches!(request.operation, Operation::Runnercomplete) {
+                return Err("RUNNER_COMPLETION_TRANSIENT".into());
+            }
             return Err("Could not read the Savia response.".to_string());
         }
     } {

@@ -72,6 +72,7 @@ const jobSchema = z.object({
   kind: z.string(),
   state: z.enum(["queued", "running", "succeeded", "interrupted"]),
   createdAt: z.string(),
+  canResume: z.literal(true).optional(),
   input: z.unknown().optional(),
   progress: z.unknown().optional(),
   error: z.object({ code: z.string(), message: z.string() }).optional(),
@@ -283,6 +284,7 @@ const list = createRoute({
       z.object({
         data: z.array(jobSchema),
         sections: z.array(sectionSchema).optional(),
+        credentialExpiresAt: z.iso.datetime().optional(),
       }),
       "Recent jobs",
     ),
@@ -335,7 +337,7 @@ const enqueue = createRoute({
   tags: ["Companion Runner"],
   summary: "Queue a registered desktop Runner job",
   description:
-    "Omit the request body to queue the built-in diagnostic. Trusted deployments may send JSON {kind, input} for a registered job kind.",
+    "Omit the request body to queue the built-in diagnostic. To resume an expired diagnostic, send {kind: diagnostic, input: {resumeId}}. Trusted deployments may send JSON {kind, input} for a registered job kind.",
   security: writeSecurity,
   responses: {
     201: response(jobResponse, "Registered job queued"),
@@ -760,6 +762,14 @@ function publicJob(
     scopeContext: _scopeContext,
     ...value
   } = storedJob(row, definition);
+  if (
+    row.kind === "diagnostic" &&
+    row.state === "interrupted" &&
+    row.scope_context_json === null &&
+    row.failure_json === null &&
+    row.result_json === null
+  )
+    return { ...value, canResume: true };
   if (!definition.serverOnly) return value;
   const { input: _input, progress: _progress, ...metadata } = value;
   return { ...metadata, result: null };
@@ -1035,7 +1045,18 @@ export function registerCompanionRunnerRoutes(
         return false;
       return availability[id];
     });
-    return context.json({ data: visible, sections }, 200);
+    context.header("cache-control", "private, no-store");
+    return context.json(
+      {
+        data: visible,
+        sections,
+        ...(actor.credential?.kind === "companion-runner" &&
+        actor.credential.expiresAt
+          ? { credentialExpiresAt: actor.credential.expiresAt }
+          : {}),
+      },
+      200,
+    );
   });
 
   app.openapi(enqueue, async (context) => {
@@ -1057,6 +1078,32 @@ export function registerCompanionRunnerRoutes(
     }
     const owner = ownerFor(context, definition.scope, true);
     const input = request?.input ?? null;
+    if (kind === "diagnostic" && input !== null) {
+      // Only this built-in, side-effect-free operation can be reclaimed after a crash.
+      // Old servers reject the non-null input instead of creating a second job.
+      const resume = z.object({ resumeId: z.uuid() }).strict().safeParse(input);
+      if (!resume.success) return context.body(null, 400);
+      const id = resume.data.resumeId;
+      if (
+        !(await authorize("enqueue", owner, kind, null, id)) ||
+        !(await authorize("read", owner, kind, null, id))
+      )
+        return context.body(null, 403);
+      const recovered = await db
+        .prepare(
+          `UPDATE companion_runner_jobs SET state='queued', progress_json=NULL
+          WHERE id=? AND principal_id=? AND kind='diagnostic' AND state='interrupted'
+            AND scope_context_json IS NULL AND failure_json IS NULL AND result_json IS NULL
+            AND lease_hash IS NULL AND lease_expires_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM companion_runner_jobs AS active
+              WHERE active.principal_id=? AND active.state IN ('queued','running'))
+          RETURNING ${columns}`,
+        )
+        .bind(id, owner, owner)
+        .first<Row>();
+      if (!recovered) return context.body(null, 409);
+      return context.json({ data: publicJob(recovered, registry) }, 201);
+    }
     const parsedInput = definition.inputSchema.safeParse(input);
     if (!parsedInput.success) return context.body(null, 400);
     const inputJson = serializeJson(
