@@ -83,11 +83,75 @@ assert(
   "Missing desktop or mobile captures",
 );
 const previous = baselinePath ? (await load(baselinePath)).snapshots : null;
-const changes = previous
+if (baselinePath)
+  assert(
+    previous && typeof previous === "object",
+    "Missing baseline snapshots",
+  );
+const hashChanges = previous
   ? [...new Set([...Object.keys(previous), ...Object.keys(snapshots)])].filter(
       (name) => previous[name] !== snapshots[name],
     )
   : [];
+// Chromium may round antialiasing differently across CPU runs. Keep original
+// hashes and compare only verified reference PNGs in a blank browser context.
+const changes = [],
+  rounding = {};
+if (hashChanges.length) {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    for (const name of hashChanges) {
+      if (!Object.hasOwn(snapshots, name) || !Object.hasOwn(previous, name)) {
+        changes.push(name);
+        continue;
+      }
+      const reference = await readFile(resolve(output, "baseline", name)).catch(
+        () => null,
+      );
+      if (
+        !reference ||
+        createHash("sha256").update(reference).digest("hex") !== previous[name]
+      ) {
+        changes.push(name);
+        continue;
+      }
+      const actual = await readFile(resolve(output, name));
+      const delta = await page.evaluate(
+        async (files) => {
+          const decode = async (file) => {
+            const image = new Image();
+            image.src = "data:image/png;base64," + file;
+            await image.decode();
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            return ctx.getImageData(0, 0, image.width, image.height);
+          };
+          const [a, b] = await Promise.all(files.map(decode));
+          if (a.width !== b.width || a.height !== b.height) return null;
+          let pixels = 0,
+            max = 0;
+          for (let i = 0; i < a.data.length; i += 4) {
+            let diff = 0;
+            for (let j = i; j < i + 4; j++)
+              diff = Math.max(diff, Math.abs(a.data[j] - b.data[j]));
+            if (diff) pixels++;
+            max = Math.max(max, diff);
+            if (max > 2 || pixels > 1000) return null;
+          }
+          return { pixels, max };
+        },
+        [reference.toString("base64"), actual.toString("base64")],
+      );
+      if (delta) rounding[name] = delta;
+      else changes.push(name);
+    }
+  } finally {
+    await browser.close();
+  }
+}
 const { stdout } = await promisify(execFile)(process.execPath, [
   resolve(soakBundle),
   process.env.SAVIA_SOAK_SECONDS ?? "60",
@@ -96,6 +160,7 @@ const report = {
   runner: JSON.parse(stdout),
   snapshots,
   compared: Boolean(previous),
+  rounding,
   changes,
 };
 await writeFile(

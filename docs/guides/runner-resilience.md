@@ -73,7 +73,11 @@ Each run uses a new output directory, a loopback-only static server and a
 container without network access or published ports. The [visual test](personal-visual-regression.md)
 uses intercepted responses. It never submits a real reservation. Review
 `manifest.json`, both viewport PNGs for each scenario and `compatibility.json`.
-Compare only under the same Chromium, fonts and viewport settings. A changed,
-missing or extra screenshot fails baseline comparison. Inspect changes before
-adopting a new baseline. Keep reviewed reports outside the repository and
+Compare only under the same Chromium, fonts and viewport settings. Keep the baseline PNGs
+beside their report. The comparator checks SHA-256 first. For a mismatch,
+it verifies the reference image against the saved hash and compares decoded
+pixels. It records rounding differences separately when at most 1,000 pixels
+differ by at most two levels per channel on a 0–255 scale. Larger differences,
+missing or extra entries and dimension changes fail the run. Inspect changes
+before adopting a new baseline. Keep reviewed reports outside the repository and
 remove the private scratch directory when done.

@@ -17,6 +17,11 @@ set --
 if [ -n "${PERSONAL_BASELINE:-}" ]; then
   test -f "$PERSONAL_BASELINE"
   cp "$PERSONAL_BASELINE" "$root/$output/baseline.json"
+  mkdir "$root/$output/baseline"
+  for file in "$(dirname "$PERSONAL_BASELINE")"/*.png; do
+    test -f "$file" && test ! -L "$file" || continue
+    cp "$file" "$root/$output/baseline/"
+  done
   set -- /output/baseline.json
 fi
 docker run --rm --pull=never --network none --read-only --cpus=1 --memory=1152m \

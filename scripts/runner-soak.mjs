@@ -198,7 +198,8 @@ assert.equal(
 );
 sql.close();
 const elapsed = performance.now() - started,
-  usage = process.cpuUsage(cpu);
+  usage = process.cpuUsage(cpu),
+  finalRss = process.memoryUsage().rss;
 console.log(
   JSON.stringify({
     seconds: Math.round(elapsed / 1000),
@@ -207,8 +208,8 @@ console.log(
     receipts,
     replays,
     initialRssMiB: Math.round(initial / 1048576),
-    peakSampledRssMiB: Math.round(peak / 1048576),
-    finalRssMiB: Math.round(process.memoryUsage().rss / 1048576),
+    peakSampledRssMiB: Math.round(Math.max(initial, peak, finalRss) / 1048576),
+    finalRssMiB: Math.round(finalRss / 1048576),
     cpuPercent: Math.round((usage.user + usage.system) / elapsed / 10),
   }),
 );

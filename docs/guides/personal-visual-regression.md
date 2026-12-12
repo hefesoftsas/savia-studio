@@ -42,7 +42,9 @@ can mount its approved output directory and call the same command.
 
 ## Fixture and output model
 
-Each isolated context starts with only essential cookies enabled. The test waits for fonts and audio metadata before capture.
+Each isolated context starts with only essential cookies enabled and the
+install banner already dismissed. The test waits for fonts and audio
+metadata before capture.
 
 The script fulfills authentication and screen API reads in Playwright with
 synthetic data, then captures the running Admin SPA. It blocks and reports
@@ -52,14 +54,14 @@ overflow, a request returns an error, or an uncaught app error appears. Fixtures
 include a pair of calendar events, saved pages, recording files and a session,
 and a booking reservation. The browser clock is fixed at 2026-12-10 15:00 UTC.
 The isolated page reports itself online so the app uses live-read UI paths in
-offline Docker runners; API traffic remains intercepted and unmatched API
+offline Docker runners. API traffic remains intercepted and unmatched API
 paths fail the capture. Fixtures, including a playable silent WAV file, are
 defined in `scripts/personal-visual/capture.mjs` and are not persisted. Every
-screenshot is full-page; the manifest records route,
+screenshot is full-page. The manifest records route,
 viewport, page headings, horizontal overflow, console errors, output path, and
 capture time.
 
-The generated images are review evidence, not approved golden baselines. They
+Review the generated images before adopting a baseline. They
 can vary when fonts, browser versions, or the fixture clock change. Keep
 reported output directories outside source control unless the team chooses a
 specific review artifact to check in.

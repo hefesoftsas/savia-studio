@@ -50,7 +50,7 @@ async function loadPlaywright() {
 const { chromium } = await loadPlaywright();
 const browser = await chromium.launch({
   headless: true,
-  args: ["--disable-lcd-text"],
+  args: ["--disable-lcd-text", "--disable-gpu", "--disable-skia-runtime-opts"],
 });
 const scenarios = [
   { id: "my-day", route: "/#/my-day", title: "My Day" },
@@ -672,6 +672,10 @@ try {
       await page.addInitScript(() => {
         localStorage.setItem("savia.locale", "en");
         localStorage.setItem(
+          "savia.pwa.install-banner-dismissed",
+          String(Date.now()),
+        );
+        localStorage.setItem(
           "savia.consent.cookies",
           JSON.stringify({
             version: 1,
@@ -740,10 +744,6 @@ try {
           .click({ timeout: 6000 })
           .catch(() => undefined);
       }
-      await page
-        .getByRole("button", { name: "Not now" })
-        .click({ timeout: 300 })
-        .catch(() => undefined);
       await page
         .waitForFunction(
           (texts) =>
