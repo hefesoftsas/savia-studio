@@ -69,6 +69,12 @@ try {
 }
 const load = async (file) => JSON.parse(await readFile(file, "utf8"));
 const { captures } = await load(resolve(output, "manifest.json"));
+const certification =
+  process.env.SAVIA_PERSONAL_CERTIFY === "1"
+    ? await (
+        await import("./personal-visual/certification.mjs")
+      ).certifyScreens(root, captures)
+    : undefined;
 const snapshots = {};
 for (const capture of captures) {
   const name = basename(capture.screenshot);
@@ -79,7 +85,8 @@ for (const capture of captures) {
     .digest("hex");
 }
 assert(
-  Object.keys(snapshots).length === 12,
+  Object.keys(snapshots).length ===
+    (process.env.SAVIA_PERSONAL_CERTIFY === "1" ? 18 : 12),
   "Missing desktop or mobile captures",
 );
 const previous = baselinePath ? (await load(baselinePath)).snapshots : null;
@@ -160,6 +167,7 @@ const { stdout } = await promisify(execFile)(process.execPath, [
   process.env.SAVIA_SOAK_SECONDS ?? "60",
 ]);
 const report = {
+  certification,
   runner: JSON.parse(stdout),
   snapshots,
   compared: Boolean(previous),
@@ -174,3 +182,7 @@ console.log(
   JSON.stringify({ runner: report.runner, captures: captures.length, changes }),
 );
 if (changes.length) process.exitCode = 1;
+for (const [screen, result] of Object.entries(certification ?? {})) {
+  console.log(screen, result.passed ? "passed" : result.issues);
+  if (!result.passed) process.exitCode = 1;
+}

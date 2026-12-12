@@ -12,6 +12,7 @@ const baseUrl = new URL(
 const outputDir = resolve(
   process.env.PERSONAL_VISUAL_OUTPUT_DIR ?? "artifacts/personal-visual",
 );
+const certify = process.env.SAVIA_PERSONAL_CERTIFY === "1";
 const visualInstant = new Date("2026-12-10T15:00:00.000Z");
 
 function localDayString(date, timeZone) {
@@ -82,6 +83,17 @@ const scenarios = [
   return !selected?.length || selected.includes(scenario.id);
 });
 const viewports = [
+  ...(certify
+    ? [
+        {
+          id: "tablet-dark",
+          width: 820,
+          height: 1180,
+          hasTouch: true,
+          dark: true,
+        },
+      ]
+    : []),
   { id: "desktop", width: 1440, height: 1000 },
   { id: "mobile", width: 390, height: 844, isMobile: true, hasTouch: true },
 ];
@@ -247,7 +259,13 @@ function silentWav(seconds = 1) {
   return wav;
 }
 
-async function installFixtures(page, networkViolations, unexpectedApiRequests) {
+async function installFixtures(
+  page,
+  networkViolations,
+  unexpectedApiRequests,
+  screen,
+  theme,
+) {
   await page.route("**/*", async (route) => {
     const requestUrl = new URL(route.request().url());
     if (requestUrl.origin !== baseUrl.origin) {
@@ -274,7 +292,25 @@ async function installFixtures(page, networkViolations, unexpectedApiRequests) {
         },
       });
     } else if (path === "/api/public/tenant-branding") {
-      response = fixtureResponse({ data: null });
+      response = fixtureResponse({
+        data:
+          theme === "dark"
+            ? {
+                displayName: "Savia",
+                loginTitle: "Workspace",
+                loginDescription: "Synthetic workspace",
+                primaryColor: "#0f766e",
+                accentColor: "#134e4a",
+                logoUrl: null,
+                coverUrl: null,
+                loginAnimationUrl: null,
+                loginAnimationRepeat: true,
+                defaultColorTheme: "emerald",
+                defaultThemeMode: theme,
+                version: 1,
+              }
+            : null,
+      });
     } else if (path === "/api/notifications/count") {
       response = fixtureResponse({ data: { count: 0 } });
     } else if (path === "/api/health") {
@@ -351,20 +387,26 @@ async function installFixtures(page, networkViolations, unexpectedApiRequests) {
     } else if (path === "/v1/workspace-options") {
       response = fixtureResponse({
         data: {
-          bookingTenantIds: [42],
-          "my-day": true,
-          pages: true,
-          "companion-recordings": true,
-          moduleVersions: {
-            bookings: "2.0.0",
-            pages: "2.0.0",
-            "companion-recordings": "2.0.0",
-            "my-day": "2.0.0",
-          },
+          bookingTenantIds: !certify || screen === "bookings" ? [42] : [],
+          "my-day": !certify || screen === "my-day",
+          pages: !certify || screen === "pages",
+          "companion-recordings": !certify || screen === "companion-recordings",
+          moduleVersions: certify
+            ? { [screen]: "2.0.0" }
+            : {
+                bookings: "2.0.0",
+                pages: "2.0.0",
+                "companion-recordings": "2.0.0",
+                "my-day": "2.0.0",
+              },
         },
       });
     } else if (path === "/v1/office-settings") {
       response = fixtureResponse({ data: { enabled: false } });
+    } else if (path === "/v1/tenants/current") {
+      response = fixtureResponse({
+        data: { name: "Savia", kind: "commercial", id: 42 },
+      });
     } else if (path === "/v1/tenant-workspaces") {
       response = fixtureResponse({ data: [] });
     } else if (path === "/v1/realtime/ticket") {
@@ -409,7 +451,7 @@ async function installFixtures(page, networkViolations, unexpectedApiRequests) {
       });
     } else if (path === "/v1/user-preferences/appearance") {
       response = fixtureResponse({
-        data: { version: 1, theme: "light", colorTheme: "emerald" },
+        data: { version: 1, theme, colorTheme: "emerald" },
         hasSavedPreferences: false,
       });
     } else if (path === "/v1/personal-integrations/connections") {
@@ -658,11 +700,20 @@ await mkdir(outputDir, { recursive: true });
 try {
   for (const scenario of scenarios) {
     for (const viewport of viewports) {
+      const screen =
+        scenario.id === "my-day"
+          ? "my-day"
+          : scenario.id === "my-pages"
+            ? "pages"
+            : scenario.id.startsWith("recording")
+              ? "companion-recordings"
+              : "bookings";
+      const theme = viewport.dark ? "dark" : "light";
       const context = await browser.newContext({
         viewport,
         isMobile: viewport.isMobile,
         hasTouch: viewport.hasTouch,
-        colorScheme: "light",
+        colorScheme: theme,
         reducedMotion: "reduce",
         locale: "en-US",
       });
@@ -724,7 +775,19 @@ try {
         // The intercepted socket is kept in the Playwright context and is
         // never connected to a network server.
       });
-      await installFixtures(page, networkViolations, unexpectedApiRequests);
+      await installFixtures(
+        page,
+        networkViolations,
+        unexpectedApiRequests,
+        screen,
+        theme,
+      );
+      const assets = [];
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith("/workspace-modules/")) assets.push(path);
+      });
+      const started = performance.now();
       const url = new URL(scenario.route, baseUrl);
       await page.goto(url.href, { waitUntil: "domcontentloaded" });
       await page
@@ -760,6 +823,7 @@ try {
           { timeout: 6000 },
         );
       }
+      const readyMs = Math.round(performance.now() - started);
       await page.waitForTimeout(1000);
       await page.evaluate(() => window.scrollTo(0, 0));
       const bodyText = await page.locator("body").innerText();
@@ -782,15 +846,36 @@ try {
       const horizontalOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       );
+      const audit = certify
+        ? await (await import("./audit.mjs")).auditScreen(page)
+        : undefined;
+      const finalUrl = page.url();
+      const h1 = await page.locator("main h1").allTextContents();
+      if (audit) {
+        try {
+          audit.action = await (
+            await import("./audit.mjs")
+          ).keyboardAction(page, scenario.id);
+        } catch (error) {
+          consoleErrors.push(
+            "Keyboard interaction failed: " + error.message.split("\n")[0],
+          );
+        }
+      }
       manifest.captures.push({
+        screen,
+        theme,
+        assets,
+        readyMs,
+        audit,
         scenario: scenario.id,
         route: scenario.route,
-        finalUrl: page.url(),
+        finalUrl,
         expected: scenario.title,
         viewport: { width: viewport.width, height: viewport.height },
         screenshot,
         title: await page.title(),
-        h1: await page.locator("main h1").allTextContents(),
+        h1,
         horizontalOverflow,
         consoleErrors,
         failedResponses,
