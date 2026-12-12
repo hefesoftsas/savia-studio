@@ -198,6 +198,26 @@ export function tenantHostGuard(
       await next();
       return;
     }
+    // Runner credentials deliberately carry no cached memberships. Verify the
+    // requested host against the current membership without extending key scopes.
+    if (actor.credential?.kind === "companion-runner") {
+      const tenant = await resolveTenantSlug(db, slug);
+      if (
+        !tenant ||
+        !(await db
+          .prepare(
+            `SELECT 1 FROM identity_tenant_membership WHERE tenant_id=? AND principal_id=? AND is_active=1
+             UNION ALL SELECT 1 FROM identity_global_role WHERE principal_id=? AND role='platform_admin' LIMIT 1`,
+          )
+          .bind(tenant.id, actor.principal.id, actor.principal.id)
+          .first())
+      )
+        return mismatchResponse();
+      context.set(RESOLVED_TENANT_HOST_ID, tenant.id);
+      context.set("actor", { ...actor, workspaceTenantId: tenant.id });
+      await next();
+      return;
+    }
     const [slugs, requestedTenant] = await Promise.all([
       commercialSlugsForActor(db, actor),
       resolveTenantSlug(db, slug),

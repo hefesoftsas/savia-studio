@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { transaction } from "@savia/studio-server/services";
 import { HTTPException } from "hono/http-exception";
+import { readAvailability } from "../routes/workspace-options";
 import { actorFromContext } from "../auth/middleware";
 import { SAVIA_READ_SCOPE, SAVIA_WRITE_SCOPE } from "../auth/oauth-resource";
 import { AuthenticationError } from "../auth/types";
@@ -264,14 +265,27 @@ const builtInRegistry: Readonly<Record<string, RunnerKindDefinition>> = {
   },
 };
 
+const sectionSchema = z.enum([
+  "my-day",
+  "pages",
+  "bookings",
+  "companion-recordings",
+]);
 const list = createRoute({
   method: "get",
   path: root + "/jobs",
   tags: ["Companion Runner"],
   summary: "List recent Runner jobs for the signed-in account",
+  request: { query: z.object({ sections: z.literal("1").optional() }) },
   security: readSecurity,
   responses: {
-    200: response(z.object({ data: z.array(jobSchema) }), "Recent jobs"),
+    200: response(
+      z.object({
+        data: z.array(jobSchema),
+        sections: z.array(sectionSchema).optional(),
+      }),
+      "Recent jobs",
+    ),
     ...authResponses,
   },
 });
@@ -863,6 +877,12 @@ export function registerCompanionRunnerRoutes(
   app: OpenAPIHono,
   db: D1Database,
   options?: CompanionRunnerOptions,
+  workspace?: {
+    recordingsEnabled: boolean;
+    activeTenantFor: (
+      principalId: string,
+    ) => Promise<number | undefined> | undefined;
+  },
 ) {
   const registry = makeRegistry(options);
   const registeredCapabilities = new Set(
@@ -997,7 +1017,25 @@ export function registerCompanionRunnerRoutes(
         visible.push(publicJob(row, registry));
       }
     }
-    return context.json({ data: visible }, 200);
+    if (!context.req.valid("query").sections)
+      return context.json({ data: visible }, 200);
+    // Runner keys stay restricted to Runner endpoints. Resolve membership and
+    // roles in the database instead of accepting workspace IDs from the client.
+    const actor = actorFromContext(context);
+    const availability = await readAvailability(
+      db,
+      actor,
+      actor.workspaceTenantId ??
+        (await workspace?.activeTenantFor(actor.principal.id)),
+      true,
+    );
+    const sections = sectionSchema.options.filter((id) => {
+      if (id === "bookings") return availability.bookingTenantIds.length > 0;
+      if (id === "companion-recordings" && !workspace?.recordingsEnabled)
+        return false;
+      return availability[id];
+    });
+    return context.json({ data: visible, sections }, 200);
   });
 
   app.openapi(enqueue, async (context) => {

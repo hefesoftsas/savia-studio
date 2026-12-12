@@ -301,13 +301,27 @@ async function saveRule(
   return readRule(row);
 }
 
-async function readAvailability(
+export async function readAvailability(
   db: D1Database,
   actor: AppActor,
   tenantId?: number,
+  requireWorkspace = false,
 ) {
   const principalId = actor.principal.id;
-  const platform = actor.globalRoles.includes("platform_admin");
+  // Runner keys never inherit global privileges. Only use the verified owner
+  // role when resolving the section list for a specific workspace.
+  const platform =
+    actor.globalRoles.includes("platform_admin") ||
+    (actor.credential?.kind === "companion-runner" &&
+      tenantId !== undefined &&
+      Boolean(
+        await db
+          .prepare(
+            "SELECT 1 FROM identity_global_role WHERE principal_id=? AND role='platform_admin'",
+          )
+          .bind(principalId)
+          .first(),
+      ));
   type PersonalPlugin = OptionId | "my-day";
   type TenantOptionRow = {
     plugin: PersonalPlugin | null;
@@ -416,11 +430,13 @@ async function readAvailability(
       ? { moduleVersions }
       : {}),
     bookingTenantIds,
-    "my-day": current === undefined || allowed(current, "my-day"),
-    pages: current === undefined || allowed(current, "pages"),
+    "my-day":
+      current === undefined ? !requireWorkspace : allowed(current, "my-day"),
+    pages:
+      current === undefined ? !requireWorkspace : allowed(current, "pages"),
     "companion-recordings":
       current === undefined
-        ? platform
+        ? platform && !requireWorkspace
         : allowed(current, "companion-recordings"),
   };
 }

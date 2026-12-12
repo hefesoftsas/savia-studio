@@ -39,6 +39,7 @@ import {
 import { ActionIcon } from "./action-icon";
 import { MeetingPreview } from "./meeting-preview";
 import { loadCredential, saveCredential } from "./credentials";
+import type { RunnerWorkspace } from "./runner-api";
 import { RunnerPanel } from "./runner";
 import "./styles.css";
 
@@ -159,7 +160,8 @@ function App() {
   const [diagnosticsExportFailed, setDiagnosticsExportFailed] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeView, setActiveView] = useState<"recording" | "runner">(
+  const [workspace, setWorkspace] = useState<RunnerWorkspace | null>(null);
+  const [requestedView, setActiveView] = useState<"recording" | "runner">(
     "recording",
   );
   const [consent, setConsent] = useState(false);
@@ -524,7 +526,7 @@ function App() {
       return;
     }
     return run(message("Uploading to Savia"), async () => {
-      if (!canUploadRecording(capabilities) || !consent)
+      if (!recordingEnabled || !canUploadRecording(capabilities) || !consent)
         throw localizedOperationError(
           "Connect storage and confirm permission before upload.",
         );
@@ -711,6 +713,48 @@ function App() {
       return "";
     }
   })();
+  // A separately configured capture connection has its own origin and credentials.
+  const recordingEnabled =
+    capabilities?.recordingEnabled !== false &&
+    (!workspace ||
+      (connected && workspace.origin !== currentApiOrigin) ||
+      workspace.sections.includes("companion-recordings"));
+  const showRecording = recordingEnabled || isRecording || isPaused;
+  const activeView = showRecording ? requestedView : "runner";
+  useEffect(() => {
+    if (!showRecording) setActiveView("runner");
+  }, [showRecording]);
+  useEffect(() => {
+    if (!connected || !currentApiOrigin || !token) return;
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await companionRequest<Capabilities>(
+          currentApiOrigin,
+          token,
+          "capabilities",
+        );
+        if (active) setCapabilities(result);
+      } catch {
+        if (active)
+          setCapabilities(
+            (previous) => previous && { ...previous, recordingEnabled: false },
+          );
+      } finally {
+        pending = false;
+      }
+    };
+    const interval = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [connected, currentApiOrigin, token]);
   const uploadedForCurrentOrigin = Boolean(
     selectedMeeting?.uploadedOrigin &&
     currentApiOrigin &&
@@ -732,7 +776,9 @@ function App() {
     },
     [status.sessionId],
   );
-  const reviewHref = recordingReviewHref(appOrigin);
+  const reviewHref = recordingEnabled
+    ? recordingReviewHref(appOrigin)
+    : undefined;
   const trimmedSessionName = sessionName.trim();
   const sessionNameValid = isValidSessionName(trimmedSessionName);
   const actionDisabled = Boolean(busy);
@@ -783,7 +829,7 @@ function App() {
             </span>
           )}
         </div>
-        {activeView === "recording" && (
+        {(activeView === "recording" || !showRecording) && (
           <div className="header-actions">
             {connected && reviewHref && (
               <a
@@ -819,14 +865,16 @@ function App() {
       </header>
 
       <nav className="companion-views" aria-label={t("Companion functions")}>
-        <button
-          type="button"
-          className={activeView === "recording" ? "is-active" : ""}
-          aria-current={activeView === "recording" ? "page" : undefined}
-          onClick={() => setActiveView("recording")}
-        >
-          {t("Recording tab")}
-        </button>
+        {showRecording && (
+          <button
+            type="button"
+            className={activeView === "recording" ? "is-active" : ""}
+            aria-current={activeView === "recording" ? "page" : undefined}
+            onClick={() => setActiveView("recording")}
+          >
+            {t("Recording tab")}
+          </button>
+        )}
         <button
           type="button"
           className={activeView === "runner" ? "is-active" : ""}
@@ -865,7 +913,7 @@ function App() {
         </section>
       )}
 
-      {activeView === "recording" && settingsOpen && (
+      {(activeView === "recording" || !showRecording) && settingsOpen && (
         <section
           className="settings-panel"
           id="connection-settings"
@@ -1366,6 +1414,7 @@ function App() {
                         Boolean(editingMeetingId) ||
                         isRecording ||
                         isPaused ||
+                        !recordingEnabled ||
                         !canUploadRecording(capabilities) ||
                         Boolean(meeting.error) ||
                         !meeting.chunks.length ||
@@ -1504,7 +1553,12 @@ function App() {
         <p className="privacy-line">{t("Audio stays on device")}</p>
         <p className="attribution-line">{t("Attribution")}</p>
       </footer>
-      <RunnerPanel locale={locale} hidden={activeView !== "runner"} />
+      <RunnerPanel
+        locale={locale}
+        hidden={activeView !== "runner"}
+        workspace={workspace}
+        onWorkspace={setWorkspace}
+      />
     </div>
   );
 }

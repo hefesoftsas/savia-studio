@@ -968,7 +968,9 @@ export interface paths {
     /** List recent Runner jobs for the signed-in account */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          sections?: "1";
+        };
         header?: never;
         path?: never;
         cookie?: never;
@@ -997,6 +999,12 @@ export interface paths {
                 };
                 result?: unknown;
               }[];
+              sections?: (
+                | "my-day"
+                | "pages"
+                | "bookings"
+                | "companion-recordings"
+              )[];
             };
           };
         };
@@ -3633,6 +3641,7 @@ export interface paths {
           };
           content: {
             "application/json": {
+              recordingEnabled?: boolean;
               sttModel: string;
               summaryModel: string;
               maxDurationSeconds: number;

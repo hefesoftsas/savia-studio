@@ -12,7 +12,10 @@ import { createPersonalIntegrationProviderRegistry } from "./personal-integratio
 import { registerPagesRoutes } from "./routes/pages";
 import { registerOfficeDocumentRoutes } from "./routes/office-documents";
 import { registerConnectedOfficeDocumentRoutes } from "./routes/connected-office-documents";
-import { registerWorkspaceOptionRoutes } from "./routes/workspace-options";
+import {
+  readAvailability,
+  registerWorkspaceOptionRoutes,
+} from "./routes/workspace-options";
 import { registerOfficeSettingsRoutes } from "./routes/office-settings";
 import {
   createRunnerTranscription,
@@ -210,12 +213,19 @@ export function createApp(
   const runnerOptions = audioStorage && companion?.enabled
     ? runnerTranscriptionOptions(audioStorage, documentRunnerOptions)
     : documentRunnerOptions;
-  registerCompanionRunnerRoutes(app, db, runnerOptions);
+  const workspaceConfiguration = companion?.configuration ?? assistantConfiguration;
+  registerCompanionRunnerRoutes(app, db, runnerOptions, {
+    recordingsEnabled: Boolean(companion?.enabled && companion.configuration),
+    activeTenantFor: (principalId) =>
+      workspaceConfiguration?.activeTenantFor?.(principalId),
+  });
   registerCompanionRoutes(
     app,
     companion
       ? {
           ...companion,
+          recordingEnabled: async (actor, tenantId) =>
+            (await readAvailability(db, actor, tenantId, true))["companion-recordings"],
           executeTranscription: companion.executeTranscription ?? (audioStorage && createRunnerTranscription(db, audioStorage)),
           executeInference: (principal, input, signal) =>
             executeCompanionInference(db, principal, input, signal),

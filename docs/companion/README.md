@@ -11,6 +11,21 @@ Connections. An existing Savia OAuth access token with `savia.api.read` and
 connection. Personal **Connections** shows the last authenticated heartbeat
 and the active AI capability for your account.
 
+The Runner tab shows links for My Day, My Pages, My Appointments and
+Recordings when the connected workspace has enabled the corresponding plugins
+and your account has access. Recordings also requires Companion support on
+the server. The list refreshes on connection, every ten seconds and when the
+window gains focus, even while job processing is stopped. Links open Savia
+with your browser session and never include the Runner key. The local
+development API on port 8787 opens the admin app on port 5173.
+
+When Recordings is disabled, Companion lets you finish an active capture,
+then hides the recording tab and keeps local files. A recording connection
+to another instance follows that instance's own settings, refreshed every
+30 seconds and on focus. Standalone capture remains available without a
+connection. Older servers that omit section information retain the previous
+recording behavior and do not supply workspace links.
+
 The Runner uses the `opencode-go` credential in the local OpenCode profile and
 defaults to Muse Spark 1.3 Contributor. In **Assistant options**, choose
 **Savia Companion Runner** to use it for a text conversation or virtual

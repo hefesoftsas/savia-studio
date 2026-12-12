@@ -1232,6 +1232,28 @@ main {
   border-radius: 9px;
   background: var(--soft);
 }
+.companion-views button:only-child {
+  grid-column: 1 / -1;
+}
+.runner-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.runner-sections a {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  text-decoration: none;
+}
+.runner-sections a:hover,
+.runner-sections a:focus-visible {
+  border-color: currentColor;
+}
 .companion-views button {
   min-height: 34px;
   border: 1px solid transparent;
