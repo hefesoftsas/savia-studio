@@ -577,7 +577,7 @@ export function PagesPage({
   return (
     <main className="pages-workspace">
       <section className="pages-canvas">
-        {indexError && (
+        {indexError && !loading && (
           <div
             role="alert"
             className="m-6 flex flex-wrap items-center gap-3 text-destructive"
@@ -758,7 +758,7 @@ export function PagesPage({
               <div className="pages-loading" role="status">
                 {t("Loading")}
               </div>
-            ) : (
+            ) : indexError && pages.length === 0 ? null : (
               <PageListing
                 pages={pages.filter(
                   (page) => !page.parentId || !byId.has(page.parentId),

@@ -741,6 +741,27 @@ function renderPagesHome(fetcher: typeof fetch, initialEntries = ["/pages"]) {
   return { api, router };
 }
 
+it("shows the empty state only after a successful retry of the page list", async () => {
+  let available = false;
+  renderPagesHome(async (input) => {
+    if (!available && new URL(String(input)).pathname === "/v1/pages")
+      return Response.json({ error: "Unavailable" }, { status: 503 });
+    return Response.json({ data: [] });
+  });
+  const retry = await screen.findByRole("button", { name: "Retry page list" });
+  expect(
+    screen.queryByText("A place for your ideas and projects"),
+  ).not.toBeInTheDocument();
+  available = true;
+  fireEvent.click(retry);
+  expect(
+    await screen.findByText("A place for your ideas and projects"),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Retry page list" }),
+  ).not.toBeInTheDocument();
+});
+
 it.each([
   ["a Studio record note", boundRecordRoute],
   ["a new folder", "/pages?create=folder"],
