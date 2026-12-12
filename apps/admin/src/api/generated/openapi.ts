@@ -22331,6 +22331,9 @@ export interface paths {
                 moduleVersions?: {
                   [key: string]: string;
                 };
+                bookingModuleVersions?: {
+                  [key: string]: string;
+                };
                 pages: boolean;
                 "companion-recordings": boolean;
               };

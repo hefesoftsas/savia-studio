@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import { Navigate, Route } from "react-router-dom";
+import { Navigate, Route, useLocation } from "react-router-dom";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
@@ -16,6 +16,7 @@ import { loadWorkspaceModule } from "./module-loader";
 import {
   screens,
   workspaceScreenVisible,
+  workspaceScreenVersion,
   type PersonalScreen,
 } from "./screens";
 import { catalog } from "virtual:savia-workspace-modules";
@@ -32,11 +33,14 @@ function WorkspaceSlot({
   props: SlotProps;
 }) {
   const availability = useWorkspaceOptionAvailability();
-  const installed = (availability?.data ?? availability?.lastConfirmedData)
-    ?.moduleVersions?.[screen];
-  const { id, version: defaultVersion } = catalog[screen];
-  // A v1 installation retains its enablement and uses the bundled first release.
-  const version = installed ?? defaultVersion;
+  const { search } = useLocation();
+  const version = workspaceScreenVersion(
+    screen,
+    availability?.data ?? availability?.lastConfirmedData,
+    search,
+    window.location.hostname,
+  );
+  const { id } = catalog[screen];
   const key = JSON.stringify([id, version, slot]);
   const [, retry] = useState(0);
   let Component = slots.get(key);

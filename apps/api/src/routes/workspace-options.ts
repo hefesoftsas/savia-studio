@@ -43,6 +43,7 @@ const availabilitySchema = z.object({
   bookingTenantIds: z.array(z.number().int()),
   "my-day": z.boolean().optional(),
   moduleVersions: z.record(z.string(), z.string()).optional(),
+  bookingModuleVersions: z.record(z.string(), z.string()).optional(),
   pages: z.boolean(),
   "companion-recordings": z.boolean(),
 });
@@ -396,13 +397,25 @@ async function readAvailability(
           [...versions].filter(([plugin]) => allowed(current, plugin)),
         )
       : undefined;
+  const bookingTenantIds = [...tenants.keys()].filter((id) =>
+    allowed(id, "bookings"),
+  );
+  // A shared host can open a different workspace from the first membership.
+  // Dedicated hosts always use the scoped installation, regardless of query parameters.
+  const bookingModuleVersions = Object.fromEntries(
+    bookingTenantIds.flatMap((id) => {
+      const version = releases.get(id)?.get("bookings");
+      return version ? [[id, version] as const] : [];
+    }),
+  );
   return {
+    ...(tenantId === undefined && bookingTenantIds.length
+      ? { bookingModuleVersions }
+      : {}),
     ...(moduleVersions && Object.keys(moduleVersions).length
       ? { moduleVersions }
       : {}),
-    bookingTenantIds: [...tenants.keys()].filter((id) =>
-      allowed(id, "bookings"),
-    ),
+    bookingTenantIds,
     "my-day": current === undefined || allowed(current, "my-day"),
     pages: current === undefined || allowed(current, "pages"),
     "companion-recordings":

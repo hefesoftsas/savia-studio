@@ -43,6 +43,11 @@ and workspace permissions determine the available version. The loader checks
 the manifest identity, allowed imports and script and stylesheet integrity.
 Ordinary uploaded plugins retain their sandbox.
 
+On shared hosts, the booking picker can switch between organizations with
+different installed versions. Only authorized organizations appear in the
+version map. Dedicated hosts always use their scoped installation, even if
+a link includes a different tenant ID.
+
 ## External links
 
 Plugin links with `target="_blank"` are routed through the host after a real user

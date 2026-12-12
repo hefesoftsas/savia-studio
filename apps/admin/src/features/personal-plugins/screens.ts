@@ -1,3 +1,4 @@
+import { KNOWN_CANONICAL_HOSTS } from "@savia/tenant-host";
 import type { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { catalog } from "virtual:savia-workspace-modules";
 export type PersonalScreen = keyof typeof catalog;
@@ -25,4 +26,31 @@ export function workspaceScreenVisible(
       ? data[screen as keyof typeof data]
       : undefined;
   return access === "landing" ? flag !== false : flag === true;
+}
+
+export function workspaceScreenVersion(
+  screen: PersonalScreen,
+  options: Options,
+  search: string,
+  hostname: string,
+) {
+  const registration = catalog[screen];
+  if (
+    registration.access === "selection" &&
+    options?.bookingModuleVersions &&
+    !KNOWN_CANONICAL_HOSTS.includes(hostname)
+  ) {
+    const ids = new URLSearchParams(search).getAll("tenantId");
+    if (
+      ids.length === 1 &&
+      /^[1-9]\d*$/.test(ids[0]) &&
+      Number.isSafeInteger(Number(ids[0])) &&
+      options.bookingTenantIds.includes(Number(ids[0]))
+    ) {
+      // A legacy installation has no version entry. Never borrow the first
+      // membership's release for a different selected workspace.
+      return options.bookingModuleVersions[ids[0]] ?? registration.version;
+    }
+  }
+  return options?.moduleVersions?.[screen] ?? registration.version;
 }
