@@ -105,7 +105,10 @@ let jobs = 0,
   executed = 0,
   receipts = 0,
   replays = 0,
-  peak = 0;
+  peak = 0,
+  recoveries = 0,
+  nextSample = 0;
+const periodic = process.env.SAVIA_SOAK_PROGRESS === "1";
 const result = { platform: "linux", arch: "x86_64", version: "test" };
 const started = performance.now(),
   cpu = process.cpuUsage(),
@@ -116,7 +119,8 @@ do {
   const { data: queued } = await createRunnerDiagnostic(origin, token, send);
   const foreign = await listRunnerJobs(origin, other, send);
   assert(!foreign.data.some((job) => job.id === queued.id));
-  if (jobs === 0) {
+  const disrupt = jobs % 1000 === 0;
+  if (disrupt) {
     // Simulate a crashed client before running any handler. Force only this
     // synthetic lease to expire, then race two recovery requests.
     const { data: stale } = await claimRunnerJob(
@@ -152,13 +156,15 @@ do {
       ),
     );
   }
+  let lostResponse = false;
   const api = {
     claimRunnerJob: (o, t, caps) => claimRunnerJob(o, t, caps, send),
     async completeRunnerJob(o, t, completion) {
       assert.equal(completion.id, queued.id);
       const response = await completeRunnerJob(o, t, completion, send);
       assert.equal(response.data.state, "succeeded");
-      if (jobs === 0 && replays === 0) {
+      if (disrupt && !lostResponse) {
+        lostResponse = true;
         replays++;
         await assert.rejects(completeRunnerJob(o, other, completion, send));
         throw "RUNNER_COMPLETION_TRANSIENT";
@@ -183,9 +189,29 @@ do {
   );
   assert.equal(workers.filter(Boolean).length, 1);
   jobs++;
+  if (disrupt) recoveries++;
   assert.equal(executed, jobs);
   assert.equal(receipts, jobs);
   peak = Math.max(peak, process.memoryUsage().rss);
+  const elapsedMs = performance.now() - started;
+  if (periodic && elapsedMs >= nextSample) {
+    const usage = process.cpuUsage(cpu);
+    console.error(
+      JSON.stringify({
+        sample: new Date().toISOString(),
+        elapsedMs: Math.floor(elapsedMs),
+        jobs,
+        executed,
+        receipts,
+        replays,
+        recoveries,
+        duplicates: executed - jobs,
+        rssBytes: process.memoryUsage().rss,
+        cpuMicros: usage.user + usage.system,
+      }),
+    );
+    nextSample = elapsedMs + 60000;
+  }
   await delay(500);
 } while (performance.now() - started < duration * 1000);
 assert.equal(
@@ -203,6 +229,10 @@ const elapsed = performance.now() - started,
 console.log(
   JSON.stringify({
     seconds: Math.round(elapsed / 1000),
+    elapsedMs: Math.floor(elapsed),
+    recoveries,
+    duplicates: executed - jobs,
+    missingReceipts: jobs - receipts,
     jobs,
     executed,
     receipts,
