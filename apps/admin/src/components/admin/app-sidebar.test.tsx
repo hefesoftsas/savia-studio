@@ -15,6 +15,7 @@ import type { SidebarNavigationLayout } from "@/api/user-preferences-client";
 import { defaultSidebarNavigationLayout } from "./sidebar-navigation-layout";
 import { STUDIO_NAVIGATION_MESSAGE } from "@/features/studio/studio-navigation";
 import { getSessionGeneration } from "@/auth/session-scope";
+import { pluginScreenKey } from "@savia/studio-shared/plugin-screens";
 
 const sidebarPresetSections = vi.hoisted(
   () =>
@@ -264,9 +265,13 @@ describe("AppSidebar navigation preferences", () => {
     const user = userEvent.setup();
     render(<App services={services} />);
     await screen.findByText("Personal", {}, { timeout: 10_000 });
-    expect(
-      within(sidebarGroup("Personal")).getByRole("link", { name: /Empresas/ }),
-    ).toBeVisible();
+    await waitFor(() => {
+      expect(
+        within(sidebarGroup("Personal")).getByRole("link", {
+          name: /Empresas/,
+        }),
+      ).toBeVisible();
+    });
     expect(screen.queryByText("Finanzas")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Organizar menú" }));
     await user.click(
@@ -373,6 +378,119 @@ describe("AppSidebar navigation preferences", () => {
     );
     expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
     expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
+  });
+
+  it("keeps 50 saved named routes searchable in their authorized plugin groups", async () => {
+    const services = createServices();
+    const routes = Array.from({ length: 50 }, (_, index) => {
+      const pluginNumber = Math.floor(index / 10) + 1;
+      const screenNumber = index + 1;
+      return {
+        pluginId: `example.plugin${pluginNumber}`,
+        id: `route_${screenNumber}`,
+        path: `routes/route-${screenNumber}`,
+        version: "1.0.0",
+        label: `Plugin route ${screenNumber}`,
+        hidden: false,
+      };
+    });
+    const routeIds = routes.map(
+      (route) =>
+        `page:101:${pluginScreenKey(route.pluginId, route.id)}` as const,
+    );
+    vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
+      ...defaultLayout,
+      blocks: defaultLayout.blocks.map((block) =>
+        block.kind === "builtin" && block.id === "operation"
+          ? { ...block, items: [...block.items, ...routeIds] }
+          : block,
+      ),
+    });
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path !== "/v1/studio/101/api/objects") return fallback(path, options);
+      return Promise.resolve({
+        data: [],
+        pluginNavigation: {
+          sections: [],
+          pluginGroups: Array.from({ length: 5 }, (_, index) => ({
+            id: `plugin-example.plugin${index + 1}`,
+            label: `Plugin route group ${index + 1}`,
+            screens: routes
+              .slice(index * 10, (index + 1) * 10)
+              .map((route) => pluginScreenKey(route.pluginId, route.id)),
+          })),
+          routeScreens: routes,
+        },
+      }) as ReturnType<typeof get>;
+    });
+
+    render(<App services={services} />);
+    const search = await screen.findByRole("searchbox", {
+      name: "Buscar en el menú",
+    });
+    fireEvent.change(search, { target: { value: "Plugin route group 5" } });
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("link", { name: /Plugin route/ }),
+      ).toHaveLength(10);
+    });
+    expect(
+      screen.getByRole("link", { name: "Plugin route 50" }),
+    ).toHaveAttribute(
+      "href",
+      "#/studio/plugins/example.plugin5/routes/route-50?tenantId=101",
+    );
+    expect(services.userPreferences.getSidebarNavigation).toHaveBeenCalled();
+  });
+
+  it("does not render named routes omitted from the authorized navigation response", async () => {
+    const services = createServices();
+    const routes = Array.from({ length: 50 }, (_, index) => {
+      const pluginNumber = Math.floor(index / 10) + 1;
+      const screenNumber = index + 1;
+      return {
+        pluginId: `example.plugin${pluginNumber}`,
+        id: `route_${screenNumber}`,
+        path: `routes/route-${screenNumber}`,
+        version: "1.0.0",
+        label: `Plugin route ${screenNumber}`,
+        hidden: false,
+      };
+    });
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path !== "/v1/studio/101/api/objects") return fallback(path, options);
+      return Promise.resolve({
+        data: [],
+        pluginNavigation: {
+          sections: [],
+          pluginGroups: [
+            {
+              id: "plugin-authorized",
+              label: "Authorized plugin screens",
+              screens: routes.map((route) =>
+                pluginScreenKey(route.pluginId, route.id),
+              ),
+            },
+          ],
+          routeScreens: routes.slice(0, 22),
+        },
+      }) as ReturnType<typeof get>;
+    });
+
+    render(<App services={services} />);
+    fireEvent.change(
+      await screen.findByRole("searchbox", { name: "Buscar en el menú" }),
+      { target: { value: "Authorized plugin screens" } },
+    );
+    expect(
+      await screen.findByRole("link", { name: "Plugin route 22" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Plugin route 23" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Plugin route 50" })).toBeNull();
   });
 
   it("removes plugin sections, submenus, and empty saved preset blocks when plugin screens are removed", async () => {

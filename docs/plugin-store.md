@@ -372,6 +372,12 @@ instalación sin activarla si existe una incompatible. Reinstalar repara
 la colección faltante. No hay migraciones ni borrados: desactivar
 conserva datos.
 
+When an upgrade introduces a field that is optional on records but needed by the
+plugin, Studio checks the proposed schema with that field included. Existing
+fields retain their types and labels. Missing mandatory fields, incompatible
+types and malformed definitions still block installation. The runtime checks
+the installed schema before granting access.
+
 ## Migración fuera del release
 
 Los plugins sectoriales salen del release sin cambiar su id: el
@@ -715,8 +721,18 @@ declare a unique ID and relative path for each view.
   "format": "savia.store",
   "formatVersion": 1,
   "screens": [
-    { "id": "overview", "path": "overview", "label": "Overview", "object": "invoices" },
-    { "id": "overdue", "path": "reports/overdue", "label": "Overdue", "object": "invoices" }
+    {
+      "id": "overview",
+      "path": "overview",
+      "label": "Overview",
+      "object": "invoices"
+    },
+    {
+      "id": "overdue",
+      "path": "reports/overdue",
+      "label": "Overdue",
+      "object": "invoices"
+    }
   ]
 }
 ```
