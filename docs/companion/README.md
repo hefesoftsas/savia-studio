@@ -21,6 +21,11 @@ credentials. Use **Change** and enter another address to switch servers.
 Editing the address clears the key field. **Use saved key for this server**
 retrieves only that server's key.
 
+macOS may ask for permission again after a local build is re-signed.
+If the keychain does not respond within 30 seconds, the connection form
+becomes available again. A late response cannot replace a manually entered
+connection.
+
 On launch, Companion reconnects to the last saved server. By default, select
 **Start Runner** to take jobs. After saving a verified key, you can select
 **Start processing on launch** for that key. This setting travels with the

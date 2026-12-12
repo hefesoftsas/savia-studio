@@ -33,6 +33,28 @@ const DEFAULT_RUNNER_ORIGIN =
   import.meta.env.VITE_SAVIA_RUNNER_ORIGIN ||
   "https://savia-preview.hefesoft.com";
 const POLL_INTERVAL_MS = 10_000;
+// An OS keychain dialog can outlive the window that requested it. Never let a
+// delayed read overwrite a connection the user has since entered manually.
+async function readRunnerKey(origin: string | null) {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      native<{ origin: string; token: string; resume?: boolean } | null>(
+        "runner_credential_load",
+        { origin },
+      ),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error("Keychain read timed out")),
+          30000,
+        );
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 const diagnosticTask = {
   capability: "diagnostic",
   run: () => native<RunnerResult>("runner_metadata"),
@@ -198,11 +220,7 @@ export function RunnerPanel({
     setBusy(true);
     setStorageError(false);
     try {
-      const saved = await native<{
-        origin: string;
-        token: string;
-        resume?: boolean;
-      } | null>("runner_credential_load", { origin: requested });
+      const saved = await readRunnerKey(requested);
       if (!active()) return;
       if (!saved) {
         if (requested) setError(t("No saved Runner key"));

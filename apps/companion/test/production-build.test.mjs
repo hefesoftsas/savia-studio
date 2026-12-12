@@ -39,7 +39,12 @@ async function buildProductionScript() {
 let productionScript;
 async function renderProduction(
   invoke,
-  { uploadPermission = true, runnerKeys = false, mac = false } = {},
+  {
+    uploadPermission = true,
+    runnerKeys = false,
+    mac = false,
+    prepareWindow,
+  } = {},
 ) {
   const script = await (productionScript ??= buildProductionScript());
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
@@ -59,6 +64,7 @@ async function renderProduction(
       return invoke(command, args);
     },
   };
+  prepareWindow?.(dom.window);
   dom.window.eval(script);
   return dom;
 }
@@ -870,7 +876,7 @@ test("disabling Recordings lets an active capture finish and preserves local mee
 });
 
 const runnerServer = "https://runner.example";
-function runnerWindow(handle, mac = false) {
+function runnerWindow(handle, mac = false, prepareWindow) {
   return renderProduction(
     async (command, args) => {
       if (command === "capture_status") return empty;
@@ -878,7 +884,7 @@ function runnerWindow(handle, mac = false) {
       if (command === "credential_load") return null;
       return handle(command, args);
     },
-    { runnerKeys: true, mac },
+    { runnerKeys: true, mac, prepareWindow },
   );
 }
 
@@ -1158,6 +1164,53 @@ test("macOS login is independent of key storage and recovery is limited to eligi
     assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
       { kind: "diagnostic", input: { resumeId: id } },
     ]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("a stalled keychain read releases the form and late credentials are ignored", async () => {
+  let timeout, complete;
+  const requests = [];
+  const dom = await runnerWindow(
+    async (command, args) => {
+      if (command === "runner_credential_load")
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      if (command === "companion_request") {
+        requests.push(args.operation);
+        return { data: [], sections: [] };
+      }
+    },
+    false,
+    (win) => {
+      const original = win.setTimeout.bind(win);
+      win.setTimeout = (callback, ms, ...args) => {
+        if (ms === 30000) {
+          timeout = callback;
+          return 0;
+        }
+        return original(callback, ms, ...args);
+      };
+    },
+  );
+  try {
+    const panel = () => dom.window.document.querySelector(".runner-panel");
+    await until(() => timeout && complete);
+    timeout();
+    await until(() => panel().querySelector('[type="url"]:enabled'));
+    changeRunnerField(
+      panel().querySelector('[type="url"]'),
+      "https://manual.example",
+    );
+    complete({ origin: runnerServer, token: "ignored", resume: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(
+      panel().querySelector('[type="url"]').value,
+      "https://manual.example",
+    );
+    assert.deepEqual(requests, []);
   } finally {
     dom.window.close();
   }
