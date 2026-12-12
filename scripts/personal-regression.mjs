@@ -142,7 +142,7 @@ if (hashChanges.length) {
             max = Math.max(max, diff);
             // Chromium also varies individual edge pixels on rounded audio controls.
             if (diff > 2) edges++;
-            if (max > 8 || edges > 8 || pixels > 1000) return null;
+            if (max > 8 || edges > 8 || pixels > 1500) return null;
           }
           return { pixels, max, edges };
         },

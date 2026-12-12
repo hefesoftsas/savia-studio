@@ -76,7 +76,7 @@ uses intercepted responses. It never submits a real reservation. Review
 Compare only under the same Chromium, fonts and viewport settings. Keep the baseline PNGs
 beside their report. The comparator checks SHA-256 first. For a mismatch,
 it verifies the reference image against the saved hash and compares decoded
-pixels. It records rounding differences separately when at most 1,000 pixels
+pixels. It records rounding differences separately when at most 1,500 pixels
 differ by at most two levels per channel on a 0–255 scale, allowing up to
 eight of those pixels to differ by up to eight levels for antialiased edges.
 Larger differences, missing or extra entries and dimension changes fail the run.
