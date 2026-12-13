@@ -1138,7 +1138,7 @@ async function executeNode(
       if (node.conflictPolicy === "update") {
         if (!Number.isSafeInteger(existing._version) || existing._version! < 1)
           throw new Error("Matched record has no safe version for update");
-        const updated = await updateRecord(
+        await updateRecord(
           db,
           run.workspace_id,
           node.collection,
@@ -1149,7 +1149,6 @@ async function executeNode(
             checkpoint: nativeCheckpoint(existing.id),
           },
         );
-        await transaction(db, [g.start, ...finish(updated)]);
       } else {
         await transaction(db, [g.start, ...finish(existing)]);
       }
@@ -1170,7 +1169,7 @@ async function executeNode(
       if (node.conflictPolicy === "update") {
         if (!Number.isSafeInteger(winner._version) || winner._version! < 1)
           throw new Error("Matched record has no safe version for update");
-        const updated = await updateRecord(
+        await updateRecord(
           db,
           run.workspace_id,
           node.collection,
@@ -1181,7 +1180,6 @@ async function executeNode(
             checkpoint: nativeCheckpoint(winner.id),
           },
         );
-        await transaction(db, [g.start, ...finish(updated)]);
       } else {
         await transaction(db, [g.start, ...finish(winner)]);
       }
