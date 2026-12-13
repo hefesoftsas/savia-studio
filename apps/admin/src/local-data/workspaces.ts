@@ -1,4 +1,5 @@
-import Dexie from "dexie";
+import { startCatalogRead, type MetadataRead } from "./catalog-read";
+import { getSessionGeneration } from "@/auth/session-scope";
 import type { AuthSession } from "@/auth/auth-session";
 import type { ApiClient } from "@/api/api-client";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
@@ -15,7 +16,6 @@ export type LocalWorkspace = Awaited<
   ReturnType<ReturnType<typeof createWorkspaceManager>["open"]>
 >;
 export type CachedRecordsPreparation = "ready" | "invalidated" | "unavailable";
-const revalidatedWorkspaceMetadata = new Map<string, number>();
 
 export function createWorkspaceManager(
   session: AuthSession,
@@ -27,62 +27,84 @@ export function createWorkspaceManager(
     store: Awaited<ReturnType<typeof openLocalStore>>;
   }>();
   let generation = 0;
+  const revalidatedMetadata = new Map<string, MetadataRead>();
   const principalScope = async () => {
     const identity = await session.getIdentity();
+    if (identity?.id == null || !String(identity.id).trim())
+      throw new Error("No se pudo verificar la identidad.");
     return JSON.stringify([environment, String(identity.id)]);
   };
+  const workspaceScope = async (apiBasePath: string) => {
+    const expected = generation;
+    const owner = getSessionGeneration();
+    const [principal, permissions] = await Promise.all([
+      principalScope(),
+      session.getPermissions(),
+    ]);
+    const current = () =>
+      expected === generation && owner === getSessionGeneration();
+    if (!current()) throw new Error("La sesión cambió.");
+    const scope = JSON.stringify([principal, apiBasePath, permissions]);
+    return { scope, principal, permissions, current, expected, owner };
+  };
   return {
-    async cachedMetadata<T>(name: string, load: () => Promise<T>): Promise<T> {
-      const scope = await principalScope();
-      const key = `${scope}:${name}`;
+    async cachedMetadata<T>(
+      apiBasePath: string,
+      load: (signal: AbortSignal) => Promise<T>,
+      signal?: AbortSignal,
+    ): Promise<T> {
+      // The sidebar and the embedded Studio transport read the same endpoint.
+      const { scope, current } = await workspaceScope(apiBasePath);
+      const key = `${scope}:metadata:/api/objects`;
       const saved = await readWorkspaceMetadata<T>(key);
-      if (saved !== undefined) {
-        const lastRevalidated = revalidatedWorkspaceMetadata.get(key) ?? 0;
-        if (
-          navigator.onLine !== false &&
-          Date.now() - lastRevalidated > 60_000
-        ) {
-          revalidatedWorkspaceMetadata.set(key, Date.now());
-          void load()
-            .then((value) => writeWorkspaceMetadata(key, value))
-            .catch(() => undefined);
-        }
-        return saved;
-      }
-      try {
-        const value = await load();
-        await writeWorkspaceMetadata(key, value);
-        return value;
-      } catch (error) {
-        if (isOfflineError(error) && saved !== undefined) return saved;
-        throw error;
-      }
+      if (!current()) throw new Error("La sesión cambió.");
+      const refresh = async (shared: boolean) => {
+        const read: MetadataRead = { checkedAt: Date.now() };
+        revalidatedMetadata.set(key, read);
+        const valid = () => current() && revalidatedMetadata.get(key) === read;
+        const fetchCatalog = async (requestSignal: AbortSignal) => {
+          try {
+            const value = await load(requestSignal);
+            requestSignal.throwIfAborted();
+            if (!valid())
+              throw new DOMException("Studio metadata changed.", "AbortError");
+            await writeWorkspaceMetadata(key, value);
+            return value;
+          } catch (error) {
+            if (revalidatedMetadata.get(key) === read)
+              revalidatedMetadata.delete(key);
+            throw error;
+          }
+        };
+        return shared
+          ? startCatalogRead(read, fetchCatalog, valid, signal)
+          : fetchCatalog(signal ?? new AbortController().signal);
+      };
+      if (saved === undefined) return refresh(true);
+      const checkedAt = revalidatedMetadata.get(key)?.checkedAt ?? 0;
+      if (navigator.onLine !== false && Date.now() - checkedAt > 60_000)
+        void refresh(false).catch(() => undefined);
+      return saved;
     },
     async open(apiBasePath: string) {
-      const expected = generation;
-      const authorization = principalScope().then(async (principal) => ({
-        principal,
-        permissions: await session.getPermissions(),
-      }));
-      const [{ principal, permissions }, runtime] = await Promise.all([
-        authorization,
+      const [
+        { scope, principal, permissions, expected, owner, current },
+        runtime,
+      ] = await Promise.all([
+        workspaceScope(apiBasePath),
         loadLocalWorkspaceRuntime(),
       ]);
-      // Permission changes create a new authorized scope; old data is never reused.
-      const scope = JSON.stringify([principal, apiBasePath, permissions]);
+      if (!current()) throw new Error("La sesión cambió.");
       const { openLocalStore, createSyncCoordinator, createLocalTransport } =
         runtime;
       const store = await openLocalStore(scope);
-      if (expected !== generation) {
+      if (expected !== generation || owner !== getSessionGeneration()) {
         store.close();
         throw new Error("La sesión cambió.");
       }
       const network = createEmbeddedTransport(client, apiBasePath);
-      const coordinator = createSyncCoordinator(
-        store,
-        network,
-        String(JSON.parse(principal)[1]),
-      );
+      const principalId = String(JSON.parse(principal)[1]);
+      const coordinator = createSyncCoordinator(store, network, principalId);
       let closed = false;
       const opening = new Map<string, Promise<CachedRecordsPreparation>>();
       const hasCachedRecords = async (collection: string) => {
@@ -167,7 +189,19 @@ export function createWorkspaceManager(
         }
         await coordinator.syncNow(collection, force);
       };
+      const authorizationErrorOnOpen = await store
+        .authorizationError()
+        .catch((error) => {
+          store.close();
+          throw error;
+        });
+      if (expected !== generation || owner !== getSessionGeneration()) {
+        store.close();
+        throw new Error("La sesión cambió.");
+      }
       const workspace = {
+        authorizationErrorOnOpen,
+        principalId,
         store,
         scope,
         transport: createLocalTransport(
@@ -175,6 +209,7 @@ export function createWorkspaceManager(
           network,
           syncNow,
           coordinator.requestSync,
+          revalidatedMetadata,
         ),
         resolveBundle: async (mutationId: string, mode: "server" | "local") => {
           if (closed || expected !== generation)
@@ -193,18 +228,21 @@ export function createWorkspaceManager(
         },
       };
       active.add(workspace);
-      if (await store.authorizationError())
-        void syncNow().catch(() => undefined);
+      if (authorizationErrorOnOpen) void syncNow().catch(() => undefined);
       else coordinator.start();
       // Do not block local boot on a server request. First uncached read waits for sync.
       return workspace;
     },
     async clear() {
       generation++;
+      revalidatedMetadata.clear();
       for (const workspace of active) workspace.close();
       if (typeof indexedDB === "undefined") return;
       // Outboxes remain scoped and inaccessible to other principals. Never delete unsent work.
-      for (const name of await Dexie.getDatabaseNames().catch(() => [])) {
+      const names = await import("dexie")
+        .then(({ default: Dexie }) => Dexie.getDatabaseNames())
+        .catch(() => []);
+      for (const name of names) {
         if (!name.startsWith("savia-local-v1:")) continue;
         const scope = name.slice("savia-local-v1:".length);
         let matches = false;
@@ -230,6 +268,7 @@ export function createWorkspaceManager(
     },
     async forgetMetadata() {
       const scope = await principalScope();
+      revalidatedMetadata.clear();
       await removeWorkspacePluginMetadata(scope);
     },
   };

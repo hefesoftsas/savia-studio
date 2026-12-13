@@ -1,3 +1,7 @@
+import { RecordSyncRetry } from "@/local-data/record-sync-retry";
+import { canPreloadRoutes } from "@/route-preload";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getSessionGeneration } from "@/auth/session-scope";
 import { intlLocale, useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
@@ -14,6 +18,7 @@ import { RecordOriginLinks } from "./record-origin-links";
 import RecordLinks, {
   HorizontalScrollControls,
   recordLinkReadMeta,
+  recordLinkPageOptions,
   UnavailableHubSpotRelationsNotice,
   useDiscardUnavailableRecordLinkPages,
   useHorizontalScroll,
@@ -44,7 +49,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import {
   fieldEntries,
   R2_ATTACHMENT_TYPE,
@@ -166,6 +171,9 @@ function activityBody(
 export default function RecordDetail({
   object,
   record,
+  refreshError,
+  onRetryRead,
+  onPrepareEdit,
   onEdit,
   onDuplicate,
   onClose,
@@ -175,6 +183,9 @@ export default function RecordDetail({
 }: {
   object: StudioObject;
   record: StudioRecord;
+  refreshError?: Error | null;
+  onRetryRead?: () => void;
+  onPrepareEdit?: () => void;
   onEdit: (record: StudioRecord) => void;
   onDuplicate?: (record: StudioRecord) => void;
   onClose: () => void;
@@ -282,7 +293,7 @@ export default function RecordDetail({
     <UnavailableHubSpotRelationsNotice onRetry={retryRelationMetadata} />
   ) : null;
   const activity = useQuery({
-    enabled: !managedCustomer,
+    enabled: !managedCustomer && tab === "activity",
     queryKey: ["record-activity", object.name, record.id, activityPage],
     queryFn: () =>
       api<{ data: Activity[]; total: number }>(
@@ -406,6 +417,35 @@ export default function RecordDetail({
           (item) => item.id === "relations" || item.id.startsWith("relation:"),
         )?.id ?? tab)
       : tab;
+  const relationTimer = useRef<number | undefined>(undefined);
+  const cancelRelationHint = () => window.clearTimeout(relationTimer.current);
+  useEffect(
+    () => cancelRelationHint,
+    [relationRuntime, object.name, record.id],
+  );
+  function prepareRelation(tabId: string) {
+    cancelRelationHint();
+    if (
+      !tabId.startsWith("relation:") ||
+      managedCustomer ||
+      !capabilities.read ||
+      !canPreloadRoutes() ||
+      getSessionReadsPaused() ||
+      relationRuntime !== getStudioRuntime() ||
+      (relationRuntime.sessionGeneration !== undefined &&
+        relationRuntime.sessionGeneration !== getSessionGeneration())
+    )
+      return;
+    void client.prefetchQuery(
+      recordLinkPageOptions(
+        object.name,
+        record.id,
+        1,
+        false,
+        tabId.slice("relation:".length),
+      ),
+    );
+  }
   const detailTabScroll = useHorizontalScroll(
     detailTabs.map((item) => item.id).join("|"),
   );
@@ -598,6 +638,8 @@ export default function RecordDetail({
                 <Button
                   variant="outline"
                   size="sm"
+                  onFocus={onPrepareEdit}
+                  onPointerEnter={onPrepareEdit}
                   onClick={() => onEdit(current)}
                 >
                   <Pencil size={15} /> {t("Editar")}
@@ -611,8 +653,24 @@ export default function RecordDetail({
               ) : null}
             </div>
           </div>
+          {refreshError && onRetryRead && (
+            <OperationError error={refreshError} retry={onRetryRead} />
+          )}
           {duplicateError && !detailError && (
             <p role="alert">{duplicateError}</p>
+          )}
+          {capabilities.update && (
+            <RecordSyncRetry
+              collection={object.name}
+              id={record.id}
+              notice={t(
+                "El servidor rechazó el cambio. Tu edición sigue guardada en este dispositivo.",
+              )}
+              failedNotice={t(
+                "No se pudo reintentar el envío. Tu edición sigue en este dispositivo.",
+              )}
+              label={t("Reintentar")}
+            />
           )}
           <RecordOriginLinks record={current} />
         </DialogHeader>
@@ -627,7 +685,24 @@ export default function RecordDetail({
                   key={item.id}
                   type="button"
                   aria-current={activeTab === item.id ? "page" : undefined}
-                  onClick={() => setTab(item.id)}
+                  onPointerEnter={(event) => {
+                    if (
+                      event.pointerType === "touch" ||
+                      !item.id.startsWith("relation:")
+                    )
+                      return;
+                    cancelRelationHint();
+                    relationTimer.current = window.setTimeout(
+                      () => prepareRelation(item.id),
+                      100,
+                    );
+                  }}
+                  onPointerLeave={cancelRelationHint}
+                  onFocus={() => prepareRelation(item.id)}
+                  onClick={() => {
+                    cancelRelationHint();
+                    setTab(item.id);
+                  }}
                 >
                   <span>{item.label}</span>
                   {"count" in item && item.count !== undefined ? (

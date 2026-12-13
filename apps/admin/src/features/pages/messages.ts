@@ -1,5 +1,7 @@
+import { pagesSidebarMessages } from "./pages-sidebar-messages";
 import type { MessageCatalog } from "@/i18n/core";
 export const pagesMessages = {
+  ...pagesSidebarMessages,
   "Save link": ["Guardar enlace", "Save link", "Salvar link"],
   "Ticket summary private placeholder": [
     "El resumen de tickets solo está disponible para lectores conectados.",
@@ -29,7 +31,6 @@ export const pagesMessages = {
   "Assigned to": ["Asignado a", "Assigned to", "Atribuído a"],
   Unassigned: ["Sin asignar", "Unassigned", "Não atribuído"],
   Folder: ["Carpeta", "Folder", "Pasta"],
-  "New folder": ["Nueva carpeta", "New folder", "Nova pasta"],
   "Untitled folder": [
     "Carpeta sin título",
     "Untitled folder",
@@ -40,15 +41,7 @@ export const pagesMessages = {
     "Organize your pages and subfolders here.",
     "Organize suas páginas e subpastas aqui.",
   ],
-  "Folder empty": [
-    "Esta carpeta está vacía",
-    "This folder is empty",
-    "Esta pasta está vazia",
-  ],
   "Page actions": ["Opciones de la página", "Page options", "Opções da página"],
-  "Add inside": ["Añadir dentro", "Add inside", "Adicionar dentro"],
-  Expand: ["Expandir", "Expand", "Expandir"],
-  Collapse: ["Contraer", "Collapse", "Recolher"],
   "Page path": [
     "Ubicación de la página",
     "Page location",
@@ -60,19 +53,12 @@ export const pagesMessages = {
     "Notes, projects and documents, organized your way.",
     "Notas, projetos e documentos, organizados do seu jeito.",
   ],
-  "Add first": [
-    "Crea tu primera página",
-    "Create your first page",
-    "Crie sua primeira página",
-  ],
   "Inside folder": ["Contenido", "Contents", "Conteúdo"],
   "Search hint": [
     "Buscar por título o contenido…",
     "Search by title or content…",
     "Buscar por título ou conteúdo…",
   ],
-  Pages: ["Páginas", "Pages", "Páginas"],
-  "New page": ["Nueva página", "New page", "Nova página"],
   Untitled: ["Sin título", "Untitled", "Sem título"],
   "Search pages": [
     "Buscar páginas y contenido",
@@ -328,9 +314,7 @@ export const pagesMessages = {
     "Export as Markdown",
     "Exportar como Markdown",
   ],
-  Reload: ["Volver a abrir", "Reopen", "Reabrir"],
   Close: ["Cerrar", "Close", "Fechar"],
-  Cancel: ["Cancelar", "Cancel", "Cancelar"],
   Save: ["Guardar", "Save", "Salvar"],
   Reader: ["Lector", "Reader", "Leitor"],
   Editor: ["Editor", "Editor", "Editor"],
@@ -355,12 +339,6 @@ export const pagesMessages = {
     "No hay páginas que coincidan.",
     "No matching pages.",
     "Nenhuma página encontrada.",
-  ],
-  Loading: ["Cargando…", "Loading…", "Carregando…"],
-  Unavailable: [
-    "No se pudo cargar. Revisa tu conexión y permisos.",
-    "Could not load. Check your connection and permissions.",
-    "Não foi possível carregar. Verifique sua conexão e permissões.",
   ],
   Content: ["Contenido de la página", "Page content", "Conteúdo da página"],
   Write: [
@@ -428,13 +406,6 @@ export const pagesMessages = {
   ],
   Attachment: ["Imagen o archivo", "Image or file", "Imagem ou arquivo"],
   Download: ["Descargar", "Download", "Baixar"],
-  Delete: ["Eliminar página", "Delete page", "Excluir página"],
-  "Delete item": ["Eliminar", "Delete", "Excluir"],
-  "Delete hint": [
-    "Se eliminará esta página. Elimina primero sus subpáginas.",
-    "This page will be deleted. Delete its subpages first.",
-    "Esta página será excluída. Exclua suas subpáginas primeiro.",
-  ],
   "Unsaved leave": [
     "Hay cambios sin guardar. Descarga el borrador antes de salir.",
     "There are unsaved changes. Download the draft before leaving.",

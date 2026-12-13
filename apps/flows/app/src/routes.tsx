@@ -1,75 +1,176 @@
-import Building2 from "lucide-react/icons/building-2";
-import Mail from "lucide-react/icons/mail";
-import User from "lucide-react/icons/user";
 import React from "react";
 import type { RouteObject, RouterState } from "react-router";
-import { Navigate } from "react-router";
 
-import { AdminProtectedRoute } from "./components/admin-protected-route";
 import { HeadSeo } from "./components/head-seo";
-import { AdminLayout } from "./components/layouts/admin-layout";
 import { AppLayout } from "./components/layouts/app-layout";
 import { OrgLayout } from "./components/org-layout";
 import { OrgRedirect } from "./components/org-redirect";
 import { ProtectedRoute } from "./components/protected-route";
-import { AdminDashboardPage } from "./pages/admin/admin-dashboard-page";
-import { AdminDatabasesPage } from "./pages/admin/admin-databases-page";
-import { AdminDatasetsPage } from "./pages/admin/admin-datasets-page";
-
-import { AdminEmailsPage } from "./pages/admin/admin-emails-page";
-import { AdminExecutionDetailPage } from "./pages/admin/admin-execution-detail-page";
-import { AdminExecutionsPage } from "./pages/admin/admin-executions-page";
-import { AdminGenerationsPage } from "./pages/admin/admin-generations-page";
-import { AdminOrganizationDetailPage } from "./pages/admin/admin-organization-detail-page";
-import { AdminOrganizationsPage } from "./pages/admin/admin-organizations-page";
-import { AdminQueuesPage } from "./pages/admin/admin-queues-page";
-import { AdminStuckUsersPage } from "./pages/admin/admin-stuck-users-page";
-import { AdminSupportPage } from "./pages/admin/admin-support-page";
-import { AdminUserDetailPage } from "./pages/admin/admin-user-detail-page";
-import { AdminUsersPage } from "./pages/admin/admin-users-page";
-import { AdminWorkflowDetailPage } from "./pages/admin/admin-workflow-detail-page";
-import { AdminWorkflowsPage } from "./pages/admin/admin-workflows-page";
-import { ApiKeysPage } from "./pages/api-keys-page";
-import { BillingPage } from "./pages/billing-page";
-import { BriefPage } from "./pages/brief-page";
-import { BotDiscordDetailPage } from "./pages/bot-discord-detail-page";
-import { BotSlackDetailPage } from "./pages/bot-slack-detail-page";
-import { BotTelegramDetailPage } from "./pages/bot-telegram-detail-page";
-import { BotWhatsAppDetailPage } from "./pages/bot-whatsapp-detail-page";
-import { BotsPage } from "./pages/bots-page";
+import { Spinner } from "./components/ui/spinner";
 import { DashboardPage } from "./pages/dashboard-page";
-import { DatabaseConsolePage } from "./pages/database-console-page";
-import { DatabaseExplorerPage } from "./pages/database-explorer-page";
-import { DatabasesPage } from "./pages/databases-page";
-import { DatasetDetailPage } from "./pages/dataset-detail-page";
-import { DatasetsPage } from "./pages/datasets-page";
 
-import { EditorPage } from "./pages/editor-page";
-import { EmailInboxPage } from "./pages/email-inbox-page";
-import { EmailsPage } from "./pages/emails-page";
-import { ExecutionDetailPage } from "./pages/execution-detail-page";
-import { ExecutionsPage } from "./pages/executions-page";
-import { FeedbackFormPage } from "./pages/feedback-form-page";
-import { FeedbackPage } from "./pages/feedback-page";
-import { FormPage } from "./pages/form-page";
-import { FormTriggerPage } from "./pages/form-trigger-page";
-import { IntegrationsPage } from "./pages/integrations-page";
-import { InvitationsPage } from "./pages/invitations-page";
-import { MembersPage } from "./pages/members-page";
-import { NotFoundPage } from "./pages/not-found-page";
-import { OrganizationsPage } from "./pages/organizations-page";
-import { PlaygroundExecutePage } from "./pages/playground-execute-page";
-import { PlaygroundPage } from "./pages/playground-page";
-import { ProfilePage } from "./pages/profile-page";
-import { QueuesPage } from "./pages/queues-page";
-import { SchemasPage } from "./pages/schemas-page";
-import { SecretsPage } from "./pages/secrets-page";
-import { TemplateDetailPage } from "./pages/template-detail-page";
-import { TemplatePreviewPage } from "./pages/template-preview-page";
-import { TemplateTryPage } from "./pages/template-try-page";
-import { TemplatesPage } from "./pages/templates-page";
-import { WorkflowsPage } from "./pages/workflows-page";
-import { NativeWorkflowEditorPage } from "./features/native-flows/native-workflow-editor-page";
+import {
+  loadWorkflowsPage,
+  getLoadedWorkflowsPage,
+  getLoadedTemplatesPage,
+  loadTemplatesPage,
+} from "./pages/workflows-loader";
+
+// Keep the dashboard eager. Other pages load inside their existing guards
+// and layouts, so an unauthorized route never mounts its page component.
+function lazyPage<K extends string>(
+  load: () => Promise<Record<K, React.ComponentType>>,
+  name: K,
+) {
+  const Page = React.lazy<React.ComponentType>(async () => ({
+    default: (await load())[name],
+  }));
+  return function DeferredPage() {
+    return (
+      <React.Suspense
+        fallback={
+          <div
+            role="status"
+            className="flex flex-1 items-center justify-center gap-2 p-6"
+          >
+            <Spinner aria-hidden="true" />
+            Loading...
+          </div>
+        }
+      >
+        <Page />
+      </React.Suspense>
+    );
+  };
+}
+
+const ApiKeysPage = lazyPage(
+  () => import("./pages/api-keys-page"),
+  "ApiKeysPage",
+);
+const BriefPage = lazyPage(() => import("./pages/brief-page"), "BriefPage");
+const BotDiscordDetailPage = lazyPage(
+  () => import("./pages/bot-discord-detail-page"),
+  "BotDiscordDetailPage",
+);
+const BotSlackDetailPage = lazyPage(
+  () => import("./pages/bot-slack-detail-page"),
+  "BotSlackDetailPage",
+);
+const BotTelegramDetailPage = lazyPage(
+  () => import("./pages/bot-telegram-detail-page"),
+  "BotTelegramDetailPage",
+);
+const BotWhatsAppDetailPage = lazyPage(
+  () => import("./pages/bot-whatsapp-detail-page"),
+  "BotWhatsAppDetailPage",
+);
+const BotsPage = lazyPage(() => import("./pages/bots-page"), "BotsPage");
+const DatabaseConsolePage = lazyPage(
+  () => import("./pages/database-console-page"),
+  "DatabaseConsolePage",
+);
+const DatabaseExplorerPage = lazyPage(
+  () => import("./pages/database-explorer-page"),
+  "DatabaseExplorerPage",
+);
+const DatabasesPage = lazyPage(
+  () => import("./pages/databases-page"),
+  "DatabasesPage",
+);
+const DatasetDetailPage = lazyPage(
+  () => import("./pages/dataset-detail-page"),
+  "DatasetDetailPage",
+);
+const DatasetsPage = lazyPage(
+  () => import("./pages/datasets-page"),
+  "DatasetsPage",
+);
+const EditorPage = lazyPage(() => import("./pages/editor-page"), "EditorPage");
+const EmailInboxPage = lazyPage(
+  () => import("./pages/email-inbox-page"),
+  "EmailInboxPage",
+);
+const EmailsPage = lazyPage(() => import("./pages/emails-page"), "EmailsPage");
+const ExecutionDetailPage = lazyPage(
+  () => import("./pages/execution-detail-page"),
+  "ExecutionDetailPage",
+);
+const ExecutionsPage = lazyPage(
+  () => import("./pages/executions-page"),
+  "ExecutionsPage",
+);
+const FeedbackFormPage = lazyPage(
+  () => import("./pages/feedback-form-page"),
+  "FeedbackFormPage",
+);
+const FeedbackPage = lazyPage(
+  () => import("./pages/feedback-page"),
+  "FeedbackPage",
+);
+const FormPage = lazyPage(() => import("./pages/form-page"), "FormPage");
+const FormTriggerPage = lazyPage(
+  () => import("./pages/form-trigger-page"),
+  "FormTriggerPage",
+);
+const IntegrationsPage = lazyPage(
+  () => import("./pages/integrations-page"),
+  "IntegrationsPage",
+);
+const NotFoundPage = lazyPage(
+  () => import("./pages/not-found-page"),
+  "NotFoundPage",
+);
+const PlaygroundExecutePage = lazyPage(
+  () => import("./pages/playground-execute-page"),
+  "PlaygroundExecutePage",
+);
+const PlaygroundPage = lazyPage(
+  () => import("./pages/playground-page"),
+  "PlaygroundPage",
+);
+const QueuesPage = lazyPage(() => import("./pages/queues-page"), "QueuesPage");
+const SchemasPage = lazyPage(
+  () => import("./pages/schemas-page"),
+  "SchemasPage",
+);
+const SecretsPage = lazyPage(
+  () => import("./pages/secrets-page"),
+  "SecretsPage",
+);
+const TemplateDetailPage = lazyPage(
+  () => import("./pages/template-detail-page"),
+  "TemplateDetailPage",
+);
+const TemplatePreviewPage = lazyPage(
+  () => import("./pages/template-preview-page"),
+  "TemplatePreviewPage",
+);
+const TemplateTryPage = lazyPage(
+  () => import("./pages/template-try-page"),
+  "TemplateTryPage",
+);
+const DeferredTemplatesPage = lazyPage(loadTemplatesPage, "TemplatesPage");
+function TemplatesPage() {
+  const [Page] = React.useState(
+    () => getLoadedTemplatesPage() ?? DeferredTemplatesPage,
+  );
+  return <Page />;
+}
+const DeferredWorkflowsPage = lazyPage(loadWorkflowsPage, "WorkflowsPage");
+function WorkflowsPage() {
+  // A resolved import still suspends on the first lazy render. Keep the
+  // initial component stable so a cold page never remounts after loading.
+  const [Page] = React.useState(
+    () => getLoadedWorkflowsPage() ?? DeferredWorkflowsPage,
+  );
+  return <Page />;
+}
+
+const NativeWorkflowEditorPage = lazyPage(
+  () => import("./features/native-flows/native-workflow-editor-page"),
+  "NativeWorkflowEditorPage",
+);
 
 export interface RouteHandle {
   head?:
@@ -87,30 +188,8 @@ export type AppRouteObject = RouteObject & {
   handle?: RouteHandle;
 };
 
-const settingsSidebarItems = [
-  {
-    items: [
-      {
-        title: "Profile",
-        url: "/settings/profile",
-        icon: User,
-      },
-      {
-        title: "Organizations",
-        url: "/settings/organizations",
-        icon: Building2,
-      },
-      {
-        title: "Invitations",
-        url: "/settings/invitations",
-        icon: Mail,
-      },
-    ],
-  },
-];
-
-const footerItems = [];
-
+// Keep standalone administration, billing and membership code out of
+// the embedded bundle. Retain the boundary below for future route additions.
 export const routes: AppRouteObject[] = (
   [
     {
@@ -129,251 +208,6 @@ export const routes: AppRouteObject[] = (
           </main>
         </AppLayout>
       ),
-    },
-    {
-      path: "/settings",
-      element: <Navigate to="/settings/profile" replace />,
-    },
-    {
-      path: "/settings/profile",
-      element: (
-        <AppLayout
-          sidebar={{
-            title: "Settings",
-            groups: settingsSidebarItems,
-            footerItems: footerItems,
-          }}
-        >
-          <ProtectedRoute>
-            <ProfilePage />
-          </ProtectedRoute>
-        </AppLayout>
-      ),
-      handle: { head: <HeadSeo title="Profile - Settings - Savia Flows" /> },
-    },
-    // Admin routes
-    {
-      path: "/admin",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminDashboardPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Admin Dashboard - Savia Flows" /> },
-    },
-    {
-      path: "/admin/users",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminUsersPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Users - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/onboarding",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminStuckUsersPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: {
-        head: <HeadSeo title="Stuck in Funnel - Admin - Savia Flows" />,
-      },
-    },
-    {
-      path: "/admin/users/:userId",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminUserDetailPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="User Details - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/organizations",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminOrganizationsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Organizations - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/organizations/:organizationId",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminOrganizationDetailPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: {
-        head: <HeadSeo title="Organization Details - Admin - Savia Flows" />,
-      },
-    },
-    {
-      path: "/admin/workflows",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminWorkflowsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Workflows - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/workflows/:workflowId",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminWorkflowDetailPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: {
-        head: <HeadSeo title="Workflow Details - Admin - Savia Flows" />,
-      },
-    },
-
-    {
-      path: "/admin/executions",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminExecutionsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Executions - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/generations",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminGenerationsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Generations - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/executions/:executionId",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminExecutionDetailPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: {
-        head: <HeadSeo title="Execution Details - Admin - Savia Flows" />,
-      },
-    },
-    {
-      path: "/admin/emails",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminEmailsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Emails - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/support",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminSupportPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Support - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/queues",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminQueuesPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Queues - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/datasets",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminDatasetsPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Datasets - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/admin/databases",
-      element: (
-        <AdminLayout>
-          <AdminProtectedRoute>
-            <AdminDatabasesPage />
-          </AdminProtectedRoute>
-        </AdminLayout>
-      ),
-      handle: { head: <HeadSeo title="Databases - Admin - Savia Flows" /> },
-    },
-    {
-      path: "/org",
-      element: <OrgRedirect to="/org/:organizationId/dashboard" />,
-    },
-    {
-      path: "/settings/organizations",
-      element: (
-        <AppLayout
-          sidebar={{
-            title: "Settings",
-            groups: settingsSidebarItems,
-            footerItems: footerItems,
-          }}
-        >
-          <ProtectedRoute>
-            <OrganizationsPage />
-          </ProtectedRoute>
-        </AppLayout>
-      ),
-      handle: { head: <HeadSeo title="Organizations - Savia Flows" /> },
-    },
-    {
-      path: "/settings/invitations",
-      element: (
-        <AppLayout
-          sidebar={{
-            title: "Settings",
-            groups: settingsSidebarItems,
-            footerItems: footerItems,
-          }}
-        >
-          <ProtectedRoute>
-            <InvitationsPage />
-          </ProtectedRoute>
-        </AppLayout>
-      ),
-      handle: { head: <HeadSeo title="Invitations - Savia Flows" /> },
     },
     {
       path: "/org/:organizationId/dashboard",
@@ -530,10 +364,6 @@ export const routes: AppRouteObject[] = (
       element: <OrgRedirect to="/org/:organizationId/api-keys" />,
     },
     {
-      path: "/members",
-      element: <OrgRedirect to="/org/:organizationId/members" />,
-    },
-    {
       path: "/org/:organizationId/api-keys",
       element: (
         <OrgLayout title="Settings">
@@ -543,34 +373,6 @@ export const routes: AppRouteObject[] = (
         </OrgLayout>
       ),
       handle: { head: <HeadSeo title="API Keys - Settings - Savia Flows" /> },
-    },
-    {
-      path: "/billing",
-      element: <OrgRedirect to="/org/:organizationId/billing" />,
-    },
-    {
-      path: "/org/:organizationId/billing",
-      element: (
-        <OrgLayout title="Settings">
-          <ProtectedRoute>
-            <BillingPage />
-          </ProtectedRoute>
-        </OrgLayout>
-      ),
-      handle: { head: <HeadSeo title="Billing - Settings - Savia Flows" /> },
-    },
-    {
-      path: "/org/:organizationId/members",
-      element: (
-        <OrgLayout title="Organization Members">
-          <ProtectedRoute>
-            <MembersPage />
-          </ProtectedRoute>
-        </OrgLayout>
-      ),
-      handle: {
-        head: <HeadSeo title="Members - Organization - Savia Flows" />,
-      },
     },
     {
       path: "/secrets",

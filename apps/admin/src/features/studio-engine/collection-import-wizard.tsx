@@ -30,7 +30,7 @@ import {
   Link2,
   FolderTree,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import { api } from "./api";
 import {
   parseSpreadsheetFile,

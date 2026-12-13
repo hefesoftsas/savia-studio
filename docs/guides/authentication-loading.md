@@ -18,6 +18,22 @@ their usual entry flows. On the first identity verification, the optional
 profile-photo request runs alongside the identity request and the profile still
 waits for proof of identity.
 
+## Admin navigation
+
+When opening My Day with an access token, Admin starts loading its page code
+alongside widget preferences. Inside the authenticated layout, focusing or
+pressing an internal link starts loading the destination module. Hovering with
+a mouse or pen does the same after 90 ms. Moving across links cancels the
+pending timer. These hints are skipped offline, in data saver mode and on
+connections reported as 2G or slower.
+
+Navigation shares an in-flight import. A prepared page renders immediately
+without a module loading screen. A failed preload can be retried on navigation.
+Only page code is prepared. Access checks, data reads and nested editors
+keep their existing loading and recovery behavior.
+
+## OAuth form
+
 OAuth keeps its form mounted while a request is pending. It shows the loading
 state until navigation begins, or restores the form when credentials fail,
 second-factor input is needed, or MFA enrollment requires another step. Existing
@@ -253,3 +269,41 @@ triggers session cleanup, the API reuses the single `admin_oauth_session_origins
 lookup instead of issuing a redundant `DELETE` write when no row exists, and
 cancels unconsumed internal Auth service response streams. Deployment
 unavailability must not sign users out permanently.
+
+## Studio query ownership
+
+After access is confirmed, Studio can use the authorized catalog immediately
+within its existing 30-second lifetime. The client, session generation and
+logout state must match. An invalidation discards the catalog.
+
+The local workspace verifies identity and permissions in parallel and rejects
+a principal change during opening. Studio uses the same verified principal
+for the replica and its in-memory query cache. No local workspace opens
+without an identity. Standalone transports verify the owner independently.
+If that verification fails, a temporary query owner prevents the next mount
+from reusing those rows even in the same session generation.
+
+The sidebar and Studio use the same IndexedDB object catalog only for an
+exact match on environment, principal, API path and permissions. Legacy
+navigation entries without the permission scope are ignored. A cold,
+offline browser with only a legacy entry needs one authorized online
+read to populate the scoped catalog. The existing one-minute background
+revalidation window is shared inside a workspace manager. When the sidebar
+has already started a cold catalog read, a matching default Studio catalog
+GET can join it until it settles. Each subscriber can leave independently.
+The last cancellation aborts the fetch. A reported access denial cancels
+the shared read for both consumers. Explicit
+`no-store` checks, live updates and reconnects still reach the server.
+A newer read, session replacement or object mutation supersedes an older
+pending sidebar response before it can repopulate the catalog.
+
+Synchronous session checks share one IndexedDB profile read per session
+generation. Sharing ends at the next microtask. A later entry reads storage
+again and offline fallback always rechecks the revocation marker.
+
+Studio also matches the full local replica scope, including the API path and
+permissions, before reusing queries or bootstrap state. Opening a blocked
+replica clears the retained tenant client and shows the access warning on
+the first render. Only an authenticated tenant manifest with a matching
+principal can resume that replica. Bootstrap responses arriving after
+unmount cannot mark the next workspace as ready.

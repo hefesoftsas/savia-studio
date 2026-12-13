@@ -492,3 +492,220 @@ it("adopts a legacy hydrated replica with no revision on its first empty pull", 
     adopted.dataRevision,
   );
 });
+
+it("batches initial snapshot writes and only refreshes reads when complete", async () => {
+  const s = await open();
+  const get = vi.spyOn(s.db.records, "get");
+  const put = vi.spyOn(s.db.records, "bulkPut");
+  const changes = vi.fn();
+  const unsubscribe = s.subscribeQueryChanges(changes);
+  try {
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledOnce());
+    changes.mockClear();
+    await s.applyPull("people", {
+      documents: Array.from({ length: 250 }, (_, i) =>
+        doc(String(i), "Person " + i),
+      ),
+      cursor: "1",
+      hasMore: true,
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(put.mock.calls.map(([rows]) => rows.length)).toEqual([
+      50, 50, 50, 50, 50,
+    ]);
+    expect(await s.db.records.count()).toBe(250);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(changes).not.toHaveBeenCalled();
+    await s.applyPull("people", {
+      documents: [doc("1", "Latest", 2)],
+      cursor: "2",
+      hasMore: false,
+    });
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledOnce());
+    expect((await s.get("people", "1"))?.name).toBe("Latest");
+    expect((await s.db.syncState.get("people"))?.hydrated).toBe(true);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("batches a pull disjoint from pending edits without losing those edits", async () => {
+  const s = await open();
+  await s.mutate("people", "create", "mine", { name: "Draft" });
+  const pending = await s.db.outbox.toArray();
+  const bulk = vi.spyOn(s.db.records, "bulkPut");
+  const read = vi.spyOn(s.db.records, "get");
+  const documents = Array.from({ length: 250 }, (_, i) =>
+    doc(String(i), "From server"),
+  );
+  await s.applyPull("people", { documents, cursor: "first", hasMore: true });
+  expect(bulk).toHaveBeenCalledTimes(5);
+  expect(read).not.toHaveBeenCalled();
+  expect(await s.get("people", "mine")).toMatchObject({ name: "Draft" });
+  expect(await s.db.outbox.toArray()).toEqual(pending);
+  expect(await s.get("people", "249")).toEqual(documents[249]);
+  expect(await s.db.syncState.get("people")).toMatchObject({
+    cursor: "first",
+    hydrated: false,
+  });
+  await s.applyPull("people", {
+    documents: [doc("mine", "Other")],
+    cursor: "next",
+    hasMore: false,
+  });
+  expect(bulk).toHaveBeenCalledTimes(5);
+  expect(await s.get("people", "mine")).toMatchObject({ name: "Draft" });
+});
+
+it("reads collection metadata once inside each local write transaction", async () => {
+  const s = await open();
+  const read = vi.spyOn(s.db.collections, "get");
+  await s.mutate("people", "create", "mine", { name: "Draft" });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(await s.db.outbox.count()).toBe(1);
+});
+
+it("rolls back a disjoint pull and its cursor if indexing fails while another collection has a draft", async () => {
+  const s = await open();
+  const people = (await s.db.collections.get("people"))!;
+  await s.refreshManifest([people, { ...people, name: "notes" }]);
+  await s.mutate("notes", "create", "same-id", { name: "Keep" });
+  await s.applyPull("people", {
+    documents: [doc("same-id", "Before")],
+    cursor: "before",
+    hasMore: true,
+  });
+  const prior = await s.db.syncState.get("people");
+  const bulk = vi.spyOn(s.db.records, "bulkPut");
+  s.db.records.hook("creating", (_key, row) => {
+    if (row.id === "fail") throw new Error("Write rejected");
+  });
+  await expect(
+    s.applyPull("people", {
+      documents: [
+        doc("same-id", "After", 2),
+        ...Array.from({ length: 50 }, (_, i) => doc(String(i), "New")),
+        doc("fail", "Fail"),
+      ],
+      cursor: "after",
+      hasMore: false,
+    }),
+  ).rejects.toThrow("Write rejected");
+  expect(bulk).toHaveBeenCalledTimes(2);
+  expect(await s.get("people", "0")).toBeUndefined();
+  expect(await s.get("people", "same-id")).toEqual(doc("same-id", "Before"));
+  expect(await s.get("notes", "same-id")).toMatchObject({ name: "Keep" });
+  expect(await s.db.syncState.get("people")).toEqual(prior);
+  expect(await s.db.outbox.count()).toBe(1);
+});
+
+it("reads the prior manifest once and writes only changed definitions", async () => {
+  const s = await open();
+  const people = (await s.db.collections.toArray())[0]!;
+  const manifest = Array.from({ length: 100 }, (_, i) => ({
+    ...people,
+    name: "items_" + i,
+  }));
+  await s.refreshManifest(manifest);
+  const scan = vi.spyOn(s.db.collections, "toArray");
+  const clear = vi.spyOn(s.db.collections, "clear");
+  const put = vi.spyOn(s.db.collections, "bulkPut");
+  await s.refreshManifest(structuredClone(manifest).reverse());
+  expect(scan).toHaveBeenCalledOnce();
+  expect(clear).not.toHaveBeenCalled();
+  expect(put).not.toHaveBeenCalled();
+
+  const updated = {
+    ...manifest[1]!,
+    latestSequence: 42,
+    object: { ...people.object, label: "Renamed" },
+  };
+  await s.refreshManifest([updated, ...manifest.slice(2)]);
+  expect(put).toHaveBeenCalledExactlyOnceWith([updated]);
+  expect(await s.db.collections.get("items_0")).toBeUndefined();
+  expect(await s.db.collections.get(updated.name)).toEqual(updated);
+  expect(await s.db.collections.count()).toBe(99);
+});
+
+it("reads sync status and recovery data once without loading records", async () => {
+  const s = await open();
+  await s.mutate("people", "create", "a", { name: "First" });
+  await s.mutate("people", "create", "b", { name: "Second" });
+  const [first, second] = await s.db.outbox.toArray();
+  await s.db.outbox.update(first.mutationId, { state: "conflict" });
+  await s.db.outbox.update(second.mutationId, {
+    state: "error",
+    quarantined: true,
+  });
+  await s.db.syncState.bulkPut([
+    { collection: "$sync", hydrated: false, lastSyncedAt: 123 },
+    {
+      collection: "$authorization",
+      hydrated: false,
+      authorizationError: "revoked",
+    },
+  ]);
+  s.setSyncing(true);
+  s.setSyncError("offline");
+  const expected = await s.status();
+  const reads = [
+    s.db.outbox,
+    s.db.syncState,
+    s.db.collections,
+    s.db.conflicts,
+  ].map((table) => vi.spyOn(table, "toArray"));
+  const point = vi.spyOn(s.db.syncState, "get");
+  const count = vi.spyOn(s.db.records, "count");
+  const snapshot = await s.syncSnapshot();
+  expect(snapshot.status).toEqual(expected);
+  expect(snapshot.status).toMatchObject({
+    conflicts: 1,
+    errors: 0,
+    pending: 0,
+    authorizationError: "revoked",
+    lastSyncedAt: 123,
+    syncing: true,
+    syncError: "offline",
+  });
+  for (const read of reads) expect(read).toHaveBeenCalledTimes(1);
+  expect(point).not.toHaveBeenCalled();
+  expect(count).not.toHaveBeenCalled();
+});
+
+it("observes status commits from another connection only in the same scope", async () => {
+  const s = await open();
+  const peer = await open(s.scope);
+  const other = await open();
+  const changed = vi.fn();
+  const stop = s.subscribeSyncStatus(changed);
+  try {
+    await other.mutate("people", "create", "a", { name: "Other" });
+    await peer.db.records.put({
+      collection: "people",
+      id: "a",
+      document: doc("a", "Server"),
+    });
+    expect(changed).not.toHaveBeenCalled();
+    await peer.db.conflicts.put({
+      mutationId: "m",
+      collection: "people",
+      id: "a",
+      error: "Conflict",
+    });
+    expect(changed).toHaveBeenCalledTimes(1);
+    await peer.db.syncState.put({
+      collection: "$authorization",
+      hydrated: false,
+      authorizationError: "revoked",
+    });
+    expect(changed).toHaveBeenCalledTimes(2);
+    s.setSyncing(true);
+    expect(changed).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+    peer.close();
+  }
+  await s.db.conflicts.clear();
+  s.setSyncing(false);
+  expect(changed).toHaveBeenCalledTimes(3);
+});

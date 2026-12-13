@@ -116,3 +116,32 @@ index 0b8968125245cc234edaf19dda38b841925e927a..883af4d3dd35c4403f95fd3ed3b781b4
          data,
          queryModifiers,
          total,
+diff --git a/dist/export/defaultExporter.js b/dist/export/defaultExporter.js
+--- a/dist/export/defaultExporter.js
++++ b/dist/export/defaultExporter.js
+@@ -1,4 +1,6 @@
+-import jsonExport from 'jsonexport/dist/index.js';
+ import { downloadCSV } from "./downloadCSV.js";
+-export const defaultExporter = (data, _, __, resource) => jsonExport(data, (err, csv) => downloadCSV(csv, resource));
++export const defaultExporter = async (data, _, __, resource) => {
++    const { default: jsonExport } = await import('jsonexport/dist/index.js');
++    downloadCSV(await jsonExport(data), resource);
++};
+ //# sourceMappingURL=defaultExporter.js.map
+\ No newline at end of file
+diff --git a/src/export/defaultExporter.ts b/src/export/defaultExporter.ts
+--- a/src/export/defaultExporter.ts
++++ b/src/export/defaultExporter.ts
+@@ -1,7 +1,7 @@
+-import jsonExport from 'jsonexport/dist/index.js';
+-
+ import { downloadCSV } from './downloadCSV';
+ import { Exporter } from '../types';
+-
++
+-export const defaultExporter: Exporter = (data, _, __, resource) =>
+-    jsonExport(data, (err, csv) => downloadCSV(csv, resource));
++export const defaultExporter: Exporter = async (data, _, __, resource) => {
++    const { default: jsonExport } = await import('jsonexport/dist/index.js');
++    downloadCSV(await jsonExport(data), resource);
++};

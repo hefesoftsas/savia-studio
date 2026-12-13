@@ -41,13 +41,16 @@ const relation = {
   targetField: "id",
   version: 1,
 };
-function mount(onSave: any, onSaved = vi.fn(), values = {}) {
+function mount(
+  onSave: any,
+  onSaved = vi.fn(),
+  values = {},
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  }),
+) {
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <CollectionRecordForm
         object={object}
         values={values}
@@ -107,6 +110,38 @@ it("shows a client selector on creation and saves the link after the record", as
   expect(
     screen.queryByText("Relaciones", { exact: true }),
   ).not.toBeInTheDocument();
+});
+
+it("completes the save while relation query refreshes are still pending", async () => {
+  responses();
+  let finishRefresh!: () => void;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  vi.spyOn(client, "invalidateQueries").mockReturnValue(
+    new Promise<void>((resolve) => {
+      finishRefresh = resolve;
+    }),
+  );
+  const save = vi
+    .fn()
+    .mockResolvedValue({ id: "new-1", name: "Prueba", _version: 1 });
+  const done = vi.fn();
+  mount(save, done, {}, client);
+  fireEvent.click(
+    await screen.findByRole("combobox", { name: "cliente_id", exact: true }),
+  );
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Ana Pérez", exact: true }),
+  );
+  fireEvent.change(screen.getByLabelText(/Nombre/), {
+    target: { value: "Prueba" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(client.invalidateQueries).toHaveBeenCalledTimes(2);
+  finishRefresh();
 });
 
 it.each(["mismatched record", "list-only collection"])(

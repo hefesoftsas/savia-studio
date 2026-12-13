@@ -1056,7 +1056,13 @@ describe("generic tenant pages", () => {
   });
 
   it("keeps tenant details, sorting, and actions accessible on a phone", async () => {
-    vi.spyOn(window, "innerWidth", "get").mockReturnValue(360);
+    const matchMedia = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+      const result = matchMedia(query);
+      if (query === "(max-width: 767px)")
+        Object.defineProperty(result, "matches", { value: true });
+      return result;
+    });
     open("/tenants");
     const appServices = services();
     const user = userEvent.setup();

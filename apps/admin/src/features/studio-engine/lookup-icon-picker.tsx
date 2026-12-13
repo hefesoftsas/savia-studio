@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { useMemo, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import {
@@ -36,7 +36,7 @@ export function LookupIconPicker({
   libraries?: readonly LookupIconLibrary[];
   "aria-label"?: string;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const ariaLabel = suppliedAriaLabel ?? t("Icono del botón");
 
   const [open, setOpen] = useState(false);

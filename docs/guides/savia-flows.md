@@ -21,6 +21,25 @@ This applies on direct entry and refresh as well. Notifications and the assistan
 remain available in the top bar. Modules without their own navigation, including
 Savia Request, continue using the shared sidebar.
 
+## Opening pages and creating a workflow
+
+The dashboard loads with the embedded app. Once statistics are available,
+the visible dashboard waits 250 ms before fetching the workflow list code.
+It skips this step when the browser reports data saver or a 2G connection.
+This reuses code only. The list still mounts under its access checks and
+reads the current organization. Other pages load when opened. A loading
+indicator stays visible while the selected page downloads. See the
+[dashboard measurements](spa-build-performance.md#flows-dashboard-and-route-loading)
+for the isolated NAS comparison.
+
+Opening **Create Workflow** starts the node catalog request. You can enter
+the name and description while it loads. If the catalog is unavailable,
+choose **Retry** to fetch it again without clearing your entries. Creation
+waits for the catalog so the editor can build the initial trigger nodes.
+If the server does not confirm the creation request, the dialog retains
+the draft. Check the workflow list before submitting again to avoid
+creating a duplicate. Switching organizations resets the dialog state.
+
 ## First edition: local Miniflare
 
 The module runs a local Worker, Workflows, SQLite Durable Objects, D1, R2, KV,

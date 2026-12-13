@@ -5,8 +5,11 @@ import {
   openPluginAssistantProvider,
   parsePluginAssistantOpenRequest,
   parsePluginAssistantResponse,
-  subscribePluginAssistantProvider,
 } from "../src/plugin-assistant";
+import {
+  getPluginAssistantProvider as getBarProvider,
+  subscribePluginAssistantProvider,
+} from "../src/plugin-assistant-store";
 
 afterEach(() => closePluginAssistantProvider("session-a"));
 
@@ -260,7 +263,7 @@ describe("plugin assistant bridge contracts", () => {
   it("does not let a replaced or revoked provider close a newer session", () => {
     const changes: string[] = [];
     const unsubscribe = subscribePluginAssistantProvider(() => {
-      changes.push(getPluginAssistantProvider()?.sessionId ?? "closed");
+      changes.push(getBarProvider()?.sessionId ?? "closed");
     });
     const closeFirst = vi.fn();
     openPluginAssistantProvider({
@@ -281,6 +284,7 @@ describe("plugin assistant bridge contracts", () => {
     });
     expect(closeFirst).toHaveBeenCalledOnce();
     closePluginAssistantProvider("session-a");
+    expect(getBarProvider()).toBe(getPluginAssistantProvider());
     expect(getPluginAssistantProvider()?.sessionId).toBe("session-b");
     closePluginAssistantProvider("session-b");
     expect(changes).toEqual(["session-a", "session-b", "closed"]);

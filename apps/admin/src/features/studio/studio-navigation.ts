@@ -1,8 +1,5 @@
-import {
-  screenNavigationIconSchema,
-  screenNavigationSectionSchema,
-  type ScreenNavigationSection,
-} from "@savia/studio-shared/screen-navigation";
+import type { ScreenNavigationSection } from "@savia/studio-shared/screen-navigation";
+import { isScreenNavigationSection } from "@savia/studio-shared/screen-navigation-values";
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 
 export const STUDIO_NAVIGATION_MESSAGE = "savia-studio-navigation";
@@ -46,7 +43,7 @@ export type StudioNavigationObject = {
   count?: number;
   hidden: boolean;
   section?: ScreenNavigationSection;
-  icon?: string;
+  iconCandidate?: string;
   hubspot?: true;
 };
 
@@ -177,39 +174,48 @@ export function studioSidebarChildren(
   tenantId?: number,
   currentObject?: string,
 ): StudioSidebarChild[] {
+  return createStudioSidebarCatalog(objects, tenantId)(currentObject);
+}
+
+// Only the management link follows the active collection. Keep object links
+// scoped to the authorized catalog and reuse them across route changes.
+export function createStudioSidebarCatalog(
+  objects: readonly StudioNavigationObject[],
+  tenantId?: number,
+  isValidIcon?: (name: string) => boolean,
+) {
   const visible = visibleStudioObjects(objects);
-  const scope = tenantId !== undefined ? { tenantId } : {};
-  const fallbackObject = currentObject ?? visible[0]?.name;
-  return [
-    ...visible.map((object) => ({
-      id: `object:${object.name}`,
-      label: object.label,
-      count: objects.some((existing) => existing.name === object.name)
-        ? object.count
-        : undefined,
+  const links = visible.map(
+    ({ name, label, count, section, iconCandidate }) => ({
+      id: `object:${name}`,
+      label,
+      count,
       group: "objects" as const,
-      route: studioHref({
-        ...scope,
-        object: object.name,
-        view: "records",
+      route: studioHref({ tenantId, object: name, view: "records" }),
+      removeRoute: studioHref({
+        tenantId,
+        object: name,
+        view: "remove-screen",
       }),
-      removeRoute: objects.some((existing) => existing.name === object.name)
-        ? studioHref({
-            ...scope,
-            object: object.name,
-            view: "remove-screen",
-          })
-        : undefined,
-      ...(object.section ? { section: object.section } : {}),
-      ...(object.icon ? { icon: object.icon } : {}),
-    })),
+      ...(section ? { section } : {}),
+      ...(iconCandidate && isValidIcon?.(iconCandidate)
+        ? { icon: iconCandidate }
+        : {}),
+    }),
+  );
+  const first = visible[0]?.name;
+  return (
+    currentObject?: string,
+    adminLabel?: string,
+  ): StudioSidebarChild[] => [
+    ...links,
     ...studioItems.map((item) => ({
       id: `studio:${item.id}`,
-      label: item.label,
+      label: item.id === "admin" ? (adminLabel ?? item.label) : item.label,
       group: "studio" as const,
       route: studioHref({
-        ...scope,
-        object: fallbackObject,
+        tenantId,
+        object: currentObject ?? first,
         view: item.view,
       }),
     })),
@@ -240,20 +246,24 @@ export function parseStudioSearch(search: string): {
 
 export function isStudioChildActive(
   child: StudioSidebarChild,
-  search: string,
+  search: string | ReturnType<typeof parseStudioSearch>,
 ): boolean {
-  const current = parseStudioSearch(search);
+  const current =
+    typeof search === "string" ? parseStudioSearch(search) : search;
+  if (
+    child.id.startsWith("object:") &&
+    child.id.slice("object:".length) !== current.object
+  )
+    return false;
   const target = parseStudioSearch(child.route.split("?")[1] ?? "");
   if (target.tenantId !== undefined && current.tenantId !== target.tenantId)
     return false;
   if (child.id.startsWith("object:")) {
-    const name = child.id.slice("object:".length);
     return (
-      current.object === name &&
-      (current.view === "records" ||
-        current.view === "create" ||
-        current.view === "edit" ||
-        current.view === "remove-screen")
+      current.view === "records" ||
+      current.view === "create" ||
+      current.view === "edit" ||
+      current.view === "remove-screen"
     );
   }
   const view = child.id.slice("studio:".length);
@@ -274,12 +284,7 @@ export function summarizeStudioObject(input: {
   };
 }): StudioNavigationObject | null {
   if (typeof input.name !== "string" || !input.name) return null;
-  const section = screenNavigationSectionSchema.safeParse(
-    input.config?.studio?.screen?.section,
-  );
-  const icon = screenNavigationIconSchema.safeParse(
-    input.config?.studio?.screen?.icon,
-  );
+  const { section, icon } = input.config?.studio?.screen ?? {};
   const hubspot = isHubspotCollection(input.config?.studio?.collection);
   return {
     name: input.name,
@@ -288,7 +293,11 @@ export function summarizeStudioObject(input: {
     count: studioCollectionCount(input.config?.studio, input.count),
     hidden: Boolean(input.hidden ?? input.config?.studio?.screen?.hidden),
     ...(hubspot ? { hubspot: true as const } : {}),
-    ...(section.success ? { section: section.data } : {}),
-    ...(icon.success ? { icon: icon.data } : {}),
+    ...(isScreenNavigationSection(section) ? { section } : {}),
+    ...(typeof icon === "string" &&
+    icon.length <= 80 &&
+    /^[a-z0-9-]+$/.test(icon)
+      ? { iconCandidate: icon }
+      : {}),
   };
 }

@@ -16,7 +16,7 @@ import { pluginApiFetch } from "./api";
 import { getStudioRuntime } from "./runtime";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
-import { automationMessages } from "@/i18n/locales/automation";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 import {
   closePluginAssistantProvider,
   openPluginAssistantProvider,
@@ -223,7 +223,7 @@ export function CustomPluginFrame({
     retryButtonRef?: RefObject<HTMLButtonElement | null>;
   };
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const uiSession = useRef("");
   const revoked = useRef(false);

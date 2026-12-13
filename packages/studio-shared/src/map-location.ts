@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { addressAutocompleteProviders } from "./address-autocomplete";
 
-export type MapLocationValue = {
-  lat: number;
-  lng: number;
-  label?: string;
-  address?: string;
-};
+export {
+  parseMapLocation,
+  formatMapLocationSummary,
+  type MapLocationValue,
+} from "./map-location-value";
 
 export const mapLocationValueSchema = z.object({
   lat: z.number().min(-90).max(90),
@@ -44,11 +43,21 @@ export function resolveMapPicker(
 ): MapPickerSettings {
   const raw = config?.mapPicker;
   if (!raw || typeof raw !== "object") {
-    return { geolocation: true, reverseGeocode: true, zoom: 14, language: "es" };
+    return {
+      geolocation: true,
+      reverseGeocode: true,
+      zoom: 14,
+      language: "es",
+    };
   }
   const parsed = mapPickerConfigSchema.safeParse(raw);
   if (!parsed.success) {
-    return { geolocation: true, reverseGeocode: true, zoom: 14, language: "es" };
+    return {
+      geolocation: true,
+      reverseGeocode: true,
+      zoom: 14,
+      language: "es",
+    };
   }
   return {
     geolocation: true,
@@ -57,32 +66,6 @@ export function resolveMapPicker(
     language: "es",
     ...parsed.data,
   };
-}
-
-export function parseMapLocation(value: unknown): MapLocationValue | null {
-  if (value == null || value === "") return null;
-  const candidate =
-    typeof value === "string"
-      ? (() => {
-          try {
-            return JSON.parse(value);
-          } catch {
-            return null;
-          }
-        })()
-      : value;
-  const parsed = mapLocationValueSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : null;
-}
-
-export function formatMapLocationSummary(value: unknown) {
-  const location = parseMapLocation(value);
-  if (!location) return "";
-  return (
-    location.label ||
-    location.address ||
-    `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`
-  );
 }
 
 export function mapLocationCenter(settings: MapPickerSettings) {
@@ -117,7 +100,9 @@ export function geolocationEnvironmentError(): GeoFailureMessage | null {
   return null;
 }
 
-export function describeGeoFailure(error: { code?: number }): GeoFailureMessage {
+export function describeGeoFailure(error: {
+  code?: number;
+}): GeoFailureMessage {
   switch (error.code) {
     case 1:
       return {
@@ -323,5 +308,7 @@ export async function requestCurrentLocation(options?: {
     };
   }
 
-  throw lastError ?? Object.assign(new Error("Geolocation failed"), { code: 2 });
+  throw (
+    lastError ?? Object.assign(new Error("Geolocation failed"), { code: 2 })
+  );
 }

@@ -21,18 +21,17 @@ export function getScrollParent(node: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function syncScrollButtonPosition(shell: HTMLElement | null) {
+export function syncScrollButtonPosition(
+  shell: HTMLElement | null,
+  scrollContainer = getScrollParent(shell),
+) {
   if (!shell || typeof window === "undefined") return;
   const shellRect = shell.getBoundingClientRect();
   if (shellRect.height <= 0) return;
 
-  const scrollContainer = getScrollParent(shell);
-  const containerTop = scrollContainer
-    ? scrollContainer.getBoundingClientRect().top
-    : 0;
-  const containerBottom = scrollContainer
-    ? scrollContainer.getBoundingClientRect().bottom
-    : window.innerHeight;
+  const bounds = scrollContainer?.getBoundingClientRect();
+  const containerTop = bounds?.top ?? 0;
+  const containerBottom = bounds?.bottom ?? window.innerHeight;
 
   const visibleTop = Math.max(shellRect.top, containerTop);
   const visibleBottom = Math.min(shellRect.bottom, containerBottom);

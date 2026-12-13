@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  LoaderCircle,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -18,16 +19,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useMessages } from "@/i18n/core";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { pagesMessages } from "./messages";
+import { useDeferredMenu } from "@/components/admin/use-deferred-menu";
+import { pagesSidebarMessages } from "./pages-sidebar-messages";
 import { usePagesIndex } from "./use-pages-index";
 import { PagesClient, type PageSummary } from "./client";
 import "./pages.css";
+
+const loadPageCreateOptions = () =>
+  import("./page-create-options").then((module) => module.PageCreateOptions);
 
 export function PageCreateMenu({
   parentId,
@@ -36,41 +35,40 @@ export function PageCreateMenu({
   parentId?: string;
   onNavigate(): void;
 }) {
-  const t = useMessages(pagesMessages);
-  const route = (kind: string) =>
-    `/pages?${new URLSearchParams({ create: kind, ...(parentId ? { parent: parentId } : {}) })}`;
+  const t = useMessages(pagesSidebarMessages);
+  const { Menu, opening, failed, triggerProps } = useDeferredMenu(
+    loadPageCreateOptions,
+  );
+  const label = parentId ? t("Add inside") : t("New page");
+  const trigger = (
+    <button
+      {...triggerProps}
+      type="button"
+      className="pages-tree-action"
+      aria-label={label}
+      title={label}
+    >
+      {opening ? (
+        <LoaderCircle size={14} aria-hidden className="animate-spin" />
+      ) : (
+        <Plus size={14} aria-hidden />
+      )}
+    </button>
+  );
+  if (Menu)
+    return (
+      <Menu trigger={trigger} parentId={parentId} onNavigate={onNavigate} />
+    );
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="pages-tree-action"
-          aria-label={parentId ? t("Add inside") : t("New page")}
-          title={parentId ? t("Add inside") : t("New page")}
-        >
-          <Plus size={14} aria-hidden />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem asChild>
-          <Link to={route("page")} onClick={onNavigate}>
-            <FileText size={15} />
-            {t("New page")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to={route("folder")} onClick={onNavigate}>
-            <Folder size={15} />
-            {t("New folder")}
-          </Link>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      {trigger}
+      {failed && <span role="alert">{t("Unavailable")}</span>}
+    </>
   );
 }
 
 export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(pagesSidebarMessages);
   const { apiClient } = useAppServices();
   const { pathname } = useLocation();
   const navigate = useNavigate();

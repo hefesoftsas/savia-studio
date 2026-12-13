@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { uiMessages } from "@/i18n/locales/ui";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import type { VariantProps } from "class-variance-authority";
@@ -19,13 +19,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-
+import type { TooltipContent } from "./tooltip";
+import { SidebarTooltip } from "./sidebar-tooltip";
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width";
@@ -201,27 +196,25 @@ function SidebarProvider({
 
   return (
     <SidebarContext.Provider value={contextValue}>
-      <TooltipProvider delayDuration={0}>
-        <div
-          data-slot="sidebar-wrapper"
-          data-resizing={isResizing ? "" : undefined}
-          style={
-            {
-              "--sidebar-width": `${width}px`,
-              "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-              ...style,
-            } as React.CSSProperties
-          }
-          className={cn(
-            "group/sidebar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full",
-            className,
-          )}
-          {...props}
-        >
-          {children}
-          {controlsEnabled && <SidebarResizeHandle />}
-        </div>
-      </TooltipProvider>
+      <div
+        data-slot="sidebar-wrapper"
+        data-resizing={isResizing ? "" : undefined}
+        style={
+          {
+            "--sidebar-width": `${width}px`,
+            "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+            ...style,
+          } as React.CSSProperties
+        }
+        className={cn(
+          "group/sidebar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full",
+          className,
+        )}
+        {...props}
+      >
+        {children}
+        {controlsEnabled && <SidebarResizeHandle />}
+      </div>
     </SidebarContext.Provider>
   );
 }
@@ -238,7 +231,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   const { isMobile, state, openMobile, setOpenMobile, isResizing } =
     useSidebar();
 
@@ -346,7 +339,7 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   const { toggleSidebar } = useSidebar();
 
   return (
@@ -374,7 +367,7 @@ function SidebarResizeHandle({
   className,
   ...props
 }: React.ComponentProps<"div">) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   const { state, isMobile, width, setWidth, setIsResizing } = useSidebar();
 
   if (isMobile || state === "collapsed") {
@@ -443,7 +436,7 @@ function SidebarResizeHandle({
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   const { toggleSidebar } = useSidebar();
 
   return (
@@ -681,6 +674,11 @@ function SidebarMenuButton({
   const button = (
     <Comp
       data-slot="sidebar-menu-button"
+      aria-label={
+        state === "collapsed" && !isMobile && typeof tooltip === "string"
+          ? tooltip
+          : undefined
+      }
       data-sidebar="menu-button"
       data-size={size}
       data-active={isActive}
@@ -689,7 +687,7 @@ function SidebarMenuButton({
     />
   );
 
-  if (!tooltip) {
+  if (!tooltip || state !== "collapsed" || isMobile) {
     return button;
   }
 
@@ -700,15 +698,7 @@ function SidebarMenuButton({
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent
-        side="right"
-        align="center"
-        hidden={state !== "collapsed" || isMobile}
-        {...tooltip}
-      />
-    </Tooltip>
+    <SidebarTooltip trigger={button} side="right" align="center" {...tooltip} />
   );
 }
 

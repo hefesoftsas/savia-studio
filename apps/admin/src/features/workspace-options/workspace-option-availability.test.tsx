@@ -6,7 +6,7 @@ import type { ApiClient } from "@/api/api-client";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { createAdminQueryClient } from "@/queries/query-policy";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
-import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
+
 import {
   useWorkspaceOptionAvailability,
   WorkspaceOptionAvailabilityProvider,
@@ -16,16 +16,15 @@ vi.mock("ra-core", () => ({ usePermissions: vi.fn() }));
 vi.mock("@/features/tenants/use-current-tenant", () => ({
   useCurrentTenant: vi.fn(),
 }));
-vi.mock("@/realtime/use-realtime-refresh", () => ({
-  useRealtimeRefresh: vi.fn(),
-}));
+
 vi.mock("@/realtime/use-realtime", () => ({
   useRealtimeTopics: vi.fn(() => ({ status: "live", lastEvent: null })),
 }));
 
 afterEach(() => {
   cleanup();
-  vi.mocked(useRealtimeRefresh).mockReset();
+  vi.useRealTimers();
+
   vi.clearAllMocks();
 });
 
@@ -37,6 +36,7 @@ const disabled = { data: { ...available.data, bookingTenantIds: [] } };
 function mount(
   get: ReturnType<typeof vi.fn>,
   { dedicated = true, platform = false, membershipIds = [42] } = {},
+  takeInitial?: () => typeof available.data | undefined,
 ) {
   vi.mocked(useCurrentTenant).mockReturnValue({
     id: dedicated ? 42 : null,
@@ -64,6 +64,7 @@ function mount(
   render(
     <QueryClientProvider client={queryClient}>
       <WorkspaceOptionAvailabilityProvider
+        takeInitial={takeInitial}
         apiClient={{ get } as unknown as ApiClient}
       >
         <Availability />
@@ -73,7 +74,7 @@ function mount(
 }
 
 function listenerFor(topic: "account" | "settings", tenantId?: number) {
-  return [...vi.mocked(useRealtimeRefresh).mock.calls]
+  return [...vi.mocked(useRealtimeTopics).mock.calls]
     .reverse()
     .find(
       ([listener]) =>
@@ -118,26 +119,27 @@ it.each([
     expect(listener).toMatchObject({
       tenantId: room,
       topics: ["settings"],
-      refreshOnInitialConnect: true,
     });
-    expect(
-      listener?.accepts?.({
+    vi.useFakeTimers();
+    act(() =>
+      listener?.onEvent?.({
         topic: "settings",
         type: "updated",
         collection: "branding",
       }),
-    ).toBe(false);
-    expect(
-      listener?.accepts?.({
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    vi.useRealTimers();
+    expect(get).toHaveBeenCalledTimes(1);
+    act(() =>
+      listener?.onEvent?.({
         topic: "settings",
         type: "updated",
         collection: "workspace-options",
       }),
-    ).toBe(true);
-    await act(async () => {
-      await listener?.refresh();
-    });
-
+    );
     expect(await screen.findByText("[]")).toBeVisible();
     expect(get).toHaveBeenCalledTimes(2);
     expect(get).toHaveBeenLastCalledWith(path, {
@@ -160,7 +162,11 @@ it("rechecks aggregated same-origin availability when another authorized workspa
   const secondWorkspace = listenerFor("settings", 43);
   expect(secondWorkspace).toBeDefined();
   await act(async () => {
-    await secondWorkspace?.refresh();
+    secondWorkspace?.onEvent?.({
+      topic: "settings",
+      type: "updated",
+      collection: "workspace-options",
+    });
   });
 
   expect(await screen.findByText("[42]")).toBeVisible();
@@ -181,33 +187,31 @@ it("rechecks the options when the signed-in account's roles change", async () =>
   const listener = listenerFor("account");
   expect(listener).toMatchObject({ enabled: true, topics: ["account"] });
   expect(listener?.tenantId).toBeUndefined();
-  expect(
-    listener?.accepts?.({
+  vi.useFakeTimers();
+  act(() =>
+    listener?.onEvent?.({
       topic: "account",
       type: "updated",
       collection: "preferences",
     }),
-  ).toBe(false);
-  expect(
-    listener?.accepts?.({
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  vi.useRealTimers();
+  expect(get).toHaveBeenCalledTimes(1);
+  act(() =>
+    listener?.onEvent?.({
       topic: "account",
       type: "updated",
       collection: "security",
     }),
-  ).toBe(true);
-  await act(async () => {
-    await listener?.refresh();
-  });
-
+  );
   expect(await screen.findByText("[]")).toBeVisible();
   expect(get).toHaveBeenCalledTimes(2);
 });
 
 it("rechecks roles changed before the account channel finishes connecting", async () => {
-  const realtime = await vi.importActual<
-    typeof import("@/realtime/use-realtime-refresh")
-  >("@/realtime/use-realtime-refresh");
-  vi.mocked(useRealtimeRefresh).mockImplementation(realtime.useRealtimeRefresh);
   let roleIsActive = true;
   const get = vi.fn(async () => (roleIsActive ? available : disabled));
   mount(get);
@@ -250,12 +254,105 @@ it.each(["settings", "account"] as const)(
     expect(listener).toBeDefined();
 
     await act(async () => {
-      await listener?.refresh();
+      listener?.onEvent?.({
+        topic,
+        type: "updated",
+        collection: topic === "account" ? "security" : "workspace-options",
+      });
     });
-    expect(signal.aborted).toBe(true);
+    await waitFor(() => expect(signal.aborted).toBe(true));
     expect(await screen.findByText("[]")).toBeVisible();
     await act(async () => finishOldRead(available));
     expect(screen.queryByText("[42]")).toBeNull();
     expect(get).toHaveBeenCalledTimes(2);
   },
 );
+
+it("shares one catch-up read across account and tenant acknowledgements", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(available)
+    .mockResolvedValue(disabled);
+  mount(get, { dedicated: false, membershipIds: [42, 43] });
+  expect(await screen.findByText("[42]")).toBeVisible();
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      listenerFor("account")?.onConnected?.("initial");
+      await vi.advanceTimersByTimeAsync(30);
+      listenerFor("settings", 42)?.onConnected?.("initial");
+      await vi.advanceTimersByTimeAsync(40);
+      listenerFor("settings", 43)?.onConnected?.("recovered");
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("[]")).toBeVisible();
+    await act(async () => {
+      listenerFor("settings", 42)?.onConnected?.("subscription-change");
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("follows a pending settings refresh with a newer account check", async () => {
+  let finish!: (value: typeof available) => void;
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(available)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(disabled);
+  mount(get);
+  expect(await screen.findByText("[42]")).toBeVisible();
+  vi.useFakeTimers();
+  await act(async () => {
+    listenerFor("settings")?.onConnected?.("initial");
+    await vi.advanceTimersByTimeAsync(250);
+    listenerFor("account")?.onEvent?.({
+      topic: "account",
+      type: "updated",
+      collection: "security",
+    });
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    finish(available);
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("[]")).toBeVisible();
+});
+
+it("uses a current-host handoff for the opening query only", async () => {
+  const get = vi.fn().mockResolvedValue(disabled);
+  const initial = vi.fn().mockReturnValueOnce(available.data);
+  mount(get, { dedicated: false }, initial);
+  await screen.findByText("[42]");
+  expect(get).not.toHaveBeenCalled();
+  act(() =>
+    listenerFor("settings", 42)?.onEvent?.({
+      topic: "settings",
+      type: "updated",
+      collection: "workspace-options",
+    }),
+  );
+  await screen.findByText("[]");
+  expect(get).toHaveBeenCalledOnce();
+});
+
+it("never consumes current-host options on an explicit tenant query", async () => {
+  const get = vi.fn().mockResolvedValue(available);
+  const initial = vi.fn().mockReturnValue(disabled.data);
+  mount(get, { dedicated: true }, initial);
+  await screen.findByText("[42]");
+  expect(initial).not.toHaveBeenCalled();
+  expect(get).toHaveBeenCalledOnce();
+});

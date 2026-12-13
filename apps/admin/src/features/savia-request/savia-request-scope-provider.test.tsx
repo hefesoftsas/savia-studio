@@ -74,7 +74,9 @@ describe("SaviaRequestProvider tenant scope", () => {
       ),
     );
     for (const [path] of get.mock.calls)
-      expect(String(path)).toContain("?tenant=tenant%3A101");
+      expect(
+        new URL(String(path), "http://localhost").searchParams.getAll("tenant"),
+      ).toEqual(["tenant:101"]);
     expect(await screen.findByText("hijo")).toBeVisible();
   });
 });

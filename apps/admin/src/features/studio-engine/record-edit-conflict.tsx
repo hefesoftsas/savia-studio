@@ -1,15 +1,13 @@
-import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { resolveFieldLabel } from "@savia/studio-shared/field-label-values";
+import { useAppLocale, useMessages } from "@/i18n/core";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import {
   fieldEntries,
-  resolveFieldLabel,
-  validateRecord,
   type StudioObject,
   type StudioRecord,
-} from "@savia/studio-shared/metadata";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+} from "@savia/studio-shared/record-runtime";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import { FieldValueDisplay } from "./field-value-display";
-import { useFieldLabelLocale } from "./localized-field-label-editor";
 
 function sameFieldValue(left: unknown, right: unknown) {
   return canonicalJson([left]) === canonicalJson([right]);
@@ -30,6 +28,7 @@ export function recordMatchesDraftPatch(
 }
 
 export function recordDraftPatch(
+  validateRecord: typeof import("@savia/studio-shared/record-validation").validateRecord,
   object: StudioObject,
   original: StudioRecord,
   draft: Record<string, unknown>,
@@ -70,8 +69,8 @@ export function RecordEditConflictNotice({
   original: StudioRecord;
   latest: StudioRecord;
 }) {
-  const t = useMessages(recordsMessages);
-  const locale = useFieldLabelLocale();
+  const t = useMessages(recordListMessages);
+  const locale = useAppLocale();
   const changed = fieldEntries(object).filter(
     ([name, field]) =>
       !field.hidden &&

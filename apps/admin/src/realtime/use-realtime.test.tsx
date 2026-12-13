@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiClient } from "@/api/api-client";
 import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import { useRealtimeTopics } from "./use-realtime";
 import { rotateSessionScope } from "@/auth/session-scope";
@@ -10,7 +11,7 @@ class MockWebSocket {
   static OPEN = 1;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = 1;
   sent: string[] = [];
@@ -226,6 +227,39 @@ describe("useRealtimeTopics", () => {
     });
     expect(post).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ["principal", 60_000, 64_500],
+    ["principal", 90_000, 90_000],
+    ["principal", undefined, 114_000],
+    ["room", 60_000, 114_000],
+  ] as const)(
+    "bounds jitter only for explicit principal deadlines (scope %s, delay %s)",
+    async (scope, delay, retryMs) => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0.9);
+      vi.stubGlobal("WebSocket", MockWebSocket);
+      const post = vi
+        .fn()
+        .mockRejectedValueOnce({
+          status: 429,
+          code: "REALTIME_LIMIT",
+          details: { error: { scope } },
+          retryAt: delay === undefined ? undefined : Date.now() + delay,
+        })
+        .mockResolvedValue({ data: { room: "platform", ticket: "fresh" } });
+      render(
+        <AppServicesProvider services={servicesWith(post)}>
+          <Probe />
+        </AppServicesProvider>,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(retryMs - 1));
+      expect(post).toHaveBeenCalledOnce();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(MockWebSocket.instances).toHaveLength(1);
+    },
+  );
 
   it("stops retrying permanent authorization failures", async () => {
     vi.useFakeTimers();
@@ -598,3 +632,639 @@ it("replaces pooled sockets and ignores old hints when the principal changes", a
   });
   expect(onEvent).not.toHaveBeenCalled();
 });
+
+it("preserves the ticket retry deadline across route changes only within the same room", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce({ status: 429, retryAt: Date.now() + 75_000 })
+    .mockResolvedValue({ data: { room: "tenant:1", ticket: "fresh" } });
+  const services = servicesWith(post);
+  function Room({ tenantId, topic }: { tenantId: number; topic: string }) {
+    useRealtimeTopics({ tenantId, topics: [topic] });
+    return null;
+  }
+  const view = (tenantId: number, topic: string) => (
+    <AppServicesProvider services={services}>
+      <Room tenantId={tenantId} topic={topic} />
+    </AppServicesProvider>
+  );
+  const { rerender } = render(view(1, "records"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(post).toHaveBeenCalledOnce();
+  rerender(view(2, "records"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  rerender(view(1, "studio"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(73999);
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(post).toHaveBeenCalledTimes(3);
+  expect(post).toHaveBeenLastCalledWith(
+    "/v1/realtime/ticket",
+    { tenantId: 1, topics: ["studio"] },
+    expect.anything(),
+  );
+});
+
+it.each([
+  ["REALTIME_LIMIT", "principal", true],
+  ["REALTIME_LIMIT", undefined, false],
+  ["REALTIME_LIMIT", "room", false],
+  ["OTHER_LIMIT", "principal", false],
+] as const)(
+  "shares a ticket cooldown only for an explicit principal limit (%s, %s)",
+  async (code, scope, shared) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code, scope, message: "Limited" } },
+          { status: 429, headers: { "Retry-After": "75" } },
+        ),
+      )
+      .mockImplementation(async () =>
+        Response.json({ data: { room: "tenant:42", ticket: "new" } }),
+      );
+    const apiClient = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher,
+    });
+    function Topic({ topic }: { topic: string }) {
+      useRealtimeTopics({ topics: [topic], tenantId: 42 });
+      return null;
+    }
+    const view = (topic: string) => (
+      <AppServicesProvider services={{ apiClient } as never}>
+        <Topic topic={topic} />
+      </AppServicesProvider>
+    );
+    const { rerender } = render(view("notifications"));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(fetcher).toHaveBeenCalledOnce();
+    rerender(view("records"));
+    await act(async () => vi.advanceTimersByTimeAsync(74999));
+    expect(fetcher).toHaveBeenCalledTimes(shared ? 1 : 2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({
+      topics: ["records"],
+      tenantId: 42,
+    });
+    expect(MockWebSocket.instances).toHaveLength(1);
+  },
+);
+
+it("a concurrent shorter principal limit cannot shorten the longest deadline", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  const limited = (delay: number) => ({
+    status: 429,
+    code: "REALTIME_LIMIT",
+    details: { error: { scope: "principal" } },
+    retryAt: Date.now() + delay,
+  });
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce(limited(100000))
+    .mockRejectedValueOnce(limited(60000))
+    .mockResolvedValue({ data: { room: "platform", ticket: "new" } });
+  const services = servicesWith(post);
+  function Pair() {
+    useRealtimeTopics({ topics: ["notifications"] });
+    useRealtimeTopics({ topics: ["records"], tenantId: 42 });
+    return null;
+  }
+  const { rerender } = render(
+    <AppServicesProvider services={services}>
+      <Pair />
+    </AppServicesProvider>,
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(post).toHaveBeenCalledTimes(2);
+  rerender(
+    <AppServicesProvider services={services}>
+      <Probe />
+    </AppServicesProvider>,
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(99999));
+  expect(post).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(post).toHaveBeenCalledTimes(3);
+});
+
+it("does not apply another principal's ticket cooldown or retry after disposal", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce({
+      status: 429,
+      code: "REALTIME_LIMIT",
+      details: { error: { scope: "principal" } },
+    })
+    .mockResolvedValue({ data: { room: "platform", ticket: "fresh" } });
+  const { unmount } = render(
+    <AppServicesProvider services={servicesWith(post)}>
+      <Probe />
+    </AppServicesProvider>,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    rotateSessionScope("principal-change");
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  unmount();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(120000);
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+describe("tenant startup subscriptions", () => {
+  function fixture(waitForRoute = false, request = false) {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const post = vi
+      .fn()
+      .mockResolvedValue({ data: { room: "tenant", ticket: "test" } });
+    const services = servicesWith(post);
+    const event = vi.fn();
+    function Subscriber({
+      tenantId,
+      topics,
+    }: {
+      tenantId: number;
+      topics: string[];
+    }) {
+      useRealtimeTopics({
+        tenantId,
+        topics,
+        onEvent: event,
+        waitForRoute:
+          waitForRoute &&
+          (topics.includes("records") || topics.includes("integrations")),
+      });
+      return null;
+    }
+    const view = (
+      tenantId: number,
+      sidebar = false,
+      workflows = false,
+      integrations = request,
+    ) => (
+      <AppServicesProvider services={services}>
+        <Subscriber tenantId={tenantId} topics={["settings"]} />
+        {sidebar && (
+          <Subscriber tenantId={tenantId} topics={["studio", "records"]} />
+        )}
+        {integrations && (
+          <Subscriber tenantId={tenantId} topics={["integrations"]} />
+        )}
+        {workflows && <Subscriber tenantId={tenantId} topics={["workflows"]} />}
+      </AppServicesProvider>
+    );
+    const { rerender, unmount } = render(view(42));
+    return {
+      post,
+      event,
+      unmount,
+      update: (
+        tenantId: number,
+        sidebar = false,
+        workflows = false,
+        integrations = request,
+      ) => rerender(view(tenantId, sidebar, workflows, integrations)),
+    };
+  }
+
+  async function liveTenant() {
+    const view = fixture();
+    view.update(42, true);
+    await act(async () => {});
+    const socket = MockWebSocket.instances[0];
+    await act(async () => socket.onmessage?.({ data: '{"type":"connected"}' }));
+    view.update(42);
+    await act(async () => {});
+    return { ...view, socket };
+  }
+
+  it("reuses the live socket on a quick return but never dispatches removed topics", async () => {
+    const { socket, post, update, event } = await liveTenant();
+    const hint = (topic: string) =>
+      socket.onmessage?.({ data: JSON.stringify({ type: "updated", topic }) });
+    await act(async () => {
+      hint("records");
+      hint("settings");
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(event).toHaveBeenCalledOnce();
+    expect(event).toHaveBeenCalledWith({ type: "updated", topic: "settings" });
+    update(42, true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(13_000);
+      hint("records");
+    });
+    expect(event).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledOnce();
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it("replaces the socket immediately for a topic outside the live subscription", async () => {
+    const { update, post } = await liveTenant();
+    update(42, false, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 42,
+      topics: ["settings", "workflows"],
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(13_000));
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels the delay when the last listener leaves", async () => {
+    const { unmount, socket, post } = await liveTenant();
+    const close = vi.spyOn(socket, "close");
+    unmount();
+    await act(async () => {});
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(13_000));
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("narrows a live tenant subscription after twelve seconds away", async () => {
+    const { post } = await liveTenant();
+    await act(async () => vi.advanceTimersByTimeAsync(11_999));
+    expect(post).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 42,
+      topics: ["settings"],
+    });
+  });
+
+  it("does not extend the first deadline when a different subset remains", async () => {
+    const { post, update } = fixture();
+    update(42, true, true);
+    await act(async () => {});
+    const socket = MockWebSocket.instances[0];
+    await act(async () => socket.onmessage?.({ data: '{"type":"connected"}' }));
+    update(42, true);
+    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    expect(post).toHaveBeenCalledOnce();
+    update(42);
+    await act(async () => vi.advanceTimersByTimeAsync(3999));
+    expect(post).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 42,
+      topics: ["settings"],
+    });
+  });
+
+  it("requests only current topics when the retained socket disconnects", async () => {
+    const { socket, post } = await liveTenant();
+    await act(async () => socket.close());
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(post).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(13_000));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 42,
+      topics: ["settings"],
+    });
+  });
+
+  it("does not retry a policy close while a smaller subscription is pending", async () => {
+    const { socket, post } = await liveTenant();
+    await act(async () => socket.onclose?.({ code: 1008 }));
+    await act(async () => vi.advanceTimersByTimeAsync(120000));
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("closes immediately on tenant switch and cancels the delayed ticket", async () => {
+    const { post, socket, update, unmount } = await liveTenant();
+    const close = vi.spyOn(socket, "close");
+    update(21);
+    await act(async () => {});
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(13_000));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 21,
+      topics: ["settings"],
+    });
+    unmount();
+  });
+
+  it("drops the delayed tenant ticket on principal rotation", async () => {
+    const { socket, post } = await liveTenant();
+    const close = vi.spyOn(socket, "close");
+    await act(async () => rotateSessionScope("principal-change"));
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(13_000));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 42,
+      topics: ["settings"],
+    });
+  });
+
+  it.each([true, false])(
+    "keeps the Studio workspace in the original window until bridge mount or timeout (early bridge %s)",
+    async (early) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("WebSocket", MockWebSocket);
+      const post = vi
+        .fn()
+        .mockResolvedValue({ data: { room: "tenant", ticket: "test" } });
+      const services = servicesWith(post);
+      const topics = [
+        "integrations",
+        "records",
+        "settings",
+        "studio",
+        "workflows",
+      ];
+      function Room({ loading = false, settings = false }) {
+        useRealtimeTopics({
+          tenantId: 42,
+          topics: settings ? ["settings"] : topics,
+          waitForRoute: loading,
+        });
+        return null;
+      }
+      const view = (workspace: boolean, bridge: boolean) => (
+        <AppServicesProvider services={services}>
+          <Room settings />
+          {workspace && <Room loading />}
+          {bridge && <Room />}
+        </AppServicesProvider>
+      );
+      const { rerender } = render(view(false, false));
+      await act(async () => vi.advanceTimersByTimeAsync(180));
+      rerender(view(true, false));
+      await act(async () => vi.advanceTimersByTimeAsync(240));
+      expect(post).not.toHaveBeenCalled();
+      if (early) {
+        rerender(view(true, true));
+        await act(async () => {});
+      } else {
+        await act(async () => vi.advanceTimersByTimeAsync(79));
+        expect(post).not.toHaveBeenCalled();
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+      }
+      expect(post).toHaveBeenCalledExactlyOnceWith(
+        "/v1/realtime/ticket",
+        { tenantId: 42, topics },
+        { signal: expect.any(AbortSignal) },
+      );
+      rerender(view(true, true));
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      expect(post).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("waits for the route listener without issuing an intermediate sidebar ticket", async () => {
+    const { post, update } = fixture(true);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    update(42, true);
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(post).not.toHaveBeenCalled();
+    update(42, true, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["records", "settings", "studio", "workflows"] },
+      { signal: expect.any(AbortSignal) },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("joins Request and a sidebar arriving after the former 200 ms cutoff in one ticket", async () => {
+    const { post, update } = fixture(true, true);
+    await act(async () => vi.advanceTimersByTimeAsync(320));
+    expect(post).not.toHaveBeenCalled();
+    update(42, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      "/v1/realtime/ticket",
+      {
+        tenantId: 42,
+        topics: ["integrations", "records", "settings", "studio"],
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("limits Request to the original tenant startup deadline", async () => {
+    const { post, update } = fixture(true, true);
+    await act(async () => vi.advanceTimersByTimeAsync(499));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post.mock.calls[0][1]).toEqual({
+      tenantId: 42,
+      topics: ["integrations", "settings"],
+    });
+    update(43, false, false, false);
+    await act(async () => vi.advanceTimersByTimeAsync(430));
+    update(43, false, false, true);
+    await act(async () => vi.advanceTimersByTimeAsync(69));
+    expect(post).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post.mock.calls[1][1]).toEqual({
+      tenantId: 43,
+      topics: ["integrations", "settings"],
+    });
+  });
+
+  it("does not delay integration listeners without a startup hint", async () => {
+    const { post } = fixture(false, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("removes Request topics if the route leaves before the first ticket", async () => {
+    const { post, update } = fixture(true, true);
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    update(42, false, false, false);
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["settings"] },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("shares the original deadline with a sidebar that mounts after 320 ms", async () => {
+    const { post, update } = fixture(true);
+    await act(async () => vi.advanceTimersByTimeAsync(320));
+    expect(post).not.toHaveBeenCalled();
+    update(42, true);
+    await act(async () => vi.advanceTimersByTimeAsync(179));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["records", "settings", "studio"] },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("bounds the total wait from branding and requests only mounted topics", async () => {
+    const { post, update } = fixture(true);
+    await act(async () => vi.advanceTimersByTimeAsync(190));
+    update(42, true);
+    await act(async () => vi.advanceTimersByTimeAsync(309));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["records", "settings", "studio"] },
+      { signal: expect.any(AbortSignal) },
+    );
+    update(42, true, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels a pending sidebar ticket on tenant change and unmount", async () => {
+    const { post, update, unmount } = fixture(true);
+    update(42, true);
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    update(21, true);
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("combines a settings-only startup with the sidebar as soon as it mounts", async () => {
+    const { post, update } = fixture();
+    await act(async () => vi.advanceTimersByTimeAsync(320));
+    expect(post).not.toHaveBeenCalled();
+    update(42, true);
+    await act(async () => {});
+    expect(post).toHaveBeenCalledWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["records", "settings", "studio"] },
+      { signal: expect.any(AbortSignal) },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(post).toHaveBeenCalledOnce();
+    update(42);
+    await act(async () => {});
+    expect(post).toHaveBeenLastCalledWith(
+      "/v1/realtime/ticket",
+      { tenantId: 42, topics: ["settings"] },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("discards the old principal's timer even when the tenant stays the same", async () => {
+    const { post } = fixture();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await act(async () => {
+      rotateSessionScope("principal-change");
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("bounds the wait and discards pending rooms on tenant change and unmount", async () => {
+    const { post, update, unmount } = fixture();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    update(21);
+    await act(async () => vi.advanceTimersByTimeAsync(499));
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith(
+      "/v1/realtime/ticket",
+      { tenantId: 21, topics: ["settings"] },
+      { signal: expect.any(AbortSignal) },
+    );
+    update(13);
+    await act(async () => {});
+    unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(post).toHaveBeenCalledOnce();
+  });
+});
+
+it.each([false, true])(
+  "honors a late principal limit after unmount only within the same session (rotated %s)",
+  async (rotated) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    let rejectTicket!: (error: unknown) => void;
+    const pending = new Promise<never>((_, reject) => {
+      rejectTicket = reject;
+    });
+    const post = vi
+      .fn()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue({ data: { room: "tenant:42", ticket: "new" } });
+    const services = servicesWith(post);
+    function Tenant() {
+      useRealtimeTopics({ topics: ["records"], tenantId: 42 });
+      return null;
+    }
+    const first = render(
+      <AppServicesProvider services={services}>
+        <Probe />
+      </AppServicesProvider>,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    first.unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(post.mock.calls[0][2].signal.aborted).toBe(true);
+    if (rotated) rotateSessionScope("principal-change");
+    await act(async () => {
+      rejectTicket({
+        status: 429,
+        code: "REALTIME_LIMIT",
+        details: { error: { scope: "principal" } },
+        retryAt: Date.now() + 75000,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    render(
+      <AppServicesProvider services={services}>
+        <Tenant />
+      </AppServicesProvider>,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(74999));
+    expect(post).toHaveBeenCalledTimes(rotated ? 2 : 1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toEqual({
+      topics: ["records"],
+      tenantId: 42,
+    });
+    expect(MockWebSocket.instances).toHaveLength(1);
+  },
+);

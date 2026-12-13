@@ -12,6 +12,8 @@ type BuildRecordPageSelectionOptions = {
   cursor?: RecordCursor;
   nullSafeEqual?: string;
   sortParts?: readonly string[];
+  /** Exact maintained count is valid only for unrestricted active SQLite rows. */
+  activeCollection?: { tenant: string; object: string };
 };
 
 /** Build the bounded ID selection used before loading record JSON. */
@@ -27,11 +29,51 @@ export function buildRecordPageSelection({
   cursor,
   nullSafeEqual = "IS",
   sortParts,
+  activeCollection,
 }: BuildRecordPageSelectionOptions): { sql: string; bindings: unknown[] } {
   const limit = perPage + 1;
   const orderSql = sortParts?.length
     ? sortParts.map((part) => `${part} ${order}`).join(",")
     : `${sortSql} ${order}`;
+  if (
+    !cursor &&
+    activeCollection &&
+    offset >= 1000 &&
+    order === "DESC" &&
+    (sortName === "updated_at" || sortName === "created_at")
+  ) {
+    // Read the count in the same SQLite snapshot. LIMIT 0 skips the unused
+    // branch. Reverse both sort keys, including the tie breaker. The outer
+    // record join restores display order, including the extra cursor row.
+    return {
+      sql: `WITH bounds AS (
+        SELECT active_count AS n, ? AS start_at, ? AS take
+        FROM studio_record_counts WHERE tenant_id=? AND object_name=?
+      )
+      SELECT id FROM (
+        SELECT id FROM ${source} WHERE ${where}
+        ORDER BY ${sortSql} DESC,id ASC
+        LIMIT COALESCE((SELECT CASE WHEN start_at <= n-start_at-take THEN take ELSE 0 END FROM bounds),0)
+        OFFSET ?
+      )
+      UNION ALL
+      SELECT id FROM (
+        SELECT id FROM ${source} WHERE ${where}
+        ORDER BY ${sortSql} ASC,id DESC
+        LIMIT COALESCE((SELECT CASE WHEN start_at > n-start_at-take THEN max(0,min(take,n-start_at)) ELSE 0 END FROM bounds),0)
+        OFFSET COALESCE((SELECT max(0,n-start_at-take) FROM bounds),0)
+      )`,
+      bindings: [
+        offset,
+        limit,
+        activeCollection.tenant,
+        activeCollection.object,
+        ...args,
+        offset,
+        ...args,
+      ],
+    };
+  }
   if (!cursor) {
     return {
       sql: `SELECT id FROM ${source} WHERE ${where} ORDER BY ${orderSql},id ASC LIMIT ? OFFSET ?`,

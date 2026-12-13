@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatFieldValue } from "../field-value";
+import { currencyFormat, formatFieldValue } from "../field-value";
 it("keeps date-only values on the same calendar day", () => {
   expect(
     formatFieldValue(
@@ -61,4 +61,60 @@ it("formats numbers and booleans in the selected locale without translating user
       "en-US",
     ),
   ).toBe("Sí");
+});
+
+it("shares formatters only within a batch and keeps currency, precision and locale separate", async () => {
+  const cop = currencyFormat("es-CO", "COP", 0);
+  expect(currencyFormat("es-CO", "COP", 0)).toBe(cop);
+  expect(currencyFormat("es-CO", "USD", 0)).not.toBe(cop);
+  expect(currencyFormat("es-CO", "COP", 2)).not.toBe(cop);
+  expect(currencyFormat("en-US", "COP", 0)).not.toBe(cop);
+  await Promise.resolve();
+  expect(currencyFormat("es-CO", "COP", 0)).not.toBe(cop);
+});
+
+it("preserves values and options when alternating formats in one render", () => {
+  for (const locale of ["es-CO", "en-US", "pt-BR"]) {
+    for (const decimals of [0, 2, 1]) {
+      const config = { decimals, currency: "USD" };
+      for (const n of [0, 10.125, -12000.39]) {
+        expect(
+          formatFieldValue(
+            n,
+            { type: "Currency", label: "Amount", config },
+            locale,
+          ),
+        ).toBe(
+          new Intl.NumberFormat(locale, {
+            style: "currency",
+            currency: "USD",
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals,
+          }).format(n),
+        );
+        expect(
+          formatFieldValue(
+            n,
+            { type: "Percentage", label: "Ratio", config: { decimals } },
+            locale,
+          ),
+        ).toBe(
+          new Intl.NumberFormat(locale, {
+            style: "percent",
+            maximumFractionDigits: decimals,
+          }).format(n / 100),
+        );
+      }
+    }
+    expect(
+      formatFieldValue(
+        "raw",
+        { type: "Currency", label: "Amount", config: { currency: "invalid" } },
+        locale,
+      ),
+    ).toBe("raw");
+    expect(
+      formatFieldValue("bad-date", { type: "DateTime", label: "Date" }, locale),
+    ).toBe("bad-date");
+  }
 });

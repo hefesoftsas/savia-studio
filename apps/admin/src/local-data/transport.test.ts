@@ -7,6 +7,11 @@ function store() {
   return {
     scope: "test",
     db: {
+      transaction: async (
+        _mode: string,
+        _tables: unknown[],
+        run: () => Promise<unknown>,
+      ) => run(),
       collections: {
         get: async () => ({
           name: "contacts",
@@ -19,7 +24,9 @@ function store() {
         toArray: async () => [],
       },
       syncState: { get: async () => ({ hydrated: true }) },
+      outbox: { count: async () => 0 },
     },
+    authorizationError: async () => undefined,
     get: async () => document,
     mutateWithReceipt: vi.fn().mockResolvedValue({
       data: { ...document, name: "Updated" },
@@ -289,8 +296,37 @@ it("serves hydrated page changes locally with no HTTP or synchronization", async
   }
 });
 
-it("requests only the collection that needs provisioning", async () => {
+it.each([
+  "/api/records/contacts?perPage=25",
+  "/api/records/contacts/one",
+  "/api/record-detail/contacts/one",
+  "/api/records/contacts/summary",
+])(
+  "serves %s during the first pull without waiting for the replica",
+  async (path) => {
+    const local = store();
+    local.db.syncState.get = async () => ({ hydrated: false });
+    const foreground = vi.fn(),
+      background = vi.fn();
+    const network = vi
+      .fn()
+      .mockResolvedValue(Response.json({ data: [document] }));
+    const result = await createLocalTransport(
+      local as never,
+      network,
+      foreground,
+      background,
+    )(path);
+    expect(result.ok).toBe(true);
+    expect(network).toHaveBeenCalledWith(path, { cache: "no-store" });
+    expect(background).toHaveBeenCalledOnce();
+    expect(foreground).not.toHaveBeenCalled();
+  },
+);
+
+it("requests only the collection that needs provisioning when edits are queued", async () => {
   const local = store();
+  local.db.outbox.count = async () => 1;
   let hydrated = false;
   local.db.syncState.get = async () => ({ hydrated });
   const synchronize = vi.fn(async (_collection?: string) => {
@@ -831,5 +867,207 @@ it("rejects a draft deletion if its creation is confirmed before the local write
     expect(network).not.toHaveBeenCalled();
   } finally {
     await local.destroy();
+  }
+});
+
+it.each(["blocked", "offline", "write"])(
+  "preserves synchronization for a cold %s request",
+  async (condition) => {
+    const local = store();
+    local.db.syncState.get = async () => ({ hydrated: false });
+    if (condition === "blocked")
+      Object.assign(local, { authorizationError: async () => "revoked" });
+    const online = vi
+      .spyOn(navigator, "onLine", "get")
+      .mockReturnValue(condition !== "offline");
+    try {
+      const network = vi.fn();
+      const sync = vi.fn();
+      const result = await createLocalTransport(
+        local as never,
+        network,
+        sync,
+      )(
+        "/api/records/contacts/one",
+        condition === "write" ? { method: "PATCH" } : {},
+      );
+      expect(result.status).toBe(503);
+      expect(network).not.toHaveBeenCalled();
+      expect(sync).toHaveBeenCalledWith("contacts");
+    } finally {
+      online.mockRestore();
+    }
+  },
+);
+
+it("validates an edit and commits its outbox entry in the same IndexedDB transaction", async () => {
+  const { default: Dexie } = await import("dexie");
+  const local = await openLocalStore(crypto.randomUUID());
+  try {
+    await local.refreshManifest([
+      {
+        name: "contacts",
+        capability: "read-write",
+        schemaVersion: 1,
+        object: {
+          name: "contacts",
+          config: { fields: { name: { type: "Textbox" } } },
+        } as never,
+      },
+    ]);
+    await local.applyPull("contacts", {
+      documents: [{ ...document, created_at: "", updated_at: "" }],
+      cursor: "initial",
+      hasMore: false,
+    });
+    const transactions = new Set<unknown>();
+    local.db.collections.hook("reading", (row) => {
+      transactions.add(Dexie.currentTransaction?.idbtrans);
+      return row;
+    });
+    local.db.outbox.hook("creating", (_id, _row, tx) => {
+      transactions.add(tx.idbtrans);
+    });
+    const network = vi.fn();
+    const sync = vi.fn();
+    const transport = createLocalTransport(local, network, sync);
+    const result = await transport("/api/records/contacts/one", {
+      method: "PATCH",
+      body: JSON.stringify({ name: "Edited", _version: 1 }),
+    });
+    expect(result.status).toBe(200);
+    expect(transactions.size).toBe(1);
+    expect(transactions.has(undefined)).toBe(false);
+    expect(await local.get("contacts", "one")).toMatchObject({
+      name: "Edited",
+    });
+    expect(await local.db.outbox.count()).toBe(1);
+    expect(network).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+  } finally {
+    await local.destroy();
+  }
+});
+
+it("checks permissions again after provisioning a cold local edit", async () => {
+  const local = store();
+  let ready = false;
+  local.db.syncState.get = async () => ({ hydrated: ready });
+  const sync = vi.fn(async () => {
+    ready = true;
+    const definition = await local.db.collections.get();
+    local.db.collections.get = async () => ({
+      ...definition,
+      capability: "read-only",
+    });
+  });
+  const network = vi.fn();
+  const transport = createLocalTransport(local as never, network, sync);
+  const result = await transport("/api/records/contacts/one", {
+    method: "PATCH",
+    body: "{}",
+  });
+  expect(result.status).toBe(403);
+  expect(sync).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+  expect(local.mutateWithReceipt).not.toHaveBeenCalled();
+});
+
+it("requests synchronization after a successful remote record edit", async () => {
+  const local = store();
+  const definition = await local.db.collections.get();
+  local.db.collections.get = async () => ({
+    ...definition,
+    capability: "remote",
+  });
+  const network = vi.fn().mockResolvedValue(Response.json({ data: document }));
+  const requestSync = vi.fn();
+  const transport = createLocalTransport(
+    local as never,
+    network,
+    vi.fn(),
+    requestSync,
+  );
+  expect(
+    (
+      await transport("/api/records/contacts/one", {
+        method: "PATCH",
+        body: "{}",
+      })
+    ).ok,
+  ).toBe(true);
+  expect(requestSync).toHaveBeenCalledOnce();
+  expect(network).toHaveBeenCalledOnce();
+  expect(local.mutateWithReceipt).not.toHaveBeenCalled();
+});
+
+it("rolls back the record and revision when a local create cannot enter the outbox", async () => {
+  const local = await openLocalStore(crypto.randomUUID());
+  try {
+    await local.refreshManifest([
+      {
+        name: "contacts",
+        capability: "read-write",
+        schemaVersion: 1,
+        object: {
+          name: "contacts",
+          config: { fields: { name: { type: "Textbox" } } },
+        } as never,
+      },
+    ]);
+    await local.applyPull("contacts", {
+      documents: [],
+      cursor: "initial",
+      hasMore: false,
+    });
+    const before = await local.db.syncState.get("contacts");
+    const network = vi.fn();
+    const sync = vi.fn();
+    const transport = createLocalTransport(local, network, sync);
+    local.db.outbox.hook("creating", () => {
+      throw new Error("Storage unavailable");
+    });
+    const result = await transport("/api/records/contacts", {
+      method: "POST",
+      body: JSON.stringify({ name: "New draft" }),
+    });
+    expect(result.ok).toBe(false);
+    expect(await result.json()).toEqual({ error: "Storage unavailable" });
+    expect(await local.db.records.count()).toBe(0);
+    expect(await local.db.outbox.count()).toBe(0);
+    expect(await local.db.syncState.get("contacts")).toEqual(before);
+    expect(network).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+  } finally {
+    await local.destroy();
+  }
+});
+
+it("never falls back to a legacy sidebar catalog that omitted permissions", async () => {
+  const { writeWorkspaceMetadata, removeWorkspacePluginMetadata } =
+    await import("./session");
+  const principal = JSON.stringify(["legacy-catalog", "same-user"]);
+  const prefix = "/v1/studio/18";
+  const scope = JSON.stringify([principal, prefix, { memberships: [] }]);
+  await writeWorkspaceMetadata(`${principal}:navigation:${prefix}`, {
+    data: [{ name: "restricted" }],
+  });
+  const network = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Response.json({ data: [] }));
+  const transport = createLocalTransport(
+    { ...store(), scope } as never,
+    network,
+    async () => {},
+  );
+  try {
+    await expect(transport("/api/objects")).rejects.toThrow("Failed to fetch");
+    expect(await (await transport("/api/objects")).json()).toEqual({
+      data: [],
+    });
+    expect(network).toHaveBeenCalledTimes(2);
+  } finally {
+    await removeWorkspacePluginMetadata(principal);
   }
 });

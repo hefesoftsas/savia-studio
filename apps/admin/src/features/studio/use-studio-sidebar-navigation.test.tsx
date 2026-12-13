@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { useStudioSidebarNavigation } from "./use-studio-sidebar-navigation";
 import { beginLogout } from "@/auth/logout-progress";
@@ -11,6 +11,7 @@ type RealtimeOptions = {
   topics: string[];
   tenantId?: number;
   enabled?: boolean;
+  waitForRoute?: boolean;
   onConnected?: () => void;
   onEvent?: (event: {
     topic: string;
@@ -77,6 +78,38 @@ afterEach(() => {
   mockedServices.apiClient.get.mockReset();
   mockedServices.localData.cachedMetadata.mockReset();
 });
+
+it.each([
+  ["/studio", true],
+  ["/crm", true],
+  ["/savia-request", true],
+  ["/pages", false],
+  ["/office", false],
+  ["/savia-flows", false],
+] as const)(
+  "sets the tenant startup batching hint on %s to %s",
+  async (path, waitForRoute) => {
+    studioTenants.mockResolvedValue([tenant]);
+    renderHook(() => useStudioSidebarNavigation(true), {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={[`${path}?tenantId=42`]}>
+          {children}
+        </MemoryRouter>
+      ),
+    });
+    await waitFor(() =>
+      expect(transport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enabled: true,
+          tenantId: 42,
+          topics: ["studio", "records"],
+          waitForRoute,
+        }),
+      ),
+    );
+    expect(mockedServices.localData.cachedMetadata).toHaveBeenCalledOnce();
+  },
+);
 
 it("does not resolve platform tenant zero from the Studio sidebar catalog", async () => {
   studioTenants.mockResolvedValue([platform, tenant]);
@@ -697,5 +730,110 @@ it.each([false, true])(
     }
     expect(result.current.loadFailure).toBeUndefined();
     expect(label()).toBe(fresh.label);
+  },
+);
+
+it("reuses authorized links when only the active collection changes", async () => {
+  studioTenants.mockResolvedValue([tenant]);
+  mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+    data: [
+      { name: "claims", label: "Claims" },
+      { name: "clients", label: "Clients" },
+    ],
+  });
+  const { result } = renderHook(
+    () => ({
+      nav: useNavigate(),
+      sidebar: useStudioSidebarNavigation(true),
+    }),
+    {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={["/studio?tenantId=42&object=claims"]}>
+          {children}
+        </MemoryRouter>
+      ),
+    },
+  );
+  await waitFor(() => expect(result.current.sidebar.children).toHaveLength(3));
+  const before = result.current.sidebar.children;
+  expect(before[2].route).toBe("/studio?tenantId=42&object=claims&view=admin");
+  await act(async () => {
+    await result.current.nav("/studio?tenantId=42&object=clients");
+  });
+  const after = result.current.sidebar.children;
+  expect(after[0]).toBe(before[0]);
+  expect(after[1]).toBe(before[1]);
+  expect(after[2].route).toBe("/studio?tenantId=42&object=clients&view=admin");
+});
+
+it("only attaches allowlisted icons to visible authorized links", async () => {
+  studioTenants.mockResolvedValue([tenant]);
+  mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+    data: ["settings-2", "not-a-lucide-name", "../settings", "lock"].map(
+      (icon, index) => ({
+        name: "screen" + index,
+        label: "Screen " + index,
+        config: { studio: { screen: { icon, hidden: index === 3 } } },
+      }),
+    ),
+  });
+  const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+        {children}
+      </MemoryRouter>
+    ),
+  });
+  await waitFor(() =>
+    expect(
+      result.current.children
+        .filter((child) => child.group === "objects")
+        .map((child) => [child.id, child.icon]),
+    ).toEqual([
+      ["object:screen0", "settings-2"],
+      ["object:screen1", undefined],
+      ["object:screen2", undefined],
+    ]),
+  );
+});
+
+it.each([true, false])(
+  "keeps the menu usable when a custom icon is hidden (%s) or unavailable",
+  async (hidden) => {
+    const loadIcons = vi.fn(() => {
+      throw new Error("Icon validation unavailable");
+    });
+    vi.doMock("@savia/studio-shared/screen-navigation-icons", loadIcons);
+    try {
+      studioTenants.mockResolvedValue([tenant]);
+      mockedServices.localData.cachedMetadata.mockResolvedValueOnce({
+        data: [
+          { name: "plain", label: "Plain" },
+          {
+            name: "custom",
+            label: "Custom",
+            config: { studio: { screen: { icon: "lock", hidden } } },
+          },
+        ],
+      });
+      const { result } = renderHook(() => useStudioSidebarNavigation(true), {
+        wrapper: ({ children }) => (
+          <MemoryRouter initialEntries={["/studio?tenantId=42"]}>
+            {children}
+          </MemoryRouter>
+        ),
+      });
+      const links = () =>
+        result.current.children.filter((child) => child.group === "objects");
+      await waitFor(() => expect(links().length).toBe(hidden ? 1 : 2));
+      await vi.dynamicImportSettled();
+      expect(loadIcons).toHaveBeenCalledTimes(hidden ? 0 : 1);
+      expect(links().map((child) => child.id)).toEqual(
+        hidden ? ["object:plain"] : ["object:plain", "object:custom"],
+      );
+      expect(links().every((child) => child.icon === undefined)).toBe(true);
+    } finally {
+      vi.doUnmock("@savia/studio-shared/screen-navigation-icons");
+    }
   },
 );

@@ -159,12 +159,15 @@ export function OfficeSuitePage({
   const mounted = useRef(true);
   const documentsRequest = useRef<symbol | undefined>(undefined);
   const providersGeneration = useRef(0);
+  const providersRequest = useRef<number | undefined>(undefined);
   const connectedDocumentsRequest = useRef<symbol | undefined>(undefined);
   const contextGeneration = useRef(0);
   const requestRef = useRef<{ signature: string; id: string } | undefined>(
     undefined,
   );
   const load = useCallback(async () => {
+    // Focus can fire repeatedly while the window is being restored. Keep the
+    // in-flight list read instead of superseding it with duplicate requests.
     const request = Symbol();
     documentsRequest.current = request;
     const isCurrent = () =>
@@ -212,6 +215,7 @@ export function OfficeSuitePage({
   }, [services.apiClient, t]);
   const loadProviders = useCallback(async () => {
     const generation = ++providersGeneration.current;
+    providersRequest.current = generation;
     const isCurrent = () =>
       mounted.current && generation === providersGeneration.current;
     setProvidersLoading(true);
@@ -247,7 +251,10 @@ export function OfficeSuitePage({
       }
       setProviderError(t("Could not load connected storage providers."));
     } finally {
-      if (isCurrent()) setProvidersLoading(false);
+      if (isCurrent()) {
+        providersRequest.current = undefined;
+        setProvidersLoading(false);
+      }
     }
   }, [services.apiClient, t]);
   const loadConnectedDocuments = useCallback(async () => {
@@ -295,11 +302,16 @@ export function OfficeSuitePage({
       }
     }
   }, [services.apiClient, t]);
-  const loadAll = useCallback(() => {
-    void load();
-    void loadProviders();
-    void loadConnectedDocuments();
-  }, [load, loadProviders, loadConnectedDocuments]);
+  const loadAll = useCallback(
+    (focusOnly = false) => {
+      if (!focusOnly || !documentsRequest.current) void load();
+      if (!focusOnly || providersRequest.current === undefined)
+        void loadProviders();
+      if (!focusOnly || !connectedDocumentsRequest.current)
+        void loadConnectedDocuments();
+    },
+    [load, loadProviders, loadConnectedDocuments],
+  );
   useEffect(() => {
     mounted.current = true;
     loadAll();
@@ -308,8 +320,9 @@ export function OfficeSuitePage({
     };
   }, [loadAll]);
   useEffect(() => {
-    const refresh = () => {
-      if (!creatingRef.current && !deletingRef.current) loadAll();
+    const refresh = (event: Event) => {
+      if (!creatingRef.current && !deletingRef.current)
+        loadAll(event.type === "focus");
     };
     window.addEventListener("focus", refresh);
     window.addEventListener("savia:personal-integrations-changed", refresh);
@@ -326,6 +339,7 @@ export function OfficeSuitePage({
       ++contextGeneration.current;
       documentsRequest.current = undefined;
       ++providersGeneration.current;
+      providersRequest.current = undefined;
       connectedDocumentsRequest.current = undefined;
       setDocuments([]);
       setConnectedDocuments([]);

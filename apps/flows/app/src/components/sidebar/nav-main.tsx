@@ -1,6 +1,8 @@
 "use client";
 
 import { type LucideIcon, PanelLeftClose } from "lucide-react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import PanelLeftOpen from "lucide-react/icons/panel-left-open";
 
 import {
@@ -84,10 +86,62 @@ export interface NavMainProps {
 }
 
 export function NavMain({ groups, footerItems }: NavMainProps) {
-  const { toggleSidebar, open } = useSidebar();
+  const { toggleSidebar, open, isMobile } = useSidebar();
+  // One label for the collapsed rail. Portal it past the scrolling container.
+  const [hint, setHint] = useState<{
+    text: string;
+    left: number;
+    top: number;
+  }>();
+  const collapsed = !open && !isMobile;
+  const hide = () => setHint(undefined);
+  function show(target: EventTarget) {
+    if (!collapsed || !(target instanceof Element)) return;
+    const item = target.closest('[data-sidebar="menu-button"]');
+    const text = item?.getAttribute("aria-label");
+    if (!item || !text) return hide();
+    const rect = item.getBoundingClientRect();
+    setHint({ text, left: rect.right + 4, top: rect.top + rect.height / 2 });
+  }
+  useEffect(() => {
+    if (!hint) return;
+    if (!collapsed) return hide();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hide();
+    };
+    window.addEventListener("keydown", escape);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [collapsed, hint]);
 
   return (
-    <div className="flex-1 flex flex-col justify-between pt-4 pb-0">
+    <div
+      className="flex-1 flex flex-col justify-between pt-4 pb-0"
+      onFocus={(event) => show(event.target)}
+      onBlur={hide}
+      onPointerOver={(event) => {
+        if (event.pointerType !== "touch") show(event.target);
+      }}
+      onPointerLeave={hide}
+      onClick={hide}
+    >
+      {collapsed &&
+        hint &&
+        createPortal(
+          <div
+            role="tooltip"
+            className="pointer-events-none fixed z-50 -translate-y-1/2 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground"
+            style={{ left: hint.left, top: hint.top }}
+          >
+            {hint.text}
+          </div>,
+          document.body,
+        )}
       <div className="flex flex-col gap-2 px-4">
         {groups.map((group, index) => (
           <SidebarGroup

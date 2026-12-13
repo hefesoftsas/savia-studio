@@ -1,4 +1,4 @@
-import Dexie, { type Table } from "dexie";
+import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { UserIdentity } from "ra-core";
 import type { AuthSession, AuthPermissions } from "@/auth/auth-session";
 import { isOfflineError } from "@/offline/offline-error";
@@ -14,33 +14,73 @@ type ProfileRecord =
   | (Profile & { revocationId?: string })
   | { environment: string; revocationId: string };
 type Metadata = { key: string; value: unknown };
-class SessionDb extends Dexie {
-  profiles!: Table<ProfileRecord, string>;
-  metadata!: Table<Metadata, string>;
-  constructor() {
-    super("savia-workspaces");
-    this.version(1).stores({ profiles: "environment", metadata: "key" });
+interface SessionDb extends DBSchema {
+  profiles: { key: string; value: ProfileRecord };
+  metadata: { key: string; value: Metadata };
+}
+
+// Dexie version 1 uses native version 10. Keep the existing store names,
+// key paths and version so older tabs can keep using the same offline lease.
+let database: Promise<IDBPDatabase<SessionDb>> | undefined;
+function db() {
+  if (database) return database;
+  const reset = () => {
+    if (database === opening) database = undefined;
+  };
+  const opening = openDB<SessionDb>("savia-workspaces", 10, {
+    upgrade(storage, previous) {
+      if (previous === 0) {
+        storage.createObjectStore("profiles", { keyPath: "environment" });
+        storage.createObjectStore("metadata", { keyPath: "key" });
+      }
+    },
+    blocking(_current, _next, event) {
+      (event.target as IDBDatabase).close();
+      reset();
+    },
+    terminated: reset,
+  });
+  database = opening;
+  void opening.catch(reset);
+  return opening;
+}
+
+// The revision check and replacement must share one read/write transaction.
+// Returning the same record is a no-op. A missing replacement deletes it.
+async function updateProfile(
+  environment: string,
+  change: (current: ProfileRecord | undefined) => ProfileRecord | undefined,
+) {
+  const storage = await db();
+  const tx = storage.transaction("profiles", "readwrite");
+  try {
+    const current = await tx.store.get(environment);
+    const next = change(current);
+    if (next !== current) {
+      if (next) await tx.store.put(next);
+      else await tx.store.delete(environment);
+    }
+    await tx.done;
+  } catch (error) {
+    await tx.done.catch(() => undefined);
+    throw error;
   }
 }
-let database: SessionDb | undefined;
-const db = () => (database ??= new SessionDb());
 export async function clearSessionCache(
   environment: string,
   expectedRevision?: string | null,
 ) {
   if (typeof indexedDB === "undefined") return;
-  const update = async (marker?: ProfileRecord) => {
-    const storage = db();
-    await storage.transaction("rw", storage.profiles, async () => {
+  const update = (marker?: ProfileRecord) =>
+    updateProfile(environment, (current) => {
       // A rejected check can revoke only the state it originally read.
-      if (expectedRevision !== undefined) {
-        const current = await storage.profiles.get(environment);
-        if ((current?.revocationId ?? null) !== expectedRevision) return;
-      }
-      if (marker) await storage.profiles.put(marker);
-      else await storage.profiles.delete(environment);
+      if (
+        expectedRevision !== undefined &&
+        (current?.revocationId ?? null) !== expectedRevision
+      )
+        return current;
+      return marker;
     });
-  };
   try {
     // Replace the cached identity with a marker that other tabs can detect.
     await update({ environment, revocationId: crypto.randomUUID() });
@@ -56,7 +96,7 @@ export async function clearSessionCache(
 async function readProfileRecord(environment: string) {
   if (typeof indexedDB === "undefined") return undefined;
   try {
-    return (await db().profiles.get(environment)) ?? null;
+    return (await (await db()).get("profiles", environment)) ?? null;
   } catch {
     return undefined;
   }
@@ -78,6 +118,20 @@ function revisionOf(record: LeaseSnapshot["record"]) {
   return record === undefined ? undefined : (record?.revocationId ?? null);
 }
 
+// A startup proof can finish while the private UI is downloading. Match the
+// persisted owner and revocation marker again before a renewal can claim it.
+function verificationScope(record: LeaseSnapshot["record"]) {
+  if (record === undefined) return undefined;
+  return JSON.stringify([
+    revisionOf(record),
+    record && "identity" in record ? record.identity.id : null,
+  ]);
+}
+
+export async function readVerificationScope(environment: string) {
+  return verificationScope(await readProfileRecord(environment));
+}
+
 function wasRevoked(
   previous: LeaseSnapshot["record"],
   current: LeaseSnapshot["record"],
@@ -95,7 +149,7 @@ export async function readWorkspaceMetadata<T>(
 ): Promise<T | undefined> {
   if (typeof indexedDB === "undefined") return;
   try {
-    return (await db().metadata.get(key))?.value as T | undefined;
+    return (await (await db()).get("metadata", key))?.value as T | undefined;
   } catch {
     return undefined;
   }
@@ -103,7 +157,7 @@ export async function readWorkspaceMetadata<T>(
 export async function writeWorkspaceMetadata(key: string, value: unknown) {
   if (typeof indexedDB !== "undefined")
     try {
-      await db().metadata.put({ key, value });
+      await (await db()).put("metadata", { key, value });
     } catch {
       /* Metadata caching is best effort. */
     }
@@ -111,7 +165,9 @@ export async function writeWorkspaceMetadata(key: string, value: unknown) {
 export async function removeWorkspaceMetadata(prefix: string) {
   if (typeof indexedDB !== "undefined")
     try {
-      await db().metadata.where("key").startsWith(prefix).delete();
+      await (
+        await db()
+      ).delete("metadata", IDBKeyRange.bound(prefix, prefix + "\uffff"));
     } catch {
       /* Cleanup must not block authentication. */
     }
@@ -120,8 +176,8 @@ export async function removeWorkspaceMetadata(prefix: string) {
 export async function removeWorkspacePluginMetadata(principalScope: string) {
   if (typeof indexedDB === "undefined") return;
   try {
-    const metadata = db().metadata;
-    const keys = (await metadata.toCollection().primaryKeys()) as string[];
+    const storage = await db();
+    const keys = await storage.getAllKeys("metadata");
     const clear = keys.filter((key) => {
       if (key.startsWith(`${principalScope}:`)) return true;
       const suffix = [
@@ -139,7 +195,10 @@ export async function removeWorkspacePluginMetadata(principalScope: string) {
         return false;
       }
     });
-    if (clear.length) await metadata.bulkDelete(clear);
+    if (clear.length) {
+      const tx = storage.transaction("metadata", "readwrite");
+      await Promise.all([tx.done, ...clear.map((key) => tx.store.delete(key))]);
+    }
   } catch {
     /* Metadata cleanup is best effort and must not block navigation. */
   }
@@ -148,16 +207,32 @@ export async function removeWorkspacePluginMetadata(principalScope: string) {
 export function createLocalSession(
   remote: AuthSession,
   environment: string,
-  verifyRemote: () => Promise<void> = () => remote.checkSession(),
+  verifyRemote: (scope?: string) => Promise<void> = () => remote.checkSession(),
+  onVerified?: (permissions: AuthPermissions) => void,
 ): AuthSession {
   let cached: Profile | undefined;
   let generation = 0;
   const assertCurrent = (started: number) => {
     if (started !== generation) throw new StaleLeaseError();
   };
+  // Identity and permission consumers often mount together. Share only
+  // reads started synchronously, never a settled lease or an offline recheck.
+  let batch:
+    | { generation: number; read: ReturnType<typeof readProfileRecord> }
+    | undefined;
   const snapshot = async (): Promise<LeaseSnapshot> => {
     const started = generation;
-    const record = await readProfileRecord(environment);
+    if (!batch || batch.generation !== started) {
+      const entry = {
+        generation: started,
+        read: readProfileRecord(environment),
+      };
+      batch = entry;
+      queueMicrotask(() => {
+        if (batch === entry) batch = undefined;
+      });
+    }
+    const record = await batch.read;
     assertCurrent(started);
     return { started, record };
   };
@@ -196,14 +271,9 @@ export function createLocalSession(
     };
     if (record !== undefined)
       try {
-        const storage = db();
-        await storage.transaction("rw", storage.profiles, async () => {
-          const current = await storage.profiles.get(environment);
+        await updateProfile(environment, (current) => {
           if (wasRevoked(record, current ?? null)) throw new StaleLeaseError();
-          await storage.profiles.put({
-            ...profile,
-            revocationId: current?.revocationId,
-          });
+          return { ...profile, revocationId: current?.revocationId };
         });
       } catch (error) {
         if (error instanceof StaleLeaseError) throw error;
@@ -211,13 +281,18 @@ export function createLocalSession(
       }
     assertCurrent(started);
     cached = profile;
+    try {
+      onVerified?.(permissions);
+    } catch {
+      // Optional startup work cannot invalidate a verified session.
+    }
   };
   const renewLease = async (scope: LeaseSnapshot) => {
     assertCurrent(scope.started);
     const revision = revisionOf(scope.record);
     if (!renewal || renewal.revision !== revision) {
       const pending = (async () => {
-        await verifyRemote();
+        await verifyRemote(verificationScope(scope.record));
         assertCurrent(scope.started);
         await capture(scope);
       })().finally(() => {

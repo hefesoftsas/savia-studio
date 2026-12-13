@@ -471,3 +471,25 @@ it("closes and hides indexing details if a later status refresh fails", async ()
   ).toBeNull();
   expect(screen.queryByText("1 of 2 pages sent for indexing")).toBeNull();
 });
+
+it("associates the indexing hint with its trigger and closes it outside the search", async () => {
+  renderSearch(apiFor({ settings: status(true) }));
+  const trigger = await screen.findByRole("button", {
+    name: "Page indexing information",
+  });
+  fireEvent.focus(trigger);
+  expect(trigger).toHaveAttribute(
+    "aria-describedby",
+    screen.getByRole("tooltip").id,
+  );
+  fireEvent.blur(trigger);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.mouseEnter(trigger);
+  expect(screen.getByRole("tooltip")).toBeVisible();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(trigger).not.toHaveAttribute("aria-describedby");
+});

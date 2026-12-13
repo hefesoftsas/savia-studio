@@ -1,4 +1,21 @@
 import {
+  prepareStudioModules,
+  SaviaRequestWorkspace,
+  RolePages,
+  StudioPage,
+  PluginStudioPage,
+  PersonalIntegrationsPage,
+  OfficeSuitePage,
+  PagesPage,
+  BookingPage,
+  CompanionRecordingsPage,
+  ServiceCredentialsPage,
+  AccountPage,
+  NotificationInboxPage,
+  SaviaRequestPage,
+  TenantBrandingPage,
+} from "./route-pages";
+import {
   OfficeAvailabilityProvider,
   useOfficeAvailability,
 } from "@/features/office-settings/office-availability";
@@ -6,11 +23,13 @@ import {
   WorkspaceOptionAvailabilityProvider,
   useWorkspaceOptionAvailability,
 } from "@/features/workspace-options/workspace-option-availability";
+import { pagesReadCache } from "@/features/pages/read-cache";
+import { PagesClient } from "@/features/pages/client";
 import { workspaceOptionMessages } from "@/features/workspace-options/messages";
-import { officeSuiteMessages } from "@/features/office-suite/messages";
+import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
 import { prefetchWidgetCatalogs } from "@/features/my-day-widgets/catalog-read";
 import { useMessages } from "@/i18n/core";
-import { uiMessages } from "@/i18n/locales/ui";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { loadingMessages } from "@/i18n/locales/loading";
 import {
   TenantBrandingProvider,
@@ -49,24 +68,17 @@ import { OAuthCallbackError, type CallbackResult } from "./auth/auth-session";
 import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { readBookingRouteQuery } from "@savia/tenant-host/bookings-route";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
-import { preloadRouteModules } from "@/route-preload";
-import {
-  getLoadedMyDayPage,
-  loadLocalWorkspaceRuntime,
-  loadMyDayPage,
-  loadSaviaRequestWorkspace,
-  loadStudioEngine,
-  opensMyDay,
-} from "@/route-modules";
+import { canPreloadRoutes, preloadRouteModules } from "@/route-preload";
+import { getLoadedMyDayPage, loadMyDayPage, opensMyDay } from "@/route-modules";
 import { tenants } from "@/features/tenants";
 import { users } from "@/features/users";
-import { PasswordResetPage } from "@/features/users/password-reset-page";
+import { preloadablePage } from "./preloadable-page";
 import {
   AppServicesProvider,
   useAppServices,
 } from "@/features/assistant/assistant-context";
 import { ActiveScreenContextProvider } from "@/features/assistant/active-screen-context";
-import { Admin } from "@/components/admin";
+import { Admin } from "@/components/admin/admin";
 import { Layout } from "@/components/admin/layout";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { resolveInitialAppLocale } from "@/i18n/locale-storage";
@@ -84,43 +96,42 @@ import {
   platformConsoleHome,
 } from "@/features/tenants/platform-console";
 import { sharedLinkRouteAfterAuth } from "@/pwa/share-target";
-import { BookingWorkspacePicker } from "@/features/bookings/booking-workspace-picker";
 import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
-import { bookingMessages } from "@/features/bookings/booking-messages";
+import { bookingAccessMessages } from "@/features/bookings/booking-access-messages";
 
-const RolePages = lazy(async () => ({
-  default: (await import("@/features/access-control/role-pages")).RolePages,
-}));
-// Mismas funciones de importación para la ruta y la precarga: reintentan la
-// importación si una precarga fallida la precedió.
-export async function loadStudioPage() {
-  const module = await import("@/features/studio/studio-page");
-  return { default: module.StudioPage };
+import { FlowsRoute } from "@/features/savia-flows/flows-route";
+
+const PasswordResetPage = preloadablePage(async () => ({
+  default: (await import("@/features/users/password-reset-page"))
+    .PasswordResetPage,
+})).withLoading(RouteLoading);
+
+const BookingWorkspacePicker = preloadablePage(async () => ({
+  default: (await import("@/features/bookings/booking-workspace-picker"))
+    .BookingWorkspacePicker,
+})).withLoading(RouteLoading);
+
+// The destination is known, but its availability check may take a round trip.
+// Warm only its module. Mounting and data reads still require approval.
+function usePendingPageModule(preload?: () => Promise<unknown>) {
+  const paused = useSessionReadsPaused();
+  useEffect(() => {
+    if (preload && !paused && canPreloadRoutes()) {
+      void preload().catch(() => undefined);
+    }
+  }, [paused, preload]);
 }
-export async function loadPluginStudioPage() {
-  const module = await import("@/features/studio/studio-page");
-  return { default: module.PluginStudioPage };
-}
-export async function loadSaviaRequestPage() {
-  const module = await import("@/features/savia-request/savia-request-page");
-  return { default: module.SaviaRequestPage };
-}
-export async function loadSaviaFlowsPage() {
-  const module = await import("@/features/savia-flows/savia-flows-page");
-  return { default: module.SaviaFlowsPage };
-}
-const StudioPage = lazy(loadStudioPage);
-const PluginStudioPage = lazy(loadPluginStudioPage);
-const SaviaFlowsPage = lazy(loadSaviaFlowsPage);
-const PersonalIntegrationsPage = lazy(async () => {
-  const module =
-    await import("@/features/personal-integrations/personal-integrations-page");
-  return { default: module.PersonalIntegrationsPage };
-});
+
+// The availability check may finish before the last route script. Render
+// as soon as both are ready without waiting for a Suspense retry.
+const PagesPanel = PagesPage.withLoading(RouteLoading);
+const OfficePanel = OfficeSuitePage.withLoading(RouteLoading);
+
 function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
   const policy = useOfficeAvailability();
-  const t = useMessages(officeSuiteMessages);
+  usePendingPageModule(policy.loading ? OfficeSuitePage.preload : undefined);
+  const t = useMessages(officeAccessMessages);
   if (policy.loading) return <RouteLoading />;
   if (!policy.enabled)
     return (
@@ -137,27 +148,11 @@ function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
     );
   return children;
 }
-const OfficeSuitePage = lazy(() =>
-  import("@/features/office-suite/office-suite-page").then((module) => ({
-    default: module.OfficeSuitePage,
-  })),
-);
-const PagesPage = lazy(() =>
-  import("@/features/pages/pages-page").then((module) => ({
-    default: module.PagesPage,
-  })),
-);
 const SaveLinkPage = lazy(() =>
   import("@/features/pages/save-link-page").then((module) => ({
     default: module.SaveLinkPage,
   })),
 );
-const BookingPage = lazy(() =>
-  import("@/features/bookings/booking-page").then((module) => ({
-    default: module.BookingPage,
-  })),
-);
-
 function WorkspaceOptionLoadError({
   retry,
   message,
@@ -182,12 +177,15 @@ function WorkspaceOptionLoadError({
 
 function WorkspaceOptionAccess({
   option,
+  preload,
   children,
 }: {
   option: "pages" | "companion-recordings";
+  preload?: () => Promise<unknown>;
   children: React.ReactNode;
 }) {
   const availability = useWorkspaceOptionAvailability();
+  usePendingPageModule(availability?.loading ? preload : undefined);
   if (availability?.loading) return <RouteLoading />;
   if (!availability?.data)
     return <WorkspaceOptionLoadError retry={availability?.retry} />;
@@ -258,7 +256,7 @@ function BookingRouteContent({
   retry?: () => void;
   children: React.ReactNode;
 }) {
-  const t = useMessages(bookingMessages);
+  const t = useMessages(bookingAccessMessages);
   const [opened, setOpened] = useState(confirmed);
   useEffect(() => {
     if (confirmed) setOpened(true);
@@ -288,10 +286,6 @@ function BookingRouteContent({
   );
 }
 
-const CompanionRecordingsPage = lazy(async () => ({
-  default: (await import("@/features/companion/recordings-page"))
-    .CompanionRecordingsPage,
-}));
 function CompanionRecordingsRoute({ services }: { services: AppServices }) {
   const { canAccess, isPending } = useCanAccess({
     resource: "companion-recordings",
@@ -307,21 +301,8 @@ function CompanionRecordingsRoute({ services }: { services: AppServices }) {
     </WorkspaceOptionAccess>
   );
 }
-const ServiceCredentialsPage = lazy(async () => {
-  const module = await import("@/features/service-credentials");
-  return { default: module.ServiceCredentialsPage };
-});
-const AccountPage = lazy(async () => {
-  const module = await import("@/features/account/account-page");
-  return { default: module.AccountPage };
-});
-const NotificationInboxPage = lazy(async () => {
-  const module = await import("@/features/notifications/notification-inbox");
-  return { default: module.NotificationInbox };
-});
 
 const adminStore = memoryStore({ locale: resolveInitialAppLocale() });
-const SaviaRequestPage = lazy(loadSaviaRequestPage);
 
 function SaviaRequestRoute({
   services,
@@ -338,7 +319,7 @@ function SaviaRequestRoute({
   });
   useEffect(() => {
     if (!docs && canAccess && !readsPaused) {
-      void loadSaviaRequestWorkspace().catch(() => undefined);
+      void SaviaRequestWorkspace.preload().catch(() => undefined);
     }
   }, [canAccess, docs, readsPaused]);
   return (
@@ -359,13 +340,17 @@ function SaviaRequestRoute({
 function StudioRoute({ services }: { services: AppServices }) {
   const readsPaused = useSessionReadsPaused();
   const { canAccess } = useCanAccess({ resource: "studio", action: "list" });
+  const { search } = useLocation();
   useEffect(() => {
     if (canAccess && !readsPaused) {
-      void loadStudioEngine().catch(() => undefined);
-      if (services.localData)
-        void loadLocalWorkspaceRuntime().catch(() => undefined);
+      // Let the sidebar dispatch its authenticated catalog request before
+      // module preloads occupy the browser's per-origin connections.
+      const task = window.setTimeout(() => {
+        prepareStudioModules(search, Boolean(services.localData));
+      }, 0);
+      return () => window.clearTimeout(task);
     }
-  }, [canAccess, readsPaused, services.localData]);
+  }, [canAccess, readsPaused, services.localData, search]);
   return (
     <Suspense fallback={<RouteLoading variant="screens" />}>
       <StudioPage services={services} />
@@ -473,7 +458,7 @@ function AccountRoute({
 }
 
 function TenantBrandingRoute({ services }: { services: AppServices }) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   return (
     <Suspense
       fallback={<RouteLoading label={t("Cargando identidad del tenant…")} />}
@@ -491,18 +476,16 @@ function TenantTitleSync({ title }: { title: string }) {
   return null;
 }
 
-const TenantBrandingPage = lazy(() =>
-  import("@/features/tenant-branding/tenant-branding-page").then((module) => ({
-    default: module.TenantBrandingPage,
-  })),
-);
-
 function AuthLoadingFallback() {
   return <PwaSplash recoveryHref={getAdminAuthorizeUrl()} />;
 }
 
 function AuthenticatedLayout(props: CoreLayoutProps) {
-  const { apiClient } = useAppServices();
+  const {
+    apiClient,
+    takeInitialOfficeAvailability,
+    takeInitialPagesAvailability,
+  } = useAppServices();
   const tenant = useCurrentTenant();
   const { isPending } = usePermissions();
   const { pathname, search } = useLocation();
@@ -527,10 +510,22 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
     <PlatformConsoleContext.Provider value={platformConsole}>
       <OfficeAvailabilityProvider
         apiClient={apiClient}
+        takeInitial={takeInitialOfficeAvailability}
         enabled={!platformConsole}
       >
         <WorkspaceOptionAvailabilityProvider
           apiClient={apiClient}
+          takeInitial={() => {
+            const result = takeInitialPagesAvailability?.();
+            if (!result) return;
+            const { initialIndex, ...initial } = result;
+            if (initial?.pages && pathname === "/pages" && !search) {
+              if (initialIndex) pagesReadCache(apiClient, initialIndex);
+              // The index shares this request and owns errors and retries.
+              void new PagesClient(apiClient).list().catch(() => {});
+            }
+            return initial;
+          }}
           enabled={!platformConsole || platformBookings}
         >
           <Layout>{content}</Layout>
@@ -625,8 +620,8 @@ function AppContent({
   useEffect(() => {
     if (handlingCallback) return;
     preloadRouteModules(appServices, {
-      loadStudioPage,
-      loadSaviaRequestPage,
+      loadStudioPage: StudioPage.preload,
+      loadSaviaRequestPage: SaviaRequestPage.preload,
     });
   }, [appServices, handlingCallback]);
 
@@ -648,6 +643,7 @@ function AppContent({
     void (async () => {
       const token = await appServices.authSession?.getAccessToken?.();
       if (!token || !isCurrentOpening()) return;
+      if (canPreloadRoutes()) void loadMyDayPage().catch(() => undefined);
       const layout =
         await appServices.userPreferences?.prefetchMyDayWidgets?.();
       if (layout && isCurrentOpening()) {
@@ -723,7 +719,7 @@ function AppContent({
             element={
               <Suspense fallback={<RouteLoading />}>
                 <OfficeSuiteAccess>
-                  <OfficeSuitePage services={appServices} />
+                  <OfficePanel services={appServices} />
                 </OfficeSuiteAccess>
               </Suspense>
             }
@@ -731,9 +727,9 @@ function AppContent({
           <Route
             path="/pages/:pageId?"
             element={
-              <WorkspaceOptionAccess option="pages">
+              <WorkspaceOptionAccess option="pages" preload={PagesPage.preload}>
                 <Suspense fallback={<RouteLoading />}>
-                  <PagesPage services={appServices} />
+                  <PagesPanel services={appServices} />
                 </Suspense>
               </WorkspaceOptionAccess>
             }
@@ -766,7 +762,7 @@ function AppContent({
             path="/savia-flows"
             element={
               <Suspense fallback={<RouteLoading />}>
-                <SaviaFlowsPage services={appServices} />
+                <FlowsRoute services={appServices} />
               </Suspense>
             }
           />

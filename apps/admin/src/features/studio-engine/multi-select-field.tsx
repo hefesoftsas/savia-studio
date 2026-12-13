@@ -1,4 +1,4 @@
-import { resolveOptionLabel } from "@savia/studio-shared/field-labels";
+import { resolveOptionLabel } from "@savia/studio-shared/field-label-values";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import type { IFieldProps } from "@form-eng/core";

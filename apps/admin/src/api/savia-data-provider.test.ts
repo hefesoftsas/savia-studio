@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { rotateSessionScope } from "../auth/session-generation";
+import { beginLogout } from "../auth/logout-progress";
 import { ApiClient } from "./api-client";
 import { createSaviaDataProvider } from "./savia-data-provider";
 
@@ -99,4 +101,55 @@ describe("Savia data provider", () => {
       customer: { id: "customer-1", kind: "customer-profile" },
     });
   });
+});
+
+it.each(["tenant", "owner", "logout"])(
+  "does not dispatch deferred administration operations after a %s change",
+  async (change) => {
+    const get = vi.fn().mockResolvedValue({ data: { id: 18 } });
+    const post = vi.fn();
+    const provider = createSaviaDataProvider({
+      get,
+      post,
+    } as unknown as ApiClient);
+    const read = provider.getOne("tenants", { id: 18 });
+    const write = provider.suspend("old-owner");
+    if (change === "tenant")
+      window.dispatchEvent(new Event("savia:active-tenant-changed"));
+    if (change === "owner") rotateSessionScope("principal-change");
+    const finish = change === "logout" ? beginLogout() : undefined;
+    try {
+      await Promise.all(
+        [read, write].map((result) =>
+          expect(result).rejects.toMatchObject({ name: "AbortError" }),
+        ),
+      );
+      expect(get).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      finish?.();
+    }
+    await expect(provider.getOne("tenants", { id: 18 })).resolves.toEqual({
+      data: { id: 18 },
+    });
+    expect(get).toHaveBeenCalledWith("/v1/tenants/18", { signal: undefined });
+  },
+);
+
+it("binds administration methods to the requesting API client after concurrent imports", async () => {
+  const client = () => ({ post: vi.fn().mockResolvedValue({}) });
+  const first = client();
+  const second = client();
+  await Promise.all(
+    [first, second].map((api, i) =>
+      createSaviaDataProvider(api as unknown as ApiClient).suspend(
+        "example/" + i,
+      ),
+    ),
+  );
+  for (const [i, api] of [first, second].entries()) {
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(
+      "/v1/identity/users/example%2F" + i + "/suspension",
+    );
+  }
 });

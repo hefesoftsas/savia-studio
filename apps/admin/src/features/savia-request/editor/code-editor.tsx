@@ -1,5 +1,14 @@
-import { useContext, useEffect, useMemo, useState } from "react";
-import CodeMirror from "@uiw/react-codemirror";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import ReactCodeMirror from "@uiw/react-codemirror";
 import { autocompletion } from "@codemirror/autocomplete";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
@@ -9,6 +18,14 @@ import { XMLValidator } from "fast-xml-parser";
 import xmlFormat from "xml-formatter";
 import { Button } from "@/components/ui/button";
 import { VariableNames, variableCompletion } from "./variable-completion";
+
+const CodeMirror = memo(ReactCodeMirror);
+const basicSetup = {
+  lineNumbers: true,
+  foldGutter: true,
+  highlightActiveLine: true,
+  autocompletion: true,
+};
 
 type CodeEditorProps = {
   value: string;
@@ -27,7 +44,22 @@ export function CodeEditor({
   height = "22rem",
   readOnly = false,
 }: CodeEditorProps) {
-  const names = useContext(VariableNames);
+  // CodeMirror reconfigures the view when setup, extensions or the change
+  // handler acquire a new identity. A draft edit often recreates the same
+  // variable list and a new callback even when the language is unchanged.
+  const currentNames = useContext(VariableNames);
+  const [names, setNames] = useState(currentNames);
+  if (
+    names !== currentNames &&
+    (names.length !== currentNames.length ||
+      names.some((name, index) => name !== currentNames[index]))
+  )
+    setNames(currentNames);
+  const change = useRef(onChange);
+  useLayoutEffect(() => {
+    change.current = onChange;
+  }, [onChange]);
+  const notify = useCallback((text: string) => change.current(text), []);
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains("dark"),
   );
@@ -101,16 +133,11 @@ export function CodeEditor({
         ) : null}
       </div>
       <CodeMirror
-        basicSetup={{
-          lineNumbers: true,
-          foldGutter: true,
-          highlightActiveLine: true,
-          autocompletion: true,
-        }}
+        basicSetup={basicSetup}
         editable={!readOnly}
         extensions={extension}
         height={height}
-        onChange={onChange}
+        onChange={notify}
         readOnly={readOnly}
         theme={dark ? "dark" : "light"}
         value={value}

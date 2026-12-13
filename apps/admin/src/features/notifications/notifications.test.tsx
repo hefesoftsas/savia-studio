@@ -545,7 +545,26 @@ it("shows the unread badge and opens the inbox dialog", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: "savia.notificationInbox.title (3)" }),
   );
-  expect(await screen.findByRole("dialog")).toBeVisible();
+  const dialog = await screen.findByRole("dialog", {
+    name: "savia.notificationInbox.title",
+  });
+  expect(dialog).toBeVisible();
+  const bell = screen.getByRole("button", {
+    name: "savia.notificationInbox.title (3)",
+  });
+  const rect = vi
+    .spyOn(bell, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(200, 10, 32, 32));
+  try {
+    fireEvent.resize(window);
+    expect(dialog.style.top).toBe("46px");
+    expect(dialog.style.right).toBe(window.innerWidth - 232 + "px");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(bell).toHaveFocus());
+  } finally {
+    rect.mockRestore();
+  }
 });
 
 it("does not refetch the unread badge when logout rotates the mounted session", async () => {

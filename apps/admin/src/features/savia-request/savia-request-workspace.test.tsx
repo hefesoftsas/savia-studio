@@ -85,10 +85,13 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function setRunInput(value: Record<string, string>) {
-  const field = screen.getByRole("textbox", { name: "Entrada JSON" });
-  const editor = EditorView.findFromDOM(field);
-  if (!editor) throw new Error("Run input editor not mounted");
+async function setRunInput(value: Record<string, string>) {
+  const { field, editor } = await waitFor(() => {
+    const field = screen.getByRole("textbox", { name: "Entrada JSON" });
+    const editor = EditorView.findFromDOM(field);
+    if (!editor) throw new Error("Run input editor not mounted");
+    return { field, editor };
+  });
   act(() => {
     editor.dispatch({
       changes: {
@@ -187,6 +190,60 @@ afterEach(() => {
 });
 
 describe("SaviaRequestWorkspace", () => {
+  it("confirms a manual save before the catalog settles and ignores older summaries", async () => {
+    const user = userEvent.setup();
+    const { get, put } = renderWorkspace();
+    const field = await screen.findByRole("textbox", {
+      name: "Nombre del flow",
+    });
+    const write = deferred<{ ok: true }>();
+    const first = deferred<RequestFlow[]>();
+    put.mockReturnValueOnce(write.promise);
+    const read = get.getMockImplementation()!;
+    let lists = 0;
+    get.mockImplementation(async (path) =>
+      path.endsWith("/flows")
+        ? ++lists === 1
+          ? first.promise
+          : [{ ...autos, name: "Second" }]
+        : read(path),
+    );
+    fireEvent.change(field, { target: { value: "First" } });
+    await user.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(screen.getByRole("button", { name: "Guardando…" })).toBeDisabled();
+    expect(screen.queryByText("Ejecutando…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cambios guardados.")).not.toBeInTheDocument();
+    await act(async () => write.resolve({ ok: true }));
+    expect(await screen.findByText("Cambios guardados.")).toBeVisible();
+    expect(field).toBeEnabled();
+    expect(screen.getByRole("option", { name: "First" })).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "Second" } });
+    await user.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(lists).toBe(2));
+    await act(async () => first.resolve([{ ...autos, name: "First" }]));
+    expect(screen.getByRole("option", { name: "Second" })).toBeInTheDocument();
+    expect(field).toHaveValue("Second");
+  });
+
+  it("clears the editor on a denied background catalog read after a manual save", async () => {
+    const user = userEvent.setup();
+    const { get } = renderWorkspace();
+    const field = await screen.findByRole("textbox", {
+      name: "Nombre del flow",
+    });
+    const gate = deferred<void>();
+    get.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new ApiClientError(403, "forbidden", "Access denied");
+    });
+    fireEvent.change(field, { target: { value: "Saved" } });
+    await user.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Cambios guardados.")).toBeVisible();
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(field).not.toBeInTheDocument());
+    expect(screen.queryByText("Cambios guardados.")).not.toBeInTheDocument();
+  });
+
   it.each([
     { action: "Guardar", notice: "Cambios guardados.", publishes: false },
     {
@@ -676,7 +733,7 @@ describe("SaviaRequestWorkspace", () => {
       "Autos actualizado",
     );
     await user.click(screen.getByRole("tab", { name: "Ejecutar" }));
-    setRunInput({ plate: "FIXTURE-RUN" });
+    await setRunInput({ plate: "FIXTURE-RUN" });
     await user.click(
       screen.getAllByRole("button", { name: "Ejecutar simulación" }).at(-1)!,
     );
@@ -704,7 +761,7 @@ describe("SaviaRequestWorkspace", () => {
     const user = userEvent.setup();
     const { post, put } = renderWorkspace();
     await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
-    setRunInput({ plate: "FIXTURE-RUN" });
+    await setRunInput({ plate: "FIXTURE-RUN" });
 
     await user.click(
       screen.getAllByRole("button", { name: "Ejecutar simulación" }).at(-1)!,
@@ -733,7 +790,7 @@ describe("SaviaRequestWorkspace", () => {
     const user = userEvent.setup();
     const { post, put } = renderWorkspace();
     await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
-    setRunInput({ plate: "FIXTURE-RUN", reference: "test" });
+    await setRunInput({ plate: "FIXTURE-RUN", reference: "test" });
 
     await user.click(
       screen.getAllByRole("button", { name: "Ejecutar simulación" }).at(-1)!,
@@ -769,7 +826,7 @@ describe("SaviaRequestWorkspace", () => {
     const user = userEvent.setup();
     const { post, put } = renderWorkspace();
     await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
-    const field = setRunInput({ plate: "FIXTURE-RUN" });
+    const field = await setRunInput({ plate: "FIXTURE-RUN" });
     expect(field).toHaveTextContent("FIXTURE-RUN");
 
     await user.click(
@@ -796,7 +853,7 @@ describe("SaviaRequestWorkspace", () => {
     const user = userEvent.setup();
     const { post, put } = renderWorkspace();
     await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
-    setRunInput({ plate: "FIXTURE-RUN" });
+    await setRunInput({ plate: "FIXTURE-RUN" });
     await user.click(screen.getByRole("button", { name: "Publicar versión" }));
 
     expect(await screen.findByText("Versión publicada.")).toBeVisible();
@@ -886,7 +943,7 @@ describe("SaviaRequestWorkspace", () => {
       { ...hogar, input: { plate: "OTHER-FLOW" } },
     ]);
     await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
-    setRunInput({ plate: "FIXTURE-RUN" });
+    await setRunInput({ plate: "FIXTURE-RUN" });
     await user.click(screen.getByRole("link", { name: "Open Hogar" }));
 
     expect(await screen.findByRole("heading", { name: "Hogar" })).toBeVisible();

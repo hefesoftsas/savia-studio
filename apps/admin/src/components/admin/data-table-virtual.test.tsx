@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import {
   cleanup,
   fireEvent,
@@ -6,7 +7,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CoreAdminContext, ListContextProvider } from "ra-core";
+import { CoreAdminContext, ListContextProvider, memoryStore } from "ra-core";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { DataTable } from "./data-table";
 const rows = Array.from({ length: 200 }, (_, i) => ({
   id: i,
@@ -222,4 +224,342 @@ it("updates changed records in place while preserving row identity and selection
   expect(screen.getByText("Updated Person 2").closest("tr")).toBe(changedRow);
   expect(screen.getByText("Person 1").closest("tr")).toBe(unchangedRow);
   expect(screen.getAllByRole("checkbox")[3]).toBeChecked();
+});
+
+it("renders the default page without virtual scroll updates and virtualizes larger pages", async () => {
+  const table = (size: number) => (
+    <CoreAdminContext>
+      <DataTable
+        resource="people"
+        data={rows.slice(0, size)}
+        total={100000}
+        isPending={false}
+        virtualize
+        bulkActionButtons={false}
+      >
+        <DataTable.Col source="name" />
+      </DataTable>
+    </CoreAdminContext>
+  );
+  const { container, rerender } = render(table(25));
+  await screen.findByText("Person 24");
+  expect(container.querySelectorAll("tbody tr[aria-rowindex]")).toHaveLength(
+    25,
+  );
+  expect(container.querySelector("tbody tr[data-index]")).toBeNull();
+  rerender(table(50));
+  await waitFor(() =>
+    expect(container.querySelector("tbody tr[data-index]")).not.toBeNull(),
+  );
+  expect(screen.queryByText("Person 49")).not.toBeInTheDocument();
+});
+
+it.each([false, true])(
+  "updates all visible cells and the header from one table preference (virtualize=%s)",
+  async (virtualize) => {
+    const store = memoryStore();
+    const { container } = render(
+      <CoreAdminContext store={store}>
+        <DataTable
+          storeKey="people-columns"
+          virtualize={virtualize}
+          resource="people"
+          data={rows.slice(0, 3)}
+          total={3}
+          isPending={false}
+          bulkActionButtons={false}
+        >
+          <DataTable.Col source="id" />
+          <DataTable.Col source="name" />
+        </DataTable>
+      </CoreAdminContext>,
+    );
+    await screen.findByText("Person 2");
+    expect(container.querySelectorAll("thead th")).toHaveLength(2);
+    store.setItem("people-columns", ["name"]);
+    await waitFor(() =>
+      expect(container.querySelectorAll("tbody td")).toHaveLength(3),
+    );
+    expect(container.querySelectorAll("thead th")).toHaveLength(1);
+    expect(screen.queryByText("Person 0")).toBeNull();
+    store.setItem("people-columns", []);
+    await screen.findByText("Person 0");
+    expect(container.querySelectorAll("tbody td")).toHaveLength(6);
+  },
+);
+
+it("selects rows by keyboard and shift-click without opening the record", async () => {
+  const onToggleItem = vi.fn();
+  const onSelect = vi.fn();
+  const rowClick = vi.fn(() => false as const);
+  const { container } = render(
+    <CoreAdminContext>
+      <ListContextProvider
+        value={
+          {
+            data: rows.slice(0, 4),
+            total: 4,
+            isPending: false,
+            isLoading: false,
+            selectedIds: [],
+            onToggleItem,
+            onSelect,
+            resource: "people",
+            sort: { field: "id", order: "ASC" },
+            setSort: vi.fn(),
+          } as never
+        }
+      >
+        <DataTable resource="people" bulkActionButtons rowClick={rowClick}>
+          <DataTable.Col source="name" />
+        </DataTable>
+      </ListContextProvider>
+    </CoreAdminContext>,
+  );
+  const items = container.querySelectorAll<HTMLInputElement>(
+    'tbody input[type="checkbox"]',
+  );
+  items[1].focus();
+  await userEvent.setup().keyboard(" ");
+  expect(onToggleItem).toHaveBeenCalledExactlyOnceWith(1);
+  fireEvent.click(items[3], { shiftKey: true });
+  expect(onSelect).toHaveBeenCalledWith([1, 2, 3]);
+  expect(rowClick).not.toHaveBeenCalled();
+});
+
+it("resolves asynchronous row links against the activated record", async () => {
+  function Path() {
+    return <output>{useLocation().pathname}</output>;
+  }
+  const rowClick = vi.fn(async () => "show" as const);
+  render(
+    <MemoryRouter>
+      <CoreAdminContext>
+        <Path />
+        <DataTable
+          resource="people"
+          data={rows.slice(0, 3)}
+          rowClick={rowClick}
+          bulkActionButtons={false}
+        >
+          <DataTable.Col source="name" />
+        </DataTable>
+      </CoreAdminContext>
+    </MemoryRouter>,
+  );
+  fireEvent.keyDown(screen.getByText("Person 2").closest("tr")!, {
+    key: "Enter",
+  });
+  expect(await screen.findByText("/people/2/show")).toBeVisible();
+  expect(rowClick).toHaveBeenCalledExactlyOnceWith(2, "people", rows[2]);
+});
+
+it("keeps off-page IDs when toggling a page within a 100,000-record selection", () => {
+  const selectedIds = Array.from({ length: 100000 }, (_, i) => String(i));
+  const onSelect = vi.fn();
+  const data = [
+    { id: "99999", name: "Last" },
+    { id: 0, name: "Numeric" },
+  ];
+  const renderTable = (ids: (string | number)[]) => (
+    <CoreAdminContext>
+      <ListContextProvider
+        value={
+          {
+            data,
+            total: 100001,
+            isPending: false,
+            isLoading: false,
+            selectedIds: ids,
+            onToggleItem: vi.fn(),
+            onSelect,
+            resource: "people",
+            sort: { field: "id", order: "ASC" },
+            setSort: vi.fn(),
+          } as never
+        }
+      >
+        <DataTable resource="people" bulkActionButtons>
+          <DataTable.Col source="name" />
+        </DataTable>
+      </ListContextProvider>
+    </CoreAdminContext>
+  );
+  const scans = vi.spyOn(selectedIds, "includes");
+  const { rerender } = render(renderTable(selectedIds));
+  const [all, last, numeric] = screen.getAllByRole("checkbox");
+  expect(all).not.toBeChecked();
+  expect(last).toBeChecked();
+  expect(numeric).not.toBeChecked();
+  fireEvent.click(all);
+  const extended = onSelect.mock.calls[0][0];
+  expect(extended.length).toBe(100001);
+  expect(extended.at(-1)).toBe(0);
+  expect(scans).not.toHaveBeenCalled();
+  rerender(renderTable(extended));
+  expect(all).toBeChecked();
+  fireEvent.click(all);
+  const remaining = onSelect.mock.calls[1][0];
+  expect(remaining.length).toBe(99999);
+  expect(remaining[0]).toBe("0");
+  expect(remaining.at(-1)).toBe("99998");
+});
+
+it.each([3, 200])(
+  "keeps row context, custom columns and focus when fixed columns change (%i rows)",
+  async (size) => {
+    const store = memoryStore();
+    function ExtraColumn() {
+      return (
+        <DataTable.Col
+          source="id"
+          label="Identity"
+          render={(record) => <button>Inspect {record.id}</button>}
+        />
+      );
+    }
+    const table = (name: string) => (
+      <CoreAdminContext store={store}>
+        <DataTable
+          resource="people"
+          storeKey="fixed-columns"
+          virtualize
+          data={[{ id: 0, name }, ...rows.slice(1, size)]}
+          total={size}
+          isPending={false}
+          bulkActionButtons={false}
+        >
+          <DataTable.Col
+            key="name"
+            source="name"
+            conditionalClassName={(record) => record.id === 0 && "first-person"}
+          />
+          <ExtraColumn key="inspect" />
+          <DataTable.Col
+            key="actions"
+            label="Actions"
+            render={(record) => <button>Edit {record.id}</button>}
+          />
+        </DataTable>
+      </CoreAdminContext>
+    );
+    const { rerender } = render(table("Original"));
+    expect((await screen.findByText("Original")).closest("td")).toHaveClass(
+      "first-person",
+    );
+    const button = screen.getByText("Edit 0");
+    button.focus();
+    rerender(table("Revised"));
+    expect(await screen.findByText("Revised")).toBeVisible();
+    expect(button).toHaveFocus();
+    store.setItem("fixed-columns", ["name"]);
+    await waitFor(() => expect(screen.queryByText("Revised")).toBeNull());
+    expect(button).toHaveFocus();
+    expect(screen.getByText("Inspect 1")).toBeVisible();
+  },
+);
+
+it("updates only changed checkbox cells when a selection spans pages", async () => {
+  const ui = await import("@/components/ui/table");
+  const cell = vi.spyOn(ui, "TableCell");
+  const data = rows.slice(0, 25);
+  const table = (
+    <DataTable
+      resource="people"
+      virtualize
+      hasBulkActions
+      bulkActionButtons={false}
+    >
+      <DataTable.Col source="name" />
+    </DataTable>
+  );
+  const list = {
+    data,
+    resource: "people",
+    total: 100000,
+    isPending: false,
+    isLoading: false,
+    onSelect: vi.fn(),
+    onToggleItem: vi.fn(),
+    setSort: vi.fn(),
+    sort: { field: "id", order: "ASC" },
+  };
+  const view = (selectedIds: number[]) => (
+    <CoreAdminContext>
+      <ListContextProvider value={{ ...list, selectedIds } as never}>
+        {table}
+      </ListContextProvider>
+    </CoreAdminContext>
+  );
+  const { rerender } = render(view([800]));
+  const boxes = screen.getAllByRole("checkbox");
+  expect(boxes).toHaveLength(26);
+  boxes[1].focus();
+  cell.mockClear();
+  rerender(view([800, 0]));
+  expect(boxes[1]).toHaveFocus();
+  expect(boxes[1]).toBeChecked();
+  expect(cell).toHaveBeenCalledTimes(1);
+  cell.mockClear();
+  rerender(view([800, 0, 902]));
+  expect(cell).not.toHaveBeenCalled();
+  rerender(view([800, 2, 902]));
+  expect(boxes[1]).not.toBeChecked();
+  expect(boxes[3]).toBeChecked();
+  expect(cell).toHaveBeenCalledTimes(2);
+});
+
+it("skips the columns portal lookup when the screen supplies its own picker", () => {
+  const lookup = vi.spyOn(document, "getElementById");
+  const table = (columnSelector?: boolean) => (
+    <CoreAdminContext>
+      <DataTable
+        resource="people"
+        columnSelector={columnSelector}
+        data={rows.slice(0, 1)}
+        total={1}
+        isPending={false}
+        virtualize
+        bulkActionButtons={false}
+      >
+        <DataTable.Col source="name" />
+      </DataTable>
+    </CoreAdminContext>
+  );
+  const { rerender } = render(table(false));
+  expect(screen.getByText("Person 0")).toBeInTheDocument();
+  expect(lookup).not.toHaveBeenCalledWith("people.datatable-columnsSelector");
+  rerender(table());
+  expect(lookup).toHaveBeenCalledWith("people.datatable-columnsSelector");
+});
+
+it("lets the generic column picker hide and restore a grid column", async () => {
+  const portal = document.createElement("div");
+  portal.id = "people.datatable-columnsSelector";
+  document.body.append(portal);
+  try {
+    render(
+      <CoreAdminContext store={memoryStore()}>
+        <DataTable
+          resource="people"
+          data={rows.slice(0, 1)}
+          total={1}
+          isPending={false}
+          bulkActionButtons={false}
+        >
+          <DataTable.Col source="name" label="Person name" />
+          <DataTable.NumberCol source="id" label="Person ID" />
+        </DataTable>
+      </CoreAdminContext>,
+    );
+    const toggles = portal.querySelectorAll('[role="switch"]');
+    expect(toggles).toHaveLength(2);
+    expect(screen.getByText("Person 0")).toBeVisible();
+    fireEvent.click(toggles[0]!);
+    await waitFor(() => expect(screen.queryByText("Person 0")).toBeNull());
+    fireEvent.click(toggles[0]!);
+    expect(await screen.findByText("Person 0")).toBeVisible();
+  } finally {
+    portal.remove();
+  }
 });

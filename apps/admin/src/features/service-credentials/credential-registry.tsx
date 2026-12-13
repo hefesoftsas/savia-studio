@@ -1,3 +1,4 @@
+import "@/i18n/locales/administration";
 import type { ReactNode } from "react";
 import { useTranslate } from "ra-core";
 import { CheckCircle2, CircleDashed, CircleHelp } from "lucide-react";

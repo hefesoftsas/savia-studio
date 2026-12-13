@@ -1,7 +1,5 @@
-import {
-  createExtensionRegistry,
-  type ExtensionRegistry,
-} from "@savia/studio-shared/extension-registry";
+import type { ExtensionRegistry } from "@savia/studio-shared/extension-registry";
+import { ExtensionRegistryView } from "@savia/studio-shared/extension-registry-view";
 import type { ExtensionObjectRequirement } from "@savia/studio-shared/extension-package";
 import type { ExtensionActionContext } from "@savia/studio-shared/extension-runtime";
 import type { SolutionPackage } from "@savia/studio-shared/solution-package";
@@ -54,7 +52,7 @@ export type RuntimeReleaseCatalog = {
 export const runtimeReleaseCatalog: RuntimeReleaseCatalog = {
   solutionCatalog: [],
   workflowBundles: [],
-  extensionRegistry: createExtensionRegistry([]),
+  extensionRegistry: ExtensionRegistryView.empty(),
   extensionSummaryProviders: [],
   extensionObjectRequirements: [],
   assistantExtensions: [],

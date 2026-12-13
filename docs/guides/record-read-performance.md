@@ -5,6 +5,79 @@ repeated scans on D1 and PostgreSQL. Both backends maintain whole-collection
 counts and configured summaries transactionally and support configured JSON
 indexes. The revision cache and FTS5 candidate index remain SQLite/D1-specific.
 
+## Installed extension visibility
+
+Studio loads collection ownership metadata for the installed version in the
+current tenant. Only a missing version triggers comparison of historical
+versions for that extension. An exact match with null metadata remains an
+exact match. An enabled owner still takes precedence over disabled owners.
+The unrestricted catalog reads the menu and plugin navigation concurrently
+using the same visible collection names.
+
+The local D1 regression fixture in `catalog-counts.test.ts` includes four
+installations, 80 extra historical versions, a missing version and a
+conflicting artifact in another tenant. Across the extension queries alone,
+D1 reported 91 rows read before and 17 after. Returned rows fell from 91 to
+5 and serialized result arrays from 363,011 to 17,021 bytes with 4 KiB of
+padding per non-null configuration. These are synthetic query measurements.
+They exclude SQL transport overhead, the solution query and UI rendering.
+
+## Studio navigation and editing
+
+Studio resolves the identity once per access scope while reading the tenant
+catalog. It loads list code during startup and detail code in parallel with
+the authorized record read. A slow read leaves the table visible and offers
+a cancel action. When an authorized cached detail is available, a temporary
+refresh failure offers a retry inside that detail. Access denial, missing
+records and unavailable connections still remove invalid data.
+
+On an online first visit, Studio can display a scoped API page, summary or
+record before the IndexedDB replica finishes loading. Background pulls still
+populate the replica. Remote reads bypass the HTTP cache. Offline requests,
+blocked authorization and pending workspace edits keep the existing sync
+path. A queued bundle can affect more than one collection. Once hydrated,
+the replica continues to serve reads locally. Writes still require the normal
+local synchronization safeguards.
+
+Opening a full-page editor from a table keeps that collection's list in
+memory with its effects suspended. Returning restores the search, selection
+and table viewport. Opening an editor directly does not fetch a hidden list.
+Changing the page, sort, page size or filter resets the vertical table offset.
+Existing row virtualization remains in place.
+
+For a native, versioned edit the table previews changed fields already present
+on the matching row. The pending draft never changes cached read results.
+Rejection removes the preview and keeps the draft editable. A confirmed
+new version updates matching cached rows without adding fields or overriding
+a newer result. Background refresh reconciles membership, order and totals.
+New records, related bundles and external sources retain their own write
+protocols. Link writes still finish before success, while refreshing relation
+queries can continue after the form closes.
+
+The Activity tab reads its history on demand. Focusing a native relationship
+tab or hovering over it for 100 ms can fetch its first 20 rows. The tab shares
+that request and reuses a fresh first page for three seconds. Session changes,
+paused reads, data saver and slow connections suppress speculative reads.
+Overlapping realtime hints refresh each matching query once per batch.
+
+### Reproduce local interaction timings
+
+From the repository root, run
+
+```sh
+SAVIA_MEASURE_NAVIGATION=1 pnpm --filter @savia/admin exec vitest run src/features/studio-engine/test/record-navigation.test.tsx
+```
+
+The test exercises Studio with a simulated transport and a deliberately held
+record response. It reports milliseconds from click to pending DOM feedback
+and from the editor's back button to the restored row. Compare repeated runs
+against 50 ms and 100 ms respectively. These timings include test harness
+overhead and exclude browser painting and production network latency.
+For deployment verification, record the same actions with the browser
+Performance panel on a representative tenant. Inspect interaction-to-paint
+durations, filmstrip continuity and network requests on cold and warm visits.
+Confirm the saved row after refresh and retry a rejected edit.
+
 ## Pages and totals
 
 D1 keeps active/trash counts and a monotonically increasing revision for each
@@ -150,3 +223,97 @@ Add `STRESS_MIXED=1 STRESS_MIXED_SAME_COLLECTION=1` to interleave matching reads
 and real writes on the same collection, then compare maintained summaries
 against direct SQL. Report uncached latency, rows read, writes, and database
 size rather than treating a warm cache hit as evidence of a faster query.
+
+### Deep numbered pages on SQLite
+
+With full read access to an active collection and no filters, a descending
+creation or update timestamp query at an offset of at least 1,000 reads the
+maintained count in the same SQL snapshot. The query walks the nearer end
+of the index and the record join restores display order. Both timestamp
+and ID order reverse together. Cursor navigation remains preferable for
+sequential browsing. Trash, restricted policies, searches, custom sorts and
+filtered queries keep their existing selection paths.
+
+Local Miniflare comparison with 90 migrations and 125,000 synthetic contacts
+(100,000 active), 12 samples per concurrency level, jumping to 90% of the list:
+
+| Concurrent clients | Previous p95 | Updated p95 | Previous rows read | Updated rows read |
+| ------------------ | -----------: | ----------: | -----------------: | ----------------: |
+| 1                  |      12.8 ms |      5.1 ms |             90,054 |            10,082 |
+| 4                  |      39.9 ms |     14.8 ms |             90,054 |            10,082 |
+
+The cursor case read 106 rows. Mixed reads and writes on the same collection
+passed integrity checks. These are local database measurements. They exclude
+browser rendering, transport and hosted D1 latency. Repeat on both revisions
+with separate output directories.
+
+```sh
+STRESS_SIZES=125000 STRESS_CONCURRENCY=1,4 STRESS_SAMPLES=12 STRESS_CURSOR=1 \
+STRESS_MIXED_SAME_COLLECTION=1 STRESS_MIXED=1 STRESS_MIXED_SAMPLES=20 \
+STRESS_OUTPUT=.wrangler/d1-stress/reports/current node scripts/d1-stress/run.mjs
+```
+
+## Browser coverage
+
+The [isolated NAS checks](spa-build-performance.md#follow-up-on-the-isolated-nas)
+measure the first authorized contacts page, navigation back to that page and
+scrolling within a loaded page on a 100,000-record collection. The browser
+can render the first page before the replica finishes. These timings do not
+measure a complete offline copy or a traversal of all 100,000 rows.
+
+## Schema initialization on entry
+
+Studio skips the object existence query when no seed objects are configured.
+It now checks the schema history primary key before serializing a definition
+for the current object version. The lookup includes tenant, object name and
+version. The insertion still handles concurrent conflicts. Existing snapshots
+stay immutable and new versions are filled on entry.
+
+The local SQLite 3.54.1 test used the initial Studio migration tables in
+memory, 20 text fields per object and a distinct configuration per object.
+All versions already existed. Each size used two warm-up pairs followed by
+40 alternating pairs of the old and new insert statements. Timing excludes
+the object existence check, network and application runtime.
+
+| Collections | Previous median / p95 (ms) | Updated median / p95 (ms) |
+| ----------- | -------------------------: | ------------------------: |
+| 100         |              0.261 / 0.267 |             0.022 / 0.022 |
+| 1,000       |              2.590 / 2.685 |             0.245 / 0.250 |
+
+The query plan used the covering primary key index for history. Local D1
+tests exercise missing versions, repeated initialization and two tenants
+with the same object name. The latency figures are SQLite observations.
+Hosted D1 and PostgreSQL were not benchmarked.
+
+## Unchanged workspace synchronization
+
+The coordinator checks authorization and refreshes the manifest before
+examining pending edits. If the ordered outbox scan for bundles is empty,
+the same pass can skip per-collection mutation lookups. A new commit still
+wakes the coordinator and interrupts background downloads at a read
+boundary. A non-empty queue retains the original per-collection reads
+after bundle processing, including dependent edits and conflict handling.
+
+Under the workspace lock, a pass over multiple local collections reads the
+sync states together to identify current replicas. Pulls still read the
+latest cursor before each page. A partial replica needs a pull even when
+its cursor matches the manifest. Single-collection refreshes retain the
+indexed lookup. No record bodies are read to decide which replicas to skip.
+
+A network-isolated local Chromium comparison used 20 alternating samples
+per version after five warmups, with 20 fields per collection, hydrated
+replicas at sequence 42 and no edits. The synthetic manifest response was
+included. The test rejects unexpected network calls, including any pull.
+
+| Collections | Median before (ms) | Median after (ms) |
+| ----------: | -----------------: | ----------------: |
+|           1 |               0.45 |              0.40 |
+|         100 |              11.85 |              1.80 |
+|         500 |              58.60 |              7.85 |
+
+For each revision, build an esbuild browser IIFE exporting `openLocalStore`
+from `store.ts` and `syncOnce` from `sync.ts` in Admin's `src/local-data`.
+Set the global names to `oldStore` and `newStore` respectively and run
+`node scripts/navigation-perf/measure-local-writes.mjs before.js after.js --sync`.
+These timings measure a complete unchanged synchronization pass in local
+IndexedDB. They do not estimate initial downloads or route rendering.

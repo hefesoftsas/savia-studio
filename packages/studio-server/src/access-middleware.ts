@@ -1,7 +1,4 @@
-import {
-  getRecordCountStatement,
-  getRevisionedRead,
-} from "./record-read-state";
+import { getRevisionedCounts, type FilteredCount } from "./record-read-state";
 import { paginationScope } from "./record-pagination";
 import { dialectFor } from "@savia/db/dialect";
 import type { Hono } from "hono";
@@ -110,6 +107,9 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
         .all();
       const disabled = await disabledSolutionObjects(db, tenant);
       const data = [];
+      const filtered: Promise<FilteredCount>[] = [];
+      const filteredEntries: { count: number }[] = [];
+      const wholeCollections = new Map<string, { count: number }>();
       for (const row of rows.results) {
         const object = parseObject(row);
         if (
@@ -140,41 +140,55 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
             "all" in g.predicate &&
             g.predicate.all === true,
         );
+        const entry = { ...visibleAccessObject(policy, object), count: 0 };
+        data.push(entry);
+        if (unrestricted) {
+          wholeCollections.set(object.name, entry);
+          continue;
+        }
         const countSql = `SELECT count(*) AS count FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL AND ${where.sql}`;
         const bindings = [tenant, object.name, ...where.bindings];
-        const count = unrestricted
-          ? Number(
-              (
-                await getRecordCountStatement(db, tenant, object.name).first<{
-                  count: number;
-                }>()
-              )?.count ?? 0,
-            )
-          : await getRevisionedRead(
-              db,
-              tenant,
-              object.name,
-              await paginationScope([
-                "menu-count",
-                countSql,
-                bindings,
-                policy.principalId,
-                policy.revision,
-              ]),
-              async () =>
-                Number(
-                  (
-                    await db
-                      .prepare(countSql)
-                      .bind(...bindings)
-                      .first<{ count: number }>()
-                  )?.count ?? 0,
-                ),
-            );
-        data.push({
-          ...visibleAccessObject(policy, object),
-          count,
+        filteredEntries.push(entry);
+        filtered.push(
+          paginationScope([
+            "menu-count",
+            countSql,
+            bindings,
+            policy.principalId,
+            policy.revision,
+          ]).then((fingerprint) => ({
+            objectName: object.name,
+            fingerprint,
+            statement: db.prepare(countSql).bind(...bindings),
+          })),
+        );
+      }
+      if (filtered.length) {
+        const totals = await getRevisionedCounts(
+          db,
+          tenant,
+          await Promise.all(filtered),
+        );
+        filteredEntries.forEach((entry, i) => {
+          entry.count = totals[i];
         });
+      }
+      // Reserve one D1 parameter for the tenant. Only include collections
+      // that passed both grants and have an unconditional read predicate.
+      const names = [...wholeCollections.keys()];
+      for (let start = 0; start < names.length; start += 99) {
+        const group = names.slice(start, start + 99);
+        const totals = await db
+          .prepare(
+            `SELECT object_name, active_count FROM studio_record_counts
+           WHERE tenant_id=? AND object_name IN (${group.map(() => "?").join(",")})`,
+          )
+          .bind(tenant, ...group)
+          .all<{ object_name: string; active_count: number }>();
+        for (const row of totals.results) {
+          const entry = wholeCollections.get(row.object_name);
+          if (entry) entry.count = Number(row.active_count);
+        }
       }
       const visibleNames = new Set(
         data

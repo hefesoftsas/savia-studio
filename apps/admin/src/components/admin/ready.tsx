@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import {
   ScanFace,
   BookOpenText,
@@ -16,7 +16,7 @@ import {
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/ready/ Ready documentation}
  */
 export const Ready = () => {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(adminShellMessages);
   return (
     <div className="flex flex-col h-screen">
       <div

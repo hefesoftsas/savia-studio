@@ -9,8 +9,10 @@ import { officePlugin } from "./build/office-plugin.ts";
 import { collectOfflineShellAssets } from "./build/offline-shell-assets.ts";
 import { reactSandboxPlugin } from "./build/react-sandbox-plugin.ts";
 import { pluginIdeRuntimePlugin } from "./build/plugin-ide-runtime.ts";
+import { nativePolyglotEntries } from "./build/polyglot-entries.ts";
+import { earlySessionPlugin } from "./build/early-session.ts";
 import { compactBrandIcons } from "./build/compact-brand-icons.ts";
-import { saviaManualChunk } from "./build/manual-chunks.ts";
+import { saviaCodeSplitting } from "./build/manual-chunks.ts";
 import { flowsAvailabilityPlugin, flowsPlugin } from "./build/flows-plugin.ts";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -52,6 +54,8 @@ export default defineConfig({
     ? { "import.meta.env.VITE_SAVIA_API_URL": "undefined" }
     : undefined,
   plugins: [
+    earlySessionPlugin(),
+    nativePolyglotEntries(),
     compactBrandIcons(),
     {
       name: "savia-configurable-lucide-icons",
@@ -226,7 +230,7 @@ export default defineConfig({
         // Excepción: los iconos de lookup por `import.meta.glob`
         // (lucide dist/esm/icons, @thesvg dist) DEBEN quedar divididos:
         // fusionarlos crea un único chunk eager de ~32 MB.
-        manualChunks: saviaManualChunk,
+        codeSplitting: saviaCodeSplitting,
       },
     },
   },

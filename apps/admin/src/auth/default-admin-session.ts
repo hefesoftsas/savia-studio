@@ -1,3 +1,4 @@
+import { readVerificationScope } from "../local-data/session";
 import { BetterAuthOAuthSession } from "./better-auth-oauth-session";
 
 export const adminApiUrl =
@@ -17,5 +18,8 @@ export async function prepareDefaultAdminSession(): Promise<void> {
     window.location.origin
   )
     return;
-  await getDefaultAdminRemoteSession().prepareInitialRefresh();
+  await getDefaultAdminRemoteSession().prepareInitialRefresh(
+    () => readVerificationScope(adminApiUrl),
+    () => window.dispatchEvent(new Event("savia:startup-identity-response")),
+  );
 }

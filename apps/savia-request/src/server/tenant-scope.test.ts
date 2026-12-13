@@ -172,6 +172,52 @@ describe("tenant scope", () => {
     expect(listA.map((flow) => flow.id)).not.toContain("shared-flow");
   });
 
+  it("includes only the first visible editor flow with the normal secret masking", async () => {
+    const id = "000-first";
+    await insertGlobalFlow(id, "Global");
+    await insertGlobalFlow("001-second", "Second");
+    const original = await getFlow(platform.env, id);
+    await saveFlow(platform.env, { ...original!, name: "A only" }, TENANT_A);
+    await platform.env.DB.prepare(
+      "INSERT INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,?)",
+    )
+      .bind(id, "api_token", await seal(platform.env, "masked-value"), 1)
+      .run();
+    for (const tenant of [TENANT_A, TENANT_B]) {
+      const result = await call(
+        "GET",
+        "/api/flows?include=first",
+        undefined,
+        tenant,
+      );
+      expect(result.status).toBe(200);
+      expect(result.headers.get("cache-control")).toContain("no-store");
+      const body = (await result.json()) as {
+        flows: { id: string }[];
+        first: { id: string; name: string };
+      };
+      expect(body.flows).toEqual(
+        await (await call("GET", "/api/flows", undefined, tenant)).json(),
+      );
+      expect(body.flows[0].id).toBe(id);
+      expect(body.first).toEqual(
+        await (await call("GET", "/api/flows/" + id, undefined, tenant)).json(),
+      );
+      expect(body.first.name).toBe(tenant === TENANT_A ? "A only" : "Global");
+      expect(JSON.stringify(body)).not.toContain("masked-value");
+      for (const flow of body.flows)
+        expect(flow).not.toHaveProperty("variables");
+    }
+    expect(
+      (await call("DELETE", "/api/flows/" + id, {}, TENANT_A)).status,
+    ).toBe(200);
+    const hidden = await (
+      await call("GET", "/api/flows?include=first", undefined, TENANT_A)
+    ).json();
+    expect(hidden).toMatchObject({ first: { id: "001-second" } });
+    expect(JSON.stringify(hidden)).not.toContain("A only");
+  });
+
   it("merges variables per tenant without leaking platform secrets", async () => {
     await insertGlobalFlow("vars-flow");
     await platform.env.DB.batch([

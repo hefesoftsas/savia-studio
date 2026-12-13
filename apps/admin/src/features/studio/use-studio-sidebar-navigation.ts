@@ -1,3 +1,5 @@
+import { isStudioLocation } from "./studio-route";
+import { isSaviaRequestPath } from "@/features/savia-request/savia-request-route";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import {
   getSessionReadsPaused,
@@ -21,7 +23,7 @@ import {
   type StudioTenant,
 } from "./studio-tenants";
 import {
-  studioSidebarChildren,
+  createStudioSidebarCatalog,
   isStudioNavigationMessage,
   parseStudioSearch,
   summarizeStudioObject,
@@ -159,6 +161,9 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     tenantId,
     enabled: Boolean(tenantScope),
     refreshScope: tenantScope,
+    waitForRoute:
+      isStudioLocation(location.pathname) ||
+      isSaviaRequestPath(location.pathname),
     refreshOnInitialConnect: Boolean(services.localData),
     refresh: retryMetadata,
   });
@@ -182,14 +187,14 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         ? { ...previous, failure: { ...previous.failure, retrying: true } }
         : previous,
     );
-    const load = () =>
+    const load = (requestSignal = signal) =>
       services.apiClient.get<{
         data: unknown[];
         pluginNavigation?: PluginSidebarNavigation;
-      }>(`${apiBasePath}/api/objects`, { signal });
+      }>(`${apiBasePath}/api/objects`, { signal: requestSignal });
     void (
       metadataCache
-        ? metadataCache.cachedMetadata(`navigation:${apiBasePath}`, load)
+        ? metadataCache.cachedMetadata(apiBasePath, load, signal)
         : load()
     )
       .then((response) => {
@@ -220,7 +225,11 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         });
       })
       .catch((error: unknown) => {
-        if (signal.aborted) return;
+        if (
+          signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        )
+          return;
         if (isReadAccessDenied(error)) {
           setMetadata({ scope: tenantScope, snapshot: { status: "denied" } });
         } else {
@@ -260,7 +269,9 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         return;
       if (event.data.accessDenied === true) {
         if (metadataRead.current?.scope === scope)
-          metadataRead.current.controller.abort();
+          metadataRead.current.controller.abort(
+            Object.assign(new Error("Studio access denied."), { status: 403 }),
+          );
         setMetadata({ scope, snapshot: { status: "denied" } });
         return;
       }
@@ -316,12 +327,30 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [tenantScope]);
-  const children = useMemo(() => {
-    if (!canLoad) return [];
+  // Show authorized links immediately. Only visible custom icons need the
+  // full allowlist, and the validator never captures a tenant or its data.
+  const [icons, setIcons] =
+    useState<typeof import("@savia/studio-shared/screen-navigation-icons")>();
+  useEffect(() => {
+    if (
+      icons ||
+      !canLoad ||
+      snapshot?.status !== "ready" ||
+      !snapshot.objects.some((object) => !object.hidden && object.iconCandidate)
+    )
+      return;
+    void import("@savia/studio-shared/screen-navigation-icons")
+      .then(setIcons)
+      .catch(() => {
+        // Keep the default icon if the optional chunk is unavailable.
+      });
+  }, [canLoad, snapshot, icons]);
+  const buildChildren = useMemo(() => {
+    if (!canLoad) return;
     const objects = snapshot?.status === "ready" ? snapshot.objects : [];
     const hubspotCount =
       snapshot?.status === "ready" ? snapshot.hubspotCount : undefined;
-    return studioSidebarChildren(
+    return createStudioSidebarCatalog(
       objects.map((object) => ({
         ...object,
         ...(object.hubspot && hubspotCount?.name === object.name
@@ -330,21 +359,17 @@ export function useStudioSidebarNavigation(enabled: boolean): {
         label: localizedExtensionObjectLabel(object.name, object.label, locale),
       })),
       tenantId,
-      tenantScope && snapshot?.status !== "denied" ? activeObject : undefined,
-    ).map((item) =>
-      item.id === "studio:admin"
-        ? {
-            ...item,
-            label:
-              locale === "en"
-                ? "Manage"
-                : locale === "pt"
-                  ? "Administrar"
-                  : "Administrar",
-          }
-        : item,
+      icons?.isScreenNavigationIcon,
     );
-  }, [canLoad, snapshot, tenantId, tenantScope, activeObject, locale]);
+  }, [canLoad, snapshot, tenantId, locale, icons]);
+  const children = useMemo(
+    () =>
+      buildChildren?.(
+        tenantScope && snapshot?.status !== "denied" ? activeObject : undefined,
+        locale === "en" ? "Manage" : "Administrar",
+      ) ?? [],
+    [buildChildren, tenantScope, snapshot?.status, activeObject, locale],
+  );
   const currentSnapshot =
     canLoad && snapshot?.status === "ready" ? snapshot : undefined;
   const currentFailure = currentMetadata?.failure;

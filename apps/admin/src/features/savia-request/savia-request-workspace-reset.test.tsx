@@ -155,6 +155,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("isolates editor transactions when switching panes immediately after typing", async () => {
+  renderScopedWorkspace({
+    ...autos,
+    steps: [{ ...autos.steps[0]!, pre: "before()", post: "after()" }],
+  });
+  function editor(name: string) {
+    const field = screen.getByRole("textbox", { name });
+    const view = EditorView.findFromDOM(field);
+    if (!view) throw new Error("Waiting for the enhanced editor");
+    return view;
+  }
+  const body = await waitFor(() => editor("Body del request"));
+  act(() => body.dispatch({ changes: { from: 1, insert: '"id":1' } }));
+  fireEvent.click(screen.getByRole("tab", { name: "Pre-request JS" }));
+  const pre = editor("Script JavaScript");
+  expect(pre.state.doc.toString()).toBe("before()");
+  act(() => pre.dispatch({ changes: { from: 0, insert: "// " } }));
+  fireEvent.click(screen.getByRole("tab", { name: "Post-response JS" }));
+  const post = editor("Script JavaScript");
+  expect(post.state.doc.toString()).toBe("after()");
+  expect(post).not.toBe(pre);
+  fireEvent.click(screen.getByRole("tab", { name: "Body" }));
+  expect(editor("Body del request").state.doc.toString()).toBe('{"id":1}');
+  fireEvent.click(screen.getByRole("tab", { name: "Pre-request JS" }));
+  expect(editor("Script JavaScript").state.doc.toString()).toBe("// before()");
+});
+
 describe("SaviaRequestWorkspace tenant reset", () => {
   it.each([false, true])(
     "labels a saved tenant copy as customized (variable edit = %s)",
@@ -210,8 +237,12 @@ describe("SaviaRequestWorkspace tenant reset", () => {
     });
     fireEvent.change(name, { target: { value: "Borrador local" } });
     await user.click(screen.getByRole("tab", { name: "Ejecutar" }));
-    const input = screen.getByRole("textbox", { name: "Entrada JSON" });
-    const editor = EditorView.findFromDOM(input)!;
+    const { editor, input } = await waitFor(() => {
+      const input = screen.getByRole("textbox", { name: "Entrada JSON" });
+      const view = EditorView.findFromDOM(input);
+      if (!view) throw new Error("Run input editor not mounted");
+      return { editor: view, input };
+    });
     act(() =>
       editor.dispatch({
         changes: {
@@ -446,9 +477,11 @@ describe("SaviaRequestWorkspace tenant reset", () => {
       );
       expect(pendingStarted).toHaveBeenCalledOnce();
       await user.click(screen.getByRole("tab", { name: /^Pasos/ }));
-      expect(
-        screen.getByRole("textbox", { name: "Body del request" }),
-      ).toHaveAttribute("contenteditable", "false");
+      await waitFor(() =>
+        expect(
+          screen.getByRole("textbox", { name: "Body del request" }),
+        ).toHaveAttribute("contenteditable", "false"),
+      );
       await user.click(screen.getByRole("link", { name: "Open Hogar" }));
       await waitFor(() =>
         expect(get).toHaveBeenCalledWith(

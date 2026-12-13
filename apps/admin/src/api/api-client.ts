@@ -1,3 +1,5 @@
+import { getSessionGeneration } from "../auth/session-generation";
+import { getSessionReadsPaused } from "../auth/logout-progress";
 import {
   REQUEST_TIMEOUT_MS,
   RequestTimeoutError,
@@ -84,6 +86,10 @@ function jsonHeaders(headers?: HeadersInit): Headers {
   if (!result.has("Content-Type"))
     result.set("Content-Type", "application/json");
   return result;
+}
+
+function catalogReadsPaused() {
+  return getSessionReadsPaused() || globalThis.navigator?.onLine === false;
 }
 
 export class ApiClient {
@@ -305,12 +311,47 @@ export class ApiClient {
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    return this.fetcher(requestUrl(this.baseUrl, path), {
-      ...init,
-      signal,
-      credentials: init.credentials ?? "include",
-      headers,
-    });
+    const send = (requestSignal: AbortSignal) =>
+      this.fetcher(requestUrl(this.baseUrl, path), {
+        ...init,
+        signal: requestSignal,
+        credentials: init.credentials ?? "include",
+        headers,
+      });
+    if (
+      (init.method ?? "GET").toUpperCase() !== "GET" ||
+      init.cache === "no-store" ||
+      !/^\/v1\/studio\/\d+\/api\/objects$/.test(path) ||
+      typeof AbortSignal.any !== "function" ||
+      catalogReadsPaused()
+    )
+      return send(signal);
+
+    // Cold Studio and its sidebar can stall before receiving any headers.
+    // Keep the original deadline, token and tenant for both attempts. Once
+    // headers arrive, the outer signal still controls body consumption.
+    const generation = getSessionGeneration();
+    let firstAttempt: AbortSignal | undefined;
+    try {
+      return await withRequestTimeout(
+        (attempt) => {
+          firstAttempt = attempt;
+          return send(AbortSignal.any([signal, attempt]));
+        },
+        5_000,
+        signal,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof RequestTimeoutError) ||
+        firstAttempt?.reason !== error ||
+        signal.aborted ||
+        generation !== getSessionGeneration() ||
+        catalogReadsPaused()
+      )
+        throw error;
+      return send(signal);
+    }
   }
 
   private getAccessToken(signal?: AbortSignal | null): Promise<string | null> {

@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import { DeploymentRecovery } from "@/pwa/deployment-recovery-ui";
 import { isModuleLoadError } from "@/pwa/deployment-recovery";
 import type { FallbackProps } from "react-error-boundary";
@@ -23,7 +23,7 @@ import type { HtmlHTMLAttributes, ErrorInfo } from "react";
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/error Error documentation}
  */
 export const Error = (props: InternalErrorProps & {}) => {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(adminShellMessages);
   const { error, errorInfo, resetErrorBoundary, ...rest } = props;
 
   useResetErrorBoundaryOnLocationChange(resetErrorBoundary);

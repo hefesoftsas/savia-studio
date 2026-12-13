@@ -514,6 +514,33 @@ it("waits for a pending related-record save before associating its attachments",
   );
 });
 
+it("keeps the list visible and lets the user cancel a slow record read", async () => {
+  const navigate = prepareEditors();
+  let signal: AbortSignal | undefined;
+  vi.mocked(api).mockImplementation(async (path, _method, _body, options) => {
+    if (path !== "/records/contacts/shared") return { data: [] };
+    signal = options?.signal;
+    return new Promise<never>(() => {});
+  });
+  render(<Root embedded search="object=contacts&view=records&record=shared" />);
+  const cancel = await screen.findByRole("button", { name: /Cancelar|Cancel/ });
+  expect(await screen.findByText("Record list")).toBeVisible();
+  fireEvent.click(cancel);
+  expect(navigate).toHaveBeenCalledWith("object=contacts&view=records", false);
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+  expect(screen.queryByText("Edit source")).toBeNull();
+});
+
+it("does not mount a hidden table for a direct editor link", async () => {
+  prepareEditors();
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/records/contacts/shared" ? { data: sourceRecord } : { data: [] },
+  );
+  render(<Root embedded search={sourceEditorLink} />);
+  await screen.findByLabelText("Copy name");
+  expect(screen.queryByText("Record list")).toBeNull();
+});
+
 it("clears the editor when access to its record is denied", async () => {
   prepareEditors();
   const client = createStudioQueryClient();

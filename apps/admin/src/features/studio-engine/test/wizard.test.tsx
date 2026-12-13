@@ -217,7 +217,8 @@ it.each([
     delay = true;
     fireEvent.click(submit());
     fireEvent.click(submit());
-    await waitFor(() => expect(pending).toHaveLength(2));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(submit()).toBeDisabled();
 
     await act(async () => {
       await pending[0]();
@@ -225,16 +226,20 @@ it.each([
     expect(save).toHaveBeenCalledTimes(1);
     if (outcome === "failure")
       expect(screen.getByText("Service unavailable")).toBeVisible();
-    await act(async () => {
-      await pending[1]();
-    });
-    expect(save).toHaveBeenCalledTimes(1);
-
-    delay = false;
     fireEvent.input(screen.getByRole("textbox", { name: "Correo" }), {
       target: { value: "updated@example.test" },
     });
     fireEvent.click(submit());
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // Deliver the obsolete validation while the next attempt is pending.
+    await act(async () => {
+      await pending[0]();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(submit()).toBeDisabled();
+    await act(async () => {
+      await pending[1]();
+    });
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({ email: "updated@example.test" }),

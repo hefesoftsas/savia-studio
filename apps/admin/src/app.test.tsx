@@ -7,6 +7,7 @@ import { defaultTenantBranding } from "@savia/tenant-host/branding";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "./app-services";
 import { App } from "./app";
+import { OfficeSuitePage, PagesPage, StudioRoot } from "./route-pages";
 import { rotateSessionScope } from "./auth/session-scope";
 import { beginLogout, resumeSessionReads } from "./auth/logout-progress";
 import { createReactAdminAuthProvider } from "./auth/react-admin-auth-provider";
@@ -182,6 +183,20 @@ function mockAccountRequests(actionPath: string) {
 }
 
 describe("App", () => {
+  it("opens the deferred password reset form without mounting the admin layout", async () => {
+    const previous = window.location.href;
+    const services = createServices();
+    window.history.replaceState({}, "", "/auth/reset-password?token=fixture");
+    try {
+      render(<App services={services} />);
+      expect(await screen.findByLabelText("Nueva contraseña")).toBeVisible();
+      expect(services.authProvider.checkAuth).not.toHaveBeenCalled();
+      expect(services.apiClient.get).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState({}, "", previous);
+    }
+  });
+
   it.each([
     "/",
     "/pages/example",
@@ -329,6 +344,136 @@ describe("App", () => {
     );
   });
 
+  it.each([
+    ["/office-suite", "/v1/office-settings", OfficeSuitePage, PagesPage],
+    ["/pages/example", "/v1/workspace-options", PagesPage, OfficeSuitePage],
+  ] as const)(
+    "warms only %s after authentication without reading gated data",
+    async (path, check, page, other) => {
+      window.location.hash = "#" + path;
+      const services = createServices();
+      let finishAuth!: () => void;
+      vi.mocked(services.authProvider.checkAuth).mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishAuth = resolve;
+        }),
+      );
+      const get = vi.mocked(services.apiClient.get);
+      const fallback = get.getMockImplementation()!;
+      get.mockImplementation((url, options) =>
+        url === check ? new Promise<never>(() => {}) : fallback(url, options),
+      );
+      const requested = vi
+        .spyOn(page, "preload")
+        .mockRejectedValue(new Error("offline"));
+      const unrelated = vi.spyOn(other, "preload");
+      render(<App services={services} />);
+      await waitFor(() =>
+        expect(services.authProvider.checkAuth).toHaveBeenCalled(),
+      );
+      expect(requested).not.toHaveBeenCalled();
+      await act(async () => finishAuth());
+      await waitFor(() => expect(requested).toHaveBeenCalled());
+      expect(unrelated).not.toHaveBeenCalled();
+      expect(get.mock.calls.some(([url]) => url === check)).toBe(true);
+      expect(
+        get.mock.calls.some(([url]) =>
+          /^\/v1\/(pages|office-documents|connected-office-documents)/.test(
+            url,
+          ),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it.each([true, false])(
+    "shares a single Pages index read only for an enabled startup option (%s)",
+    async (pages) => {
+      window.location.hash = "#/pages";
+      const services = createServices();
+      services.takeInitialPagesAvailability = vi.fn(() => ({
+        pages,
+        bookingTenantIds: [],
+        "companion-recordings": false,
+      }));
+      const get = vi.mocked(services.apiClient.get);
+      const reads = () =>
+        get.mock.calls.filter(([url]) => url === "/v1/pages?q=");
+      render(<App services={services} />);
+      if (pages) {
+        await waitFor(() => expect(reads()).toHaveLength(1));
+        const { PagesClient } = await import("./features/pages/client");
+        expect(await new PagesClient(services.apiClient).list()).toEqual([]);
+      } else {
+        await waitFor(() => expect(window.location.hash).toBe("#/my-day"));
+      }
+      expect(services.takeInitialPagesAvailability).toHaveBeenCalledOnce();
+      expect(reads()).toHaveLength(pages ? 1 : 0);
+    },
+  );
+
+  it("shares a verified Pages startup index without a second list request", async () => {
+    window.location.hash = "#/pages";
+    const services = createServices();
+    const summary = {
+      id: "example",
+      rootId: "example",
+      ownerId: "member",
+      parentId: null,
+      title: "First verified page",
+      version: 1,
+      role: "owner" as const,
+      kind: "page" as const,
+      isShared: false,
+      updatedAt: "2026-10-01T10:00:00Z",
+    };
+    services.takeInitialPagesAvailability = vi.fn(() => ({
+      pages: true,
+      bookingTenantIds: [],
+      "companion-recordings": false,
+      initialIndex: [summary],
+    }));
+    render(<App services={services} />);
+    await waitFor(() =>
+      expect(services.takeInitialPagesAvailability).toHaveBeenCalledOnce(),
+    );
+    const { PagesClient } = await import("./features/pages/client");
+    expect(await new PagesClient(services.apiClient).list()).toEqual([summary]);
+    expect(
+      vi
+        .mocked(services.apiClient.get)
+        .mock.calls.filter(([url]) => url === "/v1/pages?q="),
+    ).toHaveLength(0);
+  });
+
+  it("dispatches the workspace read before preloading the Studio engine", async () => {
+    window.location.hash = "#/studio?tenantId=101&object=contacts";
+    const services = createServices();
+    vi.mocked(services.authProvider.getPermissions!).mockResolvedValue({
+      canManageIdentity: false,
+      memberships: [{ tenantId: 101, role: "admin" }],
+    });
+    services.authProvider.canAccess = vi.fn().mockResolvedValue(true);
+    const order: string[] = [];
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (path !== "/v1/tenant-workspaces") return fallback(path, options);
+      return Promise.resolve().then(() => {
+        order.push("catalog");
+        return new Promise<never>(() => {});
+      });
+    });
+    vi.spyOn(StudioRoot, "preload").mockImplementation(() => {
+      order.push("engine");
+      return new Promise<never>(() => {});
+    });
+
+    render(<App services={services} />);
+    await waitFor(() => expect(order).toContain("engine"), { timeout: 5000 });
+    expect(order).toEqual(["catalog", "engine"]);
+  });
+
   it("links from tenant management to the selected commercial tenant in Studio", async () => {
     window.location.hash = "#/tenants/42";
     const services = createServices();
@@ -344,7 +489,14 @@ describe("App", () => {
 
     render(<App services={services} />);
 
-    await user.click(await screen.findByRole("tab", { name: "Configuración" }));
+    // The first visit also transforms the lazy tenant administration module in Vitest.
+    await user.click(
+      await screen.findByRole(
+        "tab",
+        { name: "Configuración" },
+        { timeout: 5000 },
+      ),
+    );
     const studio = screen.getByRole("link", { name: "Abrir tenant en Studio" });
     expect(studio).toHaveAttribute("href", "#/studio?tenantId=42&view=admin");
     expect(
@@ -579,7 +731,9 @@ describe("App", () => {
     expect(footer).toBeTruthy();
     expect(screen.queryByText("Apariencia")).not.toBeInTheDocument();
     await user.click(accountMenuTrigger);
-    expect(screen.getByRole("menuitem", { name: "Apariencia" })).toBeVisible();
+    expect(
+      await screen.findByRole("menuitem", { name: "Apariencia" }),
+    ).toBeVisible();
 
     expect(screen.getByRole("menuitem", { name: "Mi cuenta" })).toHaveAttribute(
       "href",
@@ -729,7 +883,7 @@ describe("App", () => {
       await screen.findByRole("heading", { name: "Autos" }, { timeout: 5000 }),
     ).toBeVisible();
     expect(vi.mocked(services.apiClient.get)).toHaveBeenCalledWith(
-      "/v1/savia-request/api/flows?tenant=tenant%3A42",
+      "/v1/savia-request/api/flows?include=first&tenant=tenant%3A42",
     );
     expect(vi.mocked(services.apiClient.get)).toHaveBeenCalledWith(
       "/v1/savia-request/api/folders?tenant=tenant%3A42",

@@ -313,6 +313,10 @@ async function readAvailability(
     role_ids: string | null;
   };
   type AssignedRoleRow = { tenant_id: number; role_id: string };
+  // Keep the membership and tenant lookups indexable. Only platform
+  // administrators can see commercial tenants without a membership.
+  const membershipJoin = platform ? "LEFT JOIN" : "JOIN";
+  const tenantFilter = tenantId === undefined ? "" : "AND t.id=?";
   const [options, assigned] = await db.batch<TenantOptionRow | AssignedRoleRow>(
     [
       db
@@ -321,13 +325,12 @@ async function readAvailability(
               o.option_id,o.enabled,o.role_ids
        FROM tenants t
        JOIN identity_principal p ON p.id=? AND p.is_active=1
-       LEFT JOIN identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
+       ${membershipJoin} identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
        LEFT JOIN workspace_options o ON o.tenant_id=t.id
-       WHERE t.kind='commercial' AND t.is_active=1 AND (?=0 OR t.id=?)
-         AND (m.principal_id IS NOT NULL OR ?=1)
+       WHERE t.kind='commercial' AND t.is_active=1 ${tenantFilter}
        ORDER BY t.id`,
         )
-        .bind(principalId, tenantId ?? 0, tenantId ?? 0, Number(platform)),
+        .bind(principalId, ...(tenantId === undefined ? [] : [tenantId])),
       db
         .prepare(
           `SELECT m.tenant_id,r.id AS role_id

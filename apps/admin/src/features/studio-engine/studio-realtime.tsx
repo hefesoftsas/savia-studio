@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   useQueryClient,
+  matchQuery,
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
@@ -8,9 +9,8 @@ import {
   useRealtimeTopics,
   type RealtimeChangeEvent,
 } from "@/realtime/use-realtime";
-import { getStudioRuntime } from "./runtime";
+import { getStudioRuntime, STUDIO_TOPICS } from "./runtime";
 
-const TOPICS = ["records", "studio", "workflows", "settings", "integrations"];
 const BURST_WINDOW_MS = 200;
 
 function sourceScope(runtime: ReturnType<typeof getStudioRuntime>) {
@@ -203,11 +203,21 @@ export async function invalidateStudioRealtimeEvent(
   event: Pick<RealtimeChangeEvent, "topic" | "collection" | "id">,
   runtime: ReturnType<typeof getStudioRuntime> = getStudioRuntime(),
 ): Promise<void> {
-  await Promise.all(
-    studioRealtimeQueryKeys(event, runtime).map((queryKey) =>
-      client.invalidateQueries({ queryKey, refetchType: "active" }),
-    ),
+  await invalidateMatchingQueries(
+    client,
+    studioRealtimeQueryKeys(event, runtime),
   );
+}
+
+// Prefixes for a collection and its individual records overlap. Invalidate
+// the union once so a later prefix cannot cancel and restart an active read.
+function invalidateMatchingQueries(client: QueryClient, keys: QueryKey[]) {
+  if (!keys.length) return;
+  return client.invalidateQueries({
+    predicate: (query) =>
+      keys.some((queryKey) => matchQuery({ queryKey }, query)),
+    refetchType: "active",
+  });
 }
 
 function reconnectQueryKeys(
@@ -273,8 +283,7 @@ export function StudioRealtimeBridge() {
     timer.current = setTimeout(() => {
       const keys = [...pending.current.values()];
       pending.current.clear();
-      for (const queryKey of keys)
-        void client.invalidateQueries({ queryKey, refetchType: "active" });
+      void invalidateMatchingQueries(client, keys);
     }, BURST_WINDOW_MS);
   };
   const enqueue = (keys: QueryKey[]) => {
@@ -283,7 +292,7 @@ export function StudioRealtimeBridge() {
   };
 
   useRealtimeTopics({
-    topics: TOPICS,
+    topics: STUDIO_TOPICS,
     tenantId,
     enabled: tenantId !== undefined,
     onConnected: (reason) => {

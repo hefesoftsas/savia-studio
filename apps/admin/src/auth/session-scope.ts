@@ -1,23 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-let generation = 0;
-let principalGeneration = 0;
-
-export function getSessionGeneration(): number {
-  return generation;
-}
-
-/** Only authenticated-owner replacement or logout changes the read scope. */
-export function rotateSessionScope(
-  reason: "logout" | "principal-change",
-): void {
-  generation += 1;
-  if (reason === "principal-change") principalGeneration += 1;
-  if (typeof window !== "undefined")
-    window.dispatchEvent(
-      new CustomEvent("savia:principal-changed", { detail: { reason } }),
-    );
-}
+import {
+  getPrincipalGeneration,
+  getSessionGeneration,
+} from "./session-generation";
+export { getSessionGeneration, rotateSessionScope } from "./session-generation";
 
 function subscribe(listener: () => void): () => void {
   window.addEventListener("savia:principal-changed", listener);
@@ -36,7 +23,7 @@ export function useSessionGeneration(): number {
 export function usePrincipalGeneration(): number {
   return useSyncExternalStore(
     subscribe,
-    () => principalGeneration,
-    () => principalGeneration,
+    getPrincipalGeneration,
+    getPrincipalGeneration,
   );
 }

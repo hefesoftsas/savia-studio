@@ -32,6 +32,19 @@ if (typeof window !== "undefined") {
   window.addEventListener(STUDIO_TENANTS_CHANGED, invalidateTenantWorkspaces);
 }
 
+/** Synchronous access uses exactly the same freshness and principal rules as fetch. */
+export function cachedTenantWorkspaces(client: ApiClient) {
+  const catalog = catalogs.get(client);
+  if (
+    !getSessionReadsPaused() &&
+    catalog?.generation === getSessionGeneration() &&
+    catalog.cached &&
+    Date.now() - catalog.cached.timestamp < 30_000
+  ) {
+    return catalog.cached.data;
+  }
+}
+
 export async function fetchTenantWorkspaces(
   client: ApiClient,
 ): Promise<TenantWorkspace[]> {
@@ -42,9 +55,8 @@ export async function fetchTenantWorkspaces(
   const catalog =
     previous?.generation === generation ? previous : { generation };
   catalogs.set(client, catalog);
-  if (catalog.cached && Date.now() - catalog.cached.timestamp < 30_000) {
-    return catalog.cached.data;
-  }
+  const cached = cachedTenantWorkspaces(client);
+  if (cached) return cached;
   if (catalog.pending) return catalog.pending;
 
   catalog.pending = client

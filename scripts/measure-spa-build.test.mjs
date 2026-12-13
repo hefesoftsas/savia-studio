@@ -22,15 +22,80 @@ test("measures static startup dependencies once and leaves optional routes out",
       "assets/shared.js": 'export const value = "shared";',
       "assets/optional.js": 'console.log("optional large editor");',
       "assets/main.css": "body { color: black; }",
+      "assets/savia-request-page-12345678.js": 'import "./shared.js";',
+      "assets/savia-request-workspace-12345678.js":
+        'import "./shared.js"; import("./optional.js");',
+      "assets/office-suite-page-12345678.js":
+        'import "./shared.js"; export const load = () => import("./optional.js");',
+      "assets/pages-page-12345678.js":
+        'import "./shared.js"; export const load = () => import("./editor-12345678.js");',
+      "assets/editor-12345678.js": "export const editor = true;",
+      "assets/studio-page-12345678.js": 'import "./shared.js";',
+      "assets/app-ZYXWVUTS.js": 'import "./studio-workspace-12345678.js";',
+      "assets/studio-workspace-12345678.js": "export const messages = {};",
+      "assets/records-12345678.js": 'import("./automation-12345678.js");',
+      "assets/workspace-runtime-12345678.js": 'import "./shared.js";',
+      "assets/automation-12345678.js": "export const full = {};",
+      "assets/app-store-12345678.js": "export const icon = {};",
+      "assets/public-form-page-12345678.js":
+        'import "./shared.js"; import("./optional.js");',
+      "assets/registration-page-12345678.js": 'import "./shared.js";',
+      "assets/public-form-submission-12345678.js": 'import "./optional.js";',
       "assets/main.js.gz": "sidecar",
     };
     for (const [name, content] of Object.entries(files))
       await writeFile(join(root, name), content);
     const result = await measureSpaBuild(root);
+    assert.deepEqual(result.publicEntries, [
+      "assets/public-form-page-12345678.js",
+      "assets/registration-page-12345678.js",
+    ]);
+    assert.deepEqual(
+      result.publicRoutes.assets.map(({ name }) => name),
+      [
+        "assets/public-form-page-12345678.js",
+        "assets/registration-page-12345678.js",
+        "assets/shared.js",
+      ],
+    );
     assert.equal(result.sidecars.bytes, 7);
-    assert.equal(result.originals.files, 9);
-    assert.equal(result.published.files, 10);
+    assert.equal(result.originals.files, 24);
+    assert.equal(result.published.files, 25);
     assert.equal(result.boot.requests, 3);
+    assert.equal(result.studioPage.requests, 6);
+    assert.ok(
+      !result.studioPage.assets.some(({ name }) =>
+        name.includes("workspace-runtime"),
+      ),
+    );
+    assert.equal(result.requestHome.requests, 7);
+    assert.ok(
+      !result.requestHome.assets.some(({ name }) => name.includes("optional")),
+    );
+    const studio = result.studioRecords.assets.map(({ name }) => name);
+    assert.equal(studio.length, 10);
+    assert.ok(studio.includes("assets/studio-workspace-12345678.js"));
+    assert.ok(!studio.includes("assets/automation-12345678.js"));
+    assert.ok(!studio.includes("assets/app-store-12345678.js"));
+    const office = result.officeHome.assets.map(({ name }) => name);
+    assert.ok(office.includes("assets/office-suite-page-12345678.js"));
+    assert.ok(!office.includes("assets/optional.js"));
+    assert.equal(result.officeHome.requests, 6);
+    const pages = result.pagesHome.assets.map(({ name }) => name);
+    assert.ok(pages.includes("assets/pages-page-12345678.js"));
+    assert.ok(!pages.includes("assets/editor-12345678.js"));
+    assert.equal(result.pagesHome.requests, 6);
+    assert.equal(result.privateShell.requests, 5);
+    assert.ok(
+      result.privateShell.assets.some(
+        (asset) => asset.name === "assets/app-styles.css",
+      ),
+    );
+    assert.ok(
+      !result.privateShell.assets.some((asset) =>
+        asset.name.includes("my-day-page"),
+      ),
+    );
     assert.equal(result.authenticatedMyDay.requests, 6);
     assert.ok(
       !result.authenticatedMyDay.assets.some((x) =>
@@ -42,6 +107,60 @@ test("measures static startup dependencies once and leaves optional routes out",
       result.authenticatedMyDay.assets.reduce((n, x) => n + x.bytes, 0),
     );
     assert.ok(result.authenticatedMyDay.gzipBytes > 0);
+    assert.equal(result.flowsDashboard, undefined);
+    await mkdir(join(root, "flows-ui/assets"), { recursive: true });
+    for (const [file, contents] of Object.entries({
+      "index.html":
+        '<script type="module" src="/flows-ui/assets/index.js"></script><link rel="stylesheet" href="./assets/index.css">',
+      "assets/index.css": "body { color: blue; }",
+      "assets/index.js":
+        'import "./shared.js"; const editor = () => import("./editor-page.js");',
+      "assets/shared.js": "export const shared = true;",
+      "assets/editor-page.js": "export const editor = true;",
+    }))
+      await writeFile(join(root, "flows-ui", file), contents);
+    await writeFile(
+      join(root, "assets/savia-flows-page-ABCDEFGH.js"),
+      'import "./flows-messages.js";',
+    );
+    await writeFile(
+      join(root, "assets/flows-messages.js"),
+      'export const message = "Flows";',
+    );
+    const withFlows = await measureSpaBuild(root);
+    assert.equal(result.flowsHost, undefined);
+    assert.equal(
+      withFlows.flowsHost.requests,
+      result.privateShell.requests + 2,
+    );
+    assert.ok(
+      withFlows.flowsHost.assets.some(
+        ({ name }) => name === "assets/flows-messages.js",
+      ),
+    );
+    assert.ok(
+      !withFlows.flowsHost.assets.some(({ name }) =>
+        name.startsWith("flows-ui/"),
+      ),
+    );
+    assert.deepEqual(
+      withFlows.flowsDashboard.assets.map(({ name }) => name),
+      [
+        "flows-ui/assets/index.css",
+        "flows-ui/assets/index.js",
+        "flows-ui/assets/shared.js",
+      ],
+    );
+    assert.deepEqual(withFlows.privateShell, result.privateShell);
+    await writeFile(
+      join(root, "assets/initial-refresh-abcd1234.js"),
+      'import "./shared.js";',
+    );
+    const early = await measureSpaBuild(root);
+    assert.equal(early.earlyRefresh.requests, 2);
+    assert.deepEqual(early.boot, result.boot);
+    for (const key of ["privateShell", "authenticatedMyDay", "studioRecords"])
+      assert.equal(early[key].requests, result[key].requests + 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -65,6 +184,40 @@ test("refuses to report a payload when an emitted static import is missing", asy
       'console.log("day");',
     );
     await assert.rejects(measureSpaBuild(root), /Missing dependency/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("uses the grid preload and still counts any statically imported records catalog", async () => {
+  const root = await mkdtemp(join(tmpdir(), "savia-grid-"));
+  try {
+    await mkdir(join(root, "assets"));
+    const files = {
+      "index.html": '<script src="/assets/main.js"></script>',
+      "assets/main.js": "export {};",
+      "assets/my-day-page-12345678.js": "export {};",
+      "assets/app-12345678.js":
+        'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/records-12345678.js","assets/grid.css"])))=>i.map(i=>d[i]); const records=()=>preload(()=>import("./records-12345678.js"),__vite__mapDeps([0,1]));',
+      "assets/records-12345678.js": 'import "./record-list-12345678.js";',
+      "assets/grid.css": "table { color: black }",
+      "assets/record-list-12345678.js": "export {};",
+      "assets/records-87654321.js": 'import "./record-list-12345678.js";',
+    };
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(root, name), content);
+    const list = async () =>
+      (await measureSpaBuild(root)).studioRecords.assets.map((x) => x.name);
+    const names = await list();
+    assert.ok(names.includes("assets/records-12345678.js"));
+    assert.ok(names.includes("assets/grid.css"));
+    assert.ok(names.includes("assets/record-list-12345678.js"));
+    assert.ok(!names.includes("assets/records-87654321.js"));
+    await writeFile(
+      join(root, "assets/records-12345678.js"),
+      'import "./records-87654321.js";',
+    );
+    assert.ok((await list()).includes("assets/records-87654321.js"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -2,16 +2,24 @@ import { describe, expect, it, vi } from "vitest";
 import {
   formatMapLocationSummary,
   mapLocationCenter,
+  mapLocationValueSchema,
   parseMapLocation,
   requestCurrentLocation,
   resolveApproximateLocation,
   resolveMapPicker,
 } from "../src/map-location";
-import { makeConfig, objectSchema, validateRecord, type StudioObject } from "../src/metadata";
+import {
+  makeConfig,
+  objectSchema,
+  validateRecord,
+  type StudioObject,
+} from "../src/metadata";
 
 describe("map location helpers", () => {
   it("parses stored coordinates", () => {
-    expect(parseMapLocation({ lat: 4.6, lng: -74.08, label: "Centro" })).toEqual({
+    expect(
+      parseMapLocation({ lat: 4.6, lng: -74.08, label: "Centro" }),
+    ).toEqual({
       lat: 4.6,
       lng: -74.08,
       label: "Centro",
@@ -20,6 +28,37 @@ describe("map location helpers", () => {
       lat: 4.6,
       lng: -74.08,
     });
+  });
+
+  it("skips non-object cells and validates candidate coordinates", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const inputs = [
+        42,
+        false,
+        [],
+        null,
+        "Savia",
+        "123",
+        "[1]",
+        "  2026-09-19",
+      ];
+      const values = inputs.map(parseMapLocation);
+      expect(parse).not.toHaveBeenCalled();
+      expect(values).toEqual(inputs.map(() => null));
+    } finally {
+      parse.mockRestore();
+    }
+    expect(
+      parseMapLocation('  \n{"lat":0,"lng":0,"label":"  Origin "}'),
+    ).toEqual({
+      lat: 0,
+      lng: 0,
+      label: "Origin",
+    });
+    expect(parseMapLocation("{bad")).toBeNull();
+    expect(parseMapLocation('{"lat":91,"lng":0}')).toBeNull();
+    expect(parseMapLocation({ lat: "0", lng: 1 })).toBeNull();
   });
 
   it("formats a readable summary", () => {
@@ -52,17 +91,18 @@ describe("map location helpers", () => {
   it("returns approximate coordinates from ip lookup", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            status: "success",
-            lat: 4.65,
-            lon: -74.08,
-            city: "Bogotá",
-            country: "Colombia",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              status: "success",
+              lat: 4.65,
+              lon: -74.08,
+              city: "Bogotá",
+              country: "Colombia",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
       ),
     );
 
@@ -135,7 +175,8 @@ describe("map location validation", () => {
 
   it("rejects invalid coordinates", () => {
     expect(
-      validateRecord(object, { location: { lat: "bad", lng: 1 } }).errors.location,
+      validateRecord(object, { location: { lat: "bad", lng: 1 } }).errors
+        .location,
     ).toMatch(/válido/);
   });
 
@@ -153,4 +194,32 @@ describe("map location validation", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it("keeps the table location reader equivalent to the input schema", () => {
+  const base = { lat: 90, lng: -180 };
+  for (const value of [
+    base,
+    { lat: -90, lng: 180 },
+    { ...base, extra: true, label: "  A ", address: " B " },
+    { ...base, label: undefined },
+    { ...base, label: "  " },
+    { ...base, label: "x".repeat(200), address: "x".repeat(500) },
+    ...[
+      { lat: NaN },
+      { lng: Infinity },
+      { lat: "90" },
+      { lng: 180.01 },
+      { lat: -90.01 },
+      { address: null },
+      { label: 1 },
+      { label: "x".repeat(201) },
+      { address: "x".repeat(501) },
+    ].map((item) => ({ ...base, ...item })),
+  ]) {
+    const parsed = mapLocationValueSchema.safeParse(value);
+    expect(parseMapLocation(value)).toStrictEqual(
+      parsed.success ? parsed.data : null,
+    );
+  }
 });

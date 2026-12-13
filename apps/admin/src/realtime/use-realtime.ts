@@ -4,7 +4,11 @@ import {
   getSessionReadsPaused,
   useSessionReadsPaused,
 } from "@/auth/logout-progress";
-import { useSessionGeneration } from "@/auth/session-scope";
+import { retryDeadlineFromError } from "@/api/retry-after";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useOnlineStatus } from "@/offline/use-online-status";
 
@@ -32,7 +36,12 @@ type TicketResponse = {
   };
 };
 
+const TENANT_STARTUP_BATCH_MS = 500;
+// A short circuit through several screens can take 8–11 seconds. Keep
+// the original deadline even if the remaining listeners change again.
+const TENANT_SHRINK_DELAY_MS = 12_000;
 const MAX_BACKOFF_MS = 60_000;
+const PRINCIPAL_RETRY_JITTER_MS = 5_000;
 const STABLE_CONNECTION_MS = 60_000;
 
 function subscribeUrl(apiUrl: string, room: string, ticket: string): string {
@@ -52,6 +61,7 @@ function isChangeEvent(message: unknown): message is RealtimeChangeEvent {
 }
 
 type Listener = {
+  waitForRoute?: boolean;
   topics: string[];
   status: (status: RealtimeStatus) => void;
   connected: (reason: RealtimeConnectionReason) => void;
@@ -64,10 +74,32 @@ type SharedRoom = {
   status: RealtimeStatus;
   stop?: () => void;
   scheduled: boolean;
+  startupTimer?: ReturnType<typeof setTimeout>;
+  startupStarted?: number;
+  shrinkTimer?: ReturnType<typeof setTimeout>;
   disposed?: boolean;
   dispose?: () => void;
 };
 const connections = new WeakMap<ApiClient, Map<string, SharedRoom>>();
+// Room listeners may all unmount during navigation. Keep only the retry
+// deadline, never tickets, across mounts within this authenticated session.
+const ticketCooldowns = new WeakMap<
+  ApiClient,
+  { generation: number; deadlines: Map<string, number> }
+>();
+// An unmarked 429 may be a single room's capacity limit. Only the API's
+// explicit principal rate-limit signal applies to other rooms.
+const PRINCIPAL_LIMIT = "principal";
+function ticketLimitKey(error: unknown, roomKey: string) {
+  const failure = error as {
+    code?: string;
+    details?: { error?: { scope?: string } };
+  };
+  return failure.code === "REALTIME_LIMIT" &&
+    failure.details?.error?.scope === PRINCIPAL_LIMIT
+    ? PRINCIPAL_LIMIT
+    : roomKey;
+}
 const PERSONAL_TOPICS = new Set([
   "notifications",
   "personal-integrations",
@@ -104,6 +136,8 @@ function subscribe(
     const created = room;
     created.dispose = () => {
       created.disposed = true;
+      clearTimeout(created.startupTimer);
+      clearTimeout(created.shrinkTimer);
       created.stop?.();
       for (const item of created.listeners) item.status("unavailable");
       created.listeners.clear();
@@ -115,7 +149,7 @@ function subscribe(
     window.addEventListener("savia:principal-changed", created.dispose);
   }
   const shared = room;
-  const schedule = () => {
+  const schedule = (shrinkNow = false) => {
     if (shared.scheduled || shared.disposed) return;
     shared.scheduled = true;
     // Batch components mounting/unmounting together into one ticket request.
@@ -143,20 +177,86 @@ function subscribe(
         shared.dispose?.();
         return;
       }
+      // A quick return can reuse an already authorized live tenant socket.
+      // Deliver only to current listeners. Never delay additions, teardown,
+      // or a retry that must request a fresh ticket with the current topics.
+      if (
+        !shrinkNow &&
+        tenantId !== undefined &&
+        tenantId > 0 &&
+        key.startsWith("tenant:") &&
+        shared.status === "live" &&
+        topicsKey !== shared.topicsKey &&
+        [...requestedTopics].every((topic) =>
+          shared.topicsKey.split(",").includes(topic),
+        )
+      ) {
+        shared.shrinkTimer ??= setTimeout(
+          () => schedule(true),
+          TENANT_SHRINK_DELAY_MS,
+        );
+        return;
+      }
+      clearTimeout(shared.shrinkTimer);
+      shared.shrinkTimer = undefined;
       if (topicsKey === shared.topicsKey && shared.stop) return;
       const initialReason: RealtimeConnectionReason = !shared.acknowledged
         ? "initial"
         : shared.status === "live"
           ? "subscription-change"
           : "recovered";
+      // Only batch before the first ticket. Let the route supply its own
+      // authorized topics, without guessing what it will subscribe to.
+      clearTimeout(shared.startupTimer);
+      if (
+        !shared.stop &&
+        tenantId &&
+        tenantId > 0 &&
+        key.startsWith("tenant:")
+      ) {
+        const sidebar =
+          (topicsKey === "records,settings,studio" ||
+            topicsKey === "records,studio") &&
+          [...shared.listeners].some((item) => item.waitForRoute);
+        // Request can mount before the sidebar resolves its authorized tenant.
+        // Wait only for opted-in listeners and never extend branding's deadline.
+        const request =
+          (topicsKey === "integrations,settings" ||
+            topicsKey === "integrations") &&
+          [...shared.listeners].some(
+            (item) => item.waitForRoute && item.topics.includes("integrations"),
+          );
+        // The workspace knows the engine topics before its bridge mounts.
+        // Keep the sidebar's original deadline while scripts are in flight.
+        const studioLoading =
+          topicsKey === "integrations,records,settings,studio,workflows" &&
+          [...shared.listeners].every(
+            (item) => !item.topics.includes("workflows") || item.waitForRoute,
+          );
+        if (sidebar || request || studioLoading || topicsKey === "settings") {
+          const now = Date.now();
+          shared.startupStarted ??= now;
+          // Request now joins before its editor loads. Keep one deadline
+          // from the first listener even if the workspace joins later.
+          const deadline = shared.startupStarted + TENANT_STARTUP_BATCH_MS;
+          const remaining = deadline - now;
+          if (remaining > 0) {
+            shared.startupTimer = setTimeout(() => schedule(), remaining);
+            return;
+          }
+        }
+      }
       shared.stop?.();
       shared.topicsKey = topicsKey;
       shared.stop = connectRoom(
         apiClient,
+        key,
         tenantId,
         topicsKey,
         (status) => {
           shared.status = status;
+          if (status !== "live") clearTimeout(shared.shrinkTimer);
+          if (status === "unavailable") shared.shrinkTimer = undefined;
           for (const item of shared.listeners) item.status(status);
         },
         (reason) => {
@@ -168,6 +268,11 @@ function subscribe(
             if (item.topics.includes(event.topic)) item.event(event);
         },
         initialReason,
+        () => {
+          if (shared.shrinkTimer === undefined) return false;
+          schedule(true);
+          return true;
+        },
       );
     });
   };
@@ -189,13 +294,22 @@ function subscribe(
 
 function connectRoom(
   apiClient: ApiClient,
+  roomKey: string,
   tenantId: number | undefined,
   topicsKey: string,
   setStatus: (status: RealtimeStatus) => void,
   onConnected: (reason: RealtimeConnectionReason) => void,
   onEvent: (event: RealtimeChangeEvent) => void,
   initialReason: RealtimeConnectionReason,
+  reconcileBeforeRetry: () => boolean,
 ): () => void {
+  const generation = getSessionGeneration();
+  let limits = ticketCooldowns.get(apiClient);
+  if (!limits || limits.generation !== generation) {
+    limits = { generation, deadlines: new Map() };
+    ticketCooldowns.set(apiClient, limits);
+  }
+  const { deadlines } = limits;
   const scope = new AbortController();
   const stopped = () => scope.signal.aborted || getSessionReadsPaused();
   let socket: WebSocket | null = null;
@@ -205,12 +319,14 @@ function connectRoom(
   let connectedBefore = false;
   const wanted = topicsKey.split(",");
 
-  const scheduleRetry = () => {
+  const scheduleRetry = (jitterMs = backoffMs) => {
     if (stopped()) return;
     setStatus("connecting");
     retryTimer = setTimeout(
-      () => void connect(),
-      backoffMs + Math.random() * backoffMs,
+      () => {
+        if (!stopped() && !reconcileBeforeRetry()) void connect();
+      },
+      backoffMs + Math.random() * jitterMs,
     );
     backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
   };
@@ -218,6 +334,20 @@ function connectRoom(
   const connect = async () => {
     if (stopped()) return;
     setStatus("connecting");
+    const remaining =
+      Math.max(
+        deadlines.get(roomKey) ?? 0,
+        deadlines.get(PRINCIPAL_LIMIT) ?? 0,
+      ) - Date.now();
+    if (remaining > 0) {
+      retryTimer = setTimeout(
+        () => void connect(),
+        Math.min(remaining, MAX_BACKOFF_MS),
+      );
+      return;
+    }
+    deadlines.delete(roomKey);
+    deadlines.delete(PRINCIPAL_LIMIT);
     let ticket: TicketResponse;
     try {
       ticket = await apiClient.post<TicketResponse>(
@@ -228,8 +358,13 @@ function connectRoom(
         { signal: scope.signal },
       );
     } catch (error) {
-      if (stopped()) return;
       const status = (error as { status?: number } | null)?.status;
+      // Navigation can dispose the listener after the API has parsed a
+      // rejection. Keep its cooldown for the same session without reviving
+      // the old room or scheduling a retry for it.
+      if (generation !== getSessionGeneration() || getSessionReadsPaused())
+        return;
+      if (scope.signal.aborted && status !== 429) return;
       // Permanent failures hide the indicator instead of retrying forever
       // with a stuck "connecting" state. 503 covers REALTIME_UNAVAILABLE
       // when the hub is not configured for this environment.
@@ -237,7 +372,24 @@ function connectRoom(
         setStatus("unavailable");
         return;
       }
-      if (status === 429) backoffMs = MAX_BACKOFF_MS;
+      if (status === 429) {
+        const now = Date.now();
+        for (const [key, until] of deadlines)
+          if (until <= now) deadlines.delete(key);
+        backoffMs = MAX_BACKOFF_MS;
+        const key = ticketLimitKey(error, roomKey);
+        const retryAt = retryDeadlineFromError(error);
+        deadlines.set(
+          key,
+          Math.max(deadlines.get(key) ?? 0, now + backoffMs, retryAt ?? 0),
+        );
+        // Spread retries without adding another minute to the API's
+        // explicit cooldown. connect() rechecks longer shared deadlines.
+        if (key === PRINCIPAL_LIMIT && retryAt !== undefined && retryAt > now) {
+          scheduleRetry(PRINCIPAL_RETRY_JITTER_MS);
+          return;
+        }
+      }
       scheduleRetry();
       return;
     }
@@ -315,11 +467,13 @@ export function useRealtimeTopics({
   tenantId,
   enabled = true,
   onEvent,
+  waitForRoute,
   onConnected,
 }: {
   topics: string[];
   tenantId?: number;
   enabled?: boolean;
+  waitForRoute?: boolean;
   onEvent?: (event: RealtimeChangeEvent) => void;
   onConnected?: (reason: RealtimeConnectionReason) => void;
 }): { status: RealtimeStatus; lastEvent: RealtimeChangeEvent | null } {
@@ -334,12 +488,12 @@ export function useRealtimeTopics({
   const sessionGeneration = useSessionGeneration();
   const [status, setStatus] = useState<RealtimeStatus>("connecting");
   const [lastEvent, setLastEvent] = useState<RealtimeChangeEvent | null>(null);
-  const callbacks = useRef({ onEvent, onConnected });
+  const callbacks = useRef({ onEvent, onConnected, waitForRoute });
   const acknowledgedScope = useRef<{
     apiClient: ApiClient;
     scope: string;
   } | null>(null);
-  callbacks.current = { onEvent, onConnected };
+  callbacks.current = { onEvent, onConnected, waitForRoute };
   const topicsKey = [...topics].sort().join(",");
   useEffect(() => {
     setLastEvent(null);
@@ -348,6 +502,8 @@ export function useRealtimeTopics({
       return;
     }
     return subscribe(apiClient, tenantId, {
+      // A route change alone must not resubscribe a live sidebar.
+      waitForRoute: callbacks.current.waitForRoute,
       topics: topicsKey.split(","),
       status: setStatus,
       connected: (reason) => {

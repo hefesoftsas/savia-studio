@@ -1,3 +1,4 @@
+import "@/i18n/locales/administration";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslate } from "ra-core";

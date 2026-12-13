@@ -1,4 +1,7 @@
+import { adminShellMessages } from "./admin-shell";
+
 export const settingsMessages = {
+  ...adminShellMessages,
   "No se pudo cargar el listado de usuarios. Comprueba tu conexión e inténtalo de nuevo.":
     [
       "No se pudo cargar el listado de usuarios. Comprueba tu conexión e inténtalo de nuevo.",
@@ -1063,96 +1066,17 @@ export const settingsMessages = {
       "The key and model overrides for %{agency} will be deleted. This agency will use the global configuration.",
       "A chave e o modelo específicos de %{agency} serão excluídos. Esta agência usará a configuração global.",
     ],
-  "Cargando cabecera…": [
-    "Cargando cabecera…",
-    "Loading header…",
-    "Carregando cabeçalho…",
-  ],
-  "Cargando pantallas…": [
-    "Cargando pantallas…",
-    "Loading screens…",
-    "Carregando telas…",
-  ],
-  "Cargando contenido…": [
-    "Cargando contenido…",
-    "Loading content…",
-    "Carregando conteúdo…",
-  ],
-  "Cargando flujos…": [
-    "Cargando flujos…",
-    "Loading flows…",
-    "Carregando fluxos…",
-  ],
-  "Cargando configuración…": [
-    "Cargando configuración…",
-    "Loading settings…",
-    "Carregando configurações…",
-  ],
-  "Cargando datos…": ["Cargando datos…", "Loading data…", "Carregando dados…"],
-  "Toggle Menu": ["Alternar menú", "Toggle menu", "Alternar menu"],
   "Navigate to": ["Navegar a", "Navigate to", "Navegar para"],
   "Select a page to navigate to.": [
     "Selecciona una página para navegar.",
     "Select a page to navigate to.",
     "Selecione uma página para navegar.",
   ],
-  "No matching item found.": [
-    "No se encontraron coincidencias.",
-    "No matching item found.",
-    "Nenhum item correspondente encontrado.",
-  ],
-  Reset: ["Restablecer", "Reset", "Redefinir"],
-  Workspace: ["Espacio de trabajo", "Workspace", "Espaço de trabalho"],
-  "Espacio de trabajo · Savia": [
-    "Espacio de trabajo · Savia",
-    "Workspace · Savia",
-    "Espaço de trabalho · Savia",
-  ],
   Acceso: ["Acceso", "Access", "Acesso"],
   "Tenant #%{value}": [
     "Organización #%{value}",
     "Tenant #%{value}",
     "Organização #%{value}",
-  ],
-  "Welcome to shadcn-admin-kit": [
-    "Bienvenido a shadcn-admin-kit",
-    "Welcome to shadcn-admin-kit",
-    "Bem-vindo ao shadcn-admin-kit",
-  ],
-  "Your application is properly configured.": [
-    "Tu aplicación está configurada correctamente.",
-    "Your application is properly configured.",
-    "Seu aplicativo está configurado corretamente.",
-  ],
-  "Now you can add a <Resource> as child of <Admin></Admin>": [
-    "Ahora puedes agregar <Resource> dentro de <Admin></Admin>.",
-    "Now you can add a <Resource> as child of <Admin></Admin>.",
-    "Agora você pode adicionar <Resource> dentro de <Admin></Admin>.",
-  ],
-  Documentation: ["Documentación", "Documentation", "Documentação"],
-  Demo: ["Demostración", "Demo", "Demonstração"],
-  "Unknown error": ["Error desconocido", "Unknown error", "Erro desconhecido"],
-  "Need help with this error? Try the following:": [
-    "¿Necesitas ayuda con este error? Prueba lo siguiente:",
-    "Need help with this error? Try the following:",
-    "Precisa de ajuda com este erro? Tente o seguinte:",
-  ],
-  "Check the": ["Consulta la", "Check the", "Consulte a"],
-  "shadcn-admin-kit documentation": [
-    "documentación de shadcn-admin-kit",
-    "shadcn-admin-kit documentation",
-    "documentação do shadcn-admin-kit",
-  ],
-  "Search on": ["Busca en", "Search on", "Pesquise no"],
-  "for community answers": [
-    "respuestas de la comunidad",
-    "for community answers",
-    "respostas da comunidade",
-  ],
-  "Get help from the core team via": [
-    "Obtén ayuda del equipo a través de",
-    "Get help from the core team via",
-    "Obtenha ajuda da equipe por meio de",
   ],
   "Meeting recordings": [
     "Grabaciones de reuniones",

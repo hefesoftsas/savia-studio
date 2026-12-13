@@ -1,8 +1,5 @@
-import Hubspot from "@thesvg/react/hubspot";
-import Pipedrive from "@thesvg/react/pipedrive";
-import Salesforce from "@thesvg/react/salesforce";
-import Zoho from "@thesvg/react/zoho";
-import type { ComponentType, SVGProps } from "react";
+import { ExternalLink } from "lucide-react";
+import { lazy, Suspense } from "react";
 
 export type StudioCrmProvider = "hubspot" | "salesforce" | "zoho" | "pipedrive";
 
@@ -13,15 +10,16 @@ const labels: Record<StudioCrmProvider, string> = {
   pipedrive: "Pipedrive",
 };
 
-const icons: Record<
-  StudioCrmProvider,
-  ComponentType<SVGProps<SVGSVGElement>>
-> = {
-  hubspot: Hubspot,
-  salesforce: Salesforce,
-  zoho: Zoho,
-  pipedrive: Pipedrive,
-};
+// The label and archive helpers are needed even on lists without CRM links.
+const ProviderLogo = lazy(() =>
+  import("./crm-provider-logo").catch(() => ({
+    default: ExternalLinkFallback,
+  })),
+);
+
+function ExternalLinkFallback({ className }: { className?: string }) {
+  return <ExternalLink className={className} aria-hidden="true" />;
+}
 
 export function crmProviderLabel(provider: string): string {
   return isStudioCrmProvider(provider)
@@ -36,8 +34,11 @@ export function CrmProviderIcon({
   provider: StudioCrmProvider;
   className?: string;
 }) {
-  const Icon = icons[provider];
-  return <Icon className={className} aria-hidden="true" />;
+  return (
+    <Suspense fallback={<ExternalLinkFallback className={className} />}>
+      <ProviderLogo provider={provider} className={className} />
+    </Suspense>
+  );
 }
 
 export function isStudioCrmProvider(value: string): value is StudioCrmProvider {

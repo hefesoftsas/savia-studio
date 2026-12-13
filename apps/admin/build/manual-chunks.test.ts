@@ -1,20 +1,33 @@
 // @vitest-environment node
 import { build } from "vite";
 import { expect, it } from "vitest";
-import { saviaManualChunk } from "./manual-chunks";
+import {
+  saviaCodeSplitting,
+  adminModuleChunk,
+  bootPrimitiveChunk,
+  privateContextChunk,
+  saviaManualChunk,
+} from "./manual-chunks";
 
 it.each([
   { startup: "light", optional: "heavy" },
+  {
+    startup: "/apps/admin/src/components/ui/button.tsx",
+    optional: "/apps/admin/src/realtime/use-realtime-refresh.tsx",
+  },
+  { startup: "@radix-ui/react-slot", optional: "@radix-ui/react-slider" },
+  { startup: "tailwind-merge", optional: "sonner" },
   { startup: "@codingame/editor-runtime", optional: "prettier/standalone" },
 ])(
   "keeps $optional out of the static $startup dependency closure",
   async ({ startup, optional }) => {
+    const resolveFixture = (id: string) =>
+      id.startsWith("/") ? id : `/fixture/node_modules/${id}/index.js`;
     const modules: Record<string, string> = {
       "/fixture/entry.js": `import { value } from ${JSON.stringify(startup)}; console.log(value); globalThis.openEditor = () => import(${JSON.stringify(optional)}).then(module => module.editor);`,
-      [`/fixture/node_modules/${startup}/index.js`]:
-        'export const value = "BOOT";',
-      [`/fixture/node_modules/${optional}/index.js`]:
-        'export const editor = "OPTIONAL_EDITOR_SENTINEL";',
+      [resolveFixture(startup)]: 'export const value = "BOOT";',
+      [resolveFixture(optional)]:
+        `import { value } from ${JSON.stringify(startup)}; export const editor = value + "OPTIONAL_EDITOR_SENTINEL";`,
     };
     const result = await build({
       configFile: false,
@@ -24,8 +37,7 @@ it.each([
           name: "fixture",
           enforce: "pre",
           resolveId(id) {
-            if (id === startup || id === optional)
-              return `/fixture/node_modules/${id}/index.js`;
+            if (id === startup || id === optional) return resolveFixture(id);
             if (id in modules) return id;
           },
           load: (id) => modules[id],
@@ -36,7 +48,7 @@ it.each([
         minify: false,
         rollupOptions: {
           input: "/fixture/entry.js",
-          output: { manualChunks: saviaManualChunk },
+          output: { codeSplitting: saviaCodeSplitting },
         },
       },
     });
@@ -88,5 +100,322 @@ it("matches resolved package paths rather than .pnpm peer-dependency directory n
     saviaManualChunk(
       "/repo/node_modules/.pnpm/@radix-ui+react-dialog@1.1.15_react-dom@18.3.1_react@18.3.1/node_modules/@radix-ui/react-dialog/dist/index.mjs",
     ),
-  ).toBe("ui-vendor");
+  ).toBeUndefined();
+});
+
+it("keeps public controls and private session hooks in separate chunks", () => {
+  const resolve = (path: string) =>
+    adminModuleChunk("/repo/apps/admin/src/" + path);
+  expect(resolve("components/ui/button.tsx")).toBe("ui-base");
+  expect(resolve("i18n/core.ts")).toBe("ui-base");
+  expect(resolve("auth/admin-authorize-url.ts")).toBe("tenant-host");
+  expect(resolve("auth/session-generation.ts")).toBe("http-common");
+  expect(resolve("preloadable-page.tsx")).toBeUndefined();
+  expect(resolve("api/api-client.ts")).toBe("session-hooks");
+  expect(resolve("features/tenants/use-current-tenant.ts")).toBe(
+    "session-hooks",
+  );
+  expect(resolve("features/studio-engine/use-lookup-icon.ts")).toBe(
+    "session-hooks",
+  );
+  expect(resolve("components/ui/input.tsx")).toBe("entry-controls");
+  expect(resolve("realtime/use-realtime.ts")).toBe("session-hooks");
+  expect(resolve("components/admin/table-skeleton.tsx")).toBe("loading-ui");
+  expect(resolve("api/request-timeout.ts?import")).toBe("http-common");
+  expect(resolve("features/bookings/booking-messages.ts")).toBeUndefined();
+  expect(
+    adminModuleChunk("/repo/apps/flows/app/src/api/request-timeout.ts"),
+  ).toBeUndefined();
+});
+
+it("groups only the private React Admin contexts and query client dependencies", () => {
+  const core = "/repo/node_modules/.pnpm/ra-core@5/node_modules/ra-core/dist/";
+  expect(privateContextChunk(core + "auth/usePermissions.js?import")).toBe(
+    "session-hooks",
+  );
+  expect(privateContextChunk(core + "i18n/useTranslate.js")).toBeNull();
+  expect(privateContextChunk(core + "store/useStore.js")).toBeNull();
+  expect(privateContextChunk("/repo/src/auth/usePermissions.js")).toBeNull();
+  const query = "/repo/node_modules/@tanstack/query-core/build/modern/";
+  expect(saviaManualChunk(query + "queryClient.js")).toBe("query-vendor");
+  expect(saviaManualChunk(query + "infiniteQueryObserver.js")).toBeUndefined();
+});
+
+it("groups the small static list icons without bundling the configurable catalog", () => {
+  const root = "/repo/node_modules/lucide-react/dist/esm/icons/";
+  for (const icon of [
+    "boxes",
+    "arrow-down-a-z",
+    "check",
+    "circle-check",
+    "save",
+    "table-2",
+  ]) {
+    const path = root + icon + ".mjs";
+    expect(saviaManualChunk(path)).toBe("list-icons");
+    expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
+  }
+  expect(saviaManualChunk(root + "rocket.mjs")).toBeUndefined();
+  expect(saviaManualChunk(root + "table-2.mjs.map")).toBeUndefined();
+});
+
+it("keeps small display controls separate from session and editor dependencies", () => {
+  for (const name of ["alert", "badge", "card", "pagination", "textarea"]) {
+    expect(
+      adminModuleChunk("/repo/apps/admin/src/components/ui/" + name + ".tsx"),
+    ).toBe("display-controls");
+  }
+  expect(
+    adminModuleChunk("/repo/apps/admin/src/components/ui/select.tsx"),
+  ).toBeUndefined();
+  expect(
+    adminModuleChunk("/repo/apps/admin/src/i18n/locales/pagination.ts"),
+  ).toBe("display-controls");
+  const controls = saviaCodeSplitting.groups.find(
+    (group) =>
+      typeof group.name === "function" &&
+      group.name("/repo/apps/admin/src/components/ui/pagination.tsx") ===
+        "display-controls",
+  );
+  expect(controls?.includeDependenciesRecursively).toBe(false);
+});
+
+it("groups small list helpers without pulling in designer or validation code", () => {
+  const shared = "/repo/packages/studio-shared/src/";
+  for (const name of [
+    "canonical-json",
+    "record-runtime",
+    "record-table-columns",
+    "field-label-values",
+    "map-location-value",
+  ])
+    expect(adminModuleChunk(shared + name + ".ts?import")).toBe(
+      "record-helpers",
+    );
+  expect(
+    adminModuleChunk(
+      "/repo/apps/admin/src/features/studio-engine/table-scroll.ts",
+    ),
+  ).toBe("record-helpers");
+  expect(adminModuleChunk(shared + "record-validation.ts")).toBeUndefined();
+  expect(
+    adminModuleChunk(
+      "/repo/apps/admin/src/features/studio-engine/collection-capabilities.ts",
+    ),
+  ).toBe("record-helpers");
+  for (const path of [
+    "hooks/use-retry-blocked.ts",
+    "features/studio-engine/use-debounced-search.ts",
+  ])
+    expect(adminModuleChunk("/repo/apps/admin/src/" + path)).toBe(
+      "entry-controls",
+    );
+});
+
+it("keeps optional menu and navigation controls outside the boot primitives", () => {
+  const resolve = (name: string) =>
+    bootPrimitiveChunk(
+      "/repo/node_modules/@radix-ui/" + name + "/dist/index.mjs",
+    );
+  expect(resolve("react-dismissable-layer")).toBe("boot-primitives");
+  expect(resolve("react-primitive")).toBe("boot-primitives");
+  expect(resolve("react-label")).toBe("boot-primitives");
+  expect(resolve("react-use-size")).toBe("boot-primitives");
+  expect(
+    bootPrimitiveChunk("/repo/apps/admin/src/components/ui/label.tsx?import"),
+  ).toBe("boot-primitives");
+  expect(resolve("react-dialog")).toBeNull();
+  expect(resolve("react-switch")).toBeNull();
+  expect(resolve("react-collection")).toBeNull();
+  expect(resolve("react-menu")).toBeNull();
+  expect(resolve("react-dropdown-menu")).toBeNull();
+});
+
+it("shares navigation sections and branding without loading icon validation", () => {
+  for (const file of [
+    "node_modules/ra-core/dist/util/shallowEqual.js",
+    "packages/studio-shared/src/screen-navigation-values.ts",
+    "packages/tenant-host/src/branding.ts",
+    "packages/tenant-host/src/color-theme.ts",
+    "apps/admin/src/features/tenant-branding/tenant-branding-provider.tsx",
+  ])
+    expect(adminModuleChunk("/repo/" + file + "?import")).toBe("session-hooks");
+  for (const file of [
+    "packages/studio-shared/src/screen-navigation-icons.ts",
+    "packages/studio-shared/src/lucide-icon-ids.ts",
+    "packages/studio-shared/src/screen-navigation.ts",
+    "packages/studio-shared/src/lookup-icons.ts",
+    "apps/admin/src/features/tenant-branding/tenant-branding-page.tsx",
+  ])
+    expect(adminModuleChunk("/repo/" + file)).toBeUndefined();
+});
+
+it("shares the collection and keyboard focus helpers without pulling full menus into tabs", () => {
+  const group = saviaCodeSplitting.groups[1]!;
+  const nameOf = group.name;
+  if (typeof nameOf !== "function") throw new Error("Missing isolated groups");
+  const resolve = (name: string) =>
+    nameOf("/repo/node_modules/@radix-ui/react-" + name + "/dist/index.mjs");
+  for (const name of [
+    "collection",
+    "direction",
+    "roving-focus",
+    "use-is-hydrated",
+  ])
+    expect(resolve(name)).toBe("collection-focus");
+  expect(resolve("dropdown-menu")).toBeNull();
+  expect(resolve("menu")).toBeNull();
+  expect(group.includeDependenciesRecursively).toBe(false);
+});
+
+it("combines only static Pages home icons and leaves configurable copies lazy", () => {
+  const root = "/repo/node_modules/lucide-react/dist/esm/icons/";
+  for (const name of ["bookmark", "folder-plus", "info", "play", "upload"]) {
+    const file = root + name + ".mjs";
+    expect(saviaManualChunk(file)).toBe("pages-icons");
+    expect(saviaManualChunk(file + "?savia-configurable-icon")).toBeUndefined();
+  }
+  expect(saviaManualChunk(root + "file-plus-corner.mjs")).toBeUndefined();
+});
+
+it("groups only the shell extension contracts and the static download icon", () => {
+  for (const file of [
+    "packages/studio-shared/src/extension-registry-view.ts",
+    "packages/studio-shared/src/plugin-api.ts",
+    "packages/release-catalog/src/index.ts",
+    "packages/release-catalog/src/runtime.ts",
+  ])
+    expect(adminModuleChunk("/repo/" + file)).toBe("session-hooks");
+  expect(
+    adminModuleChunk("/repo/packages/release-catalog/src/solution.ts"),
+  ).toBeUndefined();
+  const icon = "/repo/node_modules/lucide-react/dist/esm/icons/download.mjs";
+  expect(saviaManualChunk(icon)).toBe("loading-ui");
+  expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
+});
+
+it("groups Office storage marks and format helpers without the editor or unrelated icons", () => {
+  const src = "/repo/apps/admin/src/features/";
+  const icons = "/repo/node_modules/@thesvg/react/dist/";
+  for (const id of [
+    src + "office-suite/storage-provider-icon.tsx",
+    icons + "google-drive.js",
+    icons + "microsoft-onedrive.js",
+  ])
+    expect(adminModuleChunk(id)).toBe("office-storage-icons");
+  for (const id of [
+    src + "office/new-office-file.ts",
+    "/repo/packages/studio-shared/src/office.ts",
+  ])
+    expect(adminModuleChunk(id)).toBe("office-formats");
+  for (const id of [
+    icons + "google-drive-2026.js",
+    icons + "dropbox.js",
+    src + "office/office-engine.ts",
+    src + "office/office-page.tsx",
+    src + "office-suite/office-suite-page.tsx",
+  ])
+    expect(adminModuleChunk(id)).toBeUndefined();
+});
+
+it("ships session hooks, private contexts and extension contracts in one request", async () => {
+  const files = [
+    "/repo/apps/admin/src/api/api-client.ts",
+    "/repo/node_modules/ra-core/dist/auth/usePermissions.js",
+    "/repo/packages/studio-shared/src/plugin-api.ts",
+    "/repo/packages/release-catalog/src/runtime.ts",
+  ];
+  const entry = "/repo/entry.js";
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "private-imports",
+        enforce: "pre",
+        resolveId: (id) => (id === entry || files.includes(id) ? id : null),
+        load(id) {
+          if (id === entry)
+            return files.map((file) => `import "${file}";`).join("\n");
+          if (files.includes(id)) return `console.log("${id}");`;
+        },
+      },
+    ],
+    build: {
+      write: false,
+      rollupOptions: {
+        input: entry,
+        output: { codeSplitting: saviaCodeSplitting },
+      },
+    },
+  });
+  const chunks = [result]
+    .flat()
+    .flatMap((r) => r.output)
+    .filter(
+      (chunk) =>
+        chunk.type === "chunk" &&
+        chunk.moduleIds.some((id) => files.includes(id)),
+    );
+  expect(chunks).toHaveLength(1);
+  expect(chunks[0]?.fileName).toMatch(/^assets\/session-hooks-/);
+  expect(chunks[0]?.type === "chunk" && chunks[0].moduleIds).toEqual(
+    expect.arrayContaining(files),
+  );
+});
+
+it("keeps positioned labels separate from shared form controls and private hooks", () => {
+  for (const path of [
+    "apps/admin/src/components/ui/tooltip.tsx",
+    "node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs",
+    "node_modules/@radix-ui/react-popper/dist/index.mjs",
+    "node_modules/@radix-ui/react-tooltip/dist/index.mjs",
+  ])
+    expect(adminModuleChunk("/repo/" + path)).toBe("positioned-labels");
+  for (const file of [
+    "components/ui/input.tsx",
+    "features/bookings/booking-access-messages.ts",
+    "features/pages/pages-sidebar-messages.ts",
+  ]) {
+    expect(adminModuleChunk("/repo/apps/admin/src/" + file)).toBe(
+      "entry-controls",
+    );
+  }
+  expect(
+    adminModuleChunk(
+      "/repo/node_modules/@radix-ui/react-popover/dist/index.mjs",
+    ),
+  ).toBeUndefined();
+  for (const icon of ["arrow-up", "arrow-down"]) {
+    const path =
+      "/repo/node_modules/lucide-react/dist/esm/icons/" + icon + ".mjs";
+    expect(saviaManualChunk(path)).toBe("sort-arrows");
+    expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
+  }
+});
+
+it("combines the Studio list transport and captions without eager history or designer UI", () => {
+  const root = "/repo/apps/admin/src/";
+  const group = saviaCodeSplitting.groups[1]!;
+  const resolve = group.name;
+  if (typeof resolve !== "function") throw new Error("Missing isolated groups");
+  expect(group.includeDependenciesRecursively).toBe(false);
+  for (const file of ["api.ts", "record-path.ts", "record-history-client.ts"]) {
+    expect(resolve(root + "features/studio-engine/" + file)).toBe("studio-api");
+  }
+  for (const file of ["record-list.ts", "studio-screen-actions.ts"]) {
+    expect(resolve(root + "i18n/locales/" + file)).toBe("record-list");
+  }
+  for (const file of [
+    "features/studio-engine/record-history.tsx",
+    "features/studio-engine/record-history-settings-form.tsx",
+    "features/studio-engine/runtime.ts",
+    "i18n/locales/studio.ts",
+    "i18n/locales/records.ts",
+  ]) {
+    expect(resolve(root + file)).toBeNull();
+  }
+  const star = "/repo/node_modules/lucide-react/dist/esm/icons/star.mjs";
+  expect(resolve(star)).toBe("record-list");
+  expect(resolve(star + "?savia-configurable-icon")).toBeNull();
 });

@@ -1,3 +1,4 @@
+import { collectionHref } from "./collection-href";
 import { useEffect, useState } from "react";
 import type { ApiClient } from "@/api/api-client";
 import type { StudioObject } from "@savia/studio-shared/metadata";
@@ -14,14 +15,6 @@ export type CollectionReference = {
 };
 type Row = { id: string; [key: string]: unknown };
 const pageSize = 20;
-export function collectionHref(
-  ref: { domain: string; collection: string },
-  record?: string,
-) {
-  const tenantId = /^\/v1\/studio\/(\d+)$/.exec(ref.domain)?.[1];
-  if (!tenantId) return "#/studio";
-  return `#/studio?${new URLSearchParams({ tenantId, object: ref.collection, ...(record ? { record } : {}) })}`;
-}
 const display = (value: unknown) =>
   typeof value === "object" && value !== null ? "—" : String(value ?? "—");
 

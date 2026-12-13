@@ -1,3 +1,4 @@
+import "@/i18n/locales/administration";
 import type { ApiClient } from "@/api/api-client";
 import { PersonalApiKeysPanel } from "./personal-api-keys";
 import { personalApiKeyMessages } from "@/i18n/locales/personal-api-keys";

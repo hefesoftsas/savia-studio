@@ -1,3 +1,4 @@
+import { ExtensionRegistryView } from "./extension-registry-view";
 import { z } from "zod";
 import { solutionIdSchema } from "./solution-id";
 import {
@@ -51,9 +52,7 @@ export type TrustedExtension = {
  * Lightweight registry and manifest parsing for consumers that do not need
  * declarative solution object schemas.
  */
-export class ExtensionRegistry {
-  #extensions: ReadonlyMap<string, TrustedExtension>;
-
+export class ExtensionRegistry extends ExtensionRegistryView {
   constructor(extensions: readonly TrustedExtension[]) {
     const entries = new Map<string, TrustedExtension>();
     for (const extension of extensions) {
@@ -87,21 +86,7 @@ export class ExtensionRegistry {
       visited.add(id);
     };
     for (const id of entries.keys()) visit(id);
-    this.#extensions = entries;
-  }
-
-  get(id: string): TrustedExtension | undefined {
-    return this.#extensions.get(id);
-  }
-
-  ids(): string[] {
-    return [...this.#extensions.keys()].sort((left, right) =>
-      left.localeCompare(right),
-    );
-  }
-
-  isBuiltIn(id: string): boolean {
-    return this.#extensions.get(id)?.builtIn === true;
+    super(entries);
   }
 }
 

@@ -141,3 +141,90 @@ it.each([true, false])(
     }
   },
 );
+
+it("skips the hidden page size selector and reuses pagination on row selection", () => {
+  const media = Object.assign(new EventTarget(), { matches: true });
+  const query = vi
+    .spyOn(window, "matchMedia")
+    .mockReturnValue(media as unknown as MediaQueryList);
+  const options = [10, 25, 50];
+  const renderOptions = vi.spyOn(options, "map");
+  const setPage = vi.fn();
+  const setPerPage = vi.fn();
+  const i18nProvider = createAppI18nProvider("es");
+  const list = (selectedIds: number[], recordOffset = 0) => (
+    <CoreAdminContext i18nProvider={i18nProvider}>
+      <ListContextProvider
+        value={
+          {
+            data: [{ id: 1 }],
+            selectedIds,
+            page: 1,
+            perPage: 25,
+            total: 100,
+            hasPreviousPage: false,
+            hasNextPage: true,
+            setPage,
+            setPerPage,
+            meta: { recordOffset },
+          } as never
+        }
+      >
+        <ListPagination rowsPerPageOptions={options} />
+      </ListContextProvider>
+    </CoreAdminContext>
+  );
+  try {
+    const { rerender } = render(list([]));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(renderOptions).not.toHaveBeenCalled();
+    act(() => {
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(screen.getByRole("combobox")).toHaveTextContent("25");
+    renderOptions.mockClear();
+    rerender(list([1]));
+    expect(renderOptions).not.toHaveBeenCalled();
+    expect(screen.getByText("1-1 de 100")).toBeVisible();
+    rerender(list([1], 25));
+    expect(screen.getByText("26-26 de 100")).toBeVisible();
+    act(() => {
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(screen.queryByRole("combobox")).toBeNull();
+  } finally {
+    query.mockRestore();
+    renderOptions.mockRestore();
+  }
+});
+
+it("displays a custom page size and sends numeric changes from the localized selector", () => {
+  const setPerPage = vi.fn();
+  render(
+    <CoreAdminContext i18nProvider={createAppI18nProvider("es")}>
+      <ListContextProvider
+        value={
+          {
+            data: [{ id: "first" }],
+            page: 1,
+            perPage: 37,
+            hasPreviousPage: false,
+            hasNextPage: true,
+            setPerPage,
+          } as never
+        }
+      >
+        <ListPagination rowsPerPageOptions={[10, 50, 100]} />
+      </ListContextProvider>
+    </CoreAdminContext>,
+  );
+  const picker = screen.getByRole("combobox", { name: "Filas por página:" });
+  expect(picker).toHaveValue("37");
+  expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(
+    ["10", "50", "100"],
+  );
+  fireEvent.change(picker, { target: { value: "100" } });
+  expect(setPerPage).toHaveBeenCalledExactlyOnceWith(100);
+});

@@ -1,0 +1,117 @@
+.native-catalog {
+  flex: none;
+  max-height: 30vh;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: var(--color-card);
+  padding: 1rem;
+  margin-bottom: 1.25rem;
+}
+.native-catalog-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.native-catalog-icon,
+.native-catalog-row-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.6rem;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  flex: 0 0 auto;
+}
+.native-catalog-title {
+  flex: 1;
+  min-width: 0;
+}
+.native-catalog-title h2 {
+  font-size: 0.95rem;
+  font-weight: 650;
+  margin: 0;
+}
+.native-catalog-title p {
+  color: var(--color-muted-foreground);
+  font-size: 0.8rem;
+  margin: 0.2rem 0 0;
+}
+.native-create-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 42rem;
+  margin: 0.75rem 0;
+}
+.native-create-row input {
+  flex: 1;
+}
+.native-catalog-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 0.75rem;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: 0.65rem;
+  background: var(--color-background);
+  padding: 0.65rem 0.75rem;
+  margin-top: 0.5rem;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.native-catalog-row:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: var(--color-accent);
+}
+.native-catalog-row-copy {
+  display: grid;
+  flex: 1;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.native-catalog-row-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+.native-catalog-row-copy small {
+  color: var(--color-muted-foreground);
+  font-size: 0.75rem;
+  text-transform: capitalize;
+}
+.native-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--color-muted-foreground);
+  font-size: 0.85rem;
+  padding: 1rem !important;
+}
+.native-catalog .native-inline-error {
+  border-radius: 0.55rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.82rem;
+  margin: 0.65rem 0;
+  color: var(--color-destructive);
+  background: color-mix(in srgb, var(--color-destructive) 8%, transparent);
+}
+@media (max-width: 560px) {
+  .native-catalog-heading {
+    flex-wrap: wrap;
+  }
+  .native-catalog-title {
+    flex-basis: calc(100% - 3rem);
+  }
+  .native-create-row {
+    flex-wrap: wrap;
+  }
+  .native-create-row input {
+    flex-basis: 100%;
+  }
+}

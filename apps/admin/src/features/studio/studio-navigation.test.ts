@@ -1,5 +1,7 @@
+import { isScreenNavigationIcon } from "@savia/studio-shared/screen-navigation-values";
 import { describe, expect, it } from "vitest";
 import {
+  createStudioSidebarCatalog,
   studioHref,
   studioSidebarChildren,
   isStudioChildActive,
@@ -124,9 +126,12 @@ describe("CRM sidebar navigation", () => {
 
     expect(object).toMatchObject({
       section: "administration",
-      icon: "settings-2",
+      iconCandidate: "settings-2",
     });
-    expect(studioSidebarChildren([object!], 0)[0]).toMatchObject({
+    expect(studioSidebarChildren([object!], 0)[0]).not.toHaveProperty("icon");
+    expect(
+      createStudioSidebarCatalog([object!], 0, isScreenNavigationIcon)()[0],
+    ).toMatchObject({
       section: "administration",
       icon: "settings-2",
     });
@@ -212,4 +217,28 @@ it("matches agency API bases on the canonical path and the legacy alias", () => 
   expect(isTenantApiBasePath("/v1/data-domains/x")).toBe(false);
   expect(isTenantApiBasePath("/v1/studio/0")).toBe(true);
   expect(isTenantApiBasePath(undefined)).toBe(false);
+});
+
+it("builds large menus with a bounded number of reads per object", () => {
+  let reads = 0;
+  const objects = Array.from({ length: 1000 }, (_, index) => ({
+    get name() {
+      reads++;
+      return "screen" + index;
+    },
+    label: "Screen " + index,
+    hidden: index % 2 === 1,
+  }));
+  const children = studioSidebarChildren(objects, 42);
+  expect(children).toHaveLength(501);
+  expect(reads).toBeLessThanOrEqual(objects.length * 3);
+  const current = parseStudioSearch("?tenantId=42&object=screen998&view=edit");
+  expect(
+    children
+      .filter((child) => isStudioChildActive(child, current))
+      .map((child) => child.id),
+  ).toEqual(["object:screen998"]);
+  expect(isStudioChildActive(children[499], { ...current, tenantId: 43 })).toBe(
+    false,
+  );
 });

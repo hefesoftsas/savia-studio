@@ -1,22 +1,28 @@
+import { memo } from "react";
 import { recordOptionLabel } from "./record-option-label";
-import { intlLocale, useAppLocale } from "@/i18n/core";
-import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { intlLocale, useAppLocale, translateMessage } from "@/i18n/core";
+import type { AppLocale } from "@/i18n/app-locale";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { Star } from "lucide-react";
 import type { IFieldConfig } from "@form-eng/core";
 import { Badge } from "@/components/ui/badge";
 import { formatFieldValue } from "./field-value";
 import { RichTextValue } from "./rich-text-field";
-export function FieldValueDisplay({
+type ValueProps = { value: unknown; field: IFieldConfig };
+export const FieldValueDisplay = memo(function FieldValueDisplay(
+  props: ValueProps,
+) {
+  return <LocalizedFieldValue {...props} locale={useAppLocale()} />;
+});
+
+// Lists already subscribe to locale changes. Avoid a separate store
+// subscription on every visible field.
+export const LocalizedFieldValue = memo(function LocalizedFieldValue({
   value,
   field,
-}: {
-  value: unknown;
-  field: IFieldConfig;
-}) {
-  const uiLocale = intlLocale(useAppLocale());
-
-  const t = useMessages(recordsMessages);
+  locale,
+}: ValueProps & { locale: AppLocale }) {
+  const uiLocale = intlLocale(locale);
 
   if (
     field.type === "Rating" &&
@@ -27,7 +33,12 @@ export function FieldValueDisplay({
     return (
       <span
         role="img"
-        aria-label={t("%{p0} of %{p1}", { p0: value, p1: max })}
+        aria-label={translateMessage(
+          recordListMessages,
+          "%{p0} of %{p1}",
+          locale,
+          { p0: value, p1: max },
+        )}
         className="inline-flex flex-wrap gap-0.5"
       >
         {Array.from({ length: max }, (_, index) => (
@@ -72,4 +83,4 @@ export function FieldValueDisplay({
       </div>
     );
   return <>{formatFieldValue(value, field, uiLocale)}</>;
-}
+});

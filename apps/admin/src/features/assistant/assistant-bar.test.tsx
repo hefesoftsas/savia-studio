@@ -199,6 +199,34 @@ describe("AssistantBar History & Thread Switching", () => {
     vi.restoreAllMocks();
   });
 
+  it("defers assistant identity until opening and keeps it across close and reopen", async () => {
+    const user = userEvent.setup();
+    const services = createMockServices();
+    render(
+      <AppServicesProvider services={services}>
+        <AssistantBar />
+      </AppServicesProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "Abrir asistente" });
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    expect(services.authProvider.getIdentity).not.toHaveBeenCalled();
+    expect(services.apiClient.get).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    const composer = await screen.findByLabelText(
+      "Mensaje para el asistente",
+      {},
+      { timeout: 5000 },
+    );
+    expect(services.authProvider.getIdentity).toHaveBeenCalledTimes(1);
+    await user.click(composer);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await user.click(trigger);
+    await screen.findByLabelText("Mensaje para el asistente");
+    expect(services.authProvider.getIdentity).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves the general assistant draft while a plugin provider is open", async () => {
     const user = userEvent.setup();
     render(
@@ -828,9 +856,7 @@ describe("Runner vision attachment constraints", () => {
       ]),
     ).toBe("total-too-large");
     expect(
-      getRunnerVisionAttachmentError([
-        { contentType: "image/jpeg" },
-      ]),
+      getRunnerVisionAttachmentError([{ contentType: "image/jpeg" }]),
     ).toBe("inline-only");
   });
 
@@ -838,23 +864,21 @@ describe("Runner vision attachment constraints", () => {
     const user = userEvent.setup();
     const services = createMockServices();
     const originalGet = services.apiClient.get.bind(services.apiClient);
-    vi.spyOn(services.apiClient, "get").mockImplementation((
-      path: string,
-      options?: unknown,
-    ) =>
-      path === "/v1/companion/runner/status"
-        ? Promise.resolve({
-            connected: true,
-            capabilities: ["savia-ai-vision"],
-          })
-        : originalGet(path, options as never),
+    vi.spyOn(services.apiClient, "get").mockImplementation(
+      (path: string, options?: unknown) =>
+        path === "/v1/companion/runner/status"
+          ? Promise.resolve({
+              connected: true,
+              capabilities: ["savia-ai-vision"],
+            })
+          : originalGet(path, options as never),
     );
     let picker: HTMLInputElement | undefined;
-    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(
-      function (this: HTMLInputElement) {
-        picker = this;
-      },
-    );
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+      this: HTMLInputElement,
+    ) {
+      picker = this;
+    });
 
     render(
       <AppServicesProvider services={services}>
@@ -867,7 +891,10 @@ describe("Runner vision attachment constraints", () => {
       </AppServicesProvider>,
     );
     await user.click(await screen.findByText("Opciones del asistente"));
-    await user.selectOptions(screen.getByLabelText("Proveedor de IA"), "companion-runner");
+    await user.selectOptions(
+      screen.getByLabelText("Proveedor de IA"),
+      "companion-runner",
+    );
 
     const attach = await screen.findByRole("button", {
       name: "Adjuntar imagen al Runner",

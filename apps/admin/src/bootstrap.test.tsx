@@ -8,7 +8,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => ({
   admin: vi.fn(),
-  prepareSession: vi.fn(),
+  prepareSession: vi.fn(async () => {}),
   worker: vi.fn(),
   retire: vi.fn(),
 }));
@@ -65,7 +65,9 @@ it("opens a public form without importing admin services or touching private per
   expect(calls.worker).not.toHaveBeenCalled();
 });
 
-it("prepares an existing session from the private home entry", async () => {
+it("shares one refresh across early loading and private startup", async () => {
+  const early = import("./auth/initial-refresh");
+  await Promise.all([early, prepareApplicationSession("/")]);
   await prepareApplicationSession("/");
   expect(calls.prepareSession).toHaveBeenCalledOnce();
 });
@@ -128,8 +130,11 @@ it("registers the worker only after the private update listener is mounted", asy
     );
   });
   render(<ApplicationRoot pathname="/" />);
+  expect(screen.getByRole("status")).toBeVisible();
   expect(await screen.findByText("Private app")).toBeInTheDocument();
   expect(calls.worker).toHaveBeenCalledOnce();
+  expect(calls.admin).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 it("lets anonymous visitors switch ES/EN/PT and updates document language without private services", async () => {
@@ -163,7 +168,7 @@ it("lets anonymous visitors switch ES/EN/PT and updates document language withou
   expect(portugueseNotice).toHaveTextContent("Somente essenciais");
   fireEvent.click(screen.getByRole("button", { name: "Preferências" }));
   expect(
-    screen.getByRole("dialog", { name: "Preferências" }),
+    await screen.findByRole("dialog", { name: "Preferências" }),
   ).toHaveTextContent("Salvar preferências");
 });
 

@@ -89,4 +89,59 @@ it("shows persisted file metadata and download under its attachment field", asyn
     "/api/file/file-1/download",
     "contrato.pdf",
   );
+  const reads = () =>
+    vi
+      .mocked(api)
+      .mock.calls.filter(([path]) => path.startsWith("/record-activity/"));
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Actividad" }));
+  expect(reads()).toHaveLength(1);
+});
+
+it("shares the focused relation's first page with the opened tab", async () => {
+  const record = { id: "r1", name: "Test" };
+  const relation = {
+    definition: { id: "link", storage: "local" },
+    direction: "outgoing",
+    targetObject: "projects",
+    targetLabel: "Projects",
+    label: "Projects",
+    total: 1,
+    canEdit: false,
+    records: [{ id: "p1", label: "Project one" }],
+  };
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path.startsWith("/record-detail/"))
+      return { data: { record, relations: [] } };
+    if (path.startsWith("/record-links/")) return { data: [relation] };
+    return { data: [] };
+  });
+  const reads = () =>
+    vi
+      .mocked(api)
+      .mock.calls.filter(([path]) => path.includes("includeRecords=true"));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RecordDetail
+        object={{
+          name: "test",
+          label: "Test",
+          description: "",
+          config: makeConfig({}),
+        }}
+        record={record}
+        onEdit={vi.fn()}
+        onClose={vi.fn()}
+        onNavigate={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const tab = await screen.findByRole("button", { name: /Projects/ });
+  expect(reads()).toHaveLength(0);
+  fireEvent.focus(tab);
+  expect(reads()).toHaveLength(1);
+  fireEvent.click(tab);
+  expect(await screen.findByText("Project one")).toBeVisible();
+  expect(reads()).toHaveLength(1);
 });

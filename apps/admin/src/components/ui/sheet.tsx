@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { uiMessages } from "@/i18n/locales/ui";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import * as React from "react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
@@ -52,7 +52,7 @@ function SheetContent({
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left";
 }) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   return (
     <SheetPortal>
       <SheetOverlay />
