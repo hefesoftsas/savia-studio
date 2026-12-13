@@ -19,13 +19,19 @@ export function databaseConflict(error: unknown): boolean {
 /** Retry a transaction after PostgreSQL has rolled it back. */
 export async function retryDatabaseConflicts<T>(
   operation: () => Promise<T>,
+  retryWindowsMs: readonly number[] = [0, 0],
 ): Promise<T> {
-  const maxAttempts = 3;
   for (let attempt = 1; ; attempt++) {
     try {
       return await operation();
     } catch (error) {
-      if (attempt === maxAttempts || !databaseConflict(error)) throw error;
+      const windowMs = retryWindowsMs[attempt - 1];
+      if (windowMs === undefined || !databaseConflict(error)) throw error;
+      // Jitter prevents overlapping serializable batches from colliding again.
+      if (windowMs > 0)
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.ceil(windowMs * (0.5 + Math.random() / 2))),
+        );
     }
   }
 }

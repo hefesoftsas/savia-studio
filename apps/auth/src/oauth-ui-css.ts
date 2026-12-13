@@ -12,7 +12,7 @@ export const oauthUiCss =
   --muted: #61758a;
   --border: #d9e2ec;
   --ring: #167d9a;
-  --primary: #087f8c;
+  --primary: #077580;
   --primary-foreground: #ffffff;
   --aside: #102a43;
   --aside-muted: #c7d9e8;

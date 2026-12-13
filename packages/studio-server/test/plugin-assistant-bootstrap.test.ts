@@ -40,6 +40,16 @@ describe("installed plugin native assistant capability", () => {
         launch,
         panelId,
         undefined,
+        undefined,
+      );
+      await api.assistant.close();
+      expect(requestHost).toHaveBeenLastCalledWith(
+        "/extensions/custom.demo/assistant/close",
+        "POST",
+        {},
+        panelId,
+        undefined,
+        undefined,
       );
     },
   );
@@ -71,6 +81,7 @@ it("exposes URL state through the owning screen bridge, including history subscr
     undefined,
     null,
     undefined,
+    undefined,
   );
   await api.route.set(
     { tender: "CO1.REQ.1", tab: "documents" },
@@ -81,6 +92,7 @@ it("exposes URL state through the owning screen bridge, including history subscr
     "PUT",
     { state: { tender: "CO1.REQ.1", tab: "documents" }, replace: true },
     null,
+    undefined,
     undefined,
   );
   expect(api.route.subscribe(vi.fn())).toBeTypeOf("function");

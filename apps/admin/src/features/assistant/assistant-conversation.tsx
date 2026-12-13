@@ -175,6 +175,8 @@ export function ExternalAssistantConversation({
   });
   const [draft, setDraft] = useState(provider.initialMessage ?? "");
   const draftRef = useRef(provider.initialMessage ?? "");
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const [failedQuestion, setFailedQuestion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadedSuccessfully, setLoadedSuccessfully] = useState(false);
   const [loadedContextKey, setLoadedContextKey] = useState<string | null>(null);
@@ -191,8 +193,11 @@ export function ExternalAssistantConversation({
   const refreshedAt = useRef(0);
   const scrollArea = useRef<HTMLDivElement>(null);
   const latestMessage = useRef<HTMLElement>(null);
+  const recordAlert = useRef<HTMLDivElement>(null);
   const sendAttempt = useRef<{ message: string; key: string } | null>(null);
   const tx = useMessages(assistantExternalMessages);
+  const recordChat = provider.context.conversationMode === "record";
+  const messageLimit = recordChat ? 2_000 : 8_000;
   const currentProviderContextKey = JSON.stringify([
     provider.sessionId,
     provider.connectionId ?? "",
@@ -237,6 +242,7 @@ export function ExternalAssistantConversation({
 
   const load = useCallback(async () => {
     setLoadedContextKey(null);
+    setFailedQuestion(null);
     setError(null);
     try {
       const result = await provider.invoke({ method: "load" });
@@ -351,6 +357,11 @@ export function ExternalAssistantConversation({
       area.scrollTop = Math.max(0, latest.offsetTop - area.offsetTop - 12);
   }, [conversation.messages.length]);
 
+  useLayoutEffect(() => {
+    if (recordChat && error)
+      recordAlert.current?.scrollIntoView?.({ block: "nearest" });
+  }, [recordChat, error]);
+
   const checkStatus = () => {
     if (!conversation.pendingJobId || pollRunning.current) return;
     void pollPendingJob(conversation.pendingJobId, true);
@@ -362,6 +373,7 @@ export function ExternalAssistantConversation({
     if (!message || !loadedSuccessfully || sending || conversation.pendingJobId)
       return;
     setSending(true);
+    setFailedQuestion(null);
     setError(null);
     const idempotencyKey =
       sendAttempt.current?.message === message
@@ -387,12 +399,26 @@ export function ExternalAssistantConversation({
       sendAttempt.current = null;
       if (result.pendingJobId) refreshedAt.current = Date.now();
     } catch (caught) {
-      if (mounted.current)
+      if (mounted.current) {
+        // Reloading a record chat starts an empty session. Retry a transient
+        // failure with the original revision and idempotency key instead.
+        const status =
+          caught instanceof Error && "status" in caught
+            ? caught.status
+            : undefined;
+        if (
+          recordChat &&
+          (status === undefined ||
+            (typeof status === "number" && status >= 500))
+        ) {
+          setFailedQuestion(sentDraft);
+        }
         setError(
           caught instanceof Error
             ? caught.message
             : tx("Could not send this message."),
         );
+      }
     } finally {
       if (mounted.current) setSending(false);
     }
@@ -628,20 +654,35 @@ export function ExternalAssistantConversation({
         {error && (
           <div
             role="alert"
-            className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
-          >
-            {error}
-            {!conversation.pendingJobId && (
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                onClick={() => void load()}
-                className="ml-2 h-auto p-0"
-              >
-                {tx("Retry")}
-              </Button>
+            ref={recordAlert}
+            className={cn(
+              "rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm",
+              recordChat
+                ? "flex flex-col items-start gap-3 text-foreground sm:flex-row sm:items-center sm:justify-between"
+                : "text-destructive",
             )}
+          >
+            <span>{error}</span>
+            {!conversation.pendingJobId &&
+              (failedQuestion === null ||
+                (draft === failedQuestion &&
+                  loadedContextKey === currentProviderContextKey)) && (
+                <Button
+                  type="button"
+                  variant={recordChat ? "outline" : "link"}
+                  size="sm"
+                  onClick={() => {
+                    if (failedQuestion === null) return void load();
+                    composer.current?.focus();
+                    void send();
+                  }}
+                  className={
+                    recordChat ? "h-11 w-full sm:w-auto" : "ml-2 h-auto p-0"
+                  }
+                >
+                  {tx("Retry")}
+                </Button>
+              )}
           </div>
         )}
       </div>
@@ -650,6 +691,7 @@ export function ExternalAssistantConversation({
           {tx("Message")}
         </label>
         <textarea
+          ref={composer}
           id="external-assistant-composer"
           value={draft}
           onChange={(event) => {
@@ -657,17 +699,26 @@ export function ExternalAssistantConversation({
             setDraft(event.target.value);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
               event.preventDefault();
               void send();
             }
           }}
-          maxLength={8_000}
+          maxLength={messageLimit}
           placeholder={tx("Write your question…")}
           className="min-h-24 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
+            {recordChat && (
+              <span className="block tabular-nums">
+                {draft.length} / {messageLimit}
+              </span>
+            )}
             {tx("Shift+Enter for a new line")}
           </span>
           <Button

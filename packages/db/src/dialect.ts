@@ -97,3 +97,25 @@ export function registerDialect(database: object, dialect: SqlDialect): void {
 export function inheritDialect(source: object, target: object): void {
   registerDialect(target, dialectFor(source));
 }
+
+// The adapter must acquire this key before the first serializable snapshot.
+// A statement carries the hint through wrappers that prepend permission guards.
+const batchKeys = new WeakMap<object, string>();
+export function serializeBatchOn<T extends object>(
+  statement: T,
+  key: string,
+): T {
+  batchKeys.set(statement, key);
+  return statement;
+}
+export function batchSerializationKey(statements: readonly object[]) {
+  let key: string | undefined;
+  for (const statement of statements) {
+    const value = batchKeys.get(statement);
+    if (value === undefined) continue;
+    if (key !== undefined && key !== value)
+      throw new Error("Conflicting batch serialization keys.");
+    key = value;
+  }
+  return key;
+}

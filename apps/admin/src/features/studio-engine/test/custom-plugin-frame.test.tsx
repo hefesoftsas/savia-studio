@@ -67,6 +67,177 @@ it("opens a host-requested editor without mounting a second screen", async () =>
   expect(document.querySelectorAll("iframe")).toHaveLength(0);
 });
 
+it("rebuilds a structured-cloned file as multipart for the authenticated upload route", async () => {
+  const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
+    Response.json({ data: { id: "file-1", name: "evidence.pdf" } }),
+  );
+  setStudioRuntime({ embedded: false, pluginTransport: transport });
+  render(<CustomPluginFrame pluginId="custom.editor" title="Files" />);
+  const frame = screen.getByTitle("Files") as HTMLIFrameElement;
+  handshake(frame);
+  const send = vi.spyOn(frame.contentWindow!, "postMessage");
+  const file = new File(["evidence"], "evidence.pdf", {
+    type: "application/pdf",
+  });
+
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      data: {
+        ns: "savia-plugin",
+        type: "request",
+        id: "upload-file",
+        path: "/files/case_records/case-1",
+        method: "POST",
+        body: { file },
+      },
+    }),
+  );
+
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  const [path, init] = transport.mock.calls[0];
+  expect(path).toBe("/api/files/case_records/case-1");
+  expect(init?.method).toBe("POST");
+  expect(init?.body).toBeInstanceOf(FormData);
+  expect((init?.body as FormData).get("file")).toMatchObject({
+    name: "evidence.pdf",
+    type: "application/pdf",
+  });
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "upload-file",
+        ok: true,
+        data: { data: { id: "file-1", name: "evidence.pdf" } },
+      }),
+      "*",
+    ),
+  );
+});
+
+it("sends the file and versioned record changes in one authenticated request", async () => {
+  const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
+    Response.json({ data: { id: "case-1", _version: 2 } }),
+  );
+  setStudioRuntime({ embedded: false, pluginTransport: transport });
+  render(<CustomPluginFrame pluginId="custom.editor" title="Case archive" />);
+  const frame = screen.getByTitle<HTMLIFrameElement>("Case archive");
+  handshake(frame);
+  const file = new File(["{}"], "originals.json", { type: "application/json" });
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      data: {
+        ns: "savia-plugin",
+        type: "request",
+        id: "archive",
+        path: "/records/case_records/case-1",
+        method: "PATCH",
+        body: {
+          file,
+          field: "prepared_pdf_archive",
+          record: { _version: 1, stage: "generated" },
+        },
+      },
+    }),
+  );
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  const [path, init] = transport.mock.calls[0];
+  expect(path).toBe("/api/records/case_records/case-1");
+  expect(init?.method).toBe("PATCH");
+  expect(init?.body).toBeInstanceOf(FormData);
+  const body = init?.body as FormData;
+  expect(body.get("file")).toBe(file);
+  expect(body.get("field")).toBe("prepared_pdf_archive");
+  expect(JSON.parse(String(body.get("record")))).toEqual({
+    _version: 1,
+    stage: "generated",
+  });
+});
+
+it("returns a Blob only for the exact authenticated file download route", async () => {
+  const transport = vi.fn(
+    async () =>
+      new Response(new Uint8Array([37, 80, 68, 70]), {
+        headers: { "Content-Type": "application/pdf" },
+      }),
+  );
+  setStudioRuntime({ embedded: false, pluginTransport: transport });
+  render(<CustomPluginFrame pluginId="custom.editor" title="Files" />);
+  const frame = screen.getByTitle("Files") as HTMLIFrameElement;
+  handshake(frame);
+  const send = vi.spyOn(frame.contentWindow!, "postMessage");
+
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      data: {
+        ns: "savia-plugin",
+        type: "request",
+        id: "download-file",
+        path: "/file/file-1/download",
+        method: "GET",
+        responseType: "blob",
+      },
+    }),
+  );
+
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  const [path, init] = transport.mock.calls[0];
+  expect(path).toBe("/api/file/file-1/download");
+  expect(init?.method).toBe("GET");
+  await waitFor(() => {
+    const response = send.mock.calls.find(
+      ([message]) =>
+        message.id === "download-file" && message.type === "response",
+    )?.[0];
+    expect(response).toMatchObject({
+      ok: true,
+    });
+    expect(response?.data.type).toBe("application/pdf");
+    expect(response?.data.arrayBuffer).toBeTypeOf("function");
+  });
+});
+
+it("rejects binary request bodies outside the exact file upload route", async () => {
+  const transport = vi.fn(async () => Response.json({ data: null }));
+  setStudioRuntime({ embedded: false, pluginTransport: transport });
+  render(<CustomPluginFrame pluginId="custom.editor" title="Files" />);
+  const frame = screen.getByTitle("Files") as HTMLIFrameElement;
+  handshake(frame);
+  const send = vi.spyOn(frame.contentWindow!, "postMessage");
+
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      data: {
+        ns: "savia-plugin",
+        type: "request",
+        id: "malformed-binary",
+        path: "/records/case_records",
+        method: "POST",
+        body: new Uint8Array([0, 255]).buffer,
+      },
+    }),
+  );
+
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "malformed-binary",
+        ok: false,
+        error: expect.stringContaining("Binary"),
+      }),
+      "*",
+    ),
+  );
+  expect(transport).not.toHaveBeenCalled();
+});
+
 it("keeps plugin URL state scoped to the current screen and broadcasts back navigation", async () => {
   window.history.replaceState(
     null,
@@ -300,6 +471,10 @@ it("opens only its own extension assistant and invokes its declared action throu
     expect.objectContaining({ id: "own", ok: true, data: null }),
     "*",
   );
+  request("/extensions/other.plugin/assistant/close", "foreign-close");
+  expect(getPluginAssistantProvider()?.title).toBe("Tender dossier");
+  request("/extensions/sample.plugin/assistant/close", "own-close");
+  expect(getPluginAssistantProvider()).toBeNull();
 });
 
 it("revokes an external assistant callback when the authenticated session clears", async () => {
@@ -607,9 +782,7 @@ it("passes the active theme before the plugin shell loads", () => {
   ).toBe("dark");
   cleanup();
   document.documentElement.classList.remove("dark");
-  render(
-    <CustomPluginFrame pluginId="service.quotes" title="Light plugin" />,
-  );
+  render(<CustomPluginFrame pluginId="service.quotes" title="Light plugin" />);
   expect(
     new URL(
       (screen.getByTitle("Light plugin") as HTMLIFrameElement).src,
@@ -849,6 +1022,30 @@ it("loads the plugin shell through the selected tenant", () => {
   const frame = screen.getByTitle("Cotizador por pasos") as HTMLIFrameElement;
   expect(new URL(frame.src).pathname).toBe(
     "/v1/studio/0/api/plugin-store/service.quotes/shell",
+  );
+});
+
+it("skips speculative reads for screens without settings and honors a new declaration", async () => {
+  const transport = vi.fn(async () => Response.json({ data: {} }));
+  setStudioRuntime({
+    embedded: false,
+    apiBasePath: "/v1/studio/42",
+    transport,
+  });
+  const renderFrame = (hasSettings: boolean) => (
+    <CustomPluginFrame
+      pluginId="custom.demo"
+      title="Demo"
+      screen={{ object: "demo", view: "records", hasSettings }}
+    />
+  );
+  const view = render(renderFrame(false));
+  expect(transport).not.toHaveBeenCalled();
+  view.rerender(renderFrame(true));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  expect(transport).toHaveBeenCalledWith(
+    "/api/extensions/custom.demo/settings",
+    expect.objectContaining({ method: "GET" }),
   );
 });
 
@@ -1281,9 +1478,7 @@ it("sends the current host theme when the plugin becomes ready", () => {
 });
 
 it("shows a ready plugin without waiting for the iframe load event", () => {
-  render(
-    <CustomPluginFrame pluginId="service.quotes" title="Ready plugin" />,
-  );
+  render(<CustomPluginFrame pluginId="service.quotes" title="Ready plugin" />);
   const frame = screen.getByTitle("Ready plugin") as HTMLIFrameElement;
   expect(screen.getByRole("status")).toBeVisible();
   fireEvent(
@@ -1298,9 +1493,7 @@ it("shows a ready plugin without waiting for the iframe load event", () => {
 });
 
 it("offers a fresh iframe after a plugin startup failure", () => {
-  render(
-    <CustomPluginFrame pluginId="service.quotes" title="Failed plugin" />,
-  );
+  render(<CustomPluginFrame pluginId="service.quotes" title="Failed plugin" />);
   const frame = screen.getByTitle("Failed plugin") as HTMLIFrameElement;
   fireEvent(
     window,
@@ -2042,4 +2235,54 @@ it("binds task writes, documents and source resolution to the current assistant 
     provider.invoke({ method: "generate-document", actionId: "proposal-docx" }),
   ).rejects.toThrow("session has ended");
   expect(transport.mock.calls.length).toBe(count);
+});
+
+it("forwards a creation key only for backend record inserts", async () => {
+  const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
+    Response.json({ data: { id: "new" } }),
+  );
+  setStudioRuntime({ embedded: false, pluginTransport: transport });
+  render(<CustomPluginFrame pluginId="custom.editor" title="Creation" />);
+  const frame = screen.getByTitle<HTMLIFrameElement>("Creation");
+  const { send } = handshake(frame);
+  const key = "synthetic-request-0001";
+  const body = { name: "Synthetic" };
+  const submit = (id: string, overrides: object = {}) =>
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          ns: "savia-plugin",
+          type: "request",
+          id,
+          path: "/records/items",
+          body,
+          method: "POST",
+          idempotencyKey: key,
+          ...overrides,
+        },
+      }),
+    );
+  submit("valid");
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  const [path, init] = transport.mock.calls[0];
+  expect(path).toBe("/api/records/items");
+  expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(key);
+  expect(JSON.parse(String(init?.body))).toEqual(body);
+  for (const [id, overrides] of [
+    ["update", { method: "PATCH", path: "/records/items/one" }],
+    ["local", { consistency: "local-first" }],
+    ["bad", { idempotencyKey: "\r\n" }],
+    ["short", { idempotencyKey: "a" }],
+  ] as const) {
+    submit(id, overrides);
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ id, ok: false }),
+        "*",
+      ),
+    );
+  }
+  expect(transport).toHaveBeenCalledTimes(1);
 });

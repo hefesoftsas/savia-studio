@@ -1,12 +1,16 @@
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  createLinuxRunnerCredential,
   createRunnerCredential,
+  listLinuxRunnerCredentials,
+  revokeLinuxRunnerCredential,
   revokeRunnerCredential,
   authenticateRunnerCredential,
 } from "../src/companion-runner/credentials";
 import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
 import runnerCredentials from "../../../packages/db/migrations/0121_companion_runner_credentials.sql?raw";
+import linuxRunnerCredentials from "../../../packages/db/migrations/0123_companion_runner_linux_credentials.sql?raw";
 
 const db = env.DB;
 
@@ -19,7 +23,7 @@ async function setupPrincipal(id: string, active = true) {
       principalTable.replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS "),
     )
     .run();
-  for (const statement of runnerCredentials
+  for (const statement of `${runnerCredentials}\n${linuxRunnerCredentials}`
     .split(";")
     .map((part) => part.trim())
     .filter(Boolean)) {
@@ -166,5 +170,60 @@ it("delegates non-Runner credentials but rejects Runner tokens outside execution
       runnerRequest(credential.token, "/v1/companion/runner/jobs"),
       db,
     ),
+  ).resolves.toMatchObject({ principal: { id: principalId } });
+});
+
+it("issues named Linux device credentials that can be revoked independently", async () => {
+  const principalId = `runner-linux-${crypto.randomUUID()}`;
+  await setupPrincipal(principalId);
+  const desktop = await createRunnerCredential(db, principalId);
+  const first = await createLinuxRunnerCredential(db, principalId, "build VPS");
+  const second = await createLinuxRunnerCredential(
+    db,
+    principalId,
+    "backup VPS",
+  );
+
+  expect(first.token).toMatch(/^savia_runner_[A-Za-z0-9_-]{43}$/);
+  await expect(
+    createLinuxRunnerCredential(db, principalId, "build VPS"),
+  ).rejects.toMatchObject({ status: 409 });
+  const devices = await listLinuxRunnerCredentials(db, principalId);
+  expect(devices).toHaveLength(2);
+  expect(devices).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: second.id, name: "backup VPS" }),
+      expect.objectContaining({ id: first.id, name: "build VPS" }),
+    ]),
+  );
+  expect(
+    JSON.stringify(await listLinuxRunnerCredentials(db, principalId)),
+  ).not.toContain(first.token);
+  await expect(
+    authenticateRunnerCredential(
+      new Request("https://savia.test/v1/companion/runner/jobs", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${first.token}` },
+      }),
+      db,
+    ),
+  ).resolves.toMatchObject({
+    principal: { id: principalId },
+    credential: { kind: "companion-runner", expiresAt: first.expiresAt },
+  });
+
+  await revokeLinuxRunnerCredential(db, principalId, first.id);
+  await expect(
+    authenticateRunnerCredential(runnerRequest(first.token), db),
+  ).rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" });
+  await expect(
+    authenticateRunnerCredential(runnerRequest(second.token), db),
+  ).resolves.toMatchObject({ principal: { id: principalId } });
+  await expect(
+    authenticateRunnerCredential(runnerRequest(desktop.token), db),
+  ).resolves.toMatchObject({ principal: { id: principalId } });
+  await revokeLinuxRunnerCredential(db, `other-${principalId}`, second.id);
+  await expect(
+    authenticateRunnerCredential(runnerRequest(second.token), db),
   ).resolves.toMatchObject({ principal: { id: principalId } });
 });

@@ -70,14 +70,11 @@ async function storedObject(
     .first<StoredObject>();
 }
 
-function compatible(
-  object: StoredObject,
-  requirement: ExtensionObjectRequirement,
-) {
+function readConfig(object: StoredObject) {
   try {
-    return fieldsAreCompatible(JSON.parse(object.config), requirement);
+    return JSON.parse(object.config);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -118,9 +115,13 @@ export function extensionObjectProvisioningState(
   const fields = { ...config.fields };
   for (const name of optionalFieldAdditions)
     fields[name] = requirement.object.config.fields[name];
-  if (!fieldsAreCompatible({ ...config, fields }, requirement))
-    return { compatible: false, optionalFieldAdditions: [] as string[] };
-  return { compatible: true, optionalFieldAdditions };
+  // Validate the post-upgrade schema consistently for preview and install,
+  // while preserving the rest of the collection config for compatibility.
+  const compatible = fieldsAreCompatible({ ...config, fields }, requirement);
+  return {
+    compatible,
+    optionalFieldAdditions: compatible ? optionalFieldAdditions : [],
+  };
 }
 
 export async function prepareExtensionObjectProvisioning(
@@ -175,23 +176,31 @@ async function prepareObjectProvisioning(
       ],
     );
     const config = JSON.parse(existing.config);
+    const fields = config.fields;
     const additions = state.optionalFieldAdditions.map(
       (name) => [name, requirement.object.config.fields[name]] as const,
     );
-    if (!additions.length)
-      return { starts: [unchanged.start], writes: [], ends: [unchanged.end] };
     // Add optional fields only; existing types, labels, layouts and required
     // fields belong to the workspace and must not be replaced by an upgrade.
-    const nextConfig = {
-      ...config,
-      fields: { ...config.fields, ...Object.fromEntries(additions) },
-      fieldOrder: [
-        ...new Set([
-          ...(config.fieldOrder ?? Object.keys(config.fields)),
-          ...additions.map(([name]) => name),
-        ]),
-      ],
-    };
+    const nextConfig = additions.length
+      ? {
+          ...config,
+          fields: { ...fields, ...Object.fromEntries(additions) },
+          fieldOrder: [
+            ...new Set([
+              ...(config.fieldOrder ?? Object.keys(fields)),
+              ...additions.map(([name]) => name),
+            ]),
+          ],
+        }
+      : config;
+    if (!fieldsAreCompatible(nextConfig, requirement))
+      return fail(
+        `La colección ${requirement.object.name} no cumple el contrato de la extensión.`,
+        409,
+      );
+    if (!additions.length)
+      return { starts: [unchanged.start], writes: [], ends: [unchanged.end] };
     configSchema.parse(nextConfig);
     const next = {
       ...existing,
@@ -277,7 +286,7 @@ export async function assertExtensionObjectRequirement(
       `Falta la colección ${requirement.object.name} requerida por esta extensión. Reinstálala o revisa su configuración.`,
       404,
     );
-  if (!compatible(object, requirement))
+  if (!fieldsAreCompatible(readConfig(object), requirement))
     return fail(
       `La colección ${requirement.object.name} requerida por esta extensión no cumple su contrato. Reinstálala o revisa su configuración.`,
       409,

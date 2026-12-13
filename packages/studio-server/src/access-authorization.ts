@@ -1,3 +1,4 @@
+import { retryDatabaseConflicts } from "@savia/db/errors";
 import {
   dialectFor,
   registerDialect,
@@ -18,6 +19,17 @@ import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
 import { HTTPException } from "hono/http-exception";
 import { parseRecordFilters } from "./record-filters";
 const contexts = new WeakMap<D1Database, AccessPolicy>();
+// An opaque identity lets wrappers coordinate transactions without exposing
+// an unguarded database handle.
+const identities = new WeakMap<D1Database, object>();
+export function databaseIdentity(db: D1Database) {
+  let key = identities.get(db);
+  if (!key) {
+    key = {};
+    identities.set(db, key);
+  }
+  return key;
+}
 export const policyFor = (db: D1Database) => contexts.get(db);
 /** Preserve policy metadata when a wrapper delegates to an already guarded database. */
 export function inheritAccessPolicy(
@@ -25,6 +37,7 @@ export function inheritAccessPolicy(
   target: D1Database,
 ): D1Database {
   registerDialect(target, dialectFor(source));
+  identities.set(target, databaseIdentity(source));
   const policy = policyFor(source);
   if (policy) contexts.set(target, policy);
   return target;
@@ -34,13 +47,20 @@ export function accessDenied(): never {
     message: "You do not have permission for this operation.",
   });
 }
+export function canReadCollectionPage(policy: AccessPolicy, object: string) {
+  return [`page:${object}`, `collection:${object}`].every((resource) =>
+    policy.grants.some(
+      (grant) => grant.resource === resource && grant.action === "read",
+    ),
+  );
+}
 export function accessDatabase(db: D1Database, policy: AccessPolicy) {
   const wrapped = new Proxy(db, {
     get(target, key) {
       if (key === "batch")
         return async (statements: D1PreparedStatement[]) => {
           const id = crypto.randomUUID();
-          const result = await target.batch([
+          const guarded = [
             target
               .prepare(
                 `INSERT INTO studio_write_guards(id,valid) SELECT ?,COALESCE((SELECT ${dialectFor(db).booleanInteger("revision=?")} FROM access_revisions WHERE scope=?),0)`,
@@ -50,7 +70,14 @@ export function accessDatabase(db: D1Database, policy: AccessPolicy) {
             target
               .prepare("DELETE FROM studio_write_guards WHERE id=?")
               .bind(id),
-          ]);
+          ];
+          // PostgreSQL rolls back a serialization failure in its entirety.
+          // Replay only this SQL batch, including the original ACL revision and
+          // all record/version guards. Never rerun the HTTP handler or external effects.
+          const result = await retryDatabaseConflicts(
+            () => target.batch(guarded),
+            [8, 24, 64, 160, 320],
+          );
           return result.slice(1, -1);
         };
       const value = Reflect.get(target, key, target);
@@ -58,6 +85,7 @@ export function accessDatabase(db: D1Database, policy: AccessPolicy) {
     },
   });
   registerDialect(wrapped, dialectFor(db));
+  identities.set(wrapped, databaseIdentity(db));
   contexts.set(wrapped, policy);
   return wrapped;
 }
@@ -141,6 +169,7 @@ export function accessColumns(
 ) {
   return Object.fromEntries([
     ["$createdBy", "created_by"],
+    ["$recordId", "id"],
     ...Object.keys(object.config.fields)
       .filter((f) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(f))
       .map((f) => [

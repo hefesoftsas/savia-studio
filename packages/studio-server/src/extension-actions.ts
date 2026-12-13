@@ -17,6 +17,8 @@ import {
 import type { Context, Hono } from "hono";
 import type { Env } from "./context";
 import { fail } from "./context";
+import { projectCrmRecord, policyFor } from "./access-authorization";
+import { getRecord } from "./services";
 import { ExtensionRuntimeError } from "./extension-connections";
 import { isExtensionAvailable, type ExtensionOptions } from "./extensions";
 import {
@@ -181,6 +183,56 @@ export function registerExtensionActions(
     });
   }
 
+  async function projectRecord(
+    c: Context<Env>,
+    stored: Extract<StoreAction, { kind: "record-read" }>,
+    input: Record<string, unknown>,
+  ) {
+    const tenantId = c.get("tenant");
+    const recordInput = z
+      .object({ recordId: z.string().trim().min(1).max(200) })
+      .strict()
+      .parse(input);
+    const object = await getRecord(
+      c.env.DB,
+      tenantId,
+      stored.object,
+      recordInput.recordId,
+    );
+    const policy = policyFor(c.env.DB);
+    const readable = policy
+      ? projectCrmRecord(policy, stored.object, object)
+      : object;
+    const output = Object.fromEntries(
+      stored.fields
+        .filter((field) => Object.hasOwn(readable, field))
+        .map((field) => [field, readable[field]]),
+    );
+    return c.json({ data: { output } });
+  }
+
+  // Read-only OAuth clients must never fall through to a general action,
+  // even if the installed plugin changes after catalog discovery.
+  app.post("/api/extensions/:extensionId/record-reads/:actionId", async (c) => {
+    const tenantId = c.get("tenant");
+    const { extensionId, actionId } = c.req.param();
+    await assertAvailable(c.env.DB, tenantId, extensionId, registry);
+    const stored = await resolveStoreAction(
+      c.env.DB,
+      tenantId,
+      extensionId,
+      actionId,
+    );
+    if (stored?.kind !== "record-read" || !stored.mcp)
+      return c.json({ error: "Record projection unavailable." }, 403);
+    const body = z
+      .object({ input: z.record(z.string(), z.unknown()) })
+      .strict()
+      .parse(await c.req.json());
+    c.header("Cache-Control", "private, no-store");
+    return projectRecord(c, stored, body.input);
+  });
+
   app.post("/api/extensions/:extensionId/actions/:actionId", async (c) => {
     const tenantId = c.get("tenant");
     const extensionId = c.req.param("extensionId");
@@ -201,6 +253,9 @@ export function registerExtensionActions(
       extensionId,
       actionId,
     );
+    if (stored?.kind === "record-read") {
+      return projectRecord(c, stored, input.input);
+    }
     if (stored?.kind === "simulation") {
       const context = extensionActionContextSchema.parse({
         tenantId,

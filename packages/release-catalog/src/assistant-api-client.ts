@@ -286,8 +286,9 @@ export class SaviaApiClient {
       label: string;
       actions: Array<{
         id: string;
-        kind: "simulation" | "http";
+        kind: "simulation" | "http" | "record-read";
         method?: string;
+        assistantActionId?: string;
         label: string;
         summary: string;
       }>;
@@ -301,12 +302,14 @@ export class SaviaApiClient {
     pluginId: string,
     actionId: string,
     input: Record<string, unknown>,
+    kind: "record-read" | "simulation" | "http",
   ): Promise<unknown> {
     const tenantId = await this.resolveStudioTenantId();
+    const route = kind === "record-read" ? "record-reads" : "actions";
     const response = await this.request<{ data: { output: unknown } }>(
       this.studioPath(
         tenantId,
-        `extensions/${encode(pluginId)}/actions/${encode(actionId)}`,
+        `extensions/${encode(pluginId)}/${route}/${encode(actionId)}`,
       ),
       {
         method: "POST",

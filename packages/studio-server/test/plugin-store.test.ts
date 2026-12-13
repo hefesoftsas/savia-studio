@@ -1,11 +1,16 @@
 import { migrationStatements } from "./migration-statements";
+import { makeConfig } from "@savia/studio-shared/metadata";
 import deploymentWorker, {
   deploymentTenants,
 } from "../../../scripts/plugin-deployment/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
-import { existsSync } from "node:fs";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
+import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { createStudioApp } from "../src/index";
 import { ExtensionConnectionRepository } from "../src/extension-connections";
@@ -319,6 +324,87 @@ afterAll(async () => {
   await platform?.dispose();
 });
 
+describe("plugin store file attachments", () => {
+  it("commits a one-file archive and its record together and preserves it on rejected edits", async () => {
+    const tenant = "store-atomic-archive";
+    const object = "archive_cases";
+    const setup = await api(tenant, "/objects", "POST", {
+      name: object,
+      label: "Cases",
+      config: makeConfig({
+        title: { type: "Textbox", label: "Title", required: true },
+        originals: {
+          type: "R2Attachment",
+          label: "Originals",
+          config: { maxFiles: 1, accept: ["application/json"] },
+        },
+      }),
+    });
+    expect(setup.status, JSON.stringify(setup.json)).toBe(201);
+    const draft = await api(tenant, `/records/${object}`, "POST", {
+      title: "Draft",
+    });
+    expect(draft.status).toBe(201);
+    const id = draft.json.data.id as string;
+    const update = (version: number, title: string, contents: string) => {
+      const form = new FormData();
+      form.set("record", JSON.stringify({ _version: version, title }));
+      form.set("field", "originals");
+      form.set(
+        "file",
+        new File([contents], "originals.json", { type: "application/json" }),
+      );
+      return app(tenant).request(
+        `http://localhost/api/records/${object}/${id}`,
+        { method: "PATCH", body: form },
+        platform.env,
+      );
+    };
+    const attachments = async () =>
+      (await api(tenant, `/files/${object}/${id}?field=originals`)).json.data;
+    const original = await update(1, "Prepared", "first archive");
+    expect(original.status, await original.clone().text()).toBe(200);
+    const first = (await attachments())[0];
+    expect(first).toMatchObject({ field: "originals", name: "originals.json" });
+    expect((await update(1, "Stale", "old tab")).status).toBe(409);
+    expect((await update(2, "", "invalid title")).status).toBe(422);
+    expect((await attachments()).map(({ id }: { id: string }) => id)).toEqual([
+      first.id,
+    ]);
+    expect(
+      (await api(tenant, `/records/${object}/${id}`)).json.data,
+    ).toMatchObject({ title: "Prepared", _version: 2 });
+    expect(
+      (await platform.env.FILES.list({ prefix: `${tenant}/${id}/` })).objects,
+    ).toHaveLength(1);
+    const revised = await update(2, "Revised", "updated archive");
+    expect(revised.status, await revised.clone().text()).toBe(200);
+    expect(await attachments()).toHaveLength(1);
+    expect(
+      (await platform.env.FILES.list({ prefix: `${tenant}/${id}/` })).objects,
+    ).toHaveLength(1);
+    const [{ id: current }] = await attachments();
+    expect(current).not.toBe(first.id);
+    const archive = await app(tenant).request(
+      `http://localhost/api/file/${current}/download`,
+      {},
+      platform.env,
+    );
+    expect(await archive.text()).toBe("updated archive");
+    const concurrent = await Promise.all([
+      update(3, "First tab", "first tab archive"),
+      update(3, "Second tab", "second tab archive"),
+    ]);
+    expect(concurrent.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(await attachments()).toHaveLength(1);
+    expect(
+      (await platform.env.FILES.list({ prefix: `${tenant}/${id}/` })).objects,
+    ).toHaveLength(1);
+  });
+
+
+});
+
 describe("plugin store por tenant", () => {
   it("genera un bootstrap parseable como módulo (sin ejecutar UI).", async () => {
     const url = `data:text/javascript,${encodeURIComponent(shellBootstrapJs())}`;
@@ -553,6 +639,12 @@ describe("plugin store por tenant", () => {
     );
     expect(shell.status).toBe(200);
     expect(shell.headers.get("content-type")).toContain("text/html");
+    const undeclaredOffline = await app(tenant).request(
+      "http://localhost/api/plugin-store/custom.demo/shell?offline=1&screen=cotizador_por_pasos&version=1.0.0",
+      {},
+      platform.env,
+    );
+    expect(undeclaredOffline.status).toBe(404);
 
     const served = await app(tenant).request(
       "http://localhost/api/plugin-store/custom.demo/entry",
@@ -934,6 +1026,7 @@ describe("plugin store por tenant", () => {
           format: "savia.store",
           formatVersion: 1,
           screens: [
+            { object: "accounts", view: "records", offline: true },
             {
               id: "overview",
               path: "overview",
@@ -1008,6 +1101,13 @@ describe("plugin store por tenant", () => {
     expect(bootstrapUrl.searchParams.get("routeId")).toBe("overview");
     expect(bootstrapUrl.searchParams.get("routeObject")).toBe("accounts");
     expect(bootstrapUrl.searchParams.has("screen")).toBe(false);
+
+    const mixedOffline = await app(tenant).request(
+      "http://localhost/api/plugin-store/custom.named/shell?route=overview&screen=accounts&offline=1&version=1.0.0",
+      {},
+      platform.env,
+    );
+    expect(mixedOffline.status).toBe(404);
 
     const sharedOnly = await createStudioApp(tenant, {
       accessPolicy: {
@@ -2644,12 +2744,23 @@ describe("acciones http declarativas", () => {
 const mcpStore = {
   format: "savia.store",
   formatVersion: 1,
+  screens: [{ object: "tasks", view: "records" }],
   actions: [
     {
       id: "eco",
       kind: "simulation",
       output: { ok: true },
       mcp: { label: "Eco", summary: "Devuelve un eco de demostración." },
+    },
+    {
+      id: "task-status",
+      kind: "record-read",
+      object: "tasks",
+      fields: ["status"],
+      mcp: {
+        label: "Task status",
+        summary: "Reads a task status by its ID.",
+      },
     },
     {
       id: "interna",
@@ -2660,6 +2771,22 @@ const mcpStore = {
 };
 
 describe("catálogo mcp del store", () => {
+  it("rejects non-projection actions on the read-only endpoint even for a manager", async () => {
+    const tenant = "store-mcp-projection";
+    await uploadZip(tenant, pluginZip({ store: mcpStore }));
+    const installed = await api(tenant, "/extensions/custom.demo/install", "POST");
+    expect(installed.status).toBeLessThan(300);
+    for (const id of ["eco", "interna", "unknown"]) {
+      const response = await api(
+        tenant,
+        "/extensions/custom.demo/record-reads/" + id,
+        "POST",
+        { input: { recordId: "test" } },
+      );
+      expect(response.status).toBe(403);
+    }
+  });
+
   it("lista solo plugins activos con acciones de lectura.", async () => {
     const tenant = "store-mcp";
     await uploadZip(tenant, pluginZip({ store: mcpStore }));
@@ -2693,6 +2820,12 @@ describe("catálogo mcp del store", () => {
             label: "[custom.demo/eco] Eco",
             summary: "Devuelve un eco de demostración.",
           },
+          {
+            id: "task-status",
+            kind: "record-read",
+            label: "[custom.demo/task-status] Task status",
+            summary: "Reads a task status by its ID.",
+          },
         ],
       },
     ]);
@@ -2714,6 +2847,63 @@ describe("catálogo mcp del store", () => {
       )
     ).json()) as any;
     expect(off.data).toEqual([]);
+  });
+
+  it("limits custom ACL catalogs and execution to authorized record reads", async () => {
+    const tenant = "store-mcp-acl";
+    await uploadZip(tenant, pluginZip({ store: mcpStore }));
+    await app(tenant).request(
+      "http://localhost/api/extensions/custom.demo/install",
+      { method: "POST", headers: { "content-type": "application/json" } },
+      platform.env,
+    );
+
+    const policy = {
+      principalId: "worker",
+      scope: tenant,
+      revision: 1,
+      grants: [
+        {
+          id: "tasks-read",
+          roleId: "task-worker",
+          resource: "collection:tasks",
+          action: "read" as const,
+          predicate: { all: true as const },
+          fields: ["status"],
+        },
+      ],
+    };
+    const worker = createStudioApp(tenant, {
+      principalId: "worker",
+      accessPolicy: policy,
+    });
+    const catalogResponse = await worker.request(
+      "http://localhost/api/plugin-store/mcp-catalog",
+      {},
+      platform.env,
+    );
+    expect(catalogResponse.status).toBe(200);
+    expect(await catalogResponse.json()).toMatchObject({
+      data: [
+        {
+          pluginId: "custom.demo",
+          actions: [
+            { id: "task-status", kind: "record-read" },
+          ],
+        },
+      ],
+    });
+
+    const simulation = await worker.request(
+      "http://localhost/api/extensions/custom.demo/actions/eco",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: {} }),
+      },
+      platform.env,
+    );
+    expect(simulation.status).toBe(403);
   });
 });
 

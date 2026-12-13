@@ -26,6 +26,11 @@ import {
   storePluginManifestRecord,
 } from "./plugin-store";
 import { audit, guard, transaction } from "./services";
+import {
+  accessDenied,
+  canReadCollectionPage,
+  policyFor,
+} from "./access-authorization";
 import type { Hono } from "hono";
 import type { ExtensionSummaryProvider } from "./extension-summaries";
 
@@ -347,6 +352,36 @@ export function registerExtensions(
       tenant,
       new Map(rows.results.map((row) => [row.id, row.version])),
     );
+    const policy = policyFor(c.env.DB);
+    if (policy) {
+      const data = catalog.flatMap(({ manifest, config }) => {
+        const installation = publicInstallation(
+          installed.get(manifest.id) ?? null,
+        );
+        if (!installation?.enabled) return [];
+        const screens =
+          config?.screens.filter(
+            (screen) =>
+              Boolean(screen.object && canReadCollectionPage(policy, screen.object)),
+          ) ?? [];
+        if (screens.length === 0) return [];
+        return [
+          {
+            manifest,
+            builtIn: false,
+            store: true,
+            screens,
+            hasSettings:
+              config?.settings !== undefined ||
+              registry.get(manifest.id)?.runtime?.settings !== undefined,
+            installed: installation,
+          },
+        ];
+      });
+      // A data-only grant does not grant discovery of the extension catalog.
+      if (data.length === 0) accessDenied();
+      return c.json({ data });
+    }
     const shadowed = new Set(catalog.map(({ manifest }) => manifest.id));
     const compiledEntries = registry.ids().map((id) => {
       const extension = registry.get(id)!;
@@ -364,6 +399,9 @@ export function registerExtensions(
         builtIn: false,
         store: true as const,
         shadowed: registry.get(manifest.id) !== undefined,
+        hasSettings:
+          config?.settings !== undefined ||
+          registry.get(manifest.id)?.runtime?.settings !== undefined,
         screens: config?.screens ?? [],
         widgets: config?.widgets ?? [],
         installed: publicInstallation(installed.get(manifest.id) ?? null),

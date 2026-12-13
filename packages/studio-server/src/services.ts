@@ -227,6 +227,7 @@ export async function findCreatedRecordReplay(
   name: string,
   input: Record<string, unknown>,
   key: string,
+  creator?: string,
 ) {
   const previous = await db
     .prepare(
@@ -238,7 +239,17 @@ export async function findCreatedRecordReplay(
   if (previous.fingerprint !== (await fingerprint(name, input)))
     return fail("Esta clave ya se usó con otros datos.", 409);
   const record = JSON.parse(previous.response) as StudioRecord;
+  const actor = policyFor(db)?.principalId ?? creator;
+  if (actor !== undefined && record.created_by !== actor)
+    return fail("La clave no está disponible para esta solicitud.", 409);
+  // A receipt must not revive a deleted record or bypass a changed row policy.
+  if (creator !== undefined) {
+    const live = await getRecord(db, tenant, name, record.id, "create");
+    if ((live.created_by ?? "") !== (record.created_by ?? ""))
+      return fail("La clave no está disponible para esta solicitud.", 409);
+  }
   requireRecordAccess(db, name, "create", record);
+  requireWriteAccess(db, name, "create", null, record, Object.keys(input));
   return record;
 }
 
@@ -249,6 +260,7 @@ export async function createRecord(
   input: Record<string, unknown>,
   options: {
     idempotencyKey?: string;
+    onReplay?: () => void;
     id?: string;
     createdBy?: string;
     checkpoint?: RecordCheckpoint<StudioRecord>;
@@ -262,8 +274,19 @@ export async function createRecord(
   const key = options.idempotencyKey;
   if (key && key.length > 200)
     return fail("Clave de idempotencia demasiado larga.", 422);
-  const replay = async () =>
-    key ? findCreatedRecordReplay(db, tenant, name, input, key) : undefined;
+  const replay = async () => {
+    if (!key) return;
+    const receipt = await findCreatedRecordReplay(
+      db,
+      tenant,
+      name,
+      input,
+      key,
+      options.createdBy,
+    );
+    if (receipt) options.onReplay?.();
+    return receipt;
+  };
   const previous = await replay();
   if (previous) return previous;
   const id = options.id ?? crypto.randomUUID(),
@@ -337,7 +360,11 @@ export async function updateRecord(
   name: string,
   id: string,
   input: Record<string, unknown>,
-  options: { version: number; checkpoint?: RecordCheckpoint<StudioRecord> },
+  options: {
+    version: number;
+    checkpoint?: RecordCheckpoint<StudioRecord>;
+    attachmentField?: string;
+  },
 ) {
   await assertLocalCollection(db, tenant, name);
   if (!Number.isInteger(options.version) || options.version < 1)
@@ -353,14 +380,10 @@ export async function updateRecord(
     fieldEntries(object).map(([key]) => [key, record[key]]),
   );
   const { errors, data } = validateRecord(object, { ...stored, ...input });
-  requireWriteAccess(
-    db,
-    name,
-    "update",
-    record,
-    { ...record, ...data },
-    Object.keys(input),
-  );
+  requireWriteAccess(db, name, "update", record, { ...record, ...data }, [
+    ...Object.keys(input),
+    ...(options.attachmentField ? [options.attachmentField] : []),
+  ]);
   if (Object.keys(errors).length)
     return fail(Object.values(errors).join(". "), 422);
   const schemaGuard = guard(

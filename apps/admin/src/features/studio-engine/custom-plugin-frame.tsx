@@ -11,11 +11,19 @@ import {
   type ActivePluginPanel,
 } from "./plugin-panel-controller";
 import { PluginHostPanel } from "./plugin-host-panel";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createAssistantTaskRecord } from "../assistant/assistant-task-record";
 import { pluginRecordFetch } from "./plugin-record-transport";
-import { pluginApiFetch } from "./api";
+import { apiFetch, pluginApiFetch } from "./api";
 import { getStudioRuntime } from "./runtime";
+import { useOfflineStoreScreen } from "./offline-store-screen";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
@@ -34,6 +42,8 @@ type PluginFrameRequest = {
   path: string;
   method?: string;
   body?: unknown;
+  responseType?: string;
+  idempotencyKey?: string;
   height?: number;
   panelId?: string;
   consistency?: string;
@@ -111,6 +121,29 @@ function isAllowed(path: string): boolean {
     !decoded.includes("\\") &&
     !/[\r\n]/.test(decoded)
   );
+}
+
+function containsBinaryPayload(
+  value: unknown,
+  seen = new WeakSet<object>(),
+): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (
+    (typeof Blob !== "undefined" && value instanceof Blob) ||
+    (typeof FormData !== "undefined" && value instanceof FormData) ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  )
+    return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return Object.values(value).some((child) =>
+    containsBinaryPayload(child, seen),
+  );
+}
+
+function isPluginFile(value: unknown): value is File {
+  return typeof File !== "undefined" && value instanceof File;
 }
 
 function normalizeExternalNavigationUrl(value: unknown): string | null {
@@ -207,6 +240,8 @@ export function CustomPluginFrame({
   src,
   screen,
   hostPanel,
+  siblingScreens,
+  offlineScreen,
   panelBinding,
   heightClassName,
 }: {
@@ -214,7 +249,11 @@ export function CustomPluginFrame({
   installationVersion?: string;
   title: string;
   src?: string;
-  screen?: { object: string; view: string } | PluginScreenContext;
+  screen?:
+    | { object: string; view: string; hasSettings?: boolean }
+    | (PluginScreenContext & { hasSettings?: boolean });
+  siblingScreens?: readonly string[];
+  offlineScreen?: boolean;
   heightClassName?: string;
   hostPanel?: {
     request: PluginPanelRequest;
@@ -236,6 +275,8 @@ export function CustomPluginFrame({
   const revoked = useRef(false);
   const panelBindingRef = useRef(panelBinding);
   panelBindingRef.current = panelBinding;
+  const siblingScreensRef = useRef(siblingScreens);
+  siblingScreensRef.current = siblingScreens;
   const controller = useRef(createPluginPanelController());
   const [panel, setPanel] = useState<ActivePluginPanel | null>(null);
   const [prepared, setPrepared] = useState(false);
@@ -350,8 +391,37 @@ export function CustomPluginFrame({
     [screenUrl],
   );
   const shellUrl = `${screenUrl}${screenUrl.includes("?") ? "&" : "?"}theme=${initialTheme}${panelBinding ? `&panel=1${panelBinding.reusable ? "&standby=1" : ""}` : ""}`;
-  const frameSource = `${shellUrl}#${attempt}:${sessionRevision}:${installationVersion ?? ""}`;
-  const [frame, setFrame] = useState({ source: frameSource, revision: 0 });
+  const frameId = `${shellUrl}#${attempt}:${sessionRevision}:${installationVersion ?? ""}`;
+  const offline = useOfflineStoreScreen({
+    enabled:
+      offlineScreen === true &&
+      !hostPanel &&
+      !panelBinding &&
+      !src &&
+      !accessEnded,
+    object: screen?.object,
+    version: installationVersion,
+    shellUrl,
+    frameId,
+  });
+  const cachedSource = offline.offline
+    ? `${frameId}:offline:${offline.html ? "ready" : "pending"}`
+    : frameId;
+  const [frame, setFrame] = useState({ source: cachedSource, revision: 0 });
+  // Keep an already running network shell alive across a temporary outage.
+  // A cached document must always be replaced before enabling network access.
+  const keepLive =
+    offline.offline &&
+    frame.source === frameId &&
+    readyFrame === frameId + ":" + frame.revision &&
+    offline.html !== null;
+  const checkingAccess = keepLive && !offline.html;
+  const useCache = offline.offline && !keepLive;
+  const frameSource = useCache ? cachedSource : frameId;
+  const offlineMode = useRef(offline.offline);
+  useLayoutEffect(() => {
+    offlineMode.current = offline.offline;
+  }, [offline.offline]);
   if (frame.source !== frameSource) {
     // Returning to the same URL mounts a new iframe with its own readiness.
     setFrame({ source: frameSource, revision: frame.revision + 1 });
@@ -406,7 +476,12 @@ export function CustomPluginFrame({
   // Start that authenticated tenant request alongside the shell/entry fetch;
   // widgets do not need package settings and therefore skip this prefetch.
   useEffect(() => {
-    if (!screen || panelBinding?.reusable) {
+    if (
+      !screen ||
+      screen.hasSettings === false ||
+      panelBinding?.reusable ||
+      offline.offline
+    ) {
       prefetchedSettings.current = null;
       return;
     }
@@ -425,7 +500,14 @@ export function CustomPluginFrame({
       if (prefetchedSettings.current === request)
         prefetchedSettings.current = null;
     };
-  }, [frameKey, sessionRevision, settingsPath]);
+  }, [
+    frameKey,
+    screen?.object,
+    screen && ("view" in screen ? screen.view : screen.path),
+    screen?.hasSettings,
+    sessionRevision,
+    settingsPath,
+  ]);
 
   useEffect(() => {
     if (hostPanel || readyFrame === frameKey) return;
@@ -586,15 +668,28 @@ export function CustomPluginFrame({
         try {
           if (message.method === "GET") {
             reply(true, readPluginRoute(window.location.href, pluginId));
-          } else if (message.method === "PUT") {
+          } else if (message.method === "PUT" || message.method === "POST") {
             const body = message.body as {
               state?: unknown;
               replace?: unknown;
+              object?: unknown;
             } | null;
+            let screenObject: string | undefined;
+            if (message.method === "POST") {
+              if (
+                typeof body?.object !== "string" ||
+                !siblingScreensRef.current?.includes(body.object)
+              ) {
+                reply(false, undefined, "Plugin screen unavailable.");
+                return;
+              }
+              screenObject = body.object;
+            }
             const next = writePluginRoute(
               window.location.href,
               pluginId,
               body?.state,
+              screenObject,
             );
             if (next.href !== window.location.href) {
               const navigate = getStudioRuntime().navigate;
@@ -612,13 +707,14 @@ export function CustomPluginFrame({
             }
             sendRoute();
             reply(true, null);
-          } else reply(false, undefined, "URL state requires GET or PUT.");
+          } else reply(false, undefined, "Unsupported plugin route method.");
         } catch {
           reply(false, undefined, "Invalid plugin URL state.");
         }
         return;
       }
-      if (message.path === assistantPath) {
+      const closePath = `/extensions/${encodeURIComponent(pluginId)}/assistant/close`;
+      if (message.path === assistantPath || message.path === closePath) {
         if (message.type !== "request" || typeof message.id !== "string")
           return;
         const binding = panelBindingRef.current;
@@ -644,6 +740,11 @@ export function CustomPluginFrame({
         };
         if (message.method !== "POST") {
           reply(false, undefined, "Opening the assistant requires POST.");
+          return;
+        }
+        if (message.path === closePath) {
+          closeAssistantSession();
+          reply(true, null);
           return;
         }
         const launch = parsePluginAssistantOpenRequest(message.body);
@@ -672,6 +773,13 @@ export function CustomPluginFrame({
           )
             throw new Error("The plugin assistant session has ended.");
         };
+        // Record chat history belongs only to this frame and panel lifetime.
+        const recordChat = launch.context.conversationMode === "record";
+        let history: {
+          role: "user" | "assistant";
+          text: string;
+          id: string;
+        }[] = [];
         openPluginAssistantProvider({
           ...launch,
           sessionId,
@@ -741,7 +849,11 @@ export function CustomPluginFrame({
                   ...(launch.connectionId
                     ? { connectionId: launch.connectionId }
                     : {}),
-                  input: { context: launch.context, request },
+                  input: {
+                    context: launch.context,
+                    request,
+                    ...(recordChat ? { history } : {}),
+                  },
                 }),
               },
             );
@@ -772,6 +884,11 @@ export function CustomPluginFrame({
               throw new Error(
                 "The assistant provider returned an invalid response.",
               );
+            if (recordChat) {
+              history = parsed.messages
+                .slice(-12)
+                .map(({ id, role, text }) => ({ id, role, text }));
+            }
             return parsed;
           },
         });
@@ -807,6 +924,58 @@ export function CustomPluginFrame({
         return;
       }
       if (message.type !== "request" || typeof message.id !== "string") return;
+      if (offlineMode.current) {
+        const source = frameRef.current?.contentWindow;
+        const workspace = getStudioRuntime().localWorkspace;
+        const respond = (result: {
+          ok: boolean;
+          data?: unknown;
+          error?: string;
+          errorCode?: string;
+          errorStatus?: number;
+        }) => {
+          if (revoked.current || source !== frameRef.current?.contentWindow)
+            return;
+          source?.postMessage(
+            { ns: "savia-plugin", type: "response", id: message.id, ...result },
+            "*",
+          );
+        };
+        if (
+          !workspace ||
+          message.method !== "GET" ||
+          message.consistency !== "local-first" ||
+          typeof message.path !== "string" ||
+          !/^\/records\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?(?:\?[^#]*)?$/.test(
+            message.path,
+          )
+        ) {
+          respond({
+            ok: false,
+            error: t("Connect to use this plugin action."),
+            errorCode: "network_error",
+          });
+          return;
+        }
+        try {
+          const data = await apiFetch(
+            "/api" + message.path,
+            { method: "GET" },
+            workspace.offlineScreenTransport,
+          );
+          respond({ ok: true, data });
+        } catch (cause) {
+          respond({
+            ok: false,
+            error:
+              cause instanceof Error
+                ? cause.message
+                : t("Connect to use this plugin action."),
+            ...safeErrorMetadata(cause),
+          });
+        }
+        return;
+      }
       if (message.path === "/navigation/external") {
         const frame = frameRef.current?.contentWindow;
         const respond = (ok: boolean, error?: string) => {
@@ -867,6 +1036,14 @@ export function CustomPluginFrame({
       }
       const source = frameRef.current?.contentWindow;
       const method = message.method ?? "GET";
+      const normalizedMethod = method.toUpperCase();
+      const uploadCollectionPath = /^\/files\/[^/?#]+\/[^/?#]+$/.test(
+        message.path,
+      );
+      const updateRecordPath = /^\/records\/[^/?#]+\/[^/?#]+$/.test(
+        message.path,
+      );
+      const downloadFilePath = /^\/file\/[^/?#]+\/download$/.test(message.path);
       const requestGeneration = sessionGeneration.current;
       const isSettingsRead =
         message.path === settingsPath && method.toUpperCase() === "GET";
@@ -881,14 +1058,101 @@ export function CustomPluginFrame({
           : null;
       if (reusableSettings) prefetchedSettings.current = null;
       try {
-        const data = await (reusableSettings ??
-          pluginRecordFetch<unknown>(
-            "/api" + message.path,
-            message.body === undefined
-              ? { method }
-              : { method, body: JSON.stringify(message.body) },
-            message.consistency,
-          ));
+        let data: unknown;
+        const key = message.idempotencyKey;
+        if (
+          key !== undefined &&
+          (typeof key !== "string" ||
+            !/^[a-zA-Z0-9_-]{16,128}$/.test(key) ||
+            normalizedMethod !== "POST" ||
+            message.consistency !== undefined ||
+            message.body === undefined ||
+            !/^\/records\/[A-Za-z0-9_-]+$/.test(message.path))
+        )
+          throw new Error("Invalid record creation key.");
+        if (message.responseType !== undefined && !downloadFilePath) {
+          throw new Error("Binary responses are restricted to file downloads.");
+        }
+        if (downloadFilePath) {
+          if (
+            normalizedMethod !== "GET" ||
+            message.responseType !== "blob" ||
+            message.body !== undefined
+          )
+            throw new Error("Invalid file download request.");
+          data = await pluginApiFetch<Blob>("/api" + message.path, {
+            method: "GET",
+            responseType: "blob",
+          });
+        } else if (
+          updateRecordPath &&
+          normalizedMethod === "PATCH" &&
+          containsBinaryPayload(message.body)
+        ) {
+          const body = message.body as {
+            file?: unknown;
+            field?: unknown;
+            record?: unknown;
+          } | null;
+          if (
+            !body ||
+            Object.keys(body).length !== 3 ||
+            !isPluginFile(body.file) ||
+            typeof body.field !== "string" ||
+            !body.record ||
+            typeof body.record !== "object" ||
+            Array.isArray(body.record) ||
+            containsBinaryPayload(body.record)
+          )
+            throw new Error(
+              "An attachment update requires a field, a File, and record changes.",
+            );
+          const form = new FormData();
+          form.set("file", body.file);
+          form.set("field", body.field);
+          form.set("record", JSON.stringify(body.record));
+          data = await pluginApiFetch<unknown>("/api" + message.path, {
+            method: "PATCH",
+            body: form,
+          });
+        } else if (uploadCollectionPath && normalizedMethod === "POST") {
+          const body = message.body;
+          const keys =
+            body && typeof body === "object" && !Array.isArray(body)
+              ? Object.keys(body)
+              : [];
+          const file =
+            body && typeof body === "object" && "file" in body
+              ? (body as { file?: unknown }).file
+              : undefined;
+          if (keys.length !== 1 || keys[0] !== "file" || !isPluginFile(file))
+            throw new Error("File uploads require exactly one browser File.");
+          const form = new FormData();
+          form.set("file", file);
+          data = await pluginApiFetch<unknown>("/api" + message.path, {
+            method: "POST",
+            body: form,
+          });
+        } else {
+          if (containsBinaryPayload(message.body))
+            throw new Error(
+              "Binary request bodies are restricted to file uploads.",
+            );
+          if (downloadFilePath || message.responseType !== undefined)
+            throw new Error("Invalid binary file request.");
+          data = await (reusableSettings ??
+            pluginRecordFetch<unknown>(
+              "/api" + message.path,
+              message.body === undefined
+                ? { method }
+                : {
+                    method,
+                    body: JSON.stringify(message.body),
+                    ...(key ? { headers: { "Idempotency-Key": key } } : {}),
+                  },
+              message.consistency,
+            ));
+        }
         // A previous frame must never deliver a pending response to its replacement.
         if (source !== frameRef.current?.contentWindow) return;
         if (
@@ -1083,12 +1347,19 @@ export function CustomPluginFrame({
         <div
           className={`relative w-full overflow-hidden ${frameChromeClass} ${frameHeightClass}`}
         >
-          {failedFrame === frameKey ? (
+          {failedFrame === frameKey ||
+          (offline.offline && offline.html === null) ? (
             <div
               role="alert"
               className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center"
             >
-              <p>{t("Plugin could not be loaded.")}</p>
+              <p>
+                {t(
+                  offline.offline
+                    ? "Open this screen online before using it offline."
+                    : "Plugin could not be loaded.",
+                )}
+              </p>
               <Button
                 ref={panelBinding?.retryButtonRef}
                 variant="outline"
@@ -1101,7 +1372,7 @@ export function CustomPluginFrame({
                 {t("Reintentar")}
               </Button>
             </div>
-          ) : readyFrame !== frameKey ? (
+          ) : checkingAccess || readyFrame !== frameKey ? (
             <div className="absolute inset-0 z-10 bg-background">
               <PwaSplash
                 contained
@@ -1113,7 +1384,9 @@ export function CustomPluginFrame({
           <iframe
             key={frameKey}
             ref={frameRef}
-            src={shellUrl}
+            inert={checkingAccess}
+            src={useCache ? undefined : shellUrl}
+            srcDoc={useCache ? (offline.html ?? undefined) : undefined}
             sandbox="allow-scripts allow-downloads"
             title={title}
             onLoad={() => setLoadedUrl(frameKey)}
@@ -1130,7 +1403,7 @@ export function CustomPluginFrame({
                   }
                 : undefined
             }
-            className={`block h-full w-full border-0 ${loadedUrl === frameKey ? "" : "invisible"}`}
+            className={`block h-full w-full border-0 ${!checkingAccess && loadedUrl === frameKey ? "" : "invisible"}`}
           />
         </div>
       )}

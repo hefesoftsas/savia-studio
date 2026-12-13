@@ -688,6 +688,11 @@ function App({
     view,
     extensionInstallations,
   );
+  const screenInstallation = storeScreen
+    ? extensionInstallations?.find(
+        (entry) => entry.manifest.id === storeScreen.extensionId,
+      )
+    : undefined;
   const ExtensionScreen = isExtensionScreenEnabled(
     contribution,
     extensionsQuery.data?.data,
@@ -2218,13 +2223,22 @@ function App({
           ) : storeScreen ? (
             <CustomPluginFrame
               pluginId={storeScreen.extensionId}
-              installationVersion={
-                extensionInstallations?.find(
-                  (entry) => entry.manifest.id === storeScreen.extensionId,
-                )?.installed?.version
-              }
+              installationVersion={screenInstallation?.installed?.version}
               title={object?.label ?? storeScreen.object}
-              screen={{ object: storeScreen.object, view: storeScreen.view }}
+              screen={{
+                object: storeScreen.object,
+                view: storeScreen.view,
+                hasSettings: screenInstallation?.hasSettings,
+              }}
+              siblingScreens={visibleObjects
+                .filter(
+                  (item) =>
+                    collectionCapabilities(item).read &&
+                    storeScreenFor(item.name, "records", extensionInstallations)
+                      ?.extensionId === storeScreen.extensionId,
+                )
+                .map((item) => item.name)}
+              offlineScreen={storeScreen.offline}
             />
           ) : ExtensionScreen ? (
             <ExtensionScreen savia={extensionApi!} />

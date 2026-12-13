@@ -217,8 +217,16 @@ it("does not renew or bypass an expired lease when remote checkSession silently 
   await session.checkSession();
   proof.mockRejectedValue(new TypeError("Failed to fetch"));
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60 * 60 * 1000);
+  await expect(session.checkOfflineLease?.("a")).resolves.toBeUndefined();
+  await expect(session.checkOfflineLease?.("other")).rejects.toThrow(
+    "La sesión cambió",
+  );
+  expect(proof).toHaveBeenCalledTimes(1);
   await expect(session.checkSession()).resolves.toBeUndefined();
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+  await expect(session.checkOfflineLease?.("a")).rejects.toThrow(
+    "Conecta para verificar",
+  );
   await expect(session.checkSession()).rejects.toThrow(
     "Conecta para verificar",
   );

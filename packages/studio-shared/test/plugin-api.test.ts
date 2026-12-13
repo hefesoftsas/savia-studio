@@ -338,3 +338,29 @@ it("routes files through authorized host APIs and preserves multipart bodies", a
   ]);
   expect(calls[3]).toEqual(["/file/file%2F1", "DELETE", { version: 3 }]);
 });
+
+it("sends a creation key outside the plugin's record fields", async () => {
+  const key = "synthetic-request-0001";
+  const input = { name: "Example" };
+  const api = createPluginApi({
+    extensionId: "service.create",
+    request: async <T>(
+      path: string,
+      method?: string,
+      data?: unknown,
+      options?: unknown,
+    ) => {
+      expect([path, method, data]).toEqual([
+        "/records/contracts",
+        "POST",
+        input,
+      ]);
+      expect(options).toEqual({ headers: { "Idempotency-Key": key } });
+      return { data: { id: "new" } } as T;
+    },
+  });
+  const created = await api.collections
+    .collection<Policy>("contracts")
+    .create(input, { idempotencyKey: key });
+  expect(created.id).toBe("new");
+});

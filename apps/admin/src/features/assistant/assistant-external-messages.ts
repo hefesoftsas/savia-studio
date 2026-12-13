@@ -23,10 +23,10 @@ export const assistantExternalMessages = {
     "General assistant",
     "Assistente geral",
   ],
-  "Connected assistant": [
-    "Asistente conectado",
-    "Connected assistant",
-    "Assistente conectado",
+  "Plugin assistant": [
+    "Asistente del plugin",
+    "Plugin assistant",
+    "Assistente do plugin",
   ],
   partial: ["parcial", "partial", "parcial"],
   "Loading conversation…": [

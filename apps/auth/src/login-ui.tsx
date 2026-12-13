@@ -53,7 +53,7 @@ function Shell({
       className="oauth-screen"
       data-tenant-branding={branding ? "true" : undefined}
     >
-      <section className="oauth-workspace" aria-label={context}>
+      <main className="oauth-workspace" aria-label={context}>
         <a
           className="savia-brand"
           href="/docs"
@@ -67,7 +67,7 @@ function Shell({
           />
         </a>
         <div className="oauth-form-column">{children}</div>
-      </section>
+      </main>
       <aside
         className={`oauth-aside${branding?.coverUrl && !customLoginAnimation ? " has-cover" : ""}${showLoginAnimation ? " has-login-animation" : ""}`}
         aria-label={
@@ -115,7 +115,7 @@ function Shell({
               <p
                 className="oauth-login-animation-wordmark"
                 data-oauth-login-wordmark
-                aria-label="Savia"
+                aria-hidden="true"
               >
                 <span>sav</span>
                 <span data-oauth-login-wordmark-ai>ia</span>
@@ -263,7 +263,11 @@ function LoginContent({
 
   return (
     <Shell screen="login" branding={branding}>
-      <div className="oauth-heading">
+      <div
+        className="oauth-heading"
+        data-login-heading
+        hidden={initialPanel === "forgot" && emailAvailable}
+      >
         <p className="oauth-kicker">
           {branding?.displayName ?? workspaceKicker}
         </p>
@@ -348,7 +352,12 @@ function LoginContent({
       {tenantSlug ? (
         <>
           {allowEmailRegistration ? (
-            <a className="oauth-account-action" href="/register">
+            <a
+              className="oauth-account-action"
+              href="/register"
+              hidden={!!initialPanel}
+              data-login-registration
+            >
               Crear una cuenta
             </a>
           ) : null}
@@ -518,13 +527,12 @@ function LoginContent({
         </>
       ) : null}
       {emailAvailable ? (
-        <section
-          className="oauth-account-panel"
-          data-oauth-panel="forgot"
-          hidden={initialPanel !== "forgot"}
-        >
-          <div className="oauth-heading oauth-heading-compact">
-            <h2>Recupera tu contraseña</h2>
+        <section data-oauth-panel="forgot" hidden={initialPanel !== "forgot"}>
+          <div className="oauth-heading">
+            <p className="oauth-kicker">
+              {branding?.displayName ?? workspaceKicker}
+            </p>
+            <h1>Recupera tu contraseña</h1>
             <p>
               Te enviaremos un enlace si el correo pertenece a una cuenta de
               Savia.

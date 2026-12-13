@@ -1,4 +1,4 @@
-import { registerDialect } from "@savia/db/dialect";
+import { registerDialect, batchSerializationKey } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
 import { createPostgresPool, closePostgresPool } from "./pool";
 import { assertPostgresText } from "./text-values";
@@ -192,8 +192,22 @@ export class PostgresDatabase implements D1Database {
         statement.database !== this
       )
         throw new Error("Statement belongs to another database.");
+    const key = batchSerializationKey(statements);
     const client = await this.pool.connect();
     let broken: Error | undefined;
+    // A transaction-level advisory lock would already have taken a snapshot
+    // before waiting. Serialize on this session first so even the permission
+    // guard reads a fresh snapshot. Never pool a session with an uncertain lock.
+    if (key !== undefined) {
+      try {
+        await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
+          key,
+        ]);
+      } catch (error) {
+        client.release(true);
+        throw error;
+      }
+    }
     try {
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
       const results: SqliteResult<T>[] = [];
@@ -211,6 +225,20 @@ export class PostgresDatabase implements D1Database {
       }
       throw error;
     } finally {
+      if (key !== undefined && !broken) {
+        try {
+          const result = await client.query(
+            "SELECT pg_advisory_unlock(hashtextextended($1, 0)) AS released",
+            [key],
+          );
+          if (!result.rows[0]?.released)
+            broken = new Error("Batch lock was lost.");
+        } catch {
+          // COMMIT may have succeeded. Destroy the connection without
+          // turning a cleanup error into a replay of the mutation.
+          broken = new Error("Could not release batch lock.");
+        }
+      }
       client.release(broken);
     }
   }

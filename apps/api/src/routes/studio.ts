@@ -1,5 +1,7 @@
 import { createStudioDocumentRunner } from "../companion-runner/studio-document";
 import type { CompanionRunnerOptions } from "../companion-runner/routes";
+import { displaySummary, recordAssistant } from "../studio/record-assistant";
+import { runnerDraft } from "../studio/runner-draft";
 import { documentDeliveryBridge } from "../personal-integrations/document-delivery";
 import type { PersonalIntegrationRouteDependencies } from "./personal-integrations";
 import type { AssistantConfigurationRepository } from "../assistant/configuration";
@@ -363,6 +365,129 @@ export function registerStudioRoutes(
             .catch(() => undefined)) as
             { action?: string; id?: string } | undefined)
         : undefined;
+    // An installed read projection may also back a native assistant panel.
+    const actionMatch =
+      /^\/api\/extensions\/([a-z0-9.-]+)\/actions\/([a-z0-9.-]+)$/.exec(path);
+    if (
+      actionMatch &&
+      request.method === "POST" &&
+      actionMatch[1].startsWith("custom.")
+    ) {
+      const [, extensionId, actionId] = actionMatch;
+      const config = await storeConfigFor(db, tenantKey, extensionId);
+      const projection = config?.actions.find(
+        (action) =>
+          action.kind === "record-read" &&
+          action.assistantActionId === actionId,
+      );
+      if (projection?.kind === "record-read") {
+        if (
+          key ||
+          (actor.credential?.kind === "oauth" &&
+            !actor.credential.scopes.includes("savia.api.write")) ||
+          (c.req.header("origin") && c.req.header("origin") !== url.origin)
+        ) {
+          return c.json({ error: { code: "CHAT_ACCESS_DENIED" } }, 403);
+        }
+        return recordAssistant({
+          db,
+          tenantId,
+          principalId: actor.principal.id,
+          request,
+          configuration: assistantConfiguration,
+          extensionId,
+          actionId,
+          read: async (recordId) => {
+            // Inference can outlive a role or plugin update. Never reuse a
+            // previous projection if its declaration or grant has changed.
+            if (accessPolicy) {
+              const current = await loadAccessPolicy(
+                db,
+                actor,
+                accessPolicy.scope,
+              );
+              if (current.revision !== accessPolicy.revision) return null;
+            }
+            const active = await storeConfigFor(db, tenantKey, extensionId);
+            const action = active?.actions.find(
+              (item) => item.id === projection.id,
+            );
+            if (JSON.stringify(action) !== JSON.stringify(projection))
+              return null;
+            const response = await gateway.fetch(
+              new Request(
+                "https://crm.internal/api/extensions/" +
+                  encodeURIComponent(extensionId) +
+                  "/actions/" +
+                  encodeURIComponent(projection.id),
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ input: { recordId } }),
+                },
+              ),
+            );
+            if (!response.ok) return null;
+            const result = (await response.json()) as {
+              data?: { output?: Record<string, unknown> };
+            };
+            const output = result.data?.output;
+            if (!output || typeof output !== "object" || Array.isArray(output))
+              return null;
+            return displaySummary(
+              active?.collections ?? [],
+              projection.object,
+              Object.fromEntries(
+                projection.fields
+                  .filter((field) => Object.hasOwn(output, field))
+                  .map((field) => [field, output[field]]),
+              ),
+            );
+          },
+        });
+      }
+    }
+    const draftMatch = /^\/api\/extensions\/([a-z0-9._-]+)\/runner-draft$/.exec(
+      path,
+    );
+    if (draftMatch) {
+      const extensionId = draftMatch[1];
+      if (
+        key ||
+        (actor.credential?.kind === "oauth" &&
+          !actor.credential.scopes.includes("savia.api.write")) ||
+        (c.req.header("origin") && c.req.header("origin") !== url.origin)
+      )
+        return c.json({ error: { code: "DRAFT_ACCESS_DENIED" } }, 403);
+      return runnerDraft({
+        db,
+        principalId: actor.principal.id,
+        request,
+        authorize: async (object, id) => {
+          if (
+            !(await isExtensionAvailable(
+              db,
+              tenantKey,
+              extensionId,
+              solutionOptions.extensionRegistry,
+            ))
+          )
+            return false;
+          const config = await storeConfigFor(db, tenantKey, extensionId);
+          if (!config?.screens.some((screen) => screen.object === object))
+            return false;
+          const response = await gateway.fetch(
+            new Request(
+              "https://crm.internal/api/records/" +
+                encodeURIComponent(object) +
+                "/" +
+                encodeURIComponent(id),
+            ),
+          );
+          return response.ok;
+        },
+      });
+    }
     const documentAnalysisMatch =
       /^\/api\/extensions\/([^/]+)\/document-analysis$/.exec(path);
     if (documentAnalysisMatch) {

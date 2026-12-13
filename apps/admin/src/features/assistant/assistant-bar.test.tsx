@@ -199,6 +199,29 @@ describe("AssistantBar History & Thread Switching", () => {
     vi.restoreAllMocks();
   });
 
+  it("opens a plugin chat without loading general models or private threads", async () => {
+    const services = createMockServices();
+    activeExternalProvider = {
+      sessionId: "isolated-record",
+      title: "Case",
+      actionId: "case-assistant",
+      context: { conversationMode: "record" },
+      invoke: vi.fn(async () => ({ revision: 0, messages: [] })),
+      close: () => closePluginAssistantProvider("isolated-record"),
+    };
+    openPluginAssistantProvider(activeExternalProvider);
+    render(
+      <AppServicesProvider services={services}>
+        <AssistantBar />
+      </AppServicesProvider>,
+    );
+    await screen.findByLabelText("Mensaje");
+    expect(services.assistantConfiguration.models).not.toHaveBeenCalled();
+    expect(services.apiClient.get).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/assistant/threads"),
+    );
+  });
+
   it("preserves the general assistant draft while a plugin provider is open", async () => {
     const user = userEvent.setup();
     render(

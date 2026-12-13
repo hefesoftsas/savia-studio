@@ -1,3 +1,4 @@
+import { updateRecordWithAttachment } from "./record-attachment-update";
 import { registerPluginDevelopment } from "./plugin-development";
 import { storePluginSidebarNavigation } from "./plugin-store";
 import { daneLookupRequest } from "./dane-lookup";
@@ -909,6 +910,7 @@ export function createStudioApp(
     }
   }
   app.post("/api/records/:object", async (c) => {
+    let replayed = false;
     const input = z.record(z.string(), z.unknown()).parse(await c.req.json()),
       record = await createRecord(
         c.env.DB,
@@ -917,37 +919,46 @@ export function createStudioApp(
         input,
         {
           idempotencyKey: c.req.header("Idempotency-Key"),
+          onReplay: () => {
+            replayed = true;
+          },
           createdBy: c.get("principalId"),
         },
       );
-    await trigger(
-      c.env.DB,
-      c.get("tenant"),
-      c.req.param("object"),
-      null,
-      record,
-    );
+    if (!replayed)
+      await trigger(
+        c.env.DB,
+        c.get("tenant"),
+        c.req.param("object"),
+        null,
+        record,
+      );
     return c.json({ data: record }, 201);
   });
   app.patch("/api/records/:object/:id", async (c) => {
-    const { _version, ...input } = z
-      .record(z.string(), z.unknown())
-      .parse(await c.req.json());
-    const before = await getRecord(
-      c.env.DB,
-      c.get("tenant"),
-      c.req.param("object"),
-      c.req.param("id"),
-      "update",
-    );
-    const record = await updateRecord(
-      c.env.DB,
-      c.get("tenant"),
-      c.req.param("object"),
-      c.req.param("id"),
-      input,
-      { version: Number(_version) },
-    );
+    const multipart = c.req
+      .header("content-type")
+      ?.startsWith("multipart/form-data");
+    const { _version, ...input } = multipart
+      ? { _version: undefined }
+      : z.record(z.string(), z.unknown()).parse(await c.req.json());
+    const { DB: db, FILES: files } = c.env;
+    const tenant = c.get("tenant");
+    const object = c.req.param("object");
+    const id = c.req.param("id");
+    const before = await getRecord(db, tenant, object, id, "update");
+    const record = multipart
+      ? await updateRecordWithAttachment(
+          db,
+          files,
+          tenant,
+          object,
+          before,
+          await c.req.formData(),
+        )
+      : await updateRecord(db, tenant, object, id, input, {
+          version: Number(_version),
+        });
     await trigger(
       c.env.DB,
       c.get("tenant"),

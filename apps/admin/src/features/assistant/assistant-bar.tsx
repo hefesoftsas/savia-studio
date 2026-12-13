@@ -79,7 +79,14 @@ export function AssistantBar() {
     getPluginAssistantProvider,
     () => null,
   );
-  const history = useAssistantThreads(open);
+  // Opening a record chat must not start the general assistant's model and
+  // history requests. Keep an existing composer mounted to preserve its draft.
+  const [generalStarted, setGeneralStarted] = useState(false);
+  const showGeneral = open && !externalProvider;
+  useEffect(() => {
+    if (showGeneral) setGeneralStarted(true);
+  }, [showGeneral]);
+  const history = useAssistantThreads(showGeneral || (open && generalStarted));
   useEffect(() => {
     if (open) void loadConversation().catch(() => undefined);
   }, [open]);
@@ -120,7 +127,10 @@ export function AssistantBar() {
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) externalProvider?.close();
+        if (!next) {
+          externalProvider?.close();
+          setGeneralStarted(false);
+        }
         setOpen(next);
       }}
     >
@@ -140,6 +150,8 @@ export function AssistantBar() {
       <SheetContent
         className={cn(
           "flex h-full w-full flex-col gap-0 p-0",
+          // A quick reopen can remount the overlay after the still-exiting panel.
+          externalProvider && "z-[51]",
           expanded
             ? "sm:w-[min(72rem,calc(100vw-2rem))] sm:max-w-none"
             : externalProvider
@@ -155,7 +167,7 @@ export function AssistantBar() {
                   {externalProvider.title}
                 </SheetTitle>
                 <p className="text-[11px] text-muted-foreground">
-                  {txExternal("Connected assistant")}
+                  {txExternal("Plugin assistant")}
                 </p>
               </div>
             ) : viewMode === "history" ? (
@@ -282,7 +294,9 @@ export function AssistantBar() {
               onReturn={returnToGeneralAssistant}
             />
           ) : null}
-          {viewMode === "chat" && activeThread ? (
+          {(showGeneral || generalStarted) &&
+          viewMode === "chat" &&
+          activeThread ? (
             <div
               className={cn(
                 "min-h-0 flex-1 flex-col",

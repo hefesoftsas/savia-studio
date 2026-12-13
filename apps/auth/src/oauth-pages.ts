@@ -730,6 +730,11 @@ const oauthUiScript = String.raw`(() => {
   function showAccountPanel(name) {
     if (name === "sso" && !ssoEnabled) return;
     if (loginPanel) loginPanel.hidden = name !== "login";
+    const heading = document.querySelector("[data-login-heading]");
+    if (heading) heading.hidden = name === "forgot" && !!recoveryPanel;
+    const registration = document.querySelector("[data-login-registration]");
+    if (registration) registration.hidden = name !== "login";
+    if (name === "login") loginPanel?.querySelector("#email")?.focus();
     const social = document.querySelector("[data-social-login]");
     if (social) social.hidden = name !== "login" || social.dataset.available !== "true";
     if (recoveryPanel) recoveryPanel.hidden = name !== "forgot";

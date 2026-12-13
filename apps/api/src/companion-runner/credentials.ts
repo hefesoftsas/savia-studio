@@ -1,3 +1,4 @@
+import { HTTPException } from "hono/http-exception";
 import {
   AuthenticationError,
   type AppActor,
@@ -99,6 +100,98 @@ export async function revokeRunnerCredential(
     .run();
 }
 
+export type LinuxRunnerCredentialSummary = {
+  id: string;
+  name: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
+/** Issue an independently revocable Linux device credential. */
+export async function createLinuxRunnerCredential(
+  db: D1Database,
+  principalId: string,
+  name: string,
+): Promise<LinuxRunnerCredentialSummary & { token: string }> {
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(
+    now.getTime() + credentialLifetimeMs,
+  ).toISOString();
+  const id = crypto.randomUUID();
+  const token = `${tokenPrefix}${encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
+  const tokenHash = await hashToken(token);
+  const result = await db
+    .prepare(
+      `INSERT INTO companion_runner_linux_credentials (id, principal_id, name, token_hash, expires_at, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM identity_principal WHERE id = ? AND is_active = 1)
+       ON CONFLICT (principal_id, name) DO NOTHING`,
+    )
+    .bind(id, principalId, name, tokenHash, expiresAt, createdAt, principalId)
+    .run();
+  if (result.meta.changes !== 1) {
+    const existing = await db
+      .prepare(
+        `SELECT c.id
+         FROM companion_runner_linux_credentials c
+         JOIN identity_principal p ON p.id = c.principal_id
+         WHERE c.principal_id = ? AND c.name = ? AND p.is_active = 1`,
+      )
+      .bind(principalId, name)
+      .first<{ id: string }>();
+    if (existing) {
+      throw new HTTPException(409, {
+        message: "A Linux Runner device already uses this name",
+      });
+    }
+    throw new AuthenticationError(
+      "AUTHORIZATION_FORBIDDEN",
+      "An active Savia account is required to create a Linux Runner credential",
+    );
+  }
+  return { id, name, expiresAt, createdAt, token };
+}
+
+export async function listLinuxRunnerCredentials(
+  db: D1Database,
+  principalId: string,
+): Promise<LinuxRunnerCredentialSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, name, expires_at, created_at
+       FROM companion_runner_linux_credentials
+       WHERE principal_id = ?
+       ORDER BY created_at DESC, id`,
+    )
+    .bind(principalId)
+    .all<{
+      id: string;
+      name: string;
+      expires_at: string;
+      created_at: string;
+    }>();
+  return results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function revokeLinuxRunnerCredential(
+  db: D1Database,
+  principalId: string,
+  id: string,
+): Promise<void> {
+  await db
+    .prepare(
+      "DELETE FROM companion_runner_linux_credentials WHERE principal_id = ? AND id = ?",
+    )
+    .bind(principalId, id)
+    .run();
+}
+
 function isAllowedRunnerExecutionRequest(request: Request): boolean {
   const path = new URL(request.url).pathname;
   const method = request.method.toUpperCase();
@@ -141,14 +234,21 @@ export async function authenticateRunnerCredential(
   if (!tokenPattern.test(bearer)) throw denied();
 
   const tokenHash = await hashToken(bearer);
+  const now = new Date().toISOString();
   const row = await db
     .prepare(
       `SELECT c.expires_at, p.id, p.issuer, p.subject, p.email, p.display_name, p.is_active, p.created_at, p.updated_at
-       FROM companion_runner_credentials c
+       FROM (
+         SELECT principal_id, expires_at FROM companion_runner_credentials
+         WHERE token_hash = ? AND expires_at > ?
+         UNION ALL
+         SELECT principal_id, expires_at FROM companion_runner_linux_credentials
+         WHERE token_hash = ? AND expires_at > ?
+       ) c
        JOIN identity_principal p ON p.id = c.principal_id
-       WHERE c.token_hash = ? AND c.expires_at > ? AND p.is_active = 1`,
+       WHERE p.is_active = 1`,
     )
-    .bind(tokenHash, new Date().toISOString())
+    .bind(tokenHash, now, tokenHash, now)
     .first<PrincipalRow & { expires_at: string }>();
   if (!row) throw denied();
 

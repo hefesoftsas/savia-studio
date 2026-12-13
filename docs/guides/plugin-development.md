@@ -157,6 +157,17 @@ const page = await customers.list({
 await customers.update(record.id, changes, { version: record._version });
 ```
 
+For a server-confirmed insert into a local Studio collection, pass
+`{ idempotencyKey }` as the second argument to `collection.create`. Generate
+a new random key for each logical submission. Installed screens accept
+16–128 ASCII letters, digits, underscores or hyphens. Keep the same key and
+payload when retrying after an interrupted response. The host forwards the
+key separately from record fields. A successful replay returns the original
+receipt without running creation automations again. Reuse by another creator
+or with different input fails. A deleted record cannot be recreated with
+its earlier key. This option requires matching SDK, shell and host versions.
+Local-first mutations use their own mutation IDs.
+
 Collection names and field mappings may come from tenant configuration. Reads and
 writes keep normal backend row/field permissions. A logical lookup ID does not
 grant permission to access its target. See [connected fields](../plugin-store.md#tenant-configured-field-lookups).

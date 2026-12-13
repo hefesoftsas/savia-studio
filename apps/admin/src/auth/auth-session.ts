@@ -48,5 +48,6 @@ export interface AuthSession {
   getIdentity(): Promise<UserIdentity>;
   getPermissions(): Promise<AuthPermissions>;
   checkSession(): Promise<void>;
+  checkOfflineLease?(principalId: string): Promise<void>;
   clearSession(): Promise<void>;
 }

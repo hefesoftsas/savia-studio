@@ -1,3 +1,9 @@
+import {
+  accessDenied,
+  canReadCollectionPage,
+  queryAccessFields,
+  policyFor,
+} from "./access-authorization";
 import { resolvePublishedPluginFiles } from "./plugin-development-snapshot";
 import { connectPluginPanelHost } from "@savia/studio-shared/plugin-panels";
 import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
@@ -60,7 +66,6 @@ import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
 import { dialectFor } from "@savia/db/dialect";
 import { type Env, fail } from "./context";
-import { accessDenied, policyFor } from "./access-authorization";
 import { pluginOwnedObjectDeletion } from "./schema";
 import { audit, guard, transaction } from "./services";
 import {
@@ -115,14 +120,20 @@ async function assertStoreQuota(
        FROM plugin_store_artifacts WHERE tenant_id=?`,
     )
     .bind(pluginId, tenant)
-    .first<{ plugin_versions: number; total_bytes: number }>();
+    .first<{ plugin_versions: number; total_bytes: number | string }>();
   if (!usage) return;
   if (usage.plugin_versions >= PLUGIN_STORE_MAX_VERSIONS_PER_ID)
     fail(
       `El plugin ya tiene ${PLUGIN_STORE_MAX_VERSIONS_PER_ID} versiones. Elimina alguna antes de subir otra.`,
       409,
     );
-  if (usage.total_bytes + sizeBytes > PLUGIN_STORE_MAX_BYTES_PER_TENANT)
+  // PostgreSQL returns SUM(bigint) as a decimal string. Add byte counts numerically.
+  const usedBytes = Number(usage.total_bytes);
+  if (
+    !Number.isSafeInteger(usedBytes) ||
+    usedBytes < 0 ||
+    usedBytes + sizeBytes > PLUGIN_STORE_MAX_BYTES_PER_TENANT
+  )
     fail("El espacio alcanzó la cuota de 64 MiB del store.", 413);
 }
 
@@ -1678,8 +1689,13 @@ export function shellBootstrapPath(
   return `${storeBasePath}/shell-bootstrap.js?${params}`;
 }
 
-export function shellBootstrapJs(): string {
-  return `const params = new URL(import.meta.url).searchParams;
+export function shellBootstrapJs(offline = false): string {
+  const entry = offline
+    ? `const packed = JSON.parse(document.getElementById("plugin-package").textContent);
+const params = new URLSearchParams(packed.context);
+const PLUGIN_ID = params.get("plugin");
+const ENTRY_URL = URL.createObjectURL(new Blob([packed.entryJs], { type: "text/javascript" }));`
+    : `const params = new URL(import.meta.url).searchParams;
 const PLUGIN_ID = params.get("plugin") ?? "unknown";
 const bootstrapUrl = new URL(import.meta.url);
 const storeBasePath = bootstrapUrl.pathname.replace(/\\/shell-bootstrap\\.js$/, "");
@@ -1696,6 +1712,8 @@ const screenContext = routePath && routeId
   : params.get("screen")
     ? { object: params.get("screen"), view: params.get("view") ?? "records" }
     : undefined;
+`;
+  return `${entry}
 const pending = new Map();
 const recordListeners = new Set();
 const routeListeners = new Set();
@@ -1725,19 +1743,19 @@ if (screenContext && params.get("panel") !== "1") {
 }
 const standby = params.get("standby") === "1";
 let activePanelId = null;
-function requestHost(path, method, body, panelId, consistency) {
+function requestHost(path, method, body, panelId, consistency, responseType, idempotencyKey) {
   if (standby && (!panelId || panelId !== activePanelId))
     return Promise.reject(new Error("The editor activation ended."));
   return new Promise((resolve, reject) => {
     const id = String(++seq);
     pending.set(id, { resolve, reject, panelId });
-    parent.postMessage({ ns: "savia-plugin", type: "request", id, path, method, body, panelId, consistency }, "*");
+    parent.postMessage({ ns: "savia-plugin", type: "request", id, path, method, body, panelId, consistency, responseType, ...(idempotencyKey !== undefined ? { idempotencyKey } : {}) }, "*");
     setTimeout(() => {
       if (pending.has(id)) {
         pending.delete(id);
         reject(new Error("El host no respondió a tiempo."));
       }
-    }, path.startsWith("/extensions/") && path.endsWith("/document-analysis") ? 90000 : 30000);
+    }, path.startsWith("/extensions/") && (path.endsWith("/document-analysis") || path.endsWith("/runner-draft")) ? 90000 : 30000);
   });
 }
 addEventListener("message", (event) => {
@@ -1778,7 +1796,7 @@ addEventListener("message", (event) => {
   }
 });
 function createSavia(panelId) {
-const callHost = (path, method, body, consistency) => requestHost(path, method, body, panelId, consistency);
+const callHost = (path, method, body, consistency, responseType) => requestHost(path, method, body, panelId, consistency, responseType);
 function collection(name, local = false) {
   const send = (path, method, body) => callHost(path, method, body, local ? "local-first" : undefined);
   const receipt = (result) => local ? { data: result?.data, persistence: result?.local === true ? "local" : "server", ...(result?.mutationId ? { mutationId: result.mutationId } : {}) } : result?.data;
@@ -1805,7 +1823,9 @@ function collection(name, local = false) {
     async get(id) {
       return (await send("/records/" + resource + "/" + encodeURIComponent(id), "GET")).data;
     },
-    async create(input) {
+    async create(input, options) {
+      if (!local && options?.idempotencyKey !== undefined)
+        return receipt(await requestHost("/records/" + resource, "POST", input, panelId, undefined, undefined, options.idempotencyKey));
       return receipt(await send("/records/" + resource, "POST", input));
     },
     async update(id, input, update = {}) {
@@ -1833,10 +1853,14 @@ const savia = {
     async open(value) {
       await callHost(extensionPath + "/assistant/open", "POST", value);
     },
+    async close() {
+      await callHost(extensionPath + "/assistant/close", "POST", {});
+    },
   },
   route: {
     get() { return callHost(extensionPath + "/route", "GET"); },
     async set(state, options) { await callHost(extensionPath + "/route", "PUT", { state, replace: options?.replace === true }); },
+    async openScreen(object, state = {}) { await callHost(extensionPath + "/route", "POST", { object, state }); },
     subscribe(listener) { routeListeners.add(listener); return () => routeListeners.delete(listener); },
   },
   localRecords: {
@@ -1880,6 +1904,26 @@ const savia = {
   access: {
     async effective() {
       return (await callHost("/access-context", "GET")).data;
+    },
+  },
+  files: {
+    async list(object, recordId, field) {
+      const query = field ? "?field=" + encodeURIComponent(field) : "";
+      return (await callHost("/files/" + encodeURIComponent(object) + "/" + encodeURIComponent(recordId) + query, "GET")).data;
+    },
+    async upload(object, recordId, file) {
+      if (!(file instanceof File)) throw new Error("A browser File is required.");
+      return (await callHost("/files/" + encodeURIComponent(object) + "/" + encodeURIComponent(recordId), "POST", { file })).data;
+    },
+    async replaceOnRecordUpdate(object, recordId, field, file, record, version) {
+      if (!(file instanceof File)) throw new Error("A browser File is required.");
+      return (await callHost("/records/" + encodeURIComponent(object) + "/" + encodeURIComponent(recordId), "PATCH", { file, field, record: { ...record, _version: version } })).data;
+    },
+    download(id) {
+      return callHost("/file/" + encodeURIComponent(id) + "/download", "GET", undefined, undefined, "blob");
+    },
+    async remove(id, version) {
+      await callHost("/file/" + encodeURIComponent(id), "DELETE", { version });
     },
   },
 };
@@ -1966,6 +2010,7 @@ try {
   };
   savia.ui = await (${connectPluginPanelHost.toString()})(window, params.get("panel") === "1", { standby, onChange: (api) => lifecycle.change(api) });
   module = await import(ENTRY_URL);
+  ${offline ? "URL.revokeObjectURL(ENTRY_URL);" : ""}
   if (standby) {
     if (typeof module.renderPanel !== "function") throw new Error("Reusable editor unavailable.");
     parent.postMessage({ ns: "savia-plugin", type: "prepared" }, "*");
@@ -2006,24 +2051,74 @@ function shellHtml(
   extra?: Record<string, string>,
   dark = false,
 ): string {
+  return storeFrameHtml({
+    label,
+    dark,
+    flush: extra?.panel === "1" || Boolean(extra?.screen),
+    csp: SHELL_CSP,
+    preload: `<link rel="modulepreload" href="${entryUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}" crossorigin="anonymous">`,
+    scripts: `<script type="module" src="${shellBootstrapPath(pluginId, entryUrl, extra, storeBasePath)}"></script>`,
+  });
+}
+
+function offlineShellHtml(
+  pluginId: string,
+  label: string,
+  context: { screen: string; view: string },
+  entryJs: string,
+  dark: boolean,
+) {
+  const nonce = crypto.randomUUID().replaceAll("-", "");
+  const payload = JSON.stringify({
+    context: { ...context, plugin: pluginId },
+    entryJs,
+  }).replaceAll("<", "\\u003c");
+  const bootstrap = shellBootstrapJs(true);
+  if (/<\/script/i.test(bootstrap))
+    throw new Error("The offline frame runtime cannot be embedded.");
+  return storeFrameHtml({
+    label,
+    dark,
+    flush: true,
+    csp: `default-src 'none'; script-src 'nonce-${nonce}' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';`,
+    scripts: `<script type="application/json" id="plugin-package">${payload}</script>
+<script type="module" nonce="${nonce}">${bootstrap}</script>`,
+  });
+}
+
+function storeFrameHtml({
+  label,
+  dark,
+  flush,
+  csp,
+  preload = "",
+  scripts,
+}: {
+  label: string;
+  dark: boolean;
+  flush: boolean;
+  csp: string;
+  preload?: string;
+  scripts: string;
+}) {
   const safeLabel = label.replace(/[<>&"]/g, "");
   const initialTheme = dark
     ? "color-scheme:dark;--background:oklch(0.145 0 0);--foreground:oklch(0.985 0 0);--card:oklch(0.205 0 0);--card-foreground:oklch(0.985 0 0);--border:oklch(1 0 0 / 10%);--input:oklch(1 0 0 / 15%);--muted:oklch(0.269 0 0);--muted-foreground:oklch(0.708 0 0);--primary:oklch(0.922 0 0);--primary-foreground:oklch(0.205 0 0);--secondary:oklch(0.269 0 0);--secondary-foreground:oklch(0.985 0 0);--accent:oklch(0.269 0 0);--accent-foreground:oklch(0.985 0 0);--radius:0.5rem;--destructive:oklch(0.704 0.191 22.216);--ring:oklch(0.556 0 0)"
     : "color-scheme:light;--background:#fff;--foreground:#171717;--card:#fff;--card-foreground:#171717;--border:#e5e5e5;--input:#e5e5e5;--muted:#f5f5f5;--muted-foreground:#737373;--primary:#0f766e;--primary-foreground:#fff;--secondary:#f5f5f5;--secondary-foreground:#171717;--accent:#f5f5f5;--accent-foreground:#171717;--radius:0.5rem;--destructive:#dc2626;--ring:#0f766e";
-  const rootPadding = extra?.panel === "1" || extra?.screen ? "0" : "16px";
+  const rootPadding = flush ? "0" : "16px";
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${SHELL_CSP}">
-<link rel="modulepreload" href="${entryUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}" crossorigin="anonymous">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+${preload}
 <title>${safeLabel}</title>
 <style>:root{${initialTheme}}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5;background:var(--background);color:var(--foreground)}#root{padding:${rootPadding}}.plugin-error{color:#b91c1c;white-space:pre-wrap}</style>
 </head>
 <body>
 <div id="root"></div>
-<script type="module" src="${shellBootstrapPath(pluginId, entryUrl, extra, storeBasePath)}"></script>
+${scripts}
 </body>
 </html>`;
 }
@@ -2173,6 +2268,7 @@ export function registerPluginStore(
   // propio tenant con la sesión actual.
   app.get("/api/plugin-store/mcp-catalog", async (c) => {
     const tenant = c.get("tenant");
+    const policy = policyFor(c.env.DB);
     if (!(await storeTableExists(c.env.DB))) return c.json({ data: [] });
     const installed = await c.env.DB.prepare(
       "SELECT id,version,enabled,manifest FROM studio_extension_installations WHERE tenant_id=? AND enabled=1",
@@ -2196,7 +2292,25 @@ export function registerPluginStore(
       if (!manifest.id.startsWith("custom.")) continue;
       const config = await storeConfigFor(c.env.DB, tenant, row.id);
       if (!config) continue;
-      const actions = storeMcpActions(row.id, config);
+      const visibleConfig = policy
+        ? {
+            ...config,
+            actions: config.actions.filter((action) => {
+              if (action.kind !== "record-read") return false;
+              const grants = policy.grants.filter(
+                (grant) =>
+                  grant.resource === `collection:${action.object}` &&
+                  grant.action === "read",
+              );
+              if (!grants.length) return false;
+              const readableFields = new Set(
+                queryAccessFields(policy, action.object),
+              );
+              return action.fields.every((field) => readableFields.has(field));
+            }),
+          }
+        : config;
+      const actions = storeMcpActions(row.id, visibleConfig);
       if (!actions.length) continue;
       entries.push({ pluginId: row.id, label: manifest.label, actions });
     }
@@ -2314,6 +2428,12 @@ export function registerPluginStore(
   app.get("/api/plugin-store/:id/shell", async (c) => {
     const tenant = c.get("tenant");
     const id = c.req.param("id");
+    const screen = c.req.query("screen");
+    const view = c.req.query("view") || "records";
+    const offline = c.req.query("offline") === "1";
+    const requestedRoute = c.req.query("route");
+    const policy = policyFor(c.env.DB);
+    if (policy && !options.entryGrantSecret) accessDenied();
     const installed = await c.env.DB.prepare(
       "SELECT version,manifest FROM studio_extension_installations WHERE tenant_id=? AND id=? AND enabled=1",
     )
@@ -2321,41 +2441,78 @@ export function registerPluginStore(
       .first<{ version: string; manifest: string }>();
     if (!installed)
       return fail("El plugin no está activo en este espacio.", 404);
+    const config =
+      policy || offline || requestedRoute !== undefined
+        ? await storeConfigFor(c.env.DB, tenant, id, {
+            version: installed.version,
+          })
+        : null;
+    const declaredRoute = requestedRoute === undefined
+      ? undefined
+      : config?.screens.find(
+          (candidate) => "id" in candidate && candidate.path === requestedRoute,
+        );
+    if (requestedRoute !== undefined && (!declaredRoute || !("id" in declaredRoute)))
+      return fail("La ruta no está declarada por el plugin instalado.", 404);
+    const routeContext: PluginScreenContext | undefined = declaredRoute && "id" in declaredRoute
+      ? {
+          kind: "screen",
+          id: declaredRoute.id,
+          path: declaredRoute.path,
+          ...(declaredRoute.object ? { object: declaredRoute.object } : {}),
+        }
+      : undefined;
+    if (policy) {
+      const object = routeContext ? routeContext.object : screen;
+      if (!object || !canReadCollectionPage(policy, object)) accessDenied();
+    }
+    const binding = config?.screens.find(
+      (screenBinding) =>
+        !("id" in screenBinding) &&
+        screenBinding.object === screen &&
+        screenBinding.view === view,
+    );
+    if (policy && !routeContext && !binding) accessDenied();
     const manifest = JSON.parse(installed.manifest) as { label?: string };
-    const requestedRoute = c.req.query("route");
-    let routeContext: PluginScreenContext | undefined;
-    if (requestedRoute !== undefined) {
-      const config = await storeConfigFor(c.env.DB, tenant, id, {
-        version: installed.version,
-      });
-      const screen = config?.screens?.find(
-        (candidate) => "id" in candidate && candidate.path === requestedRoute,
+    const dark = c.req.query("theme") === "dark";
+    if (offline) {
+      if (
+        routeContext ||
+        !screen ||
+        !binding ||
+        !("offline" in binding) ||
+        binding.offline !== true ||
+        c.req.query("version") !== installed.version ||
+        c.req.query("panel") === "1" ||
+        c.req.query("standby") === "1"
+      )
+        return fail("Offline screen package not available.", 404);
+      const entryJs = await storeEntryJs(
+        c.env.DB,
+        tenant,
+        id,
+        installed.version,
       );
-      if (!screen || !("id" in screen))
-        return fail("La ruta no está declarada por el plugin instalado.", 404);
-      const accessPolicy = policyFor(c.env.DB);
-      if (accessPolicy) {
-        if (
-          !screen.object ||
-          !accessPolicy.grants.some(
-            (grant) =>
-              grant.resource === `collection:${screen.object}` &&
-              grant.action === "read",
-          ) ||
-          !accessPolicy.grants.some(
-            (grant) =>
-              grant.resource === `page:${screen.object}` &&
-              grant.action === "read",
-          )
-        )
-          accessDenied();
-      }
-      routeContext = {
-        kind: "screen",
-        id: screen.id,
-        path: screen.path,
-        ...(screen.object ? { object: screen.object } : {}),
-      };
+      if (entryJs === null) return fail("Artefacto no encontrado.", 404);
+      return c.json(
+        {
+          data: {
+            html: offlineShellHtml(
+              id,
+              manifest.label ?? id,
+              { screen, view },
+              entryJs,
+              dark,
+            ),
+          },
+        },
+        200,
+        {
+          "cache-control": "private, no-store, no-transform",
+          "x-savia-offline-shell": "1",
+          "x-content-type-options": "nosniff",
+        },
+      );
     }
     const { storeBasePath, entryUrl } = await shellAssetPaths(
       options,
@@ -2363,8 +2520,6 @@ export function registerPluginStore(
       id,
       installed.version,
     );
-    const screen = c.req.query("screen");
-    const view = c.req.query("view");
     const context = {
       ...(routeContext
         ? {
@@ -2375,7 +2530,7 @@ export function registerPluginStore(
               : {}),
           }
         : screen
-          ? { screen, view: view || "records" }
+          ? { screen, view }
           : {}),
       ...(c.req.query("panel") === "1"
         ? {
@@ -2391,7 +2546,7 @@ export function registerPluginStore(
         entryUrl,
         storeBasePath,
         context,
-        c.req.query("theme") === "dark",
+        dark,
       ),
       {
         headers: {

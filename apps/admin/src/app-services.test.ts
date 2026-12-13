@@ -72,3 +72,39 @@ it("preserves cached reads for profile changes and clears them for principal rep
     services.queryClient.getQueryData(["auth", "getPermissions", {}]),
   ).toBeUndefined();
 });
+
+it("keeps a mounted Studio route on a network failure and clears it after a denial", async () => {
+  const { authSession, authProvider, apiClient, queryClient } =
+    createAppServices();
+  vi.spyOn(authSession, "getPermissions").mockResolvedValue({
+    canManageIdentity: false,
+    canReadDocuments: false,
+    canExecuteCommands: false,
+    memberships: [],
+  });
+  const get = vi
+    .spyOn(apiClient, "get")
+    .mockResolvedValueOnce({ data: [{ tenantId: 1 }] })
+    .mockResolvedValueOnce({ grants: [{ action: "read" }] })
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Forbidden"), { status: 403 }),
+    )
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const params = { resource: "studio", action: "list" };
+  const queryKey = ["auth", "canAccess", params];
+  const check = () =>
+    queryClient.fetchQuery({
+      queryKey,
+      queryFn: () => authProvider.canAccess!(params),
+      retry: false,
+      staleTime: 0,
+    });
+  expect(await check()).toBe(true);
+  await expect(check()).rejects.toThrow("Failed to fetch");
+  expect(queryClient.getQueryData(queryKey)).toBe(true);
+  expect(await check()).toBe(false);
+  await expect(check()).rejects.toThrow("Failed to fetch");
+  expect(queryClient.getQueryData(queryKey)).toBe(false);
+  expect(get).toHaveBeenCalledTimes(5);
+});

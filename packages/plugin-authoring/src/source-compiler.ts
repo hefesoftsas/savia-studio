@@ -81,6 +81,12 @@ export async function compilePluginSourceArchive(
   const vendors = new Set<string>();
   const supported = new Set(["react", "react-dom/client", "zod", "pdf-lib"]);
   function resolve(specifier: string, importer: string): string {
+    if (
+      specifier === "lucide-react" &&
+      importer === "packages/plugin-ui/src/button.tsx"
+    ) {
+      return "@button-icons";
+    }
     if (supported.has(specifier)) {
       vendors.add(specifier);
       return specifier;
@@ -111,7 +117,8 @@ export async function compilePluginSourceArchive(
     return result;
   }
   function visit(name: string): void {
-    if (supported.has(name) || modules.has(name)) return;
+    if (name === "@button-icons" || supported.has(name) || modules.has(name))
+      return;
     // Register before following imports to preserve CommonJS cycle semantics.
     modules.set(name, "");
     const source = files[name];
@@ -203,7 +210,7 @@ export async function compilePluginSourceArchive(
     runtimeBundle,
     ...dependencies,
     "const React = SaviaPluginReact.React;",
-    `const __saviaVendors = {${[...vendors].map((name) => `${javascriptLiteral(name)}: ${registry[name]}`).join(",")}};`,
+    `const __saviaVendors = {"@button-icons": SaviaPluginReact,${[...vendors].map((name) => `${javascriptLiteral(name)}: ${registry[name]}`).join(",")}};`,
     `const __saviaModules = {${[...modules].map(([name, code]) => `${javascriptLiteral(name)}: (module, exports, __saviaImport) => {\n${code}\n}`).join(",\n")}};`,
     "const __saviaCache = Object.create(null);",
     `function __saviaImport(name) {

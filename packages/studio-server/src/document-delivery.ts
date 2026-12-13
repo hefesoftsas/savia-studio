@@ -1,3 +1,4 @@
+import { dialectFor } from "@savia/db/dialect";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "./context";
@@ -10,6 +11,7 @@ import {
   accessDenied,
 } from "./access-authorization";
 import { decideRecord } from "@savia/studio-shared/access-evaluator";
+import type { StudioRecord } from "@savia/studio-shared/metadata";
 
 export type DocumentProvider =
   "outlook" | "onedrive_personal" | "onedrive_business";
@@ -41,6 +43,11 @@ export type DocumentDeliveryBridge = {
     subject: string;
     body: string;
     file: { name: string; mimeType: string; content: Uint8Array<ArrayBuffer> };
+    additionalFiles?: Array<{
+      name: string;
+      mimeType: string;
+      content: Uint8Array<ArrayBuffer>;
+    }>;
   }): Promise<void>;
   seal(id: string, payload: Record<string, unknown>): Promise<string>;
   unseal(id: string, token: string): Promise<Record<string, unknown>>;
@@ -82,6 +89,11 @@ export const documentDeliveryRequestSchema = z.discriminatedUnion("action", [
     to: z.array(z.string().trim().email()).min(1).max(20),
     subject: z.string().trim().min(1).max(2000),
     body: z.string().trim().min(1).max(10000),
+    additionalFiles: z
+      .array(z.object({ id: identifier, version: z.number().int().positive() }))
+      .max(2)
+      .optional(),
+    recordVersion: z.number().int().positive().optional(),
   }),
 ]);
 export const documentDeliveryConfirmationSchema = z.object({
@@ -109,31 +121,85 @@ type History = {
   actorId: string;
   actorName?: string;
 };
-async function fileContext(c: Context<Env>) {
+type RecordHistory = {
+  id: string;
+  createdAt: string;
+  status: "succeeded" | "unknown";
+  recordVersion?: number;
+  fieldNames: string[];
+};
+function recordHistoryPrefix(objectName: string, recordId: string) {
+  return `document-delivery-record:${encodeURIComponent(objectName)}:${encodeURIComponent(recordId)}`;
+}
+
+function readDeliveryHistory(
+  db: D1Database,
+  tenant: string,
+  prefix: string,
+  limit: number,
+) {
+  // The ":" to ";" prefix range requires byte ordering. PostgreSQL's
+  // database locale can sort these delimiters differently. Keep the range
+  // on D1 because its LIKE patterns are limited to 50 bytes.
+  const key =
+    dialectFor(db).name === "postgres"
+      ? 'request_key COLLATE "C"'
+      : "request_key";
+  return db
+    .prepare(
+      `SELECT response FROM studio_requests WHERE tenant_id=? AND ${key} >= ? AND ${key} < ? ORDER BY ${key} DESC LIMIT ?`,
+    )
+    .bind(tenant, `${prefix}:`, `${prefix};`, limit)
+    .all<{ response: string }>();
+}
+
+function historyFieldAllowed(
+  db: D1Database,
+  objectName: string,
+  record: StudioRecord,
+  fieldName: string,
+) {
+  if (!fieldName) return true;
+  const policy = policyFor(db);
+  if (!policy) return true;
+  const value = accessRecord(record);
+  return (["read", "export"] as const).every((action) =>
+    decideRecord(
+      policy,
+      `collection:${objectName}`,
+      action,
+      value,
+    ).fields.includes(fieldName),
+  );
+}
+function requireHistoryFields(
+  db: D1Database,
+  objectName: string,
+  record: StudioRecord,
+  fieldNames: string[],
+) {
+  if (
+    fieldNames.some(
+      (fieldName) => !historyFieldAllowed(db, objectName, record, fieldName),
+    )
+  )
+    accessDenied();
+}
+async function fileContext(c: Context<Env>, fileId = c.req.param("id")) {
   const db = c.env.DB,
     tenant = c.get("tenant");
   const file = await db
     .prepare("SELECT * FROM studio_files WHERE tenant_id=? AND id=?")
-    .bind(tenant, c.req.param("id"))
+    .bind(tenant, fileId)
     .first<FileRow>();
   if (!file) return fail("El adjunto no existe.", 404);
   await getObject(db, tenant, file.object_name);
   const record = await getRecord(db, tenant, file.object_name, file.record_id);
   requireRecordAccess(db, file.object_name, "export", record);
   const policy = policyFor(db);
-  if (policy && file.field_name) {
-    for (const action of ["read", "export"] as const)
-      if (
-        !decideRecord(
-          policy,
-          `collection:${file.object_name}`,
-          action,
-          accessRecord(record),
-        ).fields.includes(file.field_name)
-      )
-        accessDenied();
-  }
-  return { db, tenant, file };
+  if (!historyFieldAllowed(db, file.object_name, record, file.field_name))
+    accessDenied();
+  return { db, tenant, file, record };
 }
 function ready(bridge?: DocumentDeliveryBridge) {
   if (!bridge)
@@ -168,6 +234,65 @@ function sameVersion(file: FileRow, version: number) {
       409,
     );
 }
+async function fileBytes(
+  c: Context<Env>,
+  file: FileRow,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const object = await c.env.FILES.get(file.storage_key);
+  if (!object) return fail("No se encontró el contenido del documento.", 404);
+  if (object.size !== file.size)
+    return fail(
+      "El contenido del adjunto cambió. Actualiza y revisa el documento de nuevo.",
+      409,
+    );
+  const content = new Uint8Array(await object.arrayBuffer());
+  if (content.byteLength !== file.size)
+    return fail("El contenido leído del adjunto es incompleto.", 409);
+  return content;
+}
+async function sha256(content: Uint8Array<ArrayBuffer>) {
+  const digest = await crypto.subtle.digest("SHA-256", content);
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+function sameRecord(primary: FileRow, additional: FileRow) {
+  if (
+    primary.object_name !== additional.object_name ||
+    primary.record_id !== additional.record_id
+  )
+    fail(
+      "Todos los adjuntos deben pertenecer al mismo registro del documento principal.",
+      422,
+    );
+}
+function sameRecordVersion(record: { _version?: number }, version?: number) {
+  if (version !== undefined && record._version !== version)
+    fail(
+      "El registro cambió. Actualiza y revisa de nuevo antes de continuar.",
+      409,
+    );
+}
+async function outlookFiles(
+  c: Context<Env>,
+  primary: FileRow,
+  references: Array<{ id: string; version: number }> = [],
+) {
+  if (references.length > 2)
+    return fail("Outlook admite hasta dos adjuntos adicionales.", 422);
+  const ids = new Set([primary.id]);
+  const files: FileRow[] = [];
+  for (const reference of references) {
+    if (ids.has(reference.id))
+      return fail("No repitas el documento principal ni un adjunto.", 422);
+    ids.add(reference.id);
+    const context = await fileContext(c, reference.id);
+    sameRecord(primary, context.file);
+    sameVersion(context.file, reference.version);
+    files.push(context.file);
+  }
+  return files;
+}
 export function registerDocumentDelivery(
   app: Hono<Env>,
   supplied?: DocumentDeliveryBridge,
@@ -176,17 +301,159 @@ export function registerDocumentDelivery(
     c.header("cache-control", "no-store");
     await next();
   });
+  app.use(
+    "/api/records/:object/:recordId/document-delivery/connections",
+    async (c, next) => {
+      c.header("cache-control", "no-store");
+      await next();
+    },
+  );
+  app.get(
+    "/api/records/:object/:recordId/document-delivery/connections",
+    async (c) => {
+      const db = c.env.DB;
+      const tenant = c.get("tenant");
+      const objectName = identifier.parse(c.req.param("object"));
+      const recordId = identifier.parse(c.req.param("recordId"));
+      const record = await getRecord(db, tenant, objectName, recordId, "read");
+      requireRecordAccess(db, objectName, "export", record);
+      let connections: DocumentDeliveryConnection[] = [];
+      try {
+        connections = supplied ? await supplied.connections() : [];
+      } catch {
+        return fail("No se pudieron cargar las conexiones de Outlook.", 502);
+      }
+      return c.json({
+        data: connections
+          .filter(
+            (connection) =>
+              connection.provider === "outlook" &&
+              connection.status === "connected",
+          )
+          .map(({ id, provider, status, externalAccountLabel }) => ({
+            key: id,
+            provider,
+            status,
+            externalAccountLabel,
+          })),
+      });
+    },
+  );
+  app.use(
+    "/api/records/:object/:recordId/document-delivery/history",
+    async (c, next) => {
+      c.header("cache-control", "no-store");
+      await next();
+    },
+  );
+  app.get(
+    "/api/records/:object/:recordId/document-delivery/history",
+    async (c) => {
+      const db = c.env.DB;
+      const tenant = c.get("tenant");
+      const objectName = identifier.parse(c.req.param("object"));
+      const recordId = identifier.parse(c.req.param("recordId"));
+      const record = await getRecord(db, tenant, objectName, recordId, "read");
+      requireRecordAccess(db, objectName, "export", record);
+      const durablePrefix = recordHistoryPrefix(objectName, recordId);
+      const durableRows = await readDeliveryHistory(
+        db,
+        tenant,
+        durablePrefix,
+        200,
+      );
+      const history: Array<{
+        id: string;
+        createdAt: string;
+        status: "succeeded" | "unknown";
+        recordVersion?: number;
+      }> = [];
+      const seen = new Set<string>();
+      for (const row of durableRows.results) {
+        let entry: RecordHistory;
+        try {
+          entry = JSON.parse(row.response) as RecordHistory;
+        } catch {
+          continue;
+        }
+        if (
+          typeof entry.id !== "string" ||
+          typeof entry.createdAt !== "string" ||
+          !["succeeded", "unknown"].includes(entry.status)
+        )
+          continue;
+        requireHistoryFields(
+          db,
+          objectName,
+          record,
+          Array.isArray(entry.fieldNames)
+            ? entry.fieldNames.filter(
+                (fieldName): fieldName is string =>
+                  typeof fieldName === "string",
+              )
+            : [],
+        );
+        seen.add(entry.id);
+        history.push({
+          id: entry.id,
+          createdAt: entry.createdAt,
+          status: entry.status,
+          ...(typeof entry.recordVersion === "number"
+            ? { recordVersion: entry.recordVersion }
+            : {}),
+        });
+      }
+
+      // Read v1.0.2 file-scoped rows while their files still exist. These rows
+      // contain private fields, so authorize each file and return only the
+      // durable history projection. Deleted legacy files cannot be enumerated.
+      const fileRows = await db
+        .prepare(
+          "SELECT id,field_name FROM studio_files WHERE tenant_id=? AND object_name=? AND record_id=?",
+        )
+        .bind(tenant, objectName, recordId)
+        .all<{ id: string; field_name: string }>();
+      for (const file of fileRows.results) {
+        if (!historyFieldAllowed(db, objectName, record, file.field_name))
+          continue;
+        const filePrefix = `document-delivery:${file.id}`;
+        const legacyRows = await readDeliveryHistory(
+          db,
+          tenant,
+          filePrefix,
+          50,
+        );
+        for (const row of legacyRows.results) {
+          let entry: History;
+          try {
+            entry = JSON.parse(row.response) as History;
+          } catch {
+            continue;
+          }
+          if (
+            entry.action !== "outlook" ||
+            !["succeeded", "unknown"].includes(entry.status) ||
+            typeof entry.id !== "string" ||
+            typeof entry.createdAt !== "string" ||
+            seen.has(entry.id)
+          )
+            continue;
+          seen.add(entry.id);
+          history.push({
+            id: entry.id,
+            createdAt: entry.createdAt,
+            status: entry.status,
+          });
+        }
+      }
+      history.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return c.json({ data: history.slice(0, 200) });
+    },
+  );
   app.get("/api/file/:id/delivery", async (c) => {
     const { db, tenant, file } = await fileContext(c);
-    // Use a literal indexed prefix range: D1 limits LIKE patterns to 50 bytes,
-    // shorter than the delivery prefix plus a UUID file ID.
     const historyPrefix = `document-delivery:${file.id}`;
-    const rows = await db
-      .prepare(
-        "SELECT response FROM studio_requests WHERE tenant_id=? AND request_key >= ? AND request_key < ? ORDER BY request_key DESC LIMIT 50",
-      )
-      .bind(tenant, `${historyPrefix}:`, `${historyPrefix};`)
-      .all<{ response: string }>();
+    const rows = await readDeliveryHistory(db, tenant, historyPrefix, 50);
     const history = rows.results
       .map((row) => JSON.parse(row.response) as History)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -230,10 +497,12 @@ export function registerDocumentDelivery(
     }
   });
   app.post("/api/file/:id/delivery/prepare", async (c) => {
-    const { tenant, file } = await fileContext(c),
+    const { tenant, file, record } = await fileContext(c),
       bridge = ready(supplied);
     const input = documentDeliveryRequestSchema.parse(await c.req.json());
     sameVersion(file, input.version);
+    if (input.action === "outlook")
+      sameRecordVersion(record, input.recordVersion);
     if (file.size > limit(input.action))
       return fail(
         input.action === "outlook"
@@ -246,20 +515,70 @@ export function registerDocumentDelivery(
       input.action === "outlook" ? "outlook" : input.provider,
       input.connectionKey,
     );
+    let review:
+      | {
+          to: string[];
+          subject: string;
+          body: string;
+          attachments: Array<{
+            id: string;
+            name: string;
+            mimeType: string;
+            version: number;
+            size: number;
+            digest: string;
+          }>;
+        }
+      | undefined;
+    if (input.action === "outlook") {
+      const additionalRows = await outlookFiles(c, file, input.additionalFiles);
+      const allRows = [file, ...additionalRows];
+      if (
+        allRows.reduce((total, entry) => total + entry.size, 0) >
+        limit("outlook")
+      )
+        return fail("Outlook admite adjuntos combinados de hasta 2 MB.", 413);
+      const contents = await Promise.all(
+        allRows.map((entry) => fileBytes(c, entry)),
+      );
+      review = {
+        to: input.to,
+        subject: input.subject,
+        body: input.body,
+        attachments: await Promise.all(
+          allRows.map(async (entry, index) => ({
+            id: entry.id,
+            name: entry.name,
+            mimeType: entry.mime,
+            version: entry.version,
+            size: contents[index].byteLength,
+            digest: await sha256(contents[index]),
+          })),
+        ),
+      };
+    }
     const confirmationId = crypto.randomUUID(),
       expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
     const token = await bridge.seal(confirmationId, {
       ...input,
+      ...(review ? { contentDigests: review.attachments } : {}),
       tenant,
       fileId: file.id,
       principalId: c.get("principalId"),
       connectionId: connection.id,
       expiresAt,
     });
-    return c.json({ data: { confirmationId, token, expiresAt } });
+    return c.json({
+      data: {
+        confirmationId,
+        token,
+        expiresAt,
+        ...(review ? { review } : {}),
+      },
+    });
   });
   app.post("/api/file/:id/delivery/confirm", async (c) => {
-    const { db, tenant, file } = await fileContext(c),
+    const { db, tenant, file, record } = await fileContext(c),
       bridge = ready(supplied);
     const confirmation = documentDeliveryConfirmationSchema.parse(
       await c.req.json(),
@@ -290,15 +609,59 @@ export function registerDocumentDelivery(
       );
     const input = documentDeliveryRequestSchema.parse(payload);
     sameVersion(file, input.version);
+    if (input.action === "outlook")
+      sameRecordVersion(record, input.recordVersion);
     const destination = input.action === "outlook" ? "outlook" : input.provider;
     await connected(bridge, destination, String(payload.connectionId));
-    if (file.size > limit(input.action))
+    const additionalRows =
+      input.action === "outlook"
+        ? await outlookFiles(c, file, input.additionalFiles)
+        : [];
+    const allRows = [file, ...additionalRows];
+    if (
+      allRows.reduce((total, entry) => total + entry.size, 0) >
+      limit(input.action)
+    )
       return fail("El archivo supera el límite de esta acción.", 413);
-    const object = await c.env.FILES.get(file.storage_key);
-    if (!object) return fail("No se encontró el contenido del documento.", 404);
-    if (object.size > limit(input.action))
-      return fail("El archivo supera el límite de esta acción.", 413);
-    const content = new Uint8Array(await object.arrayBuffer());
+    const contents = await Promise.all(
+      allRows.map((entry) => fileBytes(c, entry)),
+    );
+    if (input.action === "outlook") {
+      const sealed = payload.contentDigests;
+      if (!Array.isArray(sealed) || sealed.length !== allRows.length)
+        return fail(
+          "La revisión de los adjuntos no es válida. Prepara la acción de nuevo.",
+          409,
+        );
+      for (let index = 0; index < allRows.length; index++) {
+        const candidate: unknown = sealed[index];
+        if (
+          !candidate ||
+          typeof candidate !== "object" ||
+          Array.isArray(candidate)
+        )
+          return fail(
+            "La revisión de los adjuntos no es válida. Prepara la acción de nuevo.",
+            409,
+          );
+        const expected = candidate as Record<string, unknown>;
+        if (
+          expected.id !== allRows[index].id ||
+          expected.version !== allRows[index].version ||
+          expected.name !== allRows[index].name ||
+          expected.mimeType !== allRows[index].mime ||
+          expected.size !== contents[index].byteLength ||
+          typeof expected.digest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(expected.digest) ||
+          (await sha256(contents[index])) !== expected.digest
+        )
+          return fail(
+            "El contenido de un adjunto cambió después de la revisión. Prepara y revisa la acción de nuevo.",
+            409,
+          );
+      }
+    }
+    const content = contents[0];
     const entry: History = {
       id: confirmation.confirmationId,
       action: input.action,
@@ -310,6 +673,27 @@ export function registerDocumentDelivery(
       actorName: bridge.actorName,
     };
     const key = `document-delivery:${file.id}:${entry.createdAt}:${confirmation.confirmationId}`;
+    const recordHistory: RecordHistory | undefined =
+      input.action === "outlook"
+        ? {
+            id: entry.id,
+            createdAt: entry.createdAt,
+            status: "unknown",
+            ...(record._version === undefined
+              ? {}
+              : { recordVersion: record._version }),
+            fieldNames: [
+              ...new Set(
+                allRows
+                  .map((row) => row.field_name)
+                  .filter((fieldName) => Boolean(fieldName)),
+              ),
+            ],
+          }
+        : undefined;
+    const recordHistoryKey = recordHistory
+      ? `${recordHistoryPrefix(file.object_name, file.record_id)}:${entry.createdAt}:${entry.id}`
+      : undefined;
     // A deterministic claim key prevents concurrent or repeated submissions.
     const claimKey = `document-confirmation:${confirmation.confirmationId}`;
     const claim = await db
@@ -323,12 +707,27 @@ export function registerDocumentDelivery(
         "Esta confirmación ya fue utilizada. Revisa el historial antes de volver a enviar.",
         409,
       );
-    await db
-      .prepare(
-        "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES (?,?,?,?)",
-      )
-      .bind(tenant, key, c.get("principalId"), JSON.stringify(entry))
-      .run();
+    const historyStatements = [
+      db
+        .prepare(
+          "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES (?,?,?,?)",
+        )
+        .bind(tenant, key, c.get("principalId"), JSON.stringify(entry)),
+    ];
+    if (recordHistory && recordHistoryKey)
+      historyStatements.push(
+        db
+          .prepare(
+            "INSERT INTO studio_requests(tenant_id,request_key,fingerprint,response) VALUES (?,?,?,?)",
+          )
+          .bind(
+            tenant,
+            recordHistoryKey,
+            c.get("principalId"),
+            JSON.stringify(recordHistory),
+          ),
+      );
+    await db.batch(historyStatements);
     let webUrl: string | null = null;
     try {
       if (input.action === "onedrive")
@@ -349,6 +748,15 @@ export function registerDocumentDelivery(
           subject: input.subject,
           body: input.body,
           file: { name: file.name, mimeType: file.mime, content },
+          ...(additionalRows.length
+            ? {
+                additionalFiles: additionalRows.map((entry, index) => ({
+                  name: entry.name,
+                  mimeType: entry.mime,
+                  content: contents[index + 1],
+                })),
+              }
+            : {}),
         });
     } catch {
       return fail(
@@ -358,7 +766,7 @@ export function registerDocumentDelivery(
     }
     entry.status = "succeeded";
     try {
-      await db.batch([
+      const statusStatements = [
         db
           .prepare(
             "UPDATE studio_requests SET response=? WHERE tenant_id=? AND request_key=?",
@@ -377,7 +785,20 @@ export function registerDocumentDelivery(
             actorId: entry.actorId,
           },
         ),
-      ]);
+      ];
+      if (recordHistory && recordHistoryKey) {
+        recordHistory.status = "succeeded";
+        statusStatements.splice(
+          1,
+          0,
+          db
+            .prepare(
+              "UPDATE studio_requests SET response=? WHERE tenant_id=? AND request_key=?",
+            )
+            .bind(JSON.stringify(recordHistory), tenant, recordHistoryKey),
+        );
+      }
+      await db.batch(statusStatements);
     } catch {
       return fail(
         "Microsoft aceptó la operación, pero no se pudo actualizar el historial. Comprueba el destino antes de repetirla.",

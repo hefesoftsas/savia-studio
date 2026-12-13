@@ -167,6 +167,29 @@ export function createWorkspaceManager(
         }
         await coordinator.syncNow(collection, force);
       };
+      async function hasOfflineAccess() {
+        if (closed || expected !== generation || !session.checkOfflineLease)
+          return false;
+        try {
+          await session.checkOfflineLease(String(JSON.parse(principal)[1]));
+          return (
+            !closed &&
+            expected === generation &&
+            !(await store.authorizationError())
+          );
+        } catch {
+          return false;
+        }
+      }
+      const offlineTransport = createLocalTransport(
+        store,
+        async () =>
+          Response.json(
+            { error: "Connect to access this resource." },
+            { status: 503 },
+          ),
+        async () => {},
+      );
       const workspace = {
         store,
         scope,
@@ -176,6 +199,30 @@ export function createWorkspaceManager(
           syncNow,
           coordinator.requestSync,
         ),
+        async canOpenOfflineScreen(collection: string) {
+          if (!(await hasOfflineAccess())) return false;
+          const [definition, state] = await Promise.all([
+            store.db.collections.get(collection),
+            store.db.syncState.get(collection),
+          ]);
+          return (
+            !closed &&
+            expected === generation &&
+            Boolean(
+              definition &&
+              definition.capability !== "remote" &&
+              state?.hydrated,
+            )
+          );
+        },
+        offlineScreenTransport: async (path: string, init?: RequestInit) => {
+          if (!(await hasOfflineAccess()))
+            return Response.json(
+              { error: "Offline access has expired." },
+              { status: 403 },
+            );
+          return offlineTransport(path, init);
+        },
         resolveBundle: async (mutationId: string, mode: "server" | "local") => {
           if (closed || expected !== generation)
             throw new Error("La sesión cambió.");

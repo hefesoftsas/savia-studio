@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/api/api-client";
 import { render } from "../studio-engine/test/locale-test-render";
@@ -111,5 +111,68 @@ describe("Companion Runner status", () => {
     );
     expect(screen.getByRole("button", { name: "Reintentar" })).toBeVisible();
     expect(screen.queryByText("Desconectado")).not.toBeInTheDocument();
+  });
+
+  it("creates a named Linux credential and clears its one-time secret when dismissed", async () => {
+    const device = {
+      id: "device-1",
+      name: "NAS",
+      expiresAt: "2027-01-04T12:30:00.000Z",
+      createdAt: "2026-12-04T12:30:00.000Z",
+    };
+    const apiClient = {
+      get: vi.fn((path: string) =>
+        Promise.resolve(path.endsWith("/status") ? connected : { data: [] }),
+      ),
+      post: vi.fn().mockResolvedValue({ ...device, token: "one-time-secret" }),
+      delete: vi.fn().mockResolvedValue(undefined),
+    };
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dispositivos Linux" }));
+    expect(await screen.findByText("Aún no hay dispositivos Linux registrados.")).toBeVisible();
+    fireEvent.change(screen.getByRole("textbox", { name: "Nombre del dispositivo" }), {
+      target: { value: "NAS" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Crear credencial" }));
+
+    expect(await screen.findByDisplayValue("one-time-secret")).toBeVisible();
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/v1/companion/runner/linux-credentials",
+      { name: "NAS" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
+    await waitFor(() => expect(screen.queryByDisplayValue("one-time-secret")).not.toBeInTheDocument());
+    expect(apiClient.get).toHaveBeenCalledWith(
+      "/v1/companion/runner/linux-credentials",
+    );
+  });
+
+  it("asks before revoking the selected Linux device credential", async () => {
+    const device = {
+      id: "device-1",
+      name: "NAS",
+      expiresAt: "2027-01-04T12:30:00.000Z",
+      createdAt: "2026-12-04T12:30:00.000Z",
+    };
+    const apiClient = {
+      get: vi.fn((path: string) =>
+        Promise.resolve(path.endsWith("/status") ? connected : { data: [device] }),
+      ),
+      post: vi.fn(),
+      delete: vi.fn().mockResolvedValue(undefined),
+    };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<CompanionRunnerStatus apiClient={apiClient as never} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dispositivos Linux" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revocar" }));
+
+    expect(confirm).toHaveBeenCalledWith("¿Revocar la credencial de Linux de NAS?");
+    await waitFor(() =>
+      expect(apiClient.delete).toHaveBeenCalledWith(
+        "/v1/companion/runner/linux-credentials/device-1",
+      ),
+    );
   });
 });

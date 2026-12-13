@@ -31,7 +31,10 @@ import { buildWhere } from "./query";
 import { csvLine } from "@savia/studio-shared/csv";
 import { parseCsvExportColumns } from "@savia/studio-shared/records-csv-export";
 import { disabledSolutionObjects } from "./solution-state";
-import { storePluginSidebarNavigation } from "./plugin-store";
+import {
+  storeConfigFor,
+  storePluginSidebarNavigation,
+} from "./plugin-store";
 
 function exportAccessFields(policy: AccessPolicy, name: string): string[] {
   const grants = policy.grants.filter(
@@ -101,6 +104,17 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
     if (path === "/api/access-context" && method === "GET")
       return c.json({ data: policy });
     if (path === "/api/health") return next();
+    // Store handlers filter the MCP catalog to actor-readable projections,
+    // project accessible screens, and authorize the selected binding.
+    // DANE returns public geographic reference data, independent of workspace records.
+    if (
+      method === "GET" &&
+      (path === "/api/extensions" ||
+        path === "/api/plugin-store/mcp-catalog" ||
+        /^\/api\/plugin-store\/[^/]+\/shell$/.test(path) ||
+        path === "/api/lookups/dane")
+    )
+      return next();
     if (path === "/api/bootstrap" && method === "POST")
       return c.json({ ok: true });
     if (path === "/api/objects" && method === "GET") {
@@ -194,6 +208,24 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
       });
     }
     if (path.startsWith("/api/local-sync/")) return next();
+    // Native store record reads are POST-shaped only because the action
+    // payload carries its record id. Permit that declared read action and
+    // let its handler enforce row and field grants. Other extension actions
+    // remain blocked by the custom ACL middleware.
+    const storeRecordReadAction =
+      method === "POST" &&
+      /^\/api\/extensions\/(custom\.[^/]+)\/(?:actions|record-reads)\/([^/]+)$/.exec(path);
+    if (storeRecordReadAction) {
+      const config = await storeConfigFor(
+        db,
+        tenant,
+        decodeURIComponent(storeRecordReadAction[1]),
+      );
+      const action = config?.actions.find(
+        (candidate) => candidate.id === decodeURIComponent(storeRecordReadAction[2]),
+      );
+      if (action?.kind === "record-read") return next();
+    }
     // The history reader rechecks record access and stable historical field grants.
     if (
       method === "GET" &&
@@ -203,6 +235,13 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
     if (
       (method === "GET" || method === "PUT") &&
       /^\/api\/record-history\/[^/]+\/[^/]+\/[^/]+\/restore$/.test(path)
+    )
+      return next();
+    if (
+      method === "GET" &&
+      /^\/api\/records\/[^/]+\/[^/]+\/document-delivery\/(?:connections|history)$/.test(
+        path,
+      )
     )
       return next();
     // Document delivery performs read/export row and field checks on every request.

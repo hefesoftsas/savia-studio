@@ -35,6 +35,69 @@ it("preserves pending work in the retired outbox when clearing a workspace", asy
   reopened.close();
 });
 
+it("rejects an open plugin's offline reads when its workspace lease expires", async () => {
+  const permissions = { canReadDocuments: true, memberships: [] };
+  const checkOfflineLease = vi.fn().mockResolvedValue(undefined);
+  const session = {
+    getIdentity: vi.fn().mockResolvedValue({ id: "worker" }),
+    getPermissions: vi.fn().mockResolvedValue(permissions),
+    checkOfflineLease,
+  } as unknown as AuthSession;
+  const client = {
+    requestResponse: vi
+      .fn()
+      .mockRejectedValue(new TypeError("Failed to fetch")),
+  } as unknown as ApiClient;
+  const manager = createWorkspaceManager(session, client, "plugin-lease");
+  const workspace = await manager.open("/embedded");
+  try {
+    const collection = "offline_records";
+    await workspace.store.refreshManifest([
+      {
+        name: collection,
+        object: { name: collection, config: { fields: {} } } as never,
+        capability: "read-write",
+        schemaVersion: 1,
+      },
+    ]);
+    await workspace.store.applyPull(collection, {
+      documents: [
+        {
+          id: "case",
+          name: "Synced record",
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          _version: 1,
+        },
+      ],
+      cursor: "1",
+      hasMore: false,
+    });
+    const path = `/api/records/${collection}/case`;
+    await expect(workspace.canOpenOfflineScreen(collection)).resolves.toBe(
+      true,
+    );
+    expect(await (await workspace.offlineScreenTransport(path)).json()).toEqual(
+      {
+        data: expect.objectContaining({ name: "Synced record" }),
+      },
+    );
+    checkOfflineLease.mockRejectedValue(new Error("Expired"));
+    await expect(workspace.canOpenOfflineScreen(collection)).resolves.toBe(
+      false,
+    );
+    const expired = await workspace.offlineScreenTransport(path);
+    expect(expired.status).toBe(403);
+    expect(await expired.json()).toEqual({
+      error: "Offline access has expired.",
+    });
+    expect(checkOfflineLease).toHaveBeenLastCalledWith("worker");
+  } finally {
+    workspace.close();
+    await manager.clear();
+  }
+});
+
 it("unlocks revoked workspaces only after an authenticated tenant manifest succeeds", async () => {
   Object.defineProperty(navigator, "locks", {
     configurable: true,

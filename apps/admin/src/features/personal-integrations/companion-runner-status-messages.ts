@@ -83,4 +83,43 @@ export const companionRunnerStatusMessages = {
   "Copiar clave": ["Copiar clave", "Copy key", "Copiar chave"],
   "Revocar clave": ["Revocar clave", "Revoke key", "Revogar chave"],
   "Generar clave": ["Generar clave", "Generate key", "Gerar chave"],
+  "Dispositivos Linux": ["Dispositivos Linux", "Linux devices", "Dispositivos Linux"],
+  "Crea una credencial independiente para cada dispositivo Linux. El secreto solo se muestra una vez.": [
+    "Crea una credencial independiente para cada dispositivo Linux. El secreto solo se muestra una vez.",
+    "Create a separate credential for each Linux device. The secret is shown only once.",
+    "Crie uma credencial separada para cada dispositivo Linux. O segredo aparece apenas uma vez.",
+  ],
+  "No pudimos completar la operación con las credenciales de Linux.": [
+    "No pudimos completar la operación con las credenciales de Linux.",
+    "We could not complete the Linux credential operation.",
+    "Não foi possível concluir a operação com as credenciais Linux.",
+  ],
+  "Ya existe una credencial con ese nombre.": [
+    "Ya existe una credencial con ese nombre.",
+    "A credential with that name already exists.",
+    "Já existe uma credencial com esse nome.",
+  ],
+  "Guarda esta clave ahora": ["Guarda esta clave ahora", "Save this key now", "Guarde esta chave agora"],
+  "La clave de %{value} no volverá a mostrarse.": [
+    "La clave de %{value} no volverá a mostrarse.",
+    "The key for %{value} will not be shown again.",
+    "A chave de %{value} não será exibida novamente.",
+  ],
+  "Clave emitida": ["Clave emitida", "Issued key", "Chave emitida"],
+  "Nombre del dispositivo": ["Nombre del dispositivo", "Device name", "Nome do dispositivo"],
+  "Crear credencial": ["Crear credencial", "Create credential", "Criar credencial"],
+  "Credenciales activas": ["Credenciales activas", "Active credentials", "Credenciais ativas"],
+  "Cargando credenciales…": ["Cargando credenciales…", "Loading credentials…", "Carregando credenciais…"],
+  "Aún no hay dispositivos Linux registrados.": [
+    "Aún no hay dispositivos Linux registrados.",
+    "No Linux devices are registered yet.",
+    "Ainda não há dispositivos Linux registrados.",
+  ],
+  "Vence: %{value}": ["Vence: %{value}", "Expires: %{value}", "Expira: %{value}"],
+  Revocar: ["Revocar", "Revoke", "Revogar"],
+  "¿Revocar la credencial de Linux de %{value}?": [
+    "¿Revocar la credencial de Linux de %{value}?",
+    "Revoke the Linux credential for %{value}?",
+    "Revogar a credencial Linux de %{value}?",
+  ],
 } as const;

@@ -6,8 +6,11 @@ import { actorFromContext } from "../auth/middleware";
 import { SAVIA_READ_SCOPE, SAVIA_WRITE_SCOPE } from "../auth/oauth-resource";
 import { AuthenticationError } from "../auth/types";
 import {
+  createLinuxRunnerCredential,
   createRunnerCredential,
   isRunnerExecutionRequest,
+  listLinuxRunnerCredentials,
+  revokeLinuxRunnerCredential,
   revokeRunnerCredential,
 } from "./credentials";
 import {
@@ -330,6 +333,78 @@ const revokeCredential = createRoute({
   summary: "Revoke the signed-in account's Runner key",
   security: writeSecurity,
   responses: { 204: { description: "Key revoked" }, ...authResponses },
+});
+const linuxCredentialName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\u0000-\u001f\u007f]+$/);
+const linuxCredentials = createRoute({
+  method: "get",
+  path: root + "/linux-credentials",
+  tags: ["Companion Runner"],
+  summary: "List named Linux Runner credentials for the signed-in account",
+  security: readSecurity,
+  responses: {
+    200: response(
+      z.object({
+        data: z.array(
+          z.object({
+            id: z.uuid(),
+            name: linuxCredentialName,
+            expiresAt: z.iso.datetime(),
+            createdAt: z.iso.datetime(),
+          }),
+        ),
+      }),
+      "Named Linux device credentials without secret values",
+    ),
+    ...authResponses,
+  },
+});
+const createLinuxCredential = createRoute({
+  method: "post",
+  path: root + "/linux-credentials",
+  tags: ["Companion Runner"],
+  summary: "Create a named, independently revocable Linux Runner credential",
+  security: writeSecurity,
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.object({ name: linuxCredentialName }).strict(),
+        },
+      },
+    },
+  },
+  responses: {
+    201: response(
+      z.object({
+        id: z.uuid(),
+        name: linuxCredentialName,
+        expiresAt: z.iso.datetime(),
+        createdAt: z.iso.datetime(),
+        token: z.string(),
+      }),
+      "Linux device credential; token shown once",
+    ),
+    409: { description: "A Linux device already uses this name" },
+    ...authResponses,
+  },
+});
+const revokeLinuxCredential = createRoute({
+  method: "delete",
+  path: root + "/linux-credentials/{id}",
+  tags: ["Companion Runner"],
+  summary: "Revoke one named Linux Runner credential",
+  security: writeSecurity,
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    204: { description: "Linux device credential revoked" },
+    ...authResponses,
+  },
 });
 const enqueue = createRoute({
   method: "post",
@@ -990,6 +1065,31 @@ export function registerCompanionRunnerRoutes(
       .prepare("DELETE FROM companion_runner_presence WHERE principal_id = ?")
       .bind(owner)
       .run();
+    return context.body(null, 204);
+  });
+
+  app.openapi(linuxCredentials, async (context) => {
+    const owner = ownerFor(context, SAVIA_READ_SCOPE);
+    return context.json(
+      { data: await listLinuxRunnerCredentials(db, owner) },
+      200,
+    );
+  });
+
+  app.openapi(createLinuxCredential, async (context) => {
+    const owner = ownerFor(context, SAVIA_WRITE_SCOPE, true);
+    const { name } = context.req.valid("json");
+    context.header("Cache-Control", "private, no-store");
+    return context.json(
+      await createLinuxRunnerCredential(db, owner, name),
+      201,
+    );
+  });
+
+  app.openapi(revokeLinuxCredential, async (context) => {
+    const owner = ownerFor(context, SAVIA_WRITE_SCOPE, true);
+    const { id } = context.req.valid("param");
+    await revokeLinuxRunnerCredential(db, owner, id);
     return context.body(null, 204);
   });
 

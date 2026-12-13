@@ -258,6 +258,11 @@ export function createLocalSession(
   };
   return {
     login: (destination) => remote.login(destination),
+    checkOfflineLease: async (principalId) => {
+      const scope = await snapshot();
+      if (String(read(scope).identity.id) !== principalId)
+        throw new Error("La sesión cambió.");
+    },
     getAuthorizeUrl: () => remote.getAuthorizeUrl(),
     getAccessToken: () => remote.getAccessToken(),
     handleCallback: async () => {

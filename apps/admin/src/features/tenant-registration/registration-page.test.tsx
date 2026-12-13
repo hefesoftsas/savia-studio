@@ -99,6 +99,19 @@ it("checks password confirmation without sending the signup", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Las contraseñas no coinciden",
   );
+  const confirmation = screen.getByLabelText("Confirmar contraseña");
+  expect(confirmation).toHaveFocus();
+  expect(confirmation).toBeInvalid();
+  expect(confirmation).toHaveAccessibleDescription(
+    /Las contraseñas no coinciden/,
+  );
+  fireEvent.change(confirmation, { target: { value: "still-different" } });
+  expect(confirmation).toBeInvalid();
+  fireEvent.change(screen.getByLabelText("Contraseña"), {
+    target: { value: "still-different" },
+  });
+  expect(confirmation).toBeValid();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 it("lets a visitor correct a blank name without repeating verification", async () => {
   const fetchMock = vi

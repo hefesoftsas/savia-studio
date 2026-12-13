@@ -151,7 +151,10 @@ export function pluginRequestFor(
     path: string,
     method = "GET",
     data?: unknown,
-    options?: { responseType?: "blob" },
+    options?: {
+      responseType?: "blob";
+      headers?: { "Idempotency-Key": string };
+    },
   ): Promise<T> => {
     const url = `${apiBasePath}/api${path}`;
     if (data instanceof FormData || options?.responseType === "blob") {
@@ -182,7 +185,9 @@ export function pluginRequestFor(
     }
     switch (method) {
       case "POST":
-        return apiClient.post<T>(url, data);
+        return options?.headers
+          ? apiClient.post<T>(url, data, { headers: options.headers })
+          : apiClient.post<T>(url, data);
       case "PATCH":
         return apiClient.patch<T>(url, data);
       case "PUT":

@@ -29,7 +29,8 @@ const configuration = z.object({
 const submissionConfirmation = z.object({ accepted: z.literal(true) });
 type Configuration = z.infer<typeof configuration>;
 type ConfigurationResult =
-  { config: Configuration } | { unavailable: "disabled" | "temporary" };
+  | { config: Configuration }
+  | { unavailable: "disabled" | "temporary" };
 type Submission = {
   name: string;
   email: string;
@@ -117,6 +118,10 @@ export function RegistrationPage() {
         return;
       }
       if (password !== confirmation) {
+        const input = event.currentTarget.elements.namedItem(
+          "passwordConfirmation",
+        );
+        if (input instanceof HTMLInputElement) input.focus();
         setError("Passwords do not match.");
         return;
       }
@@ -193,6 +198,14 @@ export function RegistrationPage() {
       (uncertain && !pending
         ? "We could not confirm your request. Retry with the same details."
         : undefined));
+  const mismatch = formError === "Passwords do not match.";
+  function clearMismatch(event: FormEvent<HTMLInputElement>) {
+    const form = event.currentTarget.form;
+    if (!mismatch || !form) return;
+    const data = new FormData(form);
+    if (data.get("password") === data.get("passwordConfirmation"))
+      setError(undefined);
+  }
   const invalidName = formError === "Enter your name.";
   const loginUrl =
     config?.loginUrl.startsWith("/") && !config.loginUrl.startsWith("//")
@@ -311,6 +324,7 @@ export function RegistrationPage() {
                         required
                         minLength={12}
                         maxLength={128}
+                        onChange={clearMismatch}
                         aria-describedby="registration-password-hint"
                       />
                       <p
@@ -327,12 +341,28 @@ export function RegistrationPage() {
                       <Input
                         id="registration-confirmation"
                         name="passwordConfirmation"
+                        aria-invalid={mismatch || undefined}
+                        aria-describedby={
+                          mismatch
+                            ? "registration-confirmation-error"
+                            : undefined
+                        }
+                        onChange={clearMismatch}
                         type="password"
                         autoComplete="new-password"
                         required
                         minLength={12}
                         maxLength={128}
                       />
+                      {mismatch && (
+                        <p
+                          role="alert"
+                          id="registration-confirmation-error"
+                          className="text-sm text-destructive"
+                        >
+                          {t("Passwords do not match.")}
+                        </p>
+                      )}
                     </div>
                   </fieldset>
                   {!uncertain && (
@@ -365,7 +395,7 @@ export function RegistrationPage() {
                       </Button>
                     </div>
                   )}
-                  {formError && !invalidName && (
+                  {formError && !invalidName && !mismatch && (
                     <p role="alert" className="text-sm text-destructive">
                       {t(formError)}
                     </p>

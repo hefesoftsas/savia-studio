@@ -16,7 +16,7 @@ export type PluginHostRequest = <T>(
   path: string,
   method?: string,
   data?: unknown,
-  options?: { responseType?: "blob" },
+  options?: { responseType?: "blob"; headers?: { "Idempotency-Key": string } },
 ) => Promise<T>;
 
 export type PluginCollectionDefinition = Pick<
@@ -101,7 +101,7 @@ export type PluginCollection<TRecord, TInput = Partial<TRecord>> = {
     options?: PluginCollectionListOptions,
   ): Promise<PluginRecordPage<TRecord>>;
   get(id: string): Promise<TRecord>;
-  create(input: TInput): Promise<TRecord>;
+  create(input: TInput, options?: { idempotencyKey: string }): Promise<TRecord>;
   update(
     id: string,
     input: TInput,
@@ -141,11 +141,20 @@ export type PluginFile = {
   mime: string;
   size: number;
   version: number;
+  field?: string;
   created_at?: string;
 };
 export type PluginFiles = {
-  list(object: string, recordId: string): Promise<PluginFile[]>;
+  list(object: string, recordId: string, field?: string): Promise<PluginFile[]>;
   upload(object: string, recordId: string, file: File): Promise<PluginFile>;
+  replaceOnRecordUpdate?<TRecord>(
+    object: string,
+    recordId: string,
+    field: string,
+    file: File,
+    record: Record<string, unknown>,
+    version: number,
+  ): Promise<TRecord>;
   download(id: string): Promise<Blob>;
   remove(id: string, version: number): Promise<void>;
 };
@@ -157,6 +166,7 @@ export type PluginApi = {
       state: Record<string, string>,
       options?: { replace?: boolean },
     ): Promise<void>;
+    openScreen?(object: string, state?: Record<string, string>): Promise<void>;
     subscribe?(listener: (state: Record<string, string>) => void): () => void;
   };
   localRecords?: {
@@ -173,6 +183,7 @@ export type PluginApi = {
   /** Open Savia's native assistant using this extension's declared server action. */
   assistant?: {
     open(request: PluginAssistantOpenRequest): Promise<void>;
+    close?(): Promise<void>;
   };
   i18n?: {
     readonly locale: PluginLocale;
@@ -274,12 +285,15 @@ export function createPluginApi({
             )
           ).data;
         },
-        async create(input) {
+        async create(input, options) {
           return (
             await request<HostData<TRecord>>(
               `/records/${resource}`,
               "POST",
               input,
+              options
+                ? { headers: { "Idempotency-Key": options.idempotencyKey } }
+                : undefined,
             )
           ).data;
         },
@@ -341,6 +355,9 @@ export function createPluginApi({
     assistant: {
       open: async (value) => {
         await request(`${extensionPath}/assistant/open`, "POST", value);
+      },
+      close: async () => {
+        await request(`${extensionPath}/assistant/close`, "POST", {});
       },
     },
     access: {

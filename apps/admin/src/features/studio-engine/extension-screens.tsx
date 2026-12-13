@@ -22,6 +22,7 @@ export type ExtensionScreenInstallation = {
 
 export type StoreScreenDeclaration = {
   lookupFields?: string[];
+  offline?: boolean;
   object: string;
   view: string;
   hidden?: boolean;
@@ -30,6 +31,7 @@ export type StoreScreenDeclaration = {
 export type StoreScreenInstallation = ExtensionScreenInstallation & {
   store?: boolean;
   screens?: StoreScreenDeclaration[];
+  hasSettings?: boolean;
 };
 
 export type StoreScreenContribution = {
@@ -37,6 +39,7 @@ export type StoreScreenContribution = {
   object: string;
   view: string;
   hidden: boolean;
+  offline?: boolean;
 };
 
 /** Pantallas declaradas por plugins del store activos en el tenant. */
@@ -54,6 +57,7 @@ export function storeScreenContributions(
         object: screen.object,
         view: screen.view || "records",
         hidden: screen.hidden === true,
+        ...(screen.offline === true ? { offline: true } : {}),
       });
   }
   return contributions;

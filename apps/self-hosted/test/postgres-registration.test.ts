@@ -200,10 +200,74 @@ it.skipIf(!postgresTestUrl)(
             body: JSON.stringify({ email, password: body.password }),
           }),
         );
-        expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+        expect(signedIn.status).toBe(200);
         expect(signedIn.headers.get("set-cookie")).toContain(
           "savia.session_token",
         );
+        const sessionCookie = signedIn.headers
+          .getSetCookie()
+          .find((cookie) => cookie.includes("savia.session_token="));
+        if (!sessionCookie) throw new Error("Missing session cookie");
+        expect(/;\s*HttpOnly/i.test(sessionCookie)).toBe(true);
+        expect(/;\s*Secure/i.test(sessionCookie)).toBe(true);
+        expect(/;\s*SameSite=Lax/i.test(sessionCookie)).toBe(true);
+        const currentSession = async () => {
+          const result = await auth.fetch(
+            new Request(origin + "/api/auth/get-session", {
+              headers: { cookie: sessionCookie.split(";")[0] },
+            }),
+          );
+          expect(result.status).toBe(200);
+          return (await result.json()) as { user: { id: string } } | null;
+        };
+        const userId = (await currentSession())?.user.id;
+        expect(Boolean(userId)).toBe(true);
+        const post = (path: string, data: object) =>
+          auth.fetch(
+            new Request(origin + "/api/auth/" + path, {
+              method: "POST",
+              headers: { origin, "content-type": "application/json" },
+              body: JSON.stringify(data),
+            }),
+          );
+        const beforeRecovery = mail;
+        expect((await post("request-password-reset", { email })).status).toBe(
+          200,
+        );
+        await expect
+          .poll(() => mail !== beforeRecovery, { timeout: 15000 })
+          .toBe(true);
+        const link = mail!.text.match(/https?:\/\/[^\s]+/)?.[0];
+        if (!link) throw new Error("Missing synthetic recovery link");
+        const resetUrl = new URL(link);
+        const token =
+          resetUrl.searchParams.get("token") ??
+          resetUrl.pathname.split("/").filter(Boolean).at(-1);
+        const newPassword = crypto.randomUUID() + "Ab3!";
+        expect(
+          (await post("reset-password", { token, newPassword })).status,
+        ).toBe(200);
+        expect(
+          (
+            await post("reset-password", {
+              token,
+              newPassword: crypto.randomUUID() + "Cd7!",
+            })
+          ).ok,
+        ).toBe(false);
+        expect((await currentSession()) === null).toBe(true);
+        expect(
+          (await post("sign-in/email", { email, password: body.password })).ok,
+        ).toBe(false);
+        const recovered = await post("sign-in/email", {
+          email,
+          password: newPassword,
+        });
+        expect(recovered.status).toBe(200);
+        expect(
+          ((await recovered.json()) as { user: { id: string } }).user.id ===
+            userId,
+        ).toBe(true);
         const membership = await core
           .prepare(
             "SELECT role,is_active FROM identity_tenant_membership WHERE tenant_id=?",

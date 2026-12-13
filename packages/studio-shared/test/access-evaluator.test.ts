@@ -250,3 +250,19 @@ describe("scoped record permissions", () => {
     ).toBe(true);
   });
 });
+
+it("uses the canonical record ID even when editable data claims another ID", () => {
+  const p = policy([
+    grant({
+      predicate: { field: "$recordId", op: "in", values: [{ literal: "c1" }] },
+    }),
+  ]);
+  const read = (id: string, claimed: string) =>
+    decideRecord(p, "collection:clients", "read", {
+      ...record,
+      id,
+      values: { $recordId: claimed },
+    }).allowed;
+  expect(read("c1", "c2")).toBe(true);
+  expect(read("c2", "c1")).toBe(false);
+});

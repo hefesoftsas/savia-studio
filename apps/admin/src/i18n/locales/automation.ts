@@ -243,6 +243,16 @@ export const automationMessages = {
     "Plugin could not be loaded.",
     "Não foi possível carregar o plugin.",
   ],
+  "Connect to use this plugin action.": [
+    "Conéctate para realizar esta acción.",
+    "Connect to use this plugin action.",
+    "Conecte-se para realizar esta ação.",
+  ],
+  "Open this screen online before using it offline.": [
+    "Abre esta pantalla con conexión para poder consultarla sin red.",
+    "Open this screen online before using it offline.",
+    "Abra esta tela com conexão antes de usá-la sem internet.",
+  ],
   "Editor de %{value}": [
     "Editor de %{value}",
     "%{value} editor",

@@ -6,6 +6,14 @@ Last reviewed: 2026-11-05.
 
 Savia sends authenticated WebSocket change hints and reloads data through the normal authorized APIs. Messages never contain record bodies, credentials or notification contents. Platform administration uses the platform room; tenant data uses `tenant:<id>`; personal data uses a self-only `principal:<id>` room. Tenant 0 is the platform workspace, not a bypass for another tenant's authorization.
 
+When a ticket request returns HTTP 429, the admin client shares the server's
+retry deadline across rooms for the same client and session. Without a usable
+deadline the delay is 60 seconds. A small random delay spreads retries. Leaving
+a screen keeps the deadline in memory. A different account or a full page
+reload starts fresh. The first acknowledgement after the delay triggers one
+recovery read for subscribed consumers. This leaves server limits unchanged.
+Plugin list refresh on a browser online event is independent of this socket.
+
 Branding subscriptions wait for a valid dedicated tenant ID. An unresolved or
 failed tenant lookup must not fall back to tenant 0. On the shared platform host,
 only platform administrators request tenant-0 branding hints; regular accounts

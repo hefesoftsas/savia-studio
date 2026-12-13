@@ -63,6 +63,18 @@ it("idempotency replays the same create, rejects key reuse and unique collisions
   const first = (
     await json("/records/unique_item", "POST", { name: "Alpha" }, headers)
   ).data;
+  // A new rule must not act retroactively when an earlier receipt is retried.
+  await json("/automations", "POST", {
+    name: "Late rule",
+    object_name: "unique_item",
+    config: {
+      field: "name",
+      value: "Alpha",
+      title: "Retried record",
+      dueDays: 0,
+      owner: "Team",
+    },
+  });
   expect(
     (await json("/records/unique_item", "POST", { name: "Alpha" }, headers))
       .data.id,
@@ -75,6 +87,19 @@ it("idempotency replays the same create, rejects key reuse and unique collisions
     (await request("/records/unique_item", "POST", { name: " alpha " })).status,
   ).toBe(409);
   expect((await json("/records/unique_item")).total).toBe(1);
+  expect((await json(`/tasks?record=${first.id}`)).data).toHaveLength(0);
+  const peer = createStudioApp("demo", { principalId: "other-user" });
+  const replay = await peer.request(
+    "/api/records/unique_item",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ name: "Alpha" }),
+    },
+    platform.env,
+  );
+  expect(replay.status).toBe(409);
+  expect(await replay.text()).not.toContain(first.id);
 });
 it("replays an object creation receipt only for the same payload and incarnation", async () => {
   const name = "creation_receipt_item";

@@ -598,3 +598,80 @@ it("replaces pooled sockets and ignores old hints when the principal changes", a
   });
   expect(onEvent).not.toHaveBeenCalled();
 });
+
+it("shares the server deadline across rooms and remounts, then catches up once", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce({ status: 429, retryAt: Date.now() + 95000 })
+    .mockResolvedValue({ data: { room: "platform", ticket: "fresh" } });
+  const services = servicesWith(post);
+  const connected = vi.fn();
+  function Tenant() {
+    useRealtimeTopics({ tenantId: 1, topics: ["records"] });
+    return null;
+  }
+  const tree = (active: boolean) => (
+    <AppServicesProvider services={services}>
+      {active ? <Probe onConnected={connected} /> : <Tenant />}
+    </AppServicesProvider>
+  );
+  const { rerender } = render(tree(true));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  rerender(tree(false));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  rerender(tree(true));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(93999);
+  });
+  expect(post).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    for (let i = 0; i < 2; i++)
+      MockWebSocket.instances[0].onmessage?.({
+        data: JSON.stringify({ type: "connected" }),
+      });
+  });
+  expect(connected).toHaveBeenCalledExactlyOnceWith("recovered");
+});
+
+it("respects a short retry deadline and cancels the previous principal's cooldown", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce({ status: 429, retryAt: Date.now() + 3000 })
+    .mockRejectedValueOnce({ status: 429, retryAt: Date.now() + 90000 })
+    .mockResolvedValue({ data: { room: "platform", ticket: "fresh" } });
+  render(
+    <AppServicesProvider services={servicesWith(post)}>
+      <Probe />
+    </AppServicesProvider>,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2999);
+  });
+  expect(post).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    rotateSessionScope("principal-change");
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(90000);
+  });
+  expect(post).toHaveBeenCalledTimes(3);
+  expect(MockWebSocket.instances).toHaveLength(1);
+});

@@ -102,9 +102,9 @@ export const registrationMessages = {
     "Revise os campos e complete a verificação novamente.",
   ],
   "Initial access: Viewer": [
-    "Acceso inicial: Viewer",
+    "Acceso inicial de lectura",
     "Initial access: Viewer",
-    "Acesso inicial: Viewer",
+    "Acesso inicial de leitura",
   ],
   "Loading…": ["Cargando…", "Loading…", "Carregando…"],
 } as const satisfies MessageCatalog;

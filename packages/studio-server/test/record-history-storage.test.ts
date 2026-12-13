@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, expect, it } from "vitest";
 import { getPlatformProxy } from "wrangler";
-import { registerDialect } from "@savia/db/dialect";
+import { batchSerializationKey, registerDialect } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
 import {
   historyDatabase,
@@ -205,6 +205,7 @@ it("keeps a PostgreSQL lock after nested comments ahead of the actor context", a
   const postgres = {
     prepare,
     async batch(statements: ReturnType<typeof prepare>[]) {
+      expect(batchSerializationKey(statements)).toBe("studio:history:t");
       batches.push(statements.map(({ sql }) => sql));
       return statements.map(() => ({ results: [] }));
     },

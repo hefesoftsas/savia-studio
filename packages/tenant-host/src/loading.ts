@@ -39,7 +39,7 @@ html.dark .savia-loading { background: #171717; color: #a3a3a3; }
 `;
 
 /** Constant markup also works before React or authentication scripts are ready. */
-export const saviaLoadingHtml = `<main class="savia-loading" role="status" aria-label="${SAVIA_LOADING_MESSAGE}" data-oauth-loading hidden>
+export const saviaLoadingHtml = `<div class="savia-loading" role="status" aria-label="${SAVIA_LOADING_MESSAGE}" data-oauth-loading hidden>
   <span class="savia-loading-mark"><span class="savia-ring savia-ring-cover" aria-hidden="true"></span><img src="${SAVIA_LOADING_LOGO}" alt="" width="64" height="64"></span>
   <p>${SAVIA_LOADING_MESSAGE}</p>
-</main>`;
+</div>`;

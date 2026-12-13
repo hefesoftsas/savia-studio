@@ -1,5 +1,9 @@
-import { dialectFor, inheritDialect } from "@savia/db/dialect";
-import { inheritAccessPolicy } from "./access-authorization";
+import {
+  dialectFor,
+  inheritDialect,
+  serializeBatchOn,
+} from "@savia/db/dialect";
+import { databaseIdentity, inheritAccessPolicy } from "./access-authorization";
 
 export type RecordHistoryActor = {
   kind: "user" | "workflow" | "public-form" | "system";
@@ -7,6 +11,35 @@ export type RecordHistoryActor = {
   causeId?: string;
 };
 
+// History writes share one context row per tenant. Queue them before taking
+// a PostgreSQL connection so independent readers and tenants can still run.
+// The PostgreSQL adapter takes the matching cross-process lock before BEGIN.
+const writeTails = new WeakMap<object, Map<string, Promise<void>>>();
+async function withHistorySlot<T>(
+  db: D1Database,
+  tenant: string,
+  write: () => Promise<T>,
+) {
+  const key = databaseIdentity(db);
+  let tails = writeTails.get(key);
+  if (!tails) {
+    tails = new Map();
+    writeTails.set(key, tails);
+  }
+  const previous = tails.get(tenant);
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  tails.set(tenant, current);
+  if (previous) await previous;
+  try {
+    return await write();
+  } finally {
+    release();
+    if (tails.get(tenant) === current) tails.delete(tenant);
+  }
+}
 const historySources = new WeakMap<D1Database, D1Database>();
 
 function sqlStatementStart(sql: string, postgres: boolean): number {
@@ -77,18 +110,27 @@ export function historyDatabase(
       )
     )
       return db.batch<T>(raw);
-    const result = await db.batch<T>([
-      ...raw.slice(0, lockPrefix),
-      db
-        .prepare(
-          "INSERT INTO studio_record_history_context(tenant_id,actor_kind,actor_id,cause_id) VALUES (?,?,?,?)",
-        )
-        .bind(tenant, actor.kind, actor.id, actor.causeId ?? null),
-      ...raw.slice(lockPrefix),
-      db
-        .prepare("DELETE FROM studio_record_history_context WHERE tenant_id=?")
-        .bind(tenant),
-    ]);
+    const context = db
+      .prepare(
+        "INSERT INTO studio_record_history_context(tenant_id,actor_kind,actor_id,cause_id) VALUES (?,?,?,?)",
+      )
+      .bind(tenant, actor.kind, actor.id, actor.causeId ?? null);
+    const write = () =>
+      db.batch<T>([
+        ...raw.slice(0, lockPrefix),
+        postgres
+          ? serializeBatchOn(context, "studio:history:" + tenant)
+          : context,
+        ...raw.slice(lockPrefix),
+        db
+          .prepare(
+            "DELETE FROM studio_record_history_context WHERE tenant_id=?",
+          )
+          .bind(tenant),
+      ]);
+    const result = postgres
+      ? await withHistorySlot(db, tenant, write)
+      : await write();
     return [
       ...result.slice(0, lockPrefix),
       ...result.slice(lockPrefix + 1, -1),

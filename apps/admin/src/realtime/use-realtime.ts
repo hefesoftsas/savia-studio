@@ -4,7 +4,11 @@ import {
   getSessionReadsPaused,
   useSessionReadsPaused,
 } from "@/auth/logout-progress";
-import { useSessionGeneration } from "@/auth/session-scope";
+import { retryDeadlineFromError } from "@/api/retry-after";
+import {
+  getSessionGeneration,
+  useSessionGeneration,
+} from "@/auth/session-scope";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useOnlineStatus } from "@/offline/use-online-status";
 
@@ -51,10 +55,12 @@ function isChangeEvent(message: unknown): message is RealtimeChangeEvent {
   );
 }
 
+type RoomAck = RealtimeConnectionReason | "after-limit";
+
 type Listener = {
   topics: string[];
   status: (status: RealtimeStatus) => void;
-  connected: (reason: RealtimeConnectionReason) => void;
+  connected: (reason: RoomAck) => void;
   event: (event: RealtimeChangeEvent) => void;
 };
 type SharedRoom = {
@@ -68,6 +74,12 @@ type SharedRoom = {
   dispose?: () => void;
 };
 const connections = new WeakMap<ApiClient, Map<string, SharedRoom>>();
+// The API limits realtime tickets by principal, across all rooms. Keep the
+// deadline after the last listener leaves, without persisting account data.
+const ticketLimits = new WeakMap<
+  ApiClient,
+  { generation: number; until: number }
+>();
 const PERSONAL_TOPICS = new Set([
   "notifications",
   "personal-integrations",
@@ -192,11 +204,13 @@ function connectRoom(
   tenantId: number | undefined,
   topicsKey: string,
   setStatus: (status: RealtimeStatus) => void,
-  onConnected: (reason: RealtimeConnectionReason) => void,
+  onConnected: (reason: RoomAck) => void,
   onEvent: (event: RealtimeChangeEvent) => void,
   initialReason: RealtimeConnectionReason,
 ): () => void {
   const scope = new AbortController();
+  const generation = getSessionGeneration();
+  let delayedByLimit = false;
   const stopped = () => scope.signal.aborted || getSessionReadsPaused();
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -218,6 +232,19 @@ function connectRoom(
   const connect = async () => {
     if (stopped()) return;
     setStatus("connecting");
+    const limit = ticketLimits.get(apiClient);
+    if (limit?.generation === generation && limit.until > Date.now()) {
+      delayedByLimit = true;
+      const remaining = limit.until - Date.now();
+      retryTimer = setTimeout(
+        () => void connect(),
+        Math.min(
+          2_147_483_647,
+          remaining + Math.random() * Math.min(1000, remaining / 10),
+        ),
+      );
+      return;
+    }
     let ticket: TicketResponse;
     try {
       ticket = await apiClient.post<TicketResponse>(
@@ -237,7 +264,24 @@ function connectRoom(
         setStatus("unavailable");
         return;
       }
-      if (status === 429) backoffMs = MAX_BACKOFF_MS;
+      if (status === 429) {
+        const prior = ticketLimits.get(apiClient);
+        const deadline = retryDeadlineFromError(error);
+        const now = Date.now();
+        const until =
+          deadline !== undefined && deadline > now
+            ? deadline
+            : now + MAX_BACKOFF_MS;
+        ticketLimits.set(apiClient, {
+          generation,
+          until: Math.max(
+            until,
+            prior?.generation === generation ? prior.until : 0,
+          ),
+        });
+        void connect();
+        return;
+      }
       scheduleRetry();
       return;
     }
@@ -271,7 +315,14 @@ function connectRoom(
         setStatus("live");
         if (!acknowledged) {
           acknowledged = true;
-          onConnected(connectedBefore ? "recovered" : initialReason);
+          onConnected(
+            delayedByLimit
+              ? "after-limit"
+              : connectedBefore
+                ? "recovered"
+                : initialReason,
+          );
+          delayedByLimit = false;
           connectedBefore = true;
         }
         return;
@@ -357,11 +408,15 @@ export function useRealtimeTopics({
           acknowledgedScope.current.scope === scope;
         // A surviving listener returning online is a recovery even if the
         // room was disposed while offline. A new read scope starts fresh.
-        const effective = sameScope
-          ? reason === "initial"
+        // A delayed first ticket also missed changes after the initial read.
+        const effective =
+          reason === "after-limit"
             ? "recovered"
-            : reason
-          : "initial";
+            : sameScope
+              ? reason === "initial"
+                ? "recovered"
+                : reason
+              : "initial";
         acknowledgedScope.current = { apiClient, scope };
         callbacks.current.onConnected?.(effective);
       },

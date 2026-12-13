@@ -1,3 +1,4 @@
+import { isOfflineError } from "./offline/offline-error";
 import { RequestResultClient } from "./api/request-result-client";
 import { ApiClient } from "./api/api-client";
 import { AssistantConfigurationClient } from "./api/assistant-configuration-client";
@@ -21,6 +22,7 @@ import {
 import { createReactAdminAuthProvider } from "./auth/react-admin-auth-provider";
 import { createLocalSession } from "./local-data/session";
 import { createWorkspaceManager } from "./local-data/workspaces";
+import { clearOfflineStoreScreens } from "./features/studio-engine/offline-store-screen";
 import { createAdminQueryClient } from "./queries/query-policy";
 import { clearStudioQueryCache } from "@/features/studio-engine/studio-query-cache";
 import { clearAllSaviaRequestSnapshots } from "@/features/savia-request/savia-request-cache";
@@ -61,7 +63,7 @@ export function createAppServices(
     clearAllSaviaRequestSnapshots();
     clearCachedTenantOptions();
     try {
-      await localData.clear();
+      await Promise.all([localData.clear(), clearOfflineStoreScreens()]);
     } finally {
       // No asynchronous work after clearing mounted auth queries: the logout
       // hook must be able to redirect before a fresh auth check logs out again.
@@ -75,6 +77,8 @@ export function createAppServices(
       onLogout: clearOfflineData,
       canAccessCrm: async () => {
         const data = await fetchTenantWorkspaces(apiClient);
+        let unreachable = 0;
+        let networkError: unknown;
         for (const tenant of data) {
           const scope = `tenant:${tenant.tenantId}`;
           try {
@@ -84,8 +88,19 @@ export function createAppServices(
               "/v1/access-control/effective?scope=" + encodeURIComponent(scope),
             );
             if (policy.grants.some((g) => g.action === "read")) return true;
-          } catch {}
+          } catch (error) {
+            if (
+              isOfflineError(error) &&
+              !(error as { status?: number }).status
+            ) {
+              unreachable++;
+              networkError = error;
+            }
+          }
         }
+        // Preserve the query's last decision only when no workspace answered.
+        // A fresh session has no decision to reuse. Any denial fails closed.
+        if (unreachable && unreachable === data.length) throw networkError;
         return false;
       },
     }),

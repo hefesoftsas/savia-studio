@@ -214,8 +214,9 @@ export function sanitizeAssistantCopy(value: string, max: number): string {
 
 export type StoreMcpCatalogAction = {
   id: string;
-  kind: "simulation" | "http";
+  kind: "simulation" | "http" | "record-read";
   method?: string;
+  assistantActionId?: string;
   label: string;
   summary: string;
 };
@@ -227,7 +228,12 @@ export function storeMcpActions(
 ): StoreMcpCatalogAction[] {
   const actions: StoreMcpCatalogAction[] = [];
   for (const action of config.actions) {
-    if (action.kind !== "simulation" && action.kind !== "http") continue;
+    if (
+      action.kind !== "simulation" &&
+      action.kind !== "http" &&
+      action.kind !== "record-read"
+    )
+      continue;
     if (!("mcp" in action) || !action.mcp) continue;
     if (action.kind === "http" && action.request.method !== "GET") continue;
     const label = sanitizeAssistantCopy(
@@ -240,6 +246,9 @@ export function storeMcpActions(
       id: action.id,
       kind: action.kind,
       ...(action.kind === "http" ? { method: action.request.method } : {}),
+      ...(action.kind === "record-read" && action.assistantActionId
+        ? { assistantActionId: action.assistantActionId }
+        : {}),
       label,
       summary,
     });
@@ -256,6 +265,44 @@ export const storeSimulationActionSchema = z
     mcp: storeMcpSchema.optional(),
   })
   .strict();
+
+/** Read one existing record through the host's actor-scoped ACL. */
+export const storeRecordReadActionSchema = z
+  .object({
+    id: solutionIdSchema,
+    kind: z.literal("record-read"),
+    object: identifier,
+    fields: z.array(identifier).min(1).max(40),
+    assistantActionId: solutionIdSchema.optional(),
+    mcp: storeMcpSchema,
+  })
+  .strict()
+  .superRefine((action, ctx) => {
+    if (new Set(action.fields).size !== action.fields.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["fields"],
+        message: "La proyección contiene campos duplicados.",
+      });
+    if (
+      action.fields.some((field) =>
+        [
+          "id",
+          "created_at",
+          "updated_at",
+          "deleted_at",
+          "created_by",
+          "_version",
+        ].includes(field),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["fields"],
+        message: "La proyección solo puede incluir campos de datos.",
+      });
+  });
+export type StoreRecordReadAction = z.infer<typeof storeRecordReadActionSchema>;
 
 /**
  * Delegación a una acción compilada del release (p. ej. `service.quotes`
@@ -455,6 +502,7 @@ export type StoreRecordMonitor = z.infer<typeof storeRecordMonitorSchema>;
 
 export const storeActionSchema = z.union([
   storeSimulationActionSchema,
+  storeRecordReadActionSchema,
   storeDelegatedActionSchema,
   storeMcpActionSchema,
   z.lazy(() => storeHttpActionSchema),
@@ -558,6 +606,7 @@ const storeCollectionScreenSchema = z
     icon: screenNavigationIconSchema.optional(),
     view: z.string().trim().min(1).max(100).default("records"),
     hidden: z.boolean().default(false),
+    offline: z.boolean().optional(),
   })
   .strict();
 
@@ -827,6 +876,30 @@ export const storeJsonSchema = z
       namedScreenPaths.add(screen.path);
     }
 
+    const assistantActionAliases = new Set<string>();
+    for (const [index, action] of config.actions.entries()) {
+      if (action.kind !== "record-read") continue;
+      if (!config.screens.some((screen) => screen.object === action.object))
+        ctx.addIssue({
+          code: "custom",
+          path: ["actions", index, "object"],
+          message: "La lectura debe apuntar a una colección mostrada por una pantalla declarada.",
+        });
+      if (!action.assistantActionId) continue;
+      if (config.actions.some((candidate) => candidate.id === action.assistantActionId))
+        ctx.addIssue({
+          code: "custom",
+          path: ["actions", index, "assistantActionId"],
+          message: "El alias del asistente no puede coincidir con una acción declarada.",
+        });
+      if (assistantActionAliases.has(action.assistantActionId))
+        ctx.addIssue({
+          code: "custom",
+          path: ["actions", index, "assistantActionId"],
+          message: "El alias del asistente está duplicado.",
+        });
+      assistantActionAliases.add(action.assistantActionId);
+    }
     const monitorIds = new Set<string>();
     for (const [index, monitor] of config.monitors.entries()) {
       if (monitorIds.has(monitor.id))
@@ -960,11 +1033,12 @@ export const storeJsonSchema = z
             });
         }
       }
-      // El asistente solo expone acciones de lectura declaradas
-      // (simulation o http GET con bloque mcp; delegate y savia-request
-      // no admiten mcp por sus esquemas estrictos).
+      // El asistente solo expone acciones de lectura declaradas. Las
+      // acciones delegadas y savia-request no admiten MCP.
       const mcp =
-        action.kind === "simulation" || action.kind === "http"
+        action.kind === "simulation" ||
+        action.kind === "http" ||
+        action.kind === "record-read"
           ? action.mcp
           : undefined;
       if (

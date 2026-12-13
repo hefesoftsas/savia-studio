@@ -67,6 +67,7 @@ it("loads provider history, leaves the seed in the composer, then sends and rend
   const composer = screen.getByLabelText("Message") as HTMLTextAreaElement;
   await waitFor(() => expect(invoke).toHaveBeenCalledWith({ method: "load" }));
   expect(composer.value).toBe("Check this tender");
+  expect(composer.maxLength).toBe(8000);
   expect(invoke).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
 
@@ -561,3 +562,82 @@ it("generates an advertised document without replacing chat history or its draft
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+it("matches the record API message limit and waits for IME composition", async () => {
+  const invoke = vi.fn(async () => ({
+    conversationId: "record-chat",
+    revision: 0,
+    messages: [],
+  }));
+  const provider: PluginAssistantProvider = {
+    sessionId: "record",
+    title: "Case",
+    actionId: "case-assistant",
+    context: { conversationMode: "record" },
+    invoke,
+    close: vi.fn(),
+  };
+  render(
+    <ExternalAssistantConversation provider={provider} onReturn={() => {}} />,
+  );
+  await screen.findByText("Ask a question about this workspace item.");
+  const field = screen.getByLabelText("Message") as HTMLTextAreaElement;
+  expect(field.maxLength).toBe(2000);
+  fireEvent.change(field, { target: { value: "Case" } });
+  expect(screen.getByText("4 / 2000")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it.each(["retry", "edit", "stale"])(
+  "handles a failed record question without losing context: %s",
+  async (mode) => {
+    const state = {
+      conversationId: "record-chat",
+      revision: 1,
+      messages: [
+        { id: "q", role: "user" as const, text: "What is ready?" },
+        { id: "a", role: "assistant" as const, text: "Three documents." },
+      ],
+    };
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(state)
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Request failed"), {
+          status: mode === "stale" ? 409 : 502,
+        }),
+      )
+      .mockResolvedValueOnce({ ...state, revision: 2 });
+    const provider: PluginAssistantProvider = {
+      sessionId: "record",
+      title: "Case",
+      actionId: "case-assistant",
+      context: { conversationMode: "record" },
+      invoke,
+      close: vi.fn(),
+    };
+    render(
+      <ExternalAssistantConversation provider={provider} onReturn={() => {}} />,
+    );
+    await screen.findByText("Three documents.");
+    const input = screen.getByLabelText("Message");
+    fireEvent.change(input, { target: { value: "What should I review?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("alert");
+    expect(input).toHaveValue("What should I review?");
+    if (mode === "edit") {
+      fireEvent.change(input, { target: { value: "A different question" } });
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(invoke).toHaveBeenCalledTimes(2);
+      return;
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+    expect(invoke.mock.calls[2][0]).toEqual(
+      mode === "retry" ? invoke.mock.calls[1][0] : { method: "load" },
+    );
+    expect(input).toHaveValue(mode === "retry" ? "" : "What should I review?");
+    if (mode === "retry") expect(input).toHaveFocus();
+  },
+);

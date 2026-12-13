@@ -305,10 +305,23 @@ export function StudioTenantCredentialsSection({
       onRetry={() => void workspaces.refetch()}
     />
   );
+  const requestedTab = searchParams.get("tab") ?? "global";
+  const selectTab = (tab: string) => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("tab", tab);
+      if (tenant) next.set("tenantId", String(tenant.tenantId));
+      return next;
+    });
+  };
 
   if (loadingTenants) {
     return (
-      <Tabs defaultValue="global" className="credentials-tabs">
+      <Tabs
+        value="global"
+        onValueChange={selectTab}
+        className="credentials-tabs"
+      >
         <TabsList className="credentials-tabs-list">
           <CredentialTab
             value="global"
@@ -401,7 +414,11 @@ export function StudioTenantCredentialsSection({
             </select>
           </label>
         ) : null}
-        <Tabs defaultValue="global" className="credentials-tabs">
+        <Tabs
+          value="global"
+          onValueChange={selectTab}
+          className="credentials-tabs"
+        >
           <TabsList className="credentials-tabs-list">
             <CredentialTab
               value="global"
@@ -476,7 +493,8 @@ export function StudioTenantCredentialsSection({
         item.connection?.authType !== "none" &&
         !item.hasSecret,
     ) ?? [];
-  const requestedTab = searchParams.get("tab") ?? "global";
+  const tenantTools = true;
+  const isPlatformWorkspace = tenant.tenantId === 0;
   const activeTab = [
     "global",
     "integrations",
@@ -692,14 +710,7 @@ export function StudioTenantCredentialsSection({
       )}
       <Tabs
         value={activeTab}
-        onValueChange={(tab) => {
-          setSearchParams((previous) => {
-            const next = new URLSearchParams(previous);
-            next.set("tab", tab);
-            next.set("tenantId", String(tenant.tenantId));
-            return next;
-          });
-        }}
+        onValueChange={selectTab}
         className="credentials-tabs"
       >
         <TabsList className="credentials-tabs-list">

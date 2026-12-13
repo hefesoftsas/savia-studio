@@ -53,10 +53,17 @@ export function writePluginRoute(
   href: string,
   pluginId: string,
   state: unknown,
+  screenObject?: string,
 ): URL {
   const value = parseState(state);
   const { url, route, hashRouting } = routeUrl(href);
   const prefix = `plugin.${pluginId}.`;
+  if (screenObject) {
+    const tenantId = route.searchParams.get("tenantId");
+    route.search = "";
+    if (tenantId !== null) route.searchParams.set("tenantId", tenantId);
+    route.searchParams.set("object", screenObject);
+  }
   for (const key of [...route.searchParams.keys()])
     if (key.startsWith(prefix) && keyPattern.test(key.slice(prefix.length)))
       route.searchParams.delete(key);

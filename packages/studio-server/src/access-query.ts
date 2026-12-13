@@ -80,6 +80,17 @@ export function compileAccessWhere(
       bindings.push(typeof literal === "boolean" ? Number(literal) : literal);
       return `(${kind} IN (${types}) AND ${expr} ${op === "IS" ? dialect.nullSafeEqual : op} ?)`;
     };
+    // A record allowlist uses one parameter per group even on D1.
+    if (p.field === "$recordId" && p.op === "in" && expr === "id") {
+      const ids = p.values
+        .map(value)
+        .filter((id): id is string => typeof id === "string");
+      if (!ids.length) return "1=0";
+      bindings.push(JSON.stringify(ids));
+      return dialect.name === "postgres"
+        ? "id IN (SELECT jsonb_array_elements_text(?::jsonb))"
+        : "id IN (SELECT value FROM json_each(?))";
+    }
     if (p.op === "in")
       return p.values.length
         ? "(" + p.values.map((v) => compare(v, "IS")).join(" OR ") + ")"

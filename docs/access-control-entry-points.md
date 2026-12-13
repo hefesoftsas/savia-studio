@@ -2,6 +2,18 @@
 
 Status: scoped native enforcement implemented. Unsupported adapter, generated request-page, configuration and extension paths retain protected legacy authorization and are not delegable by custom CRM roles. See [permissions.md](permissions.md) for supported actions and rollout constraints.
 
+Server-generated native read predicates can use `$recordId` to restrict a
+grant to a set of records. The evaluator reads the immutable record ID and
+the SQL compiler binds each group of IDs as a JSON array before pagination.
+An editable field cannot override this value. The internal operand does not
+add a field to the custom grant editor.
+
+Admin checks the Studio route against effective read grants. If every
+workspace policy request fails at the network layer, the current session's
+query keeps its last route decision. A cold query has no access to reuse.
+A denial without another granting workspace closes the route. API record
+and action policies remain authoritative for each request.
+
 | Entry point                            | Current owner / guard                                | Required policy boundary                                      |
 | -------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------- |
 | Tenant Studio and published aliases    | routes/studio.ts; manager or shared-collection check | Active tenant, collection/action, rows and fields             |

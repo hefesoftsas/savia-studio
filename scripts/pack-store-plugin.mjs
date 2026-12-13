@@ -112,9 +112,26 @@ function assertStoreJson(store) {
       typeof action.tool === "string" &&
       action.mapping &&
       typeof action.mapping.idField === "string";
-    if (!simulation && !delegation && !http && !saviaRequest && !mcp) {
+    const recordRead =
+      action?.kind === "record-read" &&
+      typeof action.id === "string" &&
+      typeof action.object === "string" &&
+      Array.isArray(action.fields) &&
+      action.fields.length > 0 &&
+      action.fields.length <= 40 &&
+      action.fields.every((field) => typeof field === "string") &&
+      typeof action.mcp?.label === "string" &&
+      typeof action.mcp?.summary === "string";
+    if (
+      !recordRead &&
+      !simulation &&
+      !delegation &&
+      !http &&
+      !saviaRequest &&
+      !mcp
+    ) {
       fail(
-        "store.json solo soporta acciones simulation, delegate, http, mcp o savia-request declarativas.",
+        "store.json solo soporta acciones record-read, simulation, delegate, http, mcp o savia-request declarativas.",
       );
     }
     if (

@@ -47,9 +47,11 @@ export function matchesPredicate(
   const left =
     predicate.field === "$createdBy"
       ? record.createdBy
-      : Object.hasOwn(record.values, predicate.field)
-        ? (record.values[predicate.field] ?? null)
-        : null;
+      : predicate.field === "$recordId"
+        ? record.id
+        : Object.hasOwn(record.values, predicate.field)
+          ? (record.values[predicate.field] ?? null)
+          : null;
   if (predicate.op === "in")
     return predicate.values.some((v) => left === operand(v, policy));
   const right = operand(predicate.value, policy);

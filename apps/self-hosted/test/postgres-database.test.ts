@@ -1,3 +1,4 @@
+import { serializeBatchOn } from "@savia/db/dialect";
 import { describe, expect, it } from "vitest";
 import { inspect } from "node:util";
 import { postgresParameters } from "../src/postgres/parameters";
@@ -94,6 +95,49 @@ describe.skipIf(!postgresTestUrl && !postgresTestsRequired)(
         ).rejects.toThrow(/safe integer/);
         await expect(insert.run()).rejects.toThrow(/binding/);
         await expect(db.prepare("SELECT 1; SELECT 2").all()).rejects.toThrow();
+      }));
+    it("serializes marked writes across pools before the first snapshot and releases on rollback", async () =>
+      withPostgresFixture(async (db, url) => {
+        const other = openPostgresDatabase({
+          connectionString: url,
+          schema: "savia_core",
+          maxConnections: 1,
+        });
+        try {
+          await db.exec("CREATE TABLE counter(n integer)");
+          await db.exec("INSERT INTO counter VALUES (0)");
+          const update = (pool: typeof db) =>
+            pool.batch([
+              pool.prepare("SELECT n FROM counter"),
+              pool.prepare("SELECT pg_sleep(0.025)"),
+              serializeBatchOn(
+                pool.prepare("UPDATE counter SET n=n+1"),
+                "tenant:a",
+              ),
+            ]);
+          await Promise.all([update(db), update(other)]);
+          expect(await db.prepare("SELECT n FROM counter").first("n")).toBe(2);
+          await expect(
+            other.batch([
+              serializeBatchOn(other.prepare("SELECT 1/0"), "tenant:a"),
+            ]),
+          ).rejects.toThrow();
+          expect(
+            await other
+              .prepare(
+                "SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'",
+              )
+              .first("n"),
+          ).toBe(0);
+          await expect(
+            db.batch([
+              serializeBatchOn(db.prepare("SELECT 1"), "a"),
+              serializeBatchOn(db.prepare("SELECT 2"), "b"),
+            ]),
+          ).rejects.toThrow(/Conflicting batch/);
+        } finally {
+          await other.close();
+        }
       }));
     it("isolates concurrent batches, rolls back failure and rejects foreign statements", async () =>
       withPostgresFixture(async (db, url) => {

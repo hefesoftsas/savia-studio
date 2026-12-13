@@ -46,6 +46,13 @@ const catalog = {
           label: "[custom.demo/eco] Eco",
           summary: "Devuelve un eco.",
         },
+        {
+          id: "case-summary",
+          kind: "record-read",
+          assistantActionId: "case-assistant",
+          label: "[custom.demo/case-summary] Resumen",
+          summary: "Lee campos permitidos de un expediente.",
+        },
       ],
     },
   ],
@@ -72,6 +79,12 @@ async function startApi(): Promise<{
         payload = {
           data: { run: { status: "succeeded" }, output: { eco: 1 } },
         };
+      } else if (
+        request.url ===
+        "/v1/studio/0/api/extensions/custom.demo/record-reads/case-summary"
+      ) {
+        expect(JSON.parse(body)).toEqual({ input: { recordId: "case-123" } });
+        payload = { data: { output: { stage: "generated" } } };
       }
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(payload));
@@ -118,6 +131,12 @@ describe("store assistant tools", () => {
         input: { mensaje: "hola" },
       });
       expect(result.structuredContent).toEqual({ eco: 1 });
+      const caseSummary = await client.callTool("savia_store_execute", {
+        pluginId: "custom.demo",
+        actionId: "case-summary",
+        input: { recordId: "case-123" },
+      });
+      expect(caseSummary.structuredContent).toEqual({ stage: "generated" });
       expect(requests).toContain("GET /v1/assistant/active-tenant");
       expect(requests).toContain(
         "POST /v1/studio/0/api/extensions/custom.demo/actions/eco",

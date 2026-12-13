@@ -791,11 +791,23 @@ describe("mcp declarativo y saneado", () => {
     output: { ok: true },
     mcp: { label: "Eco", summary: "Devuelve un eco de demostración." },
   };
+  const recordRead = {
+    id: "record-summary",
+    kind: "record-read",
+    object: "work_items",
+    fields: ["state", "category"],
+    assistantActionId: "item-assistant",
+    mcp: {
+      label: "Record summary",
+      summary: "Reads structured record fields by ID.",
+    },
+  };
 
-  it("acepta mcp en simulation y http GET.", () => {
+  it("acepta mcp en simulation, actor-scoped record read y http GET.", () => {
     const parsed = storeJsonSchema.parse({
       format: "savia.store",
       formatVersion: 1,
+      screens: [{ object: "work_items", view: "records" }],
       connectors: [
         {
           id: "demo",
@@ -806,6 +818,7 @@ describe("mcp declarativo y saneado", () => {
       ],
       actions: [
         simulation,
+        recordRead,
         {
           id: "estado",
           kind: "http",
@@ -824,6 +837,13 @@ describe("mcp declarativo y saneado", () => {
         summary: "Devuelve un eco de demostración.",
       },
       {
+        id: "record-summary",
+        kind: "record-read",
+        assistantActionId: "item-assistant",
+        label: "[custom.demo/record-summary] Record summary",
+        summary: "Reads structured record fields by ID.",
+      },
+      {
         id: "estado",
         kind: "http",
         method: "GET",
@@ -831,6 +851,53 @@ describe("mcp declarativo y saneado", () => {
         summary: "Lee el estado del servicio.",
       },
     ]);
+  });
+
+  it("rejects duplicate projection fields in record-read actions.", () => {
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens: [{ object: "work_items", view: "records" }],
+        actions: [{ ...recordRead, fields: ["state", "state"] }],
+      }),
+    ).toThrow(/duplicados/);
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens: [{ object: "work_items", view: "records" }],
+        actions: [{ ...recordRead, fields: ["id"] }],
+      }),
+    ).toThrow(/campos de datos/);
+  });
+
+  it("requires a declared screen and unique non-shadowing assistant aliases.", () => {
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        actions: [recordRead],
+      }),
+    ).toThrow(/pantalla declarada/);
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens: [{ object: "work_items", view: "records" }],
+        actions: [recordRead, { ...recordRead, id: "other" }],
+      }),
+    ).toThrow(/alias del asistente/);
+    expect(() =>
+      storeJsonSchema.parse({
+        format: "savia.store",
+        formatVersion: 1,
+        screens: [{ object: "work_items", view: "records" }],
+        actions: [
+          { ...recordRead, assistantActionId: "record-summary" },
+        ],
+      }),
+    ).toThrow(/coincidir con una acción declarada/);
   });
 
   it("rechaza mcp en POST http y texto con instrucciones.", () => {

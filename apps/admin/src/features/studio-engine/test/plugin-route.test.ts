@@ -22,6 +22,20 @@ describe("plugin URL state", () => {
       ),
     ).toEqual({});
   });
+  it("opens the destination screen within the current workspace", () => {
+    const url = writePluginRoute(
+      href + "&view=edit&record=old",
+      "sample.plugin",
+      { tab: "search" },
+      "tenders",
+    );
+    const params = new URL(url.hash.slice(1), url.origin).searchParams;
+    expect(Object.fromEntries(params)).toEqual({
+      tenantId: "12",
+      object: "tenders",
+      "plugin.sample.plugin.tab": "search",
+    });
+  });
   it("also preserves path routing and query parameters", () => {
     const url = writePluginRoute(
       "https://savia.test/studio?tenantId=12#anchor",

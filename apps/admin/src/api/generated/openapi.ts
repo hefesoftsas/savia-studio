@@ -958,6 +958,172 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/companion/runner/linux-credentials": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List named Linux Runner credentials for the signed-in account */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Named Linux device credentials without secret values */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: date-time */
+                expiresAt: string;
+                /** Format: date-time */
+                createdAt: string;
+              }[];
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    /** Create a named, independently revocable Linux Runner credential */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Linux device credential; token shown once */
+        201: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** Format: uuid */
+              id: string;
+              name: string;
+              /** Format: date-time */
+              expiresAt: string;
+              /** Format: date-time */
+              createdAt: string;
+              token: string;
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description A Linux device already uses this name */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/linux-credentials/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Revoke one named Linux Runner credential */
+    delete: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Linux device credential revoked */
+        204: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/companion/runner/jobs": {
     parameters: {
       query?: never;
@@ -23774,6 +23940,164 @@ export interface paths {
               };
             };
           };
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/user-preferences/dashboard-layout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the caller's dashboard layout for a tenant */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Dashboard layout */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** @enum {number} */
+                version: 1;
+                boards: {
+                  /** Format: uuid */
+                  id: string;
+                  title: string;
+                  favorite: boolean;
+                  widgets: {
+                    /** Format: uuid */
+                    id: string;
+                    title: string;
+                    source: string;
+                    dimension: string;
+                    measure: string;
+                    /** @enum {string} */
+                    aggregate: "count" | "sum" | "avg" | "min" | "max";
+                    /** @enum {string} */
+                    kind:
+                      | "kpi"
+                      | "bars"
+                      | "line"
+                      | "donut"
+                      | "table"
+                      | "funnel"
+                      | "scatter"
+                      | "stacked";
+                    width: 1 | 2 | 3;
+                    height: 1 | 2;
+                    /** @enum {string} */
+                    color: "green" | "blue" | "amber" | "violet";
+                    /** @enum {string} */
+                    format: "number" | "currency" | "percent";
+                    filterField: string;
+                    secondary: string;
+                  }[];
+                }[];
+              };
+              revision: number;
+            };
+          };
+        };
+      };
+    };
+    /** Save the caller's dashboard layout for a tenant */
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      responses: {
+        /** @description Saved dashboard layout */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** @enum {number} */
+                version: 1;
+                boards: {
+                  /** Format: uuid */
+                  id: string;
+                  title: string;
+                  favorite: boolean;
+                  widgets: {
+                    /** Format: uuid */
+                    id: string;
+                    title: string;
+                    source: string;
+                    dimension: string;
+                    measure: string;
+                    /** @enum {string} */
+                    aggregate: "count" | "sum" | "avg" | "min" | "max";
+                    /** @enum {string} */
+                    kind:
+                      | "kpi"
+                      | "bars"
+                      | "line"
+                      | "donut"
+                      | "table"
+                      | "funnel"
+                      | "scatter"
+                      | "stacked";
+                    width: 1 | 2 | 3;
+                    height: 1 | 2;
+                    /** @enum {string} */
+                    color: "green" | "blue" | "amber" | "violet";
+                    /** @enum {string} */
+                    format: "number" | "currency" | "percent";
+                    filterField: string;
+                    secondary: string;
+                  }[];
+                }[];
+              };
+              revision: number;
+            };
+          };
+        };
+        /** @description Invalid dashboard layout */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Dashboard layout revision is stale */
+        412: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
         };
       };
     };

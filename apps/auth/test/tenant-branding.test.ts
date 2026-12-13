@@ -175,6 +175,14 @@ describe("tenant identity on OAuth surfaces", () => {
     },
   );
 
+  it("places the sign-in controls in one named main landmark", async () => {
+    const html = await oauthPageResponse(request("login"))!.text();
+    expect(html.match(/<main\b/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /<main class="oauth-workspace" aria-label="[^"]+">[\s\S]*?<div class="oauth-form-column">[\s\S]*?<\/main><aside/,
+    );
+  });
+
   it("renders the supplied Savia logo Lottie without the old video card", async () => {
     const html = await oauthPageResponse(request("login"))!.text();
     const css = await oauthPageResponse(request("oauth-ui.css"))!.text();

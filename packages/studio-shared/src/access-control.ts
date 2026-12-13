@@ -90,6 +90,7 @@ const operandSchema: z.ZodType<Operand> = z.union([
 ]);
 const predicateFieldSchema = z.union([
   z.literal("$createdBy"),
+  z.literal("$recordId"),
   accessFieldSchema,
 ]);
 const recursivePredicate: z.ZodType<AccessPredicate> = z.lazy(() =>
@@ -183,6 +184,7 @@ export const protectedAccessFields = new Set([
   "created_by",
   "createdBy",
   "$createdBy",
+  "$recordId",
   "created_at",
   "updated_at",
   "deleted_at",

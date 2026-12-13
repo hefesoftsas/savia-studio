@@ -23,6 +23,14 @@ Set `SAVIA_DATABASE_DRIVER=postgres` and `SAVIA_POSTGRES_URL` to a database owne
 
 `SAVIA_POSTGRES_POOL_SIZE` defaults to five connections per schema, plus short-lived migration connections. Values from one through twenty are accepted. Account for all three pools when configuring server connection limits. The application role needs ownership of its schemas and tables for migrations and imports, but does not need superuser privileges.
 
+Use direct PostgreSQL connections or a pooler that preserves session affinity.
+Studio serializes writes to the same tenant's record history across processes
+with a session advisory lock. It acquires the lock before the serializable
+transaction takes its first snapshot, then releases it after commit or rollback.
+An uncertain lock state discards the connection. Transaction and statement
+pooling cannot guarantee that these commands use the same backend. Read-only
+requests and history writes in other tenants do not take that tenant's lock.
+
 Keep authentication, encryption, CAPTCHA and S3 secrets unchanged across restarts, upgrades and database migration. Never publish credentials in a connection URL in logs or support tickets.
 
 ## Compatibility boundary

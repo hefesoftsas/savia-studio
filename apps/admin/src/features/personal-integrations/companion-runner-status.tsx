@@ -3,6 +3,7 @@ import { Monitor } from "lucide-react";
 import type { ApiClient } from "@/api/api-client";
 import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -22,6 +23,7 @@ import { IntegrationGroup } from "./integration-ui";
 
 const statusPath = "/v1/companion/runner/status";
 const credentialPath = "/v1/companion/runner/credential";
+const linuxCredentialsPath = "/v1/companion/runner/linux-credentials";
 const pollIntervalMs = 15_000;
 const aiModel = "Muse Spark 1.3 Contributor";
 
@@ -35,6 +37,12 @@ type RunnerState =
   | { status: "ready"; presence: RunnerPresence };
 type RunnerApi = Pick<ApiClient, "get"> &
   Partial<Pick<ApiClient, "post" | "delete">>;
+type LinuxCredential = {
+  id: string;
+  name: string;
+  expiresAt: string;
+  createdAt: string;
+};
 
 function validPresence(value: unknown): value is RunnerPresence {
   if (!value || typeof value !== "object") return false;
@@ -64,13 +72,94 @@ export function CompanionRunnerStatus({ apiClient }: { apiClient: RunnerApi }) {
   const [working, setWorking] = useState(false);
   const [credentialError, setCredentialError] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [linuxDialog, setLinuxDialog] = useState(false);
+  const [linuxCredentials, setLinuxCredentials] = useState<LinuxCredential[]>([]);
+  const [linuxName, setLinuxName] = useState("");
+  const [linuxToken, setLinuxToken] = useState<string>();
+  const [linuxTokenId, setLinuxTokenId] = useState<string>();
+  const [linuxLoading, setLinuxLoading] = useState(false);
+  const [linuxWorking, setLinuxWorking] = useState(false);
+  const [linuxError, setLinuxError] = useState(false);
+  const [linuxDuplicate, setLinuxDuplicate] = useState(false);
 
   useEffect(() => {
     setCredentialDialog(false);
     setIssuedToken(undefined);
     setCopied(false);
     setCredentialError(false);
+    setLinuxDialog(false);
+    setLinuxToken(undefined);
+    setLinuxTokenId(undefined);
+    setLinuxName("");
+    setLinuxCredentials([]);
+    setLinuxError(false);
+    setLinuxDuplicate(false);
   }, [sessionGeneration]);
+
+  const loadLinuxCredentials = async () => {
+    const generation = getSessionGeneration();
+    setLinuxLoading(true);
+    setLinuxError(false);
+    try {
+      const response = await apiClient.get<{ data: LinuxCredential[] }>(linuxCredentialsPath);
+      if (generation === getSessionGeneration()) setLinuxCredentials(response.data);
+    } catch {
+      if (generation === getSessionGeneration()) setLinuxError(true);
+    } finally {
+      if (generation === getSessionGeneration()) setLinuxLoading(false);
+    }
+  };
+
+  const createLinuxCredential = async () => {
+    if (!apiClient.post || linuxLoading || !linuxName.trim()) return;
+    const generation = getSessionGeneration();
+    setLinuxWorking(true);
+    setLinuxError(false);
+    setLinuxDuplicate(false);
+    try {
+      const issued = await apiClient.post<LinuxCredential & { token: string }>(
+        linuxCredentialsPath,
+        { name: linuxName.trim() },
+      );
+      if (generation !== getSessionGeneration()) return;
+      const { token, ...device } = issued;
+      setLinuxCredentials((current) => [device, ...current]);
+      setLinuxToken(token);
+      setLinuxTokenId(issued.id);
+      setLinuxName("");
+    } catch (error) {
+      if (generation === getSessionGeneration()) {
+        if (error instanceof ApiClientError && error.status === 409) setLinuxDuplicate(true);
+        else setLinuxError(true);
+      }
+    } finally {
+      setLinuxWorking(false);
+    }
+  };
+
+  const revokeLinuxCredential = async (credential: LinuxCredential) => {
+    if (!apiClient.delete) return;
+    const confirmed = window.confirm(
+      t("¿Revocar la credencial de Linux de %{value}?", { value: credential.name }),
+    );
+    if (!confirmed) return;
+    const generation = getSessionGeneration();
+    setLinuxWorking(true);
+    setLinuxError(false);
+    try {
+      await apiClient.delete(`${linuxCredentialsPath}/${encodeURIComponent(credential.id)}`);
+      if (generation !== getSessionGeneration()) return;
+      setLinuxCredentials((current) => current.filter(({ id }) => id !== credential.id));
+      if (linuxTokenId === credential.id) {
+        setLinuxToken(undefined);
+        setLinuxTokenId(undefined);
+      }
+    } catch {
+      if (generation === getSessionGeneration()) setLinuxError(true);
+    } finally {
+      setLinuxWorking(false);
+    }
+  };
 
   const changeCredential = async (action: "create" | "revoke") => {
     const generation = getSessionGeneration();
@@ -230,6 +319,21 @@ export function CompanionRunnerStatus({ apiClient }: { apiClient: RunnerApi }) {
               {t("Clave del Runner")}
             </Button>
           ) : null}
+          {apiClient.post && apiClient.delete ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setLinuxDialog(true);
+                setLinuxToken(undefined);
+                setLinuxTokenId(undefined);
+                setLinuxName("");
+                void loadLinuxCredentials();
+              }}
+            >
+              {t("Dispositivos Linux")}
+            </Button>
+          ) : null}
           {presence ? (
             <Badge variant={connected ? "outline" : "secondary"}>
               {connected ? t("Conectado") : t("Desconectado")}
@@ -304,6 +408,112 @@ export function CompanionRunnerStatus({ apiClient }: { apiClient: RunnerApi }) {
                 {t("Generar clave")}
               </Button>
             </DialogFooter>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={linuxDialog}
+        onOpenChange={(open) => {
+          if (linuxWorking) return;
+          setLinuxDialog(open);
+          if (!open) {
+            setLinuxToken(undefined);
+            setLinuxTokenId(undefined);
+            setLinuxName("");
+            setLinuxError(false);
+            setLinuxDuplicate(false);
+          }
+        }}
+      >
+        <DialogContent closeDisabled={linuxWorking}>
+          <DialogHeader>
+            <DialogTitle>{t("Dispositivos Linux")}</DialogTitle>
+            <DialogDescription>
+              {t("Crea una credencial independiente para cada dispositivo Linux. El secreto solo se muestra una vez.")}
+            </DialogDescription>
+          </DialogHeader>
+          {linuxError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {t("No pudimos completar la operación con las credenciales de Linux.")}
+            </p>
+          ) : null}
+          {linuxDuplicate ? (
+            <p role="alert" className="text-sm text-destructive">
+              {t("Ya existe una credencial con ese nombre.")}
+            </p>
+          ) : null}
+          {linuxToken ? (
+            <section className="space-y-2" aria-live="polite">
+              <p className="text-sm font-medium">{t("Guarda esta clave ahora")}</p>
+              <p className="text-xs text-muted-foreground">
+                {t("La clave de %{value} no volverá a mostrarse.", { value: linuxCredentials.find(({ id }) => id === linuxTokenId)?.name ?? "Linux" })}
+              </p>
+              <Input aria-label={t("Clave emitida")} readOnly value={linuxToken} onFocus={(event) => event.currentTarget.select()} />
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(linuxToken);
+                  } catch {
+                    setLinuxError(true);
+                  }
+                }}
+              >
+                {t("Copiar clave")}
+              </Button>
+            </section>
+          ) : (
+            <>
+              <form
+                className="flex items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void createLinuxCredential();
+                }}
+              >
+                <label className="min-w-0 flex-1 space-y-1 text-sm font-medium">
+                  {t("Nombre del dispositivo")}
+                  <Input
+                    autoComplete="off"
+                    maxLength={80}
+                    value={linuxName}
+                    onChange={(event) => {
+                      setLinuxName(event.target.value);
+                      setLinuxDuplicate(false);
+                    }}
+                    disabled={linuxWorking}
+                    required
+                  />
+                </label>
+                <Button type="submit" disabled={linuxLoading || linuxWorking || !linuxName.trim()}>
+                  {t("Crear credencial")}
+                </Button>
+              </form>
+              <section className="space-y-2" aria-label={t("Credenciales activas") }>
+                <h3 className="text-sm font-medium">{t("Credenciales activas")}</h3>
+                {linuxLoading ? <p role="status" className="text-sm text-muted-foreground">{t("Cargando credenciales…")}</p> : null}
+                {!linuxLoading && linuxCredentials.length === 0 ? <p className="text-sm text-muted-foreground">{t("Aún no hay dispositivos Linux registrados.")}</p> : null}
+                {linuxCredentials.map((credential) => (
+                  <div key={credential.id} className="flex items-center justify-between gap-3 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{credential.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {t("Vence: %{value}", { value: new Intl.DateTimeFormat(intlLocale(locale), { dateStyle: "medium" }).format(new Date(credential.expiresAt)) })}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={linuxWorking}
+                      onClick={() => void revokeLinuxCredential(credential)}
+                    >
+                      {t("Revocar")}
+                    </Button>
+                  </div>
+                ))}
+              </section>
+            </>
           )}
         </DialogContent>
       </Dialog>
