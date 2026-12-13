@@ -50,10 +50,17 @@ import type {
   SidebarPresetSection,
   SidebarPresetSubmenu,
 } from "@savia/studio-shared/sidebar-preset";
+import {
+  pluginScreenKey,
+  type InstalledPluginScreen,
+  type PluginScreenContext,
+} from "@savia/studio-shared/plugin-screens";
+import { screenNavigationIconSchema } from "@savia/studio-shared/screen-navigation";
 import type { WorkflowBundle } from "@savia/studio-shared/workflow-bundles";
 import { z } from "zod";
 import { dialectFor } from "@savia/db/dialect";
 import { type Env, fail } from "./context";
+import { accessDenied, policyFor } from "./access-authorization";
 import { pluginOwnedObjectDeletion } from "./schema";
 import { audit, guard, transaction } from "./services";
 import {
@@ -942,7 +949,10 @@ function parseManifestSafely(raw: string): PluginStoreManifest | null {
   }
 }
 
-function collectPluginCandidateScreens(config: StoreJson): string[] {
+function collectPluginCandidateScreens(
+  pluginId: string,
+  config: StoreJson,
+): string[] {
   const screens: string[] = [];
   const seen = new Set<string>();
   const add = (name: unknown) => {
@@ -955,7 +965,7 @@ function collectPluginCandidateScreens(config: StoreJson): string[] {
     add(obj?.name);
   }
   for (const screen of config.screens ?? []) {
-    add(screen.object);
+    add("id" in screen ? pluginScreenKey(pluginId, screen.id) : screen.object);
   }
   return screens;
 }
@@ -969,18 +979,26 @@ export async function storePluginSidebarNavigation(
   db: D1Database,
   tenant: string,
   allowedObjectNames: ReadonlySet<string>,
+  options: {
+    /** Authorized objects can back named routes even when their generic page is hidden. */
+    readableObjects?: ReadonlySet<string>;
+    allowCollectionlessScreens?: boolean;
+  } = {},
 ): Promise<PluginSidebarNavigation | undefined> {
-  if (allowedObjectNames.size === 0) return undefined;
+  const readableObjects = options.readableObjects ?? allowedObjectNames;
+  const allowCollectionlessScreens =
+    options.allowCollectionlessScreens ?? !policyFor(db);
 
   let installedRows: Array<{
     id: string;
+    version: string;
     manifest: string;
     store_json: string | null;
   }>;
   try {
     const result = await db
       .prepare(
-        `SELECT i.id, i.manifest, store_json
+        `SELECT i.id, i.version, i.manifest, a.store_json
          FROM studio_extension_installations i
          JOIN plugin_store_artifacts a
            ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
@@ -1002,6 +1020,7 @@ export async function storePluginSidebarNavigation(
 
   const loaded: Array<{
     id: string;
+    version: string;
     manifest: PluginStoreManifest | null;
     config: StoreJson;
   }> = [];
@@ -1010,6 +1029,7 @@ export async function storePluginSidebarNavigation(
     if (!config) continue;
     loaded.push({
       id: row.id,
+      version: row.version,
       manifest: parseManifestSafely(row.manifest),
       config,
     });
@@ -1034,9 +1054,75 @@ export async function storePluginSidebarNavigation(
 
   const mergedSections = new Map<string, MutableSection>();
   const assignedScreens = new Set<string>();
+  const routeScreens: InstalledPluginScreen[] = [];
+  const menuRouteKeys = new Set<string>();
+  const collectionIcons = new Map<string, string>();
   let seenOrder = 0;
 
   for (const entry of loaded) {
+    const declaredIcons = new Map<string, string>();
+    for (const collection of entry.config.collections ?? []) {
+      const object = collection.object as {
+        name?: string;
+        config?: { studio?: { screen?: { icon?: unknown } } };
+      } | null;
+      if (!object?.name || !allowedObjectNames.has(object.name)) continue;
+      const icon = screenNavigationIconSchema.safeParse(
+        object.config?.studio?.screen?.icon,
+      );
+      if (icon.success) declaredIcons.set(object.name, icon.data);
+    }
+    for (const screen of entry.config.screens ?? []) {
+      if (
+        !("id" in screen) &&
+        screen.view === "records" &&
+        !screen.hidden &&
+        screen.icon &&
+        allowedObjectNames.has(screen.object)
+      ) {
+        declaredIcons.set(screen.object, screen.icon);
+      }
+    }
+    for (const [object, icon] of declaredIcons) {
+      if (!collectionIcons.has(object)) collectionIcons.set(object, icon);
+    }
+
+    const namedScreens = new Map(
+      (entry.config.screens ?? [])
+        .filter((screen) => "id" in screen)
+        .map((screen) => [screen.id, screen]),
+    );
+    const authorizedNamedScreens = new Map<string, string>();
+    for (const screen of namedScreens.values()) {
+      if (
+        (screen.object && !readableObjects.has(screen.object)) ||
+        (!screen.object && !allowCollectionlessScreens)
+      )
+        continue;
+      const key = pluginScreenKey(entry.id, screen.id);
+      authorizedNamedScreens.set(screen.id, key);
+      if (!screen.hidden) menuRouteKeys.add(key);
+      routeScreens.push({
+        pluginId: entry.id,
+        version: entry.version,
+        id: screen.id,
+        path: screen.path,
+        label: screen.label,
+        ...(screen.labels ? { labels: screen.labels } : {}),
+        ...(screen.icon ? { icon: screen.icon } : {}),
+        ...(screen.nativeView ? { nativeView: screen.nativeView } : {}),
+        hidden: screen.hidden,
+        ...(screen.object ? { object: screen.object } : {}),
+      });
+    }
+    const resolveMenuScreen = (name: string) => {
+      const named = namedScreens.get(name);
+      if (named) {
+        const key = authorizedNamedScreens.get(name);
+        return key && !named.hidden ? key : undefined;
+      }
+      return allowedObjectNames.has(name) ? name : undefined;
+    };
     for (const section of entry.config.navigation?.sections ?? []) {
       let target = mergedSections.get(section.id);
       if (!target) {
@@ -1060,11 +1146,10 @@ export async function storePluginSidebarNavigation(
       }
 
       for (const screen of section.screens ?? []) {
-        if (!allowedObjectNames.has(screen) || assignedScreens.has(screen)) {
-          continue;
-        }
-        assignedScreens.add(screen);
-        target.screens.push(screen);
+        const resolved = resolveMenuScreen(screen);
+        if (!resolved || assignedScreens.has(resolved)) continue;
+        assignedScreens.add(resolved);
+        target.screens.push(resolved);
       }
 
       for (const submenu of section.submenus ?? []) {
@@ -1081,11 +1166,10 @@ export async function storePluginSidebarNavigation(
           subTarget.labels = submenu.labels;
         }
         for (const screen of submenu.screens) {
-          if (!allowedObjectNames.has(screen) || assignedScreens.has(screen)) {
-            continue;
-          }
-          assignedScreens.add(screen);
-          subTarget.screens.push(screen);
+          const resolved = resolveMenuScreen(screen);
+          if (!resolved || assignedScreens.has(resolved)) continue;
+          assignedScreens.add(resolved);
+          subTarget.screens.push(resolved);
         }
       }
     }
@@ -1126,9 +1210,12 @@ export async function storePluginSidebarNavigation(
   const pluginGroups: SidebarPresetSubmenu[] = [];
 
   for (const entry of loaded) {
-    const remaining = collectPluginCandidateScreens(entry.config).filter(
+    const remaining = collectPluginCandidateScreens(
+      entry.id,
+      entry.config,
+    ).filter(
       (name) =>
-        allowedObjectNames.has(name) &&
+        (allowedObjectNames.has(name) || menuRouteKeys.has(name)) &&
         !assignedScreens.has(name) &&
         !groupedScreens.has(name),
     );
@@ -1143,8 +1230,21 @@ export async function storePluginSidebarNavigation(
     });
   }
 
-  if (!sections.length && !pluginGroups.length) return undefined;
-  return { sections, pluginGroups };
+  if (
+    !sections.length &&
+    !pluginGroups.length &&
+    !routeScreens.length &&
+    !collectionIcons.size
+  )
+    return undefined;
+  return {
+    sections,
+    pluginGroups,
+    ...(routeScreens.length ? { routeScreens } : {}),
+    ...(collectionIcons.size
+      ? { collectionIcons: Object.fromEntries(collectionIcons) }
+      : {}),
+  };
 }
 
 async function latestArtifactRow<T>(
@@ -1588,6 +1688,14 @@ if (entryUrl.origin !== bootstrapUrl.origin ||
     entryUrl.pathname !== storeBasePath + "/" + encodeURIComponent(PLUGIN_ID) + "/entry")
   throw new Error("URL de entrada no válida.");
 const ENTRY_URL = entryUrl.href;
+const routePath = params.get("route") ?? "";
+const routeId = params.get("routeId") ?? "";
+const routeObject = params.get("routeObject") ?? "";
+const screenContext = routePath && routeId
+  ? { kind: "screen", id: routeId, path: routePath, ...(routeObject ? { object: routeObject } : {}) }
+  : params.get("screen")
+    ? { object: params.get("screen"), view: params.get("view") ?? "records" }
+    : undefined;
 const pending = new Map();
 const recordListeners = new Set();
 const routeListeners = new Set();
@@ -1609,7 +1717,7 @@ function scheduleResize() {
     }
   });
 }
-if (params.has("screen") && params.get("panel") !== "1") {
+if (screenContext && params.get("panel") !== "1") {
   new ResizeObserver(scheduleResize).observe(root);
   addEventListener("resize", scheduleResize);
   document.fonts?.ready.then(scheduleResize);
@@ -1820,7 +1928,8 @@ function routePluginExternalClick(event) {
   });
 }
 document.addEventListener("click", routePluginExternalClick);
-function selectRender(module, widgetId) {
+function selectRender(module, widgetId, panel = false) {
+  if (panel && typeof module.renderPanel === "function") return module.renderPanel;
   if (!widgetId) return module.render;
   return module.widgets?.[widgetId] ?? module.renderWidget ?? module.render;
 }
@@ -1845,7 +1954,9 @@ try {
         activePanelId = api.panel.panelId;
         const editor = createSavia(activePanelId);
         editor.ui = api;
-        cleanup = module.renderPanel(document.getElementById("root"), editor);
+        cleanup = screenContext?.kind === "screen"
+          ? module.renderPanel(document.getElementById("root"), editor, screenContext)
+          : module.renderPanel(document.getElementById("root"), editor);
         if (typeof cleanup !== "function") throw new Error("Reusable editor must return cleanup.");
         parent.postMessage({ ns: "savia-plugin", type: "ready", panelId: activePanelId }, "*");
       } catch (error) {
@@ -1862,19 +1973,21 @@ try {
   } else {
   if (savia.ui && typeof module.renderPanel !== "function") savia.ui.preparePanel = undefined;
   const widgetId = params.get("widget") ?? "";
-  const widgetCollection = params.get("collection") ?? "";
-  const screenObject = params.get("screen") ?? "";
-  const screenView = params.get("view") ?? "records";
-  const widgetFn = selectRender(module, widgetId);
-  if (typeof widgetFn !== "function") throw new Error("El plugin debe exportar render(element, savia) o widgets.");
-  if (widgetId) {
-    await widgetFn(document.getElementById("root"), savia, {
+  const panel = Boolean(savia.ui?.panel);
+  const render = selectRender(module, widgetId, panel);
+  if (typeof render !== "function") throw new Error("El plugin debe exportar render(element, savia) o widgets.");
+  if (panel && render === module.renderPanel) {
+    const release = screenContext?.kind === "screen"
+      ? await render(document.getElementById("root"), savia, screenContext)
+      : await render(document.getElementById("root"), savia);
+    if (typeof release === "function") addEventListener("pagehide", release, { once: true });
+  } else if (widgetId) {
+    await render(document.getElementById("root"), savia, {
       kind: \`plugin:\${PLUGIN_ID}:\${widgetId}\`,
-      collection: widgetCollection,
+      collection: params.get("collection") ?? "",
     });
   } else {
-    await widgetFn(document.getElementById("root"), savia,
-      screenObject ? { object: screenObject, view: screenView } : undefined);
+    await render(document.getElementById("root"), savia, screenContext);
   }
   parent.postMessage({ ns: "savia-plugin", type: "ready" }, "*");
   }
@@ -2209,6 +2322,41 @@ export function registerPluginStore(
     if (!installed)
       return fail("El plugin no está activo en este espacio.", 404);
     const manifest = JSON.parse(installed.manifest) as { label?: string };
+    const requestedRoute = c.req.query("route");
+    let routeContext: PluginScreenContext | undefined;
+    if (requestedRoute !== undefined) {
+      const config = await storeConfigFor(c.env.DB, tenant, id, {
+        version: installed.version,
+      });
+      const screen = config?.screens?.find(
+        (candidate) => "id" in candidate && candidate.path === requestedRoute,
+      );
+      if (!screen || !("id" in screen))
+        return fail("La ruta no está declarada por el plugin instalado.", 404);
+      const accessPolicy = policyFor(c.env.DB);
+      if (accessPolicy) {
+        if (
+          !screen.object ||
+          !accessPolicy.grants.some(
+            (grant) =>
+              grant.resource === `collection:${screen.object}` &&
+              grant.action === "read",
+          ) ||
+          !accessPolicy.grants.some(
+            (grant) =>
+              grant.resource === `page:${screen.object}` &&
+              grant.action === "read",
+          )
+        )
+          accessDenied();
+      }
+      routeContext = {
+        kind: "screen",
+        id: screen.id,
+        path: screen.path,
+        ...(screen.object ? { object: screen.object } : {}),
+      };
+    }
     const { storeBasePath, entryUrl } = await shellAssetPaths(
       options,
       tenant,
@@ -2218,7 +2366,17 @@ export function registerPluginStore(
     const screen = c.req.query("screen");
     const view = c.req.query("view");
     const context = {
-      ...(screen ? { screen, view: view || "records" } : {}),
+      ...(routeContext
+        ? {
+            route: routeContext.path,
+            routeId: routeContext.id,
+            ...(routeContext.object
+              ? { routeObject: routeContext.object }
+              : {}),
+          }
+        : screen
+          ? { screen, view: view || "records" }
+          : {}),
       ...(c.req.query("panel") === "1"
         ? {
             panel: "1",

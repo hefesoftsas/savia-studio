@@ -9,9 +9,54 @@ import {
   studioCollectionCount,
   matchTenantApiBasePath,
   isTenantApiBasePath,
+  isStudioPluginScreenActive,
+  canLoadStudioSidebarNavigation,
 } from "./studio-navigation";
 
 describe("CRM sidebar navigation", () => {
+  it("marks named plugin routes active only for the matching path and tenant", () => {
+    const routeScreen = { pluginId: "acme.claims", path: "claims/board" };
+    expect(
+      isStudioPluginScreenActive(
+        routeScreen,
+        42,
+        "/studio/plugins/acme.claims/claims/board",
+        "?tenantId=42",
+      ),
+    ).toBe(true);
+    expect(
+      isStudioPluginScreenActive(
+        routeScreen,
+        42,
+        "/studio/plugins/acme.claims/claims/intake",
+        "?tenantId=42",
+      ),
+    ).toBe(false);
+    expect(
+      isStudioPluginScreenActive(
+        routeScreen,
+        42,
+        "/studio/plugins/acme.claims/claims/board",
+        "?tenantId=43",
+      ),
+    ).toBe(false);
+  });
+
+  it("allows scoped Studio reads in the platform console for plugin routes", () => {
+    const base = {
+      hasStudioPermission: false,
+      platformConsole: true,
+      pathname: "/studio/plugins/acme.claims/claims/board",
+    };
+    expect(
+      canLoadStudioSidebarNavigation({ ...base, search: "?tenantId=42" }),
+    ).toBe(true);
+    expect(
+      canLoadStudioSidebarNavigation({ ...base, search: "?tenantId=0" }),
+    ).toBe(false);
+    expect(canLoadStudioSidebarNavigation({ ...base, search: "" })).toBe(false);
+  });
+
   it("builds nested CRM routes for objects and studio tools", () => {
     const children = studioSidebarChildren(
       [

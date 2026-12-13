@@ -194,13 +194,20 @@ export function useStudioSidebarNavigation(enabled: boolean): {
     )
       .then((response) => {
         if (signal.aborted) return;
+        const collectionIcons = new Map(
+          Object.entries(response.pluginNavigation?.collectionIcons ?? {}),
+        );
         const objects = response.data
           .map((row) =>
             summarizeStudioObject(
               (row ?? {}) as Parameters<typeof summarizeStudioObject>[0],
             ),
           )
-          .filter((row): row is StudioNavigationObject => Boolean(row));
+          .filter((row): row is StudioNavigationObject => Boolean(row))
+          .map((object) => {
+            const icon = collectionIcons.get(object.name);
+            return icon && !object.icon ? { ...object, icon } : object;
+          });
         setMetadata((previous) => {
           const current =
             previous?.scope === tenantScope ? previous.snapshot : undefined;

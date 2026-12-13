@@ -1,5 +1,5 @@
 import { useRealtimeQuery } from "@/realtime/use-realtime-query";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useCallback, useMemo, useState, type ElementType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSessionGeneration } from "@/auth/session-scope";
@@ -676,6 +676,41 @@ export function PersonalIntegrationsPage({
               ))}
             </div>
           )}
+          <section
+            className="rounded-xl border bg-card p-5 space-y-2"
+            aria-label={t("Analítica y BI")}
+          >
+            <h2 className="font-semibold">{t("Analítica y BI")}</h2>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Configura los conectores del espacio en Studio. Se requieren permisos de administración.",
+              )}
+            </p>
+            <p className="text-sm">
+              Power BI · Tableau · Looker Studio · Metabase · Apache Superset ·
+              Grafana
+            </p>
+            <Link
+              className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4"
+              to={{
+                pathname: "/studio",
+                search:
+                  "?" +
+                  new URLSearchParams({
+                    ...Object.fromEntries(
+                      [...searchParams].filter(
+                        ([key]) => key === "tenantId" || key === "domain",
+                      ),
+                    ),
+                    view: "admin",
+                    tab: "extensions",
+                    category: "bi",
+                  }),
+              }}
+            >
+              {t("Gestionar conexiones de BI")}
+            </Link>
+          </section>
           {services.apiClient ? (
             <CompanionRunnerStatus apiClient={services.apiClient} />
           ) : null}
@@ -693,7 +728,10 @@ export function PersonalIntegrationsPage({
           {services.whatsapp ? (
             <WhatsappConnectionsPage
               embedded
-              services={{ whatsapp: services.whatsapp, apiClient: services.apiClient }}
+              services={{
+                whatsapp: services.whatsapp,
+                apiClient: services.apiClient,
+              }}
             />
           ) : (
             <IntegrationGroup title="WhatsApp">

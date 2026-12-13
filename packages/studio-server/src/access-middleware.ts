@@ -185,6 +185,7 @@ export function registerAccessMiddleware(app: Hono<Env>, policy: AccessPolicy) {
         db,
         tenant,
         visibleNames,
+        { readableObjects: new Set(data.map((object) => object.name)) },
       );
       return c.json({
         data,

@@ -92,6 +92,21 @@ function mountPluginStudio(services: AppServices, route = "/plugin-studio") {
   );
 }
 describe("Studio tenant integration", () => {
+  it("maps a tenant-scoped plugin URL into the native Studio screen route", async () => {
+    mount(
+      servicesFor([tenant]),
+      "/studio/plugins/acme.claims/claims/board?tenantId=101",
+    );
+    await screen.findByText(/Espacio CRM/);
+    const query = new URLSearchParams(workspaceRendered.mock.calls.at(-1)?.[0]);
+    expect(query.get("tenantId")).toBe("101");
+    expect(query.get("view")).toBe("plugin-screen");
+    expect(query.get("plugin")).toBe("acme.claims");
+    expect(query.get("screenPath")).toBe("claims/board");
+    expect(query.has("object")).toBe(false);
+    expect(getStudioRuntime().apiBasePath).toBe(tenant.apiBasePath);
+  });
+
   it.each([
     {
       name: "Studio",

@@ -31,7 +31,7 @@ export function isPlatformConsoleRoute(pathname: string, search = "") {
     return readSaviaRequestTenantId(search) !== undefined;
 
   return (
-    ["/studio", "/crm", "/plugin-studio"].some((route) =>
+    ["/studio", "/studio/plugins/*", "/crm", "/plugin-studio"].some((route) =>
       matchPath(route, pathname),
     ) && (parseStudioSearch(search).tenantId ?? 0) > 0
   );

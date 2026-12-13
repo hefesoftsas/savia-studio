@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SidebarPresetSection } from "@savia/studio-shared/sidebar-preset";
+import { pluginScreenKey } from "@savia/studio-shared/plugin-screens";
 import { defaultSidebarNavigationLayout } from "./sidebar-navigation-layout";
 import {
   applySidebarPreset,
@@ -162,6 +163,30 @@ describe("release sidebar preset helpers", () => {
         items: [page(7, "beta"), page(7, "gamma")],
       },
     ]);
+  });
+
+  it("resolves all 44 named route entries only for the authorized tenant", () => {
+    const routeKeys = Array.from({ length: 44 }, (_, index) =>
+      pluginScreenKey(
+        `example.plugin${Math.floor(index / 11) + 1}`,
+        `route_${index + 1}`,
+      ),
+    );
+    const groups: SidebarPresetSection[] = Array.from(
+      { length: 4 },
+      (_, index) => ({
+        id: `plugin-${index + 1}`,
+        label: `Plugin ${index + 1}`,
+        screens: routeKeys.slice(index * 11, (index + 1) * 11),
+      }),
+    );
+    const visibleForTenant = routeKeys.map((key) => page(42, key));
+    const resolved = resolveSidebarPreset(groups, 42, visibleForTenant);
+
+    expect(resolved.flatMap((section) => section.items)).toEqual(
+      visibleForTenant,
+    );
+    expect(resolveSidebarPreset(groups, 43, visibleForTenant)).toEqual([]);
   });
 
   it("returns no preset when there is no tenant or visible matching page", () => {

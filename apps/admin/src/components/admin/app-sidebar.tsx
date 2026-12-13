@@ -83,7 +83,11 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { isStudioChildActive } from "@/features/studio/studio-navigation";
+import {
+  canLoadStudioSidebarNavigation,
+  isStudioChildActive,
+  isStudioPluginScreenActive,
+} from "@/features/studio/studio-navigation";
 import { isStudioLocation } from "@/features/studio/studio-route";
 import { useStudioSidebarNavigation } from "@/features/studio/use-studio-sidebar-navigation";
 import { LucideLookupIcon } from "@/features/studio-engine/lucide-lookup-icon";
@@ -100,6 +104,11 @@ import {
   platformConsoleHome,
   usePlatformConsole,
 } from "@/features/tenants/platform-console";
+import {
+  pluginScreenKey,
+  studioPluginHref,
+} from "@savia/studio-shared/plugin-screens";
+import { resolveLocalizedContent } from "@savia/studio-shared/plugin-localization";
 
 const SaviaRequestSidebar = lazy(async () => {
   const module = await import("@/features/savia-request/savia-request-sidebar");
@@ -388,17 +397,26 @@ export function AppSidebar() {
     itemsById: staticItems,
   } = useVisibleSidebarNavigation();
   const location = useLocation();
+  const hasStudioPermission = Boolean(staticItems["studio"]);
+  const loadStudioNavigation = canLoadStudioSidebarNavigation({
+    hasStudioPermission,
+    platformConsole,
+    pathname: location.pathname,
+    search: location.search,
+  });
   const {
     children: studioChildren,
     tenantId,
     pluginNavigation,
     loadFailure: studioLoadFailure,
-  } = useStudioSidebarNavigation(Boolean(staticItems["studio"]));
-  const pageAdmin = studioChildren.find((child) => child.id === "studio:admin");
+  } = useStudioSidebarNavigation(loadStudioNavigation);
+  const pageAdmin = hasStudioPermission
+    ? studioChildren.find((child) => child.id === "studio:admin")
+    : undefined;
   const itemsById = useMemo(() => {
     const items = { ...staticItems };
     delete items["studio"];
-    if (tenantId !== undefined)
+    if (hasStudioPermission && tenantId !== undefined)
       for (const page of studioChildren.filter(
         (child) => child.group === "objects",
       )) {
@@ -415,6 +433,31 @@ export function AppSidebar() {
             isStudioChildActive(page, location.search),
         };
       }
+    if (tenantId !== undefined) {
+      for (const routeScreen of pluginNavigation?.routeScreens ?? []) {
+        if (routeScreen.hidden) continue;
+        const key = pluginScreenKey(routeScreen.pluginId, routeScreen.id);
+        const id =
+          `page:${encodeURIComponent(tenantId)}:${key}` as SidebarNavigationItemId;
+        items[id] = {
+          id,
+          label: resolveLocalizedContent(
+            routeScreen.label,
+            routeScreen.labels,
+            locale,
+          ),
+          route: studioPluginHref(tenantId, routeScreen),
+          section: "operation",
+          icon: routeScreen.icon ?? FileText,
+          active: isStudioPluginScreenActive(
+            routeScreen,
+            tenantId,
+            location.pathname,
+            location.search,
+          ),
+        };
+      }
+    }
     if (pageAdmin) {
       items["page-administrator"] = {
         id: "page-administrator",
@@ -473,10 +516,13 @@ export function AppSidebar() {
     return items;
   }, [
     staticItems,
+    hasStudioPermission,
     studioChildren,
+    pluginNavigation?.routeScreens,
     tenantId,
     location.pathname,
     location.search,
+    locale,
     pageAdmin,
     translate,
   ]);

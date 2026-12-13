@@ -2,8 +2,10 @@ import { PwaSplash } from "@/pwa/pwa-splash";
 import { readPluginRoute, writePluginRoute } from "./plugin-route";
 import type {
   PluginPanelContext,
+  PluginPanelRequest,
   PluginPanelResult,
 } from "@savia/studio-shared/plugin-panels";
+import type { PluginScreenContext } from "@savia/studio-shared/plugin-screens";
 import {
   createPluginPanelController,
   type ActivePluginPanel,
@@ -204,6 +206,7 @@ export function CustomPluginFrame({
   title,
   src,
   screen,
+  hostPanel,
   panelBinding,
   heightClassName,
 }: {
@@ -211,8 +214,12 @@ export function CustomPluginFrame({
   installationVersion?: string;
   title: string;
   src?: string;
-  screen?: { object: string; view: string };
+  screen?: { object: string; view: string } | PluginScreenContext;
   heightClassName?: string;
+  hostPanel?: {
+    request: PluginPanelRequest;
+    onFinish: (result: PluginPanelResult) => void;
+  };
   panelBinding?: {
     context: PluginPanelContext | null;
     reusable?: boolean;
@@ -279,6 +286,7 @@ export function CustomPluginFrame({
     setPanel(null);
     setConfirming(false);
     if (!prepared) child.current = null;
+    hostPanel?.onFinish(result);
   }
   function requestClose(discard = false) {
     const active = controller.current.current;
@@ -328,8 +336,13 @@ export function CustomPluginFrame({
   const shellPath =
     src ??
     `${getStudioRuntime().apiBasePath ?? ""}/api/plugin-store/${encodeURIComponent(pluginId)}/shell`;
-  const screenUrl = screen
-    ? `${shellPath}${shellPath.includes("?") ? "&" : "?"}screen=${encodeURIComponent(screen.object)}&view=${encodeURIComponent(screen.view)}`
+  const screenSearch = screen
+    ? "kind" in screen
+      ? new URLSearchParams({ route: screen.path })
+      : new URLSearchParams({ screen: screen.object, view: screen.view })
+    : undefined;
+  const screenUrl = screenSearch
+    ? `${shellPath}${shellPath.includes("?") ? "&" : "?"}${screenSearch}`
     : shellPath;
   const initialTheme = useMemo(
     () =>
@@ -412,13 +425,13 @@ export function CustomPluginFrame({
       if (prefetchedSettings.current === request)
         prefetchedSettings.current = null;
     };
-  }, [frameKey, screen?.object, screen?.view, sessionRevision, settingsPath]);
+  }, [frameKey, sessionRevision, settingsPath]);
 
   useEffect(() => {
-    if (readyFrame === frameKey) return;
+    if (hostPanel || readyFrame === frameKey) return;
     const timeout = window.setTimeout(() => setFailedFrame(frameKey), 30_000);
     return () => window.clearTimeout(timeout);
-  }, [frameKey, readyFrame]);
+  }, [frameKey, readyFrame, hostPanel]);
 
   useEffect(() => {
     if (failedFrame === frameKey) panelBindingRef.current?.onFailure();
@@ -962,6 +975,13 @@ export function CustomPluginFrame({
     };
   }, [frameKey, fitContent]);
 
+  const hostRequest = hostPanel?.request;
+  useEffect(() => {
+    if (!hostRequest || revoked.current) return;
+    const active = controller.current.open(crypto.randomUUID(), hostRequest);
+    if (active) setPanel({ ...active });
+  }, [hostRequest, frameKey]);
+
   useEffect(() => {
     if (!panelBinding?.reusable || !uiSession.current) return;
     const context = panelBinding.context;
@@ -1059,64 +1079,67 @@ export function CustomPluginFrame({
     </div>
   ) : (
     <>
-      <div
-        className={`relative w-full overflow-hidden ${frameChromeClass} ${frameHeightClass}`}
-      >
-        {failedFrame === frameKey ? (
-          <div
-            role="alert"
-            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center"
-          >
-            <p>{t("Plugin could not be loaded.")}</p>
-            <Button
-              ref={panelBinding?.retryButtonRef}
-              variant="outline"
-              onClick={() => {
-                const retry = () => setAttempt((value) => value + 1);
-                if (panelBinding) panelBinding.onRetry(retry);
-                else retry();
-              }}
+      {!hostPanel && (
+        <div
+          className={`relative w-full overflow-hidden ${frameChromeClass} ${frameHeightClass}`}
+        >
+          {failedFrame === frameKey ? (
+            <div
+              role="alert"
+              className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center"
             >
-              {t("Reintentar")}
-            </Button>
-          </div>
-        ) : readyFrame !== frameKey ? (
-          <div className="absolute inset-0 z-10 bg-background">
-            <PwaSplash
-              contained
-              message={t("Cargando…")}
-              recoverOnTimeout={false}
-            />
-          </div>
-        ) : null}
-        <iframe
-          key={frameKey}
-          ref={frameRef}
-          src={shellUrl}
-          sandbox="allow-scripts allow-downloads"
-          title={title}
-          onLoad={() => setLoadedUrl(frameKey)}
-          onError={() => setFailedFrame(frameKey)}
-          tabIndex={failedFrame === frameKey ? -1 : undefined}
-          style={
-            fitContent
-              ? {
-                  height:
-                    readyFrame === frameKey &&
-                    contentSize?.frameKey === frameKey
-                      ? contentSize.height
-                      : 512,
-                }
-              : undefined
-          }
-          className={`block h-full w-full border-0 ${loadedUrl === frameKey ? "" : "invisible"}`}
-        />
-      </div>
+              <p>{t("Plugin could not be loaded.")}</p>
+              <Button
+                ref={panelBinding?.retryButtonRef}
+                variant="outline"
+                onClick={() => {
+                  const retry = () => setAttempt((value) => value + 1);
+                  if (panelBinding) panelBinding.onRetry(retry);
+                  else retry();
+                }}
+              >
+                {t("Reintentar")}
+              </Button>
+            </div>
+          ) : readyFrame !== frameKey ? (
+            <div className="absolute inset-0 z-10 bg-background">
+              <PwaSplash
+                contained
+                message={t("Cargando…")}
+                recoverOnTimeout={false}
+              />
+            </div>
+          ) : null}
+          <iframe
+            key={frameKey}
+            ref={frameRef}
+            src={shellUrl}
+            sandbox="allow-scripts allow-downloads"
+            title={title}
+            onLoad={() => setLoadedUrl(frameKey)}
+            onError={() => setFailedFrame(frameKey)}
+            tabIndex={failedFrame === frameKey ? -1 : undefined}
+            style={
+              fitContent
+                ? {
+                    height:
+                      readyFrame === frameKey &&
+                      contentSize?.frameKey === frameKey
+                        ? contentSize.height
+                        : 512,
+                  }
+                : undefined
+            }
+            className={`block h-full w-full border-0 ${loadedUrl === frameKey ? "" : "invisible"}`}
+          />
+        </div>
+      )}
       {(panel || prepared) && !panelBinding && (
         <PluginHostPanel
           open={!!panel}
           retained={prepared}
           title={panel?.request.title ?? title}
+          presentation={panel?.request.presentation}
           busy={panel?.phase === "active" && panel.state.busy}
           confirming={confirming}
           closeRef={closeRef}
@@ -1175,20 +1198,24 @@ export function CustomPluginFrame({
                 }
                 if (message.type === "close") requestClose();
                 if (message.type === "focus-host") closeRef.current?.focus();
+                if (message.type !== "complete") return;
+                const result = message.result as PluginPanelResult | undefined;
                 if (
-                  message.type === "complete" &&
-                  (message.result as PluginPanelResult)?.status === "saved"
-                )
+                  result?.status === "applied" &&
+                  active.request.params.data !== undefined &&
+                  typeof result.data === "string" &&
+                  result.data.length <= 2048
+                ) {
+                  finishPanel({ status: "applied", data: result.data });
+                }
+                if (result?.status === "saved")
                   finishPanel({
                     status: "saved",
-                    ...((message.result as PluginPanelResult).persistence ===
-                    "local"
-                      ? {
-                          persistence: "local",
-                          mutationId: (message.result as PluginPanelResult)
-                            .mutationId,
-                        }
-                      : {}),
+                    ...(result.persistence === "local"
+                      ? { persistence: "local", mutationId: result.mutationId }
+                      : result.persistence === "server"
+                        ? { persistence: "server" }
+                        : {}),
                   });
               },
             }}

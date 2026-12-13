@@ -46,6 +46,16 @@ export const messages = {
     "No matching references.",
     "Nenhuma referência corresponde à busca.",
   ],
+  "No tienes permiso para consultar esta colección.": [
+    "No tienes permiso para consultar esta colección.",
+    "You do not have permission to query this collection.",
+    "Você não tem permissão para consultar esta coleção.",
+  ],
+  "Selecciona primero los campos relacionados.": [
+    "Selecciona primero los campos relacionados.",
+    "Select the related fields first.",
+    "Selecione primeiro os campos relacionados.",
+  ],
   "Opciones de %{field}": [
     "Opciones de %{field}",
     "%{field} options",
@@ -97,6 +107,21 @@ export const messages = {
   Conservar: ["Conservar", "Keep", "Manter"],
   Eliminar: ["Eliminar", "Delete", "Excluir"],
   "Adjuntar archivo": ["Adjuntar archivo", "Attach file", "Anexar arquivo"],
+  "Seleccionar archivo": [
+    "Seleccionar archivo",
+    "Choose file",
+    "Selecionar arquivo",
+  ],
+  "Seleccionar archivos": [
+    "Seleccionar archivos",
+    "Choose files",
+    "Selecionar arquivos",
+  ],
+  "Ningún archivo seleccionado": [
+    "Ningún archivo seleccionado",
+    "No file selected",
+    "Nenhum arquivo selecionado",
+  ],
   "Selecciona un archivo entre 1 byte y 5 MB.": [
     "Selecciona un archivo entre 1 byte y 5 MB.",
     "Select a file between 1 byte and 5 MB.",

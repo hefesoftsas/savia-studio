@@ -174,12 +174,21 @@ function allDayPeriod(event: CalendarOccurrence, locale: string): string {
     ? format(first)
     : `${format(first)} – ${format(last)}`;
 }
+export type WorkspaceCalendar = {
+  sourceId: string;
+  label: string;
+  events: CalendarOccurrence[];
+  onEdit: (id: string) => void;
+};
+
 export function CalendarView({
   agenda,
   legacyDay,
+  workspace,
 }: {
   agenda: AgendaState;
   legacyDay: ReactNode;
+  workspace?: WorkspaceCalendar;
 }) {
   const t = useMessages(calendarMessages);
   const agendaText = useMessages(agendaMessages);
@@ -267,12 +276,14 @@ export function CalendarView({
         booking,
       })),
       ...sources.events,
+      ...(workspace?.events ?? []),
     ],
     [
       agenda.events,
       agenda.bookings.entries,
       sources.events,
       sources.preferences,
+      workspace?.events,
       timeZone,
     ],
   );
@@ -323,6 +334,7 @@ export function CalendarView({
         })
       : label;
   function sourceName(id: string) {
+    if (workspace?.sourceId === id) return workspace.label;
     if (id.startsWith("savia-bookings:")) {
       const tenantId = Number(id.slice("savia-bookings:".length));
       return (
@@ -338,6 +350,7 @@ export function CalendarView({
           t("Calendars"));
   }
   function sourceColor(id: string): CalendarColor {
+    if (workspace?.sourceId === id) return "violet";
     return id === "google_calendar"
       ? "blue"
       : id === "outlook"
@@ -380,6 +393,10 @@ export function CalendarView({
         <button
           type="button"
           onClick={() => {
+            if (workspace?.sourceId === event.sourceId) {
+              workspace.onEdit(event.id);
+              return;
+            }
             closeDetail();
             setDetail(event);
           }}
@@ -507,6 +524,7 @@ export function CalendarView({
   }
   const currentEvents = eventsForDay(events, selectedDay);
   const useEventDetails =
+    Boolean(workspace) ||
     Boolean(agenda.personalIntegrations?.listBookingAgenda) ||
     Boolean(agenda.personalIntegrations?.deleteCalendarEvent) ||
     sources.events.length > 0 ||

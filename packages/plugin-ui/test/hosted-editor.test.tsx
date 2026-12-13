@@ -361,3 +361,18 @@ it("reconciles the local pending notice and shows synchronization attention", as
   await act(async () => notify({ pending: 0, conflicts: 0, errors: 0 }));
   expect(screen.queryByText(/Revisa la sincronización/)).toBeNull();
 });
+
+it("groups a metric description and value under the same term", async () => {
+  const { savia } = api(false);
+  const metrics = () => [
+    { label: "Pending", value: "12", detail: "Awaiting review" },
+  ];
+  render(
+    <Workbench savia={savia} config={Object.assign({}, config, { metrics })} />,
+  );
+  const term = screen.getByText("Pending");
+  const detail = screen.getByText("Awaiting review");
+  expect(term.tagName).toBe("DT");
+  await waitFor(() => expect(detail.closest("dd")).toHaveTextContent("12"));
+  expect(term.nextElementSibling).toBe(detail.closest("dd"));
+});

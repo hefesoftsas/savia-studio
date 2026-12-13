@@ -1,5 +1,15 @@
 // Built-in automation, integration, and workspace messages. Protocol and brand names retain their spelling.
 export const automationMessages = {
+  "Token de acceso": ["Token de acceso", "Access token", "Token de acesso"],
+  "Token de servicio": [
+    "Token de servicio",
+    "Service token",
+    "Token de serviço",
+  ],
+  "Token de sesión": ["Token de sesión", "Session token", "Token de sessão"],
+  "Clave de API": ["Clave de API", "API key", "Chave de API"],
+  "URL del servidor": ["URL del servidor", "Server URL", "URL do servidor"],
+  "Analítica y BI": ["Analítica y BI", "Analytics and BI", "Análise e BI"],
   "Could not load tenants.": [
     "No se pudieron cargar los tenants.",
     "Could not load tenants.",
@@ -3571,4 +3581,10 @@ export const automationMessages = {
     "Open Savia Flows",
     "Abrir Savia Flows",
   ],
+  "La pantalla del plugin no está disponible para este tenant.": [
+    "La pantalla del plugin no está disponible para este tenant.",
+    "This plugin screen is not available for this tenant.",
+    "Esta tela do plugin não está disponível para este tenant.",
+  ],
+  "Abrir Studio": ["Abrir Studio", "Open Studio", "Abrir Studio"],
 } as const;

@@ -1498,6 +1498,9 @@ importers:
       '@savia/studio-shared':
         specifier: workspace:*
         version: link:../studio-shared
+      lucide-react:
+        specifier: ^1.39.0
+        version: 1.39.0(react@19.2.8)
       react:
         specifier: ^19.2.8
         version: 19.2.8

@@ -208,8 +208,10 @@ function WorkbenchList({
         {metrics.map((metric) => (
           <div key={metric.label}>
             <dt>{metric.label}</dt>
-            <dd>{loading || error ? "—" : metric.value}</dd>
-            <small>{metric.detail}</small>
+            <dd>
+              {loading || error ? "—" : metric.value}
+              <small>{metric.detail}</small>
+            </dd>
           </div>
         ))}
       </dl>

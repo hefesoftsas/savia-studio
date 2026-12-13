@@ -339,24 +339,28 @@ describe("plugin store por tenant", () => {
 
   it("elige render para pantallas y el handler declarado para widgets", () => {
     const source = shellBootstrapJs().match(
-      /function selectRender\(module, widgetId\) \{[\s\S]*?\n\}/,
+      /function selectRender\(module, widgetId, panel = false\) \{[\s\S]*?\n\}/,
     )?.[0];
     expect(source).toBeDefined();
     const selectRender = new Function(`${source}; return selectRender;`)() as (
       module: {
         render?: () => void;
+        renderPanel?: () => void;
         renderWidget?: () => void;
         widgets?: Record<string, () => void>;
       },
       widgetId: string,
+      panel?: boolean,
     ) => (() => void) | undefined;
     const render = () => undefined;
     const renderWidget = () => undefined;
     const summary = () => undefined;
-    const module = { render, renderWidget, widgets: { summary } };
+    const renderPanel = () => undefined;
+    const module = { render, renderPanel, renderWidget, widgets: { summary } };
     expect(selectRender(module, "")).toBe(render);
     expect(selectRender(module, "summary")).toBe(summary);
     expect(selectRender(module, "other")).toBe(renderWidget);
+    expect(selectRender(module, "", true)).toBe(renderPanel);
   });
 
   it("sirve el bootstrap del sandbox sin scripts inline ni unsafe-eval.", async () => {
@@ -918,6 +922,119 @@ describe("plugin store por tenant", () => {
       widgets: [],
     });
     expect(entry("custom.catalog-corrupt-manifest")).toBeUndefined();
+  });
+
+  it("resolves installed named screens into ACL filtered navigation and shell context", async () => {
+    const tenant = "store-named-screen";
+    const uploaded = await uploadZip(
+      tenant,
+      pluginZip({
+        manifest: { id: "custom.named" },
+        store: {
+          format: "savia.store",
+          formatVersion: 1,
+          screens: [
+            {
+              id: "overview",
+              path: "overview",
+              label: "Overview",
+              object: "accounts",
+            },
+            {
+              id: "private",
+              path: "private",
+              label: "Private",
+              object: "secrets",
+            },
+          ],
+          navigation: {
+            sections: [
+              { id: "main", label: "Main", screens: ["overview", "private"] },
+            ],
+          },
+        },
+      }),
+    );
+    expect(uploaded.status, await uploaded.text()).toBe(200);
+    const installed = await app(tenant).request(
+      "http://localhost/api/extensions/custom.named/install",
+      { method: "POST" },
+      platform.env,
+    );
+    expect(installed.status, await installed.text()).toBe(200);
+
+    const navigation = await storePluginSidebarNavigation(
+      platform.env.DB,
+      tenant,
+      new Set(["accounts"]),
+    );
+    expect(navigation?.sections[0]?.screens).toEqual([
+      "plugin:custom.named:overview",
+    ]);
+    expect(navigation?.routeScreens).toMatchObject([
+      {
+        pluginId: "custom.named",
+        id: "overview",
+        path: "overview",
+        object: "accounts",
+      },
+    ]);
+
+    // Hiding the generic collection page keeps its authorized custom views usable.
+    const customOnly = await storePluginSidebarNavigation(
+      platform.env.DB,
+      tenant,
+      new Set(),
+      { readableObjects: new Set(["accounts"]) },
+    );
+    expect(customOnly?.routeScreens).toEqual(navigation?.routeScreens);
+    expect(customOnly?.sections[0]?.screens).toEqual([
+      "plugin:custom.named:overview",
+    ]);
+
+    const shell = await app(tenant).request(
+      "http://localhost/api/plugin-store/custom.named/shell?route=overview&screen=conflicting_legacy&view=edit",
+      {},
+      platform.env,
+    );
+    expect(shell.status).toBe(200);
+    const html = await shell.text();
+    const bootstrapPath = html.match(
+      /<script type="module" src="([^"]+)"/,
+    )?.[1];
+    expect(bootstrapPath).toBeDefined();
+    const bootstrapUrl = new URL(bootstrapPath!, "http://localhost");
+    expect(bootstrapUrl.searchParams.get("route")).toBe("overview");
+    expect(bootstrapUrl.searchParams.get("routeId")).toBe("overview");
+    expect(bootstrapUrl.searchParams.get("routeObject")).toBe("accounts");
+    expect(bootstrapUrl.searchParams.has("screen")).toBe(false);
+
+    const sharedOnly = await createStudioApp(tenant, {
+      accessPolicy: {
+        principalId: "limited-user",
+        scope: tenant,
+        revision: 1,
+        grants: [],
+      },
+    }).request(
+      "http://localhost/api/plugin-store/custom.named/shell?route=overview",
+      {},
+      platform.env,
+    );
+    expect(sharedOnly.status).toBe(403);
+
+    const invalid = await app(tenant).request(
+      "http://localhost/api/plugin-store/custom.named/shell?route=not-declared",
+      {},
+      platform.env,
+    );
+    expect(invalid.status).toBe(404);
+    expect(shellBootstrapJs()).toContain(
+      'module.renderPanel(document.getElementById("root"), editor, screenContext)',
+    );
+    expect(shellBootstrapJs()).toContain(
+      'await render(document.getElementById("root"), savia, screenContext)',
+    );
   });
 
   it("keeps the manifest catalog available when an older schema lacks store_json", async () => {

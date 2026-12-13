@@ -23,6 +23,50 @@ afterEach(() => {
   delete (navigator as Navigator & { userActivation?: unknown }).userActivation;
 });
 
+it("addresses a named plugin screen by its declared path without an object or view", () => {
+  setStudioRuntime({ apiBasePath: "/v1/studio/12", embedded: true });
+  render(
+    <CustomPluginFrame
+      pluginId="custom.demo"
+      title="Overview"
+      screen={{ kind: "screen", id: "overview", path: "reports/overview" }}
+    />,
+  );
+  const frame = screen.getByTitle("Overview") as HTMLIFrameElement;
+  const source = new URL(frame.src);
+  expect(source.pathname).toBe(
+    "/v1/studio/12/api/plugin-store/custom.demo/shell",
+  );
+  expect(source.searchParams.get("route")).toBe("reports/overview");
+  expect(source.searchParams.has("screen")).toBe(false);
+  expect(source.searchParams.has("view")).toBe(false);
+});
+
+it("opens a host-requested editor without mounting a second screen", async () => {
+  const onFinish = vi.fn();
+  const { container } = render(
+    <CustomPluginFrame
+      pluginId="custom.demo"
+      title="Calendar"
+      screen={{ kind: "screen", id: "agenda", path: "agenda" }}
+      hostPanel={{
+        request: {
+          view: "record-editor",
+          title: "New event",
+          params: { editor: "calendar-event" },
+        },
+        onFinish,
+      }}
+    />,
+  );
+  await screen.findByRole("dialog", { name: "New event" });
+  expect(container.querySelectorAll("iframe")).toHaveLength(0);
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onFinish).toHaveBeenCalledWith({ status: "cancelled" });
+  expect(document.querySelectorAll("iframe")).toHaveLength(0);
+});
+
 it("keeps plugin URL state scoped to the current screen and broadcasts back navigation", async () => {
   window.history.replaceState(
     null,
@@ -1478,6 +1522,48 @@ function handshake(frame: HTMLIFrameElement) {
   const init = send.mock.calls.find(([message]) => message.type === "init")![0];
   return { send, session: init.session, panelId: init.panel?.panelId };
 }
+it("returns bounded filter data to the requesting screen", () => {
+  render(
+    <CustomPluginFrame
+      pluginId="service.collections"
+      title="List"
+      screen={{ object: "accounts", view: "records" }}
+    />,
+  );
+  const owner = screen.getByTitle("List") as HTMLIFrameElement;
+  const host = handshake(owner);
+  uiMessage(owner, {
+    type: "open",
+    id: "filters",
+    session: host.session,
+    request: {
+      view: "record-editor",
+      title: "Filters",
+      params: { editor: "filters", data: "{}" },
+    },
+  });
+  const editor = screen.getByTitle("Filters") as HTMLIFrameElement;
+  const child = handshake(editor);
+  const apply = (data: string) =>
+    uiMessage(editor, {
+      type: "complete",
+      session: child.session,
+      panelId: child.panelId,
+      result: { status: "applied", data },
+    });
+  apply("x".repeat(2049));
+  expect(screen.getByTitle("Filters")).toBe(editor);
+  apply('{"status":"active"}');
+  expect(screen.queryByTitle("Filters")).toBeNull();
+  expect(host.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "result",
+      id: "filters",
+      result: { status: "applied", data: '{"status":"active"}' },
+    }),
+    "*",
+  );
+});
 it("hosts only verified owner requests, keeps the list mounted and confirms dirty closes", () => {
   render(
     <CustomPluginFrame

@@ -1,5 +1,6 @@
 import { isColorTheme, type ColorTheme } from "@savia/tenant-host/color-theme";
 import type { MyDayWidgetsLayout } from "@savia/studio-shared/my-day-widgets";
+import { sidebarPageItemPattern } from "@savia/studio-shared/plugin-screens";
 
 export const sidebarNavigationSectionIds = [
   "operation",
@@ -240,7 +241,7 @@ function parseItemId(
     typeof itemId !== "string" ||
     (!(sidebarNavigationItemIds as readonly string[]).includes(itemId) &&
       !(legacySidebarNavigationItemIds as readonly string[]).includes(itemId) &&
-      !/^page:[a-zA-Z0-9_%.-]{1,160}:[a-z][a-z0-9_]{0,47}$/.test(itemId))
+      !sidebarPageItemPattern.test(itemId))
   ) {
     throw new SidebarNavigationLayoutError(
       "Sidebar navigation item is invalid",

@@ -16,6 +16,8 @@ export type Field = {
   help?: string;
   /** Render as a remote collection picker when the tenant field has a lookup mapping. */
   lookup?: boolean;
+  /** Allow free text and clear the previous reference when the label changes. */
+  allowManualLookup?: boolean;
   /** Runtime mapping resolved from tenant field metadata. */
   lookupConfig?: PluginLookup;
   /** Retain in mutation patches without rendering a second input. */

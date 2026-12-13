@@ -1,3 +1,4 @@
+import type { PluginScreenContext } from "@savia/studio-shared/plugin-screens";
 import type { PluginApi } from "@savia/studio-shared/plugin-api";
 
 export type {
@@ -41,6 +42,7 @@ export {
   translatePluginMessage,
 } from "@savia/studio-shared/plugin-localization";
 export type { PluginLookup } from "@savia/studio-shared/plugin-field-lookups";
+export type { PluginScreenContext } from "@savia/studio-shared/plugin-screens";
 export type {
   PluginAssistantOpenRequest,
   PluginAssistantRequest,
@@ -56,7 +58,8 @@ export type {
 
 export type PluginRenderContext =
   | { kind: `plugin:${string}:${string}`; collection: string }
-  | { object: string; view: string };
+  | { object: string; view: string }
+  | PluginScreenContext;
 export type PluginCleanup = () => void;
 export type PluginRender = (
   element: HTMLElement,
@@ -66,7 +69,11 @@ export type PluginRender = (
 
 export type PluginDefinition = {
   render: PluginRender;
-  renderPanel?: (element: HTMLElement, savia: PluginApi) => PluginCleanup;
+  renderPanel?: (
+    element: HTMLElement,
+    savia: PluginApi,
+    context?: PluginScreenContext,
+  ) => PluginCleanup;
 };
 
 /**

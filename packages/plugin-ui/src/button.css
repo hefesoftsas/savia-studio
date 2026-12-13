@@ -1,0 +1,62 @@
+:where(button.savia-plugin-button) {
+  border: 1px solid var(--border, #dce4df);
+  border-radius: max(0px, calc(var(--radius, 0.625rem) - 2px));
+  background: var(--background, #fff);
+  color: var(--foreground, #172624);
+  font: inherit;
+  cursor: pointer;
+}
+
+:where(button.savia-plugin-button:hover:not(:disabled)) {
+  background: var(--accent, #f3f6f4);
+}
+
+:where(button.savia-plugin-button:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:where(button.savia-plugin-button:focus-visible) {
+  outline: 2px solid var(--ring, #21604b);
+  outline-offset: 2px;
+}
+
+:root button.savia-plugin-button[data-savia-plugin-button] {
+  --savia-plugin-button-size: 36px;
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-block-size: var(--savia-plugin-button-size);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+:root button.savia-plugin-button[data-savia-plugin-button][hidden] {
+  display: none;
+}
+
+.savia-plugin-button > .savia-plugin-button-icon {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  :root button.savia-plugin-button[data-savia-plugin-button] {
+    --savia-plugin-button-size: 44px;
+  }
+}
+
+:root
+  button.savia-plugin-button[data-savia-plugin-button][data-savia-plugin-button-inline] {
+  block-size: 2rem;
+  min-block-size: 0;
+  padding: 0;
+}

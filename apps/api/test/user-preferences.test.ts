@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { pluginScreenKey } from "@savia/studio-shared/plugin-screens";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import type { Authenticator } from "../src/auth/types";
@@ -256,6 +257,42 @@ describe("user sidebar navigation preferences", () => {
       "https://savia.test/v1/user-preferences/sidebar-navigation",
     );
     await expect(otherPrincipal.json()).resolves.toEqual({
+      data: defaultSidebarNavigationLayout(),
+    });
+  });
+
+  it("round-trips 50 tenant-scoped plugin routes through D1 per principal", async () => {
+    const principalA = appFor("principal-a");
+    const principalB = appFor("principal-b");
+    const routeIds = Array.from({ length: 50 }, (_, index) => {
+      const pluginNumber = Math.floor(index / 10) + 1;
+      const screenNumber = index + 1;
+      return `page:42:${pluginScreenKey(
+        `example.plugin${pluginNumber}`,
+        `route_${screenNumber}`,
+      )}`;
+    });
+    const layout = defaultSidebarNavigationLayout();
+    const operation = layout.blocks.find(
+      (block) => block.kind === "builtin" && block.id === "operation",
+    );
+    if (!operation) throw new Error("Default operation section is missing");
+    operation.items.push(...routeIds);
+    layout.hiddenItems = [routeIds[49]];
+
+    const url = "https://savia.test/v1/user-preferences/sidebar-navigation";
+    const saved = await principalA.request(url, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(layout),
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ data: layout });
+
+    const restored = await principalA.request(url);
+    expect(await restored.json()).toEqual({ data: layout });
+    const isolated = await principalB.request(url);
+    expect(await isolated.json()).toEqual({
       data: defaultSidebarNavigationLayout(),
     });
   });

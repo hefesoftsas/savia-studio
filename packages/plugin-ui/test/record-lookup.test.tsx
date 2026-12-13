@@ -112,6 +112,7 @@ it("searches paginated options with the configured fields and filter, then selec
       mapping={mapping}
       fieldKey="customer_name"
       label="Customer"
+      placeholder="Find a customer"
       snapshot=""
       referenceId=""
       t={(caption) => caption}
@@ -120,6 +121,7 @@ it("searches paginated options with the configured fields and filter, then selec
     />,
   );
   const input = screen.getByRole("combobox", { name: "Customer" });
+  expect(input).toHaveAttribute("placeholder", "Find a customer");
   fireEvent.focus(input);
   await screen.findByRole("option", { name: "Acme" });
   expect(list).toHaveBeenCalledWith({
@@ -145,12 +147,10 @@ it("searches paginated options with the configured fields and filter, then selec
 });
 
 it("supports a boolean label field", async () => {
-  const list = vi
-    .fn()
-    .mockResolvedValue({
-      data: [{ id: "c-true", display_name: true }],
-      total: 1,
-    });
+  const list = vi.fn().mockResolvedValue({
+    data: [{ id: "c-true", display_name: true }],
+    total: 1,
+  });
   const onSelect = vi.fn();
   const a = api(list);
   render(
@@ -169,6 +169,239 @@ it("supports a boolean label field", async () => {
   fireEvent.focus(screen.getByRole("combobox", { name: "Customer" }));
   fireEvent.click(await screen.findByRole("option", { name: "true" }));
   expect(onSelect).toHaveBeenCalledWith("c-true", "true");
+});
+
+it("applies draft relation filters and keeps remote suggestions paged", async () => {
+  const list = vi.fn().mockResolvedValue({
+    data: [{ id: "entity-1", display_name: "Entity One" }],
+    total: 31,
+  });
+  const onSelect = vi.fn();
+  const onSelectRecord = vi.fn();
+  const a = api(list);
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={{ ...mapping, filter: undefined }}
+      fieldKey="entity_id"
+      label="Entity"
+      snapshot=""
+      referenceId=""
+      relationMode
+      dynamicFilters={[{ field: "active", value: "tenant-a" }]}
+      t={(caption) => caption}
+      onSelect={onSelect}
+      onSelectRecord={onSelectRecord}
+      onClear={vi.fn()}
+    />,
+  );
+  fireEvent.focus(screen.getByRole("combobox", { name: "Entity" }));
+  await screen.findByRole("option", { name: "Entity One" });
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({
+      page: 1,
+      perPage: 20,
+      filters: {
+        conditions: [{ field: "active", op: "eq", value: "tenant-a" }],
+      },
+    }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "Entity One" }));
+  expect(onSelect).toHaveBeenCalledWith("entity-1", "Entity One");
+  expect(onSelectRecord).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "entity-1" }),
+  );
+});
+
+it("deduplicates suggestions when a manual label is itself the stored value", async () => {
+  const list = vi.fn().mockResolvedValue({
+    data: [
+      { id: "agency-record-1", agency_id: "AG-1" },
+      { id: "agency-record-2", agency_id: "AG-1" },
+      { id: "agency-record-3", agency_id: "AG-2" },
+    ],
+    total: 3,
+  });
+  const a = api(list);
+  a.collection("customers").describe.mockResolvedValue({
+    name: "customers",
+    config: { fields: { agency_id: { type: "Textbox" } } },
+  });
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={{
+        collection: "customers",
+        labelField: "agency_id",
+        searchFields: ["agency_id"],
+        idField: "agency_id",
+      }}
+      fieldKey="agency_id"
+      label="Agency ID"
+      snapshot=""
+      referenceId=""
+      allowManual
+      t={(caption) => caption}
+      onSelect={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+  fireEvent.focus(screen.getByRole("combobox", { name: "Agency ID" }));
+  await screen.findByRole("option", { name: "AG-1" });
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
+
+it("distinguishes denied reference reads from empty search results", async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValue(Object.assign(new Error("denied"), { status: 403 }));
+  const a = api(list);
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={mapping}
+      fieldKey="customer_name"
+      label="Customer"
+      snapshot="Legacy customer"
+      referenceId=""
+      t={(caption) => caption}
+      onSelect={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+  fireEvent.focus(screen.getByRole("combobox", { name: "Customer" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No tienes permiso para consultar esta colección.",
+  );
+  expect(screen.queryByText("No hay referencias que coincidan.")).toBeNull();
+});
+
+it("checks explicit target read/list capabilities before requesting records", async () => {
+  const list = vi.fn();
+  const a = api(list);
+  const target = a.collection("customers");
+  target.describe.mockResolvedValue({
+    name: "customers",
+    config: {
+      fields: {
+        display_name: { type: "Textbox" },
+        email: { type: "Email" },
+      },
+      studio: { collection: { capabilities: { read: true, list: false } } },
+    },
+  });
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={mapping}
+      fieldKey="customer_name"
+      label="Customer"
+      snapshot="Legacy customer"
+      referenceId=""
+      t={(caption) => caption}
+      onSelect={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+  fireEvent.focus(screen.getByRole("combobox", { name: "Customer" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No tienes permiso para consultar esta colección.",
+  );
+  expect(list).not.toHaveBeenCalled();
+});
+
+it("does not query or show an empty state before dependent relation values exist", async () => {
+  const list = vi.fn();
+  const a = api(list);
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={{ ...mapping, filter: undefined }}
+      fieldKey="product_id"
+      label="Product"
+      snapshot=""
+      referenceId=""
+      relationMode
+      filtersPending
+      t={(caption) => caption}
+      onSelect={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+  fireEvent.focus(screen.getByRole("combobox", { name: "Product" }));
+  expect(
+    await screen.findByText("Selecciona primero los campos relacionados."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("No hay referencias que coincidan.")).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+});
+
+it("shows the linked record in its input and lets the user replace it there", async () => {
+  const list = vi.fn().mockResolvedValue({
+    data: [{ id: "b", display_name: "Beacon" }],
+    total: 1,
+  });
+  const a = api(list);
+  a.collection("customers").get.mockImplementation(async (id: string) => ({
+    id,
+    display_name: id === "a" ? "Acme" : "Beacon",
+  }));
+  const props = {
+    savia: a.savia,
+    mapping,
+    fieldKey: "insurer_id",
+    label: "Insurer",
+    snapshot: "",
+    relationMode: true,
+    t: (caption: string) => caption,
+    onClear: vi.fn(),
+    onSelect: vi.fn(),
+  };
+  const { rerender } = render(<RecordLookup {...props} referenceId="a" />);
+  const input = screen.getByRole("combobox", { name: "Insurer" });
+  await waitFor(() => expect(input).toHaveValue("Acme"));
+  expect(screen.queryByText(/Referencia guardada/)).toBeNull();
+  fireEvent.focus(input);
+  expect(input).toHaveValue("Acme");
+  fireEvent.change(input, { target: { value: "abandoned search" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input).toHaveValue("Acme");
+  expect(props.onSelect).not.toHaveBeenCalled();
+  fireEvent.click(input);
+  fireEvent.click(await screen.findByRole("option", { name: "Beacon" }));
+  expect(props.onSelect).toHaveBeenCalledWith("b", "Beacon");
+  rerender(<RecordLookup {...props} referenceId="b" />);
+  expect(input).toHaveValue("Beacon");
+  fireEvent.click(screen.getByRole("button", { name: "Quitar referencia" }));
+  expect(props.onClear).toHaveBeenCalledTimes(1);
+  rerender(<RecordLookup {...props} referenceId="" />);
+  expect(input).toHaveValue("");
+});
+
+it("does not hydrate an existing relation label from a hidden field", async () => {
+  const a = api(vi.fn());
+  const target = a.collection("customers");
+  target.describe.mockResolvedValue({
+    name: "customers",
+    config: { fields: { display_name: { type: "Textbox", hidden: true } } },
+  });
+  render(
+    <RecordLookup
+      savia={a.savia}
+      mapping={mapping}
+      fieldKey="account_id"
+      label="Account"
+      snapshot=""
+      referenceId="old-account"
+      relationMode
+      t={(caption) => caption}
+      onSelect={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+  await waitFor(() => expect(target.describe).toHaveBeenCalled());
+  expect(target.get).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("ID sin etiqueta")).toBeInTheDocument();
 });
 
 it("ignores stale results after the query changes and provides an explicit retry on error", async () => {
@@ -241,12 +474,10 @@ const config = {
 } as unknown as WorkbenchConfig;
 
 it("saves a selected lookup snapshot and ID in one create patch", async () => {
-  const list = vi
-    .fn()
-    .mockResolvedValue({
-      data: [{ id: "c1", display_name: "Acme Ltd" }],
-      total: 1,
-    });
+  const list = vi.fn().mockResolvedValue({
+    data: [{ id: "c1", display_name: "Acme Ltd" }],
+    total: 1,
+  });
   const a = api(list);
   render(
     <RecordEditor
@@ -293,7 +524,9 @@ it("preserves a legacy text snapshot and null ID on an unrelated edit", async ()
       onSaved={vi.fn()}
     />,
   );
-  expect(await screen.findByText("Legacy customer")).toBeInTheDocument();
+  expect(await screen.findByRole("combobox", { name: "Customer" })).toHaveValue(
+    "Legacy customer",
+  );
   fireEvent.change(screen.getByLabelText("Notes"), {
     target: { value: "After" },
   });
@@ -310,4 +543,55 @@ it("preserves a legacy text snapshot and null ID on an unrelated edit", async ()
     ),
   );
   expect(list).not.toHaveBeenCalled();
+});
+
+it("lets users preserve a manually edited text value and clears its optional ID", async () => {
+  const manualConfig = {
+    ...config,
+    fields: [
+      {
+        key: "customer_name",
+        label: "Customer",
+        lookup: true,
+        allowManualLookup: true,
+      },
+      { key: "notes", label: "Notes" },
+    ],
+  } as unknown as WorkbenchConfig;
+  const a = api(vi.fn());
+  render(
+    <RecordEditor
+      config={manualConfig}
+      record={{
+        id: "p1",
+        _version: 4,
+        customer_name: "Historical customer",
+        customer_id: "old-id",
+        notes: "Before",
+      }}
+      savia={a.savia}
+      onClose={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  const input = await screen.findByRole("combobox", { name: "Customer" });
+  expect(input).toHaveValue("Historical customer");
+  expect(screen.queryByText(/Referencia guardada/)).toBeNull();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "Manually entered customer" } });
+  fireEvent.change(screen.getByLabelText("Notes"), {
+    target: { value: "After" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await waitFor(() =>
+    expect(a.collection("policies").update).toHaveBeenCalledWith(
+      "p1",
+      {
+        customer_name: "Manually entered customer",
+        customer_id: null,
+        notes: "After",
+      },
+      { version: 4 },
+    ),
+  );
 });

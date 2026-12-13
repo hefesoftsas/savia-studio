@@ -522,6 +522,10 @@ function AppContent({
             element={<StudioRoute services={appServices} />}
           />
           <Route
+            path="/studio/plugins/*"
+            element={<StudioRoute services={appServices} />}
+          />
+          <Route
             path="/plugin-studio"
             element={<PluginStudioRoute services={appServices} />}
           />

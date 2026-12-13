@@ -87,25 +87,42 @@ export function csv(rows: unknown[][]): string {
 export async function loadRecords(
   savia: PluginApi,
   object: string,
+  options: {
+    allPages?: boolean;
+    preferServerReads?: boolean;
+    serverCatalog?: ReadonlySet<string>;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<WorkRecord[]> {
   const collection = (
-    savia.localRecords ?? savia.collections
+    options.preferServerReads
+      ? savia.collections
+      : (savia.localRecords ?? savia.collections)
   ).collection<WorkRecord>(object);
-  if (!(await collection.describe()))
+  const available =
+    options.preferServerReads && options.serverCatalog
+      ? options.serverCatalog.has(object)
+      : await collection.describe();
+  if (!available)
     throw new Error(
       "Falta la colección requerida. Repara la instalación en Paquetes y extensiones.",
     );
   const records: WorkRecord[] = [];
   const ids = new Set<string>();
   let expectedTotal: number | undefined;
-  for (let page = 1; page <= 100; page++) {
+  for (let page = 1; options.allPages || page <= 100; page++) {
+    options.signal?.throwIfAborted();
     const result = await collection.list({
       page,
       perPage: 100,
       sort: "id",
       order: "ASC",
     });
-    if (expectedTotal !== undefined && result.total !== expectedTotal)
+    if (
+      !Number.isSafeInteger(result.total) ||
+      result.total < 0 ||
+      (expectedTotal !== undefined && result.total !== expectedTotal)
+    )
       throw new Error(
         "La lista cambió durante la carga. Actualiza para obtener todos los registros.",
       );

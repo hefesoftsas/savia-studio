@@ -3329,6 +3329,12 @@ export const studioMessages = {
     "The MCP tool returned no fields.",
     "A ferramenta MCP não retornou campos.",
   ],
+  "La pantalla del plugin no está disponible para este tenant.": [
+    "La pantalla del plugin no está disponible para este tenant.",
+    "This plugin screen is not available for this tenant.",
+    "Esta tela do plugin não está disponível para este tenant.",
+  ],
+  "Abrir Studio": ["Abrir Studio", "Open Studio", "Abrir Studio"],
   "Analiza una herramienta MCP para obtener sus campos.": [
     "Analiza una herramienta MCP para obtener sus campos.",
     "Inspect an MCP tool to get its fields.",

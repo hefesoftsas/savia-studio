@@ -15,6 +15,8 @@ import {
   type ScreenNavigationSection,
 } from "@savia/studio-shared/screen-navigation";
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
+import { parseStudioPluginPath } from "@savia/studio-shared/plugin-screens";
+import { isStudioLocation } from "./studio-route";
 
 export const STUDIO_NAVIGATION_MESSAGE = "savia-studio-navigation";
 /** Legacy alias from Fase 1 (savia-crm-navigation); accepted during rollout. */
@@ -33,6 +35,7 @@ export function studioTenantSearch(current: URLSearchParams, tenantId: number) {
     "operations",
     "audit",
     "collection-sources",
+    "dashboards",
     "service-credentials",
     "import-spreadsheet",
     "request-page-generator",
@@ -220,6 +223,37 @@ export function isStudioChildActive(
   return view === "admin"
     ? !["records", "create", "edit", "remove-screen"].includes(current.view)
     : current.view === view;
+}
+
+export function isStudioPluginScreenActive(
+  screen: { pluginId: string; path: string },
+  tenantId: number,
+  pathname: string,
+  search: string,
+): boolean {
+  const current = parseStudioPluginPath(pathname);
+  return (
+    new URLSearchParams(search).get("tenantId") === String(tenantId) &&
+    current?.pluginId === screen.pluginId &&
+    current.path === screen.path
+  );
+}
+
+export function canLoadStudioSidebarNavigation(input: {
+  hasStudioPermission: boolean;
+  platformConsole: boolean;
+  pathname: string;
+  search: string;
+}): boolean {
+  if (input.hasStudioPermission) return true;
+  const requestedTenant = parseStudioSearch(input.search).tenantId;
+  return (
+    input.platformConsole &&
+    (isStudioLocation(input.pathname) ||
+      input.pathname.startsWith("/studio/plugins/")) &&
+    requestedTenant !== undefined &&
+    requestedTenant > 0
+  );
 }
 
 export function summarizeStudioObject(input: {

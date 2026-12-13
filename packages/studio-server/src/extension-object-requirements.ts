@@ -94,11 +94,14 @@ export function extensionObjectProvisioningState(
       return { compatible: false, optionalFieldAdditions: [] as string[] };
     }
   }
-  const isCompatible = fieldsAreCompatible(parsed, requirement);
-  if (!isCompatible || !parsed || typeof parsed !== "object")
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     return { compatible: false, optionalFieldAdditions: [] as string[] };
   const config = parsed as { fields?: Record<string, unknown> };
-  if (!config.fields || typeof config.fields !== "object")
+  if (
+    !config.fields ||
+    typeof config.fields !== "object" ||
+    Array.isArray(config.fields)
+  )
     return { compatible: false, optionalFieldAdditions: [] as string[] };
   const optionalFieldAdditions = Object.entries(
     requirement.object.config.fields,
@@ -110,6 +113,13 @@ export function extensionObjectProvisioningState(
         !field.config?.requiredWhen,
     )
     .map(([name]) => name);
+  // Only provisioning may consider optional fields about to be added.
+  // Runtime access still requires the installed schema to satisfy the contract.
+  const fields = { ...config.fields };
+  for (const name of optionalFieldAdditions)
+    fields[name] = requirement.object.config.fields[name];
+  if (!fieldsAreCompatible({ ...config, fields }, requirement))
+    return { compatible: false, optionalFieldAdditions: [] as string[] };
   return { compatible: true, optionalFieldAdditions };
 }
 

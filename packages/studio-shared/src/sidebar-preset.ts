@@ -1,3 +1,5 @@
+import type { InstalledPluginScreen } from "./plugin-screens";
+
 export type SidebarLocalizedLabels = Readonly<{
   es?: string;
   en?: string;
@@ -23,6 +25,8 @@ export type SidebarPresetSection = Readonly<{
 export type PluginSidebarNavigation = Readonly<{
   sections: readonly SidebarPresetSection[];
   pluginGroups: readonly SidebarPresetSubmenu[];
+  routeScreens?: readonly InstalledPluginScreen[];
+  collectionIcons?: Readonly<Record<string, string>>;
 }>;
 
 const SAFE_PRESET_ID = /^[a-z0-9_-]{1,48}$/;
@@ -133,6 +137,18 @@ export function filterPluginSidebarNavigation(
     }
   }
 
-  if (sections.length === 0 && pluginGroups.length === 0) return undefined;
-  return { sections, pluginGroups };
+  const collectionIcons = Object.entries(
+    navigation.collectionIcons ?? {},
+  ).filter(([name]) => allowedScreens.has(name));
+  if (!sections.length && !pluginGroups.length && !collectionIcons.length)
+    return undefined;
+  // This helper serves the shared-only API response, whose caller cannot open
+  // Store plugin shells. Never advertise named routes through that surface.
+  return {
+    sections,
+    pluginGroups,
+    ...(collectionIcons.length
+      ? { collectionIcons: Object.fromEntries(collectionIcons) }
+      : {}),
+  };
 }

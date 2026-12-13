@@ -388,6 +388,7 @@ export function createStudioApp(
       c.env.DB,
       c.get("tenant"),
       visibleNames,
+      { readableObjects: new Set(data.map((object) => object.name)) },
     );
     return c.json({
       data,

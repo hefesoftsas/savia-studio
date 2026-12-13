@@ -5,6 +5,15 @@ Use the workspace SDK and UI packages to avoid reimplementing mounting, forms,
 collection access, pickers, and panel behavior. These packages are currently
 workspace packages, not published npm releases.
 
+Both object views and registered screen routes report their natural content
+height to Studio. Keep the plugin root in normal document flow so the host
+can scroll the whole page when rows load or filters expand. Editor panels
+keep the height assigned by the host.
+
+Pass a localized `placeholder` to `RecordPicker` when its accessible label
+already describes the search action. Otherwise the picker builds a search
+prompt from the field label.
+
 ## Create and run a plugin
 
 From the repository root:
@@ -60,6 +69,20 @@ version requires the normal explicit rollback flow.
 - `@savia/plugin-sdk/testing`: deterministic collection mocks and fault simulation.
 - `@savia/plugin-ui`: generic workbench, record editor, record picker, attachments,
   schema helpers, and shared styles.
+- Use `RecordPicker` from `@savia/plugin-ui/record-picker` to select a linked
+  record. Provide `optionDetail` to distinguish duplicate labels and
+  `onSelectRecord` when the plugin needs the selected row. By default typing
+  only searches. Enable `allowManualLookup` on a workbench field that accepts
+  free text to clear its old reference when the user edits the label.
+- Import `PluginButton` from `@savia/plugin-ui/button` for labeled actions. Use
+  `action` for a standard icon and set `type="button"` inside forms unless the
+  action submits the form.
+- Use `WorkbenchDisclosure` from `@savia/plugin-ui/disclosure` for native
+  expandable details or `WorkbenchDisclosureTrigger` with your own state and
+  `aria-expanded` for a controlled section.
+- Use `WorkbenchFileInput` from `@savia/plugin-ui/file-input` with a visible
+  `label`. Read files from `event.currentTarget.files` in `onChange`. The field
+  displays the selection and leaves upload and validation to the plugin.
 
 The checked-in `packages/plugin-example-tasks` is a runnable generic example.
 
@@ -84,6 +107,21 @@ roots and locale context. A panel renderer must consume `savia.ui.panel`; the
 shared Workbench already implements the hosted record-editor flow. Arbitrary
 panel view names are not yet supported by the host's panel contract.
 
+The React adapter forwards the optional render context to the component.
+For a named screen, check `context.kind === "screen"` after narrowing with
+`context && "kind" in context`. Use its `id` to choose the plugin view.
+
+For filters and other transient forms, call `openPanel` with the
+`record-editor` view, a short lowercase `params.editor` identifier and a
+serialized `params.data` string. Return `{ status: "applied", data }` from
+`completePanel` and validate the returned string before using it. Both strings
+are limited to 2,048 characters. Applying a form does not persist records.
+
+`loadRecords` from `@savia/plugin-ui/data` normally stops at 100 pages.
+For complete reconciliation use `{ allPages: true }` as the third argument.
+The reader rejects duplicate IDs, inconsistent totals and premature empty
+pages. Use this option only when the complete result fits in memory.
+
 The parent document, credentials, and internal React state are not exposed.
 Operations cross the existing host bridge and the authenticated backend. Use
 `savia.ui` for supported panels, `savia.settings` for versioned settings,
@@ -97,7 +135,14 @@ before offering to upload the file again.
 Check optional capabilities before using them. Keep external-service secrets in
 backend-managed connections.
 
+See [named screens](../plugin-store.md#named-screens) for URL and permission rules.
+An editor can request `presentation: "fullscreen"` when it needs the whole viewport.
+
 ## Collections and connected fields
+
+The plugin UI helper `loadRecords` uses local records when available. Pass
+`{ preferServerReads: true }` for reports that need the current server state.
+Pending local changes appear in these reports after synchronization.
 
 ```ts
 const available = await savia.collections.list();
@@ -519,3 +564,7 @@ Use **My plugins → Delete version** to remove a specific release, or expand **
 ## Native VS Code authoring
 
 Use the [native VS Code extension](vscode-plugin-development.md) to check out published workspace sources, edit ordinary files, build with the shared browser compiler, and publish guarded immutable versions.
+
+### Workbench metric accessibility
+
+Keep the metric label in a definition term and its value and supporting text together in the following definition description. This preserves the association in the accessibility tree. Provide a written status alongside the badge color and check contrast on both host themes.

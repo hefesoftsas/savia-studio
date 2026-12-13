@@ -138,6 +138,7 @@ import {
   type PersonalIntegrationRouteDependencies,
 } from "./routes/personal-integrations";
 import { registerUserPreferenceRoutes } from "./routes/user-preferences";
+import { registerDashboardLayoutRoutes } from "./routes/dashboard-layout";
 import { registerPersonalCalendarRoutes } from "./personal-calendars/routes";
 import { registerNotifications } from "@savia/studio-server/notifications/routes";
 import { createNotificationPolicy } from "./notifications";
@@ -415,6 +416,7 @@ export function createApp(
   registerWorkspaceOptionRoutes(app, db, realtime);
   registerPublicPagesRoutes(app, db, documents, publicForms);
   registerUserPreferenceRoutes(app, db);
+  registerDashboardLayoutRoutes(app, db);
   const notificationAuth = authenticationMiddleware(
     db,
     authenticator ??
