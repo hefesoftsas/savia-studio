@@ -59,6 +59,10 @@ runs:
           cp ".hosted-plugins/hosted/apps/savia-request/src/server/$file" \
             "apps/savia-request/src/server/$file"
         done
+        if [[ -d .hosted-plugins/scripts/bi-shared ]]; then
+          mkdir -p scripts/bi-shared
+          cp -R .hosted-plugins/scripts/bi-shared/. scripts/bi-shared/
+        fi
         cp -R .hosted-plugins/deployment/. deployment/
         mkdir -p solutions
         cp -R .hosted-plugins/solutions/. solutions/
