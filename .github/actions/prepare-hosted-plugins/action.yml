@@ -67,6 +67,18 @@ runs:
         mkdir -p solutions
         cp -R .hosted-plugins/solutions/. solutions/
 
+    - name: Prepare hosted Request actions and Store validation
+      id: request_actions
+      shell: bash
+      run: |
+        set -euo pipefail
+        hosted=.hosted-plugins/hosted
+        if ! git apply "$hosted/insurance-journey.patch" >/dev/null 2>&1; then
+          echo "::error::The pinned Request action patch does not match the assembled Studio checkout." >&2
+          exit 1
+        fi
+        cp "$hosted/apps/savia-request/src/server/insurance-journey.ts" apps/savia-request/src/server/
+
     - name: Check whether public frontend assets can be reused
       id: frontend
       shell: bash

@@ -102,6 +102,7 @@ export function releaseAssetFlags(paths) {
     storePluginsChanged: paths.some(
       (path) =>
         path === "deployment/hosted-plugins.json" ||
+        path === ".github/actions/prepare-hosted-plugins/action.yml" ||
         path.startsWith("deployment/plugins/") ||
         path.startsWith("store-ports/") ||
         /^scripts\/(?:deploy-store-plugins|pack-store-plugin|publish-store-plugins)\.mjs$/.test(
