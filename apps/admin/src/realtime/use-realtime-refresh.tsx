@@ -3,7 +3,7 @@ import { useRealtimeTopics, type RealtimeChangeEvent } from "./use-realtime";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
-import { accessMessages } from "@/i18n/locales/access";
+import { realtimeMessages } from "@/i18n/locales/realtime-messages";
 
 /** Coalesce hints and preserve editable state until the user explicitly reloads. */
 export function useRealtimeRefresh({
@@ -12,6 +12,7 @@ export function useRealtimeRefresh({
   enabled = true,
   blocked = false,
   refreshScope,
+  waitForRoute,
   refreshOnInitialConnect = false,
   refresh,
   accepts,
@@ -19,6 +20,7 @@ export function useRealtimeRefresh({
   topics: string[];
   tenantId?: number;
   enabled?: boolean;
+  waitForRoute?: boolean;
   blocked?: boolean;
   /** Stable key or object identifying the displayed data within a room. */
   refreshScope?: string | object;
@@ -98,6 +100,7 @@ export function useRealtimeRefresh({
     topics,
     tenantId,
     enabled,
+    waitForRoute,
     onConnected: (reason) => {
       const reconnect = reason ? reason === "recovered" : connected.current;
       connected.current = true;
@@ -116,7 +119,7 @@ export function useRealtimeRefresh({
       if (!latest.current.accepts || latest.current.accepts(event)) schedule();
     },
   });
-  return { changed, reload, status };
+  return { changed, reload, status, schedule };
 }
 
 export function RemoteChangesNotice({
@@ -128,7 +131,7 @@ export function RemoteChangesNotice({
   reload: () => void | Promise<unknown>;
   disabled?: boolean;
 }) {
-  const t = useMessages(accessMessages);
+  const t = useMessages(realtimeMessages);
   const [reloading, setReloading] = useState(false);
   const reloadingRef = useRef(false);
   if (!changed) return null;

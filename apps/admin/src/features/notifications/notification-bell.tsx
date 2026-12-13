@@ -1,14 +1,10 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslate } from "ra-core";
 import { useNavigate } from "react-router-dom";
 import { Bell, RefreshCw } from "lucide-react";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import * as Dialog from "@radix-ui/react-dialog";
 import { notificationClient, type NotificationClient } from "./client";
 import { useUnreadNotifications } from "./queries";
 
@@ -18,6 +14,43 @@ export function NotificationBell({
   client?: NotificationClient;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  // The bell lives in the fixed app header. Reuse the shell's non-modal
+  // dialog for focus, dismissal and keyboard handling.
+  useLayoutEffect(() => {
+    if (!open || !panel) return;
+    const position = () => {
+      const anchor = trigger.current?.getBoundingClientRect();
+      const content = panel;
+      if (!anchor) return;
+      const gap = 4;
+      const right = Math.max(gap, window.innerWidth - anchor.right);
+      content.style.right =
+        Math.min(
+          right,
+          Math.max(gap, window.innerWidth - content.offsetWidth - gap),
+        ) + "px";
+      content.style.top =
+        Math.max(
+          gap,
+          Math.min(
+            anchor.bottom + gap,
+            window.innerHeight - content.offsetHeight - gap,
+          ),
+        ) + "px";
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(panel);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [open, panel]);
   const translate = useTranslate();
   const t = (key: string) => translate(`savia.notificationInbox.${key}`);
   const navigate = useNavigate();
@@ -28,15 +61,17 @@ export function NotificationBell({
   };
 
   return (
-    <Popover
+    <Dialog.Root
+      modal={false}
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
         if (next && unread.isStale && unread.data !== undefined) refreshCount();
       }}
     >
-      <PopoverTrigger asChild>
+      <Dialog.Trigger asChild>
         <Button
+          ref={trigger}
           type="button"
           variant="ghost"
           size="icon"
@@ -54,41 +89,48 @@ export function NotificationBell({
             </span>
           )}
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-2">
-        <p className="px-2 py-1 text-sm font-medium" role="status">
-          {unread.isError
-            ? t("countLoadError")
-            : unread.data === undefined
-              ? t("loading")
-              : t(count === 0 ? "noNew" : "unread")}
-        </p>
-        {unread.isError && (
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Content
+          ref={setPanel}
+          aria-describedby={undefined}
+          className="fixed z-50 w-80 max-w-[calc(100vw-8px)] max-h-[calc(100dvh-8px)] overflow-auto rounded-md border bg-popover text-popover-foreground shadow-md p-2 outline-hidden"
+        >
+          <Dialog.Title className="sr-only">{t("title")}</Dialog.Title>
+          <p className="px-2 py-1 text-sm font-medium" role="status">
+            {unread.isError
+              ? t("countLoadError")
+              : unread.data === undefined
+                ? t("loading")
+                : t(count === 0 ? "noNew" : "unread")}
+          </p>
+          {unread.isError && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start max-sm:min-h-11"
+              disabled={!unread.isEnabled || unread.isFetching}
+              onClick={refreshCount}
+            >
+              <RefreshCw aria-hidden="true" />
+              {t("retry")}
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="w-full justify-start max-sm:min-h-11"
-            disabled={!unread.isEnabled || unread.isFetching}
-            onClick={refreshCount}
+            className="w-full justify-start"
+            onClick={() => {
+              setOpen(false);
+              navigate("/notifications");
+            }}
           >
-            <RefreshCw aria-hidden="true" />
-            {t("retry")}
+            {t("openInbox")}
           </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start"
-          onClick={() => {
-            setOpen(false);
-            navigate("/notifications");
-          }}
-        >
-          {t("openInbox")}
-        </Button>
-      </PopoverContent>
-    </Popover>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

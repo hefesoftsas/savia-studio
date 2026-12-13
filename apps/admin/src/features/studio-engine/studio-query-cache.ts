@@ -18,6 +18,7 @@ export function createStudioQueryClient(): QueryClient {
 type StudioCacheEntry = {
   client: QueryClient;
   owner: string;
+  replicaScope?: string;
   bootstrapped: boolean;
   bootstrapFailed: boolean;
 };
@@ -38,10 +39,16 @@ function tenantKeyOf(tenantId: string): string {
 export function getStudioQueryEntry(
   tenantId: string,
   owner: string,
+  replicaScope?: string,
 ): StudioCacheEntry {
   const key = tenantKeyOf(tenantId);
   const existing = entries.get(key);
-  if (existing && existing.owner === owner) return existing;
+  if (
+    existing &&
+    existing.owner === owner &&
+    existing.replicaScope === replicaScope
+  )
+    return existing;
   if (existing) {
     try {
       void existing.client.cancelQueries();
@@ -54,6 +61,7 @@ export function getStudioQueryEntry(
   const entry: StudioCacheEntry = {
     client: createStudioQueryClient(),
     owner,
+    replicaScope,
     bootstrapped: false,
     bootstrapFailed: false,
   };
@@ -64,8 +72,9 @@ export function getStudioQueryEntry(
 export function getStudioQueryClient(
   tenantId: string,
   owner: string,
+  replicaScope?: string,
 ): QueryClient {
-  return getStudioQueryEntry(tenantId, owner).client;
+  return getStudioQueryEntry(tenantId, owner, replicaScope).client;
 }
 
 export function isStudioBootstrapped(tenantId: string, owner: string): boolean {

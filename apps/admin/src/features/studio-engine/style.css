@@ -1,5 +1,5 @@
-@import "../../styles/globals.css";
-@source "../../components";
+/* Admin and the standalone performance fixture load the global theme once. */
+@reference "../../styles/globals.css";
 .savia-crm:not(.savia-embedded) {
   box-sizing: border-box;
   font-family: inherit;

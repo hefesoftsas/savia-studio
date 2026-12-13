@@ -3,7 +3,7 @@ import {
   RemoteChangesNotice,
 } from "@/realtime/use-realtime-refresh";
 import { useState, useEffect, useMemo, useRef, type ElementType } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import {
   Briefcase,
   Headset,

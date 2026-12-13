@@ -2,18 +2,19 @@ import {
   getPipeline,
   type StudioObject,
   type StudioRecord,
-} from "@savia/studio-shared/metadata";
+} from "@savia/studio-shared/record-runtime";
 import { resolveRecordSearchFields } from "@savia/studio-shared/record-search-fields";
 import type { Table } from "dexie";
 import { queryCache } from "./query-cache";
 import {
+  encodeIndexText,
   conditionIds,
   searchIds,
   intersect,
   union,
   eachFieldValue,
 } from "./query-index";
-import { z } from "zod";
+import type { QueryFilters } from "./query-filters";
 
 type Row = { collection: string; id: string; document: StudioRecord };
 type Database = {
@@ -33,16 +34,6 @@ const scalar = (value: unknown): string | number | null =>
       : typeof value === "object"
         ? JSON.stringify(value)
         : (value as string | number);
-const forwardText = (value: string) =>
-  Array.from(value)
-    .map((char) => char.codePointAt(0)!.toString(16).padStart(6, "0"))
-    .join("");
-const reverseText = (value: string) =>
-  Array.from(value)
-    .map((char) =>
-      (0x10ffff - char.codePointAt(0)!).toString(16).padStart(6, "0"),
-    )
-    .join("") + "z";
 /** Fixed multiEntry index: arbitrary collection fields need no IndexedDB schema upgrades. */
 export function createRecordSortKeys(
   collection: string,
@@ -65,7 +56,7 @@ export function createRecordSortKeys(
         collection,
         field + ":ASC:" + (record.deleted_at == null ? "active" : "trash"),
         rank,
-        typeof value === "string" ? forwardText(value) : (value ?? ""),
+        typeof value === "string" ? encodeIndexText(value) : (value ?? ""),
         record.id,
       ],
       [
@@ -76,36 +67,18 @@ export function createRecordSortKeys(
           ? ""
           : typeof value === "number"
             ? -value
-            : reverseText(value),
+            : encodeIndexText(value, true),
         record.id,
       ],
     ] as RecordSortKey[];
   });
 }
-const schema = z.object({
-  logic: z.enum(["and", "or"]).default("and"),
-  conditions: z
-    .array(
-      z.object({
-        field: z.string(),
-        op: z.enum([
-          "eq",
-          "ne",
-          "gt",
-          "gte",
-          "lt",
-          "lte",
-          "contains",
-          "startsWith",
-          "endsWith",
-          "empty",
-          "in",
-        ]),
-        value: z.unknown().optional(),
-      }),
-    )
-    .max(20),
-});
+// Resolve the optional parser once, before opening a Dexie transaction.
+// Keep the parameter snapshot and its validated conditions together.
+async function loadFilters(raw: string) {
+  return (await import("./query-filters")).parseFilters(raw);
+}
+
 const supported = new Set([
   "page",
   "perPage",
@@ -128,7 +101,7 @@ function compare(a: ReturnType<typeof scalar>, b: ReturnType<typeof scalar>) {
   if (b === null) return 1;
   if (typeof a !== typeof b) return typeof a === "number" ? -1 : 1;
   if (typeof a === "string" && typeof b === "string")
-    return forwardText(a) < forwardText(b) ? -1 : 1;
+    return encodeIndexText(a) < encodeIndexText(b) ? -1 : 1;
   return a < b ? -1 : 1;
 }
 function searchFieldsFor(object: StudioObject, params: URLSearchParams) {
@@ -140,13 +113,14 @@ function searchFieldsFor(object: StudioObject, params: URLSearchParams) {
   if (!fields) throw new Error("Unknown search field");
   return fields;
 }
-function predicate(object: StudioObject, params: URLSearchParams) {
+function predicate(
+  object: StudioObject,
+  params: URLSearchParams,
+  filters?: QueryFilters,
+) {
   for (const key of params.keys())
     if (!supported.has(key))
       throw new Error(`Unsupported local query parameter: ${key}`);
-  const filters = params.has("filters")
-    ? schema.parse(JSON.parse(params.get("filters")!))
-    : undefined;
   for (const c of filters?.conditions ?? []) {
     if (!object.config.fields[c.field]) throw new Error("Unknown filter field");
     if (c.op === "empty") continue;
@@ -207,7 +181,7 @@ function predicate(object: StudioObject, params: URLSearchParams) {
       )
         return false;
     }
-    const matches = (c: z.infer<typeof schema>["conditions"][number]) => {
+    const matches = (c: QueryFilters["conditions"][number]) => {
       const actual = scalar(record[c.field]);
       const expected = scalar(c.value);
       switch (c.op) {
@@ -261,19 +235,17 @@ async function filteredIds(
   collection: string,
   object: StudioObject,
   params: URLSearchParams,
+  parsed?: QueryFilters,
 ) {
-  const parsed = params.has("filters")
-    ? schema.parse(JSON.parse(params.get("filters")!))
-    : undefined;
   const trash = params.get("trash") === "true";
   const resolve = (
     condition: NonNullable<typeof parsed>["conditions"][number],
   ) => {
-    const conditionParams = new URLSearchParams({
-      trash: String(trash),
-      filters: JSON.stringify({ conditions: [condition] }),
-    });
-    const matches = predicate(object, conditionParams);
+    const matches = predicate(
+      object,
+      new URLSearchParams({ trash: String(trash) }),
+      { logic: "and", conditions: [condition] },
+    );
     return conditionIds(db.records, collection, trash, condition, (value) =>
       matches({
         id: "",
@@ -333,7 +305,10 @@ export async function queryRecords(
   object: StudioObject,
   params: URLSearchParams,
 ) {
-  predicate(object, params); // Validate before any cache lookup.
+  params = new URLSearchParams(params);
+  const raw = params.get("filters");
+  const parsed = raw === null ? undefined : await loadFilters(raw);
+  predicate(object, params, parsed); // Validate before any cache lookup.
   const page = Math.max(1, Math.floor(Number(params.get("page")) || 1));
   const perPage = Math.min(
     200,
@@ -356,9 +331,6 @@ export async function queryRecords(
       (params.get("trash") === "true" ? "trash" : "active"),
   ];
   let rows = db.records.where("sortKeys").between(prefix, [...prefix, []]);
-  const parsed = params.has("filters")
-    ? schema.parse(JSON.parse(params.get("filters")!))
-    : undefined;
   const equality =
     parsed?.conditions.length === 1 &&
     parsed.conditions[0].op === "eq" &&
@@ -427,7 +399,13 @@ export async function queryRecords(
       // only an eviction hint; correctness never depends on another tab notifying us.
       let ids = revision?.dataRevision ? cache.get(key) : undefined;
       if (!ids) {
-        const candidates = await filteredIds(db, collection, object, params);
+        const candidates = await filteredIds(
+          db,
+          collection,
+          object,
+          params,
+          parsed,
+        );
         ids = [];
         // Only keys are traversed to preserve the requested sort and stable ID ties.
         if (candidates?.size !== 0)
@@ -454,7 +432,10 @@ export async function querySummary(
   object: StudioObject,
   params: URLSearchParams,
 ) {
-  predicate(object, params);
+  params = new URLSearchParams(params);
+  const raw = params.get("filters");
+  const parsed = raw === null ? undefined : await loadFilters(raw);
+  predicate(object, params, parsed);
   const pipeline = getPipeline(object);
   const group = params.get("group") ?? pipeline?.field;
   if (!group || !object.config.fields[group])
@@ -469,7 +450,7 @@ export async function querySummary(
     { value: string | number | null; count: number; amount: number }
   >();
   await db.records.db.transaction("r", db.records, async () => {
-    const ids = await filteredIds(db, collection, object, params);
+    const ids = await filteredIds(db, collection, object, params, parsed);
     const trash = params.get("trash") === "true";
     const amounts = new Map<string, number>();
     if (amount && numeric(amount))

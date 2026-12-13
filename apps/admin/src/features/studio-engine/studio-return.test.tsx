@@ -44,6 +44,33 @@ afterEach(() => {
 });
 
 describe("Studio regreso al mismo dominio", () => {
+  it("blocks a revoked replica before rendering cached objects", () => {
+    const client = getStudioQueryClient("tenant:0", OWNER);
+    client.setQueryData(getListObjectsQueryKey(), {
+      data: [{ name: "contacts", label: "Former contacts" }],
+    });
+    const transport = vi.fn();
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 0,
+      transport,
+      localWorkspace: {
+        authorizationErrorOnOpen: "Revoked",
+        store: { subscribeQueryChanges: () => () => {} },
+      } as never,
+    });
+    render(
+      <Root
+        embedded
+        queryClient={client}
+        search="object=contacts&view=records"
+      />,
+    );
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByText("Former contacts")).toBeNull();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
   it("shows local records after access is validated while bootstrap is still pending", async () => {
     const access = deferred<"ready">();
     const bootstrap = deferred<Response>();

@@ -310,20 +310,26 @@ app.get("/api/flows", async (c) => {
     ]),
   );
   c.header("Cache-Control", "no-store");
-  return c.json(
-    flows.map((flow) => ({
-      id: flow.id,
-      lastRun: byId.get(flow.id),
-      name: flow.name,
-      folderPath: flow.folderPath,
-      customized: flow.customized ?? false,
-      steps: flow.steps.map((s) => ({
-        id: s.id,
-        name: s.name,
-        method: s.method,
-      })),
+  const summaries = flows.map((flow) => ({
+    id: flow.id,
+    lastRun: byId.get(flow.id),
+    name: flow.name,
+    folderPath: flow.folderPath,
+    customized: flow.customized ?? false,
+    steps: flow.steps.map((s) => ({
+      id: s.id,
+      name: s.name,
+      method: s.method,
     })),
-  );
+  }));
+  if (c.req.query("include") !== "first") return c.json(summaries);
+  // Use the same scoped definition and masking as the editor detail route.
+  // The remaining entries are summaries only.
+  const first = flows[0];
+  return c.json({
+    flows: summaries,
+    first: first ? await editorFlow(c.env, scope, first) : null,
+  });
 });
 app.get("/api/folders", async (c) => {
   return c.json(await listFolders(c.env, scopeOf(c.req.raw)));
@@ -425,19 +431,23 @@ app.get("/api/flows/:id", async (c) => {
   const scope = scopeOf(c.req.raw);
   const flow = await getFlow(c.env, c.req.param("id"), scope);
   if (!flow) return c.json({ error: "Flow no encontrado." }, 404);
+  return c.json(await editorFlow(c.env, scope, flow));
+});
+async function editorFlow(env: Env, scope: string, flow: Flow) {
   const inTenant = !isPlatformTenant(scope);
   const [variables, versions, platformFlow] = await Promise.all([
-    getVariables(c.env, flow.id, false, scope),
-    listVersions(c.env, flow.id, scope),
-    inTenant && flow.customized ? getFlow(c.env, flow.id) : null,
+    getVariables(env, flow.id, false, scope),
+    listVersions(env, flow.id, scope),
+    inTenant && flow.customized ? getFlow(env, flow.id) : null,
   ]);
-  return c.json({
+  return {
     ...flow,
     variables,
     versions,
     hasPlatformDefault: inTenant && (!flow.customized || Boolean(platformFlow)),
-  });
-});
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

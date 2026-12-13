@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { VariableNames } from "./variable-completion";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
 import { CodeEditor } from "./code-editor";
 import { VariableInput } from "./variable-input";
 
@@ -55,3 +56,31 @@ it.each(["json", "xml"] as const)(
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
+it("keeps editor configuration stable through draft edits and uses the latest change handler", () => {
+  const first = vi.fn();
+  const next = vi.fn();
+  const editor = (
+    value: string,
+    onChange: (text: string) => void,
+    names = ["city"],
+  ) => (
+    <VariableNames.Provider value={names}>
+      <CodeEditor label="Body" value={value} onChange={onChange} />
+    </VariableNames.Provider>
+  );
+  const { rerender } = render(editor("{}", first));
+  const view = EditorView.findFromDOM(screen.getByLabelText("Body"))!;
+  const updates = vi.spyOn(view, "update");
+  const reconfigurations = () =>
+    updates.mock.calls.flatMap(([transactions]) =>
+      transactions.filter((t) => t.reconfigured),
+    );
+  rerender(editor("{}", next));
+  act(() => view.dispatch({ changes: { from: 1, insert: " " } }));
+  rerender(editor("{ }", next));
+  expect(next.mock.calls[0]?.[0]).toBe("{ }");
+  expect(first).not.toHaveBeenCalled();
+  expect(reconfigurations()).toHaveLength(0);
+  rerender(editor("{ }", next, ["country"]));
+  expect(reconfigurations()).toHaveLength(1);
+});

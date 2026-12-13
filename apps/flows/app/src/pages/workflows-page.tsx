@@ -1,6 +1,5 @@
 import type {
   CreateWorkflowRequest,
-  WorkflowRuntime,
   WorkflowTrigger,
   WorkflowWithMetadata,
 } from "@savia/flows-types";
@@ -22,12 +21,18 @@ import PlusCircle from "lucide-react/icons/plus-circle";
 import Send from "lucide-react/icons/send";
 import Wand from "lucide-react/icons/wand";
 import Webhook from "lucide-react/icons/webhook";
-import { useEffect, useMemo, useState } from "react";
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useMemo,
+  useState,
+  useRef,
+} from "react";
 import { Link, useNavigate } from "react-router";
 
 import { useAuth } from "@/components/auth-context";
 import { InsetError } from "@/components/inset-error";
-import { InsetLoading } from "@/components/inset-loading";
 import { InsetLayout } from "@/components/layouts/inset-layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
@@ -47,23 +52,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { TagFilterButtons } from "@/components/ui/tag-filter-buttons";
 import { Textarea } from "@/components/ui/textarea";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CreateWorkflowDialog } from "@/components/workflow/create-workflow-dialog";
-import { buildInitialTriggerNodes } from "@/components/workflow/trigger-node-mapping";
 import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
-import { useNodeTypes } from "@/services/type-service";
 import {
   createWorkflow,
   deleteWorkflow,
   getWorkflow,
   updateWorkflow,
   useWorkflows,
-} from "@/services/workflow-service";
+} from "@/services/workflow-catalog";
 import { formatRelativeDate } from "@/utils/date";
 import { NativeFlowsCatalog } from "@/features/native-flows/native-flows-catalog";
 
@@ -115,8 +117,9 @@ function highlightMatch(text: string, searchTerm: string) {
   });
 }
 
-function useWorkflowActions() {
-  const { mutateWorkflows } = useWorkflows();
+function useWorkflowActions(
+  mutateWorkflows: ReturnType<typeof useWorkflows>["mutateWorkflows"],
+) {
   const { organization } = useAuth();
   const orgId = organization?.id || "";
 
@@ -174,7 +177,7 @@ function useWorkflowActions() {
     }
   };
 
-  const deleteDialog = (
+  const deleteDialog = workflowToDelete && (
     <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
       <DialogContent>
         <DialogHeader>
@@ -206,7 +209,7 @@ function useWorkflowActions() {
     </Dialog>
   );
 
-  const renameDialog = (
+  const renameDialog = workflowToRename && (
     <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
       <DialogContent>
         <DialogHeader>
@@ -257,26 +260,30 @@ function useWorkflowActions() {
   return {
     deleteDialog,
     renameDialog,
-    openDeleteDialog: (workflow: WorkflowWithMetadata) => {
+    openDeleteDialog: useCallback((workflow: WorkflowWithMetadata) => {
       setWorkflowToDelete(workflow);
       setDeleteDialogOpen(true);
-    },
-    openRenameDialog: (workflow: WorkflowWithMetadata) => {
+    }, []),
+    openRenameDialog: useCallback((workflow: WorkflowWithMetadata) => {
       setWorkflowToRename(workflow);
       setRenameWorkflowName(workflow.name || "");
       setRenameWorkflowDescription(workflow.description || "");
       setRenameDialogOpen(true);
-    },
+    }, []),
   };
 }
 
+const PAGE_SIZE = 12;
+const NativeCatalog = memo(NativeFlowsCatalog);
+
 export function WorkflowsPage() {
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  // Mount on first use and preserve the draft across close and reopen.
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState<boolean>();
   const [searchQuery, setSearchQuery] = useState("");
   const [nativeWorkflowCount, setNativeWorkflowCount] = useState(0);
   const [selectedTrigger, setSelectedTrigger] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { setBreadcrumbs } = usePageBreadcrumbs([]);
+  usePageBreadcrumbs([{ label: "Workflows" }]);
   const { organization, user } = useAuth();
   const orgId = organization?.id || "";
   const canManage = Boolean(
@@ -288,32 +295,41 @@ export function WorkflowsPage() {
 
   const { workflows, workflowsError, isWorkflowsLoading, mutateWorkflows } =
     useWorkflows();
-  const { nodeTypes } = useNodeTypes({ revalidateOnFocus: false });
 
   const { deleteDialog, renameDialog, openDeleteDialog, openRenameDialog } =
-    useWorkflowActions();
+    useWorkflowActions(mutateWorkflows);
 
-  useEffect(() => {
-    setBreadcrumbs([{ label: "Workflows" }]);
-  }, [setBreadcrumbs]);
+  const [requestedPage, setRequestedPage] = useState(0);
+  const results = useRef<HTMLDivElement>(null);
+  const goToPage = (next: number) => {
+    setRequestedPage(next);
+    if (results.current) results.current.scrollTop = 0;
+  };
 
+  const [query, setQuery] = useState("");
+  const ordered = useMemo(
+    () => [...workflows].sort((a, b) => a.name.localeCompare(b.name)),
+    [workflows],
+  );
   const searchFilteredWorkflows = useMemo(() => {
-    const term = searchQuery.toLowerCase().trim();
-    if (!term) return workflows;
-    return workflows.filter(
+    const term = query.toLowerCase().trim();
+    if (!term) return ordered;
+    return ordered.filter(
       (w) =>
         w.name.toLowerCase().includes(term) ||
         (w.description ?? "").toLowerCase().includes(term),
     );
-  }, [workflows, searchQuery]);
+  }, [ordered, query]);
 
   const filteredWorkflows = useMemo(() => {
-    const sorted = [...searchFilteredWorkflows].sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
-    if (!selectedTrigger) return sorted;
-    return sorted.filter((w) => w.trigger === selectedTrigger);
+    if (!selectedTrigger) return searchFilteredWorkflows;
+    return searchFilteredWorkflows.filter((w) => w.trigger === selectedTrigger);
   }, [searchFilteredWorkflows, selectedTrigger]);
+
+  const pages = Math.ceil(filteredWorkflows.length / PAGE_SIZE);
+  const page = Math.max(0, Math.min(requestedPage, pages - 1));
+  const start = page * PAGE_SIZE;
+  const visible = filteredWorkflows.slice(start, start + PAGE_SIZE);
 
   const triggerCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -328,37 +344,14 @@ export function WorkflowsPage() {
       .map(([tag, count]) => ({ tag, count }));
   }, [searchFilteredWorkflows]);
 
-  const handleCreateWorkflow = async (
-    name: string,
-    trigger: WorkflowTrigger,
-    description?: string,
-    runtime?: WorkflowRuntime,
-  ) => {
-    if (!orgId) return;
-
-    try {
-      const initialNodes = buildInitialTriggerNodes(trigger, nodeTypes || []);
-      const request: CreateWorkflowRequest = {
-        name,
-        description,
-        trigger,
-        runtime,
-        nodes: initialNodes,
-        edges: [],
-      };
-
-      const newWorkflow = await createWorkflow(request, orgId);
-
-      mutateWorkflows();
-      navigate(getOrgUrl(`workflows/${newWorkflow.id}`));
-    } catch (error) {
-      console.error("Failed to create workflow:", error);
-    }
+  const handleCreateWorkflow = async (request: CreateWorkflowRequest) => {
+    if (!orgId) throw new Error("No active organization");
+    const newWorkflow = await createWorkflow(request, orgId);
+    void mutateWorkflows();
+    navigate(getOrgUrl(`workflows/${newWorkflow.id}`));
   };
 
-  if (isWorkflowsLoading) {
-    return <InsetLoading title="Workflows" />;
-  } else if (workflowsError) {
+  if (workflowsError) {
     return (
       <InsetError title="Workflows" errorMessage={workflowsError.message} />
     );
@@ -366,17 +359,22 @@ export function WorkflowsPage() {
 
   return (
     <TooltipProvider>
-      <InsetLayout title="Workflows" childrenClassName="flex flex-col h-full">
-        <NativeFlowsCatalog
-          searchTerm={searchQuery}
-          onWorkflowCountChange={setNativeWorkflowCount}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4 min-h-10">
+      <InsetLayout
+        title="Workflows"
+        childrenClassName="flex flex-col h-full overflow-y-auto"
+      >
+        {!isWorkflowsLoading && (
+          <NativeCatalog
+            searchTerm={query}
+            onWorkflowCountChange={setNativeWorkflowCount}
+          />
+        )}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 mb-4 min-h-10">
           <div className="text-sm text-muted-foreground max-w-2xl">
             Build and test your workflows.
           </div>
           <div className="flex flex-wrap gap-2">
-            {canManage ? (
+            {canManage && !isWorkflowsLoading ? (
               <Button variant="outline" asChild>
                 <Link to={getOrgUrl("start")}>
                   <Wand className="mr-2 size-4" />
@@ -384,7 +382,7 @@ export function WorkflowsPage() {
                 </Link>
               </Button>
             ) : null}
-            {canManage ? (
+            {canManage && !isWorkflowsLoading ? (
               <Button
                 variant="outline"
                 onClick={() => setIsCreateDialogOpen(true)}
@@ -402,25 +400,52 @@ export function WorkflowsPage() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-4 min-h-0 flex-1">
+        <div className="flex flex-col gap-4 min-h-80 flex-1">
           <div className="relative shrink-0">
             <Input
               placeholder="Search workflows..."
+              aria-busy={isWorkflowsLoading}
               className="pl-4 text-base h-12"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearchQuery(next);
+                // Reset pagination with the filtered results, so typing never
+                // renders page one of the previous search. Keep data and
+                // permissions current even while the text is pending.
+                startTransition(() => {
+                  setQuery(next);
+                  setRequestedPage(0);
+                });
+                if (results.current) results.current.scrollTop = 0;
+              }}
             />
           </div>
 
-          <div className="flex gap-4 flex-1 min-h-0">
-            <div className="flex-1 min-h-0">
-              <ScrollArea className="h-full">
-                {filteredWorkflows.length === 0 ? (
+          <div className="flex flex-col-reverse md:flex-row gap-4 flex-1 min-h-0">
+            <div className="flex flex-col flex-1 min-h-0">
+              <div
+                ref={results}
+                aria-busy={isWorkflowsLoading || query !== searchQuery}
+                className="flex-1 min-h-0 overflow-y-auto"
+                role="region"
+                aria-label="Workflow results"
+                tabIndex={0}
+              >
+                {isWorkflowsLoading ? (
+                  <div
+                    role="status"
+                    className="flex justify-center items-center gap-2 py-12"
+                  >
+                    <Spinner className="size-4" />
+                    Loading workflows…
+                  </div>
+                ) : filteredWorkflows.length === 0 ? (
                   <div className="text-center py-12 text-muted-foreground">
                     <Wand className="h-12 w-12 mx-auto mb-4 opacity-50" />
                     <p className="text-sm">
                       {workflows.length === 0 && nativeWorkflowCount > 0
-                        ? searchQuery.trim()
+                        ? query.trim()
                           ? "No general workflows match your search. Savia data workflows above are searched too."
                           : "No other workflows yet. Create a general workflow or choose a Savia data workflow above."
                         : workflows.length === 0
@@ -430,11 +455,11 @@ export function WorkflowsPage() {
                   </div>
                 ) : (
                   <div className="space-y-2 pr-4">
-                    {filteredWorkflows.map((workflow) => (
+                    {visible.map((workflow) => (
                       <WorkflowCard
                         key={workflow.id}
                         workflow={workflow}
-                        searchQuery={searchQuery}
+                        searchQuery={query}
                         href={getOrgUrl(`workflows/${workflow.id}`)}
                         executionsHref={getOrgUrl(
                           `executions?workflowId=${workflow.id}`,
@@ -448,18 +473,53 @@ export function WorkflowsPage() {
                     ))}
                   </div>
                 )}
-              </ScrollArea>
+              </div>
+              {!isWorkflowsLoading && pages > 1 && (
+                <nav
+                  aria-label="Workflow pages"
+                  className="flex flex-wrap shrink-0 items-center justify-center gap-2 pt-2"
+                >
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Previous workflow page"
+                    disabled={page === 0}
+                    onClick={() => goToPage(page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <span
+                    className="text-xs text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {start + 1}–{start + visible.length} of{" "}
+                    {filteredWorkflows.length}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Next workflow page"
+                    disabled={page + 1 === pages}
+                    onClick={() => goToPage(page + 1)}
+                  >
+                    Next
+                  </Button>
+                </nav>
+              )}
             </div>
 
-            {triggerCounts.length > 1 && (
-              <div className="w-72 shrink-0">
+            {(triggerCounts.length > 1 || selectedTrigger) && (
+              <div className="max-h-28 overflow-y-auto md:max-h-none md:w-72 shrink-0">
                 <TagFilterButtons
                   categories={triggerCounts.map(({ tag, count }) => ({
                     tag,
                     count,
                   }))}
                   selectedTag={selectedTrigger}
-                  onTagChange={setSelectedTrigger}
+                  onTagChange={(tag) => {
+                    setSelectedTrigger(tag);
+                    goToPage(0);
+                  }}
                   totalCount={searchFilteredWorkflows.length}
                 />
                 <div className="text-xs text-muted-foreground/60 pt-3 text-right">
@@ -470,8 +530,9 @@ export function WorkflowsPage() {
           </div>
         </div>
 
-        {canManage ? (
+        {canManage && isCreateDialogOpen !== undefined ? (
           <CreateWorkflowDialog
+            key={orgId}
             open={isCreateDialogOpen}
             onOpenChange={setIsCreateDialogOpen}
             onCreateWorkflow={handleCreateWorkflow}
@@ -484,7 +545,7 @@ export function WorkflowsPage() {
   );
 }
 
-function WorkflowCard({
+const WorkflowCard = memo(function WorkflowCard({
   workflow,
   searchQuery,
   href,
@@ -585,4 +646,4 @@ function WorkflowCard({
       </div>
     </Card>
   );
-}
+});

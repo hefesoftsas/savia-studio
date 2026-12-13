@@ -98,7 +98,7 @@ import {
   type RequestStep,
   type RequestVariable,
 } from "./types";
-import { CodeEditor } from "./editor/code-editor";
+import { ProgressiveCodeEditor as CodeEditor } from "./editor/progressive-code-editor";
 import { DeleteDialog, useDeleteConfirmation } from "./editor/delete-dialog";
 import { VariableAccessContext } from "./editor/variable-context";
 import { VariableInput } from "./editor/variable-input";
@@ -324,10 +324,13 @@ export function SaviaRequestWorkspace() {
     text: string;
   }>();
   const [inputRevision, setInputRevision] = useState(0);
-  const input =
-    operationInput?.scope === flowScope
-      ? operationInput.text
-      : displayInput(flow?.input ?? {});
+  const input = useMemo(
+    () =>
+      operationInput?.scope === flowScope
+        ? operationInput.text
+        : displayInput(flow?.input ?? {}),
+    [flowScope, operationInput, flow?.input],
+  );
   const inputError = useMemo(() => {
     try {
       executionInput(input);
@@ -369,7 +372,7 @@ export function SaviaRequestWorkspace() {
   const [notice, setNotice] = useState("");
   const [submission, setSubmission] = useState<{
     scope: typeof flowScope;
-    running: boolean;
+    kind: "save" | "run" | "other";
   } | null>(null);
   const submitting = submission?.scope === flowScope;
   const { deletion, confirmDeletion, closeDeletion } = useDeleteConfirmation(
@@ -486,6 +489,7 @@ export function SaviaRequestWorkspace() {
 
   const remote = useRealtimeRefresh({
     topics: ["integrations"],
+    waitForRoute: true,
     tenantId: scope ? Number(scope.replace(/^tenant:/, "")) : 0,
     refreshScope: JSON.stringify([sessionGeneration, flowId]),
     blocked: dirty || busy || submitting || creatingFlow || Boolean(deletion),
@@ -566,16 +570,23 @@ export function SaviaRequestWorkspace() {
       throw new Error(
         "Guarda los cambios compartidos o descarta la copia antes de continuar.",
       );
-    if (!(await saveDraft()) || !isCurrentFlowScope()) return false;
+    if (
+      !(await saveDraft({ backgroundNavigation: explicit })) ||
+      !isCurrentFlowScope()
+    )
+      return false;
     if (explicit && flowId && privateMode && recovery?.scope !== flowScope) {
       await api.writePrivate("draft:" + flowId, null);
       setRecovery(undefined);
     }
     return isCurrentFlowScope();
   };
-  const withSubmission = async (work: () => Promise<void>, running = false) => {
+  const withSubmission = async (
+    work: () => Promise<void>,
+    kind: "save" | "run" | "other" = "other",
+  ) => {
     if (!isCurrentFlowScope()) return;
-    const action = { scope: flowScope, running };
+    const action = { scope: flowScope, kind };
     setSubmission(action);
     setNotice("");
     try {
@@ -646,7 +657,7 @@ export function SaviaRequestWorkspace() {
         if (isCurrentFlowScope())
           setNotice(outcome + " No se pudo actualizar el historial.");
       });
-    }, true);
+    }, "run");
   const publish = () =>
     withSubmission(async () => {
       if (!flow || !(await saveCurrentDraft())) return;
@@ -756,7 +767,7 @@ export function SaviaRequestWorkspace() {
         setOperationInput(undefined);
         setNotice("Cambios guardados.");
       }
-    });
+    }, "save");
   useEffect(() => {
     if (
       !active ||
@@ -1210,7 +1221,10 @@ export function SaviaRequestWorkspace() {
                       type="button"
                       variant={dirty ? "secondary" : "outline"}
                     >
-                      <Save /> Guardar
+                      <Save />{" "}
+                      {submitting && submission.kind === "save"
+                        ? "Guardando…"
+                        : "Guardar"}
                     </Button>
                   </ActionTip>
                   <Button
@@ -1234,7 +1248,7 @@ export function SaviaRequestWorkspace() {
                   onChange={changeEnvironment}
                   disabled={working || batchRunning}
                 />
-                {submission?.running && submitting && cancellable && (
+                {submission?.kind === "run" && submitting && cancellable && (
                   <Button
                     variant="outline"
                     type="button"
@@ -1271,7 +1285,7 @@ export function SaviaRequestWorkspace() {
                   type="button"
                 >
                   <Play />
-                  {submitting && submission.running
+                  {submitting && submission.kind === "run"
                     ? "Ejecutando…"
                     : effectiveMode === "mock"
                       ? "Ejecutar simulación"
@@ -2378,6 +2392,7 @@ function StepsEditor({
             <HeadersEditor step={step} onUpdate={onUpdate} working={working} />
           ) : (
             <CodeEditor
+              key={JSON.stringify([step.id, editor])}
               label={
                 editor === "body" ? "Body del request" : "Script JavaScript"
               }

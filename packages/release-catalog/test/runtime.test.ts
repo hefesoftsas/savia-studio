@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createPublicQuoteExecutor, publicQuoteContribution } from "../src/public-forms";
+import {
+  createPublicQuoteExecutor,
+  publicQuoteContribution,
+} from "../src/public-forms";
 import { runtimeReleaseCatalog } from "../src/runtime";
 import { assistantQuoteInputSchema } from "../src/assistant-contracts";
 import { whatsappIntakeContributions } from "../src/whatsapp";
@@ -14,6 +17,12 @@ describe("runtime release catalog", () => {
     expect(runtimeReleaseCatalog.extensionObjectRequirements).toEqual([]);
     expect(runtimeReleaseCatalog.workflowBundles).toEqual([]);
     expect(runtimeReleaseCatalog.extensionRegistry.ids()).toEqual([]);
+    expect(
+      runtimeReleaseCatalog.extensionRegistry.get("missing"),
+    ).toBeUndefined();
+    expect(runtimeReleaseCatalog.extensionRegistry.isBuiltIn("missing")).toBe(
+      false,
+    );
     // Assistant tools moved worker-side (apps/mcp): the catalog no
     // longer registers them; the tool name is covered there.
     expect(runtimeReleaseCatalog.assistantExtensions).toEqual([]);
@@ -38,6 +47,8 @@ describe("runtime release catalog", () => {
       expect(parsed.error.issues[0]?.message).toMatch(/not included/i);
     }
 
-    await expect(new SaviaApiClient("https://api.example").createServiceQuote({})).rejects.toThrow(/not included/i);
+    await expect(
+      new SaviaApiClient("https://api.example").createServiceQuote({}),
+    ).rejects.toThrow(/not included/i);
   });
 });

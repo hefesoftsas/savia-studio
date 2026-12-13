@@ -963,6 +963,97 @@ async function openPagesOptions(user: ReturnType<typeof userEvent.setup>) {
   );
 }
 
+it("allows a single click outside Pages options to follow a folder link", async () => {
+  const folder = {
+    id: "projects",
+    rootId: "projects",
+    parentId: null,
+    ownerId: "user",
+    title: "Projects",
+    role: "owner",
+    version: 1,
+    kind: "folder",
+    content: [],
+    binding: null,
+    updatedAt: "2026-10-01T10:00:00Z",
+  };
+  const { router } = renderPagesHome(async (input) =>
+    Response.json({
+      data: new URL(String(input)).pathname === "/v1/pages" ? [folder] : folder,
+    }),
+  );
+  const user = userEvent.setup();
+  const link = await screen.findByRole("link", { name: /^Projects/ });
+  await openPagesOptions(user);
+  expect(await screen.findByRole("menu")).toBeVisible();
+  expect(document.body).not.toHaveAttribute("data-scroll-locked");
+  await user.click(link);
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/pages/projects"),
+  );
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("opens the archive actions from the keyboard and supports item navigation", async () => {
+  renderPagesHome(async () => Response.json({ data: [] }));
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Pages options" });
+  trigger.focus();
+  await user.keyboard("{ArrowUp}");
+  const menu = await screen.findByRole("menu", { name: "Pages options" });
+  expect(trigger).toHaveAttribute("aria-controls", menu.id);
+  const [download, upload] = within(menu).getAllByRole("menuitem");
+  expect(upload).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(download).toHaveFocus();
+  await user.keyboard("i");
+  expect(upload).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(download).toHaveFocus();
+  await user.keyboard("{End}{Enter}");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(
+    await screen.findByRole("dialog", { name: "Import pages" }),
+  ).toBeVisible();
+});
+
+it("closes the options on repeated activation and when keyboard focus leaves", async () => {
+  renderPagesHome(async () => Response.json({ data: [] }));
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Pages options" });
+  await user.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await user.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("menu")).toBeVisible();
+  await user.tab();
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("waits for a completed tap before opening archive actions", async () => {
+  renderPagesHome(async () => Response.json({ data: [] }));
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Pages options" });
+  await user.pointer({ keys: "[TouchA>]", target: trigger });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await user.pointer({ keys: "[/TouchA]", target: trigger });
+  expect(await screen.findByRole("menu")).toBeVisible();
+});
+
+it("opens Pages options without a fade and restores focus on Escape", async () => {
+  renderPagesHome(async () => Response.json({ data: [] }));
+  const user = userEvent.setup();
+  await openPagesOptions(user);
+  const menu = await screen.findByRole("menu");
+  expect(menu).toHaveClass("animate-none!");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Pages options" })).toHaveFocus(),
+  );
+});
+
 it.each([
   { button: "New page", kind: "page", leave: true, status: 201 },
   { button: "New folder", kind: "folder", leave: true, status: 503 },

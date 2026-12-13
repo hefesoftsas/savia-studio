@@ -2,7 +2,7 @@ import {
   resolveOptionLabel,
   type FieldLabels,
   type FieldLabelLocale,
-} from "@savia/studio-shared/field-labels";
+} from "@savia/studio-shared/field-label-values";
 /** Resolve presentation labels without changing the record's stored option values. */
 export function recordOptionLabel(
   value: unknown,

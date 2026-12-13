@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { createStudioRequest } from "./api";
 import {
@@ -44,7 +44,7 @@ export function PendingRecordAttachments({
   onOpenRecord,
   disabled = false,
 }: PendingRecordAttachmentsProps) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const client = useQueryClient();
   const runtime = getStudioRuntime();
   const request = useMemo(() => createStudioRequest(runtime), [runtime]);

@@ -1,3 +1,5 @@
+import { memo } from "react";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   Pagination,
@@ -6,13 +8,6 @@ import {
   PaginationItem,
   PaginationLink,
 } from "@/components/ui/pagination";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Tooltip,
   TooltipContent,
@@ -38,6 +33,12 @@ export function getListRecordOffset(
     : (page - 1) * perPage;
 }
 
+type PaginationProps = {
+  rowsPerPageOptions?: number[];
+  maxPage?: number;
+  className?: string;
+};
+
 /**
  * A pagination component with page numbers and rows per page selector.
  *
@@ -59,15 +60,27 @@ export function getListRecordOffset(
  *   </List>
  * );
  */
-export const ListPagination = ({
+export const ListPagination = (props: PaginationProps) => {
+  const { data, meta } = useListContext();
+  return (
+    <PaginationControls
+      {...props}
+      rowCount={data?.length ?? 0}
+      recordOffset={meta?.recordOffset}
+    />
+  );
+};
+
+// Only the range depends on list data. Keep selection and background
+// refetches out of the controls while tracking the pagination context.
+const PaginationControls = memo(function PaginationControls({
   rowsPerPageOptions = [5, 10, 25, 50],
   maxPage,
   className,
-}: {
-  rowsPerPageOptions?: number[];
-  maxPage?: number;
-  className?: string;
-}) => {
+  rowCount,
+  recordOffset,
+}: PaginationProps & { rowCount: number; recordOffset: unknown }) {
+  const mobile = useIsMobile();
   const translate = useTranslate();
   const {
     hasPreviousPage,
@@ -78,16 +91,15 @@ export const ListPagination = ({
     total,
     setPage,
   } = useListPaginationContext();
-  const { data = [], meta } = useListContext();
   const hasNextPage =
     sourceHasNextPage && (maxPage === undefined || page < maxPage);
 
   const hasKnownTotal =
     typeof total === "number" && Number.isSafeInteger(total) && total >= 0;
-  const isEmpty = data.length === 0;
-  const offset = getListRecordOffset(page, perPage, meta?.recordOffset);
+  const isEmpty = rowCount === 0;
+  const offset = getListRecordOffset(page, perPage, recordOffset);
   const pageStart = offset + 1;
-  const pageEnd = offset + data.length;
+  const pageEnd = offset + rowCount;
   const totalForRange = hasKnownTotal && pageEnd <= total ? total : undefined;
   const rangeTranslationKey = isEmpty
     ? "ra.navigation.empty_page_range_info"
@@ -168,30 +180,31 @@ export const ListPagination = ({
         className,
       )}
     >
-      <div className="hidden md:flex items-center space-x-2">
-        <p className="text-sm font-medium">
-          <Translate i18nKey="ra.navigation.page_rows_per_page">
-            Rows per page
-          </Translate>
-        </p>
-        <Select
-          value={perPage.toString()}
-          onValueChange={(value) => {
-            setPerPage(Number(value));
-          }}
-        >
-          <SelectTrigger className="h-8 w-fit">
-            <SelectValue placeholder={perPage} />
-          </SelectTrigger>
-          <SelectContent side="top">
+      {!mobile && (
+        <label className="hidden md:flex items-center space-x-2">
+          <span className="text-sm font-medium">
+            <Translate i18nKey="ra.navigation.page_rows_per_page">
+              Rows per page
+            </Translate>
+          </span>
+          <select
+            className="h-8 w-fit rounded-md border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            value={perPage}
+            onChange={(event) => setPerPage(Number(event.currentTarget.value))}
+          >
+            {!rowsPerPageOptions.includes(perPage) && (
+              <option hidden value={perPage}>
+                {perPage}
+              </option>
+            )}
             {rowsPerPageOptions.map((pageSize) => (
-              <SelectItem key={pageSize} value={`${pageSize}`}>
+              <option key={pageSize} value={pageSize}>
                 {pageSize}
-              </SelectItem>
+              </option>
             ))}
-          </SelectContent>
-        </Select>
-      </div>
+          </select>
+        </label>
+      )}
       <div className="text-sm text-muted-foreground">
         <Translate
           i18nKey={rangeTranslationKey}
@@ -334,4 +347,4 @@ export const ListPagination = ({
       </Pagination>
     </div>
   );
-};
+});

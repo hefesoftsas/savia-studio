@@ -310,13 +310,15 @@ export function createStudioApp(
   app.post("/api/bootstrap", async (c) => {
     const db = c.env.DB,
       tenant = c.get("tenant");
-    const exists = await db
-      .prepare("SELECT name FROM studio_objects WHERE tenant_id=? LIMIT 1")
-      .bind(tenant)
-      .first();
     const initialObjects =
       options?.seedObjects ?? (tenantKey ? [] : seedObjects);
-    if (!exists && initialObjects.length)
+    if (
+      initialObjects.length &&
+      !(await db
+        .prepare("SELECT name FROM studio_objects WHERE tenant_id=? LIMIT 1")
+        .bind(tenant)
+        .first())
+    )
       await db.batch([
         ...initialObjects.map((o) =>
           db
@@ -341,7 +343,11 @@ export function createStudioApp(
       ]);
     await db
       .prepare(
-        `INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) SELECT tenant_id,name,version,${dialectFor(db).name === "postgres" ? "json_build_object('name',name,'label',label,'description',description,'config',config::json,'version',version)::text" : "json_object('name',name,'label',label,'description',description,'config',json(config),'version',version)"} FROM studio_objects WHERE tenant_id=? ON CONFLICT DO NOTHING`,
+        `INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) SELECT tenant_id,name,version,${dialectFor(db).name === "postgres" ? "json_build_object('name',name,'label',label,'description',description,'config',config::json,'version',version)::text" : "json_object('name',name,'label',label,'description',description,'config',json(config),'version',version)"} FROM studio_objects o
+         WHERE o.tenant_id=? AND NOT EXISTS (
+           SELECT 1 FROM studio_schema_versions v
+           WHERE v.tenant_id=o.tenant_id AND v.object_name=o.name AND v.version=o.version
+         ) ON CONFLICT DO NOTHING`,
       )
       .bind(tenant)
       .run();
@@ -369,28 +375,20 @@ export function createStudioApp(
         }
         return left.label.localeCompare(right.label, "es");
       });
-    const menu = await getMenuLayoutSnapshot(
-      c.env.DB,
-      c.get("tenant"),
-      objects
-        .filter(
-          (object) =>
-            !disabled.has(object.name) && !object.config.studio?.screen?.hidden,
-        )
-        .map((object) => object.name)
-        .sort(),
-    );
     const visibleNames = new Set(
       data
         .filter((object) => !object.config.studio?.screen?.hidden)
         .map((object) => object.name),
     );
-    const pluginNavigation = await storePluginSidebarNavigation(
-      c.env.DB,
-      c.get("tenant"),
-      visibleNames,
-      { readableObjects: new Set(data.map((object) => object.name)) },
-    );
+    const [menu, pluginNavigation] = await Promise.all([
+      getMenuLayoutSnapshot(c.env.DB, c.get("tenant"), [...visibleNames]),
+      storePluginSidebarNavigation(
+        c.env.DB,
+        c.get("tenant"),
+        visibleNames,
+        { readableObjects: new Set(data.map((object) => object.name)) },
+      ),
+    ]);
     return c.json({
       data,
       menuLayout: menu.data,
@@ -627,33 +625,6 @@ export function createStudioApp(
         "El cursor no corresponde a esta consulta. Recarga la lista.",
         422,
       );
-    const selection = buildRecordPageSelection({
-      source: recordSource,
-      where,
-      args,
-      sortSql,
-      sortName: sort,
-      order,
-      perPage,
-      offset: pageEnd - perPage,
-      cursor,
-      nullSafeEqual: dialect.nullSafeEqual,
-      sortParts,
-    });
-    const selectIds = selection.sql;
-    const pageBindings = selection.bindings;
-    // Materialize only the bounded candidate list before fetching JSON. CROSS
-    // JOIN prevents SQLite from scanning the tenant to join a selective result.
-    const cursorProjection = sortParts
-      ? sortParts
-          .map((part, index) => `${part} AS _cursor_part_${index}`)
-          .join(",")
-      : `${sort === "id" ? "r.id" : sortSql} AS _cursor_value`;
-    const pageOrder = sortParts
-      ? sortParts.map((part) => `${part} ${order}`).join(",")
-      : `${sort === "id" ? "r.id" : sortSql} ${order}`;
-    const pageSql = `SELECT r.*,${cursorProjection} FROM (${selectIds}) selected CROSS JOIN studio_records r WHERE r.tenant_id=? AND r.id=selected.id ORDER BY ${pageOrder},r.id ASC`;
-    pageBindings.push(c.get("tenant"));
     const policy = policyFor(c.env.DB);
     const fullCollection =
       !policy ||
@@ -670,6 +641,40 @@ export function createStudioApp(
       params.stage ||
       params.emptyStage === "true",
     );
+    const selection = buildRecordPageSelection({
+      source: recordSource,
+      where,
+      args,
+      sortSql,
+      sortName: sort,
+      order,
+      perPage,
+      offset: pageEnd - perPage,
+      cursor,
+      nullSafeEqual: dialect.nullSafeEqual,
+      sortParts,
+      activeCollection:
+        dialect.name === "sqlite" &&
+        fullCollection &&
+        !filtered &&
+        params.trash !== "true"
+          ? { tenant: c.get("tenant"), object: object.name }
+          : undefined,
+    });
+    const selectIds = selection.sql;
+    const pageBindings = selection.bindings;
+    // Materialize only the bounded candidate list before fetching JSON. CROSS
+    // JOIN prevents SQLite from scanning the tenant to join a selective result.
+    const cursorProjection = sortParts
+      ? sortParts
+          .map((part, index) => `${part} AS _cursor_part_${index}`)
+          .join(",")
+      : `${sort === "id" ? "r.id" : sortSql} AS _cursor_value`;
+    const pageOrder = sortParts
+      ? sortParts.map((part) => `${part} ${order}`).join(",")
+      : `${sort === "id" ? "r.id" : sortSql} ${order}`;
+    const pageSql = `SELECT r.*,${cursorProjection} FROM (${selectIds}) selected CROSS JOIN studio_records r WHERE r.tenant_id=? AND r.id=selected.id ORDER BY ${pageOrder},r.id ASC`;
+    pageBindings.push(c.get("tenant"));
     const equality = singleRecordEquality(object, params);
     const maintainedCount =
       fullCollection &&

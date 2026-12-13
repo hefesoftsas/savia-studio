@@ -1,5 +1,5 @@
 import { parseLocalizedNumber } from "@/i18n/locale-number";
-import { resolveOptionLabel } from "@savia/studio-shared/field-labels";
+import { resolveOptionLabel } from "@savia/studio-shared/field-label-values";
 import { intlLocale, useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";

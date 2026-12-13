@@ -2,22 +2,21 @@ import { useCallback, useState } from "react";
 import { Cookie, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { canPreloadRoutes } from "@/route-preload";
+import { preloadablePage } from "@/preloadable-page";
 import {
   getCookieConsent,
   setCookieConsent,
   type CookieConsentPreferences,
   type OptionalCookieCategory,
 } from "./cookie-consent-storage";
+
+const Preferences = preloadablePage(
+  () => import("./cookie-preferences-dialog"),
+);
+function preparePreferences() {
+  if (canPreloadRoutes()) void Preferences.preload().catch(() => undefined);
+}
 
 /**
  * Reserve space in the page until the user makes an explicit consent choice.
@@ -30,6 +29,24 @@ export function CookieConsentBanner({
     getCookieConsent,
   );
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">(
+    "idle",
+  );
+  async function openPreferences() {
+    if (!loaded) {
+      setLoadState("loading");
+      try {
+        await Preferences.preload();
+        setLoaded(true);
+        setLoadState("idle");
+      } catch {
+        setLoadState("failed");
+        return;
+      }
+    }
+    setPreferencesOpen(true);
+  }
   const [optional, setOptional] = useState<
     Record<OptionalCookieCategory, boolean>
   >(decision?.optional ?? { analytics: false, marketing: false });
@@ -88,11 +105,27 @@ export function CookieConsentBanner({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setPreferencesOpen(true)}
+              onPointerEnter={preparePreferences}
+              onFocus={preparePreferences}
+              aria-haspopup="dialog"
+              aria-busy={loadState === "loading"}
+              onClick={openPreferences}
             >
               <SlidersHorizontal className="size-4" aria-hidden="true" />
               {preferencesLabel}
             </Button>
+            {loadState === "loading" && (
+              <span role="status">
+                {translate("ra.message.loading", { _: "Cargando…" })}
+              </span>
+            )}
+            {loadState === "failed" && (
+              <span role="alert">
+                {translate("ra.notification.http_error", {
+                  _: "Error de conexión",
+                })}
+              </span>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -113,101 +146,16 @@ export function CookieConsentBanner({
         </div>
       </div>
 
-      <Dialog open={preferencesOpen} onOpenChange={setPreferencesOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{preferencesLabel}</DialogTitle>
-            <DialogDescription>
-              {translate("savia.consent.preferencesHint", {
-                _: "Elige qué cookies no esenciales permites.",
-              })}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium">
-                  {translate("savia.consent.categoryEssential", {
-                    _: "Cookies esenciales",
-                  })}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {translate("savia.consent.categoryEssentialHint", {
-                    _: "Necesarias para iniciar sesión y navegar. Siempre activas.",
-                  })}
-                </p>
-              </div>
-              <Switch checked disabled aria-readonly="true" />
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <Label
-                  htmlFor="cookie-consent-analytics"
-                  className="text-sm font-medium"
-                >
-                  {translate("savia.consent.categoryAnalytics", {
-                    _: "Cookies analíticas",
-                  })}
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  {translate("savia.consent.categoryAnalyticsHint", {
-                    _: "Nos ayudan a entender cómo se usa la plataforma.",
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="cookie-consent-analytics"
-                checked={optional.analytics}
-                onCheckedChange={(checked) =>
-                  setOptional((current) => ({
-                    ...current,
-                    analytics: checked === true,
-                  }))
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <Label
-                  htmlFor="cookie-consent-marketing"
-                  className="text-sm font-medium"
-                >
-                  {translate("savia.consent.categoryMarketing", {
-                    _: "Cookies de marketing",
-                  })}
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  {translate("savia.consent.categoryMarketingHint", {
-                    _: "Se usan para campañas y contenido personalizado.",
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="cookie-consent-marketing"
-                checked={optional.marketing}
-                onCheckedChange={(checked) =>
-                  setOptional((current) => ({
-                    ...current,
-                    marketing: checked === true,
-                  }))
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setPreferencesOpen(false)}
-            >
-              {translate("savia.consent.cancel", { _: "Cancelar" })}
-            </Button>
-            <Button type="button" onClick={() => record(optional)}>
-              {translate("savia.consent.save", { _: "Guardar preferencias" })}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {loaded && (
+        <Preferences
+          preferencesOpen={preferencesOpen}
+          setPreferencesOpen={setPreferencesOpen}
+          preferencesLabel={preferencesLabel}
+          optional={optional}
+          setOptional={setOptional}
+          record={record}
+        />
+      )}
     </>
   );
 }

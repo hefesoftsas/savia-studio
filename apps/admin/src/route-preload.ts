@@ -24,20 +24,7 @@ export function preloadRouteModules(
   },
   schedule?: (callback: () => void) => void,
 ): void {
-  const connection =
-    typeof navigator !== "undefined"
-      ? (
-          navigator as Navigator & {
-            connection?: { saveData?: boolean; effectiveType?: string };
-          }
-        ).connection
-      : undefined;
-  if (connection?.saveData) return;
-  if (
-    connection?.effectiveType &&
-    ["slow-2g", "2g"].includes(connection.effectiveType)
-  )
-    return;
+  if (!canPreloadRoutes()) return;
   const runWhenIdle = (callback: () => void) => {
     if (typeof window !== "undefined" && "requestIdleCallback" in window) {
       const win = window as unknown as {
@@ -98,4 +85,24 @@ export function preloadRouteModules(
       // Sin sesión (tests): no hay nada que precargar.
     }
   });
+}
+
+export function canPreloadRoutes() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false)
+    return false;
+  const connection =
+    typeof navigator !== "undefined"
+      ? (
+          navigator as Navigator & {
+            connection?: { saveData?: boolean; effectiveType?: string };
+          }
+        ).connection
+      : undefined;
+  if (connection?.saveData) return false;
+  if (
+    connection?.effectiveType &&
+    ["slow-2g", "2g"].includes(connection.effectiveType)
+  )
+    return false;
+  return true;
 }

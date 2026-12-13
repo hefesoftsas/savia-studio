@@ -5,7 +5,7 @@ import {
 import { workspaceSidebarSlot } from "@/features/personal-plugins/route-registry";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { useAppLocale, useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import { useTenantBranding } from "@/features/tenant-branding/tenant-branding-provider";
 import {
   lazy,
@@ -17,31 +17,17 @@ import {
   useState,
   Fragment,
   type ComponentProps,
-  type CSSProperties,
+  createContext,
+  useContext,
   type ReactNode,
 } from "react";
-import {
-  closestCenter,
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  TouchSensor,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragCancelEvent,
-  type DragEndEvent,
-  type DragOverEvent,
-  type DragStartEvent,
+import type {
+  DragCancelEvent,
+  DragEndEvent,
+  DragOverEvent,
+  DragStartEvent,
 } from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import type { DragBindings, FrameProps } from "./sidebar-drag";
 import {
   ChevronDown,
   ChevronLeft,
@@ -50,6 +36,7 @@ import {
   EyeOff,
   GripVertical,
   ListTree,
+  LoaderCircle,
   Plus,
   RotateCcw,
   Search,
@@ -58,9 +45,8 @@ import {
   User,
   X,
 } from "lucide-react";
-import { LinkBase, useTranslate } from "ra-core";
+import { LinkBase, useNotify, useTranslate } from "ra-core";
 import { useLocation } from "react-router-dom";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { TruncatedWithTooltip } from "@/components/ui/truncated-with-tooltip";
@@ -87,6 +73,7 @@ import {
   canLoadStudioSidebarNavigation,
   isStudioChildActive,
   isStudioPluginScreenActive,
+  parseStudioSearch,
 } from "@/features/studio/studio-navigation";
 import { isStudioLocation } from "@/features/studio/studio-route";
 import { useStudioSidebarNavigation } from "@/features/studio/use-studio-sidebar-navigation";
@@ -96,7 +83,6 @@ import { SidebarFlowsSkeleton } from "@/components/admin/page-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { isReadAccessDenied } from "@/queries/read-state";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
@@ -128,7 +114,6 @@ import {
   resolveSectionDropTarget,
   resolveSidebarDropTarget,
   sidebarBlockSortableId,
-  sidebarSectionEndDropId,
   toggleNavigationItemVisibility,
   upgradeSidebarNavigationPreset,
 } from "./sidebar-navigation-layout";
@@ -180,8 +165,27 @@ function retainUnavailableNavigationItems(
   };
 }
 
-function sectionDropId(blockId: string): string {
-  return `sidebar-section:${blockId}`;
+type DragTools = typeof import("./sidebar-drag");
+const DragContext = createContext<DragTools | null>(null);
+let dragRequest: Promise<DragTools> | undefined;
+function loadDragTools() {
+  return (dragRequest ??= import("./sidebar-drag").catch((error: unknown) => {
+    dragRequest = undefined;
+    throw error;
+  }));
+}
+
+function OrganizationFrame({
+  tools,
+  children,
+  ...props
+}: FrameProps & { tools?: DragTools | null }) {
+  if (!tools) return children;
+  return (
+    <DragContext.Provider value={tools}>
+      <tools.Frame {...props}>{children}</tools.Frame>
+    </DragContext.Provider>
+  );
 }
 
 function SidebarItemIcon({
@@ -381,7 +385,8 @@ function normalizeNavigationText(value: string) {
  * Account and appearance controls intentionally remain outside the reorderable area.
  */
 export function AppSidebar() {
-  const t = useMessages(settingsMessages);
+  const notify = useNotify();
+  const t = useMessages(adminShellMessages);
   const translate = useTranslate();
   const locale = useAppLocale();
   const currentTenant = useCurrentTenant();
@@ -416,6 +421,9 @@ export function AppSidebar() {
   const itemsById = useMemo(() => {
     const items = { ...staticItems };
     delete items["studio"];
+    const studioRoute = isStudioLocation(location.pathname)
+      ? parseStudioSearch(location.search)
+      : undefined;
     if (hasStudioPermission && tenantId !== undefined)
       for (const page of studioChildren.filter(
         (child) => child.group === "objects",
@@ -428,9 +436,7 @@ export function AppSidebar() {
           section: page.section ?? "operation",
           icon: page.icon ?? FileText,
           count: page.count,
-          active:
-            isStudioLocation(location.pathname) &&
-            isStudioChildActive(page, location.search),
+          active: !!studioRoute && isStudioChildActive(page, studioRoute),
         };
       }
     if (tenantId !== undefined) {
@@ -466,9 +472,7 @@ export function AppSidebar() {
         route: pageAdmin.route,
         section: "productivity",
         icon: ListTree,
-        active:
-          isStudioLocation(location.pathname) &&
-          isStudioChildActive(pageAdmin, location.search),
+        active: !!studioRoute && isStudioChildActive(pageAdmin, studioRoute),
       };
     }
     if (pageAdmin && tenantId !== undefined) {
@@ -541,6 +545,18 @@ export function AppSidebar() {
   }, [studioChildren, tenantId]);
   const [search, setSearch] = useState("");
   const [organizing, setOrganizationMode] = useState(false);
+  const [dragTools, setDragTools] = useState<DragTools | null>();
+  const startOrganizing = () => {
+    setOrganizationMode(true);
+    if (dragTools) return;
+    // Resolve the wrapper before mounting editable fields so a late import
+    // cannot remount a label and discard its unsaved draft.
+    setDragTools(undefined);
+    void loadDragTools().then(setDragTools, () => {
+      // Manual move and visibility controls remain available. Retry next time.
+      setDragTools(null);
+    });
+  };
   const [savingOperation, setSavingOperation] = useState<{
     client: typeof preferences;
   }>();
@@ -578,7 +594,9 @@ export function AppSidebar() {
   const saveInFlight = useRef<typeof savingOperation>(undefined);
   const canPersistLayout =
     !preferences || Boolean(confirmedLayout && !preferencesReadFailed);
-  const organizationMode = organizing && canPersistLayout;
+  const openingOrganizer =
+    organizing && canPersistLayout && dragTools === undefined;
+  const organizationMode = organizing && canPersistLayout && !openingOrganizer;
   const visibleItemIds = useMemo(
     () =>
       Object.keys(itemsById).filter((id): id is SidebarNavigationItemId =>
@@ -706,15 +724,6 @@ export function AppSidebar() {
         sidebarBlockSortableId(blockKey(block)),
       ),
     [displayedLayout.blocks],
-  );
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, {
-      activationConstraint: { delay: 180, tolerance: 5 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
   );
   const searching = search.trim().length > 0;
   const canOrganize =
@@ -882,7 +891,7 @@ export function AppSidebar() {
       });
       const message = translate(navigationSaveErrorKey);
       setSaveError(message);
-      toast.error(message);
+      notify(navigationSaveErrorKey, { type: "error" });
     } finally {
       if (saveInFlight.current === operation) {
         saveInFlight.current = undefined;
@@ -1133,7 +1142,7 @@ export function AppSidebar() {
             <SidebarInput
               aria-label={translate("savia.sidebar.searchLabel")}
               className="h-9 pr-10 pl-8 text-sm placeholder:text-muted-foreground/80"
-              disabled={organizationMode}
+              disabled={organizationMode || openingOrganizer}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={translate("savia.sidebar.searchPlaceholder")}
               type="search"
@@ -1143,14 +1152,23 @@ export function AppSidebar() {
               <Button
                 aria-label={translate("savia.sidebar.organizeMenu")}
                 className="absolute top-1/2 right-1.5 -translate-y-1/2"
-                disabled={!canOrganize}
-                onClick={() => setOrganizationMode(true)}
+                disabled={!canOrganize || openingOrganizer}
+                aria-busy={openingOrganizer}
+                onPointerEnter={() =>
+                  void loadDragTools().catch(() => undefined)
+                }
+                onFocus={() => void loadDragTools().catch(() => undefined)}
+                onClick={startOrganizing}
                 size="icon"
                 title={translate("savia.sidebar.organizeMenu")}
                 type="button"
                 variant="ghost"
               >
-                <ListTree />
+                {openingOrganizer ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <ListTree />
+                )}
                 <span className="sr-only">
                   {translate("savia.sidebar.organizeMenu")}
                 </span>
@@ -1289,159 +1307,149 @@ export function AppSidebar() {
             ))}
           </div>
         ) : (
-          <DndContext
-            collisionDetection={closestCenter}
+          <OrganizationFrame
+            tools={organizationMode ? dragTools : undefined}
+            items={blockSortableIds}
             onDragCancel={handleDragCancel}
             onDragEnd={handleDragEnd}
             onDragOver={handleDragOver}
             onDragStart={handleDragStart}
-            sensors={sensors}
-          >
-            <SortableContext
-              items={blockSortableIds}
-              strategy={verticalListSortingStrategy}
-            >
-              {displayedLayout.blocks.map((block, blockIndex) => {
-                const blockId = blockKey(block);
-                const itemIds = blockItems(block).filter((id) => {
-                  const item = itemsById[id];
-                  if (!item) return false;
-                  if (
-                    !organizationMode &&
-                    !searching &&
-                    isNavigationItemHidden(displayedLayout, id)
-                  ) {
-                    return false;
-                  }
-                  return organizationMode || matchesItemSearch(item);
-                });
-                const items = itemIds
-                  .map((id) => itemsById[id])
-                  .filter((item): item is SidebarNavigationItem =>
-                    Boolean(item),
-                  );
-                if (
-                  !organizationMode &&
-                  items.length === 0 &&
-                  (searching ||
-                    block.kind !== "custom" ||
-                    isSidebarPresetBlock(blockId))
-                ) {
-                  return null;
-                }
-
-                const title =
-                  block.kind === "builtin"
-                    ? translate(
-                        sidebarNavigationSections.find(
-                          (section) => section.id === block.id,
-                        )!.labelKey,
-                      )
-                    : block.label;
-                const preset =
-                  block.kind === "custom"
-                    ? presetByBlock.get(block.id)
-                    : undefined;
-                const sectionSubmenus =
-                  block.kind === "custom"
-                    ? preset?.submenus
-                    : block.kind === "builtin" &&
-                        block.id === "operation" &&
-                        operationPluginSubmenus.length
-                      ? operationPluginSubmenus
-                      : undefined;
-                const revealInitialSelection =
-                  preset &&
-                  items.some((item) => item.active) &&
-                  !sourceLayout.blocks.some(
-                    (original) => blockKey(original) === blockId,
-                  );
-                const previousBlock = displayedLayout.blocks[blockIndex - 1];
-                const nextBlock = displayedLayout.blocks[blockIndex + 1];
-                const showSectionDropBefore =
-                  organizationMode &&
-                  activeDragSectionId &&
-                  activeDragSectionId !== blockId &&
-                  sectionDropTarget?.beforeBlockId === blockId;
-
-                return (
-                  <Fragment key={blockId}>
-                    {showSectionDropBefore ? (
-                      <div className="px-2 py-1">
-                        <SidebarDropIndicator />
-                      </div>
-                    ) : null}
-                    <NavigationSection
-                      activeDragId={activeDragId}
-                      activeDragSectionId={activeDragSectionId}
-                      block={block}
-                      blockId={blockId}
-                      blockSortableId={sidebarBlockSortableId(blockId)}
-                      collapsed={
-                        block.collapsed === true && !revealInitialSelection
-                      }
-                      displayedLayout={displayedLayout}
-                      dropTarget={dropTarget}
-                      items={items}
-                      nextBlockId={nextBlock ? blockKey(nextBlock) : undefined}
-                      onMove={moveWithControls}
-                      onNavigate={closeMobileSidebar}
-                      onRemove={
-                        block.kind === "custom"
-                          ? () =>
-                              void persistLayout(
-                                removeCustomSidebarSection(
-                                  layoutForSave(),
-                                  block.id,
-                                ),
-                              )
-                          : undefined
-                      }
-                      onToggleCollapsed={(collapsed) =>
-                        toggleSection(blockId, collapsed)
-                      }
-                      onToggleVisibility={
-                        canPersistLayout ? toggleVisibility : undefined
-                      }
-                      onRename={
-                        block.kind === "custom"
-                          ? (label) =>
-                              void persistLayout(
-                                renameCustomSidebarSection(
-                                  layoutForSave(),
-                                  block.id,
-                                  label,
-                                ),
-                              )
-                          : undefined
-                      }
-                      organizationMode={organizationMode}
-                      submenus={sectionSubmenus}
-                      previousBlockId={
-                        previousBlock ? blockKey(previousBlock) : undefined
-                      }
-                      saving={saving}
-                      search={search}
-                      saviaRequestActive={saviaRequestActive}
-                      title={title}
-                    />
-                  </Fragment>
-                );
-              })}
-              {organizationMode && activeDragSectionId ? (
-                <SidebarSectionEndDropZone
-                  active={sectionDropTarget?.beforeBlockId === null}
-                />
-              ) : null}
-            </SortableContext>
-            <DragOverlay dropAnimation={null}>
-              {activeDragSectionId && activeDragSectionTitle ? (
+            endZone={activeDragSectionId ? <SidebarDropIndicator /> : null}
+            endActive={sectionDropTarget?.beforeBlockId === null}
+            overlay={
+              activeDragSectionId && activeDragSectionTitle ? (
                 <SidebarSectionDragPreview title={activeDragSectionTitle} />
               ) : activeDragId && itemsById[activeDragId] ? (
                 <SidebarDragPreview item={itemsById[activeDragId]} />
-              ) : null}
-            </DragOverlay>
-          </DndContext>
+              ) : null
+            }
+          >
+            {displayedLayout.blocks.map((block, blockIndex) => {
+              const blockId = blockKey(block);
+              const itemIds = blockItems(block).filter((id) => {
+                const item = itemsById[id];
+                if (!item) return false;
+                if (
+                  !organizationMode &&
+                  !searching &&
+                  isNavigationItemHidden(displayedLayout, id)
+                ) {
+                  return false;
+                }
+                return organizationMode || matchesItemSearch(item);
+              });
+              const items = itemIds
+                .map((id) => itemsById[id])
+                .filter((item): item is SidebarNavigationItem => Boolean(item));
+              if (
+                !organizationMode &&
+                items.length === 0 &&
+                (searching ||
+                  block.kind !== "custom" ||
+                  isSidebarPresetBlock(blockId))
+              ) {
+                return null;
+              }
+
+              const title =
+                block.kind === "builtin"
+                  ? translate(
+                      sidebarNavigationSections.find(
+                        (section) => section.id === block.id,
+                      )!.labelKey,
+                    )
+                  : block.label;
+              const preset =
+                block.kind === "custom"
+                  ? presetByBlock.get(block.id)
+                  : undefined;
+              const sectionSubmenus =
+                block.kind === "custom"
+                  ? preset?.submenus
+                  : block.kind === "builtin" &&
+                      block.id === "operation" &&
+                      operationPluginSubmenus.length
+                    ? operationPluginSubmenus
+                    : undefined;
+              const revealInitialSelection =
+                preset &&
+                items.some((item) => item.active) &&
+                !sourceLayout.blocks.some(
+                  (original) => blockKey(original) === blockId,
+                );
+              const previousBlock = displayedLayout.blocks[blockIndex - 1];
+              const nextBlock = displayedLayout.blocks[blockIndex + 1];
+              const showSectionDropBefore =
+                organizationMode &&
+                activeDragSectionId &&
+                activeDragSectionId !== blockId &&
+                sectionDropTarget?.beforeBlockId === blockId;
+
+              return (
+                <Fragment key={blockId}>
+                  {showSectionDropBefore ? (
+                    <div className="px-2 py-1">
+                      <SidebarDropIndicator />
+                    </div>
+                  ) : null}
+                  <NavigationSection
+                    activeDragId={activeDragId}
+                    activeDragSectionId={activeDragSectionId}
+                    block={block}
+                    blockId={blockId}
+                    blockSortableId={sidebarBlockSortableId(blockId)}
+                    collapsed={
+                      block.collapsed === true && !revealInitialSelection
+                    }
+                    displayedLayout={displayedLayout}
+                    dropTarget={dropTarget}
+                    items={items}
+                    nextBlockId={nextBlock ? blockKey(nextBlock) : undefined}
+                    onMove={moveWithControls}
+                    onNavigate={closeMobileSidebar}
+                    onRemove={
+                      block.kind === "custom"
+                        ? () =>
+                            void persistLayout(
+                              removeCustomSidebarSection(
+                                layoutForSave(),
+                                block.id,
+                              ),
+                            )
+                        : undefined
+                    }
+                    onToggleCollapsed={(collapsed) =>
+                      toggleSection(blockId, collapsed)
+                    }
+                    onToggleVisibility={
+                      canPersistLayout ? toggleVisibility : undefined
+                    }
+                    onRename={
+                      block.kind === "custom"
+                        ? (label) =>
+                            void persistLayout(
+                              renameCustomSidebarSection(
+                                layoutForSave(),
+                                block.id,
+                                label,
+                              ),
+                            )
+                        : undefined
+                    }
+                    organizationMode={organizationMode}
+                    submenus={sectionSubmenus}
+                    previousBlockId={
+                      previousBlock ? blockKey(previousBlock) : undefined
+                    }
+                    saving={saving}
+                    search={search}
+                    saviaRequestActive={saviaRequestActive}
+                    title={title}
+                  />
+                </Fragment>
+              );
+            })}
+          </OrganizationFrame>
         )}
         {!organizationMode &&
         !isLoading &&
@@ -1464,17 +1472,14 @@ export function AppSidebar() {
       <SidebarFooter className="gap-2">
         <SidebarMenu className="rounded-xl bg-sidebar-primary/12 p-1 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0">
           <SidebarMenuItem>
-            <UserMenu>
-              <DropdownMenuItem
-                asChild
-                className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors"
-              >
+            <UserMenu
+              accountLink={
                 <LinkBase to="/account" onClick={closeMobileSidebar}>
                   <User className="size-4 text-muted-foreground" />
                   <span>{translate("savia.account.myAccount")}</span>
                 </LinkBase>
-              </DropdownMenuItem>
-            </UserMenu>
+              }
+            />
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarFooter>
@@ -1580,33 +1585,12 @@ function NavigationSection({
   nextBlockId?: string;
 }) {
   const translate = useTranslate();
-  const {
-    attributes,
-    listeners,
-    setNodeRef: setSortableRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: blockSortableId,
-    disabled: !organizationMode || saving,
-  });
-  const { isOver, setNodeRef: setDroppableRef } = useDroppable({
-    id: sectionDropId(blockId),
-  });
+  const drag = useContext(DragContext);
   const sectionDropActive =
     organizationMode &&
     !activeDragSectionId &&
     dropTarget?.blockId === blockId &&
     (items.length === 0 || dropTarget.index === items.length);
-  const sectionHighlighted =
-    organizationMode && !activeDragSectionId && (isOver || sectionDropActive);
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.45 : undefined,
-  };
-
   const searching = search.trim().length > 0;
   const sectionOpen = organizationMode || searching || !collapsed;
   const submenuForItem = new Map<SidebarNavigationItemId, ReleaseSubmenu>();
@@ -1647,83 +1631,105 @@ function NavigationSection({
     />
   );
 
-  return (
-    <Collapsible
-      className="w-full"
-      disabled={organizationMode || searching || saving}
-      onOpenChange={(open) => onToggleCollapsed(!open)}
-      open={sectionOpen}
-    >
-      <SidebarGroup
-        ref={setSortableRef}
-        style={style}
-        className={`py-1 transition-colors ${
-          sectionHighlighted
-            ? "rounded-md bg-primary/5 ring-1 ring-primary/30"
-            : ""
-        }`}
+  const renderMenu = (menu: ReactNode) =>
+    drag ? (
+      <drag.Menu items={items.map((item) => item.id)}>{menu}</drag.Menu>
+    ) : (
+      menu
+    );
+  const renderSection = ({
+    ref,
+    style,
+    handle,
+    dropRef,
+    isOver,
+  }: DragBindings) => {
+    const sectionHighlighted =
+      organizationMode && !activeDragSectionId && (isOver || sectionDropActive);
+    return (
+      <Collapsible
+        className="w-full"
+        disabled={organizationMode || searching || saving}
+        onOpenChange={(open) => onToggleCollapsed(!open)}
+        open={sectionOpen}
       >
-        <SidebarSectionLabel
-          collapsed={!sectionOpen}
-          dragHandleProps={{ ...attributes, ...listeners }}
-          editable={organizationMode && block.kind === "custom"}
-          onRemove={onRemove}
-          onRename={onRename}
-          reorderable={organizationMode}
-          saving={saving}
-          title={title}
-          toggleDisabled={organizationMode || searching || saving}
-        />
-        <CollapsibleContent>
-          <SidebarGroupContent ref={setDroppableRef}>
-            <SortableContext
-              items={items.map((item) => item.id)}
-              strategy={verticalListSortingStrategy}
-            >
-              <SidebarMenu>
-                {items.map((item, index) => {
-                  const submenu = submenuForItem.get(item.id);
-                  if (!submenu) return renderItem(item, index);
-                  const entries = visibleSubmenus.get(submenu.id)!;
-                  if (block.kind === "builtin" && entries.length === 1) {
-                    return renderItem(item, index);
-                  }
-                  if (entries[0].item.id !== item.id) return null;
-                  return (
-                    <SidebarSubmenu
-                      key={submenu.id}
-                      label={submenu.label}
-                      active={entries.some(({ item }) => item.active)}
-                      searching={searching}
+        <SidebarGroup
+          ref={ref}
+          style={style}
+          className={`py-1 transition-colors ${
+            sectionHighlighted
+              ? "rounded-md bg-primary/5 ring-1 ring-primary/30"
+              : ""
+          }`}
+        >
+          <SidebarSectionLabel
+            collapsed={!sectionOpen}
+            dragHandleProps={handle}
+            editable={organizationMode && block.kind === "custom"}
+            onRemove={onRemove}
+            onRename={onRename}
+            reorderable={organizationMode}
+            saving={saving}
+            title={title}
+            toggleDisabled={organizationMode || searching || saving}
+          />
+          <CollapsibleContent>
+            <SidebarGroupContent ref={dropRef}>
+              {renderMenu(
+                <SidebarMenu>
+                  {items.map((item, index) => {
+                    const submenu = submenuForItem.get(item.id);
+                    if (!submenu) return renderItem(item, index);
+                    const entries = visibleSubmenus.get(submenu.id)!;
+                    if (block.kind === "builtin" && entries.length === 1) {
+                      return renderItem(item, index);
+                    }
+                    if (entries[0].item.id !== item.id) return null;
+                    return (
+                      <SidebarSubmenu
+                        key={submenu.id}
+                        label={submenu.label}
+                        active={entries.some(({ item }) => item.active)}
+                        searching={searching}
+                      >
+                        {entries.map(({ item, position }) =>
+                          renderItem(item, position),
+                        )}
+                      </SidebarSubmenu>
+                    );
+                  })}
+                  {organizationMode &&
+                  dropTarget?.blockId === blockId &&
+                  dropTarget.index === items.length &&
+                  items.length > 0 ? (
+                    <li aria-hidden="true" className="list-none px-1 py-0.5">
+                      <SidebarDropIndicator />
+                    </li>
+                  ) : null}
+                  {organizationMode &&
+                  items.length === 0 &&
+                  sectionDropActive ? (
+                    <li
+                      aria-hidden="true"
+                      className="list-none px-3 py-2 text-xs text-muted-foreground"
                     >
-                      {entries.map(({ item, position }) =>
-                        renderItem(item, position),
-                      )}
-                    </SidebarSubmenu>
-                  );
-                })}
-                {organizationMode &&
-                dropTarget?.blockId === blockId &&
-                dropTarget.index === items.length &&
-                items.length > 0 ? (
-                  <li aria-hidden="true" className="list-none px-1 py-0.5">
-                    <SidebarDropIndicator />
-                  </li>
-                ) : null}
-                {organizationMode && items.length === 0 && sectionDropActive ? (
-                  <li
-                    aria-hidden="true"
-                    className="list-none px-3 py-2 text-xs text-muted-foreground"
-                  >
-                    {translate("savia.sidebar.dropHere")}
-                  </li>
-                ) : null}
-              </SidebarMenu>
-            </SortableContext>
-          </SidebarGroupContent>
-        </CollapsibleContent>
-      </SidebarGroup>
-    </Collapsible>
+                      {translate("savia.sidebar.dropHere")}
+                    </li>
+                  ) : null}
+                </SidebarMenu>,
+              )}
+            </SidebarGroupContent>
+          </CollapsibleContent>
+        </SidebarGroup>
+      </Collapsible>
+    );
+  };
+  return drag ? (
+    <drag.Section id={blockSortableId} blockId={blockId} saving={saving}>
+      {renderSection}
+    </drag.Section>
+  ) : (
+    renderSection({})
   );
 }
 
@@ -1765,14 +1771,7 @@ function SortableNavigationItem({
   nextBlockId?: string;
 }) {
   const translate = useTranslate();
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: item.id, disabled: !organizationMode || saving });
+  const drag = useContext(DragContext);
   const sidebarSlot =
     !organizationMode && workspaceSidebarSlot(item.id, onNavigate);
   const showDropBefore =
@@ -1781,13 +1780,8 @@ function SortableNavigationItem({
     activeDragId !== item.id &&
     dropTarget?.blockId === blockId &&
     dropTarget.index === position;
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.35 : undefined,
-  };
-  return (
-    <SidebarMenuItem ref={setNodeRef} style={style}>
+  const renderItem = ({ ref, style, handle }: DragBindings) => (
+    <SidebarMenuItem ref={ref} style={style}>
       {showDropBefore ? (
         <div className="px-1 py-0.5">
           <SidebarDropIndicator />
@@ -1804,10 +1798,9 @@ function SortableNavigationItem({
               item: item.label,
             })}
             className="rounded p-1 text-muted-foreground hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            disabled={saving}
+            disabled={saving || !handle}
             type="button"
-            {...attributes}
-            {...listeners}
+            {...handle}
           >
             <GripVertical className="size-4" />
           </button>
@@ -1948,26 +1941,12 @@ function SortableNavigationItem({
       )}
     </SidebarMenuItem>
   );
-}
-
-function SidebarSectionEndDropZone({ active }: { active: boolean }) {
-  const { setNodeRef, isOver } = useDroppable({
-    id: sidebarSectionEndDropId(),
-  });
-  const highlighted = active || isOver;
-  return (
-    <div
-      ref={setNodeRef}
-      className={`mx-2 min-h-6 rounded-md transition-colors ${
-        highlighted ? "bg-primary/5 ring-1 ring-primary/30" : ""
-      }`}
-    >
-      {highlighted ? (
-        <div className="px-1 py-1">
-          <SidebarDropIndicator />
-        </div>
-      ) : null}
-    </div>
+  return drag ? (
+    <drag.Item id={item.id} saving={saving}>
+      {renderItem}
+    </drag.Item>
+  ) : (
+    renderItem({})
   );
 }
 

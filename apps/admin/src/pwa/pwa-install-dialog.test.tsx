@@ -9,12 +9,16 @@ describe("PwaInstallDialog", () => {
     cleanup();
   });
 
-  it("renders when open and displays iOS install instructions", () => {
+  it("renders when open and displays iOS install instructions", async () => {
     const handleOpenChange = vi.fn();
 
     render(
       <I18nContextProvider value={i18nProvider}>
-        <PwaInstallDialog open={true} onOpenChange={handleOpenChange} platform="ios" />
+        <PwaInstallDialog
+          open={true}
+          onOpenChange={handleOpenChange}
+          platform="ios"
+        />
       </I18nContextProvider>,
     );
 
@@ -22,7 +26,7 @@ describe("PwaInstallDialog", () => {
       screen.getByText(/Instalar Savia en tu dispositivo/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Pulsa el botón de Compartir/i),
+      await screen.findByText(/Pulsa el botón de Compartir/i),
     ).toBeInTheDocument();
     expect(
       screen.getAllByText(/Añadir a pantalla de inicio/i).length,
@@ -35,25 +39,37 @@ describe("PwaInstallDialog", () => {
     expect(handleOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("displays macOS Safari instructions", () => {
+  it("displays macOS Safari instructions", async () => {
     render(
       <I18nContextProvider value={i18nProvider}>
-        <PwaInstallDialog open={true} onOpenChange={vi.fn()} platform="mac-safari" />
+        <PwaInstallDialog
+          open={true}
+          onOpenChange={vi.fn()}
+          platform="mac-safari"
+        />
       </I18nContextProvider>,
     );
 
-    expect(screen.getByText(/Abre el menú Archivo/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Abre el menú Archivo/i),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Añadir al Dock…/i)).toBeInTheDocument();
   });
 
-  it("displays Chromium/Desktop instructions", () => {
+  it("displays Chromium/Desktop instructions", async () => {
     render(
       <I18nContextProvider value={i18nProvider}>
-        <PwaInstallDialog open={true} onOpenChange={vi.fn()} platform="chromium" />
+        <PwaInstallDialog
+          open={true}
+          onOpenChange={vi.fn()}
+          platform="chromium"
+        />
       </I18nContextProvider>,
     );
 
-    expect(screen.getByText(/Icono en la barra de direcciones/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Icono en la barra de direcciones/i),
+    ).toBeInTheDocument();
   });
 
   it("does not render content when open is false", () => {

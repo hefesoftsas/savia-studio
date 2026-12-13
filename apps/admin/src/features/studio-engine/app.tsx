@@ -1,10 +1,16 @@
-import Audit from "./audit-panel";
-import { ExtensionLocaleBridge } from "@/i18n/app-locale-provider";
+import { StudioRecords } from "@/route-pages";
+import { publishSavedRow, type RecordSavePreview } from "./record-save-preview";
+import { preloadablePage } from "@/preloadable-page";
+import { canPreloadRoutes } from "@/route-preload";
+import {
+  ExtensionLocaleBridge,
+  useAppI18nProvider,
+} from "@/i18n/app-locale-provider";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { defaultAppLocale, isAppLocale } from "@/i18n/app-locale";
-import { automationMessages } from "@/i18n/locales/automation";
-import { recordsMessages } from "@/i18n/locales/records";
-import { studioMessages } from "@/i18n/locales/studio";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
+import { recordListMessages } from "@/i18n/locales/record-list";
+import { studioScreenActionMessages } from "@/i18n/locales/studio-screen-actions";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { getSessionGeneration } from "@/auth/session-scope";
@@ -63,15 +69,14 @@ import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   CoreAdminContext,
+  StoreContextProvider,
   ListBase,
   useListContext,
   useStore,
   memoryStore,
 } from "ra-core";
-import { DataTable } from "@/components/admin/data-table";
 import { ListPagination } from "@/components/admin/list-pagination";
 import { ScreenListSkeleton } from "@/components/admin/page-skeletons";
-import { i18nProvider } from "@/lib/i18nProvider";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -90,15 +95,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerHeader,
-  DrawerTitle,
-} from "@/components/ui/drawer";
+import { prepareSourceFormControls } from "./source-form-controls";
+import { StudioDrawer, prepareStudioDrawer } from "./studio-drawer";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Toaster, toast } from "sonner";
+import { Toaster, toast } from "@/components/admin/toast";
 import {
   ArrowUpRight,
   ArrowLeft,
@@ -164,11 +164,10 @@ import {
   recordSurface,
   isDrawerSurface,
   R2_ATTACHMENT_TYPE,
-  stageOptions,
   usesNativeRecordStorage,
   type StudioObject,
   type StudioRecord,
-} from "@savia/studio-shared/metadata";
+} from "@savia/studio-shared/record-runtime";
 import {
   getMenuBlocks,
   reconcileMenuLayout,
@@ -176,8 +175,6 @@ import {
   type ScreenMenuLayout,
 } from "@savia/studio-shared/screen-menu-layout";
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
-import { exampleOpenApi } from "@savia/studio-shared/seed";
-import { inspectDocument } from "@savia/studio-shared/openapi";
 import "./style.css";
 import { sortScreens, withScreen } from "./screen-metadata";
 import {
@@ -197,7 +194,6 @@ import {
   pluginLookupFields,
   type StoreScreenInstallation,
 } from "./extension-screens";
-import { CustomPluginFrame } from "./custom-plugin-frame";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 import "./screen-manager.css";
 const PluginCalendarPage = lazy(() =>
@@ -205,7 +201,10 @@ const PluginCalendarPage = lazy(() =>
     ({ PluginCalendarPage }) => ({ default: PluginCalendarPage }),
   ),
 );
-const studioAppMessages = { ...automationMessages, ...studioMessages };
+const studioAppMessages = {
+  ...studioWorkspaceMessages,
+  ...studioScreenActionMessages,
+};
 
 type ScreenCatalog = {
   data: StudioObject[];
@@ -268,16 +267,42 @@ const CollectionImportWizard = lazy(() =>
     default: module.CollectionImportWizard,
   })),
 );
-const DynamicForm = lazy(() => import("./collection-record-form"));
+// Resolve the validator alongside the form. Saves and optimistic previews
+// can then start synchronously without putting validation on the list path.
+const DynamicForm = preloadablePage(async () => {
+  const [{ default: Form }, { validateRecord }] = await Promise.all([
+    import("./collection-record-form"),
+    import("@savia/studio-shared/record-validation"),
+  ]);
+  type Props = React.ComponentProps<typeof Form>;
+  type EditorProps = Omit<Props, "onSave"> & {
+    onSave: (
+      validate: typeof validateRecord,
+      ...args: Parameters<Props["onSave"]>
+    ) => ReturnType<Props["onSave"]>;
+  };
+  function Editor({ onSave, ...props }: EditorProps) {
+    return (
+      <Form {...props} onSave={(...args) => onSave(validateRecord, ...args)} />
+    );
+  }
+  return { default: Editor };
+});
 const RequestPage = lazy(() => import("./request-page"));
 const RequestPageGenerator = lazy(() => import("./request-page-generator"));
-const Records = lazy(() => import("./records"));
+
 const CollectionSourcesPanel = lazy(() => import("./collection-sources-panel"));
 const ServiceCredentials = lazy(() => import("./service-credentials"));
+const Audit = lazy(() => import("./audit-panel"));
+const CustomPluginFrame = lazy(() =>
+  import("./custom-plugin-frame").then(({ CustomPluginFrame }) => ({
+    default: CustomPluginFrame,
+  })),
+);
 const Operations = lazy(() => import("./operations"));
 const PluginLookupSettings = lazy(() => import("./plugin-lookup-settings"));
 const CollectionRelations = lazy(() => import("./collection-relations"));
-const RecordDetail = lazy(() => import("./record-detail"));
+const RecordDetail = preloadablePage(() => import("./record-detail"));
 const Designer = lazy(() => import("./designer"));
 
 const icons: Record<string, typeof Boxes> = {
@@ -293,8 +318,33 @@ const initials = (value: unknown) =>
     .slice(0, 2)
     .map((w) => w[0])
     .join("");
+// Keep only the current collection's list while its full-page editor is
+// visible. Direct editor links must not mount or query a hidden list.
+function RecordListSurface({
+  hidden,
+  children,
+}: {
+  hidden: boolean;
+  children: React.ReactNode;
+}) {
+  const [visited, setVisited] = useState(!hidden);
+  if (!visited && !hidden) setVisited(true);
+  if (!visited) return null;
+  return (
+    <React.Activity mode={hidden ? "hidden" : "visible"}>
+      {children}
+    </React.Activity>
+  );
+}
+
+function prepareRecordForm(object: StudioObject, action: "create" | "edit") {
+  if (!canPreloadRoutes()) return;
+  if (isDrawerSurface(recordSurface(object, action))) prepareStudioDrawer();
+  void DynamicForm.preload().catch(() => undefined);
+}
+
 const Loading = () => {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
 
   return (
     <div
@@ -307,6 +357,8 @@ const Loading = () => {
     </div>
   );
 };
+const Records = StudioRecords.withLoading(Loading);
+
 function Modal({
   title,
   description,
@@ -332,7 +384,7 @@ function Modal({
   saving?: boolean;
   dialogClassName?: string;
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
 
   if (page)
     return (
@@ -364,28 +416,26 @@ function Modal({
     : description;
   if (drawer)
     return (
-      <Drawer
-        open
-        direction="right"
-        dismissible={!saving}
-        onOpenChange={(open) => !open && !saving && onClose()}
-      >
-        <DrawerContent
-          className={
-            drawerLong
-              ? "record-drawer record-drawer-long data-[vaul-drawer-direction=right]:w-[min(48rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-3xl"
-              : "record-drawer record-drawer-short data-[vaul-drawer-direction=right]:w-[min(24rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-md"
-          }
-        >
+      <StudioDrawer
+        title={title}
+        saving={saving}
+        onClose={onClose}
+        className={
+          drawerLong
+            ? "record-drawer record-drawer-long data-[vaul-drawer-direction=right]:w-[min(48rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-3xl"
+            : "record-drawer record-drawer-short data-[vaul-drawer-direction=right]:w-[min(24rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-md"
+        }
+        header={({ DrawerHeader, DrawerTitle, DrawerDescription }) => (
           <DrawerHeader>
             <DrawerTitle>{title}</DrawerTitle>
             <DrawerDescription>{copy}</DrawerDescription>
           </DrawerHeader>
-          <div className="record-drawer-body">
-            <Suspense fallback={<Loading />}>{children}</Suspense>
-          </div>
-        </DrawerContent>
-      </Drawer>
+        )}
+      >
+        <div className="record-drawer-body">
+          <Suspense fallback={<Loading />}>{children}</Suspense>
+        </div>
+      </StudioDrawer>
     );
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
@@ -435,7 +485,7 @@ function App({
   search?: string;
 }) {
   const t = useMessages(studioAppMessages);
-  const recordText = useMessages(recordsMessages);
+  const recordText = useMessages(recordListMessages);
   const extensionLocale = useAppLocale();
   const extensionLocaleRef = useRef(extensionLocale);
   extensionLocaleRef.current = extensionLocale;
@@ -457,6 +507,18 @@ function App({
     const runtime = getStudioRuntime();
     const tenantId = runtime.tenantId;
     const owner = getStudioQueryOwner();
+    const initial = new URLSearchParams(search ?? window.location.search);
+    if (
+      initial.get("object") &&
+      (initial.get("view") ?? "records") === "records" &&
+      canPreloadRoutes()
+    ) {
+      void StudioRecords.preload().catch(() => undefined);
+      if (initial.get("configure") === "form" && !initial.has("record")) {
+        prepareStudioDrawer();
+        prepareSourceFormControls();
+      }
+    }
     // Keep the existing in-memory startup state on same-session returns.
     if (
       tenantId !== undefined &&
@@ -486,7 +548,6 @@ function App({
       };
       let openedReplica = false;
       try {
-        const initial = new URLSearchParams(search ?? window.location.search);
         const collection = initial.get("object");
         if (
           collection &&
@@ -507,11 +568,11 @@ function App({
         await bootstrap("/bootstrap");
         // Optional business packages must never gate tenant screen authoring.
         // Install them through their explicit setup flow instead.
-        if (tenantId !== undefined && owner)
+        if (active && tenantId !== undefined && owner)
           markStudioBootstrapped(`tenant:${tenantId}`, owner);
         if (active) setReady(true);
       } catch (e) {
-        if (tenantId !== undefined && owner)
+        if (active && tenantId !== undefined && owner)
           markStudioBootstrapFailed(`tenant:${tenantId}`, owner);
         if (active && (!openedReplica || isReadAccessDenied(e)))
           setBootError((e as Error).message);
@@ -537,13 +598,19 @@ function App({
   const setLocation = useCallback(
     (params: URLSearchParams, nextEditor?: RecordEditorState) => {
       const freshEditor = nextEditor ?? createRecordEditor();
-      setNavigation((previous) => ({
-        location: params,
-        editor:
-          !nextEditor && sameRecordEditorRoute(previous.location, params)
-            ? previous.editor
-            : freshEditor,
-      }));
+      setNavigation((previous) => {
+        // Mount and router updates can replay the same router search.
+        // Explicit editor transitions still need their own draft key.
+        if (!nextEditor && previous.location.toString() === params.toString())
+          return previous;
+        return {
+          location: params,
+          editor:
+            !nextEditor && sameRecordEditorRoute(previous.location, params)
+              ? previous.editor
+              : freshEditor,
+        };
+      });
     },
     [],
   );
@@ -589,30 +656,35 @@ function App({
   const extensionInstallations = Array.isArray(extensionsQuery.data?.data)
     ? extensionsQuery.data.data
     : undefined;
-  const isObjectHidden = (o: StudioObject) => {
-    if (o.config.studio?.screen?.hidden !== undefined) {
-      return Boolean(o.config.studio?.screen?.hidden);
-    }
-    if (extensionScreenDefaultHidden(o.name)) return true;
-    return storeScreenDefaultHidden(o.name, extensionInstallations);
-  };
-  const visibleObjects = sortScreens(objects.filter((o) => !isObjectHidden(o)));
+  const isObjectHidden = useCallback(
+    (o: StudioObject) => {
+      if (o.config.studio?.screen?.hidden !== undefined) {
+        return Boolean(o.config.studio?.screen?.hidden);
+      }
+      if (extensionScreenDefaultHidden(o.name)) return true;
+      return storeScreenDefaultHidden(o.name, extensionInstallations);
+    },
+    [extensionInstallations],
+  );
+  // Visibility and publishing use the same stable ordering as the designer.
   const designerObjects = useMemo(() => sortScreens(objects), [objects]);
+  const visibleObjects = useMemo(
+    () => designerObjects.filter((o) => !isObjectHidden(o)),
+    [designerObjects, isObjectHidden],
+  );
+  const publicLink = view === "screen-public-link";
   const publishableScreens = useMemo(() => {
-    return sortScreens(
-      objects.filter((item) => {
-        const isQuote = ["cotizador", "cotizador_por_pasos"].includes(
-          item.name,
-        );
-        return (
-          isQuote ||
-          (!isPluginScreen(item.name) &&
-            !isStorePluginScreen(item.name, extensionInstallations) &&
-            !item.config.studio?.collection)
-        );
-      }),
-    );
-  }, [objects, extensionInstallations]);
+    if (!publicLink) return [];
+    return designerObjects.filter((item) => {
+      const isQuote = ["cotizador", "cotizador_por_pasos"].includes(item.name);
+      return (
+        isQuote ||
+        (!isPluginScreen(item.name) &&
+          !isStorePluginScreen(item.name, extensionInstallations) &&
+          !item.config.studio?.collection)
+      );
+    });
+  }, [publicLink, designerObjects, extensionInstallations]);
   const resolvedMenuLayout = useMemo(
     () =>
       reconcileMenuLayout(
@@ -622,6 +694,7 @@ function App({
     [menuLayout, visibleObjects],
   );
   const menuBlocks = useMemo(() => {
+    if (embedded) return [];
     const byName = new Map(
       visibleObjects.map((object) => [object.name, object]),
     );
@@ -633,7 +706,7 @@ function App({
           .filter((object): object is StudioObject => Boolean(object)),
       }))
       .filter((block) => block.objects.length > 0);
-  }, [resolvedMenuLayout, visibleObjects]);
+  }, [embedded, resolvedMenuLayout, visibleObjects]);
   const newObject =
     view === "new-object" || view === "import-spreadsheet" || newObjectState;
   const removeScreen =
@@ -844,19 +917,26 @@ function App({
     updateLocation(normalized, true);
     setLocation(normalized);
   }, [location, object, ready, selected, setLocation]);
+  const canOpenRecord =
+    ready &&
+    !!recordId &&
+    !unavailableRecordLink &&
+    !!object &&
+    collectionCapabilities(object).read &&
+    (view === "records" || view === "edit");
+  useEffect(() => {
+    if (!canOpenRecord || !canPreloadRoutes()) return;
+    // Load code alongside the authorized read, including for deep links.
+    if (view === "edit" && object) prepareRecordForm(object, "edit");
+    else void RecordDetail.preload().catch(() => undefined);
+  }, [canOpenRecord, view, object]);
   const detailQuery = useQuery({
     queryKey: ["open-record", recordObject?.name, recordId],
     queryFn: ({ signal }) =>
       api(recordPath(resolvedObjectName, recordId!), "GET", undefined, {
         signal,
       }),
-    enabled:
-      ready &&
-      !!recordId &&
-      !unavailableRecordLink &&
-      !!object &&
-      collectionCapabilities(object).read &&
-      (view === "records" || view === "edit"),
+    enabled: canOpenRecord,
     meta: {
       discardOnNotFound: true,
       discardOnError: isHubspotConnectionUnavailable,
@@ -929,10 +1009,19 @@ function App({
   const activeEditor = useRef<string | undefined>(undefined);
   const [savingEditorKey, setSavingEditorKey] = useState<string>();
   const editorSaving = savingEditorKey === writeKey;
-  const reportEditorSaving = (saving: boolean) =>
+  const [preview, setPreview] = useState<{
+    key: string;
+    row: RecordSavePreview;
+  }>();
+  const reportEditorSaving = (saving: boolean) => {
+    if (!saving)
+      setPreview((current) =>
+        current?.key === writeKey ? undefined : current,
+      );
     setSavingEditorKey((current) =>
       saving ? writeKey : current === writeKey ? undefined : current,
     );
+  };
   const attachmentCreateKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     activeEditor.current = editorAvailable ? writeKey : undefined;
@@ -947,15 +1036,18 @@ function App({
       runtime.sessionGeneration === getSessionGeneration());
   const currentEditor = () =>
     sameWorkspace() && activeEditor.current === writeKey;
-  const openRecord = (record: Pick<StudioRecord, "id">) => {
-    const params = new URLSearchParams({
-      object: resolvedObjectName,
-      view: "records",
-      record: record.id,
-    });
-    updateLocation(params);
-    setLocation(params);
-  };
+  const openRecord = useCallback(
+    (record: Pick<StudioRecord, "id">) => {
+      const params = new URLSearchParams({
+        object: resolvedObjectName,
+        view: "records",
+        record: record.id,
+      });
+      updateLocation(params);
+      setLocation(params);
+    },
+    [resolvedObjectName, setLocation],
+  );
   const closeRecord = () => {
     const params = new URLSearchParams({
       object: resolvedObjectName,
@@ -964,6 +1056,21 @@ function App({
     updateLocation(params);
     setLocation(params);
   };
+  const openingRecord = (
+    <div
+      role="status"
+      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border bg-background px-4 py-2 shadow-md"
+    >
+      <span
+        className="size-2 animate-pulse rounded-full bg-primary"
+        aria-hidden="true"
+      />
+      {recordText("Cargando registros…")}
+      <Button variant="ghost" size="sm" onClick={closeRecord}>
+        {recordText("Cancelar")}
+      </Button>
+    </div>
+  );
   const navigate = (
     name: string | undefined,
     next = "records",
@@ -998,6 +1105,9 @@ function App({
       return;
     const nextEditor = createRecordEditor(record, copyValues);
     const surface = recordSurface(object, record === "new" ? "create" : "edit");
+    // A touch or keyboard activation may have no preceding hover.
+    if (isDrawerSurface(surface))
+      void DynamicForm.preload().catch(() => undefined);
     if (surface === "page") {
       if (record === "new")
         navigate(object.name, "create", undefined, nextEditor);
@@ -1094,6 +1204,7 @@ function App({
     objects,
     objectsQuery.isSuccess,
     objectsQuery.dataUpdatedAt,
+    isObjectHidden,
     objectsResponse?.pluginNavigation,
     ready,
     resolvedObjectName,
@@ -1446,8 +1557,11 @@ function App({
   useEffect(() => {
     if (!object || view !== "designer") return;
     const capabilities = collectionCapabilities(object);
-    if (!capabilities.schema && !capabilities.customFields)
+    if (!capabilities.schema && !capabilities.customFields) {
+      prepareStudioDrawer();
+      prepareSourceFormControls();
       navigate(object.name, "records", { configure: "form" });
+    }
   }, [object, view]);
   if (view === "request-page-generator" && ready)
     return (
@@ -1533,7 +1647,9 @@ function App({
         />
       </Suspense>
     ) : view === "audit" ? (
-      <Audit />
+      <Suspense fallback={<Loading />}>
+        <Audit />
+      </Suspense>
     ) : null;
   if (view === "plugin-screen") {
     if (!ready || objectsQuery.isPending) return <Loading />;
@@ -1814,7 +1930,13 @@ function App({
               : undefined
           }
           onCancel={editorSurface === "page" ? undefined : closeEditor}
-          onSave={async (data, previous, relations, saveOptions) => {
+          onSave={async (
+            validateRecord,
+            data,
+            previous,
+            relations,
+            saveOptions,
+          ) => {
             if (
               !currentEditor() ||
               (editing !== "new" && previous && previous.id !== editing.id)
@@ -1884,12 +2006,34 @@ function App({
               : recordPath(object.name, target.id);
             const patch = currentVersionedEdit?.rebased
               ? recordDraftPatch(
+                  validateRecord,
                   object,
                   currentVersionedEdit.original,
                   data,
                   currentVersionedEdit.confirmedDraft,
                 )
               : data;
+            if (
+              currentVersionedEdit &&
+              target &&
+              typeof target._version === "number" &&
+              !saveOptions?.hasTemporaryAttachments
+            ) {
+              setPreview({
+                key: writeKey,
+                row: {
+                  id: target.id,
+                  version: target._version,
+                  fields: recordDraftPatch(
+                    validateRecord,
+                    object,
+                    target,
+                    patch,
+                    undefined,
+                  ),
+                },
+              });
+            }
             let result: { data: StudioRecord; local?: boolean };
             let recovered = false;
             try {
@@ -1931,6 +2075,7 @@ function App({
               const draftPatch = currentVersionedEdit.rebased
                 ? patch
                 : recordDraftPatch(
+                    validateRecord,
                     object,
                     currentVersionedEdit.original,
                     data,
@@ -1947,6 +2092,18 @@ function App({
               result = { data: latest };
               recovered = true;
             }
+            if (
+              currentVersionedEdit &&
+              target &&
+              !result.local &&
+              currentEditor()
+            )
+              publishSavedRow(
+                activeQueryClient,
+                object.name,
+                target,
+                result.data,
+              );
             if (currentVersionedEdit && currentEditor())
               setVersionedEdit((current) =>
                 current?.key === writeKey
@@ -2241,29 +2398,32 @@ function App({
               />
             </Suspense>
           ) : storeScreen ? (
-            <CustomPluginFrame
-              pluginId={storeScreen.extensionId}
-              installationVersion={screenInstallation?.installed?.version}
-              title={object?.label ?? storeScreen.object}
-              screen={{
-                object: storeScreen.object,
-                view: storeScreen.view,
-                hasSettings: screenInstallation?.hasSettings,
-              }}
-              siblingScreens={visibleObjects
-                .filter(
-                  (item) =>
-                    collectionCapabilities(item).read &&
-                    storeScreenFor(item.name, "records", extensionInstallations)
-                      ?.extensionId === storeScreen.extensionId,
-                )
-                .map((item) => item.name)}
-              offlineScreen={storeScreen.offline}
-            />
+            <Suspense fallback={<Loading />}>
+              <CustomPluginFrame
+                pluginId={storeScreen.extensionId}
+                installationVersion={screenInstallation?.installed?.version}
+                title={object?.label ?? storeScreen.object}
+                screen={{
+                  object: storeScreen.object,
+                  view: storeScreen.view,
+                  hasSettings: screenInstallation?.hasSettings,
+                }}
+                siblingScreens={visibleObjects
+                  .filter(
+                    (item) =>
+                      collectionCapabilities(item).read &&
+                      storeScreenFor(
+                        item.name,
+                        "records",
+                        extensionInstallations,
+                      )?.extensionId === storeScreen.extensionId,
+                  )
+                  .map((item) => item.name)}
+                offlineScreen={storeScreen.offline}
+              />
+            </Suspense>
           ) : ExtensionScreen ? (
             <ExtensionScreen savia={extensionApi!} />
-          ) : view === "create" || view === "edit" ? (
-            (recordEditor ?? <Loading />)
           ) : view === "screens" ||
             view === "remove-screen" ||
             view === "screen-settings" ? (
@@ -2302,7 +2462,7 @@ function App({
                       navigate(event.target.value, "screen-settings")
                     }
                   >
-                    {sortScreens(objects).map((item) => (
+                    {designerObjects.map((item) => (
                       <option key={item.name} value={item.name}>
                         {item.label}
                         {item.config.studio?.screen?.hidden
@@ -2540,56 +2700,81 @@ function App({
             <Suspense fallback={<Loading />}>
               <RequestPage key={object.name} object={object} />
             </Suspense>
-          ) : view === "records" || view === "new-object" ? (
+          ) : view === "records" ||
+            view === "new-object" ||
+            view === "edit" ||
+            view === "create" ? (
             <>
-              <div className="page-heading">
-                <div>
-                  <p className="eyebrow">{t("Relaciones que crecen")}</p>
-                  <h1>
-                    {object.label}
-                    {objectCount !== undefined && (
-                      <span className="title-count">{objectCount}</span>
+              <RecordListSurface
+                key={object.name}
+                hidden={view === "edit" || view === "create"}
+              >
+                <div className="page-heading">
+                  <div>
+                    <p className="eyebrow">{t("Relaciones que crecen")}</p>
+                    <h1>
+                      {object.label}
+                      {objectCount !== undefined && (
+                        <span className="title-count">{objectCount}</span>
+                      )}
+                    </h1>
+                    {object.description &&
+                      !/^(Colección existente:|Recurso JSON:API:)/.test(
+                        object.description,
+                      ) && <p>{object.description}</p>}
+                  </div>
+                  <div className="heading-actions">
+                    <CollectionFollow
+                      collection={object.name}
+                      tenantId={runtime.tenantId}
+                    />
+                    {capabilities.create && (
+                      <Button
+                        onPointerEnter={() =>
+                          prepareRecordForm(object, "create")
+                        }
+                        onFocus={() => prepareRecordForm(object, "create")}
+                        onClick={() => editRecord("new")}
+                      >
+                        <Plus size={17} />
+                        {t("Nuevo")}
+                      </Button>
                     )}
-                  </h1>
-                  {object.description &&
-                    !/^(Colección existente:|Recurso JSON:API:)/.test(
-                      object.description,
-                    ) && <p>{object.description}</p>}
+                  </div>
                 </div>
-                <div className="heading-actions">
-                  <CollectionFollow
-                    collection={object.name}
-                    tenantId={runtime.tenantId}
-                  />
-                  {capabilities.create && (
-                    <Button onClick={() => editRecord("new")}>
-                      <Plus size={17} />
-                      {t("Nuevo")}
-                    </Button>
+                <Suspense fallback={<Loading />}>
+                  {capabilities.list ? (
+                    <Records
+                      key={object.name}
+                      object={object}
+                      onOpen={openRecord}
+                      preview={
+                        editorAvailable &&
+                        editorSaving &&
+                        preview?.key === writeKey
+                          ? preview.row
+                          : undefined
+                      }
+                      onCollectionTotal={
+                        canReadHubspotTotal && view === "records"
+                          ? reportListTotal
+                          : undefined
+                      }
+                      initialConfigTab={
+                        location.get("configure") === "form"
+                          ? "form"
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <p role="alert">
+                      {t("Esta colección no permite listar registros.")}
+                    </p>
                   )}
-                </div>
-              </div>
-              <Suspense fallback={<Loading />}>
-                {capabilities.list ? (
-                  <Records
-                    key={object.name}
-                    object={object}
-                    onOpen={openRecord}
-                    onCollectionTotal={
-                      canReadHubspotTotal && view === "records"
-                        ? reportListTotal
-                        : undefined
-                    }
-                    initialConfigTab={
-                      location.get("configure") === "form" ? "form" : undefined
-                    }
-                  />
-                ) : (
-                  <p role="alert">
-                    {t("Esta colección no permite listar registros.")}
-                  </p>
-                )}
-              </Suspense>
+                </Suspense>
+              </RecordListSurface>
+              {(view === "edit" || view === "create") &&
+                (recordEditor ?? <Loading />)}
             </>
           ) : view === "designer" ? (
             <>
@@ -2682,9 +2867,11 @@ function App({
               />
             </Suspense>
           ) : (
-            <Audit
-              objectName={view === "screen-audit" ? selected : undefined}
-            />
+            <Suspense fallback={<Loading />}>
+              <Audit
+                objectName={view === "screen-audit" ? selected : undefined}
+              />
+            </Suspense>
           )}
         </div>
         {!embedded ? (
@@ -2740,16 +2927,24 @@ function App({
           }}
         />
       )}
+      {canOpenRecord &&
+        view === "records" &&
+        !editing &&
+        detailQuery.isPending &&
+        openingRecord}
       {recordId &&
         capabilities.read &&
         !editing &&
         !detailUnavailable &&
         detailQuery.data && (
-          <Suspense fallback={<Loading />}>
+          <Suspense fallback={openingRecord}>
             <RecordDetail
               key={`${object.name}:${recordId}`}
               object={object}
               record={detailQuery.data.data}
+              refreshError={detailQuery.error}
+              onRetryRead={() => void detailQuery.refetch()}
+              onPrepareEdit={() => prepareRecordForm(object, "edit")}
               onEdit={editRecord}
               onDuplicate={duplicateRecord}
               onNavigate={(name, id) =>
@@ -2763,15 +2958,18 @@ function App({
             />
           </Suspense>
         )}
-      {recordId && !editing && detailQuery.error && (
-        <Modal
-          title={t("Registro no disponible")}
-          description={detailQuery.error.message}
-          onClose={closeRecord}
-        >
-          <Button onClick={closeRecord}>{t("Volver a la lista")}</Button>
-        </Modal>
-      )}
+      {recordId &&
+        !editing &&
+        detailQuery.error &&
+        (detailUnavailable || !detailQuery.data) && (
+          <Modal
+            title={t("Registro no disponible")}
+            description={detailQuery.error.message}
+            onClose={closeRecord}
+          >
+            <Button onClick={closeRecord}>{t("Volver a la lista")}</Button>
+          </Modal>
+        )}
       {view !== "create" &&
         view !== "edit" &&
         view !== "screens" &&
@@ -2790,7 +2988,7 @@ function DeleteRecord({
   record: StudioRecord;
   onDeleted: () => void;
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
 
   const hubspotArchive = isHubspotArchive(
     object.config.studio?.collection?.sourceId,
@@ -2881,7 +3079,7 @@ function NewObject({
   ) => void | Promise<void>;
   initialMode?: "spreadsheet" | "blank";
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
 
   const [mode, setMode] = useState<"spreadsheet" | "blank">(initialMode);
   const [name, setName] = useState(""),
@@ -3042,16 +3240,17 @@ function NewObject({
     </Modal>
   );
 }
+export type StudioRootProps = {
+  embedded?: boolean;
+  search?: string;
+  queryClient?: QueryClient;
+};
 export default function Root({
   embedded = false,
   search,
   queryClient: sharedQueryClient,
-}: {
-  embedded?: boolean;
-  search?: string;
-  queryClient?: QueryClient;
-} = {}) {
-  const t = useMessages(automationMessages);
+}: StudioRootProps = {}) {
+  const t = useMessages(studioWorkspaceMessages);
   // Read the outer admin store directly: useAppLocale() falls back to the
   // default ra-core I18nContext ("en") when there is no outer provider
   // (unit tests, standalone Root), which would force English incorrectly.
@@ -3071,7 +3270,9 @@ export default function Root({
   useEffect(() => {
     store.setItem("locale", outerLocale);
   }, [store, outerLocale]);
-  const [authorizationError, setAuthorizationError] = useState<string>();
+  const [authorizationError, setAuthorizationError] = useState<
+    string | undefined
+  >(() => getStudioRuntime().localWorkspace?.authorizationErrorOnOpen);
   useEffect(() => {
     const workspace = getStudioRuntime().localWorkspace;
     if (!workspace) return;
@@ -3130,16 +3331,40 @@ export default function Root({
     );
   return (
     <div className={embedded ? "savia-crm savia-embedded" : "savia-crm"}>
-      <CoreAdminContext
-        dataProvider={dataProvider}
-        queryClient={queryClient}
-        store={store}
-        i18nProvider={i18nProvider}
-      >
-        <ExtensionLocaleBridge>
-          <App embedded={embedded} search={search} />
-        </ExtensionLocaleBridge>
-      </CoreAdminContext>
+      <StoreContextProvider value={store}>
+        <LocalizedStudio
+          store={store}
+          queryClient={queryClient}
+          embedded={embedded}
+          search={search}
+        />
+      </StoreContextProvider>
     </div>
+  );
+}
+
+// Observe the same store as CoreAdminContext so it never has to replace
+// the mounted workspace to catch up with an asynchronous locale change.
+function LocalizedStudio({
+  store,
+  queryClient,
+  embedded,
+  search,
+}: StudioRootProps & {
+  store: ReturnType<typeof memoryStore>;
+  queryClient: QueryClient;
+}) {
+  const i18nProvider = useAppI18nProvider();
+  return (
+    <CoreAdminContext
+      dataProvider={dataProvider}
+      queryClient={queryClient}
+      store={store}
+      i18nProvider={i18nProvider}
+    >
+      <ExtensionLocaleBridge>
+        <App embedded={embedded} search={search} />
+      </ExtensionLocaleBridge>
+    </CoreAdminContext>
   );
 }

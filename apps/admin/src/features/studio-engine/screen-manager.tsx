@@ -13,7 +13,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Save, Trash2, Undo2, LoaderCircle } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import {
   recordSurfaces,
   screenNavigationSections,

@@ -1,11 +1,9 @@
 import type { DataProvider } from "ra-core";
 import type { ApiClient } from "./api-client";
-import { createTenantDataProvider } from "./tenant-data-provider";
-import {
-  createIdentityUserDataProvider,
-  type IdentityUserDataProvider,
-} from "./identity-user-data-provider";
-import { IdentityClient } from "./identity-client";
+import type { IdentityUserDataProvider } from "./identity-user-data-provider";
+import type { createAdministrationProviders } from "./administration-providers";
+import { getSessionGeneration } from "../auth/session-generation";
+import { getSessionReadsPaused } from "../auth/logout-progress";
 import {
   resourceLocator,
   toSaviaRecord,
@@ -37,17 +35,44 @@ export function createSaviaDataProvider(
     | "revokeSessions"
     | "sendPasswordReset"
   > {
-  const tenantDataProvider = createTenantDataProvider(client);
-  const identityUserDataProvider = createIdentityUserDataProvider(
-    new IdentityClient(client),
-  );
+  type Providers = ReturnType<typeof createAdministrationProviders>;
+  let providers: Providers | undefined;
+  async function administration<T>(run: (current: Providers) => Promise<T>) {
+    if (getSessionReadsPaused())
+      throw new DOMException("Session paused", "AbortError");
+    if (!providers) {
+      // An operation requested before a session or tenant switch must never
+      // start under the new credentials after the module finishes loading.
+      const generation = getSessionGeneration();
+      let changed = false;
+      const invalidate = () => {
+        changed = true;
+      };
+      window.addEventListener("savia:active-tenant-changed", invalidate);
+      try {
+        const module = await import("./administration-providers");
+        if (
+          changed ||
+          generation !== getSessionGeneration() ||
+          getSessionReadsPaused()
+        )
+          throw new DOMException("Session changed", "AbortError");
+        providers ??= module.createAdministrationProviders(client);
+      } finally {
+        window.removeEventListener("savia:active-tenant-changed", invalidate);
+      }
+    }
+    return run(providers);
+  }
 
   return {
     async getList(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.getList(resource, params);
+        return administration(({ tenants }) =>
+          tenants.getList(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.getList(resource, params);
+        return administration(({ users }) => users.getList(resource, params));
       }
       const page = params.pagination?.page ?? 1;
       const perPage = params.pagination?.perPage ?? 20;
@@ -71,9 +96,11 @@ export function createSaviaDataProvider(
 
     async getOne(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.getOne(resource, params);
+        return administration(({ tenants }) =>
+          tenants.getOne(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.getOne(resource, params);
+        return administration(({ users }) => users.getOne(resource, params));
       }
       const response = await client.get<PublicDocument>(
         `${collectionPath(resource)}/${encodeURIComponent(String(params.id))}`,
@@ -84,9 +111,11 @@ export function createSaviaDataProvider(
 
     async getMany(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.getMany(resource, params);
+        return administration(({ tenants }) =>
+          tenants.getMany(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.getMany(resource, params);
+        return administration(({ users }) => users.getMany(resource, params));
       }
       const records = await Promise.all(
         params.ids.map((id) =>
@@ -107,18 +136,22 @@ export function createSaviaDataProvider(
 
     async create(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.create(resource, params);
+        return administration(({ tenants }) =>
+          tenants.create(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.create(resource, params);
+        return administration(({ users }) => users.create(resource, params));
       }
       return unsupported("create");
     },
 
     async update(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.update(resource, params);
+        return administration(({ tenants }) =>
+          tenants.update(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.update(resource, params);
+        return administration(({ users }) => users.update(resource, params));
       }
       return unsupported("update");
     },
@@ -129,9 +162,11 @@ export function createSaviaDataProvider(
 
     async delete(resource, params) {
       if (resource === "tenants")
-        return tenantDataProvider.delete(resource, params);
+        return administration(({ tenants }) =>
+          tenants.delete(resource, params),
+        );
       if (resource === "users") {
-        return identityUserDataProvider.delete(resource, params);
+        return administration(({ users }) => users.delete(resource, params));
       }
       return unsupported("delete");
     },
@@ -139,12 +174,17 @@ export function createSaviaDataProvider(
     async deleteMany(resource, params) {
       return unsupported("deleteMany");
     },
-    grantMembership: identityUserDataProvider.grantMembership,
-    removeMembership: identityUserDataProvider.removeMembership,
-    suspend: identityUserDataProvider.suspend,
-    reactivate: identityUserDataProvider.reactivate,
-    revokeSessions: identityUserDataProvider.revokeSessions,
-    sendPasswordReset: identityUserDataProvider.sendPasswordReset,
+    grantMembership: (...args) =>
+      administration(({ users }) => users.grantMembership(...args)),
+    removeMembership: (...args) =>
+      administration(({ users }) => users.removeMembership(...args)),
+    suspend: (...args) => administration(({ users }) => users.suspend(...args)),
+    reactivate: (...args) =>
+      administration(({ users }) => users.reactivate(...args)),
+    revokeSessions: (...args) =>
+      administration(({ users }) => users.revokeSessions(...args)),
+    sendPasswordReset: (...args) =>
+      administration(({ users }) => users.sendPasswordReset(...args)),
   } as DataProvider &
     Pick<
       IdentityUserDataProvider,

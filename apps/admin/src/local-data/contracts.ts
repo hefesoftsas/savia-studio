@@ -38,6 +38,8 @@ export type SyncState = {
   collection: string;
   /** Atomic record/index revision for snapshot-safe in-memory query caches. */
   dataRevision?: string;
+  /** A partial initial snapshot that cannot serve local queries yet. */
+  partialPullRevision?: string;
   policyIdentity?: string;
   cursor?: string;
   hydrated: boolean;

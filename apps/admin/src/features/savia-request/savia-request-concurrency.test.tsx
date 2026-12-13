@@ -175,7 +175,7 @@ describe("SaviaRequestProvider concurrencia", () => {
       const pendingDetail = deferred<RequestFlow>();
       let detailCalls = 0;
       const get = vi.fn(async (path: string) => {
-        if (path.endsWith("/flows")) return [autosSummary];
+        if (path.split("?")[0].endsWith("/flows")) return [autosSummary];
         if (path.endsWith("/folders")) return [];
         if (path.endsWith("/flows/autos"))
           return ++detailCalls === 1

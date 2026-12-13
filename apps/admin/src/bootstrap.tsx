@@ -9,7 +9,8 @@ import {
   isAppLocale,
 } from "./i18n/app-locale";
 import { useMessages, useAppLocale, translateMessage } from "./i18n/core";
-import { publicFormsMessages } from "./i18n/locales/public-forms";
+import { bootstrapMessages } from "./i18n/locales/bootstrap";
+import { preloadablePage } from "./preloadable-page";
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import { retireAdministrativeWorkerForPublicRoute } from "./pwa/register-service-worker";
 import { DeploymentUpdateNotice } from "./pwa/deployment-recovery-ui";
@@ -17,10 +18,25 @@ import { PwaSplash } from "./pwa/pwa-splash";
 import { getAdminAuthorizeUrl } from "./components/admin/loading-recovery";
 import { CookieConsentBanner } from "./consent/cookie-consent-banner";
 
-const PrivateApp = lazy(async () => {
+function PrivateSplash() {
+  return (
+    <PwaSplash
+      recoveryHref={getAdminAuthorizeUrl()}
+      message={translateMessage(
+        bootstrapMessages,
+        "Cargando…",
+        defaultAppLocale,
+      )}
+    />
+  );
+}
+
+// Start session checks as soon as the private module is ready. Keep the
+// outer boundary for descendants that suspend while the app is mounting.
+const PrivateApp = preloadablePage(async () => {
   const { App } = await import("./app");
   return { default: App };
-});
+}).withLoading(PrivateSplash);
 const PublicQuote = lazy(async () => {
   const { PublicQuotePage } =
     await import("./features/public-quotes/public-quote-page");
@@ -56,9 +72,8 @@ export async function prepareApplicationSession(
 ): Promise<void> {
   if (pathname !== "/" || navigator.onLine === false) return;
   try {
-    const { prepareDefaultAdminSession } =
-      await import("./auth/default-admin-session");
-    await prepareDefaultAdminSession();
+    const { initialRefresh } = await import("./auth/initial-refresh");
+    await initialRefresh;
   } catch {
     // The normal session check handles refresh and connection errors.
   }
@@ -92,18 +107,7 @@ export function ApplicationRoot({
   return (
     <>
       <DeploymentUpdateNotice />
-      <Suspense
-        fallback={
-          <PwaSplash
-            recoveryHref={getAdminAuthorizeUrl()}
-            message={translateMessage(
-              publicFormsMessages,
-              "Cargando…",
-              defaultAppLocale,
-            )}
-          />
-        }
-      >
+      <Suspense fallback={<PrivateSplash />}>
         <PrivateApp />
       </Suspense>
     </>
@@ -141,7 +145,7 @@ function PublicApplication({ pathname }: { pathname: string }) {
 }
 
 function PublicApplicationContent({ pathname }: { pathname: string }) {
-  const t = useMessages(publicFormsMessages);
+  const t = useMessages(bootstrapMessages);
   const locale = useAppLocale();
   const setLocale = useSetLocale();
   const match = /^\/public\/forms\/([A-Za-z0-9_-]{20,128})\/?$/.exec(pathname);

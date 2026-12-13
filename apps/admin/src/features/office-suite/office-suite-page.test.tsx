@@ -207,6 +207,32 @@ function setup(
   const view = render(<OfficeSuitePage services={{ apiClient }} />);
   return { apiClient, files, connectedFiles, connectedPosts, options, ...view };
 }
+it("reuses an in-flight document list refresh when the window regains focus", async () => {
+  let finishLocalList!: (response: Response) => void;
+  const localListResponse = new Promise<Response>((resolve) => {
+    finishLocalList = resolve;
+  });
+  const view = setup(false, { localListResponse });
+  await screen.findByRole("option", { name: /Google Drive/ });
+  const get = vi.spyOn(view.apiClient, "get");
+  const listReads = () =>
+    get.mock.calls.filter(([path]) => path === "/v1/office-documents").length;
+  expect(listReads()).toBe(0);
+
+  fireEvent(window, new Event("focus"));
+  fireEvent(window, new Event("focus"));
+
+  expect(listReads()).toBe(0);
+  view.options.localListResponse = undefined;
+  fireEvent(window, new Event("savia:personal-integrations-changed"));
+  expect(listReads()).toBe(1);
+  await act(async () => {
+    finishLocalList(Response.json({ data: [] }));
+    await localListResponse;
+  });
+  await screen.findByText("You have no documents yet");
+});
+
 it.each([
   "savia:active-tenant-changed",
   "savia:principal-changed",

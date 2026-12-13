@@ -1,4 +1,8 @@
-import type { WorkflowRuntime, WorkflowTrigger } from "@savia/flows-types";
+import type {
+  CreateWorkflowRequest,
+  WorkflowRuntime,
+  WorkflowTrigger,
+} from "@savia/flows-types";
 import ClipboardList from "lucide-react/icons/clipboard-list";
 import Clock from "lucide-react/icons/clock";
 import FileText from "lucide-react/icons/file-text";
@@ -25,6 +29,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useNodeTypes } from "@/services/type-service";
+import { buildInitialTriggerNodes } from "./trigger-node-mapping";
 import { cn } from "@/utils/utils";
 
 const workflowTriggers = [
@@ -130,12 +136,7 @@ const runtimeTypes = [
 export type CreateWorkflowDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreateWorkflow: (
-    name: string,
-    trigger: WorkflowTrigger,
-    description?: string,
-    runtime?: WorkflowRuntime
-  ) => Promise<void>;
+  onCreateWorkflow: (request: CreateWorkflowRequest) => Promise<void>;
 };
 
 export function CreateWorkflowDialog({
@@ -143,6 +144,8 @@ export function CreateWorkflowDialog({
   onOpenChange,
   onCreateWorkflow,
 }: CreateWorkflowDialogProps) {
+  const { nodeTypes, nodeTypesError, isNodeTypesLoading, mutateNodeTypes } =
+    useNodeTypes(open ? { revalidateOnFocus: false } : null);
   const [newWorkflowName, setNewWorkflowName] = useState("");
   const [newWorkflowDescription, setNewWorkflowDescription] = useState("");
   const [workflowTrigger, setWorkflowTrigger] =
@@ -150,35 +153,51 @@ export function CreateWorkflowDialog({
   const [workflowRuntime, setWorkflowRuntime] =
     useState<WorkflowRuntime>("workflow");
   const [hoveredTrigger, setHoveredTrigger] = useState<WorkflowTrigger | null>(
-    null
+    null,
   );
   const [hoveredRuntime, setHoveredRuntime] = useState<WorkflowRuntime | null>(
-    null
+    null,
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   const triggerCaption = workflowTriggers.find(
-    (t) => t.trigger === (hoveredTrigger ?? workflowTrigger)
+    (t) => t.trigger === (hoveredTrigger ?? workflowTrigger),
   )?.description;
   const runtimeCaption = runtimeTypes.find(
-    (r) => r.type === (hoveredRuntime ?? workflowRuntime)
+    (r) => r.type === (hoveredRuntime ?? workflowRuntime),
   )?.description;
 
   const handleCreateWorkflow = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (
+      !open ||
+      isSubmitting ||
+      !newWorkflowName.trim() ||
+      isNodeTypesLoading ||
+      nodeTypesError
+    )
+      return;
+    setUnconfirmed(false);
     setIsSubmitting(true);
     try {
-      await onCreateWorkflow(
-        newWorkflowName,
-        workflowTrigger,
-        newWorkflowDescription || undefined,
-        workflowRuntime
-      );
+      await onCreateWorkflow({
+        name: newWorkflowName,
+        trigger: workflowTrigger,
+        description: newWorkflowDescription || undefined,
+        runtime: workflowRuntime,
+        nodes: buildInitialTriggerNodes(workflowTrigger, nodeTypes),
+        edges: [],
+      });
       setNewWorkflowName("");
       setNewWorkflowDescription("");
       setWorkflowTrigger("manual");
       setWorkflowRuntime("workflow");
       onOpenChange(false);
+    } catch {
+      // The server might have committed the request before a disconnect.
+      // Preserve the draft and let the user check rather than replay a POST.
+      setUnconfirmed(true);
     } finally {
       setIsSubmitting(false);
     }
@@ -229,7 +248,7 @@ export function CreateWorkflowDialog({
                       "flex items-center gap-2.5 border rounded-lg p-2 transition-all cursor-pointer",
                       workflowTrigger === triggerOption.trigger
                         ? "bg-accent border-primary/50"
-                        : "hover:bg-muted/50"
+                        : "hover:bg-muted/50",
                     )}
                     onClick={() => setWorkflowTrigger(triggerOption.trigger)}
                     onMouseEnter={() =>
@@ -263,7 +282,7 @@ export function CreateWorkflowDialog({
                       "flex items-center gap-2.5 border rounded-lg p-2 transition-all cursor-pointer",
                       workflowRuntime === runtime.type
                         ? "bg-accent border-primary/50"
-                        : "hover:bg-muted/50"
+                        : "hover:bg-muted/50",
                     )}
                     onClick={() => setWorkflowRuntime(runtime.type)}
                     onMouseEnter={() => setHoveredRuntime(runtime.type)}
@@ -283,10 +302,35 @@ export function CreateWorkflowDialog({
               {runtimeCaption}
             </p>
           </div>
+          {unconfirmed && (
+            <p role="alert">
+              We couldn't confirm creation. Check your workflows before trying
+              again.
+            </p>
+          )}
+          {nodeTypesError ? (
+            <div role="alert">
+              Workflow node types could not be loaded.
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void mutateNodeTypes()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : isNodeTypesLoading ? (
+            <p role="status">Loading workflow node types...</p>
+          ) : null}
           <Button
             type="submit"
             className="w-full"
-            disabled={isSubmitting || !newWorkflowName.trim()}
+            disabled={
+              isSubmitting ||
+              !newWorkflowName.trim() ||
+              isNodeTypesLoading ||
+              !!nodeTypesError
+            }
           >
             {isSubmitting ? "Creating..." : "Create Workflow"}
           </Button>

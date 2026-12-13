@@ -20,11 +20,6 @@ import {
 import { pagesMessages } from "@/features/pages/messages";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useMessages } from "@/i18n/core";
 import { tenantPagesSearchMessages } from "./messages";
 
@@ -63,6 +58,24 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [indexInfoOpen, setIndexInfoOpen] = useState(false);
+  const indexInfoRef = useRef<HTMLDivElement>(null);
+  const indexInfoId = useId();
+  useEffect(() => {
+    if (!indexInfoOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!indexInfoRef.current?.contains(event.target as Node))
+        setIndexInfoOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIndexInfoOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [indexInfoOpen]);
   const [results, setResults] = useState<Result[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchComplete, setSearchComplete] = useState(false);
@@ -381,7 +394,10 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
           aria-expanded={popoverOpen}
           aria-controls={popoverOpen ? listId : undefined}
           aria-activedescendant={popoverOpen ? selectedId : undefined}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setIndexInfoOpen(false);
+            setOpen(true);
+          }}
           onBlur={(event) => {
             if (!rootRef.current?.contains(event.relatedTarget as Node | null))
               setOpen(false);
@@ -430,35 +446,51 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
           }}
         />
         {status?.enabled && status.available && !statusError ? (
-          <Tooltip open={indexInfoOpen} onOpenChange={setIndexInfoOpen}>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t("Page indexing information")}
-                onFocus={() => setOpen(false)}
-                onClick={() => {
-                  setOpen(false);
-                  setIndexInfoOpen(true);
-                }}
-              >
-                <Info size={18} aria-hidden />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent
-              side="bottom"
-              className="max-w-[min(320px,calc(100vw-32px))] space-y-2 text-left"
+          <div
+            ref={indexInfoRef}
+            className="shrink-0"
+            onMouseEnter={() => {
+              if (!popoverOpen) setIndexInfoOpen(true);
+            }}
+            onMouseLeave={() => {
+              if (!indexInfoRef.current?.contains(document.activeElement))
+                setIndexInfoOpen(false);
+            }}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t("Page indexing information")}
+              aria-describedby={indexInfoOpen ? indexInfoId : undefined}
+              onBlur={() => setIndexInfoOpen(false)}
+              onFocus={() => {
+                setOpen(false);
+                setIndexInfoOpen(true);
+              }}
+              onClick={() => {
+                setOpen(false);
+                setIndexInfoOpen(true);
+              }}
             >
-              <p>
-                {t("Pages sent for indexing", {
-                  indexed: status.indexed,
-                  total: status.total,
-                })}
-              </p>
-              <p>{t("Pages are indexed automatically")}</p>
-            </TooltipContent>
-          </Tooltip>
+              <Info size={18} aria-hidden />
+            </Button>
+            {indexInfoOpen && (
+              <div
+                id={indexInfoId}
+                role="tooltip"
+                className="absolute right-0 top-full z-50 w-full max-w-80 space-y-2 rounded-md bg-primary px-3 py-1.5 text-left text-xs text-primary-foreground shadow-md"
+              >
+                <p>
+                  {t("Pages sent for indexing", {
+                    indexed: status.indexed,
+                    total: status.total,
+                  })}
+                </p>
+                <p>{t("Pages are indexed automatically")}</p>
+              </div>
+            )}
+          </div>
         ) : null}
         {popoverOpen ? (
           <div className="pages-search-popover">

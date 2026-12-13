@@ -11,6 +11,7 @@ import {
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DynamicForm from "../dynamic-form";
+import * as runtime from "../runtime";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import {
   attachTemporaryR2Attachments,
@@ -984,4 +985,79 @@ it("uses a user-facing label for the legacy R2 attachment field", async () => {
   );
 
   expect(await screen.findByText("Archivo adjunto")).toBeTruthy();
+});
+
+it("acknowledges a click before validation and releases the button for corrections and retries", async () => {
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Write unavailable"))
+    .mockResolvedValue(undefined);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DynamicForm
+        object={{
+          name: "test",
+          label: "Test",
+          description: "",
+          config: makeConfig({
+            name: { type: "Textbox", label: "Nombre", required: true },
+          }),
+        }}
+        onSave={save}
+      />
+    </QueryClientProvider>,
+  );
+  const name = await screen.findByRole("textbox", { name: "Nombre" });
+  const submit = screen.getByRole("button", { name: "Guardar registro" });
+  fireEvent.click(submit);
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAttribute("aria-busy", "true");
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.input(name, { target: { value: "Demo" } });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(submit).toBeDisabled();
+  await screen.findByText("Write unavailable");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(name).toHaveValue("Demo");
+  expect(submit).toBeEnabled();
+  fireEvent.click(submit);
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(submit).toBeEnabled());
+});
+
+it("signals edit activity only to the form's local workspace on mount and input", async () => {
+  const noteRecordEdit = vi.fn();
+  const current = vi.spyOn(runtime, "getStudioRuntime").mockReturnValue({
+    embedded: true,
+    localWorkspace: {
+      store: { noteRecordEdit },
+    } as runtime.StudioRuntime["localWorkspace"],
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DynamicForm
+        object={{
+          name: "test",
+          label: "Test",
+          description: "",
+          config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+        }}
+        onSave={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const field = await screen.findByRole("textbox", { name: "Nombre" });
+  expect(noteRecordEdit).toHaveBeenCalledOnce();
+  const other = vi.fn();
+  current.mockReturnValue({
+    embedded: true,
+    localWorkspace: {
+      store: { noteRecordEdit: other },
+    } as runtime.StudioRuntime["localWorkspace"],
+  });
+  fireEvent.input(field, { target: { value: "Updated" } });
+  expect(noteRecordEdit).toHaveBeenCalledTimes(2);
+  expect(other).not.toHaveBeenCalled();
 });

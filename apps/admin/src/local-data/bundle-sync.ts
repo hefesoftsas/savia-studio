@@ -76,7 +76,7 @@ export async function pushQueuedBundles(
       );
     } else throw new Error(`Bundle sync HTTP ${result.status}`);
   }
-  return touched;
+  return { touched, hadQueuedWrites: queued.length > 0 };
 }
 
 /** Fetch complete links; never turn a partial association page into the baseline. */

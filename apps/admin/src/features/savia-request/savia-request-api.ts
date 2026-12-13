@@ -195,6 +195,10 @@ export function createSaviaRequestApi(
         scoped(`${apiRoot}/connections/${encodeURIComponent(id)}/check`, scope),
         { environment, url },
       ),
+    openFlows: () =>
+      apiClient.get<
+        FlowSummary[] | { flows: FlowSummary[]; first: RequestFlow | null }
+      >(scoped(`${apiRoot}/flows?include=first`, scope)),
     listFolders: () =>
       apiClient.get<string[]>(scoped(`${apiRoot}/folders`, scope)),
     readFlow: (id: string, signal?: AbortSignal) => {

@@ -1,3 +1,4 @@
+import { getStudioRuntime } from "./runtime";
 import { configureFormEngineLocale } from "@/i18n/form-engine-locale";
 import { useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
@@ -11,6 +12,7 @@ import { CollectionOptionField } from "./collection-option-field";
 import {
   cloneElement,
   createContext,
+  createRef,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -60,6 +62,7 @@ import {
 } from "@savia/studio-shared/metadata";
 import { useFieldLabelLocale } from "./localized-field-label-editor";
 import {
+  type Condition,
   evaluateCondition,
   isSectionVisible,
   prepareRecord,
@@ -80,13 +83,22 @@ const WizardContext = createContext<{
   activeTitle?: string;
   relationEditingLocked?: boolean;
 } | null>(null);
+// FormEngine already supplies the field's own value. Only rules that depend
+// on the draft need a separate subscription to other fields.
+function WatchedRules({
+  render,
+}: {
+  render: (values: Record<string, unknown>) => ReactElement;
+}) {
+  return render(useWatch());
+}
+
 function WizardField({
   element,
   object,
   ...field
 }: IFieldProps & { element: ReactElement<IFieldProps>; object: StudioObject }) {
   const wizard = useContext(WizardContext);
-  const values = useWatch();
   const props =
     wizard?.relationEditingLocked && field.config?.collectionRelationTarget
       ? { ...field, readOnly: true }
@@ -96,39 +108,46 @@ function WizardField({
         (s) => s.id === props.config?.section,
       )
     : undefined;
-  const hidden =
-    (!!wizard?.active &&
-      (props.config?.step ?? wizard.first) !== wizard.active) ||
-    (!!props.config?.section && !isSectionVisible(section, values)) ||
-    Boolean(
-      props.config?.visibleWhen &&
-      !evaluateCondition(props.config.visibleWhen as any, values),
+  const render = (values: Record<string, unknown>) => {
+    const hidden =
+      (!!wizard?.active &&
+        (props.config?.step ?? wizard.first) !== wizard.active) ||
+      (!!props.config?.section && !isSectionVisible(section, values)) ||
+      Boolean(
+        props.config?.visibleWhen &&
+        !evaluateCondition(props.config.visibleWhen as Condition, values),
+      );
+    return (
+      <div
+        hidden={hidden}
+        {...(hidden ? { inert: true, "aria-hidden": true } : {})}
+      >
+        {props.config?.collectionRelationTarget &&
+        ["subform", "table"].includes(
+          String(props.config?.relationPresentation),
+        ) ? (
+          <RelatedRecordEditor {...props} />
+        ) : props.config?.dateTime === true ? (
+          <DateTimeField {...props} />
+        ) : props.config?.collectionOptions ? (
+          <CollectionOptionField
+            {...props}
+            objectName={object.name}
+            numeric={
+              object.config.fields[props.fieldName!]?.type === "Number" ||
+              object.config.fields[props.fieldName!]?.type === "Currency"
+            }
+          />
+        ) : (
+          cloneElement(element, props)
+        )}
+      </div>
     );
-  return (
-    <div
-      hidden={hidden}
-      {...(hidden ? { inert: true, "aria-hidden": true } : {})}
-    >
-      {props.config?.collectionRelationTarget &&
-      ["subform", "table"].includes(
-        String(props.config?.relationPresentation),
-      ) ? (
-        <RelatedRecordEditor {...props} />
-      ) : props.config?.dateTime === true ? (
-        <DateTimeField {...props} />
-      ) : props.config?.collectionOptions ? (
-        <CollectionOptionField
-          {...props}
-          objectName={object.name}
-          numeric={
-            object.config.fields[props.fieldName!]?.type === "Number" ||
-            object.config.fields[props.fieldName!]?.type === "Currency"
-          }
-        />
-      ) : (
-        cloneElement(element, props)
-      )}
-    </div>
+  };
+  return section?.visibleWhen || props.config?.visibleWhen ? (
+    <WatchedRules render={render} />
+  ) : (
+    render(EMPTY_VALUES)
   );
 }
 const wizardRegistry = (object: StudioObject) =>
@@ -166,11 +185,18 @@ function FormValuesObserver({
   return null;
 }
 
-function FieldLabel({ object, name }: { object: StudioObject; name: string }) {
-  const t = useMessages(recordsMessages);
-  const validationLocale = useAppLocale();
+type SectionFields = { names: string[]; conditional: boolean };
 
-  const values = useWatch();
+function FieldLabel({
+  object,
+  name,
+  sections,
+}: {
+  object: StudioObject;
+  name: string;
+  sections: ReadonlyMap<string, SectionFields>;
+}) {
+  const t = useMessages(recordsMessages);
   const wizard = useContext(WizardContext);
   const locale = useFieldLabelLocale();
   const field = object.config.fields[name];
@@ -184,74 +210,80 @@ function FieldLabel({ object, name }: { object: StudioObject; name: string }) {
     );
   }
   const cfg = field.config ?? {};
-  const studio = (object.config as any).studio;
-  const sectionDef = cfg.section
-    ? studio?.sections?.find((s: { id: string }) => s.id === cfg.section)
+  const group =
+    typeof cfg.section === "string" ? sections.get(cfg.section) : undefined;
+  const section = cfg.section
+    ? object.config.studio?.sections?.find((s) => s.id === cfg.section)
     : undefined;
-  const sectionVisible = !cfg.section || isSectionVisible(sectionDef, values);
-  const visible =
-    sectionVisible &&
-    !field.hidden &&
-    (!wizard?.active || (cfg.step ?? wizard.first) === wizard.active) &&
-    (!cfg.visibleWhen || evaluateCondition(cfg.visibleWhen as any, values));
-  const required =
-    visible &&
-    (field.required ||
-      (cfg.requiredWhen && evaluateCondition(cfg.requiredWhen as any, values)));
-  const entries = fieldEntries(object);
-  const firstInSection =
-    cfg.section &&
-    sectionVisible &&
-    entries.find(([, f]) => {
-      const fCfg = f.config ?? {};
-      const fSection = fCfg.section
-        ? studio?.sections?.find((s: { id: string }) => s.id === fCfg.section)
-        : undefined;
-      return (
-        fCfg.section === cfg.section &&
-        (!fCfg.section || isSectionVisible(fSection, values)) &&
-        !f.hidden &&
-        (!wizard?.active || (fCfg.step ?? wizard.first) === wizard.active) &&
-        (!fCfg.visibleWhen ||
-          evaluateCondition(fCfg.visibleWhen as any, values))
-      );
-    })?.[0] === name;
-  const section = sectionDef;
-  const resolvedLabel = resolveFieldLabel(field, locale);
-  const label =
-    field.type === R2_ATTACHMENT_TYPE && resolvedLabel === "Archivo R2"
-      ? t("Archivo adjunto")
-      : resolvedLabel;
-  return (
-    <div
-      hidden={!visible}
-      {...(!visible ? { inert: true, "aria-hidden": true } : {})}
-      className="studio-field-heading"
-      data-hidden={!visible || undefined}
-      data-wide={cfg.width === 2 || undefined}
-      data-section-start={!!firstInSection || undefined}
-    >
-      {firstInSection &&
-        section &&
-        !(wizard?.activeTitle && section.label === wizard.activeTitle) && (
-          <h3 className="studio-section-title">{section.label}</h3>
-        )}
-      <Label
-        htmlFor={String(cfg.inputId ?? name)}
-        id={`${cfg.inputId ?? name}_label`}
+  const render = (values: Record<string, unknown>) => {
+    const sectionVisible = !cfg.section || isSectionVisible(section, values);
+    const visible =
+      sectionVisible &&
+      !field.hidden &&
+      (!wizard?.active || (cfg.step ?? wizard.first) === wizard.active) &&
+      (!cfg.visibleWhen ||
+        evaluateCondition(cfg.visibleWhen as Condition, values));
+    const required =
+      visible &&
+      (field.required ||
+        (cfg.requiredWhen &&
+          evaluateCondition(cfg.requiredWhen as Condition, values)));
+    const firstInSection =
+      visible &&
+      group?.names.find((candidate) => {
+        const f = object.config.fields[candidate];
+        const fCfg = f.config ?? {};
+        return (
+          !f.hidden &&
+          (!wizard?.active || (fCfg.step ?? wizard.first) === wizard.active) &&
+          (!fCfg.visibleWhen ||
+            evaluateCondition(fCfg.visibleWhen as Condition, values))
+        );
+      }) === name;
+    const resolvedLabel = resolveFieldLabel(field, locale);
+    const label =
+      field.type === R2_ATTACHMENT_TYPE && resolvedLabel === "Archivo R2"
+        ? t("Archivo adjunto")
+        : resolvedLabel;
+    return (
+      <div
+        hidden={!visible}
+        {...(!visible ? { inert: true, "aria-hidden": true } : {})}
+        className="studio-field-heading"
+        data-hidden={!visible || undefined}
+        data-wide={cfg.width === 2 || undefined}
+        data-section-start={!!firstInSection || undefined}
       >
-        {label}
-        {required ? (
-          <span className="required" aria-hidden="true">
-            {" "}
-            *
-          </span>
-        ) : null}
-      </Label>
-      {field.description && (
-        <p className="studio-field-help">{field.description}</p>
-      )}
-    </div>
+        {firstInSection &&
+          section &&
+          !(wizard?.activeTitle && section.label === wizard.activeTitle) && (
+            <h3 className="studio-section-title">{section.label}</h3>
+          )}
+        <Label
+          htmlFor={String(cfg.inputId ?? name)}
+          id={`${cfg.inputId ?? name}_label`}
+        >
+          {label}
+          {required ? (
+            <span className="required" aria-hidden="true">
+              {" "}
+              *
+            </span>
+          ) : null}
+        </Label>
+        {field.description && (
+          <p className="studio-field-help">{field.description}</p>
+        )}
+      </div>
+    );
+  };
+  return cfg.visibleWhen ||
+    cfg.requiredWhen ||
+    section?.visibleWhen ||
+    group?.conditional ? (
+    <WatchedRules render={render} />
+  ) : (
+    render(EMPTY_VALUES)
   );
 }
 
@@ -334,6 +366,61 @@ export default function DynamicForm(props: DynamicFormProps) {
     return <ConversationWizard {...props} />;
   return <StepForm {...props} />;
 }
+// FormEngine validates asynchronously before invoking either submit callback.
+// Keep that first interaction local to the button so it does not render every
+// field or announce a write before validation succeeds.
+function StepSubmitButton({
+  onSubmit,
+  validatingRef,
+  disabled,
+  busy,
+  lastStep,
+  submitLabel,
+}: {
+  onSubmit: () => void;
+  validatingRef: RefObject<(() => void) | null>;
+  disabled: boolean;
+  busy: boolean;
+  lastStep: boolean;
+  submitLabel: string;
+}) {
+  const t = useMessages(recordsMessages);
+  const [validating, setValidating] = useState(false);
+  const pending = validating || busy;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      onClick={() => {
+        if (validatingRef.current) return;
+        setValidating(true);
+        validatingRef.current = () => {
+          validatingRef.current = null;
+          setValidating(false);
+        };
+        try {
+          onSubmit();
+        } catch (error) {
+          validatingRef.current?.();
+          throw error;
+        }
+      }}
+      aria-busy={pending}
+      disabled={pending || disabled}
+      className="form-submit"
+    >
+      {pending ? (
+        <LoaderCircle className="animate-spin" size={14} aria-hidden="true" />
+      ) : lastStep ? (
+        <Save size={14} aria-hidden="true" />
+      ) : (
+        <ArrowRight size={14} aria-hidden="true" />
+      )}
+      {busy ? t("Guardando…") : lastStep ? submitLabel : t("Siguiente paso")}
+    </Button>
+  );
+}
+
 function StepForm({
   object,
   values = EMPTY_VALUES,
@@ -357,6 +444,10 @@ function StepForm({
 }: DynamicFormProps) {
   const t = useMessages(recordsMessages);
   const validationLocale = useAppLocale();
+  const localStore = getStudioRuntime().localWorkspace?.store;
+  useEffect(() => {
+    localStore?.noteRecordEdit();
+  }, [localStore, object.name, values.id]);
   const submitLabel = suppliedSubmitLabel ?? t("Guardar registro");
   useMemo(
     () => configureFormEngineLocale(validationLocale),
@@ -453,6 +544,12 @@ function StepForm({
   const [focusField, setFocusField] = useState("");
   const [saveAttempt, setSaveAttempt] = useState(0);
   const editorKey = `${object.name}:${String(values.id ?? "new")}`;
+  const submitKey = JSON.stringify([editorKey, activeStep?.id, activeIndex]);
+  // A delayed validation from an earlier save must not unlock a retry.
+  const validatingRef = useMemo(
+    () => createRef<() => void>(),
+    [submitKey, saveAttempt],
+  );
   const validation = useFormValidationScope(
     editorKey,
     activeStep?.id,
@@ -700,6 +797,22 @@ function StepForm({
       }),
     [object],
   );
+  const sections = useMemo(() => {
+    const groups = new Map<string, SectionFields>();
+    for (const [name, field] of orderedFields) {
+      const section = field.config?.section;
+      if (typeof section !== "string" || !section) continue;
+      let group = groups.get(section);
+      if (!group) {
+        group = { names: [], conditional: false };
+        groups.set(section, group);
+      }
+      group.names.push(name);
+      if (field.config?.visibleWhen) group.conditional = true;
+    }
+    return groups;
+  }, [orderedFields]);
+  const injectedFields = useMemo(() => wizardRegistry(object), [object]);
   const config = useMemo(
     () => ({
       ...object.config,
@@ -773,6 +886,7 @@ function StepForm({
     <div
       ref={root}
       className="dynamic-form studio-form"
+      onInputCapture={() => localStore?.noteRecordEdit()}
       data-columns={(object.config as any).studio?.columns ?? 1}
     >
       {activeStep && (
@@ -855,7 +969,7 @@ function StepForm({
           }}
         >
           <RulesEngineProvider>
-            <InjectedFieldProvider injectedFields={wizardRegistry(object)}>
+            <InjectedFieldProvider injectedFields={injectedFields}>
               <FormEngine
                 configName={`${object.name}-${values.id ?? "new"}`}
                 programName="savia-crm"
@@ -878,7 +992,7 @@ function StepForm({
                 }
                 renderLabel={({ id }) => (
                   <>
-                    <FieldLabel object={object} name={id} />
+                    <FieldLabel object={object} name={id} sections={sections} />
                     {renderFieldActions?.(id)}
                   </>
                 )}
@@ -899,7 +1013,9 @@ function StepForm({
                     </p>
                   ) : null
                 }
+                onSubmitError={() => validatingRef.current?.()}
                 onSubmit={async (data) => {
+                  validatingRef.current?.();
                   if (
                     cancelledRef.current ||
                     submittedAttachments.current ||
@@ -1227,32 +1343,15 @@ function StepForm({
                         {t("Anterior")}
                       </Button>
                     )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={onSubmit}
-                      disabled={
-                        busy || isSubmitting || hasPendingAttachmentUpload
-                      }
-                      className="form-submit"
-                    >
-                      {busy ? (
-                        <LoaderCircle
-                          className="animate-spin"
-                          size={14}
-                          aria-hidden="true"
-                        />
-                      ) : lastStep ? (
-                        <Save size={14} aria-hidden="true" />
-                      ) : (
-                        <ArrowRight size={14} aria-hidden="true" />
-                      )}
-                      {busy
-                        ? t("Guardando…")
-                        : lastStep
-                          ? submitLabel
-                          : t("Siguiente paso")}
-                    </Button>
+                    <StepSubmitButton
+                      key={submitKey}
+                      onSubmit={onSubmit}
+                      validatingRef={validatingRef}
+                      disabled={isSubmitting || hasPendingAttachmentUpload}
+                      busy={busy}
+                      lastStep={lastStep}
+                      submitLabel={submitLabel}
+                    />
                     {activeStep && (
                       <p className="wizard-save-note">
                         {t("Se guardará al completar el último paso.")}

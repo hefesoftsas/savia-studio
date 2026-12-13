@@ -127,6 +127,33 @@ function setup(
   );
   return { router, creates, deletes, api, reads };
 }
+it("keeps provider reads out of the page index until a document is open", async () => {
+  const { router, reads } = setup("/pages");
+  await screen.findByRole("heading", {
+    name: /Tus páginas|Your pages|Suas páginas/i,
+  });
+  expect(reads).not.toContain("/v1/personal-integrations/providers");
+  expect(reads).not.toContain("/v1/personal-integrations/connections");
+  await act(async () => {
+    await router.navigate("/pages/notes");
+  });
+  await screen.findByLabelText("Document body");
+  await waitFor(() =>
+    expect(reads).toContain("/v1/personal-integrations/providers"),
+  );
+  expect(reads).toContain("/v1/personal-integrations/connections");
+  await act(async () => {
+    await router.navigate("/pages");
+  });
+  const count = reads.filter((path) =>
+    path.startsWith("/v1/personal-integrations/"),
+  ).length;
+  fireEvent.focus(window);
+  expect(
+    reads.filter((path) => path.startsWith("/v1/personal-integrations/")),
+  ).toHaveLength(count);
+});
+
 it.each(["sidebar", "document pane"] as const)(
   "does not redirect after deleting from the %s if browser history moved elsewhere",
   async (entryPoint) => {

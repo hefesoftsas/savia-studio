@@ -252,8 +252,17 @@ it.each([
     if (withDelayedValidation) {
       fireEvent.click(submit());
       await waitFor(() => expect(completeValidation).toBeTypeOf("function"));
+      expect(submit()).toBeDisabled();
+      fireEvent.click(submit());
+      expect(writes).not.toHaveBeenCalled();
+      // Complete the original request, then replay its captured callback
+      // below to exercise a stale validation after the failed write.
+      await act(async () => {
+        await completeValidation?.();
+      });
+    } else {
+      fireEvent.click(submit());
     }
-    fireEvent.click(submit());
     await screen.findByText("Failed to fetch");
     expect(
       screen.queryByText("Descartar borrador y recargar"),

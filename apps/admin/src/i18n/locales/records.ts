@@ -1,35 +1,20 @@
+import { recordListMessages } from "./record-list";
 import type { MessageCatalog } from "../core";
 
 export const recordsMessages = {
-  "Changes on the server": [
-    "Cambios en el servidor",
-    "Changes on the server",
-    "Alterações no servidor",
-  ],
-  "Review these values. Saving your changes replaces only the fields you edited.":
+  ...recordListMessages,
+  "El servidor rechazó el cambio. Tu edición sigue guardada en este dispositivo.":
     [
-      "Revisa estos valores. Al guardar, solo se reemplazarán los campos que editaste.",
-      "Review these values. Saving your changes replaces only the fields you edited.",
-      "Revise estes valores. Ao salvar, apenas os campos que você editou serão substituídos.",
+      "El servidor rechazó el cambio. Tu edición sigue guardada en este dispositivo.",
+      "The server rejected this change. Your edit is still saved on this device.",
+      "O servidor rejeitou a alteração. Sua edição continua salva neste dispositivo.",
     ],
-  "Save my changes": [
-    "Guardar mis cambios",
-    "Save my changes",
-    "Salvar minhas alterações",
-  ],
-  "Abre Configurar vista para mostrar las columnas que necesites.": [
-    "Abre Configurar vista para mostrar las columnas que necesites.",
-    "Open Configure view to show the columns you need.",
-    "Abra Configurar visualização para mostrar as colunas necessárias.",
+  "No se pudo reintentar el envío. Tu edición sigue en este dispositivo.": [
+    "No se pudo reintentar el envío. Tu edición sigue en este dispositivo.",
+    "Could not retry sending. Your edit is still on this device.",
+    "Não foi possível tentar o envio novamente. Sua edição continua neste dispositivo.",
   ],
   Abrir: ["Abrir", "Open", "Abrir"],
-  "Abrir registro": ["Abrir registro", "Open record", "Abrir registro"],
-  Acciones: ["Acciones", "Actions", "Ações"],
-  "Activar historial de cambios": [
-    "Activar historial de cambios",
-    "Enable change history",
-    "Ativar histórico de alterações",
-  ],
   Actual: ["Actual", "Current", "Atual"],
   "Actualizado:": ["Actualizado:", "Updated:", "Atualizado:"],
   "Actualizar actividad": [
@@ -50,19 +35,6 @@ export const recordsMessages = {
   Adjunta: ["Adjunta", "Attach", "Anexe"],
   Adjuntar: ["Adjuntar", "Attach", "Anexar"],
   "Adjuntar archivo": ["Adjuntar archivo", "Attach file", "Anexar arquivo"],
-  "Agrupar resumen por": [
-    "Agrupar resumen por",
-    "Group summary by",
-    "Agrupar resumo por",
-  ],
-  "Al desactivarlo se detiene la captura. Los cambios guardados permanecen disponibles hasta su vencimiento original. La duración elegida se aplica a los próximos cambios.":
-    [
-      "Al desactivarlo se detiene la captura. Los cambios guardados permanecen disponibles hasta su vencimiento original. La duración elegida se aplica a los próximos cambios.",
-      "Disabling stops capture. Saved changes remain available until their original expiration. The selected duration applies to future changes.",
-      "Desativar interrompe a captura. As alterações salvas permanecem disponíveis até o vencimento original. A duração escolhida se aplica às próximas alterações.",
-    ],
-  "Alias de": ["Alias de", "Alias of", "Alias de"],
-  Anterior: ["Anterior", "Previous", "Anterior"],
   Anteriores: ["Anteriores", "Older", "Anteriores"],
   Antes: ["Antes", "Before", "Antes"],
   "Antes del cambio": [
@@ -76,68 +48,19 @@ export const recordsMessages = {
       "Apply the changes and save the main form to confirm them. Edit nested relationships and files from the original record.",
       "Aplique as alterações e salve o formulário principal para confirmá-las. Edite relações aninhadas e arquivos no registro original.",
     ],
-  Aplicar: ["Aplicar", "Apply", "Aplicar"],
   "Archivos guardados": [
     "Archivos guardados",
     "Saved files",
     "Arquivos salvos",
   ],
-  "Archivos pendientes": [
-    "Archivos pendientes",
-    "Pending files",
-    "Arquivos pendentes",
-  ],
-  "Asociar archivo": ["Asociar archivo", "Attach file", "Associar arquivo"],
-  "Descartar archivo pendiente": [
-    "Descartar archivo pendiente",
-    "Discard pending file",
-    "Descartar arquivo pendente",
-  ],
-  "No se pudieron cargar los archivos pendientes.": [
-    "No se pudieron cargar los archivos pendientes.",
-    "Pending files could not be loaded.",
-    "Não foi possível carregar os arquivos pendentes.",
-  ],
-  "No se pudo asociar el archivo pendiente.": [
-    "No se pudo asociar el archivo pendiente.",
-    "The pending file could not be attached.",
-    "Não foi possível associar o arquivo pendente.",
-  ],
-  "No se pudo descartar el archivo pendiente.": [
-    "No se pudo descartar el archivo pendiente.",
-    "The pending file could not be discarded.",
-    "Não foi possível descartar o arquivo pendente.",
-  ],
-  "Cargando archivos pendientes…": [
-    "Cargando archivos pendientes…",
-    "Loading pending files…",
-    "Carregando arquivos pendentes…",
-  ],
-  "Arrastra para reordenar": [
-    "Arrastra para reordenar",
-    "Drag to reorder",
-    "Arraste para reordenar",
-  ],
-  Ascendente: ["Ascendente", "Ascending", "Crescente"],
   Atrás: ["Atrás", "Back", "Voltar"],
   "Añadir consulta": ["Añadir consulta", "Add query", "Adicionar consulta"],
-  "Añadir filtro": ["Añadir filtro", "Add filter", "Adicionar filtro"],
   "Aún no hay actividad registrada.": [
     "Aún no hay actividad registrada.",
     "No activity recorded yet.",
     "Ainda não há atividade registrada.",
   ],
-  "Biblioteca de iconos": [
-    "Biblioteca de iconos",
-    "Icon library",
-    "Biblioteca de ícones",
-  ],
   "Bloque visual": ["Bloque visual", "Visual block", "Bloco visual"],
-  "Borra la búsqueda para reordenar columnas.": [
-    "Borra la búsqueda para reordenar columnas.",
-    "Clear the search to reorder columns.",
-    "Limpe a busca para reordenar colunas.",
-  ],
   "Borrador recuperado. Se conservan las versiones originales.": [
     "Borrador recuperado. Se conservan las versiones originales.",
     "Draft recovered. Original versions are preserved.",
@@ -153,7 +76,6 @@ export const recordsMessages = {
     "Searching records…",
     "Buscando registros…",
   ],
-  "Buscar columna": ["Buscar columna", "Search columns", "Buscar coluna"],
   "Buscar consulta": ["Buscar consulta", "Search queries", "Buscar consulta"],
   "Buscar dirección…": [
     "Buscar dirección…",
@@ -170,18 +92,7 @@ export const recordsMessages = {
     "Search field events",
     "Buscar eventos do campo",
   ],
-  "Buscar icono": ["Buscar icono", "Search icons", "Buscar ícone"],
   "Buscar opción…": ["Buscar opción…", "Search options…", "Buscar opção…"],
-  "Buscar por campo": [
-    "Buscar por campo",
-    "Search by field",
-    "Buscar por campo",
-  ],
-  "Campo no disponible (%{p0})": [
-    "Campo no disponible (%{p0})",
-    "Field unavailable (%{p0})",
-    "Campo indisponível (%{p0})",
-  ],
   "Buscar por nombre, id u operationId…": [
     "Buscar por nombre, id u operationId…",
     "Search by name, ID or operationId…",
@@ -198,24 +109,11 @@ export const recordsMessages = {
     "Buscar registros…",
   ],
   "Buscar…": ["Buscar…", "Search…", "Buscar…"],
-  "Bytes del contenido de cambios; excluye índices y otros datos. No es el almacenamiento facturado. Medido:":
-    [
-      "Bytes del contenido de cambios; excluye índices y otros datos. No es el almacenamiento facturado. Medido:",
-      "Bytes of change content; excludes indexes and other data. This is not billed storage. Measured:",
-      "Bytes do conteúdo das alterações; exclui índices e outros dados. Não é o armazenamento faturado. Medido:",
-    ],
-  "Campo de origen:": ["Campo de origen:", "Source field:", "Campo de origem:"],
-  "Campos a conservar (": [
-    "Campos a conservar (",
-    "Fields to retain (",
-    "Campos a conservar (",
-  ],
   "Campos restaurados. Se guardó una nueva edición.": [
     "Campos restaurados. Se guardó una nueva edición.",
     "Fields restored. A new revision was saved.",
     "Campos restaurados. Uma nova edição foi salva.",
   ],
-  Cancelar: ["Cancelar", "Cancel", "Cancelar"],
   "Cargando archivos…": [
     "Cargando archivos…",
     "Loading files…",
@@ -231,64 +129,24 @@ export const recordsMessages = {
     "Loading fields…",
     "Carregando campos…",
   ],
-  "Cargando configuración…": [
-    "Cargando configuración…",
-    "Loading settings…",
-    "Carregando configurações…",
-  ],
   "Cargando historial…": [
     "Cargando historial…",
     "Loading history…",
     "Carregando histórico…",
-  ],
-  "Cargando registros…": [
-    "Cargando registros…",
-    "Loading records…",
-    "Carregando registros…",
   ],
   "Cargando relaciones…": [
     "Cargando relaciones…",
     "Loading relationships…",
     "Carregando relações…",
   ],
-  "Cargando tarjetas…": [
-    "Cargando tarjetas…",
-    "Loading cards…",
-    "Carregando cartões…",
-  ],
   "Cargar más opciones": [
     "Cargar más opciones",
     "Load more options",
     "Carregar mais opções",
   ],
-  "Cerrar configuración": [
-    "Cerrar configuración",
-    "Close settings",
-    "Fechar configurações",
-  ],
   Cerrar: ["Cerrar", "Close", "Fechar"],
   "Cerrar edición": ["Cerrar edición", "Close editor", "Fechar edição"],
   "Clear rating": ["Borrar calificación", "Clear rating", "Limpar avaliação"],
-  "Columnas de la tabla": [
-    "Columnas de la tabla",
-    "Table columns",
-    "Colunas da tabela",
-  ],
-  "Comandos de la tabla": [
-    "Comandos de la tabla",
-    "Table commands",
-    "Comandos da tabela",
-  ],
-  "Combina condiciones para acotar los registros visibles.": [
-    "Combina condiciones para acotar los registros visibles.",
-    "Combine conditions to narrow the visible records.",
-    "Combine condições para limitar os registros visíveis.",
-  ],
-  "Combinar filtros": [
-    "Combinar filtros",
-    "Combine filters",
-    "Combinar filtros",
-  ],
   "Compara con el registro actual y selecciona los campos. Se guardará una nueva edición; los demás campos se conservarán. Requiere conexión y sincronización sin pendientes.":
     [
       "Compara con el registro actual y selecciona los campos. Se guardará una nueva edición; los demás campos se conservarán. Requiere conexión y sincronización sin pendientes.",
@@ -305,37 +163,12 @@ export const recordsMessages = {
     "Configure the text in the field properties.",
     "Configure o texto nas propriedades do campo.",
   ],
-  "Configuración guardada.": [
-    "Configuración guardada.",
-    "Settings saved.",
-    "Configurações salvas.",
-  ],
-  "Configurar columnas": [
-    "Configurar columnas",
-    "Configure columns",
-    "Configurar colunas",
-  ],
-  "Configurar historial": [
-    "Configurar historial",
-    "Configure history",
-    "Configurar histórico",
-  ],
-  "Configurar vista": [
-    "Configurar vista",
-    "Configure view",
-    "Configurar visualização",
-  ],
   "Conservación para nuevos cambios:": [
     "Conservación para nuevos cambios:",
     "Retention for new changes:",
     "Retenção para novas alterações:",
   ],
   "Consultando…": ["Consultando…", "Querying…", "Consultando…"],
-  "Consumo del historial": [
-    "Consumo del historial",
-    "History usage",
-    "Uso do histórico",
-  ],
   Continuar: ["Continuar", "Continue", "Continuar"],
   "Correo recibido o enviado": [
     "Correo recibido o enviado",
@@ -349,28 +182,12 @@ export const recordsMessages = {
     "Criar registro relacionado",
   ],
   Cuando: ["Cuando", "When", "Quando"],
-  "Cumplir cualquiera (O)": [
-    "Cumplir cualquiera (O)",
-    "Match any (OR)",
-    "Corresponder a qualquer (OU)",
-  ],
-  "Cumplir todos (Y)": [
-    "Cumplir todos (Y)",
-    "Match all (AND)",
-    "Corresponder a todos (E)",
-  ],
-  "Datos de cambios": [
-    "Datos de cambios",
-    "Change data",
-    "Dados das alterações",
-  ],
   "Depende de": ["Depende de", "Depends on", "Depende de"],
   "Descartar borrador y recargar": [
     "Descartar borrador y recargar",
     "Discard draft and reload",
     "Descartar rascunho e recarregar",
   ],
-  Descendente: ["Descendente", "Descending", "Decrescente"],
   Después: ["Después", "After", "Depois"],
   "Después del cambio": [
     "Después del cambio",
@@ -388,21 +205,6 @@ export const recordsMessages = {
     "Activity details",
     "Detalhes da atividade",
   ],
-  "Dirección del orden": [
-    "Dirección del orden",
-    "Sort direction",
-    "Direção da ordenação",
-  ],
-  "Distribución del formulario": [
-    "Distribución del formulario",
-    "Form layout",
-    "Layout do formulário",
-  ],
-  "Días de conservación para nuevos cambios": [
-    "Días de conservación para nuevos cambios",
-    "Retention days for new changes",
-    "Dias de retenção para novas alterações",
-  ],
   Editar: ["Editar", "Edit", "Editar"],
   "Editar relacionado": [
     "Editar relacionado",
@@ -419,19 +221,11 @@ export const recordsMessages = {
     "The file will upload now and be linked when the record is saved.",
     "O arquivo será enviado agora e vinculado ao salvar o registro.",
   ],
-  "Elegir icono": ["Elegir icono", "Choose icon", "Escolher ícone"],
-  Eliminar: ["Eliminar", "Delete", "Excluir"],
   "Eliminar actividad": [
     "Eliminar actividad",
     "Delete activity",
     "Excluir atividade",
   ],
-  "Eliminar seleccionados": [
-    "Eliminar seleccionados",
-    "Delete selected",
-    "Excluir selecionados",
-  ],
-  "Eliminar vista": ["Eliminar vista", "Delete view", "Excluir visualização"],
   "Escribe al menos 3 caracteres para buscar direcciones.": [
     "Escribe al menos 3 caracteres para buscar direcciones.",
     "Enter at least 3 characters to search addresses.",
@@ -447,17 +241,11 @@ export const recordsMessages = {
     "Available HTML events",
     "Eventos HTML disponíveis",
   ],
-  "Eventos conservados": [
-    "Eventos conservados",
-    "Retained events",
-    "Eventos retidos",
-  ],
   "Eventos del campo": [
     "Eventos del campo",
     "Field events",
     "Eventos do campo",
   ],
-  "Exportar a CSV": ["Exportar a CSV", "Export to CSV", "Exportar para CSV"],
   "Ficha del registro": [
     "Ficha del registro",
     "Record details",
@@ -469,24 +257,13 @@ export const recordsMessages = {
       "Filter by request name or identifier and choose the lookup operation to link to this field.",
       "Filtre pelo nome ou identificador da requisição e escolha a operação de consulta a vincular a este campo.",
     ],
-  Filtros: ["Filtros", "Filters", "Filtros"],
-  Formulario: ["Formulario", "Form", "Formulário"],
-  "Guardando cambios…": [
-    "Guardando cambios…",
-    "Saving changes…",
-    "Salvando alterações…",
-  ],
-  "Guardando…": ["Guardando…", "Saving…", "Salvando…"],
   Guardar: ["Guardar", "Save", "Salvar"],
-  "Guardar vista": ["Guardar vista", "Save view", "Salvar visualização"],
   HTML: ["HTML", "HTML", "HTML"],
   "Hasta 5 MB por archivo y 50 adjuntos por registro.": [
     "Hasta 5 MB por archivo y 50 adjuntos por registro.",
     "Up to 5 MB per file and 50 attachments per record.",
     "Até 5 MB por arquivo e 50 anexos por registro.",
   ],
-  Historial: ["Historial", "History", "Histórico"],
-  "Historial de": ["Historial de", "History of", "Histórico de"],
   "Historial de cambios": [
     "Historial de cambios",
     "Change history",
@@ -498,23 +275,12 @@ export const recordsMessages = {
     "Histórico do registro",
   ],
   "ID:": ["ID:", "ID:", "ID:"],
-  "Integración del registro": [
-    "Integración del registro",
-    "Record integration",
-    "Integração do registro",
-  ],
   "JavaScript (opcional)": [
     "JavaScript (opcional)",
     "JavaScript (optional)",
     "JavaScript (opcional)",
   ],
   "KB ·": ["KB ·", "KB ·", "KB ·"],
-  "La columna CRM permanece al inicio": [
-    "La columna CRM permanece al inicio",
-    "The CRM column stays first",
-    "A coluna CRM permanece no início",
-  ],
-  Limpiar: ["Limpiar", "Clear", "Limpar"],
   "Listo, tus respuestas se guardaron.": [
     "Listo, tus respuestas se guardaron.",
     "Your responses have been saved.",
@@ -545,21 +311,8 @@ export const recordsMessages = {
       "Choose which options are offered for each answer in the previous field. Changing it clears incompatible selections.",
       "Escolha as opções oferecidas para cada resposta do campo anterior. Alterá-la limpa seleções incompatíveis.",
     ],
-  "Mis vistas": ["Mis vistas", "My views", "Minhas visualizações"],
-  "Mostrar todas": ["Mostrar todas", "Show all", "Mostrar todas"],
-  "Mostrar todas las columnas": [
-    "Mostrar todas las columnas",
-    "Show all columns",
-    "Mostrar todas as colunas",
-  ],
   "Más recientes": ["Más recientes", "Newest", "Mais recentes"],
   Máximo: ["Máximo", "Maximum", "Máximo"],
-  No: ["No", "No", "Não"],
-  "No encontramos columnas con ese nombre.": [
-    "No encontramos columnas con ese nombre.",
-    "No columns found with that name.",
-    "Nenhuma coluna encontrada com esse nome.",
-  ],
   "No hay cambios conservados. El seguimiento empieza al activarlo y no incluye cambios anteriores.":
     [
       "No hay cambios conservados. El seguimiento empieza al activarlo y no incluye cambios anteriores.",
@@ -576,11 +329,6 @@ export const recordsMessages = {
     "No matches.",
     "Nenhuma correspondência.",
   ],
-  "No hay columnas visibles": [
-    "No hay columnas visibles",
-    "No visible columns",
-    "Nenhuma coluna visível",
-  ],
   "No hay registros coincidentes.": [
     "No hay registros coincidentes.",
     "No matching records.",
@@ -590,11 +338,6 @@ export const recordsMessages = {
     "No hay registros disponibles en esta página.",
     "No records available on this page.",
     "Nenhum registro disponível nesta página.",
-  ],
-  "No hay registros para mostrar": [
-    "No hay registros para mostrar",
-    "No records to show",
-    "Nenhum registro para mostrar",
   ],
   "No hay valores de campos disponibles para este evento.": [
     "No hay valores de campos disponibles para este evento.",
@@ -616,45 +359,19 @@ export const recordsMessages = {
     "Address suggestions could not be loaded.",
     "Não foi possível carregar sugestões de endereço.",
   ],
-  "Nombre de esta vista": [
-    "Nombre de esta vista",
-    "Name this view",
-    "Nome desta visualização",
-  ],
-  "Nombre de vista": ["Nombre de vista", "View name", "Nome da visualização"],
   Nota: ["Nota", "Note", "Nota"],
-  "Ocultar todas": ["Ocultar todas", "Hide all", "Ocultar todas"],
-  "Ocultar todas las columnas": [
-    "Ocultar todas las columnas",
-    "Hide all columns",
-    "Ocultar todas as colunas",
-  ],
   Opcional: ["Opcional", "Optional", "Opcional"],
   "Opciones dependientes": [
     "Opciones dependientes",
     "Dependent options",
     "Opções dependentes",
   ],
-  "Orden y agrupación": [
-    "Orden y agrupación",
-    "Sorting and grouping",
-    "Ordenação e agrupamento",
-  ],
-  "Ordenar por": ["Ordenar por", "Sort by", "Ordenar por"],
-  Papelera: ["Papelera", "Trash", "Lixeira"],
-  "Papelera · Los registros conservan su historial y archivos. Puedes restaurarlos si cumplen la estructura actual.":
-    [
-      "Papelera · Los registros conservan su historial y archivos. Puedes restaurarlos si cumplen la estructura actual.",
-      "Trash · Records retain their history and files. You can restore them if they match the current structure.",
-      "Lixeira · Os registros mantêm seu histórico e arquivos. Você pode restaurá-los se corresponderem à estrutura atual.",
-    ],
   Paso: ["Paso", "Step", "Etapa"],
   "Pasos del formulario": [
     "Pasos del formulario",
     "Form steps",
     "Etapas do formulário",
   ],
-  Pipeline: ["Pipeline", "Pipeline", "Funil"],
   "Preparando comparación…": [
     "Preparando comparación…",
     "Preparing comparison…",
@@ -664,11 +381,6 @@ export const recordsMessages = {
     "Progreso del formulario",
     "Form progress",
     "Progresso do formulário",
-  ],
-  "Prueba otros filtros o crea un registro.": [
-    "Prueba otros filtros o crea un registro.",
-    "Try other filters or create a record.",
-    "Tente outros filtros ou crie um registro.",
   ],
   "Puedes continuar con tu trabajo.": [
     "Puedes continuar con tu trabajo.",
@@ -686,11 +398,6 @@ export const recordsMessages = {
     "History pages",
     "Páginas do histórico",
   ],
-  "Recargar configuración": [
-    "Recargar configuración",
-    "Reload settings",
-    "Recarregar configurações",
-  ],
   "Referencia:": ["Referencia:", "Reference:", "Referência:"],
   Registrar: ["Registrar", "Record", "Registrar"],
   Registro: ["Registro", "Record", "Registro"],
@@ -705,46 +412,11 @@ export const recordsMessages = {
     "Related records",
     "Registros relacionados",
   ],
-  Reintentar: ["Reintentar", "Retry", "Tentar novamente"],
-  "Puedes reintentar a partir de %{p0}.": [
-    "Puedes reintentar a partir de %{p0}.",
-    "You can retry from %{p0}.",
-    "Você pode tentar novamente a partir de %{p0}.",
-  ],
   "Reintentar detalle": [
     "Reintentar detalle",
     "Retry details",
     "Tentar carregar detalhes novamente",
   ],
-  "Reintentar resumen": [
-    "Reintentar resumen",
-    "Retry summary",
-    "Tentar carregar o resumo novamente",
-  ],
-  "Reordenar CRM (columna fija)": [
-    "Reordenar CRM (columna fija)",
-    "Reorder CRM (fixed column)",
-    "Reordenar CRM (coluna fixa)",
-  ],
-  Restablecer: ["Restablecer", "Reset", "Redefinir"],
-  "Restablecer columnas": [
-    "Restablecer columnas",
-    "Reset columns",
-    "Redefinir colunas",
-  ],
-  Restaurar: ["Restaurar", "Restore", "Restaurar"],
-  "Hay cambios locales pendientes. Sincroniza o resuelve los conflictos antes de restaurar.":
-    [
-      "Hay cambios locales pendientes. Sincroniza o resuelve los conflictos antes de restaurar.",
-      "There are pending local changes. Sync or resolve conflicts before restoring.",
-      "Há alterações locais pendentes. Sincronize ou resolva os conflitos antes de restaurar.",
-    ],
-  "El registro volverá a la lista principal si cumple la estructura actual y el servidor confirma la restauración.":
-    [
-      "El registro volverá a la lista principal si cumple la estructura actual y el servidor confirma la restauración.",
-      "The record returns to the main list if it matches the current schema and the server confirms the restore.",
-      "O registro voltará à lista principal se atender à estrutura atual e o servidor confirmar a restauração.",
-    ],
   "Restaurar campos": [
     "Restaurar campos",
     "Restore fields",
@@ -761,25 +433,12 @@ export const recordsMessages = {
     "It will be saved after completing the final step.",
     "Será salvo ao concluir a última etapa.",
   ],
-  "Selecciona los campos cuyos cambios quieres conservar. El seguimiento empieza al activarlo.":
-    [
-      "Selecciona los campos cuyos cambios quieres conservar. El seguimiento empieza al activarlo.",
-      "Select the fields whose changes you want to retain. Tracking starts when enabled.",
-      "Selecione os campos cujas alterações deseja reter. O acompanhamento começa ao ativá-lo.",
-    ],
   "Seleccionar registro": [
     "Seleccionar registro",
     "Select record",
     "Selecionar registro",
   ],
-  "Seleccionar todo": ["Seleccionar todo", "Select all", "Selecionar tudo"],
-  "Seleccionando registros…": [
-    "Seleccionando registros…",
-    "Selecting records…",
-    "Selecionando registros…",
-  ],
   "Seleccionar…": ["Seleccionar…", "Select…", "Selecionar…"],
-  Siguiente: ["Siguiente", "Next", "Próximo"],
   "Sin coincidencias.": [
     "Sin coincidencias.",
     "No matches.",
@@ -787,7 +446,6 @@ export const recordsMessages = {
   ],
   "Sin completar": ["Sin completar", "Incomplete", "Incompleto"],
   "Sin dependencia": ["Sin dependencia", "No dependency", "Sem dependência"],
-  "Sin etapa": ["Sin etapa", "No stage", "Sem etapa"],
   "Sin registros relacionados. Crea uno o vincula uno existente.": [
     "Sin registros relacionados. Crea uno o vincula uno existente.",
     "No related records. Create one or link an existing record.",
@@ -800,13 +458,6 @@ export const recordsMessages = {
   ],
   "Sin relación": ["Sin relación", "No relationship", "Sem relação"],
   "Sin seleccionar": ["Sin seleccionar", "Not selected", "Não selecionado"],
-  Sí: ["Sí", "Yes", "Sim"],
-  Tabla: ["Tabla", "Table", "Tabela"],
-  "Text formatting": [
-    "Formato de texto",
-    "Text formatting",
-    "Formatação de texto",
-  ],
   "Texto truncado (máximo 2048 caracteres)": [
     "Texto truncado (máximo 2048 caracteres)",
     "Truncated text (maximum 2048 characters)",
@@ -817,22 +468,10 @@ export const recordsMessages = {
     "Related record types",
     "Tipos de registros relacionados",
   ],
-  "Todas las etapas": ["Todas las etapas", "All stages", "Todas as etapas"],
   "Todavía no hay archivos adjuntos.": [
     "Todavía no hay archivos adjuntos.",
     "No attachments yet.",
     "Ainda não há anexos.",
-  ],
-  "Todos los campos": ["Todos los campos", "All fields", "Todos os campos"],
-  "Todos los registros": [
-    "Todos los registros",
-    "All records",
-    "Todos os registros",
-  ],
-  "Use the formatting buttons or Markdown. Preview shows the formatted text.": [
-    "Usa los botones de formato o Markdown. La vista previa muestra el texto con formato.",
-    "Use the formatting buttons or Markdown. Preview shows the formatted text.",
-    "Use os botões de formatação ou Markdown. A prévia mostra o texto formatado.",
   ],
   "Valor a recuperar": [
     "Valor a recuperar",
@@ -849,58 +488,19 @@ export const recordsMessages = {
     "Values of selected fields when each change is saved.",
     "Valores dos campos selecionados ao salvar cada alteração.",
   ],
-  "Vencidos por limpiar": [
-    "Vencidos por limpiar",
-    "Expired, pending cleanup",
-    "Expirados, aguardando limpeza",
-  ],
-  "Vencimiento más antiguo": [
-    "Vencimiento más antiguo",
-    "Oldest expiration",
-    "Vencimento mais antigo",
-  ],
   "Ver cambios · versión": [
     "Ver cambios · versión",
     "View changes · version",
     "Ver alterações · versão",
-  ],
-  "Ver columnas a la derecha": [
-    "Ver columnas a la derecha",
-    "View columns to the right",
-    "Ver colunas à direita",
-  ],
-  "Ver columnas a la izquierda": [
-    "Ver columnas a la izquierda",
-    "View columns to the left",
-    "Ver colunas à esquerda",
   ],
   "Vincular existente": [
     "Vincular existente",
     "Link existing",
     "Vincular existente",
   ],
-  bytes: ["bytes", "bytes", "bytes"],
-  "columnas visibles": [
-    "columnas visibles",
-    "visible columns",
-    "colunas visíveis",
-  ],
-  de: ["de", "of", "de"],
   "días.": ["días.", "days.", "dias."],
-  es: ["es", "is", "é"],
   "por archivo": ["por archivo", "per file", "por arquivo"],
-  registros: ["registros", "records", "registros"],
   "· Versión": ["· Versión", "· Version", "· Versão"],
-  "Área a configurar": [
-    "Área a configurar",
-    "Area to configure",
-    "Área a configurar",
-  ],
-  "Última actualización": [
-    "Última actualización",
-    "Last updated",
-    "Última atualização",
-  ],
   "Calculado automáticamente": [
     "Calculado automáticamente",
     "Calculated automatically",
@@ -921,13 +521,6 @@ export const recordsMessages = {
     "No options for the previous selection.",
     "Nenhuma opção para a seleção anterior.",
   ],
-  Bold: ["Negrita", "Bold", "Negrito"],
-  Italic: ["Cursiva", "Italic", "Itálico"],
-  "Bullet list": ["Lista con viñetas", "Bullet list", "Lista com marcadores"],
-  "Numbered list": ["Lista numerada", "Numbered list", "Lista numerada"],
-  Link: ["Enlace", "Link", "Link"],
-  Edit: ["Editar", "Edit", "Editar"],
-  Preview: ["Vista previa", "Preview", "Prévia"],
   Crear: ["Crear", "Create", "Criar"],
   "Archivo adjunto": ["Archivo adjunto", "Attachment", "Anexo"],
   "Guardar registro": ["Guardar registro", "Save record", "Salvar registro"],
@@ -978,11 +571,6 @@ export const recordsMessages = {
       "Não foi possível preparar os arquivos para R2. Salve o registro e tente novamente.",
     ],
   "Siguiente paso": ["Siguiente paso", "Next step", "Próxima etapa"],
-  "Registro no disponible": [
-    "Registro no disponible",
-    "Record unavailable",
-    "Registro indisponível",
-  ],
   "Cargando…": ["Cargando…", "Loading…", "Carregando…"],
   "Hay una respuesta que necesita tu atención.": [
     "Hay una respuesta que necesita tu atención.",
@@ -1046,180 +634,11 @@ export const recordsMessages = {
     "You can go back at any time.",
     "Você pode voltar a qualquer momento.",
   ],
-  "Vista eliminada": [
-    "Vista eliminada",
-    "View deleted",
-    "Visualização excluída",
-  ],
-  "Muestra al menos una columna antes de exportar.": [
-    "Muestra al menos una columna antes de exportar.",
-    "Show at least one column before exporting.",
-    "Mostre pelo menos uma coluna antes de exportar.",
-  ],
-  "CSV descargado": ["CSV descargado", "CSV downloaded", "CSV baixado"],
-  "Cambios de tabla guardados": [
-    "Cambios de tabla guardados",
-    "Table changes saved",
-    "Alterações da tabela salvas",
-  ],
-  "Revisa las preferencias actuales y realiza un cambio antes de guardar.": [
-    "Revisa las preferencias actuales y realiza un cambio antes de guardar.",
-    "Review the current preferences and make a change before saving.",
-    "Revise as preferências atuais e faça uma alteração antes de salvar.",
-  ],
-  "La configuración de tabla cambió en el servidor. Revisa las preferencias actuales antes de guardar.":
-    [
-      "La configuración de tabla cambió en el servidor. Revisa las preferencias actuales antes de guardar.",
-      "The table configuration changed on the server. Review the current preferences before saving.",
-      "A configuração da tabela mudou no servidor. Revise as preferências atuais antes de salvar.",
-    ],
-  "No se pudo confirmar el guardado. Se muestran las preferencias actuales del servidor; revisa y vuelve a aplicar tus cambios.":
-    [
-      "No se pudo confirmar el guardado. Se muestran las preferencias actuales del servidor; revisa y vuelve a aplicar tus cambios.",
-      "The save could not be confirmed. The current server preferences are shown; review and reapply your changes.",
-      "Não foi possível confirmar o salvamento. As preferências atuais do servidor estão visíveis; revise e reaplique suas alterações.",
-    ],
-  "No se pudo confirmar el guardado ni cargar las preferencias actuales. Tus cambios siguen en pantalla; revisa antes de volver a guardar.":
-    [
-      "No se pudo confirmar el guardado ni cargar las preferencias actuales. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
-      "The save could not be confirmed and current preferences could not be loaded. Your changes remain on screen; review before saving again.",
-      "Não foi possível confirmar o salvamento nem carregar as preferências atuais. Suas alterações continuam na tela; revise antes de salvar novamente.",
-    ],
-  "No se pudo confirmar el estado de la vista.": [
-    "No se pudo confirmar el estado de la vista.",
-    "The view state could not be confirmed.",
-    "Não foi possível confirmar o estado da visualização.",
-  ],
-  "Distribución del formulario guardada": [
-    "Distribución del formulario guardada",
-    "Form layout saved",
-    "Layout do formulário salvo",
-  ],
-  "La estructura cambió. Revisa la configuración actual antes de guardar.": [
-    "La estructura cambió. Revisa la configuración actual antes de guardar.",
-    "The schema changed. Review the current settings before saving.",
-    "A estrutura mudou. Revise as configurações atuais antes de salvar.",
-  ],
-  "La pantalla ya no está disponible. Recarga la lista para continuar.": [
-    "La pantalla ya no está disponible. Recarga la lista para continuar.",
-    "This screen is no longer available. Reload the list to continue.",
-    "Esta tela não está mais disponível. Atualize a lista para continuar.",
-  ],
-  "No se pudo confirmar la estructura actual.": [
-    "No se pudo confirmar la estructura actual.",
-    "The current schema could not be confirmed.",
-    "Não foi possível confirmar a estrutura atual.",
-  ],
-  "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar.":
-    [
-      "No se pudo confirmar el guardado. Tus cambios siguen en pantalla; revisa antes de volver a guardar.",
-      "The save could not be confirmed. Your changes remain on screen; review before saving again.",
-      "Não foi possível confirmar o salvamento. Suas alterações continuam na tela; revise antes de salvar novamente.",
-    ],
-  "Define cómo se distribuyen los campos al crear y editar.": [
-    "Define cómo se distribuyen los campos al crear y editar.",
-    "Define the field layout for creating and editing.",
-    "Defina o layout dos campos ao criar e editar.",
-  ],
-  "Ajusta los nombres, la visibilidad y el orden de esta tabla.": [
-    "Ajusta los nombres, la visibilidad y el orden de esta tabla.",
-    "Adjust names, visibility and order in this table.",
-    "Ajuste os nomes, a visibilidade e a ordem desta tabela.",
-  ],
-  Visible: ["Visible", "Visible", "Visível"],
-  Oculta: ["Oculta", "Hidden", "Oculta"],
-  "Etapa del pipeline": [
-    "Etapa del pipeline",
-    "Pipeline stage",
-    "Etapa do funil",
-  ],
-  "Sin agrupación": ["Sin agrupación", "No grouping", "Sem agrupamento"],
-  "Vista guardada": ["Vista guardada", "View saved", "Visualização salva"],
-  "Cambios sin guardar": [
-    "Cambios sin guardar",
-    "Unsaved changes",
-    "Alterações não salvas",
-  ],
-  "Cambios guardados": [
-    "Cambios guardados",
-    "Changes saved",
-    "Alterações salvas",
-  ],
-  "Guardar cambios": ["Guardar cambios", "Save changes", "Salvar alterações"],
-  "Open record": ["Abrir registro", "Open record", "Abrir registro"],
-  "No se pudieron obtener las versiones de algunos registros. Recarga e inténtalo de nuevo.":
-    [
-      "No se pudieron obtener las versiones de algunos registros. Recarga e inténtalo de nuevo.",
-      "Some record versions could not be retrieved. Reload and try again.",
-      "Não foi possível obter as versões de alguns registros. Recarregue e tente novamente.",
-    ],
-  "No se pudieron eliminar algunos registros.": [
-    "No se pudieron eliminar algunos registros.",
-    "Some records could not be deleted.",
-    "Não foi possível excluir alguns registros.",
-  ],
-  "Se completó la eliminación de %{p0} de %{p1} registros.": [
-    "Se completó la eliminación de %{p0} de %{p1} registros.",
-    "Deleted %{p0} of %{p1} records.",
-    "A exclusão de %{p0} de %{p1} registros foi concluída.",
-  ],
-  "Los registros seleccionados ya no están en esta colección.": [
-    "Los registros seleccionados ya no están en esta colección.",
-    "The selected records are no longer in this collection.",
-    "Os registros selecionados não estão mais nesta coleção.",
-  ],
-  "Registro eliminado": [
-    "Registro eliminado",
-    "Record deleted",
-    "Registro excluído",
-  ],
-  "Registro movido a la papelera": [
-    "Registro movido a la papelera",
-    "Record moved to trash",
-    "Registro movido para a lixeira",
-  ],
-  "Movido a la papelera en este dispositivo · sincronización pendiente": [
-    "Movido a la papelera en este dispositivo · sincronización pendiente",
-    "Moved to trash on this device · sync pending",
-    "Movido para a lixeira neste dispositivo · sincronização pendente",
-  ],
-  "Eliminar registro": [
-    "Eliminar registro",
-    "Delete record",
-    "Excluir registro",
-  ],
-  "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.":
-    [
-      "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.",
-      "Permanently delete this record? This cannot be undone.",
-      "Excluir este registro permanentemente? Esta ação não pode ser desfeita.",
-    ],
-  "Archivar en HubSpot": [
-    "Archivar en HubSpot",
-    "Archive in HubSpot",
-    "Arquivar no HubSpot",
-  ],
-  "Eliminar permanentemente": [
-    "Eliminar permanentemente",
-    "Delete permanently",
-    "Excluir permanentemente",
-  ],
-  "Mover a papelera": [
-    "Mover a papelera",
-    "Move to trash",
-    "Mover para a lixeira",
-  ],
-  "Registro restaurado": [
-    "Registro restaurado",
-    "Record restored",
-    "Registro restaurado",
-  ],
   "Correo registrado": [
     "Correo registrado",
     "Email recorded",
     "Email registrado",
   ],
-  "Registro creado": ["Registro creado", "Record created", "Registro criado"],
   "Registro actualizado": [
     "Registro actualizado",
     "Record updated",
@@ -1281,11 +700,6 @@ export const recordsMessages = {
     "The record could not be loaded. Retry.",
     "Não foi possível carregar o registro. Tente novamente.",
   ],
-  "No se pudieron seleccionar todos los registros. Reintenta.": [
-    "No se pudieron seleccionar todos los registros. Reintenta.",
-    "Could not select all records. Try again.",
-    "Não foi possível selecionar todos os registros. Tente novamente.",
-  ],
   "Cargando copia…": ["Cargando copia…", "Loading copy…", "Carregando cópia…"],
   Duplicar: ["Duplicar", "Duplicate", "Duplicar"],
   "Registros vinculados a esta cotización.": [
@@ -1307,16 +721,6 @@ export const recordsMessages = {
     "Referencias de este registro",
     "References from this record",
     "Referências deste registro",
-  ],
-  "No hay registros en esta página.": [
-    "No hay registros en esta página.",
-    "No records on this page.",
-    "Nenhum registro nesta página.",
-  ],
-  "Ve a la página siguiente para ver más registros.": [
-    "Ve a la página siguiente para ver más registros.",
-    "Go to the next page to see more records.",
-    "Vá para a próxima página para ver mais registros.",
   ],
   "Sin registros relacionados.": [
     "Sin registros relacionados.",
@@ -1354,16 +758,6 @@ export const recordsMessages = {
     "No visible field changes.",
     "Nenhuma alteração de campo visível.",
   ],
-  "No se pudo guardar la configuración.": [
-    "No se pudo guardar la configuración.",
-    "Settings could not be saved.",
-    "Não foi possível salvar as configurações.",
-  ],
-  "Guardar configuración": [
-    "Guardar configuración",
-    "Save settings",
-    "Salvar configurações",
-  ],
   "No se pudo confirmar la restauración. Revisa el registro antes de reintentar.":
     [
       "No se pudo confirmar la restauración. Revisa el registro antes de reintentar.",
@@ -1380,34 +774,6 @@ export const recordsMessages = {
     "Confirmar restauración",
     "Confirm restore",
     "Confirmar restauração",
-  ],
-  "Midiendo…": ["Midiendo…", "Measuring…", "Medindo…"],
-  "Consultar consumo del historial": [
-    "Consultar consumo del historial",
-    "Check history usage",
-    "Consultar uso do histórico",
-  ],
-  "Al menos ": ["Al menos ", "At least ", "Pelo menos "],
-  "Medición parcial: se revisan hasta 1.000 eventos por consulta. ": [
-    "Medición parcial: se revisan hasta 1.000 eventos por consulta. ",
-    "Partial measurement: up to 1,000 events are reviewed per query. ",
-    "Medição parcial: até 1.000 eventos são revisados por consulta. ",
-  ],
-  Igual: ["Igual", "Equals", "Igual"],
-  Diferente: ["Diferente", "Does not equal", "Diferente"],
-  Contiene: ["Contiene", "Contains", "Contém"],
-  "Empieza por": ["Empieza por", "Starts with", "Começa com"],
-  "Termina por": ["Termina por", "Ends with", "Termina com"],
-  Mayor: ["Mayor", "Greater than", "Maior"],
-  "Mayor o igual": ["Mayor o igual", "Greater than or equal", "Maior ou igual"],
-  Menor: ["Menor", "Less than", "Menor"],
-  "Menor o igual": ["Menor o igual", "Less than or equal", "Menor ou igual"],
-  Vacío: ["Vacío", "Empty", "Vazio"],
-  Etapa: ["Etapa", "Stage", "Etapa"],
-  "Filtrar por etapa": [
-    "Filtrar por etapa",
-    "Filter by stage",
-    "Filtrar por etapa",
   ],
   "No se pudo actualizar la asociación. Intenta nuevamente.": [
     "No se pudo actualizar la asociación. Intenta nuevamente.",
@@ -1600,28 +966,6 @@ export const recordsMessages = {
     "No queries remain available for this field.",
     "Não há mais consultas disponíveis para este campo.",
   ],
-  "Icono del botón": ["Icono del botón", "Button icon", "Ícone do botão"],
-  "Elige un icono de interfaz para identificar esta pantalla en el menú.": [
-    "Elige un icono de interfaz para identificar esta pantalla en el menú.",
-    "Choose an interface icon to identify this screen in the menu.",
-    "Escolha um ícone de interface para identificar esta tela no menu.",
-  ],
-  "Iconos de interfaz (Lucide) y logotipos de marcas (@thesvg). El seleccionado aparece en el botón de consulta junto al campo.":
-    [
-      "Iconos de interfaz (Lucide) y logotipos de marcas (@thesvg). El seleccionado aparece en el botón de consulta junto al campo.",
-      "Interface icons (Lucide) and brand logos (@thesvg). The selected icon appears on the query button next to the field.",
-      "Ícones de interface (Lucide) e logotipos de marcas (@thesvg). O ícone selecionado aparece no botão de consulta ao lado do campo.",
-    ],
-  "Buscar marca, por ejemplo HubSpot, Excel, Mercado Pago…": [
-    "Buscar marca, por ejemplo HubSpot, Excel, Mercado Pago…",
-    "Search brands, e.g. HubSpot, Excel, Mercado Pago…",
-    "Buscar marca, por exemplo HubSpot, Excel, Mercado Pago…",
-  ],
-  "Buscar icono, por ejemplo lupa, vehículo, guardar…": [
-    "Buscar icono, por ejemplo lupa, vehículo, guardar…",
-    "Search icons, e.g. search, vehicle, save…",
-    "Buscar ícone, por exemplo lupa, veículo, salvar…",
-  ],
   "Añadir…": ["Añadir…", "Add…", "Adicionar…"],
   "Buscar evento…": ["Buscar evento…", "Search events…", "Buscar evento…"],
   Completo: ["Completo", "Complete", "Completo"],
@@ -1740,7 +1084,6 @@ export const recordsMessages = {
   "un archivo": ["un archivo", "a file", "um arquivo"],
   archivos: ["archivos", "files", "arquivos"],
   archivo: ["archivo", "file", "arquivo"],
-  "en la muestra": ["en la muestra", "in the sample", "na amostra"],
   "Cargando editor…": [
     "Cargando editor…",
     "Loading editor…",
@@ -1756,18 +1099,7 @@ export const recordsMessages = {
     "Preparing React…",
     "Preparando React…",
   ],
-  "Actualizando resultados…": [
-    "Actualizando resultados…",
-    "Updating results…",
-    "Atualizando resultados…",
-  ],
-  "Mostrando los últimos resultados disponibles.": [
-    "Mostrando los últimos resultados disponibles.",
-    "Showing the latest available results.",
-    "Mostrando os últimos resultados disponíveis.",
-  ],
   "Quitar %{p0}": ["Quitar %{p0}", "Remove %{p0}", "Remover %{p0}"],
-  "%{p0} of %{p1}": ["%{p0} de %{p1}", "%{p0} of %{p1}", "%{p0} de %{p1}"],
   "Pregunta %{p0} de %{p1}": [
     "Pregunta %{p0} de %{p1}",
     "Question %{p0} of %{p1}",
@@ -1779,71 +1111,12 @@ export const recordsMessages = {
     "%{p0} of %{p1} answers completed. They will be saved together.",
     "%{p0} de %{p1} respostas concluídas. Serão salvas juntas.",
   ],
-  "Eliminar vista %{p0}": [
-    "Eliminar vista %{p0}",
-    "Delete view %{p0}",
-    "Excluir visualização %{p0}",
-  ],
-  "Columna %{p0}": ["Columna %{p0}", "Column %{p0}", "Coluna %{p0}"],
-  "Visible %{p0}": ["Visible %{p0}", "Visible %{p0}", "Visível %{p0}"],
-  "Campo %{p0}": ["Campo %{p0}", "Field %{p0}", "Campo %{p0}"],
-  "Reordenar %{p0} con Alt y las flechas": [
-    "Reordenar %{p0} con Alt y las flechas",
-    "Reorder %{p0} with Alt and arrow keys",
-    "Reordenar %{p0} com Alt e as setas",
-  ],
-  "Alias de %{p0}": ["Alias de %{p0}", "Alias of %{p0}", "Alias de %{p0}"],
-  "Se eliminará la vista “%{p0}”. Esta acción no se puede deshacer.": [
-    "Se eliminará la vista “%{p0}”. Esta acción no se puede deshacer.",
-    "The view “%{p0}” will be deleted. This cannot be undone.",
-    "A visualização “%{p0}” será excluída. Esta ação não pode ser desfeita.",
-  ],
-  "Registros de %{p0}": [
-    "Registros de %{p0}",
-    "Records in %{p0}",
-    "Registros de %{p0}",
-  ],
-  "Abrir %{p0}": ["Abrir %{p0}", "Open %{p0}", "Abrir %{p0}"],
   "Abrir en Office": ["Abrir en Office", "Open in Office", "Abrir no Office"],
   "Abrir %{p0} en Office": [
     "Abrir %{p0} en Office",
     "Open %{p0} in Office",
     "Abrir %{p0} no Office",
   ],
-  "%{p0} registros movidos a la papelera": [
-    "%{p0} registros movidos a la papelera",
-    "%{p0} records moved to trash",
-    "%{p0} registros movidos para a lixeira",
-  ],
-  "Eliminar %{p0} registros": [
-    "Eliminar %{p0} registros",
-    "Delete %{p0} records",
-    "Excluir %{p0} registros",
-  ],
-  "¿Mover este registro a la papelera?": [
-    "¿Mover este registro a la papelera?",
-    "Move this record to trash?",
-    "Mover este registro para a lixeira?",
-  ],
-  "¿Mover %{p0} registros a la papelera?": [
-    "¿Mover %{p0} registros a la papelera?",
-    "Move %{p0} records to trash?",
-    "Mover %{p0} registros para a lixeira?",
-  ],
-  "Restaurar %{p0}": ["Restaurar %{p0}", "Restore %{p0}", "Restaurar %{p0}"],
-  "Eliminar %{p0}": ["Eliminar %{p0}", "Delete %{p0}", "Excluir %{p0}"],
-  "%{p0} registros en esta página": [
-    "%{p0} registros en esta página",
-    "%{p0} records on this page",
-    "%{p0} registros nesta página",
-  ],
-  "%{p0} registros": ["%{p0} registros", "%{p0} records", "%{p0} registros"],
-  "Quedan más registros en el sistema de origen.": [
-    "Quedan más registros en el sistema de origen.",
-    "More records are available in the source system.",
-    "Há mais registros disponíveis no sistema de origem.",
-  ],
-  "Etapa de %{p0}": ["Etapa de %{p0}", "Stage of %{p0}", "Etapa de %{p0}"],
   "Campos modificados: %{p0}": [
     "Campos modificados: %{p0}",
     "Changed fields: %{p0}",
@@ -1855,32 +1128,6 @@ export const recordsMessages = {
     "Cambios de versión %{p0}",
     "Version %{p0} changes",
     "Alterações da versão %{p0}",
-  ],
-  "Campo del filtro %{p0}": [
-    "Campo del filtro %{p0}",
-    "Filter %{p0} field",
-    "Campo do filtro %{p0}",
-  ],
-  "Operador del filtro %{p0}": [
-    "Operador del filtro %{p0}",
-    "Filter %{p0} operator",
-    "Operador do filtro %{p0}",
-  ],
-  "Valor del filtro %{p0}": [
-    "Valor del filtro %{p0}",
-    "Filter %{p0} value",
-    "Valor do filtro %{p0}",
-  ],
-  "Quitar filtro %{p0}": [
-    "Quitar filtro %{p0}",
-    "Remove filter %{p0}",
-    "Remover filtro %{p0}",
-  ],
-  "Buscar en %{p0}": ["Buscar en %{p0}", "Search in %{p0}", "Buscar em %{p0}"],
-  "Buscar en %{p0}…": [
-    "Buscar en %{p0}…",
-    "Search in %{p0}…",
-    "Buscar em %{p0}…",
   ],
   "Registros relacionados: %{p0}": [
     "Registros relacionados: %{p0}",
@@ -1914,31 +1161,6 @@ export const recordsMessages = {
     "No hay consultas que coincidan con «%{p0}».",
     "No queries match “%{p0}”.",
     "Nenhuma consulta corresponde a “%{p0}”.",
-  ],
-  "%{p0} marcas · desplázate para explorar · busca para filtrar": [
-    "%{p0} marcas · desplázate para explorar · busca para filtrar",
-    "%{p0} brands · scroll to explore · search to filter",
-    "%{p0} marcas · role para explorar · busque para filtrar",
-  ],
-  "%{p0} iconos · desplázate para explorar · busca para filtrar": [
-    "%{p0} iconos · desplázate para explorar · busca para filtrar",
-    "%{p0} icons · scroll to explore · search to filter",
-    "%{p0} ícones · role para explorar · busque para filtrar",
-  ],
-  "Escribe al menos %{p0} caracteres para buscar entre %{p1} iconos": [
-    "Escribe al menos %{p0} caracteres para buscar entre %{p1} iconos",
-    "Enter at least %{p0} characters to search %{p1} icons",
-    "Digite pelo menos %{p0} caracteres para buscar entre %{p1} ícones",
-  ],
-  "Escribe al menos %{p0} caracteres para buscar.": [
-    "Escribe al menos %{p0} caracteres para buscar.",
-    "Enter at least %{p0} characters to search.",
-    "Digite pelo menos %{p0} caracteres para buscar.",
-  ],
-  "No hay iconos que coincidan con «%{p0}».": [
-    "No hay iconos que coincidan con «%{p0}».",
-    "No icons match “%{p0}”.",
-    "Nenhum ícone corresponde a “%{p0}”.",
   ],
   "%{p0}: este tipo de archivo no está permitido.": [
     "%{p0}: este tipo de archivo no está permitido.",

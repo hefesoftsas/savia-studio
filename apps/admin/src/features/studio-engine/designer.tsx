@@ -57,7 +57,7 @@ import {
   getLocalizedFieldTypePalette,
   filterPaletteFieldTypes,
 } from "./field-type-icons";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import { api, createStudioRequest } from "./api";
 import { getListObjectsQueryKey } from "./generated/studio";
 import DynamicForm from "./dynamic-form";

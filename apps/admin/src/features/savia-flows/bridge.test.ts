@@ -161,8 +161,29 @@ describe("Savia Flows host bridge", () => {
       path: "/types",
     });
     await vi.waitFor(() => expect(signal).toBeDefined());
+    expect(host.pauseIfIdle()).toBe(false);
     host.dispose();
     expect(signal?.aborted).toBe(true);
+  });
+
+  it("ignores requests from a parked dashboard until it resumes", async () => {
+    const fetcher = vi.fn(async () => new Response("ok"));
+    const { frame, host, channel } = setup(fetcher);
+    const request = {
+      namespace: "savia-flows",
+      channel,
+      id: "parked",
+      type: "request",
+      path: "/types",
+    };
+    expect(host.pauseIfIdle()).toBe(true);
+    message(frame, request);
+    await Promise.resolve();
+    expect(fetcher).not.toHaveBeenCalled();
+    host.resume();
+    message(frame, request);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    host.dispose();
   });
 
   it("pushes the latest host theme to the iframe", () => {

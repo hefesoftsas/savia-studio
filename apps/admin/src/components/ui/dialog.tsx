@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { uiMessages } from "@/i18n/locales/ui";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
@@ -54,7 +54,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   closeDisabled?: boolean;
 }) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(shellUiMessages);
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />

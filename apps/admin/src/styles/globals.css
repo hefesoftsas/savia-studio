@@ -641,3 +641,10 @@ input[type="radio"] {
     animation: none;
   }
 }
+
+/* Show the front notification at its final position on the first paint.
+   Let Sonner manage stack movement, gestures and dismissal after mount. */
+[data-sonner-toast][data-front="true"][data-mounted="false"][data-removed="false"] {
+  --y: translateY(0);
+  opacity: 1;
+}

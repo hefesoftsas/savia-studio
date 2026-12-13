@@ -1,11 +1,12 @@
 import { saviaFlowsFramePath } from "./native-link";
+import { attachDashboardFrame } from "./dashboard-frame";
 import { useCanAccess } from "ra-core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { useMessages } from "@/i18n/core";
-import { automationMessages } from "@/i18n/locales/automation";
+import { flowsHostMessages } from "@/i18n/locales/flows-host";
 import {
   listStudioTenants,
   selectStudioTenant,
@@ -64,7 +65,7 @@ export function readSaviaFlowsTheme(): FlowsTheme {
 export const saviaFlowsFrameKey = (tenantId: number) => `tenant-${tenantId}`;
 
 export function SaviaFlowsPage({ services }: { services: AppServices }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(flowsHostMessages);
   if (isSaviaFlowsDisabled())
     return (
       <p className="p-6" role="status">
@@ -75,22 +76,23 @@ export function SaviaFlowsPage({ services }: { services: AppServices }) {
 }
 
 function SaviaFlowsEditor({ services }: { services: AppServices }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(flowsHostMessages);
   const { canAccess, isPending } = useCanAccess({
     resource: "savia-flows",
     action: "list",
   });
   const [params, setParams] = useSearchParams();
   const [tenants, setTenants] = useState<StudioTenant[]>([]);
+  const [loadedTenantId, setLoadedTenantId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const frame = useRef<HTMLIFrameElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const bridge = useRef<
     ReturnType<typeof createSaviaFlowsHostBridge> | undefined
   >(undefined);
 
   useEffect(() => {
-    if (!canAccess) return;
+    if (isPending || !canAccess) return;
     let active = true;
     void listStudioTenants(services)
       .then((items) => {
@@ -111,7 +113,7 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
     return () => {
       active = false;
     };
-  }, [canAccess, services, t]);
+  }, [isPending, canAccess, services, t]);
 
   const requested = params.get("tenantId");
   const selectedId =
@@ -141,18 +143,36 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
   }, [selected?.tenantId]);
 
   const tenantLabel = selected?.label ?? "";
-  useLayoutEffect(
-    () => () => {
-      bridge.current?.dispose();
-      bridge.current = undefined;
-    },
-    [selected?.tenantId],
-  );
+  const frameReady = selected?.tenantId === loadedTenantId;
   const gate = saviaFlowsGateState({
     isPending,
     canAccess: Boolean(canAccess),
     loading,
   });
+  const title = t("Savia Flows editor");
+  const framePath = selected
+    ? saviaFlowsFramePath(selected.tenantId, params)
+    : "/flows-ui/";
+  useLayoutEffect(() => {
+    setLoadedTenantId(null);
+    if (gate !== "ready" || error || !selected || !frame.current) return;
+    const detach = attachDashboardFrame(
+      frame.current,
+      selected,
+      services.apiClient,
+      title,
+      readSaviaFlowsTheme,
+      (next) => {
+        bridge.current = next;
+        setLoadedTenantId(selected.tenantId);
+      },
+      framePath,
+    );
+    return () => {
+      bridge.current = undefined;
+      detach();
+    };
+  }, [gate, error, selected, services.apiClient, title, framePath]);
   if (gate === "loading")
     return <RouteLoading variant="screens" label={t("Loading Savia Flows…")} />;
   if (gate === "denied")
@@ -208,26 +228,24 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
         ) : null}
       </header>
       {selected ? (
-        <iframe
+        <div
           key={saviaFlowsFrameKey(selected.tenantId)}
           ref={frame}
-          title={t("Savia Flows editor")}
-          src={saviaFlowsFramePath(selected.tenantId, params)}
-          className="min-h-0 w-full flex-1 border-0 bg-background"
-          onLoad={() => {
-            bridge.current?.dispose();
-            if (!frame.current) return;
-            const next = createSaviaFlowsHostBridge({
-              frame: frame.current,
-              api: services.apiClient,
-              tenantId: selected.tenantId,
-              origin: window.location.origin,
-              theme: readSaviaFlowsTheme(),
-            });
-            bridge.current = next;
-            next.start();
-          }}
-        />
+          className="relative flex min-h-0 flex-1"
+          aria-busy={!frameReady}
+        >
+          {!frameReady && (
+            <div
+              className="absolute inset-0 z-10 grid place-items-center bg-background"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="text-sm text-muted-foreground">
+                {t("Loading Savia Flows…")}
+              </span>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="grid min-h-96 flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">
           {t("Select a tenant to open its Savia Flows workspace.")}

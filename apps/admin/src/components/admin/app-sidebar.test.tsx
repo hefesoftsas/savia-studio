@@ -197,6 +197,36 @@ describe("AppSidebar navigation preferences", () => {
     vi.restoreAllMocks();
   });
 
+  it("connects keyboard drag handles only while organizing the sidebar", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    render(<App services={services} />);
+    await screen.findByRole("link", { name: /^Empresas/ }, { timeout: 10000 });
+    expect(
+      document.querySelector('[aria-roledescription="sortable"]'),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Organizar menú" }));
+    const handle = await screen.findByRole("button", {
+      name: "Reordenar Empresas",
+    });
+    expect(handle).toBeEnabled();
+    expect(handle).toHaveAttribute("aria-roledescription", "sortable");
+    handle.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(handle).toHaveAttribute("aria-pressed", "true"));
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(handle).not.toHaveAttribute("aria-pressed", "true"),
+    );
+    await user.click(screen.getByRole("button", { name: "Listo" }));
+    expect(
+      document.querySelector('[aria-roledescription="sortable"]'),
+    ).toBeNull();
+    expect(
+      services.userPreferences.saveSidebarNavigation,
+    ).not.toHaveBeenCalled();
+  });
+
   it("groups authorized plugin screens into collapsible submenus and searches inside them", async () => {
     sidebarPresetSections.push({
       id: "finance",

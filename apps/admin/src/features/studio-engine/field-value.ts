@@ -2,8 +2,57 @@ import type { IFieldConfig } from "@form-eng/core";
 import {
   parseMapLocation,
   formatMapLocationSummary,
-} from "@savia/studio-shared/map-location";
+} from "@savia/studio-shared/map-location-value";
 import { recordOptionLabel } from "./record-option-label";
+
+// Number cells in the same table share the current locale. Keep only the
+// last formatter so changing locales never grows an application-wide cache.
+let decimalFormatter:
+  { locale: string; formatter: Intl.NumberFormat } | undefined;
+function decimalFormat(locale: string) {
+  if (decimalFormatter?.locale !== locale) {
+    decimalFormatter = {
+      locale,
+      formatter: new Intl.NumberFormat(locale, { maximumFractionDigits: 20 }),
+    };
+  }
+  return decimalFormatter.formatter;
+}
+
+// A render batch often formats the same columns for every visible row.
+// Share only formatter instances, never cell values. Release the batch
+// before the next task so local timestamps follow system time zone changes.
+function batchFormat<T>() {
+  const formats = new Map<string, T>();
+  return (key: string, create: () => T) => {
+    const cached = formats.get(key);
+    if (cached) return cached;
+    const formatter = create();
+    if (formats.size === 0) queueMicrotask(() => formats.clear());
+    if (formats.size < 32) formats.set(key, formatter);
+    return formatter;
+  };
+}
+
+const numberFormat = batchFormat<Intl.NumberFormat>();
+const dateFormat = batchFormat<Intl.DateTimeFormat>();
+
+export function currencyFormat(
+  locale: string,
+  currency: string,
+  decimals: number,
+) {
+  return numberFormat(
+    `currency:${locale}:${currency}:${decimals}`,
+    () =>
+      new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency,
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      }),
+  );
+}
 
 /** Shared presentation for table cells, record details and form summaries. */
 export function formatFieldValue(
@@ -39,14 +88,18 @@ export function formatFieldValue(
     field.config?.format !== "currency" &&
     typeof value === "number"
   )
-    return new Intl.NumberFormat(locale, { maximumFractionDigits: 20 }).format(
-      value,
-    );
-  if (field.type === "Percentage" && typeof value === "number")
-    return new Intl.NumberFormat(locale, {
-      style: "percent",
-      maximumFractionDigits: Number(field.config?.decimals ?? 2),
-    }).format(value / 100);
+    return decimalFormat(locale).format(value);
+  if (field.type === "Percentage" && typeof value === "number") {
+    const decimals = Number(field.config?.decimals ?? 2);
+    return numberFormat(
+      `percent:${locale}:${decimals}`,
+      () =>
+        new Intl.NumberFormat(locale, {
+          style: "percent",
+          maximumFractionDigits: decimals,
+        }),
+    ).format(value / 100);
+  }
   if (field.type === "Rating")
     return `${value} / ${field.config?.maximum ?? 5}`;
   if (field.type === "Currency" || field.config?.format === "currency") {
@@ -57,12 +110,11 @@ export function formatFieldValue(
           ? 0
           : 2;
     try {
-      return new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency: String(field.config?.currency || "COP"),
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      }).format(Number(value));
+      return currencyFormat(
+        locale,
+        String(field.config?.currency || "COP"),
+        decimals,
+      ).format(Number(value));
     } catch {
       return String(value);
     }
@@ -70,10 +122,14 @@ export function formatFieldValue(
   if (field.type === "DateTime" || field.config?.dateTime === true) {
     const date = new Date(String(value));
     return Number.isFinite(date.getTime())
-      ? new Intl.DateTimeFormat(locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(date)
+      ? dateFormat(
+          `local:${locale}`,
+          () =>
+            new Intl.DateTimeFormat(locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            }),
+        ).format(date)
       : String(value);
   }
   if (
@@ -82,7 +138,10 @@ export function formatFieldValue(
   ) {
     const date = new Date(`${value}T00:00:00Z`);
     return Number.isFinite(date.getTime())
-      ? new Intl.DateTimeFormat(locale, { timeZone: "UTC" }).format(date)
+      ? dateFormat(
+          `utc:${locale}`,
+          () => new Intl.DateTimeFormat(locale, { timeZone: "UTC" }),
+        ).format(date)
       : String(value);
   }
   const label = recordOptionLabel(

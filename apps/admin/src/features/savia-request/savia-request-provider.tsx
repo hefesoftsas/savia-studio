@@ -15,6 +15,7 @@ import {
   useNavigate,
   type NavigateOptions,
 } from "react-router-dom";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { ApiClientError } from "@/api/api-client";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import {
@@ -77,7 +78,7 @@ type WorkspaceValue = {
   reloadFlow(options?: { discardOnFailure?: boolean }): Promise<boolean>;
   retryRoute(): void;
   openSecrets(): void;
-  saveDraft(): Promise<boolean>;
+  saveDraft(options?: { backgroundNavigation?: boolean }): Promise<boolean>;
   privateMode: boolean;
   setPrivateMode(enabled: boolean): void;
   checkpoint(): Promise<boolean>;
@@ -133,6 +134,13 @@ function readNavigationLists(
   ]);
 }
 
+// Join the sidebar's first ticket while the authorized editor loads.
+// Keep event-driven refresh and unsaved draft protection in the workspace.
+function RequestRoom({ tenantId }: { tenantId: number }) {
+  useRealtimeTopics({ topics: ["integrations"], tenantId, waitForRoute: true });
+  return null;
+}
+
 export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const services = useAppServices();
   const principalGeneration = useSessionGeneration();
@@ -151,11 +159,20 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   });
   const location = useLocation();
   const navigateInRouter = useNavigate();
+  // Router initialization may replace the navigator without changing the
+  // location. Keep pending reads tied to the route and use the latest navigator.
+  const navigatorRef = useRef(navigateInRouter);
+  useLayoutEffect(() => {
+    navigatorRef.current = navigateInRouter;
+  }, [navigateInRouter]);
   const routeTenantId = readSaviaRequestTenantId(location.search);
   const navigate = useCallback(
     (target: string, options?: NavigateOptions) =>
-      navigateInRouter(keepSaviaRequestTenant(target, routeTenantId), options),
-    [navigateInRouter, routeTenantId],
+      navigatorRef.current(
+        keepSaviaRequestTenant(target, routeTenantId),
+        options,
+      ),
+    [routeTenantId],
   );
   const onRoute = isSaviaRequestPath(location.pathname);
   const authorized = Boolean(canAccess) && !isPending && scopeState.ready;
@@ -401,10 +418,37 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     },
     [],
   );
+  const navigationRevision = useRef(0);
   const refreshNavigation = useCallback(
-    async (confirmedFlow?: RequestFlow) => {
+    async (confirmedFlow?: RequestFlow, background = false) => {
       const isCurrentWorkspace = captureWorkspace();
       if (!isCurrentWorkspace()) return [];
+      const revision = ++navigationRevision.current;
+      // Reflect only an acknowledged write. The regular catalog read still
+      // reconciles folder defaults and applies access denials.
+      if (confirmedFlow && draftRef.current === confirmedFlow) {
+        const { id, name, folderPath, steps, customized } = confirmedFlow;
+        const fields = {
+          name,
+          folderPath,
+          steps: steps.map(({ id, name, method }) => ({
+            id,
+            name,
+            method,
+          })),
+        };
+        setFlows((current) =>
+          current.map((summary) =>
+            summary.id === id
+              ? {
+                  ...summary,
+                  ...fields,
+                  customized: customized ?? summary.customized,
+                }
+              : summary,
+          ),
+        );
+      }
       const readGeneration = requestRef.current;
       const isCurrentRead = () =>
         isCurrentWorkspace() && readGeneration === requestRef.current;
@@ -419,6 +463,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
           },
         );
         if (!isCurrentRead()) return [];
+        if (background && navigationRevision.current !== revision) return [];
         setFlows(nextFlows);
         setFolders(nextFolders);
         return nextFlows;
@@ -426,29 +471,6 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
         if (denial !== undefined) throw denial;
         if (!isCurrentRead()) return [];
         if (confirmedFlow) {
-          if (draftRef.current === confirmedFlow) {
-            const { id, name, folderPath, steps, customized } = confirmedFlow;
-            const fields = {
-              name,
-              folderPath,
-              steps: steps.map(({ id, name, method }) => ({
-                id,
-                name,
-                method,
-              })),
-            };
-            setFlows((current) =>
-              current.map((summary) =>
-                summary.id === id
-                  ? {
-                      ...summary,
-                      ...fields,
-                      customized: customized ?? summary.customized,
-                    }
-                  : summary,
-              ),
-            );
-          }
           return [];
         }
         throw cause;
@@ -457,78 +479,91 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     [api, captureWorkspace, clearAfterDeniedRead],
   );
 
-  const saveDraft = useCallback(async () => {
-    const isCurrent = captureWorkspace();
-    if (!isCurrent()) return false;
-    const draft = draftRef.current;
-    if (!draft || !dirtyRef.current) return true;
-    if (
-      draft.variables.some(
-        (variable) =>
-          hasRenamedVariableKey(variable) &&
-          variable.draft?.originalSecretConfigured &&
-          !variable.value,
-      )
-    ) {
-      setError(
-        "Escribe un valor para cambiar la clave de un secreto guardado.",
-      );
-      return false;
-    }
-    let acknowledged = draft;
-    setPendingActions((count) => count + 1);
-    setError(null);
-    try {
-      const variablesChanged = draft.variables !== savedVariables.current;
-      let persistedVariables: RequestFlow["variables"] | undefined;
-      if (variablesChanged) {
-        const saved = await api.saveVariables(draft.id, draft.variables, draft);
-        persistedVariables = saved?.variables;
-      } else {
-        await api.saveFlow(draft);
-      }
-      // The acknowledgement only covers the draft sent in this request.
-      if (!isCurrent() || draftRef.current !== draft) return false;
-      let variables = draft.variables;
-      if (variablesChanged) {
-        variables = (persistedVariables ?? draft.variables).map((row) => {
-          const { draft: _draft, ...variable } = row;
-          if (hasRenamedVariableKey(row)) {
-            delete variable.hasPlatformDefault;
-            variable.configured = Boolean(variable.value);
-            variable.overridden = Boolean(scopeState.scope);
-          }
-          if (variable.secret && variable.value) {
-            variable.value = "";
-            variable.configured = true;
-            variable.overridden = Boolean(scopeState.scope);
-          }
-          return variable;
-        });
-      }
-      const customized = scopeState.scope ? true : draft.customized;
-      if (variablesChanged || customized !== draft.customized) {
-        acknowledged = { ...draft, variables, customized };
-        replaceFlow(acknowledged);
-      }
-      dirtyRef.current = false;
-      setDirty(false);
-      await refreshNavigation(acknowledged);
-      return (
-        isCurrent() && draftRef.current === acknowledged && !dirtyRef.current
-      );
-    } catch (exception) {
-      if (isCurrent() && draftRef.current === acknowledged)
+  const saveDraft = useCallback(
+    async (options?: { backgroundNavigation?: boolean }) => {
+      const isCurrent = captureWorkspace();
+      if (!isCurrent()) return false;
+      const draft = draftRef.current;
+      if (!draft || !dirtyRef.current) return true;
+      if (
+        draft.variables.some(
+          (variable) =>
+            hasRenamedVariableKey(variable) &&
+            variable.draft?.originalSecretConfigured &&
+            !variable.value,
+        )
+      ) {
         setError(
-          exception instanceof Error
-            ? exception.message
-            : "No pudimos guardar el flow.",
+          "Escribe un valor para cambiar la clave de un secreto guardado.",
         );
-      return false;
-    } finally {
-      if (isCurrent()) setPendingActions((count) => count - 1);
-    }
-  }, [api, captureWorkspace, refreshNavigation, replaceFlow, scopeState.scope]);
+        return false;
+      }
+      let acknowledged = draft;
+      setPendingActions((count) => count + 1);
+      setError(null);
+      try {
+        const variablesChanged = draft.variables !== savedVariables.current;
+        let persistedVariables: RequestFlow["variables"] | undefined;
+        if (variablesChanged) {
+          const saved = await api.saveVariables(
+            draft.id,
+            draft.variables,
+            draft,
+          );
+          persistedVariables = saved?.variables;
+        } else {
+          await api.saveFlow(draft);
+        }
+        // The acknowledgement only covers the draft sent in this request.
+        if (!isCurrent() || draftRef.current !== draft) return false;
+        let variables = draft.variables;
+        if (variablesChanged) {
+          variables = (persistedVariables ?? draft.variables).map((row) => {
+            const { draft: _draft, ...variable } = row;
+            if (hasRenamedVariableKey(row)) {
+              delete variable.hasPlatformDefault;
+              variable.configured = Boolean(variable.value);
+              variable.overridden = Boolean(scopeState.scope);
+            }
+            if (variable.secret && variable.value) {
+              variable.value = "";
+              variable.configured = true;
+              variable.overridden = Boolean(scopeState.scope);
+            }
+            return variable;
+          });
+        }
+        const customized = scopeState.scope ? true : draft.customized;
+        if (variablesChanged || customized !== draft.customized) {
+          acknowledged = { ...draft, variables, customized };
+          replaceFlow(acknowledged);
+        }
+        dirtyRef.current = false;
+        setDirty(false);
+        if (options?.backgroundNavigation) {
+          // A manual save can release the editor on acknowledgement. Denials
+          // already clear the workspace in the read handler.
+          void refreshNavigation(acknowledged, true).catch(() => undefined);
+        } else {
+          await refreshNavigation(acknowledged);
+        }
+        return (
+          isCurrent() && draftRef.current === acknowledged && !dirtyRef.current
+        );
+      } catch (exception) {
+        if (isCurrent() && draftRef.current === acknowledged)
+          setError(
+            exception instanceof Error
+              ? exception.message
+              : "No pudimos guardar el flow.",
+          );
+        return false;
+      } finally {
+        if (isCurrent()) setPendingActions((count) => count - 1);
+      }
+    },
+    [api, captureWorkspace, refreshNavigation, replaceFlow, scopeState.scope],
+  );
 
   const checkpoint = useCallback(async () => {
     const draft = draftRef.current;
@@ -1019,18 +1054,24 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
             return;
           }
         }
-        const flowsPromise = api.listFlows();
+        const opening =
+          !requestedFlowId && /^\/savia-request\/?$/i.test(location.pathname);
+        const flowsPromise = opening ? api.openFlows() : api.listFlows();
         readFolders();
-        const nextFlows = await flowsPromise;
+        const response = await flowsPromise;
         if (!isCurrent()) return;
+        // Older workers ignore the optional include parameter and return an array.
+        const nextFlows = Array.isArray(response) ? response : response.flows;
         setFlows(nextFlows);
         const summary =
           nextFlows.find((candidate) => candidate.id === requestedFlowId) ??
           nextFlows[0];
-        const flowPromise = summary
-          ? api.readFlow(summary.id)
-          : Promise.resolve(null);
-        const nextFlow = await flowPromise;
+        const first = Array.isArray(response) ? null : response.first;
+        const nextFlow = !summary
+          ? null
+          : first?.id === summary.id
+            ? first
+            : await api.readFlow(summary.id);
         if (!isCurrent()) return;
         if (dirtyRef.current) {
           returnToDraft();
@@ -1152,6 +1193,11 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
 
   return (
     <SaviaRequestWorkspaceContext.Provider value={value}>
+      {active &&
+        scopeState.scope &&
+        /^\/savia-request\/?$/i.test(location.pathname) && (
+          <RequestRoom tenantId={Number(scopeState.scope.slice(7))} />
+        )}
       {children}
     </SaviaRequestWorkspaceContext.Provider>
   );

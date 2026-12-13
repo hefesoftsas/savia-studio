@@ -333,6 +333,10 @@ export async function readAvailability(
     role_ids: string | null;
   };
   type AssignedRoleRow = { tenant_id: number; role_id: string };
+  // Keep the membership and tenant lookups indexable. Only platform
+  // administrators can see commercial tenants without a membership.
+  const membershipJoin = platform ? "LEFT JOIN" : "JOIN";
+  const tenantFilter = tenantId === undefined ? "" : "AND t.id=?";
   const [options, assigned] = await db.batch<TenantOptionRow | AssignedRoleRow>(
     [
       db
@@ -341,17 +345,21 @@ export async function readAvailability(
               o.option_id,o.enabled,o.role_ids,a.version AS plugin_version,${dialectFor(db).jsonText("a.store_json", "$.personalScreen")} AS plugin
        FROM tenants t
        JOIN identity_principal p ON p.id=? AND p.is_active=1
-       LEFT JOIN identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
+       ${membershipJoin} identity_tenant_membership m ON m.tenant_id=t.id AND m.principal_id=p.id AND m.is_active=1
        LEFT JOIN studio_extension_installations i ON i.tenant_id='tenant:'||t.id
          AND i.enabled=1 AND i.id LIKE 'custom.personal-%'
        LEFT JOIN plugin_store_artifacts a ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
          AND i.id='custom.personal-'||${dialectFor(db).jsonText("a.store_json", "$.personalScreen")}
        LEFT JOIN workspace_options o ON o.tenant_id=t.id AND i.id='custom.personal-'||o.option_id
-       WHERE t.kind='commercial' AND t.is_active=1 AND (?=0 OR t.id=?)
+       WHERE t.kind='commercial' AND t.is_active=1 ${tenantFilter}
          AND (m.principal_id IS NOT NULL OR ?=1)
        ORDER BY t.id`,
         )
-        .bind(principalId, tenantId ?? 0, tenantId ?? 0, Number(platform)),
+        .bind(
+          principalId,
+          ...(tenantId === undefined ? [] : [tenantId]),
+          Number(platform),
+        ),
       db
         .prepare(
           `SELECT m.tenant_id,r.id AS role_id

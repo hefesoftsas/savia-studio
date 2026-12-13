@@ -1254,3 +1254,54 @@ it("returns up to 200 tenant audit events in stable date order", async () => {
     101,
   );
 });
+
+it("only snapshots missing schema versions for the bootstrapped tenant", async () => {
+  const tenant = "tenant:bootstrap-performance";
+  const other = "tenant:bootstrap-control";
+  const studio = createStudioApp(tenant);
+  const db = platform.env.DB;
+  for (const scope of [tenant, other]) {
+    await db
+      .prepare(
+        "INSERT INTO studio_objects(tenant_id,name,label,config,version) VALUES (?,'probe','Probe','{}',2)",
+      )
+      .bind(scope)
+      .run();
+  }
+  await db
+    .prepare(
+      "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,'probe',1,'{}'), (?,'probe',2,'{}')",
+    )
+    .bind(tenant, other)
+    .run();
+  const bootstrap = () =>
+    studio.request(
+      "http://localhost/api/bootstrap",
+      { method: "POST" },
+      platform.env,
+    );
+  expect((await bootstrap()).status).toBe(200);
+  await db
+    .prepare(
+      "UPDATE studio_objects SET label='Changed' WHERE tenant_id=? AND name='probe'",
+    )
+    .bind(tenant)
+    .run();
+  expect((await bootstrap()).status).toBe(200);
+  const { results } = await db
+    .prepare(
+      "SELECT version,definition FROM studio_schema_versions WHERE tenant_id=? AND object_name='probe' ORDER BY version",
+    )
+    .bind(tenant)
+    .all<{ version: number; definition: string }>();
+  expect(results.map((r) => r.version)).toEqual([1, 2]);
+  expect(JSON.parse(results[1].definition).label).toBe("Probe");
+  expect(
+    await db
+      .prepare(
+        "SELECT definition FROM studio_schema_versions WHERE tenant_id=? AND object_name='probe' AND version=2",
+      )
+      .bind(other)
+      .first("definition"),
+  ).toBe("{}");
+});

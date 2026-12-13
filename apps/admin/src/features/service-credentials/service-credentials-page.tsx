@@ -1,3 +1,4 @@
+import "@/i18n/locales/administration";
 import { KeyRound } from "lucide-react";
 import { usePermissions, useTranslate } from "ra-core";
 import type { AuthPermissions } from "@/auth/auth-session";

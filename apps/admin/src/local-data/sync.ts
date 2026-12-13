@@ -100,22 +100,23 @@ export async function syncOnce(
     );
   await store.refreshManifest(manifest.collections);
   await onManifest?.();
-  const bundleCollections = await pushQueuedBundles(
-    store,
-    transport,
-    requestedCollection,
+  const { touched: modifiedCollections, hadQueuedWrites } =
+    await pushQueuedBundles(store, transport, requestedCollection);
+  const collections = manifest.collections.filter(
+    (collection) =>
+      (!requestedCollection || collection.name === requestedCollection) &&
+      collection.capability !== "remote",
   );
-  for (const collection of manifest.collections) {
-    if (requestedCollection && collection.name !== requestedCollection)
-      continue;
-    if (collection.capability === "remote") continue;
-    let hadMutations = bundleCollections.has(collection.name);
+  // The bundle scan already read the whole queue. A later commit wakes the
+  // coordinator and preempts a background pull. For non-empty queues keep
+  // the fresh per-collection reads after bundle acknowledgements.
+  for (const collection of hadQueuedWrites ? collections : []) {
     if (collection.capability === "read-write") {
       const mutations = await store.db.outbox
         .where("collection")
         .equals(collection.name)
         .sortBy("sequence");
-      hadMutations = hadMutations || mutations.length > 0;
+      if (mutations.length) modifiedCollections.add(collection.name);
       const blocked = new Set<string>();
       for (const queued of mutations) {
         if (queued.action === "bundle") continue;
@@ -163,7 +164,23 @@ export async function syncOnce(
         } else throw new Error(`Local sync HTTP ${response.status}`);
       }
     }
-    const state = await store.db.syncState.get(collection.name);
+  }
+  // Only use the snapshot to skip up-to-date collections under the scope
+  // lock. Fetch the current cursor at each pull boundary as before.
+  const snapshot =
+    collections.length > 1
+      ? new Map(
+          (await store.db.syncState.toArray()).map((state) => [
+            state.collection,
+            state,
+          ]),
+        )
+      : undefined;
+  for (const collection of collections) {
+    const hadMutations = modifiedCollections.has(collection.name);
+    const state = snapshot
+      ? snapshot.get(collection.name)
+      : await store.db.syncState.get(collection.name);
     let currentSequence = 0;
     if (state?.cursor) {
       try {
@@ -183,7 +200,11 @@ export async function syncOnce(
     let more = true;
     while (more) {
       const currentState = await store.db.syncState.get(collection.name);
-      const query = new URLSearchParams({ limit: "250" });
+      // Yield the write lock between smaller server pages while editing.
+      // Explicit hydration and incremental policy changes keep their normal size.
+      const shorterPage =
+        !requestedCollection && !currentState?.hydrated && store.editingRecord;
+      const query = new URLSearchParams({ limit: shorterPage ? "50" : "250" });
       if (currentState?.cursor) query.set("cursor", currentState.cursor);
       const batch = await json<PullBatch>(
         await transport(
@@ -258,6 +279,8 @@ export function createSyncCoordinator(
   const controllers = new Set<AbortController>();
   let generation = 0;
   let backgroundController: AbortController | undefined;
+  let backgroundPull = false;
+  let prioritizeWrites = false;
   const foreground = new Map<string, Promise<void>>();
   const synchronize = async (
     collection?: string,
@@ -272,6 +295,10 @@ export function createSyncCoordinator(
       await syncOnce(
         store,
         async (path, init) => {
+          if (background && path.startsWith("/api/local-sync/pull/")) {
+            backgroundPull = true;
+            if (prioritizeWrites) controller.abort();
+          }
           controller.signal.throwIfAborted();
           const response = await transport(path, {
             ...init,
@@ -311,10 +338,13 @@ export function createSyncCoordinator(
     } finally {
       store.setSyncing(false);
       controllers.delete(controller);
-      if (backgroundController === controller) backgroundController = undefined;
+      if (backgroundController === controller) {
+        backgroundController = undefined;
+        backgroundPull = false;
+      }
     }
   };
-  let lastPending = "";
+  let lastPending = new Set<string>();
   const schedule = (delay: number) => {
     if (!started) return;
     clearTimeout(timer);
@@ -326,6 +356,7 @@ export function createSyncCoordinator(
     if (!started || running || foreground.size) return;
     running = true;
     requested = false;
+    prioritizeWrites = false;
     try {
       // Without Web Locks, fail closed: a per-tab mutex cannot prevent duplicate pushes.
       if (!globalThis.navigator?.locks) {
@@ -346,7 +377,11 @@ export function createSyncCoordinator(
       attempt = 0;
       // One central watchdog catches remote changes and leader tab closure; no screen polling.
       schedule(requested ? 5_000 : 60_000);
-    } catch {
+    } catch (error) {
+      if (prioritizeWrites && (error as Error)?.name === "AbortError") {
+        schedule(0);
+        return;
+      }
       attempt++;
       schedule(
         Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6)) *
@@ -367,14 +402,19 @@ export function createSyncCoordinator(
     subscription = liveQuery(async () =>
       (await store.db.outbox.toArray())
         .filter((m) => m.state === "pending")
-        .map((m) => m.mutationId)
-        .join(","),
+        .map((m) => m.mutationId),
     ).subscribe({
       next: (value) => {
-        if (value !== lastPending) {
-          lastPending = value;
-          requestSync();
+        const added = value.some((id) => !lastPending.has(id));
+        lastPending = new Set(value);
+        if (!added || !started) return;
+        // A local commit may arrive while an unrelated collection is pulling.
+        // Yield at a read boundary only. Never abort an in-flight push for this.
+        if (backgroundController) {
+          prioritizeWrites = true;
+          if (backgroundPull) backgroundController.abort();
         }
+        requestSync();
       },
     });
     void store.db.outbox
@@ -442,7 +482,10 @@ export function createSyncCoordinator(
     const cleanup = () => {
       if (foreground.get(key) === pending) foreground.delete(key);
       if (started) {
-        if (collection) schedule(250);
+        // A wake-up can fire while the foreground pull still owns the lock.
+        // Keep that request ahead of the normal refresh interval.
+        if (requested) schedule(0);
+        else if (collection) schedule(250);
         else schedule(60_000);
       }
     };

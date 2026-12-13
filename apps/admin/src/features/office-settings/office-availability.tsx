@@ -23,11 +23,13 @@ export function useOfficeAvailability() {
 export function OfficeAvailabilityProvider({
   apiClient,
   tenantId,
+  takeInitial,
   enabled = true,
   children,
 }: PropsWithChildren<{
   apiClient: ApiClient;
   tenantId?: number;
+  takeInitial?: () => boolean | undefined;
   enabled?: boolean;
 }>) {
   const path =
@@ -89,7 +91,12 @@ export function OfficeAvailabilityProvider({
     window.addEventListener("savia:principal-changed", principalChanged);
     window.addEventListener("savia:active-tenant-changed", reset);
     window.addEventListener("savia:session-cleared", clearSession);
-    reset();
+    const initial =
+      tenantId === undefined && !getSessionReadsPaused()
+        ? takeInitial?.()
+        : undefined;
+    if (initial === undefined) reset();
+    else setState({ path, enabled: initial, loading: false, error: false });
     return () => {
       scope.abort();
       window.removeEventListener("focus", update);
@@ -99,7 +106,7 @@ export function OfficeAvailabilityProvider({
       window.removeEventListener("savia:active-tenant-changed", reset);
       window.removeEventListener("savia:session-cleared", clearSession);
     };
-  }, [enabled, refresh, path]);
+  }, [enabled, refresh, path, takeInitial, tenantId]);
   return (
     <OfficeAvailabilityContext.Provider
       value={enabled && state.path === path ? state : unavailable}

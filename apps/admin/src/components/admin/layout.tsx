@@ -1,3 +1,4 @@
+import { useRouteIntent } from "@/use-route-intent";
 import { useLogoutPending } from "@/auth/logout-progress";
 import { LogoutTransition } from "./logout-transition";
 import { TenantScopeBoundary } from "@/features/tenants/tenant-scope-boundary";
@@ -6,7 +7,7 @@ import { usePlatformConsole } from "@/features/tenants/platform-console";
 import { BrandingRealtimeSync } from "@/realtime/branding-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
-import { PwaInstallBanner } from "@/pwa";
+import { PwaInstallBanner } from "@/pwa/pwa-install-banner";
 import { CookieConsentBanner } from "@/consent/cookie-consent-banner";
 import { hasCookieConsent } from "@/consent/cookie-consent-storage";
 import type { ErrorInfo } from "react";
@@ -316,6 +317,7 @@ export const Layout = (props: CoreLayoutProps) => {
     },
   });
   const tenant = useCurrentTenant();
+  const routeIntent = useRouteIntent(closingSession);
   const viewingBookings = matchPath("/bookings", pathname) !== null;
   const organizationPickerHref =
     tenant.scopeStatus === "error" && viewingBookings
@@ -334,7 +336,9 @@ export const Layout = (props: CoreLayoutProps) => {
   return (
     <>
       <RouteScreenContextSync />
+      {!closingSession && <div hidden inert data-flows-dashboard-cache="" />}
       <SidebarProvider
+        {...routeIntent}
         controlsEnabled={!hasModuleNavigation}
         inert={closingSession}
         aria-busy={closingSession}

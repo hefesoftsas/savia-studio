@@ -39,7 +39,12 @@ class PagesReadCache {
     sessionController.signal,
     this.scopeController.signal,
   ]);
-  constructor(private readonly api: ApiClient) {}
+  constructor(
+    private readonly api: ApiClient,
+    initialIndex?: PageSummary[],
+  ) {
+    if (initialIndex) this.put("list:", initialIndex);
+  }
 
   private isCurrent() {
     return !this.signal.aborted;
@@ -171,11 +176,18 @@ class PagesReadCache {
     this.pending.clear();
   }
 }
-export function pagesReadCache(api: ApiClient) {
+// Only the very first cache for this client may accept the startup index.
+// A prior access denial can remove the cache before the layout mounts.
+const initialized = new WeakSet<ApiClient>();
+export function pagesReadCache(api: ApiClient, initialIndex?: PageSummary[]) {
   let cache = caches.get(api);
   if (!cache) {
-    cache = new PagesReadCache(api);
+    cache = new PagesReadCache(
+      api,
+      initialized.has(api) ? undefined : initialIndex,
+    );
     caches.set(api, cache);
+    initialized.add(api);
   }
   return cache;
 }

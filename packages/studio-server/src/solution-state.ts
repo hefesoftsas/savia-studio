@@ -17,7 +17,7 @@ export async function isSolutionEnabled(
 
 function isMissingStoreMetadataError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:no such (?:table|column):|(?:table|relation) ["']?(?:studio_extension_installations|plugin_store_artifacts)["']? does not exist|column ["']?store_json["']? does not exist)/i.test(
+  return /(?:no such (?:table|column):|(?:table|relation) ["']?(?:studio_extension_installations|plugin_store_artifacts)["']? does not exist|column (?:a\.)?["']?store_json["']? does not exist)/i.test(
     message,
   );
 }
@@ -60,47 +60,47 @@ export async function disabledSolutionObjects(
   }
 
   try {
-    const [installations, artifacts] = await Promise.all([
-      db
-        .prepare(
-          "SELECT id,version,enabled FROM studio_extension_installations WHERE tenant_id=?",
-        )
-        .bind(tenant)
-        .all<{ id: string; version: string; enabled: number }>(),
-      db
-        .prepare(
-          "SELECT id,version,store_json FROM plugin_store_artifacts WHERE tenant_id=?",
-        )
-        .bind(tenant)
-        .all<{ id: string; version: string; store_json: string | null }>(),
-    ]);
-
-    if (installations.results.length && artifacts.results.length) {
-      const byVersion = new Map<string, string | null>();
-      const latestById = new Map<
-        string,
-        { version: string; storeJson: string | null }
-      >();
-      for (const row of artifacts.results) {
-        byVersion.set(`${row.id}\0${row.version}`, row.store_json);
-        const prev = latestById.get(row.id);
-        if (!prev || compareSolutionVersions(row.version, prev.version) > 0) {
-          latestById.set(row.id, {
-            version: row.version,
-            storeJson: row.store_json,
-          });
-        }
-      }
-
-      for (const inst of installations.results) {
-        const key = `${inst.id}\0${inst.version}`;
-        const storeJson = byVersion.has(key)
-          ? byVersion.get(key)
-          : latestById.get(inst.id)?.storeJson;
-        for (const objectName of parseOwnedStoreCollectionNames(storeJson)) {
-          if (inst.enabled === 1) enabledObjects.add(objectName);
-          else if (inst.enabled === 0) disabledObjects.add(objectName);
-        }
+    // Keep the version comparison in JS, but only load historical versions
+    // when the installation has no exact match. A null store_json still matches.
+    // CROSS JOIN keeps installations in the outer loop on SQLite so both
+    // branches probe the artifact primary key instead of scanning tenant history.
+    type StoreRow = {
+      id: string;
+      version: string;
+      enabled: number;
+      store_json: string | null;
+    };
+    const { results: candidates } = await db
+      .prepare(
+        `SELECT i.id, a.version, i.enabled, a.store_json
+         FROM studio_extension_installations i
+         CROSS JOIN plugin_store_artifacts a
+        WHERE i.tenant_id=? AND a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
+        UNION ALL
+       SELECT i.id, a.version, i.enabled, a.store_json
+         FROM studio_extension_installations i
+         CROSS JOIN plugin_store_artifacts a
+        WHERE i.tenant_id=? AND a.tenant_id=i.tenant_id AND a.id=i.id
+          AND NOT EXISTS (
+          SELECT 1 FROM plugin_store_artifacts pinned
+           WHERE pinned.tenant_id=i.tenant_id AND pinned.id=i.id AND pinned.version=i.version
+        )`,
+      )
+      .bind(tenant, tenant)
+      .all<StoreRow>();
+    const selected = new Map<string, StoreRow>();
+    for (const row of candidates) {
+      const previous = selected.get(row.id);
+      if (
+        !previous ||
+        compareSolutionVersions(row.version, previous.version) > 0
+      )
+        selected.set(row.id, row);
+    }
+    for (const row of selected.values()) {
+      for (const objectName of parseOwnedStoreCollectionNames(row.store_json)) {
+        if (row.enabled === 1) enabledObjects.add(objectName);
+        else if (row.enabled === 0) disabledObjects.add(objectName);
       }
     }
   } catch (error) {

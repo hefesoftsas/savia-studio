@@ -61,7 +61,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import { cn } from "@/lib/utils";
 import type { VirtualEmployee } from "@/api/virtual-employees-client";
 import type {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   CheckCircle2,
   CircleAlert,
@@ -8,6 +8,7 @@ import {
   Lock,
   WifiOff,
 } from "lucide-react";
+import { RecordRecovery } from "@/features/studio-engine/runtime";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useOnlineStatus } from "@/offline/use-online-status";
@@ -16,13 +17,38 @@ import type { Mutation, LocalStatus } from "./contracts";
 
 type SyncTone = "ok" | "error" | "warn" | "sync" | "neutral";
 
-export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
+export function LocalSyncStatus({
+  workspace,
+  children,
+}: {
+  workspace?: LocalWorkspace;
+  children?: ReactNode;
+}) {
+  if (!workspace) return children;
+  return (
+    <WorkspaceSyncStatus workspace={workspace} key={workspace.scope}>
+      {children}
+    </WorkspaceSyncStatus>
+  );
+}
+
+function WorkspaceSyncStatus({
+  workspace,
+  children,
+}: {
+  workspace: LocalWorkspace;
+  children?: ReactNode;
+}) {
   const [status, setStatus] = useState<LocalStatus>({
     pending: 0,
     conflicts: 0,
     errors: 0,
   });
-  const [problems, setProblems] = useState<Mutation[]>([]);
+  const [snapshot, setSnapshot] = useState<{
+    workspace: LocalWorkspace;
+    problems: Mutation[];
+  }>();
+  const problems = snapshot?.workspace === workspace ? snapshot.problems : [];
   const [ready, setReady] = useState(false);
   const [hasLocal, setHasLocal] = useState(false);
   const [deletedConflicts, setDeletedConflicts] = useState(new Set<string>());
@@ -37,23 +63,25 @@ export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
     setLoaded(false);
     setError("");
     setReadError("");
+    let reading = false;
     const refresh = () => {
-      const current = ++revision;
-      void Promise.all([
-        workspace.store.status(),
-        workspace.store.db.outbox.toArray(),
-        workspace.store.db.syncState.toArray(),
-        workspace.store.db.collections.toArray(),
-        workspace.store.db.conflicts.toArray(),
-      ])
-        .then(([next, ops, states, collections, conflicts]) => {
+      ++revision;
+      if (reading) return;
+      reading = true;
+      const current = revision;
+      void workspace.store
+        .syncSnapshot()
+        .then(({ status: next, ops, states, collections, conflicts }) => {
           if (!active || current !== revision) return;
           setLoaded(true);
           setReadError("");
           setStatus(next);
-          setProblems(
-            ops.filter((op) => !op.quarantined && op.state !== "pending"),
-          );
+          setSnapshot({
+            workspace,
+            problems: ops.filter(
+              (op) => !op.quarantined && op.state !== "pending",
+            ),
+          });
           setHasLocal(collections.some((c) => c.capability !== "remote"));
           setDeletedConflicts(
             new Set(
@@ -62,13 +90,16 @@ export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
                 .map((c) => c.mutationId),
             ),
           );
+          const hydrated = new Set(
+            states
+              .filter((state) => state.hydrated)
+              .map((state) => state.collection),
+          );
           setReady(
             collections.length > 0 &&
               collections
                 .filter((c) => c.capability !== "remote")
-                .every((c) =>
-                  states.some((s) => s.collection === c.name && s.hydrated),
-                ),
+                .every((c) => hydrated.has(c.name)),
           );
         })
         .catch(() => {
@@ -76,22 +107,34 @@ export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
             setReadError(
               "No se pudo leer el estado local. Tus cambios no se han descartado. Reintenta la sincronización.",
             );
+        })
+        .finally(() => {
+          reading = false;
+          // Many writes can commit during a read. Only the latest view matters.
+          if (active && current !== revision) refresh();
         });
     };
+    const unsubscribe = workspace.store.subscribeSyncStatus(refresh);
     refresh();
-    const unsubscribe = workspace.store.subscribe(refresh);
     return () => {
       active = false;
       unsubscribe();
     };
   }, [workspace]);
-  const act = async (action: () => Promise<unknown>, request = true) => {
+  const [failedId, setFailedId] = useState<string>();
+  const act = async (
+    action: () => Promise<unknown>,
+    request = true,
+    retryId?: string,
+  ) => {
+    setFailedId(undefined);
     setBusy(true);
     setError("");
     try {
       await action();
       if (request) workspace.requestSync();
     } catch (e) {
+      setFailedId(retryId);
       setError(e instanceof Error ? e.message : "No se pudo sincronizar.");
     } finally {
       setBusy(false);
@@ -163,7 +206,7 @@ export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
     ...(syncLabel === statusLabel ? [syncLabel] : [syncLabel, statusTooltip]),
     ...(lastSyncedLabel ? [lastSyncedLabel] : []),
   ].join(". ");
-  return (
+  const controls = (
     <section
       aria-label="Sincronización local"
       className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-muted/20 px-3 py-1.5"
@@ -365,5 +408,25 @@ export function LocalSyncStatus({ workspace }: { workspace: LocalWorkspace }) {
         </span>
       )}
     </section>
+  );
+  return (
+    <>
+      {controls}
+      <RecordRecovery.Provider
+        value={
+          problems.length && !status.authorizationError && !readError
+            ? {
+                problems,
+                busy,
+                failedId,
+                retry: (id) =>
+                  void act(() => workspace.store.retryMutation(id), true, id),
+              }
+            : null
+        }
+      >
+        {children}
+      </RecordRecovery.Provider>
+    </>
   );
 }

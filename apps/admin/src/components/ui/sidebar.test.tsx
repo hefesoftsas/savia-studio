@@ -1,10 +1,17 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Sidebar,
   SidebarInput,
+  SidebarMenuButton,
   SidebarProvider,
   SidebarTrigger,
   useSidebar,
@@ -87,4 +94,30 @@ describe("sidebar controls", () => {
     expect(screen.getByRole("status")).toHaveTextContent("expanded");
     expect(screen.getByRole("separator")).toBeInTheDocument();
   });
+});
+
+it("only mounts positioning controls for collapsed desktop navigation", async () => {
+  const view = (open: boolean) => (
+    <SidebarProvider open={open}>
+      <SidebarMenuButton tooltip="Projects">
+        <span aria-hidden>Icon</span>
+      </SidebarMenuButton>
+    </SidebarProvider>
+  );
+  const { rerender } = render(view(true));
+  const trigger = () => document.querySelector('[data-sidebar="menu-button"]')!;
+  expect(trigger()).not.toHaveAttribute("data-state");
+  rerender(view(false));
+  expect(trigger()).toHaveAccessibleName("Projects");
+  await waitFor(() =>
+    expect(trigger()).toHaveAttribute("data-state", "closed"),
+  );
+  const user = userEvent.setup();
+  await user.tab();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Projects");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  vi.mocked(useIsMobile).mockReturnValue(true);
+  rerender(view(false));
+  expect(trigger()).not.toHaveAttribute("data-state");
 });

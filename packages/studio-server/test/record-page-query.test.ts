@@ -149,3 +149,67 @@ it("round trips numeric, null, and legacy string cursor values", async () => {
     });
   }
 });
+
+it("matches forward pagination from either end of a counted timestamp index", async () => {
+  await db
+    .prepare(
+      "CREATE TABLE studio_record_counts(tenant_id TEXT,object_name TEXT,active_count INTEGER)",
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO studio_record_counts VALUES('tenant','items',2507),('other','items',7)",
+    )
+    .run();
+  await db.prepare("DELETE FROM record_page_test").run();
+  await db
+    .prepare(
+      `WITH RECURSIVE n(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2507
+  ) INSERT INTO record_page_test SELECT printf('%04d',i),'tenant',i/17 FROM n`,
+    )
+    .run();
+  await db
+    .prepare("INSERT INTO record_page_test VALUES('other','other',0)")
+    .run();
+  await db
+    .prepare(
+      "CREATE INDEX record_page_order ON record_page_test(tenant_id,sort_value DESC,id ASC)",
+    )
+    .run();
+  const expected = await ids(
+    "SELECT id FROM record_page_test WHERE tenant_id=? ORDER BY sort_value DESC,id ASC",
+    ["tenant"],
+  );
+  for (const offset of [0, 1000, 1240, 1241, 2000, 2475, 2500, 2507, 2525]) {
+    const options = {
+      source: "record_page_test",
+      where: "tenant_id=?",
+      args: ["tenant"],
+      sortSql: "sort_value",
+      sortName: "updated_at",
+      order: "DESC" as const,
+      perPage: 25,
+      offset,
+    };
+    const page = buildRecordPageSelection({
+      ...options,
+      activeCollection: { tenant: "tenant", object: "items" },
+    });
+    const actual = await ids(
+      `SELECT r.id FROM (${page.sql}) p CROSS JOIN record_page_test r WHERE r.id=p.id ORDER BY r.sort_value DESC,r.id ASC`,
+      page.bindings,
+    );
+    expect(actual).toEqual(expected.slice(offset, offset + 26));
+    if (offset === 2475) {
+      const result = await db
+        .prepare(page.sql)
+        .bind(...page.bindings)
+        .all();
+      expect(result.meta.rows_read).toBeLessThan(250);
+    }
+    expect(buildRecordPageSelection(options).sql).not.toContain(
+      "studio_record_counts",
+    );
+  }
+});

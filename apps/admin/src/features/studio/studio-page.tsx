@@ -1,6 +1,6 @@
 import { OfficeAvailabilityProvider } from "@/features/office-settings/office-availability";
 import { useMessages } from "@/i18n/core";
-import { automationMessages } from "@/i18n/locales/automation";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 import {
   lazy,
   Suspense,
@@ -23,6 +23,7 @@ import { parseStudioPluginPath } from "@savia/studio-shared/plugin-screens";
 import type { AppServices } from "@/app-services";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
 import {
+  cachedTenantWorkspaces,
   invalidateTenantWorkspaces,
   notifyStudioTenantsChanged,
 } from "@/api/tenant-workspaces-client";
@@ -51,10 +52,14 @@ import {
   selectStudioTenant,
   type StudioTenant,
 } from "./studio-tenants";
-import { setStudioRuntime } from "@/features/studio-engine/runtime";
+import {
+  setStudioRuntime,
+  STUDIO_TOPICS,
+} from "@/features/studio-engine/runtime";
 import {
   getStudioQueryClient,
   clearStudioQueryCache,
+  clearStudioTenant,
   pruneStudioQueryCache,
   setStudioQueryOwner,
   studioCacheOwner,
@@ -63,16 +68,18 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import type { QueryClient } from "@tanstack/react-query";
 import { LocalSyncStatus } from "@/local-data/sync-status";
 import type { LocalWorkspace } from "@/local-data/workspaces";
-import { loadStudioEngine } from "@/route-modules";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
+import { StudioRoot } from "@/route-pages";
 import "./embedded.css";
 
 const DashboardBuilder = lazy(
   () => import("../studio-engine/dashboard-builder"),
 );
-const StudioRoot = lazy(loadStudioEngine);
 const PluginProjectWorkspace = lazy(
   () => import("@/features/studio-engine/plugin-project-workspace"),
 );
+
+let unverifiedMount = 0;
 
 export function StudioPage({
   services,
@@ -81,7 +88,7 @@ export function StudioPage({
   services: AppServices;
   pluginStudio?: boolean;
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
   const isMobile = useIsMobile();
   const location = useLocation();
   const { canAccess, isPending } = useCanAccess({
@@ -101,11 +108,24 @@ export function StudioPage({
         : undefined,
     [canAccess, isPending, readsPaused, services, sessionGeneration],
   );
-  const [catalog, setCatalog] = useState<{
-    scope: NonNullable<typeof scope>;
-    tenants: StudioTenant[];
-    error?: string;
-  }>();
+  const [catalog, setCatalog] = useState<
+    | {
+        scope: NonNullable<typeof scope>;
+        tenants: StudioTenant[];
+        error?: string;
+        source?: StudioTenant[];
+      }
+    | undefined
+  >(() => {
+    if (!scope) return;
+    const cached = cachedTenantWorkspaces(scope.services.apiClient);
+    if (cached)
+      return {
+        scope,
+        tenants: operationalStudioTenants(cached),
+        source: cached,
+      };
+  });
   const [refreshingScope, setRefreshingScope] = useState<typeof scope>();
   const current = catalog?.scope === scope ? catalog : undefined;
   const tenants = current?.tenants ?? [];
@@ -117,30 +137,18 @@ export function StudioPage({
     if (!scope) return;
     const { services, sessionGeneration } = scope;
     let active = true;
-    let knownTenantKeys: Set<string> | undefined;
+    let knownTenantKeys = current
+      ? new Set(current.tenants.map((tenant) => tenant.id))
+      : undefined;
     const isCurrent = () =>
       active &&
       !getSessionReadsPaused() &&
       sessionGeneration === getSessionGeneration();
-    try {
-      void services.authSession
-        .getIdentity?.()
-        .then((identity) => {
-          if (!isCurrent()) return;
-          const id = (identity as { id?: unknown } | undefined)?.id;
-          setStudioQueryOwner(
-            studioCacheOwner(window.location.origin, String(id ?? "anon")),
-          );
-        })
-        .catch(() => undefined);
-    } catch {
-      /* Tests may not provide an auth session. */
-    }
     let request = 0;
     const refresh = () => {
       if (!isCurrent()) return;
       const revision = ++request;
-      setRefreshingScope(scope);
+      if (request > 1 || knownTenantKeys) setRefreshingScope(scope);
       void listStudioTenants(services)
         .then((result) => {
           if (!isCurrent() || revision !== request) return;
@@ -174,7 +182,11 @@ export function StudioPage({
             setRefreshingScope(undefined);
         });
     };
-    refresh();
+    if (
+      !current?.source ||
+      current.source !== cachedTenantWorkspaces(services.apiClient)
+    )
+      refresh();
     window.addEventListener(STUDIO_TENANTS_CHANGED, refresh);
     return () => {
       active = false;
@@ -428,6 +440,19 @@ export function PluginStudioPage({ services }: { services: AppServices }) {
   return <StudioPage services={services} pluginStudio />;
 }
 
+// The authorized workspace outlives both the replica and engine loaders.
+// Keep its topics stable across those commits. The engine bridge owns
+// catch-up and invalidation once the query client is ready.
+function StudioRoom({ tenantId }: { tenantId: number }) {
+  useRealtimeTopics({
+    topics: STUDIO_TOPICS,
+    waitForRoute: true,
+    tenantId,
+    enabled: tenantId > 0,
+  });
+  return null;
+}
+
 function StudioWorkspace({
   services,
   tenant,
@@ -449,7 +474,7 @@ function StudioWorkspace({
   onPluginSourceOpened?: () => void;
   onNavigate: (query: string, replace?: boolean) => void;
 }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
 
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
@@ -470,42 +495,35 @@ function StudioWorkspace({
       !getSessionReadsPaused() &&
       sessionGeneration === getSessionGeneration();
     let opened: LocalWorkspace | undefined;
-    // El propietario aísla usuarios: si cambia, la caché se vacía.
-    // Se resuelve junto a la apertura del espacio local para no bloquear
-    // el regreso con una pantalla de carga adicional.
-    try {
-      const identityPromise = (
-        services as {
-          authSession?: { getIdentity?: () => Promise<unknown> };
-        }
-      ).authSession?.getIdentity?.();
-      if (!identityPromise) {
-        setStudioClient(() => getStudioQueryClient(tenant.id, "anon"));
-      } else {
-        void identityPromise
-          .then((identity) => {
-            if (!isCurrent()) return;
-            const id = (identity as { id?: unknown }).id;
-            const owner = studioCacheOwner(
-              window.location.origin,
-              String(id ?? "anon"),
-            );
-            setStudioQueryOwner(owner);
-            setStudioClient(() => getStudioQueryClient(tenant.id, owner));
-          })
-          .catch(() => {
-            if (!isCurrent()) return;
-            setStudioClient(() => getStudioQueryClient(tenant.id, "anon"));
-          });
-      }
-    } catch {
-      setStudioClient(() => getStudioQueryClient(tenant.id, "anon"));
-    }
+    const selectClient = (
+      id: string | number | undefined,
+      local?: LocalWorkspace,
+    ) => {
+      if (!isCurrent()) return;
+      const key =
+        id != null
+          ? studioCacheOwner(window.location.origin, String(id))
+          : `unverified:${sessionGeneration}:${++unverifiedMount}`;
+      setStudioQueryOwner(key);
+      if (local?.authorizationErrorOnOpen) clearStudioTenant(tenant.id, key);
+      setStudioClient(getStudioQueryClient(tenant.id, key, local?.scope));
+    };
     const install = (local?: LocalWorkspace) => {
       if (!isCurrent()) {
         local?.close();
         return;
       }
+      // Use the identity that authorized this exact replica. Standalone
+      // transports have no replica and must verify the owner separately.
+      if (local?.principalId != null) selectClient(local.principalId, local);
+      else
+        void (async () => {
+          try {
+            return (await services.authSession?.getIdentity?.())?.id;
+          } catch {
+            return undefined;
+          }
+        })().then(selectClient);
       opened = local;
       setStudioRuntime({
         embedded: true,
@@ -557,7 +575,7 @@ function StudioWorkspace({
       opened?.close();
       setStudioRuntime({ embedded: false });
     };
-  }, [transport, pluginStudio, sessionGeneration]);
+  }, [transport, pluginStudio, sessionGeneration, services, tenant.id]);
   if (startupError)
     return (
       <div role="alert" className="p-4 text-sm text-destructive">
@@ -565,38 +583,48 @@ function StudioWorkspace({
         {t("Recarga para reintentar. No se guardaron cambios localmente.")}
       </div>
     );
-  if (readyTransport !== transport || !studioClient)
-    return <RouteLoading variant="screens" />;
   return (
-    <div
-      className={
-        pluginStudio
-          ? "-mx-3 -mb-6 flex min-h-0 min-w-0 flex-1 flex-col sm:-mx-4"
-          : "min-w-0 w-full"
-      }
-      title={pluginStudio ? undefined : t("Studio")}
-    >
-      {workspace && <LocalSyncStatus workspace={workspace} />}
-      {pluginStudio ? (
-        <Suspense fallback={<RouteLoading variant="screens" />}>
-          <PluginProjectWorkspace
-            tenantId={tenant.tenantId}
-            source={pluginSource}
-            onSourceOpened={onPluginSourceOpened}
-            onClose={onExitPluginStudio ?? (() => {})}
-            onPublished={() => {}}
-          />
-        </Suspense>
+    <>
+      {!pluginStudio && <StudioRoom tenantId={tenant.tenantId} />}
+      {readyTransport !== transport || !studioClient ? (
+        <RouteLoading variant="screens" />
       ) : (
-        <Suspense fallback={<RouteLoading variant="screens" />}>
-          <OfficeAvailabilityProvider
-            apiClient={services.apiClient}
-            tenantId={tenant.tenantId}
-          >
-            <StudioRoot embedded search={query} queryClient={studioClient} />
-          </OfficeAvailabilityProvider>
-        </Suspense>
+        <div
+          className={
+            pluginStudio
+              ? "-mx-3 -mb-6 flex min-h-0 min-w-0 flex-1 flex-col sm:-mx-4"
+              : "min-w-0 w-full"
+          }
+          title={pluginStudio ? undefined : t("Studio")}
+        >
+          <LocalSyncStatus workspace={workspace}>
+            {pluginStudio ? (
+              <Suspense fallback={<RouteLoading variant="screens" />}>
+                <PluginProjectWorkspace
+                  tenantId={tenant.tenantId}
+                  source={pluginSource}
+                  onSourceOpened={onPluginSourceOpened}
+                  onClose={onExitPluginStudio ?? (() => {})}
+                  onPublished={() => {}}
+                />
+              </Suspense>
+            ) : (
+              <Suspense fallback={<RouteLoading variant="screens" />}>
+                <OfficeAvailabilityProvider
+                  apiClient={services.apiClient}
+                  tenantId={tenant.tenantId}
+                >
+                  <StudioRoot
+                    embedded
+                    search={query}
+                    queryClient={studioClient}
+                  />
+                </OfficeAvailabilityProvider>
+              </Suspense>
+            )}
+          </LocalSyncStatus>
+        </div>
       )}
-    </div>
+    </>
   );
 }
