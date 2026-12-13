@@ -242,3 +242,27 @@ it("does not apply a pending scope choice after navigation supersedes it", async
     screen.getByRole("link", { name: "Leave Savia Request" }),
   ).toHaveAttribute("href", "/bookings");
 });
+
+it("drops the prior tenant's history search even when the flow ID matches", async () => {
+  const get = vi.fn(async (raw: string) => {
+    const path = raw.split("?")[0];
+    const current = flow(
+      raw.includes("tenant=tenant%3A99") ? "Autos B" : "Autos A",
+    );
+    if (path.endsWith("/flows")) return [summary(current)];
+    if (path.endsWith("/folders") || path.endsWith("/runs")) return [];
+    if (path.endsWith("/flows/autos")) return current;
+    throw Error("Unexpected read");
+  });
+  const user = userEvent.setup();
+  render(<ScopeSwitchWorkspace get={get} put={vi.fn()} />);
+  await user.click(await screen.findByRole("tab", { name: "Historial" }));
+  await user.type(screen.getByRole("searchbox"), "scope-A");
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    "tenant:99",
+  );
+  await screen.findByRole("heading", { name: "Autos B" });
+  await user.click(screen.getByRole("tab", { name: "Historial" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("");
+});

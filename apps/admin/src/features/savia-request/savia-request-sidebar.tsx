@@ -4,17 +4,23 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
 } from "react";
+import { useLocation } from "react-router-dom";
 import {
   ChevronRight,
   FileCode2,
+  CheckCircle2,
+  CircleX,
+  Clock3,
   Folder,
   FolderOpen,
   FolderPlus,
   KeyRound,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,6 +58,19 @@ function normalize(value: string) {
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
     .toLocaleLowerCase();
+}
+
+function matchesQuery(value: string, terms: string[]) {
+  if (!terms.length) return true;
+  const normalized = normalize(value);
+  return terms.every((term) => normalized.includes(term));
+}
+
+function countTreeFolders(node: FolderNode): number {
+  return node.children.reduce(
+    (count, child) => count + 1 + countTreeFolders(child),
+    0,
+  );
 }
 
 function buildTree(folders: string[], flows: FlowSummary[]) {
@@ -105,6 +124,7 @@ export function SaviaRequestSidebar({
   nested?: boolean;
   onNavigate?(): void;
 }) {
+  const location = useLocation();
   const {
     active,
     api,
@@ -115,6 +135,7 @@ export function SaviaRequestSidebar({
     folders,
     refreshNavigation,
     selectFlow,
+    updateDraft,
     openSecrets,
     view,
   } = useSaviaRequestWorkspace();
@@ -124,6 +145,21 @@ export function SaviaRequestSidebar({
     [api, sessionGeneration],
   );
   const currentFolderScope = useRef<typeof folderScope | null>(null);
+  const currentWorkspace = useRef<{
+    scope: typeof folderScope;
+    flow: typeof flow;
+  } | null>(null);
+  const draggedFlowId = useRef<string | null>(null);
+  const [moveStatus, setMoveStatus] = useState("");
+  type PendingMove = {
+    scope: typeof folderScope;
+    id: string;
+    destination: string;
+    name: string;
+    sourceFlowId: string | null;
+    armed: boolean;
+  };
+  const [pendingMove, setPendingMove] = useState<PendingMove>();
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   type FolderForm = {
@@ -140,38 +176,57 @@ export function SaviaRequestSidebar({
     active,
   );
   const normalizedQuery = normalize(query.trim());
+  const queryTerms = useMemo(
+    () => normalizedQuery.split(/\s+/).filter(Boolean),
+    [normalizedQuery],
+  );
   const filteredFlows = useMemo(
     () =>
-      flows.filter((candidate) =>
-        normalizedQuery.length === 0
-          ? true
-          : normalize(
-              `${candidate.name} ${candidate.folderPath ?? ""}`,
-            ).includes(normalizedQuery),
-      ),
-    [flows, normalizedQuery],
+      queryTerms.length
+        ? flows.filter((candidate) =>
+            matchesQuery(
+              [
+                candidate.name,
+                candidate.id,
+                candidate.folderPath,
+                ...candidate.steps.map((step) => `${step.method} ${step.name}`),
+              ].join(" "),
+              queryTerms,
+            ),
+          )
+        : flows,
+    [flows, queryTerms],
   );
   const visibleFolders = useMemo(
     () =>
-      normalizedQuery.length === 0
+      queryTerms.length === 0
         ? folders
-        : folders.filter((path) => normalize(path).includes(normalizedQuery)),
-    [folders, normalizedQuery],
+        : folders.filter((path) => matchesQuery(path, queryTerms)),
+    [folders, queryTerms],
   );
   const tree = useMemo(
     () => buildTree(visibleFolders, filteredFlows),
     [filteredFlows, visibleFolders],
   );
+  const resultFolderCount = normalizedQuery ? countTreeFolders(tree) : 0;
 
   useLayoutEffect(() => {
     currentFolderScope.current = folderScope;
+    currentWorkspace.current = { scope: folderScope, flow };
     setFolderForm(undefined);
+    setPendingMove(undefined);
     setQuery("");
     setExpanded(new Set());
     return () => {
       currentFolderScope.current = null;
+      currentWorkspace.current = null;
+      draggedFlowId.current = null;
     };
   }, [folderScope]);
+
+  useLayoutEffect(() => {
+    currentWorkspace.current = { scope: folderScope, flow };
+  }, [flow, folderScope]);
 
   useEffect(() => {
     if (!flow) return;
@@ -181,6 +236,49 @@ export function SaviaRequestSidebar({
       return next;
     });
   }, [flow]);
+
+  useEffect(() => {
+    if (!pendingMove?.armed) return;
+    const isCurrent =
+      pendingMove.scope === folderScope &&
+      currentFolderScope.current === folderScope &&
+      sessionGeneration === getSessionGeneration();
+    if (!isCurrent) {
+      setPendingMove(undefined);
+      return;
+    }
+    if (flow?.id === pendingMove.id && !busy) {
+      updateDraft({
+        ...flow,
+        folderPath: pendingMove.destination || undefined,
+      });
+      setMoveStatus(
+        `Se movió «${pendingMove.name}» a ${pendingMove.destination ? `«${pendingMove.destination}»` : "la raíz"}. Guarda los cambios del flow para conservarlo.`,
+      );
+      setPendingMove(undefined);
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    const routeFlowId = params.get("flow");
+    const routeView = params.get("view");
+    if (
+      !busy &&
+      (error ||
+        (routeFlowId !== pendingMove.id &&
+          routeFlowId !== pendingMove.sourceFlowId) ||
+        (routeView && routeView !== "flow"))
+    )
+      setPendingMove(undefined);
+  }, [
+    busy,
+    error,
+    flow,
+    folderScope,
+    location.search,
+    pendingMove,
+    sessionGeneration,
+    updateDraft,
+  ]);
 
   if (!active) return null;
 
@@ -199,6 +297,61 @@ export function SaviaRequestSidebar({
       else next.add(path);
       return next;
     });
+  const moveFlow = async (id: string, destination: string) => {
+    const isCurrent = () =>
+      currentFolderScope.current === folderScope &&
+      sessionGeneration === getSessionGeneration();
+    if (!isCurrent() || busy) return;
+    const candidate = flows.find((item) => item.id === id);
+    if (!candidate || (candidate.folderPath ?? "") === destination) return;
+    const applyMove = (selected: NonNullable<typeof flow>) => {
+      if (!isCurrent() || currentWorkspace.current?.scope !== folderScope)
+        return;
+      if (currentWorkspace.current.flow?.id !== id || selected.id !== id)
+        return;
+      updateDraft({ ...selected, folderPath: destination || undefined });
+      setMoveStatus(
+        `Se movió «${candidate.name}» a ${destination ? `«${destination}»` : "la raíz"}. Guarda los cambios del flow para conservarlo.`,
+      );
+    };
+    const selected = currentWorkspace.current?.flow;
+    if (selected?.id === id) {
+      if (busy) return;
+      applyMove(selected);
+      return;
+    }
+    setPendingMove({
+      scope: folderScope,
+      id,
+      destination,
+      name: candidate.name,
+      sourceFlowId: new URLSearchParams(location.search).get("flow"),
+      armed: false,
+    });
+    try {
+      await selectFlow(id, 0);
+      if (!isCurrent()) {
+        setPendingMove(undefined);
+        return;
+      }
+      setPendingMove((pending) =>
+        pending?.scope === folderScope && pending.id === id
+          ? { ...pending, armed: true }
+          : pending,
+      );
+    } catch {
+      setPendingMove(undefined);
+    }
+  };
+  const dropOnFolder = (event: DragEvent, path: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const id =
+      event.dataTransfer.getData("application/x-savia-request-flow") ||
+      draggedFlowId.current;
+    draggedFlowId.current = null;
+    if (id) void moveFlow(id, path);
+  };
   const createFolder = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const isCurrent = () =>
@@ -317,13 +470,49 @@ export function SaviaRequestSidebar({
             />
             <SidebarInput
               aria-label="Buscar flows"
-              className="h-8 py-1 pr-2 pl-7 text-xs"
+              aria-describedby="savia-flow-search-status"
+              className="h-8 py-1 pr-8 pl-7 text-xs"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Buscar flows"
               type="search"
               value={query}
             />
+            {query ? (
+              <Button
+                aria-label="Limpiar búsqueda"
+                className="absolute top-1/2 right-1 size-6 -translate-y-1/2 text-muted-foreground"
+                onClick={() => setQuery("")}
+                size="icon"
+                type="button"
+                variant="ghost"
+              >
+                <X aria-hidden="true" className="size-3.5" />
+              </Button>
+            ) : null}
           </div>
+          <p
+            className={
+              normalizedQuery
+                ? "px-2 py-1 text-xs text-muted-foreground"
+                : "sr-only"
+            }
+            id="savia-flow-search-status"
+            role="status"
+            aria-live="polite"
+          >
+            {query.trim()
+              ? `${filteredFlows.length} ${filteredFlows.length === 1 ? "flow" : "flows"}, ${resultFolderCount} ${resultFolderCount === 1 ? "carpeta" : "carpetas"}`
+              : "Busca por nombre, identificador del flow, carpeta, paso o método HTTP."}
+          </p>
+          <p aria-live="polite" className="sr-only">
+            {moveStatus}
+          </p>
           {form ? (
             <form className="mb-2 grid gap-1.5" onSubmit={createFolder}>
               <SidebarInput
@@ -371,7 +560,7 @@ export function SaviaRequestSidebar({
           ) : tree.flows.length === 0 && tree.children.length === 0 ? (
             <p className="px-2 py-3 text-xs leading-5 text-muted-foreground">
               {query.trim()
-                ? "No encontramos flows con ese nombre."
+                ? "No encontramos resultados. Prueba con otras palabras."
                 : "No hay flows todavía."}
             </p>
           ) : (
@@ -381,16 +570,29 @@ export function SaviaRequestSidebar({
                   flow={item}
                   key={item.id}
                   onSelect={select}
+                  onDragStart={(id) => {
+                    draggedFlowId.current = id;
+                  }}
+                  onDragEnd={() => {
+                    draggedFlowId.current = null;
+                  }}
                   selected={view === "flow" && flow?.id === item.id}
                 />
               ))}
               {tree.children.map((node) => (
                 <FolderBranch
                   expanded={expanded}
-                  forceExpanded={normalizedQuery.length > 0}
+                  forceExpanded={queryTerms.length > 0}
                   key={node.path}
                   node={node}
                   onRemove={removeFolder}
+                  onDrop={dropOnFolder}
+                  onDragStart={(id) => {
+                    draggedFlowId.current = id;
+                  }}
+                  onDragEnd={() => {
+                    draggedFlowId.current = null;
+                  }}
                   onSelect={select}
                   onToggle={toggle}
                   selectedFlowId={view === "flow" ? flow?.id : undefined}
@@ -437,6 +639,9 @@ function FolderBranch({
   onToggle,
   onSelect,
   onRemove,
+  onDrop,
+  onDragStart,
+  onDragEnd,
 }: {
   node: FolderNode;
   expanded: Set<string>;
@@ -445,6 +650,9 @@ function FolderBranch({
   onToggle(path: string): void;
   onSelect(id: string): Promise<void>;
   onRemove(path: string): void;
+  onDrop(event: DragEvent, path: string): void;
+  onDragStart(id: string): void;
+  onDragEnd(): void;
 }) {
   const open = forceExpanded || expanded.has(node.path);
   return (
@@ -452,6 +660,11 @@ function FolderBranch({
       <SidebarMenuButton
         aria-expanded={open}
         className="h-8"
+        onDragOver={(event) => {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }}
+        onDrop={(event) => onDrop(event, node.path)}
         onClick={() => onToggle(node.path)}
         type="button"
       >
@@ -482,6 +695,8 @@ function FolderBranch({
               flow={flow}
               key={flow.id}
               onSelect={onSelect}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
               selected={selectedFlowId === flow.id}
             />
           ))}
@@ -492,6 +707,9 @@ function FolderBranch({
               key={child.path}
               node={child}
               onRemove={onRemove}
+              onDrop={onDrop}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
               onSelect={onSelect}
               onToggle={onToggle}
               selectedFlowId={selectedFlowId}
@@ -507,21 +725,69 @@ function FlowButton({
   flow,
   selected,
   onSelect,
+  onDragStart,
+  onDragEnd,
 }: {
   flow: FlowSummary;
   selected: boolean;
   onSelect(id: string): Promise<void>;
+  onDragStart(id: string): void;
+  onDragEnd(): void;
 }) {
+  const last = flow.lastRun;
+  const Icon = !last
+    ? FileCode2
+    : last.status === "success"
+      ? CheckCircle2
+      : last.status === "failed"
+        ? CircleX
+        : Clock3;
+  const hint = last
+    ? [
+        last.mode === "mock" ? "Simulación" : "Real",
+        last.status === "success"
+          ? "completada"
+          : last.status === "failed"
+            ? "fallida"
+            : last.status === "cancelled"
+              ? "cancelada"
+              : "en curso",
+        new Date(last.createdAt).toLocaleString("es-CO"),
+      ].join(" · ")
+    : "Sin ejecuciones";
   return (
     <SidebarMenuSubItem>
       <SidebarMenuButton
+        title={hint}
+        aria-description={hint}
         aria-current={selected ? "page" : undefined}
         className="h-auto min-h-8 py-1.5"
+        draggable
+        onDragStart={(event) => {
+          onDragStart(flow.id);
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData(
+            "application/x-savia-request-flow",
+            flow.id,
+          );
+          event.dataTransfer.setData("text/plain", flow.id);
+        }}
+        onDragEnd={onDragEnd}
         isActive={selected}
         onClick={() => void onSelect(flow.id)}
         type="button"
       >
-        <FileCode2 className="size-3.5 shrink-0" />
+        <Icon
+          aria-hidden
+          className={
+            "size-3.5 shrink-0 " +
+            (last?.status === "failed"
+              ? "text-destructive"
+              : last?.status === "success"
+                ? "text-emerald-700 dark:text-emerald-300"
+                : "text-muted-foreground")
+          }
+        />
         <span className="min-w-0 flex-1 truncate text-left">{flow.name}</span>
         <span
           aria-hidden="true"

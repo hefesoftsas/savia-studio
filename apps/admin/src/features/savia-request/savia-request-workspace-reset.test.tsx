@@ -110,7 +110,7 @@ function renderScopedWorkspace(flow = autos, otherFlow?: RequestFlow) {
     return {};
   });
   const put = vi.fn().mockResolvedValue({ ok: true });
-  const request = vi.fn(async () => {
+  const request = vi.fn(async (_path: string, _init: RequestInit) => {
     storedFlow = {
       ...storedFlow,
       variables: storedFlow.variables.map((variable) => ({
@@ -127,7 +127,10 @@ function renderScopedWorkspace(flow = autos, otherFlow?: RequestFlow) {
       put,
       post,
       delete: vi.fn(),
-      request,
+      request: (path: string, init: RequestInit) =>
+        path.includes("/workspace/")
+          ? Promise.resolve({ value: null })
+          : request(path, init),
     },
     requestResults: { read: vi.fn() },
   } as unknown as AppServices;
@@ -222,7 +225,12 @@ describe("SaviaRequestWorkspace tenant reset", () => {
       }),
     );
     expect(input).toHaveTextContent("LOCAL");
-    await user.click(screen.getByRole("button", { name: "Restablecer" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Restablecer" }),
+    );
     failCatalog = true;
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
@@ -261,7 +269,12 @@ describe("SaviaRequestWorkspace tenant reset", () => {
     });
 
     await screen.findByRole("heading", { name: "Autos" });
-    await user.click(screen.getByRole("button", { name: "Restablecer" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Restablecer" }),
+    );
     failDetail = true;
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
@@ -290,7 +303,12 @@ describe("SaviaRequestWorkspace tenant reset", () => {
     const { post } = renderScopedWorkspace();
 
     expect(await screen.findByText("Personalizado")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Restablecer" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Restablecer" }),
+    );
     const dialog = await screen.findByRole("dialog", {
       name: "Restablecer flow",
     });
@@ -482,12 +500,14 @@ describe("SaviaRequestWorkspace tenant reset", () => {
     });
 
     await screen.findByRole("heading", { name: "Autos" });
+    await user.click(
+      screen.getByRole("button", { name: "Más acciones del flow" }),
+    );
     expect(
-      screen.queryByRole("button", { name: "Restablecer" }),
+      screen.queryByRole("menuitem", { name: "Restablecer" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getAllByRole("button", { name: "Eliminar" })[0],
-    ).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: "Eliminar" })).toBeEnabled();
+    await user.keyboard("{Escape}");
     await user.click(screen.getByRole("tab", { name: "Variables" }));
     expect(
       screen.queryByRole("button", { name: "Restablecer endpoint" }),

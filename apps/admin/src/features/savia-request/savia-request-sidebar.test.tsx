@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -71,10 +72,12 @@ function renderSidebar({
     "Cotizaciones/Propiedades",
   ],
   flowReadError,
+  flowDetailReadError,
 }: {
   initialFlows?: RequestFlow[];
   initialFolders?: string[];
   flowReadError?: Error;
+  flowDetailReadError?: { id: string; error: Error };
 } = {}) {
   let flows = [...initialFlows];
   let folders = [...initialFolders];
@@ -91,6 +94,11 @@ function renderSidebar({
     if (path.endsWith("/folders")) {
       return folders;
     }
+    if (
+      flowDetailReadError &&
+      path.endsWith(`/flows/${flowDetailReadError.id}`)
+    )
+      throw flowDetailReadError.error;
     if (path.endsWith("/flows/autos")) return autos;
     if (path.endsWith("/flows/hogar")) return hogar;
     throw new Error(`Ruta inesperada: ${path}`);
@@ -110,6 +118,7 @@ function renderSidebar({
     );
     return { ok: true };
   });
+  const put = vi.fn(async () => ({ ok: true }));
   render(
     <SidebarProvider>
       <MemoryRouter initialEntries={["/savia-request?flow=autos&step=0"]}>
@@ -119,7 +128,7 @@ function renderSidebar({
               apiClient: requestClientFixture({
                 get,
                 post,
-                put: vi.fn(),
+                put,
                 request,
               }),
             } as unknown as AppServices
@@ -133,7 +142,17 @@ function renderSidebar({
       </MemoryRouter>
     </SidebarProvider>,
   );
-  return { get, post, request };
+  return { get, post, put, request };
+}
+
+function transferData(flowId: string) {
+  return {
+    effectAllowed: "move",
+    dropEffect: "move",
+    setData: vi.fn(),
+    getData: (type: string) =>
+      type === "application/x-savia-request-flow" ? flowId : "",
+  };
 }
 
 afterEach(() => {
@@ -158,9 +177,67 @@ describe("SaviaRequestSidebar", () => {
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Hogar" }));
 
-    expect(await screen.findByTestId("selection")).toHaveTextContent(
-      "?flow=hogar&step=0",
+    await waitFor(() =>
+      expect(screen.getByTestId("selection")).toHaveTextContent(
+        "?flow=hogar&step=0",
+      ),
     );
+  });
+
+  it("matches search terms in any order and offers keyboard clearing and empty feedback", async () => {
+    const user = userEvent.setup();
+    renderSidebar();
+    const search = await screen.findByRole("searchbox", {
+      name: "Buscar flows",
+    });
+
+    await user.type(search, "auto cotizar post");
+    expect(
+      screen.getAllByRole("button", { name: "Autos" }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("button", { name: "Hogar" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Flows de Savia Request" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("1 flow, 2 carpetas");
+
+    await user.clear(search);
+    await user.type(search, "no existe");
+    expect(
+      screen.getByText("No encontramos resultados. Prueba con otras palabras."),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Flows de Savia Request" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("0 flows, 0 carpetas");
+
+    await user.keyboard("{Escape}");
+    expect(search).toHaveValue("");
+    expect(
+      screen.queryByText(
+        "No encontramos resultados. Prueba con otras palabras.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears search with its labeled button", async () => {
+    const user = userEvent.setup();
+    renderSidebar();
+    const search = await screen.findByRole("searchbox", {
+      name: "Buscar flows",
+    });
+    await user.type(search, "hogar");
+    await user.click(screen.getByRole("button", { name: "Limpiar búsqueda" }));
+
+    expect(search).toHaveValue("");
+    expect(
+      screen.getAllByRole("button", { name: "Autos" }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Propiedades" })).toBeVisible();
   });
 
   it("keeps folder expansion out of browser storage", async () => {
@@ -191,6 +268,107 @@ describe("SaviaRequestSidebar", () => {
       path: "Cotizaciones/Nuevos",
     });
     expect(await screen.findByRole("button", { name: "Nuevos" })).toBeVisible();
+  });
+
+  it("moves the selected flow into a folder as a draft and explains that it needs saving", async () => {
+    renderSidebar();
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("button", { name: "Autos" })
+          .some((button) => button.getAttribute("aria-current") === "page"),
+      ).toBe(true),
+    );
+    const dataTransfer = transferData("autos");
+    const autosFlow = screen
+      .getAllByRole("button", { name: "Autos" })
+      .find((button) => button.getAttribute("aria-current") === "page")!;
+    fireEvent.dragStart(autosFlow, { dataTransfer });
+    fireEvent.dragOver(screen.getByRole("button", { name: "Propiedades" }), {
+      dataTransfer,
+    });
+    fireEvent.drop(screen.getByRole("button", { name: "Propiedades" }), {
+      dataTransfer,
+    });
+
+    expect(
+      await screen.findByText(
+        "Se movió «Autos» a «Cotizaciones/Propiedades». Guarda los cambios del flow para conservarlo.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("selects a dragged nonselected flow before applying its folder draft", async () => {
+    const user = userEvent.setup();
+    renderSidebar();
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("button", { name: "Autos" })
+          .some((button) => button.getAttribute("aria-current") === "page"),
+      ).toBe(true),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Propiedades" }),
+    );
+    const hogarButton = await screen.findByRole("button", { name: "Hogar" });
+    const dataTransfer = transferData("hogar");
+    fireEvent.dragStart(hogarButton, { dataTransfer });
+    const autosFolder = screen
+      .getAllByRole("button", { name: "Autos" })
+      .find((button) => button.hasAttribute("aria-expanded"))!;
+    fireEvent.drop(autosFolder, {
+      dataTransfer,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("selection")).toHaveTextContent(
+        "?flow=hogar&step=0",
+      );
+    });
+    expect(
+      await screen.findByText(
+        "Se movió «Hogar» a «Cotizaciones/Autos». Guarda los cambios del flow para conservarlo.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("does not apply a move when loading the dragged flow fails", async () => {
+    const user = userEvent.setup();
+    const { get } = renderSidebar({
+      flowDetailReadError: {
+        id: "hogar",
+        error: new Error("Flow read interrupted"),
+      },
+    });
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("button", { name: "Autos" })
+          .some((button) => button.getAttribute("aria-current") === "page"),
+      ).toBe(true),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Propiedades" }),
+    );
+    const dataTransfer = transferData("hogar");
+    fireEvent.dragStart(await screen.findByRole("button", { name: "Hogar" }), {
+      dataTransfer,
+    });
+    const autosFolder = screen
+      .getAllByRole("button", { name: "Autos" })
+      .find((button) => button.hasAttribute("aria-expanded"))!;
+    fireEvent.drop(autosFolder, { dataTransfer });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("selection")).toHaveTextContent(
+        "?flow=hogar&step=0",
+      ),
+    );
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith("/v1/savia-request/api/flows/hogar"),
+    );
+    expect(screen.queryByText(/Se movió «Hogar»/)).not.toBeInTheDocument();
   });
 
   it("expands a new nested folder using the path returned by the server", async () => {

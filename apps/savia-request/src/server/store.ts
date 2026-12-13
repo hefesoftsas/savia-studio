@@ -15,7 +15,12 @@ const compiledSeed = seed as Flow | null;
 const compiledCatalog = catalog as unknown as Flow[];
 const bytes = (value: string) =>
   Uint8Array.from(atob(value), (x) => x.charCodeAt(0));
-const base64 = (value: Uint8Array) => btoa(String.fromCharCode(...value));
+const base64 = (value: Uint8Array) => {
+  let data = "";
+  for (let i = 0; i < value.length; i += 8192)
+    data += String.fromCharCode(...value.subarray(i, i + 8192));
+  return btoa(data);
+};
 async function key(env: Env) {
   return crypto.subtle.importKey(
     "raw",
@@ -1514,20 +1519,21 @@ export async function listRuns(
   env: Env,
   flowId: string,
   tenant = "",
+  offset = 0,
 ): Promise<Run[]> {
   const scope = scopeTenant(tenant);
   if (isPlatformTenant(scope)) {
     const rows = await env.DB.prepare(
-      "SELECT summary FROM flow_runs WHERE flow_id=? ORDER BY created_at DESC LIMIT 20",
+      "SELECT summary FROM flow_runs WHERE flow_id=? ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET ?",
     )
-      .bind(flowId)
+      .bind(flowId, offset)
       .all<{ summary: string }>();
     return rows.results.map((row) => JSON.parse(row.summary) as Run);
   }
   const rows = await env.DB.prepare(
-    "SELECT summary FROM tenant_flow_runs WHERE tenant_id=? AND flow_id=? ORDER BY created_at DESC LIMIT 20",
+    "SELECT summary FROM tenant_flow_runs WHERE tenant_id=? AND flow_id=? ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET ?",
   )
-    .bind(scope, flowId)
+    .bind(scope, flowId, offset)
     .all<{ summary: string }>();
   return rows.results.map((row) => JSON.parse(row.summary) as Run);
 }
@@ -1573,9 +1579,25 @@ export async function purgeTenant(
     ["bundles", "DELETE FROM tenant_bundles WHERE tenant_id=?"],
     ["bundleFlowStates", "DELETE FROM bundle_flow_state WHERE scope=?"],
     ["flows", "DELETE FROM tenant_flows WHERE tenant_id=?"],
+    ["connections", "DELETE FROM savia_request_connections WHERE tenant_id=?"],
   ];
   const results = await env.DB.batch([
     ...tables.map(([, sql]) => env.DB.prepare(sql).bind(scope)),
+    env.DB.prepare("DELETE FROM savia_request_private WHERE tenant_id=?").bind(
+      scope,
+    ),
+    env.DB.prepare(
+      "DELETE FROM savia_request_connectors WHERE tenant_id=?",
+    ).bind(scope),
+    ...[
+      "savia_request_monitor_snapshots",
+      "savia_request_contract_state",
+      "savia_request_contract_events",
+      "savia_request_provider_contract_state",
+      "savia_request_provider_contract_events",
+    ].map((table) =>
+      env.DB.prepare(`DELETE FROM ${table} WHERE tenant_id=?`).bind(scope),
+    ),
     ...prepareTenantCachePurge(env.DB, scope),
   ]);
   const purged = Object.fromEntries(
@@ -1585,6 +1607,13 @@ export async function purgeTenant(
 }
 
 export type AuditAction =
+  | "connector.button"
+  | "connector.publish"
+  | "connector.remove"
+  | "connector.execute"
+  | "connection.create"
+  | "connection.update"
+  | "connection.delete"
   | "flow.save"
   | "flow.delete"
   | "flow.duplicate"

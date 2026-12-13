@@ -213,3 +213,229 @@ describe("Savia request tenant scope", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+it("derives connector roles from the active membership and strips client-supplied employee and admin claims", async () => {
+  const fetch = vi.fn(async (request: Request) => {
+    expect(request.headers.get("x-savia-connector-roles")).toBe('["viewer"]');
+    expect(request.headers.has("x-savia-employee")).toBe(false);
+    expect(request.headers.has("x-savia-connector-admin")).toBe(false);
+    return Response.json({ ok: true });
+  });
+  const app = appFor(agencyMemberAuthenticator(), { fetch });
+  const init = {
+    method: "POST",
+    body: "{}",
+    headers: {
+      "content-type": "application/json",
+      "x-savia-connector-admin": "1",
+      "x-savia-employee": "unauthorized",
+      "x-savia-connector-roles": '["admin"]',
+    },
+  };
+  expect(
+    (
+      await app.request(
+        "/v1/savia-request/api/connectors/shared/actions/test?tenant=tenant:101",
+        init,
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await app.request(
+        "/v1/savia-request/api/connectors/shared?tenant=tenant:101",
+        { ...init, method: "PUT" },
+      )
+    ).status,
+  ).toBe(403);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("only exposes connector grant choices to administrators in their active tenant", async () => {
+  const fetch = vi.fn();
+  const url =
+    "/v1/savia-request/api/connectors/access-options?tenant=tenant:101";
+  expect(
+    (await appFor(agencyMemberAuthenticator(), { fetch }).request(url)).status,
+  ).toBe(403);
+  const response = await appFor(agencyAdministratorAuthenticator(), {
+    fetch,
+  }).request(url);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ roles: [], employees: [] });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("checks current execution owner and tenant before granting a workflow connector", async () => {
+  const { workflowRequestService } = await import("../src/workflows");
+  const { upsertPrincipal } = await import("../src/auth/identity-repository");
+  const principal = await upsertPrincipal(env.DB, {
+    issuer: "savia:better-auth",
+    subject: "workflow-test",
+    email: "workflow@test.example",
+    displayName: "Workflow",
+  });
+  await env.DB.prepare(
+    "INSERT INTO identity_tenant_membership(id,principal_id,tenant_id,role,is_active,created_at,updated_at) VALUES('job-admin',?,101,'tenant_admin',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+  )
+    .bind(principal.id)
+    .run();
+  const fetch = vi.fn(async (request: Request) =>
+    Response.json({
+      owner: request.headers.get("x-savia-actor"),
+      admin: request.headers.get("x-savia-connector-admin"),
+      job: request.headers.get("x-savia-workflow-execution"),
+      input: await request.json(),
+    }),
+  );
+  const service = workflowRequestService(env.DB, { fetch });
+  const send = (tenant: string) =>
+    service.fetch(
+      new Request(
+        "https://savia-request.internal/api/connectors/test/actions/lookup",
+        {
+          method: "POST",
+          headers: {
+            "x-savia-tenant": tenant,
+            "x-savia-actor": principal.id,
+            "x-savia-workflow-execution": "job-1",
+          },
+          body: "{}",
+        },
+      ),
+    );
+  expect((await send("tenant:999")).status).toBe(403);
+  expect(await (await send("tenant:101")).json()).toEqual({
+    owner: principal.id,
+    admin: "1",
+    job: "job-1",
+    input: {},
+  });
+  await env.DB.prepare(
+    "UPDATE identity_tenant_membership SET is_active=0 WHERE id='job-admin'",
+  ).run();
+  expect((await send("tenant:101")).status).toBe(403);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("binds connection management to the authenticated tenant and role", async () => {
+  const fetch = async (request: Request) =>
+    Response.json({
+      tenant: request.headers.get("x-savia-tenant"),
+      admin: request.headers.get("x-savia-connector-admin"),
+    });
+  for (const [auth, admin] of [
+    [agencyAdministratorAuthenticator(), "1"],
+    [agencyMemberAuthenticator(), null],
+  ] as const) {
+    const res = await appFor(auth, { fetch }).request(
+      "/v1/savia-request/api/connections?tenant=tenant:101",
+      {
+        headers: {
+          "x-savia-connector-admin": "1",
+          "x-savia-tenant": "tenant:999",
+        },
+      },
+    );
+    expect(await res.json()).toEqual({ tenant: "tenant:101", admin });
+  }
+});
+it.each(["savia_request", "savia_request_sync"])(
+  "identifies published %s workflows and forms in the connector tenant",
+  async (nodeType) => {
+    const type = nodeType.replaceAll("_", "-");
+    for (const tenant of ["tenant:101", "tenant:999"]) {
+      await env.DB.prepare(
+        "INSERT INTO workflows(workspace_id,id,name,definition,published_version,created_by) VALUES(?,?,?,'{}',?,'owner')",
+      )
+        .bind(tenant, type, type + "-" + tenant, type + "-v1")
+        .run();
+      await env.DB.prepare(
+        "INSERT INTO workflow_versions(workspace_id,id,workflow_id,definition,owner_id,revision) VALUES(?,?,?,?,'owner',1)",
+      )
+        .bind(
+          tenant,
+          type + "-v1",
+          type,
+          JSON.stringify({
+            nodes: [
+              {
+                type: nodeType,
+                flowId: type,
+                liveConnector: {
+                  id: nodeType === "savia_request" ? "crm" : "sync",
+                  revision: "r1",
+                },
+              },
+            ],
+          }),
+        )
+        .run();
+      await env.DB.prepare(
+        "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES(?,?,'Page',?)",
+      )
+        .bind(
+          tenant,
+          type + "_" + tenant.slice(7),
+          JSON.stringify({
+            studio: {
+              requestPage: { actions: [{ operationId: "execute_" + type }] },
+            },
+          }),
+        )
+        .run();
+    }
+    const deps = await appFor(agencyAdministratorAuthenticator(), {
+      fetch: () => Response.json({ connectors: [] }),
+    }).request(
+      "/v1/savia-request/api/connectors/dependencies/" +
+        type +
+        "?tenant=tenant:101",
+    );
+    expect(await deps.json()).toEqual({
+      connectors: [],
+      forms: [type + "_101"],
+      workflows: [
+        { id: type, name: type + "-tenant:101", draft: false, published: true },
+      ],
+      truncated: false,
+    });
+    const response = await appFor(agencyAdministratorAuthenticator(), {
+      fetch: () =>
+        Response.json({ revision: "r1", actions: [{ flowId: type }] }),
+    }).request(
+      "/v1/savia-request/api/connectors/" +
+        (nodeType === "savia_request" ? "crm" : "sync") +
+        "/changes?tenant=tenant:101",
+    );
+    expect(await response.json()).toMatchObject({
+      workflows: [type + "-tenant:101"],
+      forms: [type + "_101"],
+      truncated: false,
+    });
+  },
+);
+
+it("allows members to save only their private table shortcuts", async () => {
+  const fetch = vi.fn((request: Request) =>
+    Response.json({ actor: request.headers.get("x-savia-actor") }),
+  );
+  const app = appFor(agencyMemberAuthenticator(), { fetch });
+  for (const [key, status] of [
+    ["buttons%3Aclaims", 200],
+    ["draft%3Aclaims", 403],
+    ["canvas%3Aclaims", 403],
+    ["buttons%3Aclaims%2Fother", 403],
+  ] as const) {
+    const res = await app.request(
+      "/v1/savia-request/api/workspace/" + key + "?tenant=tenant:101",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: "[]",
+      },
+    );
+    expect(res.status).toBe(status);
+  }
+  expect(fetch).toHaveBeenCalledOnce();
+});

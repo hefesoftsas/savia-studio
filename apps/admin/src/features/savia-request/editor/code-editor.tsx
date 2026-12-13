@@ -32,6 +32,7 @@ export function CodeEditor({
     document.documentElement.classList.contains("dark"),
   );
   const [error, setError] = useState("");
+  useEffect(() => setError(""), [language, value]);
   const completion = useMemo(
     () => autocompletion({ override: [variableCompletion(names)] }),
     [names],
@@ -66,7 +67,12 @@ export function CodeEditor({
         next = JSON.stringify(JSON.parse(value), null, 2);
       if (language === "xml") {
         const valid = XMLValidator.validate(value);
-        if (valid !== true) throw new Error(valid.err.msg);
+        if (valid !== true) {
+          setError(
+            `Revisa las etiquetas XML en la línea ${valid.err.line}, columna ${valid.err.col}.`,
+          );
+          return;
+        }
         next = xmlFormat(value, {
           indentation: "  ",
           collapseContent: true,
@@ -76,8 +82,17 @@ export function CodeEditor({
       onChange(next);
       setError("");
     } catch (exception) {
+      // Parser messages can contain input fragments. Only show numeric coordinates.
+      const point =
+        exception instanceof SyntaxError
+          ? /\(line (\d+) column (\d+)\)$/.exec(exception.message)
+          : null;
       setError(
-        exception instanceof Error ? exception.message : "Formato inválido.",
+        language === "xml"
+          ? "Revisa las etiquetas y atributos del XML."
+          : point
+            ? `Revisa el JSON en la línea ${point[1]}, columna ${point[2]}.`
+            : "Revisa las comillas, comas y llaves del JSON.",
       );
     }
   };
@@ -86,7 +101,9 @@ export function CodeEditor({
     <section className="overflow-hidden rounded-md border bg-card">
       <div className="flex min-h-10 items-center justify-between gap-3 border-b bg-muted/30 px-3 py-2">
         <span className="text-xs font-medium text-muted-foreground">
-          {label} · {language.toUpperCase()}
+          {label}
+          {!label.endsWith(" " + language.toUpperCase()) &&
+            " · " + language.toUpperCase()}
         </span>
         {language === "json" || language === "xml" ? (
           <Button

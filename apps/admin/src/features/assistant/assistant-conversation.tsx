@@ -769,6 +769,9 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
   const [state, setState] = useState<ActionState>("idle");
   const [quoteResult, setQuoteResult] =
     useState<ReturnType<typeof parseQuoteResult>>(null);
+  const connectorAction =
+    action.domain === "savia-request" && action.command === "run";
+  const liveConnector = connectorAction && action.input.mode === "live";
   const isQuote =
     action.domain === "service" && action.command === "quote-auto";
   const [error, setError] = useState<string | null>(null);
@@ -968,6 +971,10 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
   let actionTitle = isQuote
     ? "Consultar los proveedores habilitados"
     : `${action.domain}.${action.command}`;
+  if (connectorAction)
+    actionTitle = liveConnector
+      ? "La ejecución real enviará datos al proveedor y puede modificar registros externos."
+      : "Se usará una respuesta simulada.";
   if (isStudioAction && studioCollection) {
     const cmd = action.command.toLowerCase();
     if (cmd.includes("create")) {
@@ -984,6 +991,7 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
     for (const [name, value] of Object.entries(action.input)) {
       if (
         (name === "data" ||
+          (connectorAction && name === "input") ||
           (isQuote && ["vehicle", "applicant"].includes(name))) &&
         typeof value === "object" &&
         value !== null &&
@@ -991,7 +999,7 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
       ) {
         for (const [subKey, subVal] of Object.entries(value)) {
           entries.push({
-            key: isQuote ? `${name}.${subKey}` : subKey,
+            key: isQuote || connectorAction ? `${name}.${subKey}` : subKey,
             value: subVal,
           });
         }
@@ -1000,7 +1008,7 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
       }
     }
     return entries;
-  }, [action.input, isQuote]);
+  }, [action.input, isQuote, connectorAction]);
 
   return (
     <section
@@ -1011,7 +1019,11 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-foreground">
-            {isQuote ? "Solicitud de cotización" : "Solicitud de cambio"}
+            {connectorAction
+              ? "Acción de Savia Requests"
+              : isQuote
+                ? "Solicitud de cotización"
+                : "Solicitud de cambio"}
           </p>
           <p className="mt-1 leading-5 text-muted-foreground">{actionTitle}</p>
           <dl className="mt-3 space-y-1 rounded-lg border bg-background/80 p-2.5 text-xs">
@@ -1037,7 +1049,11 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
       {state === "confirmed" ? (
         <p className="mt-3 flex items-center gap-2 font-medium text-primary">
           <Check className="size-4" />{" "}
-          {isQuote ? "Consulta a proveedores completada." : "Cambio ejecutado."}
+          {connectorAction
+            ? "Acción ejecutada."
+            : isQuote
+              ? "Consulta a proveedores completada."
+              : "Cambio ejecutado."}
         </p>
       ) : null}
       {quoteResult ? <AssistantQuoteResult result={quoteResult} /> : null}
@@ -1087,7 +1103,11 @@ export function AssistantActionCard({ action }: { action: PreparedAction }) {
               ? state === "confirming"
                 ? "Consultando proveedores…"
                 : "Confirmar y cotizar"
-              : "Confirmar cambio"}
+              : connectorAction
+                ? liveConnector
+                  ? "Confirmar ejecución real"
+                  : "Confirmar simulación"
+                : "Confirmar cambio"}
           </Button>
           <Button
             size="sm"
@@ -2217,7 +2237,8 @@ function ComposerSection({
             value={provider}
             onChange={(event) =>
               onProviderChange(
-                event.target.value === "companion-runner" || event.target.value === "openrouter"
+                event.target.value === "companion-runner" ||
+                  event.target.value === "openrouter"
                   ? event.target.value
                   : "default",
               )
@@ -2259,8 +2280,12 @@ function ComposerSection({
         {runnerAttachmentError && (
           <p role="status" className="px-2 pb-1 text-xs text-destructive">
             {runnerAttachmentError === "capability-unavailable"
-              ? t("Runner image support is no longer available. Remove staged images or choose another provider.")
-              : t("These attachments cannot be sent to Runner. Remove them or choose another provider.")}
+              ? t(
+                  "Runner image support is no longer available. Remove staged images or choose another provider.",
+                )
+              : t(
+                  "These attachments cannot be sent to Runner. Remove them or choose another provider.",
+                )}
           </p>
         )}
       </ComposerPrimitive.Root>
@@ -2357,7 +2382,8 @@ export function AssistantConversation({
           "/v1/companion/runner/status",
           { signal: controller.signal },
         );
-        if (active) setRunnerVisionAvailable(hasRunnerVisionCapability(presence));
+        if (active)
+          setRunnerVisionAvailable(hasRunnerVisionCapability(presence));
       } catch {
         if (active) setRunnerVisionAvailable(false);
       } finally {

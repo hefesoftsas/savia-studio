@@ -302,12 +302,16 @@ export type DynamicFormProps = {
   onCancel?: () => void;
   onSaved?: (record: StudioRecord | void) => void;
   submitLabel?: string;
-  formActions?: React.ReactNode;
+  formActions?: React.ReactNode | ((tools: FormActionTools) => React.ReactNode);
   renderFieldActions?: (field: string) => React.ReactNode;
   onValuesChange?: (values: Record<string, unknown>) => void;
   onSavingChange?: (saving: boolean) => void;
   relationEditingLocked?: boolean;
   hasPendingBundleReceipt?: () => boolean;
+};
+export type FormActionTools = {
+  values: Record<string, unknown>;
+  setValue: (name: string, value: unknown) => void;
 };
 export type PendingAttachment = { field: string; files: File[] };
 export type AttachmentUploadStatus = {
@@ -396,6 +400,15 @@ function StepForm({
   >(undefined);
   const formSetValue =
     useRef<UseFormSetValue<Record<string, unknown>>>(undefined);
+  const [observedValues, setObservedValues] =
+    useState<Record<string, unknown>>(values);
+  const actionContent =
+    typeof formActions === "function"
+      ? formActions({
+          values: observedValues,
+          setValue: (name, value) => formSetValue.current?.(name, value),
+        })
+      : formActions;
   const steps = object.config.studio?.wizard?.enabled
     ? object.config.studio.wizard.steps
     : [];
@@ -853,9 +866,12 @@ function StepForm({
                 isCreate={!values.id}
                 isManualSave
                 renderSaveButton={() =>
-                  onValuesChange ? (
+                  onValuesChange || typeof formActions === "function" ? (
                     <FormValuesObserver
-                      onChange={onValuesChange}
+                      onChange={(next) => {
+                        setObservedValues(next);
+                        onValuesChange?.(next);
+                      }}
                       setValueRef={formSetValue}
                     />
                   ) : null
@@ -1187,7 +1203,7 @@ function StepForm({
                       (!activeStep ? " standard-form-actions" : "")
                     }
                   >
-                    {formActions}
+                    {actionContent}
                     {!activeStep && onCancel && (
                       <Button
                         type="button"

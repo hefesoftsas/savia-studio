@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { StandardResult } from "./standard-result";
@@ -91,4 +92,37 @@ it("keeps the original response available when normalization cannot load", async
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "La respuesta original sigue disponible",
   );
+});
+
+it("retries normalization without running the flow again", async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(value);
+  render(<StandardResult flowId="flow" runId="run" read={read} />);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Reintentar lectura" }),
+  );
+  expect(await screen.findByText("Resultado disponible")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith("flow", "run");
+});
+
+it("recovers an incomplete standard result by rereading without rerunning the request", async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce(value);
+  render(
+    <StandardResult flowId="sample-producto-10" runId="run-1" read={read} />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "La respuesta original sigue disponible",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Reintentar lectura" }),
+  );
+  expect(await screen.findByText("Resultado disponible")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith("sample-producto-10", "run-1");
 });

@@ -105,6 +105,28 @@ describe("Savia request access boundary", () => {
       steps: [{ responseJson: { result: true } }],
     });
   });
+  it("forwards the run signal and environment through the private service binding", async () => {
+    const controller = new AbortController();
+    const app = appFor(platformAdministratorAuthenticator(), {
+      fetch: async (request) => {
+        expect(await request.json()).toMatchObject({ environment: "test" });
+        expect(request.signal.aborted).toBe(false);
+        controller.abort();
+        expect(request.signal.aborted).toBe(true);
+        return Response.json({ status: "cancelled" });
+      },
+    });
+    const response = await app.request(
+      "/v1/savia-request/api/flows/test/runs",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: "mock", environment: "test", input: {} }),
+        signal: controller.signal,
+      },
+    );
+    expect(await response.json()).toMatchObject({ status: "cancelled" });
+  });
   it("preserves duplicate-folder conflicts and their message", async () => {
     const app = appFor(platformAdministratorAuthenticator(), {
       fetch: () =>

@@ -238,6 +238,9 @@ export async function createApplication(
       DB: requestDatabase,
       ENCRYPTION_KEY: encryptionKey,
       HOOK_EXECUTOR: createNodeHookExecutor(),
+      ...(env.SAVIA_REQUEST_PROVIDER_OPENAPI_SPECS
+        ? { PROVIDER_OPENAPI_SPECS: env.SAVIA_REQUEST_PROVIDER_OPENAPI_SPECS }
+        : {}),
     };
     const requestService = {
       fetch: async (request: Request) =>
@@ -288,6 +291,18 @@ export async function createApplication(
       optional.SAVIA_INTERNAL_BRIDGE_KEY = internalBridgeKey;
     const environment: RuntimeEnvironment = {
       ...optional,
+      // Limit the native local-only runner to explicitly opted-in loopback installations.
+      ...(env.SAVIA_FLOWS_LOCAL_ONLY === "true" &&
+      ["127.0.0.1", "::1", "localhost"].includes(config.host) &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(
+        new URL(config.publicOrigin).hostname,
+      )
+        ? {
+            SAVIA_FLOWS_LOCAL_ONLY: "true",
+            SAVIA_FLOWS_EXECUTION_ENABLED: env.SAVIA_FLOWS_EXECUTION_ENABLED,
+            SAVIA_FLOWS_QUOTAS_ENABLED: env.SAVIA_FLOWS_QUOTAS_ENABLED,
+          }
+        : {}),
       DB: database,
       DOCUMENTS: objects as unknown as R2Bucket,
       AUTH: auth,
@@ -335,9 +350,19 @@ export async function createApplication(
       realtime,
       async scheduled() {
         if (scheduled) return scheduled;
-        scheduled = api.scheduled().finally(() => {
-          scheduled = undefined;
-        });
+        const controller = {
+          cron: "0 * * * *",
+          scheduledTime: Date.now(),
+          noRetry() {},
+        };
+        scheduled = Promise.all([
+          api.scheduled(),
+          requestApp.scheduled(controller, requestEnvironment),
+        ])
+          .then(() => undefined)
+          .finally(() => {
+            scheduled = undefined;
+          });
         return scheduled;
       },
       async close() {

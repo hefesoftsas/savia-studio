@@ -1,3 +1,4 @@
+import { saviaFlowsFramePath } from "./native-link";
 import { useCanAccess } from "ra-core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -122,6 +123,7 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
     if (!selected || params.get("tenantId") === String(selected.tenantId))
       return;
     const next = new URLSearchParams(params);
+    next.delete("workflowId");
     next.set("tenantId", String(selected.tenantId));
     setParams(next, { replace: true });
   }, [selected, params, setParams]);
@@ -188,6 +190,7 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
               value={selected ? String(selected.tenantId) : ""}
               onChange={(event) => {
                 const next = new URLSearchParams(params);
+                next.delete("workflowId");
                 next.set("tenantId", event.target.value);
                 setParams(next);
               }}
@@ -209,7 +212,7 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
           key={saviaFlowsFrameKey(selected.tenantId)}
           ref={frame}
           title={t("Savia Flows editor")}
-          src="/flows-ui/"
+          src={saviaFlowsFramePath(selected.tenantId, params)}
           className="min-h-0 w-full flex-1 border-0 bg-background"
           onLoad={() => {
             bridge.current?.dispose();

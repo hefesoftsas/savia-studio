@@ -361,6 +361,22 @@
     {
       "filename": "0122_employee_inference_provider.sql",
       "sha256": "2e855f102ce9cf9699c31a5df5fe7647b9bb9d6a2ca8c172ed8c043cd2697b26"
+    },
+    {
+      "filename": "0123_request_integrations.sql",
+      "sha256": "13002ba840b72fa86d98374e62374b5322be7062c5a3946360b998a4537bd734"
+    },
+    {
+      "filename": "0124_request_connections.sql",
+      "sha256": "6f97ccb4551e0eadefa0d7cee3065ed1aa350b26f35d45d8a1e7b76ed5e5857b"
+    },
+    {
+      "filename": "0125_request_connection_expiry.sql",
+      "sha256": "e4602ee9156e3824c1fd15dee386a7377f9f92e9a000765e2469930690dfd1e7"
+    },
+    {
+      "filename": "0126_request_workflow_sync.sql",
+      "sha256": "3e75c96a4c70785c73a20d749fd933d36cc7309f504397fd6901c34788ffd43c"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -1578,6 +1594,21 @@
     },
     {
       "type": "table",
+      "name": "workflow_request_sync_checkpoints",
+      "table": "workflow_request_sync_checkpoints"
+    },
+    {
+      "type": "table",
+      "name": "workflow_request_sync_pages",
+      "table": "workflow_request_sync_pages"
+    },
+    {
+      "type": "index",
+      "name": "workflow_request_sync_lease",
+      "table": "workflow_request_sync_checkpoints"
+    },
+    {
+      "type": "table",
       "name": "workflow_tasks",
       "table": "workflow_tasks"
     },
@@ -2310,6 +2341,26 @@
       "type": "table",
       "name": "companion_runner_credentials",
       "table": "companion_runner_credentials"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_private",
+      "table": "savia_request_private"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_connectors",
+      "table": "savia_request_connectors"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_connections",
+      "table": "savia_request_connections"
+    },
+    {
+      "type": "index",
+      "name": "savia_request_connections_tenant_updated_idx",
+      "table": "savia_request_connections"
     }
   ],
   "tables": [
@@ -2376,11 +2427,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "scope",
-            "principal_id",
-            "role_id"
-          ],
+          "columns": ["scope", "principal_id", "role_id"],
           "origin": "pk"
         }
       ],
@@ -2458,9 +2505,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -2551,9 +2596,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -2583,9 +2626,7 @@
       "seedRows": 2,
       "uniqueKeys": [
         {
-          "columns": [
-            "scope"
-          ],
+          "columns": ["scope"],
           "origin": "pk"
         }
       ],
@@ -2682,17 +2723,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "scope",
-            "name"
-          ],
+          "columns": ["scope", "name"],
           "origin": "u"
         },
         {
-          "columns": [
-            "scope",
-            "id"
-          ],
+          "columns": ["scope", "id"],
           "origin": "pk"
         }
       ],
@@ -2730,9 +2765,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "origin": "pk"
         }
       ],
@@ -2802,9 +2835,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "state"
-          ],
+          "columns": ["state"],
           "origin": "pk"
         }
       ],
@@ -2863,9 +2894,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -3002,15 +3031,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "agency_id"
-          ],
+          "columns": ["agency_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3112,9 +3137,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3227,9 +3250,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3320,9 +3341,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3411,9 +3430,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3558,22 +3575,15 @@
       "seedRows": 2,
       "uniqueKeys": [
         {
-          "columns": [
-            "handle"
-          ],
+          "columns": ["handle"],
           "origin": "c"
         },
         {
-          "columns": [
-            "agency_id",
-            "handle"
-          ],
+          "columns": ["agency_id", "handle"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3627,10 +3637,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "scope",
-            "flow_id"
-          ],
+          "columns": ["scope", "flow_id"],
           "origin": "pk"
         }
       ],
@@ -3777,17 +3784,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "owner_id",
-            "request_id"
-          ],
+          "columns": ["tenant_id", "owner_id", "request_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -3862,10 +3863,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name"
-          ],
+          "columns": ["tenant_id", "object_name"],
           "origin": "pk"
         }
       ],
@@ -3959,11 +3957,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "id"
-          ],
+          "columns": ["tenant_id", "object_name", "id"],
           "origin": "u"
         }
       ],
@@ -4033,11 +4027,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "mutation_id"
-          ],
+          "columns": ["tenant_id", "principal_id", "mutation_id"],
           "origin": "pk"
         }
       ],
@@ -4110,9 +4100,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4150,9 +4138,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "attempt_id"
-          ],
+          "columns": ["attempt_id"],
           "origin": "pk"
         }
       ],
@@ -4261,27 +4247,19 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "membership_id"
-          ],
+          "columns": ["membership_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "auth_subject"
-          ],
+          "columns": ["auth_subject"],
           "origin": "u"
         },
         {
-          "columns": [
-            "attempt_id"
-          ],
+          "columns": ["attempt_id"],
           "origin": "pk"
         }
       ],
@@ -4391,10 +4369,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "run_id"
-          ],
+          "columns": ["tenant_id", "run_id"],
           "origin": "pk"
         }
       ],
@@ -4480,9 +4455,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4576,11 +4549,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "extension_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "extension_id", "id"],
           "origin": "pk"
         }
       ],
@@ -4658,10 +4627,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "extension_id"
-          ],
+          "columns": ["tenant_id", "extension_id"],
           "origin": "pk"
         }
       ],
@@ -4731,9 +4697,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4779,10 +4743,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "flow_id",
-            "key"
-          ],
+          "columns": ["flow_id", "key"],
           "origin": "pk"
         }
       ],
@@ -4828,9 +4789,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4860,9 +4819,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4884,9 +4841,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "path"
-          ],
+          "columns": ["path"],
           "origin": "pk"
         }
       ],
@@ -4916,9 +4871,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -4975,10 +4928,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "role"
-          ],
+          "columns": ["principal_id", "role"],
           "origin": "pk"
         }
       ],
@@ -5072,16 +5022,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "issuer",
-            "subject"
-          ],
+          "columns": ["issuer", "subject"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5172,15 +5117,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5218,9 +5159,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5322,10 +5261,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "integration_id",
-            "account_id"
-          ],
+          "columns": ["integration_id", "account_id"],
           "origin": "pk"
         }
       ],
@@ -5411,16 +5347,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "integration_id",
-            "nango_connection_id"
-          ],
+          "columns": ["integration_id", "nango_connection_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "generation"
-          ],
+          "columns": ["generation"],
           "origin": "pk"
         }
       ],
@@ -5474,9 +5405,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "integration_id"
-          ],
+          "columns": ["integration_id"],
           "origin": "pk"
         }
       ],
@@ -5538,9 +5467,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5645,17 +5572,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "event_id",
-            "recipient_id",
-            "channel"
-          ],
+          "columns": ["event_id", "recipient_id", "channel"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5789,17 +5710,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "scope_kind",
-            "scope_id",
-            "event_key"
-          ],
+          "columns": ["scope_kind", "scope_id", "event_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -5829,9 +5744,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "name"
-          ],
+          "columns": ["name"],
           "origin": "pk"
         }
       ],
@@ -5904,10 +5817,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "event_id",
-            "recipient_id"
-          ],
+          "columns": ["event_id", "recipient_id"],
           "origin": "pk"
         }
       ],
@@ -5945,9 +5855,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id"
-          ],
+          "columns": ["workspace_id"],
           "origin": "pk"
         }
       ],
@@ -5993,11 +5901,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "actor_id",
-            "window_start"
-          ],
+          "columns": ["workspace_id", "actor_id", "window_start"],
           "origin": "pk"
         }
       ],
@@ -6043,11 +5947,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "principal_id",
-            "collection"
-          ],
+          "columns": ["workspace_id", "principal_id", "collection"],
           "origin": "pk"
         }
       ],
@@ -6130,16 +6030,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "document_id",
-            "version"
-          ],
+          "columns": ["document_id", "version"],
           "origin": "pk"
         },
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "u"
         }
       ],
@@ -6224,10 +6119,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "document_id",
-            "principal_id"
-          ],
+          "columns": ["document_id", "principal_id"],
           "origin": "pk"
         }
       ],
@@ -6358,17 +6250,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "owner_id",
-            "source_key"
-          ],
+          "columns": ["tenant_id", "owner_id", "source_key"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -6443,9 +6329,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -6507,10 +6391,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "collection"
-          ],
+          "columns": ["tenant_id", "collection"],
           "origin": "pk"
         }
       ],
@@ -6607,15 +6488,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -6722,15 +6599,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "token"
-          ],
+          "columns": ["token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -6779,15 +6652,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "link_id"
-          ],
+          "columns": ["link_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "code"
-          ],
+          "columns": ["code"],
           "origin": "pk"
         }
       ],
@@ -6852,10 +6721,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "page_id",
-            "version"
-          ],
+          "columns": ["page_id", "version"],
           "origin": "pk"
         }
       ],
@@ -6930,10 +6796,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "root_id",
-            "principal_id"
-          ],
+          "columns": ["root_id", "principal_id"],
           "origin": "pk"
         }
       ],
@@ -7080,9 +6943,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -7179,16 +7040,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "request_id"
-          ],
+          "columns": ["principal_id", "request_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -7287,9 +7143,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -7426,16 +7280,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "provider"
-          ],
+          "columns": ["principal_id", "provider"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -7497,9 +7346,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "state"
-          ],
+          "columns": ["state"],
           "origin": "pk"
         }
       ],
@@ -7553,11 +7400,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "owner_principal_id",
-            "source_id"
-          ],
+          "columns": ["tenant_id", "owner_principal_id", "source_id"],
           "origin": "pk"
         }
       ],
@@ -7688,12 +7531,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "extension_id",
-            "monitor_id",
-            "record_id"
-          ],
+          "columns": ["tenant_id", "extension_id", "monitor_id", "record_id"],
           "origin": "pk"
         }
       ],
@@ -7731,9 +7569,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -7778,10 +7614,7 @@
       "foreignKeys": [],
       "uniqueKeys": [
         {
-          "columns": [
-            "actor_principal_id",
-            "request_key"
-          ],
+          "columns": ["actor_principal_id", "request_key"],
           "origin": "pk"
         }
       ],
@@ -7944,10 +7777,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "resource_key"
-          ],
+          "columns": ["principal_id", "resource_key"],
           "origin": "pk"
         }
       ],
@@ -8049,11 +7879,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id",
-            "version"
-          ],
+          "columns": ["tenant_id", "id", "version"],
           "origin": "pk"
         }
       ],
@@ -8102,15 +7928,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "form_id"
-          ],
+          "columns": ["form_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "code"
-          ],
+          "columns": ["code"],
           "origin": "pk"
         }
       ],
@@ -8215,16 +8037,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "captcha_hash"
-          ],
+          "columns": ["captcha_hash"],
           "origin": "u"
         },
         {
-          "columns": [
-            "form_id",
-            "submission_id"
-          ],
+          "columns": ["form_id", "submission_id"],
           "origin": "pk"
         }
       ],
@@ -8374,15 +8191,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "token"
-          ],
+          "columns": ["token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -8455,15 +8268,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "request_id"
-          ],
+          "columns": ["request_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "proof_hash"
-          ],
+          "columns": ["proof_hash"],
           "origin": "pk"
         }
       ],
@@ -8581,9 +8390,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -8653,9 +8460,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -8685,9 +8490,7 @@
       "seedRows": 1,
       "uniqueKeys": [
         {
-          "columns": [
-            "resource"
-          ],
+          "columns": ["resource"],
           "origin": "pk"
         }
       ],
@@ -8760,9 +8563,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -8800,9 +8601,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "attempt_id"
-          ],
+          "columns": ["attempt_id"],
           "origin": "pk"
         }
       ],
@@ -8919,27 +8718,19 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "membership_id"
-          ],
+          "columns": ["membership_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "auth_subject"
-          ],
+          "columns": ["auth_subject"],
           "origin": "u"
         },
         {
-          "columns": [
-            "attempt_id"
-          ],
+          "columns": ["attempt_id"],
           "origin": "pk"
         }
       ],
@@ -9069,9 +8860,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -9165,17 +8954,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "automation_id",
-            "event_key"
-          ],
+          "columns": ["tenant_id", "automation_id", "event_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -9253,9 +9036,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -9346,12 +9127,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "record_id",
-            "connection_id"
-          ],
+          "columns": ["tenant_id", "object_name", "record_id", "connection_id"],
           "origin": "pk"
         }
       ],
@@ -9510,10 +9286,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -9567,10 +9340,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "request_key"
-          ],
+          "columns": ["tenant_id", "request_key"],
           "origin": "pk"
         }
       ],
@@ -9648,11 +9418,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "owner_principal_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "owner_principal_id", "id"],
           "origin": "pk"
         }
       ],
@@ -9698,10 +9464,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "collection"
-          ],
+          "columns": ["tenant_id", "collection"],
           "origin": "pk"
         }
       ],
@@ -9771,10 +9534,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -9820,9 +9580,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "pk"
         }
       ],
@@ -9948,15 +9706,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -10037,17 +9791,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "file_id",
-            "version"
-          ],
+          "columns": ["tenant_id", "file_id", "version"],
           "origin": "pk"
         },
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "u"
         }
       ],
@@ -10109,11 +9857,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "request_key"
-          ],
+          "columns": ["tenant_id", "principal_id", "request_key"],
           "origin": "pk"
         }
       ],
@@ -10252,15 +9996,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "storage_key"
-          ],
+          "columns": ["storage_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -10298,9 +10038,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -10435,9 +10173,7 @@
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -10515,9 +10251,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -10563,10 +10297,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -10665,9 +10396,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -10745,10 +10474,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "name"
-          ],
+          "columns": ["tenant_id", "name"],
           "origin": "pk"
         }
       ],
@@ -10850,12 +10576,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "record_id",
-            "version"
-          ],
+          "columns": ["tenant_id", "object_name", "record_id", "version"],
           "origin": "pk"
         }
       ],
@@ -10901,9 +10622,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -10970,12 +10689,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "relation_id",
-            "source_id",
-            "target_id"
-          ],
+          "columns": ["tenant_id", "relation_id", "source_id", "target_id"],
           "origin": "pk"
         }
       ],
@@ -11082,10 +10796,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -11131,10 +10842,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "request_key"
-          ],
+          "columns": ["tenant_id", "request_key"],
           "origin": "pk"
         }
       ],
@@ -11188,12 +10896,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "version",
-            "record_id"
-          ],
+          "columns": ["tenant_id", "object_name", "version", "record_id"],
           "origin": "pk"
         }
       ],
@@ -11247,11 +10950,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "version"
-          ],
+          "columns": ["tenant_id", "object_name", "version"],
           "origin": "pk"
         }
       ],
@@ -11289,9 +10988,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -11361,10 +11058,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -11431,10 +11125,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name"
-          ],
+          "columns": ["tenant_id", "object_name"],
           "origin": "pk"
         }
       ],
@@ -11549,9 +11240,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -11605,12 +11294,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "object_name",
-            "field_name",
-            "value"
-          ],
+          "columns": ["tenant_id", "object_name", "field_name", "value"],
           "origin": "pk"
         }
       ],
@@ -11664,9 +11348,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -11696,9 +11378,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -11855,15 +11535,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "object_key"
-          ],
+          "columns": ["object_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -11909,10 +11585,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],
@@ -12029,9 +11702,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -12178,30 +11849,19 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "created_by_principal_id",
-            "tenant_id",
-            "provider"
-          ],
+          "columns": ["created_by_principal_id", "tenant_id", "provider"],
           "origin": "c"
         },
         {
-          "columns": [
-            "nango_integration_id",
-            "nango_connection_id"
-          ],
+          "columns": ["nango_integration_id", "nango_connection_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -12348,22 +12008,15 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "nango_integration_id",
-            "nango_connection_id"
-          ],
+          "columns": ["nango_integration_id", "nango_connection_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -12441,9 +12094,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -12505,11 +12156,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "flow_id",
-            "key"
-          ],
+          "columns": ["tenant_id", "flow_id", "key"],
           "origin": "pk"
         }
       ],
@@ -12563,9 +12210,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -12612,9 +12257,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -12661,9 +12304,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -12709,10 +12350,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "flow_id"
-          ],
+          "columns": ["tenant_id", "flow_id"],
           "origin": "pk"
         }
       ],
@@ -12742,10 +12380,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "path"
-          ],
+          "columns": ["tenant_id", "path"],
           "origin": "pk"
         }
       ],
@@ -12816,9 +12451,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "page_id"
-          ],
+          "columns": ["page_id"],
           "origin": "pk"
         }
       ],
@@ -12881,10 +12514,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "page_id"
-          ],
+          "columns": ["tenant_id", "page_id"],
           "origin": "pk"
         }
       ],
@@ -12939,9 +12569,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -12980,9 +12608,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "slug"
-          ],
+          "columns": ["slug"],
           "origin": "pk"
         }
       ],
@@ -13021,9 +12647,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -13101,15 +12725,11 @@
       "seedRows": 1,
       "uniqueKeys": [
         {
-          "columns": [
-            "id_slug"
-          ],
+          "columns": ["id_slug"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -13158,9 +12778,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -13209,9 +12827,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -13260,9 +12876,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -13361,9 +12975,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -13512,16 +13124,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "owner_principal_id",
-            "provider"
-          ],
+          "columns": ["owner_principal_id", "provider"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -13781,18 +13388,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "workflow_id",
-            "event_key"
-          ],
+          "columns": ["workspace_id", "workflow_id", "event_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         }
       ],
@@ -13899,15 +13499,46 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "execution_id",
-            "node_id"
-          ],
+          "columns": ["workspace_id", "execution_id", "node_id"],
           "origin": "pk"
         }
       ],
       "checkCount": 0
+    },
+    {
+      "name": "workflow_request_sync_checkpoints",
+      "columns": [
+        { "cid": 0, "name": "workspace_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 1 },
+        { "cid": 1, "name": "workflow_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 2 },
+        { "cid": 2, "name": "node_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 3 },
+        { "cid": 3, "name": "config_hash", "type": "TEXT", "notnull": 1, "dflt_value": "''", "pk": 0 },
+        { "cid": 4, "name": "cursor", "type": "TEXT", "notnull": 1, "dflt_value": "''", "pk": 0 },
+        { "cid": 5, "name": "row_offset", "type": "INTEGER", "notnull": 1, "dflt_value": "0", "pk": 0 },
+        { "cid": 6, "name": "lease_owner", "type": "TEXT", "notnull": 0, "dflt_value": null, "pk": 0 },
+        { "cid": 7, "name": "lease_until", "type": "INTEGER", "notnull": 1, "dflt_value": "0", "pk": 0 },
+        { "cid": 8, "name": "updated_at", "type": "TEXT", "notnull": 1, "dflt_value": "CURRENT_TIMESTAMP", "pk": 0 }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [{ "columns": ["workspace_id", "workflow_id", "node_id"], "origin": "pk" }],
+      "checkCount": 1
+    },
+    {
+      "name": "workflow_request_sync_pages",
+      "columns": [
+        { "cid": 0, "name": "workspace_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 1 },
+        { "cid": 1, "name": "execution_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 2 },
+        { "cid": 2, "name": "node_id", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 3 },
+        { "cid": 3, "name": "response", "type": "TEXT", "notnull": 1, "dflt_value": null, "pk": 0 },
+        { "cid": 4, "name": "created_at", "type": "TEXT", "notnull": 1, "dflt_value": "CURRENT_TIMESTAMP", "pk": 0 }
+      ],
+      "foreignKeys": [
+        { "id": 0, "seq": 0, "table": "workflow_executions", "from": "workspace_id", "to": "workspace_id", "on_update": "NO ACTION", "on_delete": "NO ACTION", "match": "NONE" },
+        { "id": 0, "seq": 1, "table": "workflow_executions", "from": "execution_id", "to": "id", "on_update": "NO ACTION", "on_delete": "NO ACTION", "match": "NONE" }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [{ "columns": ["workspace_id", "execution_id", "node_id"], "origin": "pk" }],
+      "checkCount": 1
     },
     {
       "name": "workflow_tasks",
@@ -14018,18 +13649,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "execution_id",
-            "node_id"
-          ],
+          "columns": ["workspace_id", "execution_id", "node_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         }
       ],
@@ -14120,18 +13744,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "workflow_id",
-            "revision"
-          ],
+          "columns": ["workspace_id", "workflow_id", "revision"],
           "origin": "u"
         },
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         }
       ],
@@ -14180,10 +13797,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "endpoint_id",
-            "minute"
-          ],
+          "columns": ["endpoint_id", "minute"],
           "origin": "pk"
         }
       ],
@@ -14308,12 +13922,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "execution_id",
-            "node_id",
-            "sequence"
-          ],
+          "columns": ["workspace_id", "execution_id", "node_id", "sequence"],
           "origin": "pk"
         }
       ],
@@ -14466,11 +14075,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "execution_id",
-            "node_id"
-          ],
+          "columns": ["workspace_id", "execution_id", "node_id"],
           "origin": "pk"
         }
       ],
@@ -14553,11 +14158,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "id",
-            "revision"
-          ],
+          "columns": ["workspace_id", "id", "revision"],
           "origin": "pk"
         }
       ],
@@ -14635,10 +14236,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         }
       ],
@@ -14705,23 +14303,15 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "workflow_id"
-          ],
+          "columns": ["workspace_id", "workflow_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "u"
         }
       ],
@@ -14816,11 +14406,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "endpoint_id",
-            "event_key"
-          ],
+          "columns": ["workspace_id", "endpoint_id", "event_key"],
           "origin": "pk"
         }
       ],
@@ -14866,10 +14452,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "record_id"
-          ],
+          "columns": ["workspace_id", "record_id"],
           "origin": "pk"
         }
       ],
@@ -14963,10 +14546,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "workspace_id",
-            "id"
-          ],
+          "columns": ["workspace_id", "id"],
           "origin": "pk"
         }
       ],
@@ -15097,15 +14677,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "secret_digest"
-          ],
+          "columns": ["secret_digest"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -15188,10 +14764,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id"
-          ],
+          "columns": ["tenant_id", "principal_id"],
           "origin": "pk"
         }
       ],
@@ -15258,10 +14831,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "booking_id"
-          ],
+          "columns": ["tenant_id", "booking_id"],
           "origin": "pk"
         }
       ],
@@ -15384,18 +14954,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "booking_id",
-            "revision",
-            "kind"
-          ],
+          "columns": ["tenant_id", "booking_id", "revision", "kind"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -15462,11 +15025,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "minute"
-          ],
+          "columns": ["tenant_id", "principal_id", "minute"],
           "origin": "pk"
         }
       ],
@@ -15504,9 +15063,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "bucket"
-          ],
+          "columns": ["bucket"],
           "origin": "pk"
         }
       ],
@@ -15563,15 +15120,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "public_token"
-          ],
+          "columns": ["public_token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -15804,29 +15357,19 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "request_key"
-          ],
+          "columns": ["tenant_id", "request_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "manage_token"
-          ],
+          "columns": ["manage_token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -15963,9 +15506,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -16014,9 +15555,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -16161,15 +15700,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "token"
-          ],
+          "columns": ["token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -16276,21 +15811,15 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "captcha_hash"
-          ],
+          "columns": ["captcha_hash"],
           "origin": "u"
         },
         {
-          "columns": [
-            "request_key"
-          ],
+          "columns": ["request_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -16349,10 +15878,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id"
-          ],
+          "columns": ["tenant_id", "principal_id"],
           "origin": "pk"
         }
       ],
@@ -16479,15 +16005,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "connection_id"
-          ],
+          "columns": ["connection_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "origin": "pk"
         }
       ],
@@ -16746,22 +16268,15 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "connection_id",
-            "normalized_contact"
-          ],
+          "columns": ["connection_id", "normalized_contact"],
           "origin": "c"
         },
         {
-          "columns": [
-            "outbound_message_id"
-          ],
+          "columns": ["outbound_message_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "message_id"
-          ],
+          "columns": ["message_id"],
           "origin": "pk"
         }
       ],
@@ -16831,11 +16346,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "phone_number_id",
-            "waba_id",
-            "message_id"
-          ],
+          "columns": ["phone_number_id", "waba_id", "message_id"],
           "origin": "pk"
         }
       ],
@@ -16974,15 +16485,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "outbound_message_id"
-          ],
+          "columns": ["outbound_message_id"],
           "origin": "u"
         },
         {
-          "columns": [
-            "idempotency_key"
-          ],
+          "columns": ["idempotency_key"],
           "origin": "pk"
         }
       ],
@@ -17075,10 +16582,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "cache_key"
-          ],
+          "columns": ["principal_id", "cache_key"],
           "origin": "pk"
         }
       ],
@@ -17172,11 +16676,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "principal_id", "id"],
           "origin": "pk"
         }
       ],
@@ -17254,17 +16754,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "sha256"
-          ],
+          "columns": ["tenant_id", "principal_id", "sha256"],
           "origin": "pk"
         },
         {
-          "columns": [
-            "object_key"
-          ],
+          "columns": ["object_key"],
           "origin": "u"
         }
       ],
@@ -17310,9 +16804,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "object_key"
-          ],
+          "columns": ["object_key"],
           "origin": "pk"
         }
       ],
@@ -17406,9 +16898,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -17541,9 +17031,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         },
         {
@@ -17638,11 +17126,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "id",
-            "version"
-          ],
+          "columns": ["tenant_id", "id", "version"],
           "origin": "pk"
         }
       ],
@@ -17735,9 +17219,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "connection_id"
-          ],
+          "columns": ["connection_id"],
           "origin": "pk"
         }
       ],
@@ -17866,10 +17348,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "connection_id",
-            "contact"
-          ],
+          "columns": ["connection_id", "contact"],
           "origin": "pk"
         }
       ],
@@ -17958,9 +17437,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "message_id"
-          ],
+          "columns": ["message_id"],
           "origin": "pk"
         }
       ],
@@ -18147,9 +17624,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -18270,16 +17745,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "action_id",
-            "event_key"
-          ],
+          "columns": ["action_id", "event_key"],
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -18408,10 +17878,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "action_id",
-            "product_id"
-          ],
+          "columns": ["action_id", "product_id"],
           "origin": "pk"
         }
       ],
@@ -18513,9 +17980,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "cache_key"
-          ],
+          "columns": ["cache_key"],
           "origin": "pk"
         }
       ],
@@ -18609,22 +18074,15 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         },
         {
-          "columns": [
-            "token"
-          ],
+          "columns": ["token"],
           "origin": "u"
         },
         {
-          "columns": [
-            "tenant_id",
-            "action_id"
-          ],
+          "columns": ["tenant_id", "action_id"],
           "origin": "u"
         }
       ],
@@ -18816,9 +18274,7 @@
           "origin": "u"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -18896,12 +18352,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant",
-            "workflow_id",
-            "execution_id",
-            "node_id"
-          ],
+          "columns": ["tenant", "workflow_id", "execution_id", "node_id"],
           "origin": "pk"
         }
       ],
@@ -18984,9 +18435,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "jti"
-          ],
+          "columns": ["jti"],
           "origin": "pk"
         }
       ],
@@ -19291,9 +18740,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "event_id"
-          ],
+          "columns": ["event_id"],
           "origin": "pk"
         }
       ],
@@ -19323,9 +18770,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "pk"
         }
       ],
@@ -19382,10 +18827,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "option_id"
-          ],
+          "columns": ["tenant_id", "option_id"],
           "origin": "pk"
         }
       ],
@@ -19447,11 +18889,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "tenant_id",
-            "principal_id",
-            "request_key"
-          ],
+          "columns": ["tenant_id", "principal_id", "request_key"],
           "origin": "pk"
         }
       ],
@@ -19586,15 +19024,11 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
           "origin": "c"
         },
         {
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "origin": "pk"
         }
       ],
@@ -19641,10 +19075,7 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "principal_id",
-            "capability"
-          ],
+          "columns": ["principal_id", "capability"],
           "origin": "pk"
         }
       ],
@@ -19699,15 +19130,173 @@
       "seedRows": 0,
       "uniqueKeys": [
         {
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "origin": "u"
         },
         {
-          "columns": [
-            "principal_id"
-          ],
+          "columns": ["principal_id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "savia_request_private",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "actor_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "record_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "payload",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["tenant_id", "actor_id", "record_key"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "savia_request_connectors",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "revision",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "definition",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["tenant_id", "id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "savia_request_connections",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "name",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "allowed_hosts",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "credentials",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "updated_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "expires_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["tenant_id", "id"],
           "origin": "pk"
         }
       ],

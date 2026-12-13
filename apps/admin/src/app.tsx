@@ -322,6 +322,10 @@ const NotificationInboxPage = lazy(async () => {
 
 const adminStore = memoryStore({ locale: resolveInitialAppLocale() });
 const SaviaRequestPage = lazy(loadSaviaRequestPage);
+const SharedRequestConnector = lazy(async () => ({
+  default: (await import("@/features/savia-request/integration-connectors"))
+    .SharedRequestConnector,
+}));
 
 function SaviaRequestRoute({
   services,
@@ -767,6 +771,14 @@ function AppContent({
             element={
               <Suspense fallback={<RouteLoading />}>
                 <SaviaFlowsPage services={appServices} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/savia-request/shared"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <SharedRequestConnector client={appServices.apiClient} />
               </Suspense>
             }
           />

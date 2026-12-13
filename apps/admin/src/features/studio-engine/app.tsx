@@ -34,6 +34,7 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
+import { RecordActions } from "./record-actions";
 import { writeMayHaveCommitted } from "./write-outcome";
 import {
   PendingRecordAttachments,
@@ -1695,6 +1696,25 @@ function App({
           ephemeralDraft={copying}
           retainSubmittedTemporaryAttachments={canResumeAttachments}
           object={object}
+          formActions={(tools) => (
+            <RecordActions
+              object={object.name}
+              fields={Object.entries(object.config.fields)
+                .filter(
+                  ([, field]) =>
+                    !field.readOnly &&
+                    !field.hidden &&
+                    !field.config?.sensitive,
+                )
+                .map(([name]) => name)}
+              version={
+                editing === "new"
+                  ? undefined
+                  : (currentVersionedEdit?.original ?? editing)._version
+              }
+              tools={tools}
+            />
+          )}
           values={
             editing === "new"
               ? (editor.copyValues ?? {})

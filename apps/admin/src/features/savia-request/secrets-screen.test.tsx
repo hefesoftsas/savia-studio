@@ -51,7 +51,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function renderSecretsScreen() {
+function renderSecretsScreen(query = "") {
   const get = vi.fn(async (raw: string) => {
     const path = raw.split("?")[0];
     if (path.endsWith("/flows"))
@@ -60,6 +60,18 @@ function renderSecretsScreen() {
         { id: "hogar", name: "Hogar", folderPath: "Cotizaciones", steps: [] },
       ];
     if (path.endsWith("/folders")) return ["Cotizaciones"];
+    if (path.endsWith("/connections"))
+      return [
+        {
+          id: "acme",
+          name: "Acme API",
+          allowedHosts: ["api.acme.example"],
+          headerNames: ["x-api-key"],
+          configured: true,
+          updatedAt: "2026-09-20T00:00:00.000Z",
+          environment: "base",
+        },
+      ];
     if (path.endsWith("/variables/export"))
       return {
         version: 1,
@@ -84,7 +96,15 @@ function renderSecretsScreen() {
       };
     throw new Error(`Ruta inesperada: ${path}`);
   });
-  const post = vi.fn(async (path: string) => {
+  const post = vi.fn(async (path: string, body?: Record<string, unknown>) => {
+    if (path.endsWith("/connections/acme/check"))
+      return {
+        ok: true,
+        environment: body?.environment,
+        host: "api.acme.example",
+        headerNames: ["x-api-key"],
+        sentRequest: false,
+      };
     if (path.endsWith("/variables/import"))
       return {
         results: [
@@ -115,7 +135,7 @@ function renderSecretsScreen() {
     requestResults: { read: vi.fn() },
   } as unknown as AppServices;
   const tree = () => (
-    <MemoryRouter initialEntries={["/savia-request?view=secretos"]}>
+    <MemoryRouter initialEntries={["/savia-request?view=secretos" + query]}>
       <AppServicesProvider services={services}>
         <SaviaRequestProvider>
           <SecretsScreen />
@@ -170,6 +190,112 @@ afterEach(() => {
 });
 
 describe("SecretsScreen", () => {
+  it("validates a connection locally in the selected environment", async () => {
+    const { get, post } = renderSecretsScreen();
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByRole("combobox", {
+        name: "Entorno de conexiones compartidas",
+      }),
+      "test",
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Administrar conexiones" }),
+    );
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        "/v1/savia-request/api/connections?environment=test",
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Acme API" }));
+    await user.type(
+      await screen.findByRole("textbox", {
+        name: "URL para validar la conexión",
+      }),
+      "https://api.acme.example/health",
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Validar localmente" }),
+    );
+    expect(post).toHaveBeenCalledWith(
+      "/v1/savia-request/api/connections/acme/check",
+      { environment: "test", url: "https://api.acme.example/health" },
+    );
+    expect(
+      await screen.findByText(/No se envió ningún request/),
+    ).toBeInTheDocument();
+    await user.clear(
+      screen.getByRole("textbox", { name: "URL para validar la conexión" }),
+    );
+    expect(screen.queryByText(/No se envió ningún request/)).toBeNull();
+  });
+
+  it("lets the user retry after shared connections fail to load", async () => {
+    const { get } = renderSecretsScreen();
+    const originalGet = get.getMockImplementation()!;
+    let failed = false;
+    get.mockImplementation(async (path: string) => {
+      if (path.includes("/connections?") && !failed) {
+        failed = true;
+        throw new Error("Servicio temporalmente no disponible.");
+      }
+      return originalGet(path);
+    });
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Administrar conexiones" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Servicio temporalmente no disponible.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(
+      await screen.findByRole("textbox", { name: "Identificador" }),
+    ).toBeInTheDocument();
+    expect(
+      get.mock.calls.filter(([path]) => path.includes("/connections?")).length,
+    ).toBe(2);
+  });
+
+  it("does not show a validation result if the URL changes while checking", async () => {
+    const { post } = renderSecretsScreen();
+    const pending = deferred<{
+      ok: true;
+      environment: string;
+      host: string;
+      headerNames: string[];
+      sentRequest: false;
+    }>();
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/connections/acme/check")) return pending.promise;
+      return { results: [] };
+    });
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Administrar conexiones" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Acme API" }));
+    const url = await screen.findByRole("textbox", {
+      name: "URL para validar la conexión",
+    });
+    await user.type(url, "https://api.acme.example/health");
+    await user.click(
+      screen.getByRole("button", { name: "Validar localmente" }),
+    );
+    await user.clear(url);
+    await act(async () => {
+      pending.resolve({
+        ok: true,
+        environment: "base",
+        host: "api.acme.example",
+        headerNames: ["x-api-key"],
+        sentRequest: false,
+      });
+      await pending.promise;
+    });
+    expect(screen.queryByText(/No se envió ningún request/)).toBeNull();
+  });
+
   it.each(["workspace change", "principal change", "unmount"])(
     "suppresses a pending export after %s",
     async (change) => {
@@ -306,7 +432,7 @@ describe("SecretsScreen", () => {
         ],
       });
       expect(await screen.findByRole("status")).toHaveTextContent(
-        /2 flow\(s\) exportados/,
+        /2 flujos exportados/,
       );
     } finally {
       download.restore();
@@ -363,7 +489,7 @@ describe("SecretsScreen", () => {
       await screen.findByRole("heading", { name: "Resultado" }),
     ).toBeVisible();
     expect(await screen.findByRole("status")).toHaveTextContent(
-      /1 valor\(es\) en 1 flow/,
+      /1 valor\(es\) en 1 flujo/,
     );
     expect(screen.getByText("Omitido · no existe aquí")).toBeVisible();
   });
@@ -380,3 +506,16 @@ describe("SecretsScreen", () => {
     );
   });
 });
+
+it.each([
+  ["test", "test"],
+  ["unexpected", "base"],
+])(
+  "opens the selected environment from a request (%s)",
+  async (value, expected) => {
+    renderSecretsScreen("&environment=" + value);
+    expect(
+      await screen.findByLabelText("Entorno de conexiones compartidas"),
+    ).toHaveValue(expected);
+  },
+);

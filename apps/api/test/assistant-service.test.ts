@@ -118,9 +118,8 @@ function textOnlyService(
   return { service, mcpClientFactory, ragPrepare };
 }
 
+beforeAll(applyMigrations);
 describe("SaviaAssistantService action approvals", () => {
-  beforeAll(applyMigrations);
-
   it("does not fall back to a general assistant for an unknown explicit employee", async () => {
     const factory = vi.fn();
     const service = new SaviaAssistantService(
@@ -1549,7 +1548,11 @@ it.each([
     const runnerModel = { modelId: "muse-spark-1.3-contributor" };
     const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
     const service = new SaviaAssistantService(
-      { database: env.DB, mcpUrl: "http://mcp:8789/mcp", mcpSharedSecret: "secret" },
+      {
+        database: env.DB,
+        mcpUrl: "http://mcp:8789/mcp",
+        mcpSharedSecret: "secret",
+      },
       {
         resolveCompanionModel,
         configurationResolver: {
@@ -1564,11 +1567,16 @@ it.each([
       authorization: "Bearer user",
       provider: "companion-runner",
       responseMode: "text",
-      messages: [{
-        id: "user-1",
-        role: "user",
-        parts: [{ type: "text", text: "Read the image" }, { type: "file", mediaType, url }],
-      }],
+      messages: [
+        {
+          id: "user-1",
+          role: "user",
+          parts: [
+            { type: "text", text: "Read the image" },
+            { type: "file", mediaType, url },
+          ],
+        },
+      ],
     });
     expect(response.status).toBe(status);
     if (status === 200) {
@@ -1631,4 +1639,137 @@ it("accepts the explicitly configured default model without enabling extra choic
   });
   expect(response.status).toBe(200);
   expect(streamTextMock.mock.calls[0][0].model.modelId).toBe("test-model");
+});
+
+describe("virtual employee connector approvals", () => {
+  beforeAll(async () => {
+    const { seedTenantAgency } = await import("./tenant-fixtures");
+    await seedTenantAgency(env.DB, 101);
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO identity_principal(id,issuer,subject,email,display_name,is_active,created_at,updated_at) VALUES('request-operator','savia:test','request-operator','connector@savia.test','Operator',1,?,?)",
+    )
+      .bind(now, now)
+      .run();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO identity_global_role(principal_id,role,created_at) VALUES('request-operator','platform_admin',?)",
+    )
+      .bind(now)
+      .run();
+  });
+  it("binds the connector to a real employee, seals arguments and checks revocation before confirmation", async () => {
+    const employee = textOnlyEmployee(["*"]);
+    const revision = crypto.randomUUID();
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.headers.get("x-savia-employee")).toBe(employee.id);
+      expect(request.headers.get("x-savia-tenant")).toBe("tenant:101");
+      if (request.method === "GET")
+        return Response.json([
+          {
+            id: "orders",
+            revision,
+            allowLive: false,
+            actions: [{ flowId: "lookup", inputs: ["code"] }],
+          },
+        ]);
+      expect(request.url).toBe(
+        "https://savia-request.internal/api/connectors/orders/actions/lookup",
+      );
+      expect(await request.json()).toEqual({
+        revision,
+        mode: "mock",
+        input: { code: "sample-data" },
+      });
+      return Response.json({
+        id: "run-1",
+        mode: "mock",
+        status: "success",
+        result: { secret: "omitted" },
+      });
+    });
+    const service = new SaviaAssistantService(
+      {
+        database: env.DB,
+        mcpUrl: "https://mcp.test",
+        mcpSharedSecret: "test-key",
+        requestService: { fetch },
+      },
+      {
+        configurationResolver: {
+          effectiveConfigurationFor: async () => ({
+            apiKey: "test-only",
+            tenantId: 101,
+            model: "test-model",
+          }),
+        },
+        virtualEmployeesRepo: { getById: async () => employee } as never,
+        mcpClientFactory: async () =>
+          ({
+            tools: async () => ({}),
+            close: async () => undefined,
+            callTool: vi.fn(),
+          }) as never,
+      },
+    );
+    const principalId = "request-operator";
+    const authorization = "Bearer test";
+    const response = await service.chat({
+      principalId,
+      authorization,
+      employeeId: employee.id,
+      messages: [
+        {
+          id: "a",
+          role: "user",
+          parts: [{ type: "text", text: "Simulate the lookup" }],
+        },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const tools = streamTextMock.mock.calls[0][0].tools;
+    const prepare = () =>
+      tools.savia_prepare_command.execute({
+        domain: "savia-request",
+        command: "run",
+        input: {
+          connectorId: "orders",
+          revision,
+          flowId: "lookup",
+          mode: "mock",
+          input: { code: "sample-data" },
+        },
+      });
+    const first = await prepare();
+    expect(first.requiresConfirmation).toBe(true);
+    expect(
+      await env.DB.prepare(
+        "SELECT input_json FROM assistant_pending_actions WHERE id=?",
+      )
+        .bind(first.actionId)
+        .first("input_json"),
+    ).not.toContain("sample-data");
+    expect(
+      fetch.mock.calls.every(([request]) => request.method === "GET"),
+    ).toBe(true);
+    const confirm = (actionId: string) =>
+      service.confirmAction({
+        actionId,
+        principalId,
+        authorization,
+        workspaceTenantId: 101,
+      });
+    const outcome = await confirm(first.actionId);
+    expect(outcome).toMatchObject({
+      state: "completed",
+      result: { runId: "run-1" },
+    });
+    expect(JSON.stringify(outcome)).not.toContain("omitted");
+    expect(await confirm(first.actionId)).toEqual({ state: "unavailable" });
+    const second = await prepare();
+    employee.status = "inactive";
+    expect(await confirm(second.actionId)).toEqual({ state: "failed" });
+    expect(
+      fetch.mock.calls.filter(([request]) => request.method === "POST"),
+    ).toHaveLength(1);
+  });
 });

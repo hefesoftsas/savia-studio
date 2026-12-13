@@ -275,9 +275,15 @@ export function createSaviaFlowsHostBridge(options: {
     }
     const controller = new AbortController();
     pending.set(id, controller);
+    const requestCatalogMatch = path.match(
+      /^\/tenant:(\d+)\/savia\/native\/request-catalog$/,
+    );
+    const isRequestCatalog = method === "GET" && !!requestCatalogMatch;
     const requestPath = socket
       ? "/v1/savia-flows/ws-ticket"
-      : `/v1/savia-flows${tenantPath(path, options.tenantId)}`;
+      : isRequestCatalog
+        ? `/v1/savia-request/api/connectors/catalog?tenant=${encodeURIComponent(`tenant:${options.tenantId}`)}`
+        : `/v1/savia-flows${tenantPath(path, options.tenantId)}`;
     const requestInit: RequestInit = socket
       ? {
           method: "POST",

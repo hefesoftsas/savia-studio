@@ -1,3 +1,4 @@
+import { employeeConnectors } from "./request-connectors";
 import { readOnlyTools, applyCollectionScoping } from "./tool-policy";
 export { readOnlyTools, applyCollectionScoping } from "./tool-policy";
 import { assistantQuoteInputSchema } from "@savia/release-catalog/assistant-contracts";
@@ -63,6 +64,7 @@ type AssistantMcpClientFactory = (
 ) => Promise<AssistantMcpClient>;
 
 export type AssistantServiceConfiguration = {
+  requestService?: import("../routes/savia-request").SaviaRequestService;
   database: D1Database;
   mcpUrl: string;
   mcpFetch?: typeof fetch;
@@ -326,7 +328,8 @@ export class SaviaAssistantService implements AssistantService {
       );
     }
 
-    const useCompanion = (request.provider ?? employee?.inferenceProvider) === "companion-runner";
+    const useCompanion =
+      (request.provider ?? employee?.inferenceProvider) === "companion-runner";
     if (!useCompanion && !effective.apiKey) return unavailableResponse();
     if (
       request.model !== undefined &&
@@ -354,7 +357,8 @@ export class SaviaAssistantService implements AssistantService {
         {
           error: {
             code: "ASSISTANT_COMPANION_UNSUPPORTED_ATTACHMENT",
-            message: "Companion Runner accepts inline PNG, JPEG, and WebP images up to 512 KiB in total.",
+            message:
+              "Companion Runner accepts inline PNG, JPEG, and WebP images up to 512 KiB in total.",
           },
         },
         { status: 400 },
@@ -369,12 +373,14 @@ export class SaviaAssistantService implements AssistantService {
       return Response.json(
         {
           error: {
-            code: attachments === "vision"
-              ? "ASSISTANT_COMPANION_VISION_UNAVAILABLE"
-              : "ASSISTANT_COMPANION_UNAVAILABLE",
-            message: attachments === "vision"
-              ? "Start an updated Companion Runner with image support for your account."
-              : "Start a connected Companion Runner with AI enabled for your account.",
+            code:
+              attachments === "vision"
+                ? "ASSISTANT_COMPANION_VISION_UNAVAILABLE"
+                : "ASSISTANT_COMPANION_UNAVAILABLE",
+            message:
+              attachments === "vision"
+                ? "Start an updated Companion Runner with image support for your account."
+                : "Start a connected Companion Runner with AI enabled for your account.",
           },
         },
         { status: 503 },
@@ -419,13 +425,49 @@ export class SaviaAssistantService implements AssistantService {
       const requiresVisualization =
         !textOnly && visualizationRequested(request.messages);
       const mcpTools = mcpClient ? await mcpClient.tools() : {};
+      const connectors =
+        employee && tenantId && this.configuration.requestService && !textOnly
+          ? employeeConnectors(
+              this.configuration.database,
+              this.configuration.requestService,
+              this.virtualEmployees,
+              request.principalId,
+              tenantId,
+              employee.id,
+            )
+          : undefined;
       const rawTools = {
+        ...(connectors
+          ? {
+              savia_list_request_connectors: {
+                description:
+                  "List the published Savia Requests actions allowed for this employee and user. To propose execution use savia_prepare_command with domain savia-request, command run, and input {connectorId,flowId,revision,mode,input}. Default to mock. Only propose live mode on explicit user request. Never include credentials.",
+                inputSchema: z.object({}).strict(),
+                execute: async () =>
+                  connectors
+                    .list()
+                    .catch(() => ({ isError: true, error: "ACCESS_DENIED" })),
+              },
+            }
+          : {}),
         ...readOnlyTools(mcpTools),
         savia_prepare_command: {
           description:
             "Prepare one documented Savia domain command or CRM record change for the user to explicitly confirm. This never executes the command.",
           inputSchema: prepareCommandInputSchema,
           execute: async ({ domain, command, input }: PreparedCommandInput) => {
+            if (domain === "savia-request") {
+              if (!connectors || !employee || command !== "run")
+                return { isError: true, error: "ACCESS_DENIED" };
+              try {
+                input = {
+                  ...(await connectors.validate(input)),
+                  employeeId: employee.id,
+                };
+              } catch {
+                return { isError: true, error: "ACCESS_DENIED" };
+              }
+            }
             if (domain === "service" && command === "quote-auto") {
               if (
                 employee &&
@@ -509,7 +551,7 @@ export class SaviaAssistantService implements AssistantService {
               domain,
               command,
               input:
-                domain === "personal-integrations"
+                domain === "personal-integrations" || domain === "savia-request"
                   ? {
                       sealedPayload:
                         await this.personalActionPayloadCipher.seal({
@@ -824,6 +866,34 @@ export class SaviaAssistantService implements AssistantService {
 
     let mcpClient: AssistantMcpClient | undefined;
     try {
+      if (action.domain === "savia-request") {
+        if (
+          !this.configuration.requestService ||
+          !action.studioTenantId ||
+          action.command !== "run"
+        )
+          throw new Error("Connector unavailable");
+        const { employeeId, ...input } =
+          await this.personalActionPayloadCipher.unseal({
+            actionId: action.id,
+            principalId: request.principalId,
+            storedInput: action.input,
+          });
+        if (typeof employeeId !== "string")
+          throw new Error("Employee unavailable");
+        const result = await employeeConnectors(
+          this.configuration.database,
+          this.configuration.requestService,
+          this.virtualEmployees,
+          request.principalId,
+          action.studioTenantId,
+          employeeId,
+        ).run(input);
+        const completed = await this.actions.complete(action.id, result);
+        return completed
+          ? { state: "completed", result: completed.result }
+          : { state: "unavailable" };
+      }
       const toolCall = this.buildMcpToolCallForAction(action);
       const isServiceQuote =
         action.domain === "service" && action.command === "quote-auto";

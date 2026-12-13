@@ -71,6 +71,509 @@ beforeAll(async () => {
 });
 afterAll(async () => platform?.dispose());
 describe("general workflows on real D1", () => {
+  it("synchronizes unique external keys with explicit skip and update policies", async () => {
+    const collection = "synced_contacts";
+    await createObject(db, tenant, {
+      name: collection,
+      label: "External contacts",
+      config: makeConfig({
+        external_key: {
+          type: "Textbox",
+          label: "Key",
+          config: { unique: true },
+        },
+        title: { type: "Textbox", label: "Title" },
+      }),
+    });
+    const definition = (
+      conflictPolicy: "skip" | "update",
+      matchField = "external_key",
+    ) =>
+      manual([
+        {
+          id: "sync",
+          type: "create",
+          collection,
+          matchField,
+          conflictPolicy,
+          values: {
+            external_key: { ref: "trigger.key" },
+            title: { ref: "trigger.title" },
+          },
+        },
+      ]);
+    await expect(published(definition("skip", "title"))).rejects.toThrow(
+      /unique/i,
+    );
+    for (const [policy, title, expected] of [
+      ["skip", "initial", "initial"],
+      ["skip", "ignored", "initial"],
+      ["update", "changed", "changed"],
+    ] as const) {
+      const { repo, id } = await published(definition(policy));
+      const run = await repo.start(
+        id,
+        { key: "Ref-001", title },
+        owner,
+        crypto.randomUUID(),
+      );
+      await processWorkflows(db, async () => true);
+      const result = await repo.execution(run.id);
+      expect(result.status).toBe("completed");
+      const records = await db
+        .prepare(
+          "SELECT data FROM studio_records WHERE tenant_id=? AND object_name=?",
+        )
+        .bind(tenant, collection)
+        .all<{ data: string }>();
+      expect(records.results).toHaveLength(1);
+      expect(JSON.parse(records.results[0].data).title).toBe(expected);
+    }
+  }, 30000);
+  it("runs pinned Savia Request steps through the tenant-scoped mock service", async () => {
+    const { repo, id } = await published(
+      manual([
+        {
+          id: "request_1",
+          type: "savia_request",
+          flowId: "quote-service",
+          versionId: "version-7",
+          input: { "postal.code": { ref: "trigger.postal_code" }, empty: null },
+        },
+      ]),
+    );
+    const started = await repo.start(
+      id,
+      { postal_code: 42 },
+      owner,
+      "savia-request-mock",
+    );
+    let request: Request | undefined;
+    await processWorkflows(db, async () => true, {
+      saviaRequestService: {
+        fetch: async (value) => {
+          request = value;
+          return Response.json({
+            id: "request-run-1",
+            status: "success",
+            result: { answer: 8 },
+            steps: [{ responseJson: { secret: "must not be copied" } }],
+          });
+        },
+      },
+    });
+    expect(request?.url).toBe(
+      "https://savia-request.internal/v1/flows/quote-service/runs",
+    );
+    expect(request?.headers.get("x-savia-tenant")).toBe(tenant);
+    expect(request?.headers.get("x-savia-actor")).toBe(owner);
+    expect(await request?.json()).toEqual({
+      versionId: "version-7",
+      mode: "mock",
+      input: { "postal.code": "42", empty: "" },
+    });
+    const execution = await repo.execution(started.id);
+    expect(execution.status).toBe("completed");
+    expect(execution.jobs[0].output).toEqual({
+      status: "success",
+      runId: "request-run-1",
+      result: { answer: 8 },
+    });
+    const health = await repo.requestHealth();
+    expect(health.items.find((item) => item.id === started.id)).toMatchObject({
+      workflow_id: id,
+      requests: [{ id: "request-run-1", flow: "quote-service" }],
+    });
+    expect(JSON.stringify(health)).not.toContain("answer");
+  });
+
+  it.each(["success", "lost response", "expired lease"])(
+    "claims a live connector once on %s",
+    async (scenario) => {
+      const liveConnector = { id: "crm", revision: crypto.randomUUID() };
+      const { repo, id } = await published(
+        manual([
+          {
+            id: "send",
+            type: "savia_request",
+            flowId: "lookup",
+            versionId: "v1",
+            liveConnector,
+            input: { city: { ref: "trigger.city" } },
+            next: "copy",
+          },
+          {
+            id: "copy",
+            type: "transform",
+            values: { answer: { ref: "steps.send.result.answer" } },
+          },
+        ]),
+      );
+      const started = await repo.start(
+        id,
+        { city: "sample" },
+        owner,
+        crypto.randomUUID(),
+      );
+      const fetch = vi.fn(async (request: Request) => {
+        if (scenario === "expired lease")
+          await db
+            .prepare(
+              "UPDATE workflow_executions SET lease_until=0 WHERE workspace_id=? AND id=?",
+            )
+            .bind(tenant, started.id)
+            .run();
+        if (scenario !== "success") throw new Error("delivery uncertain");
+        return Response.json({
+          id: "request-run",
+          status: "success",
+          mode: "live",
+          versionId: "v1",
+          result: { answer: 42 },
+        });
+      });
+      const service = { fetch };
+      await processWorkflows(db, async () => true, {
+        saviaRequestService: service,
+      });
+      await processWorkflows(db, async () => true, {
+        saviaRequestService: service,
+        now: Date.now() + 60000,
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const request = fetch.mock.calls[0][0];
+      expect(request.url).toBe(
+        "https://savia-request.internal/api/connectors/crm/actions/lookup",
+      );
+      expect(request.headers.get("x-savia-workflow-execution")).toBe(
+        started.id,
+      );
+      expect(await request.json()).toEqual({
+        revision: liveConnector.revision,
+        mode: "live",
+        versionId: "v1",
+        input: { city: "sample" },
+      });
+      const run = await repo.execution(started.id);
+      expect(run.status).toBe(scenario === "success" ? "completed" : "failed");
+      if (scenario === "success")
+        expect(run.jobs[1].output).toEqual({ answer: 42 });
+      else {
+        expect(run.jobs[0].output).toEqual({ status: "unconfirmed" });
+        expect(
+          (await repo.requestHealth()).items.find(
+            (item) => item.id === started.id,
+          ),
+        ).toMatchObject({ delivery: "unconfirmed", recoverable: false });
+        await expect(repo.retrySimulation(started.id)).rejects.toThrow();
+        await expect(repo.retry(started.id)).rejects.toThrow(/claimed/);
+        await repo.reviewRequest(started.id, owner);
+        await expect(repo.reviewRequest(started.id, owner)).rejects.toThrow();
+        await expect(repo.retry(started.id)).rejects.toThrow();
+        expect(
+          (await repo.requestHealth()).items.find(
+            (item) => item.id === started.id,
+          ),
+        ).toMatchObject({ delivery: "reviewed", status: "failed" });
+        expect(
+          (await new WorkflowRepository(db, "domain:other").requestHealth())
+            .items,
+        ).toEqual([]);
+      }
+    },
+  );
+
+  it("accepts one webhook per event, writes its mapped result and prevents a sync echo", async () => {
+    const { WebhookEndpointRepository, acceptWorkflowWebhook } =
+      await import("../src/workflows/webhook-endpoints");
+    const record = await createRecord(db, tenant, "requests", {
+      title: "original",
+      status: "pending",
+    });
+    const outbound = await published({
+      trigger: {
+        type: "updated",
+        collection: "requests",
+        changedFields: ["title"],
+      },
+      nodes: [
+        {
+          id: "send",
+          type: "savia_request",
+          flowId: "sync",
+          versionId: "v1",
+          input: { name: { ref: "trigger.title" } },
+          next: "save",
+        },
+        {
+          id: "save",
+          type: "update",
+          collection: "requests",
+          recordId: { ref: "trigger.id" },
+          expectedVersion: { ref: "trigger._version" },
+          values: { status: { ref: "steps.send.result.status" } },
+        },
+      ],
+    });
+    const incoming = await published({
+      trigger: { type: "webhook" },
+      nodes: [
+        {
+          id: "lookup",
+          type: "savia_request",
+          flowId: "lookup",
+          versionId: "v1",
+          input: { name: { ref: "trigger.name" } },
+          next: "save",
+        },
+        {
+          id: "save",
+          type: "update",
+          collection: "requests",
+          recordId: { ref: "trigger.id" },
+          expectedVersion: { ref: "trigger._version" },
+          values: { status: { ref: "steps.lookup.result.status" } },
+        },
+      ],
+    });
+    try {
+      const endpoint = await new WebhookEndpointRepository(db, tenant).ensure(
+        incoming.id,
+      );
+      const message = {
+        endpointId: endpoint.id,
+        secret: endpoint.secret!,
+        key: "ev-a",
+        data: { id: record.id, _version: 1, name: "remote" },
+      };
+      const accept = (m: typeof message) =>
+        acceptWorkflowWebhook(db, m, async () => true);
+      await expect(accept({ ...message, secret: "invalid" })).rejects.toThrow();
+      await accept(message);
+      expect((await accept(message)).duplicate).toBe(true);
+      await expect(
+        accept({ ...message, data: { ...message.data, name: "different" } }),
+      ).rejects.toThrow();
+      const fetch = vi.fn(async (req: Request) => {
+        const body = (await req.json()) as { input: { name: string } };
+        return Response.json({
+          status: "success",
+          result: { status: body.input.name },
+        });
+      });
+      const tick = () =>
+        processWorkflows(db, async () => true, {
+          saviaRequestService: { fetch },
+        });
+      await tick();
+      expect((await getRecord(db, tenant, "requests", record.id)).status).toBe(
+        "remote",
+      );
+      expect(await outbound.repo.executions(outbound.id)).toHaveLength(0);
+      await updateRecord(
+        db,
+        tenant,
+        "requests",
+        record.id,
+        { title: "local" },
+        { version: 2 },
+      );
+      await tick();
+      await tick();
+      expect((await getRecord(db, tenant, "requests", record.id)).status).toBe(
+        "local",
+      );
+      expect(await outbound.repo.executions(outbound.id)).toHaveLength(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await incoming.repo.setEnabled(incoming.id, false);
+      await outbound.repo.setEnabled(outbound.id, false);
+    }
+  });
+
+  it("tracks direct webhook sync and leaves conflicting changes for review", async () => {
+    const { WebhookEndpointRepository, acceptWorkflowWebhook } =
+      await import("../src/workflows/webhook-endpoints");
+    const record = await createRecord(db, tenant, "requests", {
+      status: "local",
+    });
+    const { repo, id } = await published({
+      trigger: { type: "webhook" },
+      nodes: [
+        {
+          id: "update_source",
+          type: "update",
+          collection: "requests",
+          recordId: { ref: "trigger.id" },
+          expectedVersion: { ref: "trigger._version" },
+          values: { status: { ref: "trigger.state" } },
+        },
+      ],
+    });
+    try {
+      const endpoint = await new WebhookEndpointRepository(db, tenant).ensure(
+        id,
+      );
+      const send = async (key: string, state: string) => {
+        const receipt = await acceptWorkflowWebhook(
+          db,
+          {
+            endpointId: endpoint.id,
+            secret: endpoint.secret!,
+            key,
+            data: { id: record.id, _version: 1, state },
+          },
+          async () => true,
+        );
+        await processWorkflows(db, async () => true);
+        return receipt.executionId;
+      };
+      await send("first", "approved");
+      const conflict = await send("second", "stale");
+      expect((await getRecord(db, tenant, "requests", record.id)).status).toBe(
+        "approved",
+      );
+      const item = (await repo.requestHealth()).items.find(
+        (r) => r.id === conflict,
+      );
+      expect(item).toMatchObject({
+        status: "failed",
+        reason: "conflict",
+        recoverable: false,
+        flow: "Webhook",
+      });
+      await expect(repo.retrySimulation(conflict)).rejects.toThrow();
+      const history = await repo.webhookHistory();
+      expect(history.items.map((item) => item.id)).toContain(conflict);
+      const inspection = await repo.inspectWebhook(conflict);
+      expect(inspection.fields).toContainEqual({
+        path: "trigger.state",
+        type: "string",
+      });
+      expect(JSON.stringify(inspection)).not.toContain("stale");
+      await expect(
+        new WorkflowRepository(db, "domain:other").inspectWebhook(conflict),
+      ).rejects.toThrow();
+      await repo.resumeWebhook(conflict);
+      await expect(repo.resumeWebhook(conflict)).rejects.toThrow();
+      await processWorkflows(db, async () => true);
+      expect((await getRecord(db, tenant, "requests", record.id)).status).toBe(
+        "approved",
+      );
+      expect(
+        (await repo.requestHealth(undefined, true)).items.some(
+          (row) => row.id === conflict,
+        ),
+      ).toBe(true);
+      await repo.setEnabled(id, false);
+      await expect(repo.resumeWebhook(conflict)).rejects.toThrow();
+    } finally {
+      await repo.setEnabled(id, false);
+    }
+  });
+
+  it("recovers a failed simulation without exposing input through health", async () => {
+    const { repo, id } = await published(
+      manual([
+        {
+          id: "lookup",
+          type: "savia_request",
+          flowId: "lookup",
+          versionId: "v1",
+          input: { city: { ref: "trigger.city" } },
+        },
+      ]),
+    );
+    const run = await repo.start(
+      id,
+      { city: "private-value" },
+      owner,
+      crypto.randomUUID(),
+    );
+    const execute = (ok: boolean) =>
+      processWorkflows(db, async () => true, {
+        saviaRequestService: {
+          fetch: () =>
+            Response.json(
+              { status: ok ? "success" : "failed", result: {} },
+              { status: ok ? 200 : 409 },
+            ),
+        },
+      });
+    await execute(false);
+    const report = await repo.requestHealth();
+    expect(report.items.find((item) => item.id === run.id)).toMatchObject({
+      recoverable: true,
+      status: "failed",
+    });
+    expect(JSON.stringify(report)).not.toContain("private-value");
+    await repo.retrySimulation(run.id);
+    await expect(repo.retrySimulation(run.id)).rejects.toThrow();
+    await execute(true);
+    expect((await repo.execution(run.id)).status).toBe("completed");
+  });
+
+  it.each([false, true])(
+    "maps a created record to a connector and guards against intervening edits (%s)",
+    async (edited) => {
+      const { repo, id } = await published({
+        trigger: { type: "created", collection: "requests" },
+        nodes: [
+          {
+            id: "lookup",
+            type: "savia_request",
+            flowId: "lookup",
+            versionId: "v1",
+            input: { query: { ref: "trigger.title" } },
+            next: "write",
+          },
+          {
+            id: "write",
+            type: "update",
+            collection: "requests",
+            recordId: { ref: "trigger.id" },
+            expectedVersion: { ref: "trigger._version" },
+            values: { status: { ref: "steps.lookup.result.status" } },
+          },
+        ],
+      });
+      const record = await createRecord(db, tenant, "requests", {
+        title: "sample",
+        status: "new",
+      });
+      const fetch = vi.fn(async (request: Request) => {
+        if (edited)
+          await updateRecord(
+            db,
+            tenant,
+            "requests",
+            record.id,
+            { status: "manual" },
+            { version: 1 },
+          );
+        return Response.json({
+          id: "result",
+          status: "success",
+          result: { status: "synced" },
+        });
+      });
+      await processWorkflows(db, async () => true, {
+        saviaRequestService: { fetch },
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await fetch.mock.calls[0][0].json()).toMatchObject({
+        input: { query: "sample" },
+      });
+      expect((await getRecord(db, tenant, "requests", record.id)).status).toBe(
+        edited ? "manual" : "synced",
+      );
+      const runs = await repo.executions(id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0].status).toBe(edited ? "failed" : "completed");
+      await repo.setEnabled(id, false);
+    },
+  );
+
   it("filters combined events before creating executions and preserves snapshots", async () => {
     const { repo, id } = await published({
       trigger: {
@@ -711,8 +1214,53 @@ describe("general workflows on real D1", () => {
       )?.n,
     ).toBe(1);
   });
+  it("authorizes the health report separately from delivery review and recovery", async () => {
+    const app = createStudioApp(tenant, {
+      principalId: owner,
+      authorizeWorkflow: async ({ action }) => action === "history",
+    });
+    const base = "/api/workflow-executions/";
+    const report = await app.request(base + "request-health", {}, { DB: db });
+    expect(report.status).toBe(200);
+    expect(report.headers.get("cache-control")).toContain("no-store");
+    expect(await report.json()).toMatchObject({
+      data: { items: expect.any(Array) },
+    });
+    const receipts = await app.request(
+      "/api/workflow-receipts",
+      {},
+      { DB: db },
+    );
+    expect(receipts.status).toBe(200);
+    expect(receipts.headers.get("cache-control")).toContain("no-store");
+    expect(
+      (
+        await app.request(
+          "/api/workflow-receipts/missing/resume",
+          { method: "POST" },
+          { DB: db },
+        )
+      ).status,
+    ).toBe(403);
+    for (const action of ["request-review", "request-retry"]) {
+      const response = await app.request(
+        base + "missing/" + action,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+        { DB: db },
+      );
+      expect(response.status).toBe(403);
+    }
+  });
+
   it("denies workflow access without explicit host authorization and distinguishes actions", async () => {
     const denied = createStudioApp(tenant, { principalId: owner });
+    expect(
+      (await denied.request("/api/workflow-receipts", {}, { DB: db })).status,
+    ).toBe(403);
     expect(
       (await denied.request("/api/workflows", {}, { DB: db })).status,
     ).toBe(403);
@@ -1692,6 +2240,44 @@ describe("general workflows on real D1", () => {
     expect(data).toHaveLength(200);
     expect(data[0]).toMatchObject({ id: "older-open", status: "open" });
     expect(data.filter((item) => item.status === "done")).toHaveLength(199);
+  });
+  it("dispatches one scheduled connector per occurrence and supplies its timestamp without a browser", async () => {
+    const now = Date.now();
+    const { repo, id } = await published({
+      trigger: {
+        type: "schedule",
+        intervalMinutes: 5,
+        startAt: new Date(now).toISOString(),
+      },
+      nodes: [
+        {
+          id: "scheduled",
+          type: "savia_request",
+          flowId: "lookup",
+          versionId: "v1",
+          input: { at: { ref: "trigger.scheduledAt" } },
+        },
+      ],
+    });
+    try {
+      const fetch = vi.fn(async (request: Request) =>
+        Response.json({ id: "run", status: "success", result: { ok: true } }),
+      );
+      const tick = () =>
+        processWorkflows(db, async () => true, {
+          now,
+          saviaRequestService: { fetch },
+        });
+      await Promise.all([tick(), tick()]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await fetch.mock.calls[0][0].json()).toMatchObject({
+        mode: "mock",
+        input: { at: new Date(now).toISOString() },
+      });
+      expect((await repo.executions(id))[0].status).toBe("completed");
+    } finally {
+      await repo.setEnabled(id, false);
+    }
   });
   it("schedules one run per occurrence across concurrent ticks", async () => {
     const now = Date.now();

@@ -382,8 +382,10 @@ export async function gatewayFetch(
     forwarded = new Request(request, { headers });
   }
   const signal =
-    request.method === "GET" &&
-    /\/api\/records\/[^/]+(?:\/summary)?$/.test(pathname)
+    (request.method === "GET" &&
+      /\/api\/records\/[^/]+(?:\/summary)?$/.test(pathname)) ||
+    (request.method === "POST" &&
+      /^\/v1\/savia-request\/api\/flows\/[^/]+\/runs$/.test(pathname))
       ? request.signal
       : undefined;
   return signal

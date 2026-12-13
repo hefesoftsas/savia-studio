@@ -563,3 +563,18 @@ it("does not recover event-driven WhatsApp scopes off the five-minute boundary",
   expect(runBookingJobs).toHaveBeenCalledTimes(1);
   expect(runScheduledWorkflows).toHaveBeenCalledTimes(1);
 });
+
+it.each(["true", "false"])(
+  "passes the private Request binding to the scheduler in workflow-only mode %s",
+  async (mode) => {
+    vi.clearAllMocks();
+    const binding = { fetch: vi.fn() };
+    await worker.scheduled({} as ScheduledController, {
+      ...localSchedulerEnv,
+      SAVIA_WORKFLOW_ONLY_SCHEDULE: mode,
+      SAVIA_REQUEST: binding,
+    });
+    expect(vi.mocked(runScheduledWorkflows).mock.calls[0][5]).toBe(binding);
+    expect(binding.fetch).not.toHaveBeenCalled();
+  },
+);

@@ -15,6 +15,10 @@ export type StudioRuntime = {
   /** Authenticated backend transport for plugins requiring committed records. */
   pluginTransport?: StudioTransport;
   requestTransport?: StudioTransport;
+  connectorApp?: string;
+  connectorTransport?: StudioTransport;
+  /** Authenticated private workspace transport for connector action presets. */
+  connectorPresetTransport?: StudioTransport;
   publicFormTransport?: StudioTransport;
   navigate?: (query: string, replace?: boolean) => void;
 };
