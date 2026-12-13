@@ -151,7 +151,9 @@ it("submits an explicitly selected transcription provider without changing summa
   const transcriptionProvider = await screen.findByLabelText(
     "Transcription provider",
   );
+  await waitFor(() => expect(transcriptionProvider).toBeEnabled());
   await user.selectOptions(transcriptionProvider, "companion-runner");
+  expect(transcriptionProvider).toHaveValue("companion-runner");
   await user.click(screen.getByRole("button", { name: "Generate summary" }));
 
   await waitFor(() =>
