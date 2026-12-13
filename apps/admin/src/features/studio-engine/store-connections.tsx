@@ -264,7 +264,7 @@ function ConnectionEditor({
                     autoCapitalize="none"
                     placeholder={
                       isBi && field.name === "endpoint"
-                        ? "https://…"
+                        ? t("https://…")
                         : undefined
                     }
                   />

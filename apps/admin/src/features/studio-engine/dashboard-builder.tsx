@@ -1,3 +1,5 @@
+import { useMessages } from "@/i18n/core";
+import { dashboardMessages } from "@/i18n/locales/dashboard";
 import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -77,6 +79,7 @@ function Dialog({
   close: () => void;
   title: string;
 }) {
+  const t = useMessages(dashboardMessages);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -87,7 +90,7 @@ function Dialog({
     <dialog className="db-dialog" aria-label={title} ref={ref} onCancel={close}>
       <header>
         <h2>{title}</h2>
-        <button aria-label="Cerrar" onClick={close}>
+        <button aria-label={t("Cerrar")} onClick={close}>
           ×
         </button>
       </header>
@@ -111,6 +114,7 @@ function Editor({
   save: (w: Widget) => void;
   close: () => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const [w, set] = useState(initial);
   const result = data[w.source],
     fields = result && result !== "error" ? result.fields : [];
@@ -158,7 +162,9 @@ function Editor({
             });
           }}
         >
-          <option value="">{allowEmpty ? "Sin filtro" : "Seleccionar"}</option>
+          <option value="">
+            {allowEmpty ? t("Sin filtro") : t("Seleccionar")}
+          </option>
           {(Array.isArray(options)
             ? options.map((k) => [k, k])
             : Object.entries(options)
@@ -172,7 +178,7 @@ function Editor({
     );
   }
   return (
-    <Dialog title="Configurar widget" close={close}>
+    <Dialog title={t("Configurar widget")} close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -186,7 +192,7 @@ function Editor({
         }}
       >
         <label className="db-wide">
-          Título
+          {t("Título")}
           <input
             required
             maxLength={80}
@@ -204,10 +210,10 @@ function Editor({
         {w.source && (!result || result === "error" || !fields.length) && (
           <p role="status" className="db-wide">
             {!result
-              ? "Cargando campos…"
+              ? t("Cargando campos…")
               : result === "error"
-                ? "No se pudo leer el origen. Comprueba permisos y límites."
-                : "Sin campos disponibles."}
+                ? t("No se pudo leer el origen. Comprueba permisos y límites.")
+                : t("Sin campos disponibles.")}
           </p>
         )}
         {select("kind", "Visualización", kinds)}
@@ -241,7 +247,7 @@ function Editor({
         {select("height", "Alto", { "1": "Normal", "2": "Ampliado" })}
         <footer className="db-wide">
           <button type="button" onClick={close}>
-            Cancelar
+            {t("Cancelar")}
           </button>
           <button
             className="db-primary"
@@ -251,7 +257,7 @@ function Editor({
               (dual && w.secondary === w.measure)
             }
           >
-            Aplicar widget
+            {t("Aplicar widget")}
           </button>
         </footer>
       </form>
@@ -268,11 +274,14 @@ function Details({
   close: () => void;
   title: string;
 }) {
+  const t = useMessages(dashboardMessages);
   const [page, set] = useState(0);
   const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   return (
     <Dialog title={title} close={close}>
-      <p>{rows.length} filas del origen</p>
+      <p>
+        {rows.length} {t("filas del origen")}
+      </p>
       <div className="db-over">
         <table>
           <thead>
@@ -295,7 +304,7 @@ function Details({
       </div>
       <footer>
         <button disabled={!page} onClick={() => set(page - 1)}>
-          Anterior
+          {t("Anterior")}
         </button>
         <span>
           {page + 1} / {Math.max(1, Math.ceil(rows.length / 20))}
@@ -304,7 +313,7 @@ function Details({
           disabled={page * 20 + 20 >= rows.length}
           onClick={() => set(page + 1)}
         >
-          Siguiente
+          {t("Siguiente")}
         </button>
       </footer>
     </Dialog>
@@ -317,6 +326,7 @@ export default function DashboardBuilder({
   client: ApiClient;
   tenant: TenantWorkspace;
 }) {
+  const t = useMessages(dashboardMessages);
   const path =
     "/v1/tenants/" + tenant.tenantId + "/user-preferences/dashboard-layout";
   const api = useMemo(
@@ -445,7 +455,9 @@ export default function DashboardBuilder({
   }, [dirty, detail, edit]);
   if (!layout || !board)
     return (
-      <p role={error ? "alert" : "status"}>{error || "Abriendo tableros…"}</p>
+      <p role={error ? "alert" : "status"}>
+        {error || t("Abriendo tableros…")}
+      </p>
     );
   function replace(next: Board[]) {
     setLayout({ ...layout!, data: { version: 1, boards: next } });
@@ -606,9 +618,9 @@ export default function DashboardBuilder({
         <div className="db-tools">
           {!presentation && (
             <>
-              <h1>Mis tableros</h1>
+              <h1>{t("Mis tableros")}</h1>
               <select
-                aria-label="Tablero"
+                aria-label={t("Tablero")}
                 value={board.id}
                 onChange={(e) => openBoard(e.target.value)}
               >
@@ -629,24 +641,26 @@ export default function DashboardBuilder({
                 }}
               >
                 <Plus />
-                Nuevo tablero
+                {t("Nuevo tablero")}
               </button>
             </>
           )}
-          <span role="status">{dirty ? "Sin guardar" : info}</span>
+          <span role="status">{dirty ? t("Sin guardar") : info}</span>
           {!presentation && (
             <button className="db-primary" disabled={!dirty} onClick={save}>
-              Guardar
+              {t("Guardar")}
             </button>
           )}
           <button onClick={() => present(!presentation)}>
             {presentation ? <Minimize2 /> : <Maximize2 />}
-            {presentation ? "Salir" : "Presentar"}
+            {presentation ? t("Salir") : t("Presentar")}
           </button>
         </div>
         {error && <p role="alert">{error}</p>}
         {unavailable && (
-          <p role="status">Orígenes no disponibles · {unavailable}</p>
+          <p role="status">
+            {t("Orígenes no disponibles ·")} {unavailable}
+          </p>
         )}
         <div className="db-title">
           {presentation ? (
@@ -654,20 +668,20 @@ export default function DashboardBuilder({
           ) : (
             <>
               <input
-                aria-label="Nombre del tablero"
+                aria-label={t("Nombre del tablero")}
                 maxLength={80}
                 value={board.title}
                 onChange={(e) => update({ title: e.target.value })}
               />
               <button
-                aria-label="Favorito"
+                aria-label={t("Favorito")}
                 aria-pressed={board.favorite}
                 onClick={() => update({ favorite: !board.favorite })}
               >
                 <Star fill={board.favorite ? "currentColor" : "none"} />
               </button>
               <button
-                aria-label="Eliminar tablero"
+                aria-label={t("Eliminar tablero")}
                 onClick={() => {
                   if (
                     !confirm(
@@ -689,7 +703,7 @@ export default function DashboardBuilder({
                 onClick={() => configure(start())}
               >
                 <Plus />
-                Añadir widget
+                {t("Añadir widget")}
               </button>
             </>
           )}
@@ -697,15 +711,16 @@ export default function DashboardBuilder({
         <div className="db-actions">
           {!presentation && (
             <details className="db-templates">
-              <summary>Plantillas</summary>
+              <summary>{t("Plantillas")}</summary>
               <div>
                 <p>
-                  Comparte el diseño sin filas ni credenciales. Revisa los
-                  títulos y nombres de campos antes de compartirlo.
+                  {t(
+                    "Comparte el diseño sin filas ni credenciales. Revisa los títulos y nombres de campos antes de compartirlo.",
+                  )}
                 </p>
-                <button onClick={share}>Descargar diseño</button>
+                <button onClick={share}>{t("Descargar diseño")}</button>
                 <label>
-                  Importar copia
+                  {t("Importar copia")}
                   <input
                     type="file"
                     accept=".json"
@@ -722,9 +737,9 @@ export default function DashboardBuilder({
           )}
           {board.widgets.some((w) => w.filterField) && (
             <label>
-              Filtro común{" "}
+              {t("Filtro común")}{" "}
               <select value={filter} onChange={(e) => filterBy(e.target.value)}>
-                <option value="">Todos</option>
+                <option value="">{t("Todos")}</option>
                 {[...values].sort().map((v) => (
                   <option key={v}>{v}</option>
                 ))}
@@ -733,63 +748,68 @@ export default function DashboardBuilder({
           )}
           <button onClick={() => refresh((n) => n + 1)}>
             <RefreshCw />
-            Actualizar
+            {t("Actualizar")}
           </button>
           <select
-            aria-label="Actualización automática"
+            aria-label={t("Actualización automática")}
             value={period}
             onChange={(e) => repeat(Number(e.target.value))}
           >
-            <option value="0">Manual</option>
+            <option value="0">{t("Manual")}</option>
             {[60, 300, 900].map((n) => (
               <option key={n} value={n}>
-                Cada {n / 60} min
+                {t("Cada")} {n / 60} {t("min")}
               </option>
             ))}
           </select>
           <button disabled={!exportable} onClick={excel}>
             <Download />
-            Excel
+            {t("Excel")}
           </button>
           <button disabled={!exportable} onClick={() => window.print()}>
             <Printer />
-            Imprimir / PDF
+            {t("Imprimir / PDF")}
           </button>
         </div>
         {!board.widgets.length && (
           <div className="db-empty">
-            <h2>Elige un origen para tu primer widget</h2>
+            <h2>{t("Elige un origen para tu primer widget")}</h2>
             <p>
-              Combina colecciones de Savia y preguntas guardadas en Metabase.
-              Solo tú verás este tablero.
+              {t(
+                "Combina colecciones de Savia y preguntas guardadas en Metabase. Solo tú verás este tablero.",
+              )}
             </p>
           </div>
         )}
         <div className="db-print">
           <h2>{board.title}</h2>
-          {filter && <p>Filtro común · {filter}</p>}
+          {filter && (
+            <p>
+              {t("Filtro común ·")} {filter}
+            </p>
+          )}
           {!exportable ? (
-            <p>La exportación no está disponible.</p>
+            <p>{t("La exportación no está disponible.")}</p>
           ) : (
             panels.map(({ w, source, rows }) => (
               <section key={w.id}>
                 <h3>{w.title}</h3>
                 <p>
-                  {source?.label} · {w.filterField || "Sin filtro"}
+                  {source?.label} · {w.filterField || t("Sin filtro")}
                 </p>
                 <table>
                   <thead>
                     <tr>
-                      <th>{w.dimension || "Total"}</th>
-                      <th>{w.measure || "Conteo"}</th>
+                      <th>{w.dimension || t("Total")}</th>
+                      <th>{w.measure || t("Conteo")}</th>
                       {w.secondary && <th>{w.secondary}</th>}
-                      <th>Filas</th>
+                      <th>{t("Filas")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {aggregateRows(w, rows!).map((r) => (
                       <tr key={r.dimension}>
-                        <td>{r.dimension || "Total"}</td>
+                        <td>{r.dimension || t("Total")}</td>
                         <td>{formatValue(r.value, w.format)}</td>
                         {w.secondary && (
                           <td>{formatValue(r.secondary ?? null, w.format)}</td>
@@ -838,21 +858,21 @@ export default function DashboardBuilder({
                       <GripVertical />
                     </span>
                     <button
-                      aria-label="Mover antes"
+                      aria-label={t("Mover antes")}
                       disabled={!i}
                       onClick={() => move(i, i - 1)}
                     >
                       <ArrowLeft />
                     </button>
                     <button
-                      aria-label="Mover después"
+                      aria-label={t("Mover después")}
                       disabled={i === board.widgets.length - 1}
                       onClick={() => move(i, i + 1)}
                     >
                       <ArrowRight />
                     </button>
                     <button
-                      aria-label="Editar widget"
+                      aria-label={t("Editar widget")}
                       onClick={() => {
                         draftSource(w.source);
                         configure(w);
@@ -861,7 +881,7 @@ export default function DashboardBuilder({
                       <Settings2 />
                     </button>
                     <button
-                      aria-label="Quitar widget"
+                      aria-label={t("Quitar widget")}
                       onClick={() =>
                         update({
                           widgets: board.widgets.filter((t) => t.id !== w.id),
@@ -874,23 +894,24 @@ export default function DashboardBuilder({
                 )}
               </header>
               <small>
-                {source?.label ?? "Origen no disponible"}
+                {source?.label ?? t("Origen no disponible")}
                 {w.filterField
                   ? " · " + w.filterField
                   : filter
-                    ? " · Sin filtro"
+                    ? t("· Sin filtro")
                     : ""}
               </small>
               <div className="db-chart">
                 {failed ? (
                   <p role="alert">
-                    Origen incompleto o sin acceso. Revisa los campos y
-                    permisos.
+                    {t(
+                      "Origen incompleto o sin acceso. Revisa los campos y permisos.",
+                    )}
                   </p>
                 ) : !rows ? (
-                  <p role="status">Consultando…</p>
+                  <p role="status">{t("Consultando…")}</p>
                 ) : !rows.length ? (
-                  <p>Sin registros para esta selección.</p>
+                  <p>{t("Sin registros para esta selección.")}</p>
                 ) : (
                   <DashboardVisual
                     widget={w}
@@ -913,7 +934,7 @@ export default function DashboardBuilder({
                   className="db-detail"
                   onClick={() => inspect({ title: w.title, rows })}
                 >
-                  Ver detalle · {rows.length} filas
+                  {t("Ver detalle ·")} {rows.length} {t("filas")}
                 </button>
               )}
             </article>

@@ -1,3 +1,5 @@
+import { useMessages } from "@/i18n/core";
+import { recordActionMessages } from "@/i18n/locales/record-actions";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "./api";
@@ -44,6 +46,7 @@ export function RecordActions({
   fields: string[];
   tools: FormActionTools;
 }) {
+  const t = useMessages(recordActionMessages);
   const runtime = getStudioRuntime();
   const tenant = runtime.tenantId;
   const query =
@@ -365,19 +368,19 @@ export function RecordActions({
   return (
     <details className="mb-3 rounded-md border p-3 text-sm">
       <summary className="cursor-pointer font-medium">
-        Acciones de registro y completar formulario
+        {t("Acciones de registro y completar formulario")}
       </summary>
       <fieldset disabled={busy} className="mt-3 grid gap-3">
         {runtime.connectorPresetTransport && (
           <div className="flex flex-wrap items-end gap-2">
             <label className="grid flex-1 gap-1">
-              Botón guardado
+              {t("Botón guardado")}
               <select
                 className="h-9 rounded border bg-background px-2"
                 value={selectedPreset}
                 onChange={(event) => loadPreset(event.target.value)}
               >
-                <option value="">Selecciona un botón</option>
+                <option value="">{t("Selecciona un botón")}</option>
                 {presets.map((preset) => (
                   <option key={preset.name} value={preset.name}>
                     {preset.name}
@@ -391,7 +394,7 @@ export function RecordActions({
               disabled={!connector || !action || busy}
               onClick={() => void savePreset()}
             >
-              Guardar como botón
+              {t("Guardar como botón")}
             </Button>
             <Button
               type="button"
@@ -399,7 +402,7 @@ export function RecordActions({
               disabled={!selectedPreset || !!selected?.sharedName || busy}
               onClick={() => void removePreset()}
             >
-              Quitar botón
+              {t("Quitar botón")}
             </Button>
           </div>
         )}
@@ -408,16 +411,17 @@ export function RecordActions({
           selected.connectorId === connectorId &&
           connector?.permission === "manage" && (
             <details key={selected.name} className="rounded border p-2">
-              <summary>Compartir el botón guardado</summary>
+              <summary>{t("Compartir el botón guardado")}</summary>
               {selected.sharedName ? (
-                <p>Retira esta configuración para todos los destinatarios.</p>
+                <p>
+                  {t("Retira esta configuración para todos los destinatarios.")}
+                </p>
               ) : (
                 <div className="grid gap-2">
                   <p>
-                    Escribe roles de ejecución o integrantes del equipo
-                    separados por comas. Compartir el mismo nombre reemplaza el
-                    alcance anterior. Al republicar el conector se retiran los
-                    botones compartidos.
+                    {t(
+                      "Escribe roles de ejecución o integrantes del equipo separados por comas. Compartir el mismo nombre reemplaza el alcance anterior. Al republicar el conector se retiran los botones compartidos.",
+                    )}
                   </p>
                   {(
                     [
@@ -448,13 +452,13 @@ export function RecordActions({
                 onClick={() => void shareButton(selected, tenant)}
               >
                 {selected.sharedName
-                  ? "Retirar botón compartido"
-                  : "Compartir botón"}
+                  ? t("Retirar botón compartido")
+                  : t("Compartir botón")}
               </Button>
             </details>
           )}
         <label>
-          Conector
+          {t("Conector")}
           <select
             className="block h-9 w-full rounded border bg-background px-2"
             value={connectorId}
@@ -468,7 +472,7 @@ export function RecordActions({
               setReview(undefined);
             }}
           >
-            <option value="">Selecciona un conector</option>
+            <option value="">{t("Selecciona un conector")}</option>
             {connectors.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
@@ -478,7 +482,7 @@ export function RecordActions({
         </label>
         {connector && (
           <label>
-            Acción
+            {t("Acción")}
             <select
               className="block h-9 w-full rounded border bg-background px-2"
               value={actionId}
@@ -491,7 +495,7 @@ export function RecordActions({
                 setReview(undefined);
               }}
             >
-              <option value="">Selecciona una acción</option>
+              <option value="">{t("Selecciona una acción")}</option>
               {connector.actions.map((item) => (
                 <option key={item.flowId} value={item.flowId}>
                   {item.name}
@@ -503,7 +507,7 @@ export function RecordActions({
         {action && (
           <>
             <label>
-              Modo
+              {t("Modo")}
               <select
                 className="block h-9 w-full rounded border bg-background px-2"
                 value={mode}
@@ -512,12 +516,14 @@ export function RecordActions({
                   setReview(undefined);
                 }}
               >
-                <option value="mock">Simulación</option>
-                {connector?.allowLive && <option value="live">En vivo</option>}
+                <option value="mock">{t("Simulación")}</option>
+                {connector?.allowLive && (
+                  <option value="live">{t("En vivo")}</option>
+                )}
               </select>
             </label>
             <fieldset className="grid gap-2 rounded border p-2">
-              <legend>Entradas desde campos editables</legend>
+              <legend>{t("Entradas desde campos editables")}</legend>
               {action.inputs.map((input) => (
                 <label key={input} className="grid gap-1">
                   {input}
@@ -526,7 +532,7 @@ export function RecordActions({
                     value={mappings.find((m) => m.input === input)?.field ?? ""}
                     onChange={(e) => updateInput(input, e.target.value)}
                   >
-                    <option value="">Sin asignar</option>
+                    <option value="">{t("Sin asignar")}</option>
                     {editable.map((field) => (
                       <option key={field} value={field}>
                         {field}
@@ -537,13 +543,13 @@ export function RecordActions({
               ))}
             </fieldset>
             <fieldset className="grid gap-2 rounded border p-2">
-              <legend>Salidas a campos del formulario</legend>
+              <legend>{t("Salidas a campos del formulario")}</legend>
               {editable.map((field) => (
                 <label key={field} className="grid gap-1">
                   {field}
                   <input
                     className="h-9 rounded border bg-background px-2"
-                    placeholder="Ruta en el resultado, p. ej. data.name"
+                    placeholder={t("Ruta en el resultado, p. ej. data.name")}
                     value={
                       outputMappings.find((m) => m.field === field)?.path ?? ""
                     }
@@ -555,10 +561,10 @@ export function RecordActions({
             <div className="flex gap-2">
               <Button type="button" disabled={busy} onClick={() => void run()}>
                 {busy
-                  ? "Procesando…"
+                  ? t("Procesando…")
                   : mode === "live"
-                    ? "Ejecutar y revisar"
-                    : "Probar y revisar"}
+                    ? t("Ejecutar y revisar")
+                    : t("Probar y revisar")}
               </Button>
             </div>
           </>
@@ -570,7 +576,7 @@ export function RecordActions({
         )}
         {result !== undefined && (
           <details>
-            <summary>Ver resultado recibido</summary>
+            <summary>{t("Ver resultado recibido")}</summary>
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
               {JSON.stringify(result, null, 2)}
             </pre>
@@ -578,7 +584,7 @@ export function RecordActions({
         )}
         {review && (
           <div className="grid gap-2 rounded border p-2">
-            <strong>Revisa los cambios propuestos</strong>
+            <strong>{t("Revisa los cambios propuestos")}</strong>
             {Object.entries(review).length ? (
               Object.entries(review).map(([field, value]) => (
                 <p key={field}>
@@ -586,14 +592,18 @@ export function RecordActions({
                 </p>
               ))
             ) : (
-              <p>No hay valores para aplicar. Configura las rutas de salida.</p>
+              <p>
+                {t(
+                  "No hay valores para aplicar. Configura las rutas de salida.",
+                )}
+              </p>
             )}
             <Button
               type="button"
               disabled={busy || !Object.keys(review).length}
               onClick={() => void apply()}
             >
-              Aplicar al formulario
+              {t("Aplicar al formulario")}
             </Button>
           </div>
         )}
@@ -611,6 +621,7 @@ export function RecordActionButtons({
   record: StudioRecord;
   fields: string[];
 }) {
+  const t = useMessages(recordActionMessages);
   const runtime = getStudioRuntime();
   const tenant = runtime.tenantId;
   const [presets, setPresets] = useState<ConnectorActionPreset[]>([]);
@@ -770,7 +781,7 @@ export function RecordActionButtons({
             disabled={!!busyName}
             onClick={() => void runPreset(preset)}
           >
-            {busyName === preset.name ? "Procesando…" : preset.name}
+            {busyName === preset.name ? t("Procesando…") : preset.name}
           </Button>
         ))}
       </div>
