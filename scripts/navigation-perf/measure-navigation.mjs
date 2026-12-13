@@ -29,7 +29,7 @@ export const JOURNEY_DEFS = [
   },
 ];
 
-// Keep the independent cold matrix unchanged. This opt-in run measures
+// Keep the independent cold test grid unchanged. This opt-in run measures
 // subscription churn and every return inside one authenticated document.
 const workspace = ["studio", "saviaRequest", "office", "pages", "flows"];
 export const WORKSPACE_LOOP = "workspace-loop";

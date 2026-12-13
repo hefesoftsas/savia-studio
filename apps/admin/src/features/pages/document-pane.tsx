@@ -36,7 +36,7 @@ import { preloadablePage } from "@/preloadable-page";
 import { SharePanel } from "./share-panel";
 import { RecordProperties } from "./record-properties";
 import type { Value } from "platejs";
-import { pagesReadCache } from "./read-cache";
+import { pagesReadCache } from "@/api/pages-read-cache";
 import { exportPageMarkdown } from "./markdown-export";
 import { useIssueProviders } from "./use-issue-providers";
 import {

@@ -46,7 +46,7 @@ import type { TicketSummaryConfig } from "@savia/studio-shared/ticket-summary";
 import { richBlockPlugins, richBlockTemplate } from "./rich-blocks";
 import { RichBlockNormalizationPlugin } from "./rich-block-normalization";
 import { PagesClient } from "./client";
-import { pagesReadCache } from "./read-cache";
+import { pagesReadCache } from "@/api/pages-read-cache";
 import type { IssueProvider } from "./use-issue-providers";
 import {
   Code,

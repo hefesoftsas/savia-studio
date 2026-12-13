@@ -1145,7 +1145,7 @@ it("attributes completed rate-limited responses to their step without query valu
   });
 });
 
-it("checks all five same-tab returns and ticket throttling without changing the cold matrix", () => {
+it("checks all five same-tab returns and ticket throttling without changing the cold test grid", () => {
   const name = "workspace-loop";
   const selected = parseArgs([
     "node",

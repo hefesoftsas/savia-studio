@@ -1,7 +1,7 @@
 import type { ApiClient } from "@/api/api-client";
 import { withRequestTimeout } from "@/api/request-timeout";
 import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
-import type { PageDocument, PageSummary } from "./client";
+import type { PageSummary } from "@savia/studio-shared/pages";
 
 const FRESH_MS = 60_000;
 const READ_TIMEOUT_MS = 15_000;
@@ -146,7 +146,7 @@ class PagesReadCache {
     return structuredClone(await request) as T;
   }
 
-  changed(page?: PageDocument, removedId?: string) {
+  changed(page?: PageSummary & { content: unknown }, removedId?: string) {
     this.assertCurrentSession();
     this.revision++;
     this.pending.clear();
