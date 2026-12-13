@@ -129,7 +129,26 @@ async function query(sql, operation) {
   return payload.result;
 }
 
-function splitStatements(sql) {
+// These checksum-tracked files predate consistent breakpoints. Each of their
+// top-level statements ends on its own line. Keep this rule local to them:
+// trigger bodies and SQL literals in other files can contain semicolons.
+const legacyLineDelimited = new Set([
+  "0009_issue_connections.sql",
+  "0015_jira_privacy_reporting.sql",
+  "0017_github_issue_connections.sql",
+  "0032_assistant_threads.sql",
+  "0034_assistant_thread_context_tenant.sql",
+  "0035_zoom_personal_meetings.sql",
+  "0049_whatsapp_conversation_reset.sql",
+  "0050_whatsapp_dispatch_indexes.sql",
+  "0060_office_document_source.sql",
+  "0081_companion_runner_jobs.sql",
+  "0123_companion_runner_linux_credentials.sql",
+]);
+
+function splitStatements(file, sql) {
+  if (legacyLineDelimited.has(file))
+    sql = sql.replace(/;[ \t]*\r?\n/g, ";\n--> statement-breakpoint\n");
   return sql
     .split("--> statement-breakpoint")
     .map((statement) => statement.trim())
@@ -144,6 +163,7 @@ if (dryRun) {
   let total = 0;
   for (const file of files) {
     const statements = splitStatements(
+      file,
       await readFile(join(migrationsDir, file), "utf8"),
     );
     total += statements.length;
@@ -207,6 +227,7 @@ let pending = 0;
 for (const file of files) {
   if (applied.has(file)) continue;
   const statements = splitStatements(
+    file,
     await readFile(join(migrationsDir, file), "utf8"),
   );
   const escaped = file.replaceAll("'", "''");

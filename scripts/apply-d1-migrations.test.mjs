@@ -82,7 +82,10 @@ globalThis.fetch=async (_url,options)=>{
     const result = (batch ? batch.map(statement => statement.sql) : [sql]).map(statement => {
       if (process.env.FAIL_INITIAL === '1' && statement.includes('CREATE TRIGGER'))
         throw new Error('injected');
-      return {results:db.prepare(statement).all(),success:true};
+      const prepared = db.prepare(statement);
+      if (statement.slice(prepared.sourceSQL.length).trim())
+        throw new Error('multiple SQL statements in a single D1 batch item');
+      return {results:prepared.all(),success:true};
     });
     if (batch) db.exec('COMMIT');
     if (batch && process.env.D1_OVERLOAD_AFTER_BATCH === '1' && !concurrentBatchCommitted) {
@@ -291,6 +294,13 @@ test("initial D1 schema and bootstrap apply once with intact triggers", () => {
         db
           .prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger'")
           .get().n > 60,
+    );
+    assert.deepEqual(
+      db
+        .prepare("PRAGMA index_info(companion_runner_linux_credentials_owner)")
+        .all()
+        .map((column) => column.name),
+      ["principal_id", "created_at"],
     );
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     db.exec("UPDATE tenants SET name='Preserved' WHERE id=0");

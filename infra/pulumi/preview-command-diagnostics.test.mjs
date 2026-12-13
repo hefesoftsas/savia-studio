@@ -110,6 +110,22 @@ test("reports only allowlisted D1 status and error codes from an encrypted comma
   );
 });
 
+test("identifies incomplete batches only by checked-in migration names", async (t) => {
+  const known = "0123_companion_runner_linux_credentials.sql";
+  for (const filename of [known, "9999_private_data.sql", "../private.sql"]) {
+    const input = await fixture(
+      t,
+      `Error: D1 batch result is incomplete (${filename}).\n    at query (file:///private/path/scripts/apply-d1-migrations.mjs:128:11)`,
+    );
+    assert.deepEqual(await inspectPreviewCommandFailure(input), [
+      {
+        category: "D1_RESPONSE_INCOMPLETE",
+        ...(filename === known ? { migration: known } : {}),
+      },
+    ]);
+  }
+});
+
 test("recognizes migration history mismatches in current and older command failures", async (t) => {
   const messages = [
     "D1 migration history contains migrations missing from this checkout.",
