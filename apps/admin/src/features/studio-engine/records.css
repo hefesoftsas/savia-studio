@@ -542,12 +542,20 @@
 }
 .records-table-actions-column {
   width: 1%;
+  max-width: 18rem;
   white-space: nowrap;
   text-align: right;
 }
 .records-table-row-actions {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
   justify-content: flex-end;
+}
+.records-table-row-actions > div {
+  max-width: 100%;
 }
 .records-table-row-delete {
   color: var(--destructive);

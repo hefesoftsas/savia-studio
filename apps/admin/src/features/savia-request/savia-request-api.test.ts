@@ -188,3 +188,72 @@ describe("createSaviaRequestApi", () => {
     ]);
   });
 });
+
+it("passes only selected run metadata to a manual tenant workflow", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(jsonResponse({ data: { id: "started" } }));
+  const api = createSaviaRequestApi(createClient(fetcher), {
+    tenant: "tenant:101",
+  });
+  await api.startWorkflow("manual-1", {
+    flowId: "flow",
+    id: "r1",
+    mode: "mock",
+    status: "success",
+    versionId: null,
+    createdAt: "now",
+    result: { internal: "excluded" },
+    steps: [],
+  });
+  const [url, init] = fetcher.mock.calls[0]!;
+  expect(String(url)).toBe(
+    "https://admin.test/v1/studio/101/api/workflows/manual-1/start",
+  );
+  expect(JSON.parse(String(init?.body))).toEqual({
+    key: "request-r1",
+    data: {
+      flowId: "flow",
+      runId: "r1",
+      status: "success",
+      mode: "mock",
+      environment: "base",
+    },
+  });
+});
+it("lists only enabled published manual workflows without record context", async () => {
+  const current = {
+    id: "manual",
+    name: "Process",
+    enabled: 1,
+    published_version: "v1",
+    published_trigger: { type: "manual" },
+  };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      jsonResponse({
+        data: [
+          current,
+          { ...current, enabled: 0 },
+          {
+            ...current,
+            published_trigger: { type: "manual", collection: "orders" },
+          },
+          { ...current, published_trigger: { type: "webhook" } },
+          { ...current, published_version: null },
+        ],
+        nextCursor: "next",
+      }),
+    );
+  const api = createSaviaRequestApi(createClient(fetcher), {
+    tenant: "tenant:101",
+  });
+  expect(await api.listManualWorkflows("a+b")).toEqual({
+    items: [{ id: "manual", name: "Process", version: "v1" }],
+    cursor: "next",
+  });
+  expect(String(fetcher.mock.calls[0]![0])).toContain(
+    "/v1/studio/101/api/workflows?cursor=a%2Bb",
+  );
+});

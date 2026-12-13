@@ -34,3 +34,24 @@ it("keeps CodeMirror labelled when the application is in dark mode", () => {
 
   expect(screen.getByLabelText("Body del request")).toBeVisible();
 });
+
+it.each(["json", "xml"] as const)(
+  "clears %s formatting errors after edits and never echoes source text in the alert",
+  async (language) => {
+    const user = userEvent.setup();
+    const props = { language, label: "Body", onChange: vi.fn() };
+    const { rerender } = render(
+      <CodeEditor
+        {...props}
+        value={language === "json" ? "hiddenExample" : "<hiddenExample>"}
+      />,
+    );
+    await user.click(screen.getByText("Formatear"));
+    expect(screen.getByRole("alert")).not.toHaveTextContent("hiddenExample");
+    expect(props.onChange).not.toHaveBeenCalled();
+    rerender(
+      <CodeEditor {...props} value={language === "json" ? "{}" : "<fixed/>"} />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);

@@ -110,6 +110,7 @@ function renderWorkspace(
   flows: RequestFlow[] = [autos],
   listRuns: (path: string) => RequestRun[] | Promise<RequestRun[]> = () => [],
   beforeRead?: (path: string) => void | Promise<void>,
+  privateRows = new Map<string, unknown>(),
 ) {
   let remainingFlows = [...flows];
   const get = vi.fn(async (path: string) => {
@@ -122,6 +123,8 @@ function renderWorkspace(
         steps,
       }));
     }
+    if (path.endsWith("/connectors")) return [];
+    if (path.endsWith("/access-options")) return { roles: [], employees: [] };
     if (path.endsWith("/folders")) return ["Cotizaciones"];
     if (path.endsWith("/runs")) return listRuns(path);
     const matched = remainingFlows.find((flow) =>
@@ -141,13 +144,19 @@ function renderWorkspace(
     const id = path.split("/").at(-1);
     remainingFlows = remainingFlows.filter((flow) => flow.id !== id);
   });
+
+  const privateRequest = vi.fn(async (path: string, init: RequestInit) => {
+    if (init.method === "PUT")
+      privateRows.set(path, JSON.parse(String(init.body)));
+    return { value: privateRows.get(path) ?? null };
+  });
   const services = {
     apiClient: requestClientFixture({
       get,
       put,
       post,
       delete: remove,
-      request: vi.fn(),
+      request: privateRequest,
     }),
     requestResults: {
       read: vi.fn().mockRejectedValue(new Error("not normalized")),
@@ -177,6 +186,8 @@ function renderWorkspace(
     put,
     remove,
     revealVariable,
+    privateRows,
+    readResult: services.requestResults.read,
     storeFlow: (flow: RequestFlow) => remainingFlows.push(flow),
   };
 }
@@ -605,10 +616,14 @@ describe("SaviaRequestWorkspace", () => {
       await screen.findByRole("button", { name: "Ejecutar simulación" }),
     );
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(earlierRunPath, {
-        input: { plate: "TESTCAR" },
-        mode: "mock",
-      }),
+      expect(post).toHaveBeenCalledWith(
+        earlierRunPath,
+        {
+          input: { plate: "TESTCAR" },
+          mode: "mock",
+        },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     await user.click(screen.getByRole("link", { name: "Open Hogar" }));
     await screen.findByRole("heading", { name: "Hogar" });
@@ -693,6 +708,7 @@ describe("SaviaRequestWorkspace", () => {
     expect(post).toHaveBeenCalledWith(
       "/v1/savia-request/api/flows/autos/runs",
       { input: { plate: "FIXTURE-RUN" }, mode: "mock" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(put).not.toHaveBeenCalledWith(
       "/v1/savia-request/api/flows/autos/variables",
@@ -716,6 +732,7 @@ describe("SaviaRequestWorkspace", () => {
           input: { plate: "FIXTURE-RUN" },
           mode: "mock",
         },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
     expect(put).not.toHaveBeenCalled();
@@ -761,6 +778,7 @@ describe("SaviaRequestWorkspace", () => {
           input: { plate: "FIXTURE-RUN", reference: "test" },
           mode: "mock",
         },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
   });
@@ -788,6 +806,7 @@ describe("SaviaRequestWorkspace", () => {
         input: { plate: "TESTCAR" },
         mode: "mock",
       },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(put).not.toHaveBeenCalled();
   });
@@ -829,7 +848,10 @@ describe("SaviaRequestWorkspace", () => {
       return { id: copy.id, name: copy.name };
     });
 
-    await user.click(await screen.findByRole("button", { name: "Duplicar" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Se interrumpió la carga de la copia.",
     );
@@ -862,7 +884,10 @@ describe("SaviaRequestWorkspace", () => {
       return { id: copy.id, name: copy.name };
     });
 
-    await user.click(await screen.findByRole("button", { name: "Duplicar" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicar" }));
     await waitFor(() =>
       expect(post.mock.calls.some(([address]) => address === path)).toBe(true),
     );
@@ -987,6 +1012,7 @@ describe("SaviaRequestWorkspace", () => {
         input: { plate: "TESTCAR" },
         mode: "mock",
       },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     await user.click(screen.getByRole("link", { name: "Open Autos" }));
@@ -1017,8 +1043,8 @@ describe("SaviaRequestWorkspace", () => {
       const selectors = screen.getAllByRole("combobox", {
         name: "Modo de ejecución",
       });
-      expect(selectors).toHaveLength(2);
-      for (const selector of selectors) expect(selector).toHaveValue(chosen);
+      expect(selectors).toHaveLength(1);
+      expect(selectors[0]).toHaveValue(chosen);
     },
   );
 
@@ -1056,7 +1082,10 @@ describe("SaviaRequestWorkspace", () => {
     const { remove } = renderWorkspace([autos]);
 
     await screen.findByRole("heading", { name: "Autos" });
-    await user.click(screen.getAllByRole("button", { name: "Eliminar" })[0]);
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Eliminar" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Eliminar" }));
 
@@ -1076,7 +1105,10 @@ describe("SaviaRequestWorkspace", () => {
     const { remove } = renderWorkspace([autos, hogar]);
     const nextFlow = screen.getByRole("link", { name: "Open Hogar" });
     await screen.findByRole("heading", { name: "Autos" });
-    await user.click(screen.getAllByRole("button", { name: "Eliminar" })[0]);
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Eliminar" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       /Eliminar «Autos»/,
     );
@@ -1101,16 +1133,22 @@ describe("SaviaRequestWorkspace", () => {
     });
 
     await screen.findByRole("heading", { name: "Autos" });
-    await user.click(screen.getAllByRole("button", { name: "Eliminar" })[0]);
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Eliminar" }));
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Eliminar",
       }),
     );
 
-    expect(
-      await screen.findByRole("heading", { name: "No hay flows todavía" }),
-    ).toBeVisible();
+    // The failed refresh can remount the empty state between lookup and assertion.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "No hay flows todavía" }),
+      ).toBeVisible(),
+    );
     expect(failedRefresh).toHaveBeenCalledOnce();
     expect(remove).toHaveBeenCalledOnce();
   });
@@ -1126,7 +1164,10 @@ describe("SaviaRequestWorkspace", () => {
     });
     const nextFlow = screen.getByRole("link", { name: "Open Hogar" });
     await screen.findByRole("heading", { name: "Autos" });
-    await user.click(screen.getAllByRole("button", { name: "Eliminar" })[0]);
+    await user.click(
+      await screen.findByRole("button", { name: "Más acciones del flow" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Eliminar" }));
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Eliminar",
@@ -1323,6 +1364,7 @@ it("defaults the DANE reference service to live without a failing simulation", a
     expect(post).toHaveBeenCalledWith(
       "/v1/savia-request/api/flows/dane-city-lookup/runs",
       { mode: "live", input: { city: "Bogotá", department: "" } },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ),
   );
 });
@@ -1352,13 +1394,11 @@ it("shows the configured HTTP host instead of the source provider when a flow is
     "live",
   );
   expect(
-    await screen.findByRole("option", {
-      name: "postman-echo.com real · ejecuta requests",
-    }),
-  ).toBeInTheDocument();
+    screen.getByRole("combobox", { name: "Modo de ejecución" }),
+  ).toHaveDisplayValue("Real · postman-echo.com");
   expect(
     screen.getByText(
-      "Se enviarán estos datos a postman-echo.com sin reintentos.",
+      "La próxima ejecución enviará estos datos a postman-echo.com sin reintentos.",
     ),
   ).toBeInTheDocument();
 });
@@ -1397,4 +1437,557 @@ it("renders the dedicated secretos screen without selecting a flow", async () =>
   expect(
     screen.getByRole("button", { name: "Exportar todos los secretos" }),
   ).toBeVisible();
+});
+
+it("keeps a completed simulation visible after a history outage and does not refetch on input changes", async () => {
+  const user = userEvent.setup();
+  const { post, readResult } = renderWorkspace(
+    [autos],
+    vi.fn().mockResolvedValueOnce([]).mockRejectedValue(new Error("offline")),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Ejecutar simulación" }),
+  );
+  expect(
+    await screen.findByText(/No se pudo actualizar el historial/),
+  ).toBeVisible();
+  expect(screen.getByText("Completado · Simulación")).toBeVisible();
+  await user.click(screen.getByText("Ver resultado original"));
+  await user.type(
+    await screen.findByRole("searchbox", { name: "Buscar en JSON" }),
+    "SIM-1",
+  );
+  expect(await screen.findByText(/SIM-1/)).toBeVisible();
+  setRunInput({ plate: "EDIT" });
+  expect(readResult).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it("blocks invalid operation input and recovers when the saved input is restored", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
+  const editor = EditorView.findFromDOM(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  )!;
+  act(() =>
+    editor.dispatch({
+      changes: { from: 0, to: editor.state.doc.length, insert: "[" },
+    }),
+  );
+  expect(await screen.findByText(/Entrada JSON inválida/)).toBeVisible();
+  for (const button of screen.getAllByRole("button", {
+    name: "Ejecutar simulación",
+  }))
+    expect(button).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Guardar" })).toBeDisabled();
+  await user.click(
+    screen.getByRole("button", { name: "Restaurar entrada del flow" }),
+  );
+  expect(screen.getByRole("button", { name: "Guardar" })).toBeEnabled();
+});
+
+it("saves tenant cache settings and disables caching when switching to a write", async () => {
+  const user = userEvent.setup();
+  const { put } = renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Caché" }));
+  const enabled = screen.getByRole("checkbox", {
+    name: /Reutilizar respuestas/,
+  });
+  expect(enabled).toBeDisabled();
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Método" }),
+    "GET",
+  );
+  await user.click(enabled);
+  expect(
+    screen.getByRole("combobox", { name: "Alcance de la caché" }),
+  ).toHaveValue("tenant");
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Vigencia" }),
+    "3600",
+  );
+  await user.click(screen.getByRole("button", { name: "Guardar" }));
+  await screen.findByText("Cambios guardados.");
+  expect(put.mock.calls[0]?.[1].steps[0].cache).toEqual({
+    enabled: true,
+    scope: "tenant",
+    ttlSeconds: 3600,
+  });
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Método" }),
+    "POST",
+  );
+  expect(
+    screen.getByRole("checkbox", { name: /Reutilizar respuestas/ }),
+  ).not.toBeChecked();
+});
+
+it("keeps temporary input per open tab, and forgets it when closing the tab", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([autos, hogar]);
+  await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
+  setRunInput({ plate: "TEMP-ONLY" });
+  await user.click(screen.getByRole("link", { name: "Open Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  await user.click(screen.getByRole("button", { name: "Abrir pestaña Autos" }));
+  await screen.findByRole("heading", { name: "Autos" }, { timeout: 5000 });
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("TEMP-ONLY");
+  await user.click(screen.getByRole("button", { name: "Abrir pestaña Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  await user.click(
+    screen.getByRole("button", { name: "Cerrar pestaña Autos" }),
+  );
+  await user.click(screen.getByRole("link", { name: "Open Autos" }));
+  await screen.findByRole("heading", { name: "Autos" }, { timeout: 5000 });
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("TESTCAR");
+});
+
+it("forwards the environment and aborts a pending simulation", async () => {
+  const user = userEvent.setup();
+  const { post } = renderWorkspace();
+  let signal: AbortSignal | undefined;
+  post.mockImplementationOnce(
+    (_path: string, _body?: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        signal = init?.signal ?? undefined;
+        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  );
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: "Entorno" }),
+    "test",
+  );
+  await user.click(screen.getByRole("button", { name: "Ejecutar simulación" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Cancelar ejecución" }),
+  );
+  expect(signal?.aborted).toBe(true);
+  expect(post.mock.calls[0]?.[1]).toMatchObject({
+    mode: "mock",
+    environment: "test",
+  });
+  expect(await screen.findByText(/Se solicitó cancelar/)).toBeVisible();
+});
+
+it("adds a bearer reference and an HTTP check and saves using the keyboard", async () => {
+  const user = userEvent.setup();
+  const { put } = renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Headers / Auth" }));
+  await user.click(screen.getByText("Agregar Bearer o API Key"));
+  await user.type(
+    screen.getByRole("textbox", { name: "Nombre de la variable secreta" }),
+    "access_token",
+  );
+  await user.click(screen.getByRole("button", { name: "Agregar credencial" }));
+  await user.click(screen.getByRole("tab", { name: "Pruebas" }));
+  await user.click(screen.getByRole("button", { name: "Agregar prueba" }));
+  await user.keyboard("{Control>}s{/Control}");
+  await screen.findByText("Cambios guardados.");
+  expect(put.mock.calls[0]?.[1].steps[0]).toMatchObject({
+    headers: { Authorization: "Bearer {{access_token}}" },
+    checks: [{ kind: "status", expected: "200" }],
+  });
+});
+
+it("runs only selected saved flows in a collection and defaults to simulation", async () => {
+  const user = userEvent.setup();
+  const { post } = renderWorkspace([autos, hogar]);
+  await user.click(await screen.findByRole("tab", { name: "Colección" }));
+  await user.click(screen.getByRole("checkbox", { name: "Hogar" }));
+  await user.click(screen.getByRole("button", { name: "Simular lote (1)" }));
+  await screen.findByText("Hogar · Completado");
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    "/v1/savia-request/api/flows/hogar/runs",
+    { mode: "mock", input: hogar.input },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+});
+
+it("autosaves an edited definition without persisting temporary input", async () => {
+  const user = userEvent.setup();
+  const { put } = renderWorkspace();
+  await user.click(
+    await screen.findByRole("checkbox", { name: /Autoguardar/ }),
+  );
+  await user.click(screen.getByRole("tab", { name: "Ejecutar" }));
+  setRunInput({ plate: "LOCAL" });
+  fireEvent.change(screen.getByLabelText("Nombre del flow"), {
+    target: { value: "Nuevo nombre" },
+  });
+  await waitFor(() => expect(put).toHaveBeenCalledOnce(), { timeout: 5500 });
+  expect(put.mock.calls[0]?.[1]).toMatchObject({
+    name: "Nuevo nombre",
+    input: autos.input,
+  });
+});
+
+it("creates blank secret overrides for the active environment without copying saved values", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([{ ...autos, variables: [configuredToken] }]);
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: "Entorno" }),
+    "development",
+  );
+  await user.click(screen.getByRole("tab", { name: "Variables" }));
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Personalizar para Desarrollo" }),
+    "token",
+  );
+  expect(screen.getByLabelText("Clave 2")).toHaveValue("env.development.token");
+  expect(screen.getByLabelText("Secreto env.development.token")).toBeChecked();
+  expect(screen.getByLabelText("Valor de env.development.token")).toHaveValue(
+    "",
+  );
+});
+
+it("recovers the server draft after confirmation without saving pending changes", async () => {
+  const user = userEvent.setup();
+  const { put } = renderWorkspace();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.change(await screen.findByLabelText("Nombre del flow"), {
+    target: { value: "Edited" },
+  });
+  await user.click(
+    screen.getByRole("button", { name: "Recuperar borrador guardado" }),
+  );
+  await screen.findByText("Borrador recuperado.");
+  expect(screen.getByLabelText("Nombre del flow")).toHaveValue("Autos");
+  expect(put).not.toHaveBeenCalled();
+});
+
+it("reopens a favorite from quick access and adjusts the split panel by keyboard", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([autos, hogar]);
+  await user.click(
+    await screen.findByRole("button", { name: "Marcar como favorito" }),
+  );
+  await user.click(screen.getByRole("link", { name: "Open Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  const quick = screen.getByRole("combobox", { name: "Favoritos y recientes" });
+  const favorite = within(quick).getByRole("group", { name: "Favoritos" });
+  const recent = within(quick).getByRole("group", { name: "Recientes" });
+  expect(
+    within(recent).getByRole("option", { name: "Autos" }),
+  ).toBeInTheDocument();
+  await user.selectOptions(
+    quick,
+    within(favorite).getByRole("option", { name: "Autos" }),
+  );
+  await screen.findByRole("heading", { name: "Autos" }, { timeout: 5000 });
+  const divider = screen.getByRole("separator", {
+    name: "Ancho del panel izquierdo",
+  });
+  fireEvent.keyDown(divider, { key: "ArrowRight" });
+  expect(divider).toHaveAttribute("aria-valuenow", "36");
+  fireEvent.doubleClick(divider);
+  expect(divider).toHaveAttribute("aria-valuenow", "33");
+});
+
+it("configures API keys and OAuth with variable references", async () => {
+  const user = userEvent.setup();
+  const { put } = renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Headers / Auth" }));
+  await user.click(screen.getByText("Agregar Bearer o API Key"));
+  await user.selectOptions(screen.getByLabelText("Tipo de credencial"), "key");
+  await user.type(
+    screen.getByLabelText("Nombre de la variable secreta"),
+    "app_key",
+  );
+  await user.click(screen.getByRole("button", { name: "Agregar credencial" }));
+  await user.selectOptions(screen.getByLabelText("Autenticación"), "oauth");
+  await user.type(
+    screen.getByLabelText("URL HTTPS del token"),
+    "https://auth.example.test/token",
+  );
+  await user.click(screen.getByRole("button", { name: "Guardar" }));
+  await screen.findByText("Cambios guardados.");
+  expect(put.mock.calls[0]?.[1].steps[0]).toMatchObject({
+    headers: { "X-API-Key": "{{app_key}}" },
+    oauth: {
+      tokenUrl: "https://auth.example.test/token",
+      clientIdKey: "client_id",
+      clientSecretKey: "client_secret",
+    },
+  });
+});
+
+it("checkpoints a private edit on navigation without saving a shared flow", async () => {
+  const user = userEvent.setup();
+  const { privateRows, put } = renderWorkspace([autos, hogar]);
+  await user.click(
+    await screen.findByRole("checkbox", { name: /Copia privada automática/ }),
+  );
+  fireEvent.change(screen.getByLabelText("Nombre del flow"), {
+    target: { value: "Personal" },
+  });
+  await user.click(screen.getByRole("link", { name: "Open Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  expect(put).not.toHaveBeenCalled();
+  expect(
+    privateRows.get("/v1/savia-request/api/workspace/draft%3Aautos"),
+  ).toMatchObject({ name: "Personal" });
+  await user.click(screen.getByRole("link", { name: "Open Autos" }));
+  const recover = await screen.findByRole("button", {
+    name: "Recuperar copia",
+  });
+  const mode = screen.getByLabelText("Modo de ejecución");
+  await user.selectOptions(mode, "live");
+  expect(mode).toHaveValue("live");
+  await user.click(recover);
+  expect(mode).toHaveValue("mock");
+  expect(screen.getByLabelText("Nombre del flow")).toHaveValue("Personal");
+  expect(put).not.toHaveBeenCalled();
+});
+it("restores favorite tabs and compact layout from a private workspace record", async () => {
+  const user = userEvent.setup();
+  const { privateRows } = renderWorkspace([autos, hogar]);
+  await user.click(
+    await screen.findByRole("button", { name: "Marcar como favorito" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Compacto" }));
+  await waitFor(() =>
+    expect(
+      privateRows.get("/v1/savia-request/api/workspace/preferences"),
+    ).toMatchObject({ favorites: ["autos"], compact: true }),
+  );
+  cleanup();
+  renderWorkspace([hogar, autos], undefined, undefined, privateRows);
+  expect(
+    await screen.findByRole(
+      "button",
+      { name: "Abrir pestaña Autos" },
+      { timeout: 5000 },
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Compacto" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByRole("main")).not.toHaveClass("max-w-6xl");
+});
+
+it("opens the integration catalog in the current tenant without running or publishing a flow", async () => {
+  const user = userEvent.setup();
+  const { post, put } = renderWorkspace();
+  await screen.findByRole("tab", { name: "Integraciones" });
+
+  await user.click(screen.getByRole("tab", { name: "Integraciones" }));
+  expect(
+    await screen.findByRole("button", { name: "Publicar conector" }),
+  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Workflows" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Formularios" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Registros" })).toBeVisible();
+  expect(put).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("isolates temporary input across environments and requires a new live selection", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
+  setRunInput({ plate: "LOCAL-ONLY" });
+  await user.selectOptions(
+    screen.getAllByRole("combobox", { name: "Modo de ejecución" })[0],
+    "live",
+  );
+  const env = screen.getByRole("combobox", { name: "Entorno" });
+  await user.selectOptions(env, "production");
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("TESTCAR");
+  expect(
+    screen.getAllByRole("combobox", { name: "Modo de ejecución" })[0],
+  ).toHaveValue("mock");
+  setRunInput({ plate: "PROD-ONLY" });
+  await user.selectOptions(env, "");
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("LOCAL-ONLY");
+  await user.selectOptions(env, "production");
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("PROD-ONLY");
+});
+
+it("retains an in-progress workflow proposal within the same flow only", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([autos, hogar]);
+  await user.click(await screen.findByRole("tab", { name: "Integraciones" }));
+  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  const label = "¿Qué debe hacer la integración?";
+  await user.type(screen.getByLabelText(label), "Revisar pedido");
+  await user.click(screen.getByRole("button", { name: "Biblioteca" }));
+  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  await user.click(screen.getByRole("tab", { name: "Historial" }));
+  await user.click(screen.getByRole("tab", { name: "Integraciones" }));
+  expect(screen.getByLabelText(label)).toHaveValue("Revisar pedido");
+  await user.click(screen.getByRole("link", { name: "Open Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  expect(screen.getByLabelText(label)).toHaveValue("");
+});
+
+it("switches steps with the narrow-screen selector and explains an empty body", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([
+    {
+      ...autos,
+      steps: [
+        ...autos.steps,
+        {
+          ...autos.steps[0],
+          id: "lookup",
+          name: "Lookup",
+          method: "GET",
+          bodyType: "none",
+          body: "",
+        },
+      ],
+    },
+  ]);
+  const select = await screen.findByRole("combobox", { name: "Paso activo" });
+  await user.selectOptions(select, "1");
+  expect(
+    await screen.findByText(/Savia no envía cuerpo en solicitudes GET/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("textbox", { name: "Body del request" }),
+  ).toBeNull();
+  await user.selectOptions(select, "0");
+  expect(
+    await screen.findByRole("textbox", { name: "Body del request" }),
+  ).toBeVisible();
+});
+
+it("returns to the filtered comparison and clears it for a different flow", async () => {
+  const user = userEvent.setup();
+  renderWorkspace([autos, hogar], (path) =>
+    path.includes("/hogar/")
+      ? [hogarRun]
+      : [run, { ...run, id: "run-2", result: { quoteNumber: "SIM-2" } }],
+  );
+  await user.click(await screen.findByRole("tab", { name: "Historial" }));
+  fireEvent.change(
+    screen.getByRole("searchbox", { name: "Buscar en el historial" }),
+    {
+      target: { value: "run-" },
+    },
+  );
+  await user.selectOptions(screen.getByLabelText("Filtrar por modo"), "mock");
+  const checkboxes = await screen.findAllByRole("checkbox", {
+    name: /Comparar ejecución/,
+  });
+  for (const checkbox of checkboxes) await user.click(checkbox);
+  const button = screen.getAllByRole("button", { name: "Ver resultado" })[1];
+  await user.click(button);
+  await user.click(screen.getByRole("button", { name: "Volver al historial" }));
+  expect(button).toHaveFocus();
+  expect(
+    screen.getByRole("searchbox", { name: "Buscar en el historial" }),
+  ).toHaveValue("run-");
+  expect(screen.getByLabelText("Filtrar por modo")).toHaveValue("mock");
+  expect(
+    screen.getByRole("heading", { name: "Comparación de resultados" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "Open Hogar" }));
+  await screen.findByRole("heading", { name: "Hogar" });
+  expect(
+    screen.getByRole("searchbox", { name: "Buscar en el historial" }),
+  ).toHaveValue("");
+  expect(screen.getByLabelText("Filtrar por modo")).toHaveValue("all");
+  expect(
+    screen.queryByRole("heading", { name: "Comparación de resultados" }),
+  ).toBeNull();
+});
+it("keeps the endpoint and unsaved changes when expanding the workspace and collapsing the sequence", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  const endpoint = await screen.findByLabelText("Endpoint");
+  fireEvent.change(screen.getByLabelText("Nombre del paso"), {
+    target: { value: "Edited" },
+  });
+  await user.click(screen.getByRole("button", { name: "Pantalla completa" }));
+  await user.click(screen.getByRole("button", { name: "Ocultar secuencia" }));
+  expect(
+    screen.getByRole("button", { name: "Mostrar secuencia" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await user.keyboard("{Escape}");
+  expect(
+    screen.getByRole("button", { name: "Pantalla completa" }),
+  ).toHaveFocus();
+  expect(screen.getByLabelText("Endpoint")).toBe(endpoint);
+  expect(screen.getByLabelText("Nombre del paso")).toHaveValue("Edited");
+});
+
+it("forgets history filters and selections when the authenticated principal changes", async () => {
+  const { rotateSessionScope } = await import("@/auth/session-scope");
+  const user = userEvent.setup();
+  renderWorkspace([autos], () => [run]);
+  await user.click(await screen.findByRole("tab", { name: "Historial" }));
+  fireEvent.change(
+    screen.getByRole("searchbox", { name: "Buscar en el historial" }),
+    {
+      target: { value: "run-1" },
+    },
+  );
+  await user.click(
+    await screen.findByRole("checkbox", { name: /Comparar ejecución/ }),
+  );
+  act(() => rotateSessionScope("principal-change"));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("searchbox", { name: "Buscar en el historial" }),
+    ).toHaveValue(""),
+  );
+  expect(
+    await screen.findByRole("checkbox", { name: /Comparar ejecución/ }),
+  ).not.toBeChecked();
+});
+
+it("preserves other environments' temporary inputs when saving the active one", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("tab", { name: "Ejecutar" }));
+  setRunInput({ plate: "BASE-ONLY" });
+  const env = screen.getByRole("combobox", { name: "Entorno" });
+  await user.selectOptions(env, "test");
+  setRunInput({ plate: "TEST-ONLY" });
+  await user.click(screen.getByRole("button", { name: "Guardar" }));
+  await screen.findByText("Cambios guardados.");
+  await user.selectOptions(env, "");
+  expect(
+    screen.getByRole("textbox", { name: "Entrada JSON" }),
+  ).toHaveTextContent("BASE-ONLY");
+});
+
+it("keeps incompatible private drafts out of the editor and only deletes after confirmation", async () => {
+  const path = "/v1/savia-request/api/workspace/draft%3Aautos";
+  const invalid = {
+    ...autos,
+    name: "Broken",
+    steps: [{ ...autos.steps[0], url: null }],
+  };
+  const rows = new Map<string, unknown>([[path, invalid]]);
+  const { put } = renderWorkspace([autos], undefined, undefined, rows);
+  await screen.findByText(/copia privada no es compatible/);
+  expect(screen.queryByText("Recuperar copia")).toBeNull();
+  expect(screen.getByLabelText("Nombre del flow")).toHaveValue("Autos");
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const discard = screen.getByText("Eliminar copia");
+  fireEvent.click(discard);
+  await waitFor(() => expect(discard).toBeEnabled());
+  expect(rows.get(path)).toEqual(invalid);
+  fireEvent.click(discard);
+  await waitFor(() => expect(rows.get(path)).toBeNull());
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(put).not.toHaveBeenCalled();
 });

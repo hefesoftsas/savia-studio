@@ -107,6 +107,28 @@ describe("Studio tenant integration", () => {
     expect(getStudioRuntime().apiBasePath).toBe(tenant.apiBasePath);
   });
 
+  it("routes authorized connector calls separately from request pages", async () => {
+    const services = servicesFor([tenant]);
+    const requestResponse = vi.fn(async () => Response.json([]));
+    Object.assign(services.apiClient, { requestResponse });
+    mount(services, "/studio?tenantId=101");
+    await screen.findByText(/Espacio CRM/);
+    await getStudioRuntime().connectorPresetTransport?.(
+      "/workspace/buttons%3Aclaims?tenant=tenant%3A101",
+      { method: "PUT", body: "[]" },
+    );
+    expect(requestResponse).toHaveBeenCalledWith(
+      "/v1/savia-request/api/workspace/buttons%3Aclaims?tenant=tenant%3A101",
+      { method: "PUT", body: "[]" },
+    );
+    await getStudioRuntime().connectorTransport?.("?tenant=tenant%3A101", {
+      method: "GET",
+    });
+    expect(requestResponse).toHaveBeenCalledWith(
+      "/v1/savia-request/api/connectors?tenant=tenant%3A101",
+      { method: "GET" },
+    );
+  });
   it.each([
     {
       name: "Studio",

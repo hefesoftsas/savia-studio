@@ -314,3 +314,37 @@ it("formats quote values for people rather than exposing raw booleans and amount
     "16.000.000",
   );
 });
+
+it("shows the live connector effect and fields before explicit confirmation", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "pending" }));
+  vi.stubGlobal("fetch", fetcher);
+  const services = {
+    authSession: { getAccessToken: vi.fn().mockResolvedValue("token-17") },
+  } as unknown as AppServices;
+  render(
+    <AppServicesProvider services={services}>
+      <AssistantActionCard
+        action={{
+          ...action,
+          domain: "savia-request",
+          command: "run",
+          input: {
+            mode: "live",
+            connectorId: "cities",
+            input: { city: "Bogotá", token: "test-secret" },
+          },
+        }}
+      />
+    </AppServicesProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Confirmar ejecución real" }),
+  ).toBeVisible();
+  expect(screen.getByText("Bogotá")).toBeVisible();
+  expect(screen.getByText(/puede modificar registros externos/)).toBeVisible();
+  expect(screen.queryByText("test-secret")).toBeNull();
+  expect(fetcher).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ method: "POST" }),
+  );
+});

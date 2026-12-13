@@ -90,6 +90,22 @@ const parse = ({
   published_trigger: summarizePublishedTrigger(published_trigger_json),
 });
 
+function safeSimulation(
+  nodes: WorkflowDefinition["nodes"],
+  current: string | null,
+) {
+  return (
+    nodes.some(
+      (node) => node.id === current && node.type === "savia_request",
+    ) &&
+    nodes.every((node) =>
+      node.type === "savia_request"
+        ? !node.liveConnector
+        : ["condition", "transform", "query", "delay"].includes(node.type),
+    )
+  );
+}
+
 /** All public operations are workspace scoped. The host authorizes the action first. */
 export class WorkflowRepository {
   constructor(
@@ -187,15 +203,20 @@ export class WorkflowRepository {
         fail("Workflow steps currently support native collections only", 422);
       const fields = new Set(fieldEntries(object).map(([name]) => name));
       if ("type" in item && item.type === "query") fields.add("id");
-      if ("type" in item && item.type === "create" && item.matchField) {
-        const field = object.config.fields[item.matchField];
-        if (
-          !field?.config?.unique ||
-          field.config?.multiple ||
-          !["Textbox", "Dropdown"].includes(field.type) ||
-          !(item.matchField in item.values)
-        )
-          fail("Matched creation requires a mapped unique field", 422);
+      if (item.type === "create" || item.type === "savia_request_sync") {
+        const { matchField, conflictPolicy, values } = item;
+        if (matchField) {
+          const field = object.config.fields[matchField];
+          if (
+            !field?.config?.unique ||
+            field.config?.multiple ||
+            !["Textbox", "Dropdown"].includes(field.type) ||
+            !(matchField in values)
+          )
+            fail("Matched synchronization requires a mapped unique field", 422);
+        }
+        if (!matchField && conflictPolicy)
+          fail("A conflict policy requires a matched field", 422);
       }
       const used =
         "values" in item
@@ -471,7 +492,296 @@ export class WorkflowRepository {
     );
     return this.execution(id);
   }
+  async webhookHistory(cursor?: string) {
+    const [time, key] = cursor ? decodeWorkflowCursor(cursor) : ["", ""];
+    const rows = await this.db
+      .prepare(
+        `SELECT e.id,e.status,e.created_at,e.node_id,e.attempts,r.endpoint_id,w.name
+    FROM workflow_webhook_receipts r JOIN workflow_executions e ON e.workspace_id=r.workspace_id AND e.id=r.execution_id
+    JOIN workflows w ON w.workspace_id=e.workspace_id AND w.id=e.workflow_id
+    WHERE r.workspace_id=? AND (?='' OR e.created_at<? OR (e.created_at=? AND e.id<?))
+    ORDER BY e.created_at DESC,e.id DESC LIMIT 26`,
+      )
+      .bind(this.workspace, time, time, time, key)
+      .all<{ id: string; created_at: string }>();
+    const items = rows.results.slice(0, 25),
+      last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        rows.results.length > 25 && last
+          ? btoa(encodeURIComponent(JSON.stringify([last.created_at, last.id])))
+          : null,
+    };
+  }
+  private async received(id: string) {
+    const row = await this.db
+      .prepare(
+        `SELECT e.id,e.status,e.node_id,e.context,e.version_id,v.definition,w.enabled,w.published_version
+    FROM workflow_webhook_receipts r JOIN workflow_executions e ON e.workspace_id=r.workspace_id AND e.id=r.execution_id
+    JOIN workflow_versions v ON e.workspace_id=v.workspace_id AND e.version_id=v.id
+    JOIN workflows w ON w.workspace_id=e.workspace_id AND w.id=e.workflow_id
+    WHERE r.workspace_id=? AND e.id=?`,
+      )
+      .bind(this.workspace, id)
+      .first<{
+        id: string;
+        status: string;
+        node_id: string;
+        context: string;
+        version_id: string;
+        definition: string;
+        enabled: number;
+        published_version: string;
+      }>();
+    if (!row) fail("Webhook receipt not found", 404);
+    const { nodes, trigger } = JSON.parse(row.definition) as WorkflowDefinition;
+    const current = nodes.find((n) => n.id === row.node_id);
+    // Resume a checkpoint, never replay a successful step or an external write.
+    const allowed =
+      row.status === "failed" &&
+      row.enabled === 1 &&
+      row.version_id === row.published_version &&
+      trigger.type === "webhook" &&
+      !!current &&
+      nodes.every((n) =>
+        n.type === "savia_request"
+          ? !n.liveConnector
+          : ["transform", "condition", "query", "delay"].includes(n.type) ||
+            (n.type === "update" &&
+              typeof n.expectedVersion === "object" &&
+              n.expectedVersion !== null &&
+              "ref" in n.expectedVersion &&
+              n.expectedVersion.ref === "trigger._version"),
+      );
+    return { row, allowed };
+  }
+  async inspectWebhook(id: string) {
+    const { row, allowed } = await this.received(id);
+    const fields: { path: string; type: string }[] = [];
+    const walk = (value: unknown, path: string, depth: number) => {
+      if (depth > 8 || fields.length >= 100) return;
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        for (const [key, child] of Object.entries(value)) {
+          if (
+            !/^[a-zA-Z_][a-zA-Z_0-9-]{0,79}$/.test(key) ||
+            /authorization|cookie|secret|password|token|credential|key/i.test(
+              key,
+            )
+          )
+            continue;
+          walk(child, path + "." + key, depth + 1);
+        }
+      } else
+        fields.push({
+          path,
+          type: Array.isArray(value)
+            ? "array"
+            : value === null
+              ? "null"
+              : typeof value,
+        });
+    };
+    walk(JSON.parse(row.context).trigger, "trigger", 0);
+    return { id, fields, allowed, version: row.version_id, node: row.node_id };
+  }
+  async resumeWebhook(id: string) {
+    const { row, allowed } = await this.received(id);
+    if (!allowed) fail("Webhook execution is not safe to resume", 409);
+    const change = await this.db
+      .prepare(
+        `UPDATE workflow_executions SET status='queued',wake_at=0,error=NULL,attempts=0,updated_at=CURRENT_TIMESTAMP
+      WHERE workspace_id=? AND id=? AND node_id=? AND status='failed' AND version_id=? AND EXISTS(SELECT 1 FROM workflows WHERE workspace_id=? AND enabled=1 AND published_version=?)`,
+      )
+      .bind(
+        this.workspace,
+        id,
+        row.node_id,
+        row.version_id,
+        this.workspace,
+        row.version_id,
+      )
+      .run();
+    if (!change.meta.changes) fail("Execution changed", 409);
+    return { id, status: "queued" };
+  }
+  async requestHealth(cursor?: string, issues = false) {
+    const [time, key] = cursor ? decodeWorkflowCursor(cursor) : ["", ""];
+    const rows = await this.db
+      .prepare(
+        `SELECT e.id,e.workflow_id,e.status,e.node_id,e.attempts,e.created_at,e.error,w.name,v.definition,j.output,
+      (SELECT json_group_array(json_object('node',t.node_id,'id',json_extract(t.output,'$.runId'),'flow',json_extract(t.output,'$.flowId')))
+       FROM workflow_jobs t WHERE t.workspace_id=e.workspace_id AND t.execution_id=e.id
+       AND t.type IN ('savia_request','savia_request_sync') AND json_type(t.output,'$.runId')='text') AS trace
+      FROM workflow_executions e JOIN workflow_versions v ON v.workspace_id=e.workspace_id AND v.id=e.version_id
+      JOIN workflows w ON w.workspace_id=e.workspace_id AND w.id=e.workflow_id
+      LEFT JOIN workflow_jobs j ON j.workspace_id=e.workspace_id AND j.execution_id=e.id AND j.node_id=e.node_id
+      WHERE e.workspace_id=? AND (v.definition LIKE '%"savia_request"%' OR v.definition LIKE '%"savia_request_sync"%' OR v.definition LIKE '%"webhook"%')
+      AND (?='' OR e.created_at<? OR (e.created_at=? AND e.id<?))
+      ${issues ? "AND (e.status IN ('failed','blocked') OR (e.status='cancelled' AND j.output LIKE '%unconfirmed%')) AND (j.output IS NULL OR j.output NOT LIKE '%\"reviewed\"%')" : ""}
+      ORDER BY e.created_at DESC,e.id DESC LIMIT 101`,
+      )
+      .bind(this.workspace, time, time, time, key)
+      .all<{
+        id: string;
+        status: string;
+        node_id: string | null;
+        attempts: number;
+        created_at: string;
+        name: string;
+        definition: string;
+        output: string | null;
+        workflow_id: string;
+        trace: string;
+        error: string | null;
+      }>();
+    return {
+      nextCursor:
+        rows.results.length > 100
+          ? btoa(
+              encodeURIComponent(
+                JSON.stringify([
+                  rows.results[99].created_at,
+                  rows.results[99].id,
+                ]),
+              ),
+            )
+          : null,
+      truncated: rows.results.length > 100,
+      items: rows.results
+        .slice(0, 100)
+        .flatMap(({ definition, output, error, trace, ...row }) => {
+          const { nodes, trigger } = JSON.parse(
+            definition,
+          ) as WorkflowDefinition;
+          const inbound = trigger.type === "webhook";
+          if (
+            !inbound &&
+            !nodes.some(
+              (n) =>
+                n.type === "savia_request" || n.type === "savia_request_sync",
+            )
+          )
+            return [];
+          const node = nodes.find((n) => n.id === row.node_id);
+          const terminal = ["failed", "blocked", "cancelled"].includes(
+            row.status,
+          );
+          const delivery =
+            node?.type === "savia_request" && node.liveConnector && output
+              ? JSON.parse(output)?.status
+              : null;
+          const recoverable =
+            row.status === "failed" && safeSimulation(nodes, row.node_id);
+          const reason =
+            row.status === "blocked"
+              ? "permission"
+              : row.status !== "failed"
+                ? null
+                : error?.includes("Record changed since")
+                  ? "conflict"
+                  : error?.includes("Variable unavailable")
+                    ? "mapping"
+                    : node?.type === "savia_request" ||
+                        node?.type === "savia_request_sync"
+                      ? "request"
+                      : "workflow";
+          return [
+            {
+              ...row,
+              requests: (
+                JSON.parse(trace) as {
+                  node: string;
+                  id: string;
+                  flow?: string;
+                }[]
+              ).flatMap((job) => {
+                const step = nodes.find((n) => n.id === job.node);
+                return step?.type === "savia_request"
+                  ? [{ ...job, flow: step.flowId }]
+                  : step?.type === "savia_request_sync" && job.flow
+                    ? [{ ...job, flow: job.flow }]
+                    : [];
+              }),
+              delivery:
+                terminal && ["unconfirmed", "reviewed"].includes(delivery)
+                  ? delivery
+                  : null,
+              recoverable,
+              reason,
+              flow:
+                node?.type === "savia_request" ||
+                node?.type === "savia_request_sync"
+                  ? node.flowId
+                  : inbound
+                    ? "Webhook"
+                    : null,
+            },
+          ];
+        }),
+    };
+  }
+
+  async retrySimulation(id: string) {
+    const row = await this.db
+      .prepare(
+        "SELECT e.node_id,e.version_id,v.definition FROM workflow_executions e JOIN workflow_versions v ON e.workspace_id=v.workspace_id AND e.version_id=v.id WHERE e.workspace_id=? AND e.id=? AND e.status='failed'",
+      )
+      .bind(this.workspace, id)
+      .first<{ node_id: string; version_id: string; definition: string }>();
+    if (!row || !safeSimulation(JSON.parse(row.definition).nodes, row.node_id))
+      fail("Only failed read-only simulations can be recovered", 409);
+    const change = await this.db
+      .prepare(
+        "UPDATE workflow_executions SET status='queued',attempts=0,wake_at=0,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=? AND version_id=? AND node_id=? AND status='failed'",
+      )
+      .bind(this.workspace, id, row.version_id, row.node_id)
+      .run();
+    if (!change.meta.changes) fail("Execution is no longer eligible", 409);
+    return { id, status: "queued" };
+  }
+
+  async reviewRequest(id: string, principal: string) {
+    const result = await this.db
+      .prepare(
+        `UPDATE workflow_jobs SET output=? WHERE workspace_id=? AND execution_id=? AND type IN ('savia_request','savia_request_sync') AND output=?
+      AND (node_id=(SELECT node_id FROM workflow_executions WHERE workspace_id=? AND id=? AND status IN ('failed','cancelled','blocked'))
+        OR node_id LIKE (SELECT node_id || ':page:%' FROM workflow_executions WHERE workspace_id=? AND id=? AND status IN ('failed','cancelled','blocked')))`,
+      )
+      .bind(
+        JSON.stringify({
+          status: "reviewed",
+          reviewedBy: principal,
+          reviewedAt: new Date().toISOString(),
+        }),
+        this.workspace,
+        id,
+        JSON.stringify({ status: "unconfirmed" }),
+        this.workspace,
+        id,
+        this.workspace,
+        id,
+      )
+      .run();
+    if (!result.meta.changes) fail("No unconfirmed delivery to review", 409);
+    return { id, status: "reviewed" };
+  }
+
   async retry(id: string) {
+    const sent = await this.db
+      .prepare(
+        `SELECT 1 FROM workflow_jobs j JOIN workflow_executions e ON e.workspace_id=j.workspace_id AND e.id=j.execution_id
+         WHERE j.workspace_id=? AND j.execution_id=? AND
+         ((j.type='savia_request' AND j.node_id=e.node_id) OR
+          (j.type='savia_request_sync' AND j.node_id LIKE e.node_id || ':page:%' AND j.output LIKE '%"unconfirmed"%'))`,
+      )
+      .bind(this.workspace, id)
+      .first();
+    if (sent)
+      fail(
+        "Savia Request delivery already claimed. Review before starting a new execution.",
+        409,
+      );
     const g = guard(
       this.db,
       "SELECT EXISTS(SELECT 1 FROM workflow_executions WHERE workspace_id=? AND id=? AND status IN ('failed','blocked'))",

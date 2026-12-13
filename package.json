@@ -5,6 +5,8 @@
   "packageManager": "pnpm@11.24.0",
   "scripts": {
     "infra:preflight": "node --test infra/pulumi/cli-preflight.integration.mjs",
+    "test:requests:local": "node scripts/test-requests-local.mjs",
+    "test:visual:requests": "pnpm --filter @savia/self-hosted exec playwright test --config request-visual/playwright.config.mjs",
     "test:e2e:mcp": "node scripts/mcp-e2e.mjs",
     "test:e2e:mcp:runner": "node --test scripts/mcp-e2e.test.mjs",
     "dev": "sh scripts/dev-local.sh",

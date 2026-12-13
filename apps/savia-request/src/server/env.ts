@@ -12,4 +12,6 @@ export interface Env {
   ENCRYPTION_KEY: string;
   HOOK_SERVICE?: Fetcher;
   HOOK_EXECUTOR?: HookExecutor;
+  /** Static deployment-owned provider OpenAPI watches; never supplied by a tenant. */
+  PROVIDER_OPENAPI_SPECS?: string;
 }

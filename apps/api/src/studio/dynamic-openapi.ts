@@ -1280,6 +1280,32 @@ export async function dynamicOpenApi(
       "Inspect execution and step results",
       null,
     ],
+    ["/workflow-receipts", "get", "Browse inbound webhook receipts", null],
+    ["/workflow-receipts/{id}", "get", "Inspect webhook structure", null],
+    [
+      "/workflow-receipts/{id}/resume",
+      "post",
+      "Resume a safe failed webhook checkpoint",
+      null,
+    ],
+    [
+      "/workflow-executions/request-health",
+      "get",
+      "Inspect recent Savia Request workflows",
+      null,
+    ],
+    [
+      "/workflow-executions/{id}/request-retry",
+      "post",
+      "Requeue a failed read-only simulation",
+      null,
+    ],
+    [
+      "/workflow-executions/{id}/request-review",
+      "post",
+      "Acknowledge an uncertain request delivery without replay",
+      null,
+    ],
     ["/workflow-executions/{id}/cancel", "post", "Cancel execution", null],
     [
       "/workflow-executions/{id}/retry",
@@ -1353,28 +1379,42 @@ export async function dynamicOpenApi(
     paths[path][method] = {
       summary,
       tags: ["Workflows"],
-      parameters: workflowList
-        ? [
-            parameter(
-              "cursor",
-              "query",
-              z.toJSONSchema(workflowRequests.list.shape.cursor, {
-                io: "input",
-              }),
-              false,
-              "Continue with the nextCursor returned by the previous page.",
-            ),
-          ]
-        : path.includes("{id}")
+      parameters:
+        workflowList ||
+        path === "/workflow-receipts" ||
+        path === "/workflow-executions/request-health"
           ? [
-              {
-                in: "path",
-                name: "id",
-                required: true,
-                schema: { type: "string" },
-              },
+              ...(path.endsWith("/request-health")
+                ? [
+                    parameter(
+                      "issues",
+                      "query",
+                      { type: "string", enum: ["0", "1"] },
+                      false,
+                      "Show only unresolved incidents when set to 1.",
+                    ),
+                  ]
+                : []),
+              parameter(
+                "cursor",
+                "query",
+                z.toJSONSchema(workflowRequests.list.shape.cursor, {
+                  io: "input",
+                }),
+                false,
+                "Continue with the nextCursor returned by the previous page.",
+              ),
             ]
-          : [],
+          : path.includes("{id}")
+            ? [
+                {
+                  in: "path",
+                  name: "id",
+                  required: true,
+                  schema: { type: "string" },
+                },
+              ]
+            : [],
       ...(body
         ? {
             requestBody: {
@@ -1384,7 +1424,9 @@ export async function dynamicOpenApi(
           }
         : {}),
       responses: {
-        [path.endsWith("/start")
+        [path.endsWith("/start") ||
+        path.endsWith("/request-retry") ||
+        path.endsWith("/resume")
           ? 202
           : method === "post" && path === "/workflows"
             ? 201

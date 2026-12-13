@@ -371,12 +371,28 @@
       "sha256": "2a6c7c8ddc55f43d0996b8fcec550b9e7e6b7e6e27f1236e6907b61bf375ff2f"
     },
     {
+      "filename": "0123_request_integrations.sql",
+      "sha256": "13002ba840b72fa86d98374e62374b5322be7062c5a3946360b998a4537bd734"
+    },
+    {
       "filename": "0123_user_dashboard_layout.sql",
       "sha256": "ed0ebe555030e960599da1b0f36119232b707ee0d0a764f77baa7cc65a0103e6"
     },
     {
+      "filename": "0124_request_connections.sql",
+      "sha256": "6f97ccb4551e0eadefa0d7cee3065ed1aa350b26f35d45d8a1e7b76ed5e5857b"
+    },
+    {
       "filename": "0124_workspace_module_releases.sql",
       "sha256": "fd8e5481dec16f17998d0beda43316e1a9fc0b52f81ec665dba92293e2d4ba1f"
+    },
+    {
+      "filename": "0125_request_connection_expiry.sql",
+      "sha256": "e4602ee9156e3824c1fd15dee386a7377f9f92e9a000765e2469930690dfd1e7"
+    },
+    {
+      "filename": "0126_request_workflow_sync.sql",
+      "sha256": "3e75c96a4c70785c73a20d749fd933d36cc7309f504397fd6901c34788ffd43c"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2351,6 +2367,41 @@
       "type": "trigger",
       "name": "remove_personal_screen_defaults",
       "table": "tenants"
+    },
+    {
+      "type": "table",
+      "name": "workflow_request_sync_checkpoints",
+      "table": "workflow_request_sync_checkpoints"
+    },
+    {
+      "type": "table",
+      "name": "workflow_request_sync_pages",
+      "table": "workflow_request_sync_pages"
+    },
+    {
+      "type": "index",
+      "name": "workflow_request_sync_lease",
+      "table": "workflow_request_sync_checkpoints"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_private",
+      "table": "savia_request_private"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_connectors",
+      "table": "savia_request_connectors"
+    },
+    {
+      "type": "table",
+      "name": "savia_request_connections",
+      "table": "savia_request_connections"
+    },
+    {
+      "type": "index",
+      "name": "savia_request_connections_tenant_updated_idx",
+      "table": "savia_request_connections"
     }
   ],
   "tables": [
@@ -19908,6 +19959,347 @@
           "columns": [
             "principal_id",
             "tenant_id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "workflow_request_sync_checkpoints",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "workspace_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "workflow_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "node_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "config_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "cursor",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "row_offset",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "lease_owner",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "lease_until",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "updated_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "CURRENT_TIMESTAMP",
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "workspace_id",
+            "workflow_id",
+            "node_id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 1
+    },
+    {
+      "name": "workflow_request_sync_pages",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "workspace_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "execution_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "node_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "response",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "created_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "CURRENT_TIMESTAMP",
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "workflow_executions",
+          "from": "workspace_id",
+          "to": "workspace_id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 0,
+          "seq": 1,
+          "table": "workflow_executions",
+          "from": "execution_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "workspace_id",
+            "execution_id",
+            "node_id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 1
+    },
+    {
+      "name": "savia_request_private",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "actor_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "record_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "payload",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "actor_id",
+            "record_key"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "savia_request_connectors",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "revision",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "definition",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "id"
+          ],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
+    },
+    {
+      "name": "savia_request_connections",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "name",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "allowed_hosts",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "credentials",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "updated_at",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "expires_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": [
+            "tenant_id",
+            "id"
           ],
           "origin": "pk"
         }

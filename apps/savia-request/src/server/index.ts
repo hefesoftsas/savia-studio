@@ -1,3 +1,11 @@
+import { connectorRoutes } from "./connectors";
+import { connectionRoutes } from "./connections";
+import { pkce } from "./pkce";
+import {
+  environmentVariables,
+  environments,
+  validOptions,
+} from "./request-options";
 import { databaseConflict, databaseInputFailure } from "@savia/db/errors";
 import { HTTPException } from "hono/http-exception";
 import { daneCityFlow, lookupDaneCity } from "./dane";
@@ -52,8 +60,10 @@ import {
   tenantFromRequest,
   TenantPurgedError,
 } from "./tenant";
+import { privateRecord } from "./private-record";
 import { execute } from "./runner";
 import { demoInput } from "./mock";
+import { runBackgroundMonitoring } from "./monitoring";
 const app = new Hono<{
   Bindings: Env;
   Variables: { requestStartedAt: number };
@@ -91,6 +101,67 @@ app.use("*", async (c, next) => {
   c.set("requestStartedAt", startedAt);
   c.header("Cache-Control", "no-store");
   await next();
+});
+app.route("/api/connectors", connectorRoutes);
+app.route("/api/connections", connectionRoutes);
+app.on(["GET", "PUT"], "/api/workspace/:key", async (c) => {
+  const actor = c.req.header("x-savia-actor");
+  if (!actor || actor.length > 200)
+    return c.json({ error: "Se requiere una sesión." }, 403);
+  const key = c.req.param("key");
+  if (
+    !/^(preferences|(?:draft|mapping|buttons|canvas|reconcile):[a-zA-Z0-9._-]{1,180})$/.test(
+      key,
+    )
+  )
+    return c.json({ error: "Clave inválida." }, 400);
+  const record = privateRecord(
+    c.env,
+    scopeOf(c.req.raw),
+    actor,
+    key,
+    c.get("requestStartedAt"),
+  );
+  if (c.req.method === "GET") return c.json({ value: await record.read() });
+  const value = await c.req.text();
+  if (new TextEncoder().encode(value).length > 512000)
+    return c.json({ error: "Borrador demasiado grande." }, 413);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return c.json({ error: "JSON inválido." }, 400);
+  }
+  if (key.startsWith("reconcile:")) {
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      !("revision" in parsed) ||
+      typeof parsed.revision !== "number" ||
+      !Number.isSafeInteger(parsed.revision) ||
+      parsed.revision < 0 ||
+      parsed.revision >= Number.MAX_SAFE_INTEGER
+    )
+      return c.json({ error: "Revisión de sincronización inválida." }, 400);
+    if (
+      !(await record.compareAndWrite(
+        parsed as Record<string, unknown>,
+        parsed.revision,
+      ))
+    )
+      return c.json(
+        {
+          error:
+            "La sincronización cambió en otra sesión. Vuelve a abrir la tabla antes de continuar.",
+        },
+        409,
+      );
+    return c.json({ ok: true, revision: parsed.revision + 1 });
+  }
+  if (parsed === null) await record.remove();
+  else await record.write(parsed);
+  return c.json({ ok: true });
 });
 app.get("/api/lookups/dane", async (c) => {
   const city = c.req.query("city") ?? "";
@@ -218,9 +289,31 @@ app.get("/api/flows", async (c) => {
   const scope = scopeOf(c.req.raw);
   await seedOnce(c.env);
   const flows = await listScopedFlows(c.env, scope);
+  const source = isPlatformTenant(scope)
+    ? "flow_runs"
+    : "tenant_flow_runs WHERE tenant_id=?";
+  const query = c.env.DB.prepare(
+    `SELECT flow_id,status,mode,created_at FROM (SELECT flow_id,status,mode,created_at,ROW_NUMBER() OVER(PARTITION BY flow_id ORDER BY created_at DESC,id DESC) AS position FROM ${source}) recent WHERE position=1`,
+  );
+  const latest = await (
+    isPlatformTenant(scope) ? query : query.bind(scope)
+  ).all<{
+    flow_id: string;
+    status: string;
+    mode: string;
+    created_at: string;
+  }>();
+  const byId = new Map(
+    latest.results.map((r) => [
+      r.flow_id,
+      { status: r.status, mode: r.mode, createdAt: r.created_at },
+    ]),
+  );
+  c.header("Cache-Control", "no-store");
   return c.json(
     flows.map((flow) => ({
       id: flow.id,
+      lastRun: byId.get(flow.id),
       name: flow.name,
       folderPath: flow.folderPath,
       customized: flow.customized ?? false,
@@ -402,6 +495,18 @@ function validateFlow(
     if (!isStringRecord(step.headers))
       return {
         error: `Los encabezados del paso ${position} deben ser un objeto con valores de texto.`,
+      };
+    if (!validOptions(step))
+      return { error: `Revisa OAuth o las pruebas del paso ${position}.` };
+    if (
+      step.connectionId !== undefined &&
+      (typeof step.connectionId !== "string" ||
+        !/^[a-z0-9-]{1,80}$/.test(step.connectionId) ||
+        step.auth !== undefined ||
+        step.oauth !== undefined)
+    )
+      return {
+        error: `Revisa la conexión y la autenticación del paso ${position}.`,
       };
     if (step.cache === undefined) continue;
     if (!validateRequestCachePolicy(step.cache))
@@ -713,12 +818,99 @@ app.get("/api/audit", async (c) => {
     }),
   );
 });
+app.post("/api/flows/:id/oauth", async (c) => {
+  const actor = c.req.header("x-savia-actor");
+  if (!actor || actor.length > 200)
+    return c.json({ error: "Sesión requerida." }, 403);
+  const scope = scopeOf(c.req.raw);
+  const body = await c.req.json();
+  const flow = await getFlow(c.env, c.req.param("id"), scope);
+  const step = flow?.steps.find((s) => s.id === body.stepId);
+  if (
+    !flow ||
+    !step ||
+    !validOptions(step) ||
+    (body.environment !== undefined && !environments.includes(body.environment))
+  )
+    return c.json({ error: "Guarda una configuración OAuth válida." }, 400);
+  try {
+    const vars = environmentVariables(
+      await getVariables(c.env, flow.id, true, scope, true),
+      body.environment,
+    );
+    const auth = await pkce(
+      c.env,
+      scope,
+      actor,
+      c.get("requestStartedAt"),
+      flow.id,
+      step,
+      vars,
+      body.environment,
+    );
+    if (body.action === "begin") return c.json({ url: await auth.begin() });
+    if (body.action === "disconnect") await auth.disconnect();
+    else if (body.action === "finish" && typeof body.callback === "string")
+      await auth.finish(body.callback);
+    else return c.json({ error: "Acción OAuth inválida." }, 400);
+    return c.json({ ok: true });
+  } catch {
+    return c.json(
+      {
+        error:
+          "Verifica cliente público, URL fija, permisos y vigencia de la autorización.",
+      },
+      400,
+    );
+  }
+});
+// Preview a pinned version with synthetic inputs. Never create a run or accept caller-controlled execution settings.
+app.post("/api/flows/:id/versions/:versionId/preview", async (c) => {
+  const scope = scopeOf(c.req.raw);
+  if (!actorOf(c.req.raw))
+    return c.json({ error: "Se requiere una sesión." }, 403);
+  const id = c.req.param("id");
+  const versionId = c.req.param("versionId");
+  const definition = await getVersionDefinition(c.env, id, versionId, scope);
+  if (!definition) return c.json({ error: "Versión no encontrada." }, 404);
+  const flow: Flow = JSON.parse(definition);
+  if (flow.id !== id || !flow.steps.length || id === "dane-city-lookup")
+    return c.json({ error: "Esta versión no admite simulación." }, 400);
+  const input = Object.fromEntries(
+    Object.keys(flow.input).map((key) => [
+      key,
+      key.endsWith("_request_body") ? "{}" : "demo",
+    ]),
+  );
+  const run = await execute(
+    c.env,
+    flow,
+    input,
+    "mock",
+    versionId,
+    scope,
+    c.get("requestStartedAt"),
+    {
+      actor: actorOf(c.req.raw),
+      environment: "test",
+      signal: c.req.raw.signal,
+      debugThrough: flow.steps.length,
+    },
+  );
+  return c.json({
+    success: run.status === "success" && run.steps.length === flow.steps.length,
+    steps: run.steps.length,
+    httpStatus: run.steps.find((step) => step.status === "failed")?.httpStatus,
+  });
+});
 app.post("/api/flows/:id/runs", async (c) => {
   const scope = scopeOf(c.req.raw);
   const flow = await getFlow(c.env, c.req.param("id"), scope);
   if (!flow) return c.json({ error: "Flow no encontrado." }, 404);
   const body = await c.req.json();
   if (
+    (body.environment !== undefined &&
+      !environments.includes(body.environment)) ||
     !["mock", "live"].includes(body.mode) ||
     !body.input ||
     typeof body.input !== "object" ||
@@ -726,6 +918,102 @@ app.post("/api/flows/:id/runs", async (c) => {
     Object.values(body.input).some((v) => typeof v !== "string")
   )
     return c.json({ error: "Envía mode e input con valores de texto." }, 400);
+  const scenario = body.scenario;
+  if (
+    scenario !== undefined &&
+    (!scenario ||
+      typeof scenario !== "object" ||
+      Array.isArray(scenario) ||
+      body.mode !== "mock" ||
+      body.environment !== "test" ||
+      body.inspectMock ||
+      !Number.isInteger(body.debugThrough) ||
+      scenario.stepId !== flow.steps[body.debugThrough - 1]?.id ||
+      typeof scenario.stepId !== "string" ||
+      ![
+        200,
+        201,
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        429,
+        500,
+        503,
+        "timeout",
+        "baseline",
+      ].includes(scenario.status) ||
+      !Number.isInteger(scenario.delayMs) ||
+      scenario.delayMs < 0 ||
+      scenario.delayMs > 3000 ||
+      (scenario.json !== undefined &&
+        (typeof scenario.json !== "string" || scenario.json.length > 16384)))
+  )
+    return c.json({ error: "Escenario de prueba inválido." }, 400);
+  if (scenario?.json !== undefined) {
+    try {
+      JSON.parse(scenario.json);
+    } catch {
+      return c.json({ error: "Respuesta JSON inválida." }, 400);
+    }
+  }
+  if (body.debugThrough !== undefined) {
+    const limit = body.debugThrough;
+    if (
+      body.mode !== "mock" ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > flow.steps.length ||
+      flow.id === "dane-city-lookup"
+    )
+      return c.json({ error: "Paso de simulación inválido." }, 400);
+    const preview = await execute(
+      c.env,
+      flow,
+      body.input,
+      "mock",
+      null,
+      scope,
+      c.get("requestStartedAt"),
+      {
+        actor: actorOf(c.req.raw),
+        environment: body.environment,
+        signal: c.req.raw.signal,
+        debugThrough: limit,
+        scenario,
+        inspectMock: body.inspectMock === true,
+      },
+    );
+    return c.json({
+      status: preview.status,
+      steps: preview.steps.map(
+        ({
+          stepId,
+          status,
+          httpStatus,
+          durationMs,
+          usedVariables,
+          producedVariables,
+          publicMockValues,
+          scenarioApplied,
+          inspectedVariables,
+        }) => ({
+          stepId,
+          status,
+          httpStatus,
+          durationMs,
+          usedVariables,
+          producedVariables,
+          publicMockValues,
+          scenarioApplied,
+          inspectedVariables,
+        }),
+      ),
+      complete: limit === flow.steps.length && preview.status === "success",
+    });
+  }
   return c.json(
     await execute(
       c.env,
@@ -735,12 +1023,20 @@ app.post("/api/flows/:id/runs", async (c) => {
       null,
       scope,
       c.get("requestStartedAt"),
+      {
+        actor: actorOf(c.req.raw),
+        environment: body.environment,
+        signal: c.req.raw.signal,
+      },
     ),
   );
 });
 app.get("/api/flows/:id/runs", async (c) => {
   const scope = scopeOf(c.req.raw);
-  return c.json(await listRuns(c.env, c.req.param("id"), scope));
+  const offset = Number(c.req.query("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0)
+    return c.json({ error: "Página inválida." }, 400);
+  return c.json(await listRuns(c.env, c.req.param("id"), scope, offset));
 });
 // Read-only result access for the authenticated normalization layer.
 app.get("/api/flows/:id/versions/:versionId", async (c) => {
@@ -806,6 +1102,7 @@ app.post("/v1/flows/:id/runs", async (c) => {
       version.id,
       scope,
       c.get("requestStartedAt"),
+      { actor: actorOf(c.req.raw) },
     ),
   );
 });
@@ -844,4 +1141,12 @@ app.onError((error, c) => {
   return c.json({ error: "Internal server error" }, 500);
 });
 app.notFound((c) => c.json({ error: "No encontrado." }, 404));
-export default app;
+const worker = Object.assign(app, {
+  async scheduled(controller: ScheduledController, environment: Env) {
+    await runBackgroundMonitoring(
+      guardStorageEnvironment(environment),
+      controller.scheduledTime,
+    );
+  },
+});
+export default worker;

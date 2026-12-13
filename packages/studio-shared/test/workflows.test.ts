@@ -375,3 +375,31 @@ it("accepts incoming and outgoing webhooks with pinned destinations", () => {
     }).success,
   ).toBe(false);
 });
+
+it("validates pinned Savia Request versions and safe input mappings", () => {
+  const definition = {
+    trigger: { type: "manual" },
+    nodes: [
+      {
+        id: "request_1",
+        type: "savia_request",
+        flowId: "quote-service",
+        versionId: "version-3",
+        input: { "postal.code": { ref: "trigger.postal_code" } },
+      },
+    ],
+  };
+  expect(workflowDefinitionSchema.safeParse(definition).success).toBe(true);
+  expect(
+    workflowDefinitionSchema.safeParse({
+      ...definition,
+      nodes: [{ ...definition.nodes[0], flowId: "UpperCase" }],
+    }).success,
+  ).toBe(false);
+  expect(
+    workflowDefinitionSchema.safeParse({
+      ...definition,
+      nodes: [{ ...definition.nodes[0], input: { constructor: "x" } }],
+    }).success,
+  ).toBe(false);
+});

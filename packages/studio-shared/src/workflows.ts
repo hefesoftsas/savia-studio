@@ -60,6 +60,10 @@ const values = z
   )
   .pipe(z.record(key, workflowValueSchema))
   .refine((v) => Object.keys(v).length <= 50, "At most 50 fields per step");
+const requestInputValues = z
+  .record(z.string().trim().min(1).max(100), z.union([workflowValueSchema]))
+  .refine((v) => Object.keys(v).length <= 50, "At most 50 request inputs")
+  .refine((v) => Object.keys(v).every(safePart), "Reserved field name");
 const workflowPositionSchema = z
   .object({
     x: z.number().finite().min(-100_000).max(100_000),
@@ -85,6 +89,69 @@ export const workflowNodeSchema = z.discriminatedUnion("type", [
       destinationId: z.uuid(),
       destinationRevision: z.number().int().positive(),
       values,
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("savia_request"),
+      flowId: z.string().regex(/^[a-z0-9-]{1,80}$/),
+      versionId: z.string().trim().min(1).max(120),
+      input: requestInputValues,
+      liveConnector: z
+        .object({
+          id: z.string().regex(/^[a-z0-9-]{1,80}$/),
+          revision: z.uuid(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("savia_request_sync"),
+      flowId: z.string().regex(/^[a-z0-9-]{1,80}$/),
+      versionId: z.string().trim().min(1).max(120),
+      input: requestInputValues,
+      collection: key,
+      cursorInput: z.string().trim().min(1).max(100).refine(safePart),
+      rowsPath: z
+        .string()
+        .trim()
+        .min(1)
+        .max(250)
+        .regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/),
+      cursorPath: z
+        .string()
+        .trim()
+        .min(1)
+        .max(250)
+        .regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/),
+      values: z
+        .record(
+          key,
+          z
+            .string()
+            .trim()
+            .min(1)
+            .max(250)
+            .regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/),
+        )
+        .refine(
+          (items) =>
+            Object.keys(items).length > 0 && Object.keys(items).length <= 50,
+          "Map between 1 and 50 source fields",
+        ),
+      matchField: key,
+      conflictPolicy: z.enum(["skip", "update"]).default("skip"),
+      liveConnector: z
+        .object({
+          id: z.string().regex(/^[a-z0-9-]{1,80}$/),
+          revision: z.uuid(),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   z
@@ -125,6 +192,7 @@ export const workflowNodeSchema = z.discriminatedUnion("type", [
       collection: key,
       values,
       matchField: key.optional(),
+      conflictPolicy: z.enum(["skip", "update"]).optional(),
     })
     .strict(),
   z
@@ -133,6 +201,7 @@ export const workflowNodeSchema = z.discriminatedUnion("type", [
       type: z.literal("update"),
       collection: key,
       recordId: workflowValueSchema,
+      expectedVersion: workflowValueSchema.optional(),
       values,
     })
     .strict(),
@@ -267,6 +336,15 @@ export const workflowDefinitionSchema = z
   .strict()
   .superRefine((definition, ctx) => {
     if (!definition.nodes.length) return;
+    if (
+      definition.trigger.type !== "schedule" &&
+      definition.nodes.some((node) => node.type === "savia_request_sync")
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["nodes"],
+        message: "Paged Savia Request sync requires a scheduled workflow",
+      });
     const nodes = new Map(definition.nodes.map((node) => [node.id, node]));
     for (const id of Object.keys(definition.positions ?? {}))
       if (!nodes.has(id))

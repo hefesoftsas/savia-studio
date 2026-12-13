@@ -26,6 +26,15 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [Stable background refresh](guides/background-refresh.md) — scoped queries, initial versus background loading, session changes, draft preservation and migration coverage.
 - [Browser connectivity](guides/connectivity.md) — verified offline hints, shared checks and reconnect behavior.
 
+- [Savia Request workspace](guides/savia-request-workspace.md) — find flows, configure steps, run requests and inspect results.
+- [Local API laboratory and simulated assistant](guides/request-laboratory.md)
+- [Bidirectional local reconciliation](guides/request-reconciliation.md)
+- [Savia Request monitoring](guides/savia-request-monitoring.md)
+- [Debug a request safely](guides/request-debugging.md)
+- [Design workflows from Savia Request](guides/request-graph.md) — review assistant proposals and open native workflow drafts.
+- [Savia Request mapping](guides/request-mapping.md) — drag response paths to Studio fields and review records and relations before writing.
+- [Savia Request shared connections](guides/request-connections.md) — store encrypted tenant credentials and authorize their use on exact HTTPS hosts.
+- [Savia Request synchronization](guides/request-sync.md) — native record triggers, response write-back, inbound webhook provisioning and idempotency.
 - [Request caching](guides/request-caching.md) — declarative server cache policies for reference reads, scopes, invalidation and execution traces.
 
 - [Jitsi meetings](guides/jitsi-meetings.md) — schedule calls from My Day and Bookings and share the same room with attendees.

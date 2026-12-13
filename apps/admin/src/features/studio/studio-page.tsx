@@ -518,6 +518,17 @@ function StudioWorkspace({
         localWorkspace: local,
         publicFormTransport: (path, init) =>
           services.apiClient.requestResponse(path, init),
+        connectorPresetTransport: (path, init) =>
+          services.apiClient.requestResponse(
+            "/v1/savia-request/api" + path,
+            init,
+          ),
+        connectorApp: pluginStudio ? "plugins" : "studio",
+        connectorTransport: (path, init) =>
+          services.apiClient.requestResponse(
+            "/v1/savia-request/api/connectors" + path,
+            init,
+          ),
         requestTransport: (path, init) =>
           services.apiClient.requestResponse("/v1/request-pages" + path, init),
         navigate: (query, replace) => navigate.current(query, replace),

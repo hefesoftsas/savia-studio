@@ -8,10 +8,11 @@
  * STORY: the admin opens Secretos in the sidebar, exports one JSON for the
  * whole environment, imports it in the other one, and reviews per-flow
  * results. Empty file values never overwrite saved values.
- * FIRST VIEWPORT: header with task description, then two task cards side by
+ * FIRST VIEWPORT: environment and connections, then two task cards side by
  * side (Exportar / Importar); import grows into preview and results below.
  * FORM: bulk-only transfer; per-flow editing stays in the flow workspace.
  */
+import { useLocation } from "react-router-dom";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Info, KeyRound, Upload } from "lucide-react";
 import {
@@ -26,6 +27,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useSaviaRequestWorkspace } from "./savia-request-provider";
+import { ConnectionManager } from "./connection-manager";
 import {
   buildSecretsFile,
   downloadJsonFile,
@@ -92,6 +94,17 @@ export function SecretsScreen() {
 
 function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
   const { api, busy: parentBusy, dirty } = useSaviaRequestWorkspace();
+  const { search } = useLocation();
+  const requestedEnvironment = new URLSearchParams(search).get("environment");
+  const [connectionEnvironment, setConnectionEnvironment] = useState<
+    "base" | "development" | "test" | "production"
+  >(
+    requestedEnvironment === "development" ||
+      requestedEnvironment === "test" ||
+      requestedEnvironment === "production"
+      ? requestedEnvironment
+      : "base",
+  );
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [message, setMessage] = useState<Message>(null);
@@ -145,7 +158,7 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
       );
       setMessage({
         kind: "status",
-        text: `Secretos de ${exported.flows.length} flow(s) exportados (${withValue} con valor). Guárdalos en un lugar seguro.`,
+        text: `Secretos de ${exported.flows.length} ${exported.flows.length === 1 ? "flujo" : "flujos"} exportados (${withValue} con valor). Guárdalos en un lugar seguro.`,
       });
     } catch (exception) {
       if (!isCurrent()) return;
@@ -221,8 +234,10 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
         kind: errors ? "alert" : "status",
         text:
           `Importación completa: ${applied} valor(es) en ` +
-          `${outcomes.filter((item) => item.status === "updated").length} flow(s)` +
-          (errors ? ` · ${errors} flow(s) con error` : "") +
+          `${outcomes.filter((item) => item.status === "updated").length} ${outcomes.filter((item) => item.status === "updated").length === 1 ? "flujo" : "flujos"}` +
+          (errors
+            ? ` · ${errors} ${errors === 1 ? "flujo con error" : "flujos con error"}`
+            : "") +
           ".",
       });
       setPreview(null);
@@ -242,27 +257,56 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
   };
 
   return (
-    <main className="mx-auto w-full max-w-6xl pb-10">
-      <header className="py-6">
-        <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <KeyRound className="size-4" aria-hidden="true" />
-          Administración
+    <div className="mx-auto min-w-0 w-full max-w-6xl pb-10">
+      <header className="py-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-medium text-primary">
+            <KeyRound className="size-4" aria-hidden="true" />
+            Administración
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">Secretos</h1>
+            <SecretHelp label="Ayuda sobre la transferencia de secretos">
+              Mueve los secretos de todos los flujos entre ambientes con un
+              único archivo. Exporta en el ambiente origen e impórtalo en el
+              destino.
+            </SecretHelp>
+          </div>
         </div>
-        <div className="mt-2 flex items-center gap-2">
-          <h1 className="text-3xl font-semibold tracking-tight">Secretos</h1>
-          <SecretHelp label="Ayuda sobre la transferencia de secretos">
-            Mueve los secretos de todos los flows entre ambientes con un único
-            archivo. Exporta en el ambiente origen e impórtalo en el destino.
-          </SecretHelp>
+        <div className="min-w-0 max-w-full">
+          <label className="space-y-1 text-sm">
+            <span>Entorno de conexiones compartidas</span>
+            <select
+              aria-label="Entorno de conexiones compartidas"
+              value={connectionEnvironment}
+              onChange={(event) =>
+                setConnectionEnvironment(
+                  event.target.value as typeof connectionEnvironment,
+                )
+              }
+              className="w-full rounded-md border bg-background px-3 py-2"
+            >
+              <option value="base">Base</option>
+              <option value="development">Desarrollo</option>
+              <option value="test">Pruebas</option>
+              <option value="production">Producción</option>
+            </select>
+          </label>
         </div>
       </header>
-
+      <div className="mb-5">
+        {" "}
+        <ConnectionManager
+          key={connectionEnvironment}
+          environment={connectionEnvironment}
+        />
+      </div>
       {dirty ? (
         <p
           className="mb-5 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
           role="alert"
         >
-          Tienes cambios sin guardar en un flow. Guárdalos antes de exportar o
+          Tienes cambios sin guardar en un flujo. Guárdalos antes de exportar o
           importar para trabajar sobre lo guardado.
         </p>
       ) : null}
@@ -273,7 +317,7 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
             <div className="flex items-center gap-1.5">
               <CardTitle>Exportar todo</CardTitle>
               <SecretHelp label="Ayuda para exportar secretos">
-                Descarga un archivo JSON con las variables de todos los flows,
+                Descarga un archivo JSON con las variables de todos los flujos,
                 incluyendo los valores de los secretos.
               </SecretHelp>
             </div>
@@ -296,7 +340,7 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
               <CardTitle>Importar todo</CardTitle>
               <SecretHelp label="Ayuda para importar secretos">
                 Sube el archivo exportado en el otro ambiente. Revisa el resumen
-                y aplica la importación a todos los flows a la vez.
+                y aplica la importación a todos los flujos a la vez.
               </SecretHelp>
             </div>
           </CardHeader>
@@ -382,8 +426,9 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
         >
           <h2 className="text-base font-semibold">Revisa antes de aplicar</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {preview.flows.length} flow(s) en el archivo. Nada se ha guardado
-            todavía.
+            {preview.flows.length}{" "}
+            {preview.flows.length === 1 ? "flujo" : "flujos"} en el archivo.
+            Nada se ha guardado todavía.
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-150 text-sm">
@@ -452,6 +497,6 @@ function SecretsTransfer({ sessionGeneration }: { sessionGeneration: number }) {
           </div>
         </section>
       ) : null}
-    </main>
+    </div>
   );
 }

@@ -89,6 +89,28 @@ describe("Savia Flows host bridge", () => {
     host.dispose();
   });
 
+  it("routes the native workflow request catalog through the selected tenant only", async () => {
+    let request: Request | undefined;
+    const { frame, host, channel } = setup(async (input, init) => {
+      request = new Request(input, init);
+      return Response.json({ actions: [] });
+    });
+    message(frame, {
+      namespace: "savia-flows",
+      channel,
+      id: "request-catalog",
+      type: "request",
+      path: "/tenant:7/savia/native/request-catalog",
+      method: "GET",
+    });
+    await vi.waitFor(() => expect(request).toBeDefined());
+    expect(request?.url).toBe(
+      `${window.location.origin}/v1/savia-request/api/connectors/catalog?tenant=tenant%3A7`,
+    );
+    expect(request?.method).toBe("GET");
+    host.dispose();
+  });
+
   it("rejects traversal, encoded traversal and external URLs", () => {
     for (const path of [
       "https://evil.test",

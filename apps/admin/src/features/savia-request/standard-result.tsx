@@ -1,3 +1,4 @@
+import { JsonInspector } from "./json-inspector";
 import { useEffect, useState, type ReactNode } from "react";
 import type { RequestResult } from "../../../../api/src/request-results/contracts";
 import { releaseCatalog } from "@savia/release-catalog";
@@ -24,6 +25,7 @@ export function StandardResult({
   renderer?: (result: RequestResult) => ReactNode;
 }) {
   const [result, setResult] = useState<RequestResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const catalogRenderer = extensionId
     ? releaseCatalog.extensionResultRenderers.find(
@@ -35,22 +37,35 @@ export function StandardResult({
     let active = true;
     setResult(null);
     setError("");
-    void read(flowId, runId).then(
-      (value) => {
-        if (active) setResult(value);
-      },
-      () => {
-        if (active) {
-          setError(
-            "No se pudo cargar el resultado estándar. La respuesta original sigue disponible.",
-          );
-        }
-      },
-    );
+    const unavailable = () => {
+      if (active)
+        setError(
+          "No se pudo cargar el resultado estándar. La respuesta original sigue disponible.",
+        );
+    };
+    void read(flowId, runId).then((value) => {
+      if (!active) return;
+      if (
+        value?.schemaVersion !== "1.0" ||
+        !Object.hasOwn(statusLabels, value.status) ||
+        !value.metadata ||
+        ![value.errors, value.warnings].every(
+          (messages) =>
+            Array.isArray(messages) &&
+            messages.every(
+              (item) =>
+                typeof item?.code === "string" &&
+                typeof item.message === "string",
+            ),
+        )
+      )
+        return unavailable();
+      setResult(value);
+    }, unavailable);
     return () => {
       active = false;
     };
-  }, [flowId, read, runId]);
+  }, [flowId, read, runId, attempt]);
 
   return (
     <section
@@ -62,7 +77,14 @@ export function StandardResult({
         <h3 className="text-sm font-semibold">Resultado estándar</h3>
         {error ? (
           <p className="mt-2 text-sm text-destructive" role="alert">
-            {error}
+            {error}{" "}
+            <button
+              type="button"
+              className="font-medium underline"
+              onClick={() => setAttempt((current) => current + 1)}
+            >
+              Reintentar lectura
+            </button>
           </p>
         ) : null}
         {!result && !error ? (
@@ -72,7 +94,13 @@ export function StandardResult({
         ) : null}
         {result ? (
           <p
-            className="mt-2 text-sm text-emerald-700 dark:text-emerald-300"
+            className={
+              result.status === "success"
+                ? "mt-2 text-sm text-emerald-700 dark:text-emerald-300"
+                : result.status === "error"
+                  ? "mt-2 text-sm text-destructive"
+                  : "mt-2 text-sm text-muted-foreground"
+            }
             role="status"
           >
             {statusLabels[result.status]}
@@ -102,17 +130,7 @@ export function StandardResult({
         <catalogRenderer.Renderer result={result} />
       ) : null}
       {result ? (
-        <details className="rounded-md border bg-muted/20 p-3 text-sm">
-          <summary className="cursor-pointer font-medium">
-            Ver JSON estándar y metadata
-          </summary>
-          <pre
-            className="mt-3 max-h-72 overflow-auto rounded bg-background p-3 text-xs"
-            tabIndex={0}
-          >
-            {JSON.stringify(result, null, 2)}
-          </pre>
-        </details>
+        <JsonInspector label="Ver JSON estándar y metadata" value={result} />
       ) : null}
     </section>
   );

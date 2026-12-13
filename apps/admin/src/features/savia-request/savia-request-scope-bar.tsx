@@ -16,7 +16,7 @@ export function SaviaRequestScopeBar() {
 
   return (
     <div
-      className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-sm"
+      className="flex flex-wrap items-center gap-2 py-1 text-xs text-muted-foreground"
       role="status"
     >
       <Building2 className="size-4 text-primary" aria-hidden="true" />

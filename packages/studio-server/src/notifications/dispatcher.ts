@@ -313,8 +313,8 @@ async function processEvent(
       statements.push(
         db
           .prepare(
-            `INSERT OR IGNORE INTO notification_deliveries(id,event_id,scope_kind,scope_id,recipient_id,created_at)
-             VALUES (?,?,?,?,?,?)`,
+            `INSERT INTO notification_deliveries(id,event_id,scope_kind,scope_id,recipient_id,created_at)
+             VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
           )
           .bind(
             `dlv_${due.id}_${recipient}`,
@@ -374,7 +374,7 @@ async function processEvent(
   }
   const lease = guard(
     db,
-    "SELECT 1 FROM notification_events WHERE id=? AND lease_token=? AND lease_until>?",
+    "SELECT EXISTS(SELECT 1 FROM notification_events WHERE id=? AND lease_token=? AND lease_until>?)",
     [due.id, token, committingAt],
   );
   try {

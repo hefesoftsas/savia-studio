@@ -46,7 +46,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await platform.env.DB.exec(
-    "DELETE FROM flow_variables; DELETE FROM flows; DELETE FROM flow_versions; DELETE FROM flow_runs; DELETE FROM folders; DELETE FROM installed_bundles; DELETE FROM tenant_flows; DELETE FROM tenant_flow_variables; DELETE FROM tenant_flow_versions; DELETE FROM tenant_flow_runs; DELETE FROM tenant_folders; DELETE FROM tenant_bundles; DELETE FROM bundle_flow_state; DELETE FROM savia_request_cache;",
+    "DELETE FROM flow_variables; DELETE FROM flows; DELETE FROM flow_versions; DELETE FROM flow_runs; DELETE FROM folders; DELETE FROM installed_bundles; DELETE FROM tenant_flows; DELETE FROM tenant_flow_variables; DELETE FROM tenant_flow_versions; DELETE FROM tenant_flow_runs; DELETE FROM tenant_folders; DELETE FROM tenant_bundles; DELETE FROM bundle_flow_state; DELETE FROM savia_request_cache; DELETE FROM savia_request_connections;",
   );
 });
 
@@ -96,6 +96,9 @@ async function seedScope(tenant: string) {
     platform.env.DB.prepare(
       "INSERT INTO tenant_bundles(tenant_id,id,version,installed_at) VALUES(?,?,?,?)",
     ).bind(tenant, "example-request-bundle", "1.1.0", now),
+    platform.env.DB.prepare(
+      "INSERT INTO savia_request_connections(tenant_id,id,name,allowed_hosts,credentials,updated_at) VALUES(?,?,?,?,?,?)",
+    ).bind(tenant, "shared", "Shared", '["api.example.com"]', "sealed", now),
   ]);
 }
 
@@ -143,6 +146,7 @@ describe("tenant purge", () => {
         bundles: 1,
         bundleFlowStates: 0,
         flows: 1,
+        connections: 1,
         cache: 0,
       },
     });
@@ -153,6 +157,13 @@ describe("tenant purge", () => {
     );
     // Other tenant and the platform catalog are untouched.
     expect(await getFlow(platform.env, "flow-a", TENANT_B)).not.toBeNull();
+    expect(
+      await platform.env.DB.prepare(
+        "SELECT id FROM savia_request_connections WHERE tenant_id=?",
+      )
+        .bind(TENANT_B)
+        .all(),
+    ).toMatchObject({ results: [{ id: "shared" }] });
     expect(await getFlow(platform.env, "global", "")).not.toBeNull();
   });
 
@@ -169,6 +180,7 @@ describe("tenant purge", () => {
         bundles: 0,
         bundleFlowStates: 0,
         flows: 0,
+        connections: 0,
         cache: 0,
       },
     });
@@ -406,6 +418,7 @@ describe("tenant purge", () => {
       "tenant_folders",
       "tenant_bundles",
       "tenant_flows",
+      "savia_request_connections",
     ];
     await db
       .prepare(
@@ -424,7 +437,7 @@ describe("tenant purge", () => {
         ),
       );
       expect(counts.map(({ results }) => results[0].count)).toEqual([
-        1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1,
       ]);
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({
@@ -447,6 +460,7 @@ describe("tenant purge", () => {
         bundles: 1,
         bundleFlowStates: 0,
         flows: 1,
+        connections: 1,
         cache: 0,
       },
     });
@@ -483,4 +497,28 @@ describe("tenant purge", () => {
     expect(response.status).toBe(200);
     expect(await getFlow(platform.env, "flow-a", TENANT_A)).toBeNull();
   });
+});
+it("removes saved monitoring state and unread alerts only in the deleted organization", async () => {
+  const db = platform.env.DB;
+  const records = [
+    ["savia_request_monitor_snapshots", "?, 'now', '{}'"],
+    ["savia_request_contract_state", "?, 'flow', 'v1', '{}', 'now'"],
+    ["savia_request_contract_events", "?, 'flow', 'v1', '{}', 'now', NULL"],
+    ["savia_request_provider_contract_state", "?, 'api', '{}', 'now'"],
+    ["savia_request_provider_contract_events", "?, 'api', '{}', 'now', NULL"],
+  ];
+  for (const [name, values] of records)
+    for (const tenant of [TENANT_A, TENANT_B])
+      await db
+        .prepare(`INSERT INTO ${name} VALUES (${values})`)
+        .bind(tenant)
+        .run();
+  expect((await call("DELETE", "/api/admin/tenants/" + TENANT_A)).status).toBe(
+    200,
+  );
+  for (const [name] of records) {
+    expect(
+      (await db.prepare(`SELECT tenant_id FROM ${name}`).all()).results,
+    ).toEqual([{ tenant_id: TENANT_B }]);
+  }
 });

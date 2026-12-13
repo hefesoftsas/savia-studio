@@ -78,10 +78,17 @@ type WorkspaceValue = {
   retryRoute(): void;
   openSecrets(): void;
   saveDraft(): Promise<boolean>;
+  privateMode: boolean;
+  setPrivateMode(enabled: boolean): void;
+  checkpoint(): Promise<boolean>;
   updateDraft(next: RequestFlow): void;
   discardDraft(): void;
   clearSelection(): void;
   refreshNavigation(): Promise<FlowSummary[]>;
+  reportLatestRun?(
+    id: string,
+    run?: { mode: string; status: string; createdAt: string },
+  ): void;
 };
 
 const SaviaRequestWorkspaceContext = createContext<WorkspaceValue | null>(null);
@@ -136,7 +143,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
   const scopeKey = scopeState.scope ?? "__unselected__";
   const api = useMemo(
     () => createSaviaRequestApi(services.apiClient, scope),
-    [services.apiClient, scopeState.scope],
+    [services.apiClient, scopeState.scope, principalGeneration],
   );
   const { canAccess, isPending } = useCanAccess({
     resource: "savia-request",
@@ -206,6 +213,14 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     undefined,
   );
   const dirtyRef = useRef(false);
+  const [privateScope, setPrivateScope] = useState<typeof workspace | null>(
+    null,
+  );
+  const privateMode = privateScope === workspace;
+  const setPrivateMode = useCallback(
+    (enabled: boolean) => setPrivateScope(enabled ? workspace : null),
+    [workspace],
+  );
   const requestRef = useRef(0);
   const committedWorkspace = useRef<typeof workspace | null>(null);
   const committedRouteRead = useRef<typeof routeReadScope | null>(null);
@@ -375,6 +390,17 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     };
   }, [invalidateWorkspaceActions, principalGeneration, replaceFlow, services]);
 
+  const reportLatestRun = useCallback(
+    (id: string, run?: { mode: string; status: string; createdAt: string }) => {
+      const lastRun = run
+        ? { mode: run.mode, status: run.status, createdAt: run.createdAt }
+        : undefined;
+      setFlows((items) =>
+        items.map((item) => (item.id === id ? { ...item, lastRun } : item)),
+      );
+    },
+    [],
+  );
   const refreshNavigation = useCallback(
     async (confirmedFlow?: RequestFlow) => {
       const isCurrentWorkspace = captureWorkspace();
@@ -504,6 +530,31 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     }
   }, [api, captureWorkspace, refreshNavigation, replaceFlow, scopeState.scope]);
 
+  const checkpoint = useCallback(async () => {
+    const draft = draftRef.current;
+    if (!draft || !dirtyRef.current) return true;
+    const current = captureWorkspace();
+    if (!current()) return false;
+    try {
+      await api.writePrivate("draft:" + draft.id, {
+        ...draft,
+        variables: draft.variables.map((v) =>
+          v.secret ? { ...v, value: "" } : v,
+        ),
+      });
+      return current() && draftRef.current === draft;
+    } catch {
+      if (current()) setError("No se pudo guardar la copia privada.");
+      return false;
+    }
+  }, [api, captureWorkspace]);
+  const leaveDraft = useCallback(async () => {
+    if (!privateMode) return saveDraft();
+    if (!(await checkpoint())) return false;
+    dirtyRef.current = false;
+    setDirty(false);
+    return true;
+  }, [privateMode, checkpoint, saveDraft]);
   const updateDraft = useCallback(
     (next: RequestFlow) => {
       dirtyRef.current = true;
@@ -550,6 +601,10 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     async (id: string) => {
       const isCurrent = beginNavigation();
       if (!isCurrent || draftRef.current?.id !== id) return;
+      if (privateMode && dirtyRef.current) {
+        setError("Guarda o descarta los cambios privados antes de duplicar.");
+        return;
+      }
       if (!(await saveDraft()) || !isCurrent() || draftRef.current?.id !== id)
         return;
       const copy = await api.duplicateFlow(id);
@@ -559,7 +614,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
         await refreshNavigation().catch(() => undefined);
       }
     },
-    [api, beginNavigation, navigate, refreshNavigation, saveDraft],
+    [api, beginNavigation, navigate, refreshNavigation, saveDraft, privateMode],
   );
 
   const selectFlow = useCallback(
@@ -578,7 +633,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
         });
         return;
       }
-      if (!(await saveDraft()) || !isCurrent()) return;
+      if (!(await leaveDraft()) || !isCurrent()) return;
       const target = flowSelection(id, requested);
       navigate(target, { replace: target === address });
     },
@@ -587,7 +642,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       location.pathname,
       location.search,
       navigate,
-      saveDraft,
+      leaveDraft,
       stepIndex,
       view,
     ],
@@ -603,7 +658,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       }
       const isCurrent = beginNavigation();
       if (!isCurrent) return;
-      if (dirtyRef.current && !(await saveDraft())) return;
+      if (dirtyRef.current && !(await leaveDraft())) return;
       if (!isCurrent() || dirtyRef.current) return;
       scopeState.applyOverride(nextScope);
     },
@@ -612,7 +667,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       canAccess,
       isPending,
       onRoute,
-      saveDraft,
+      leaveDraft,
       scopeState.applyOverride,
       scopeState.canOverride,
       scopeState.ready,
@@ -957,7 +1012,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     void (async () => {
       try {
         if (dirtyRef.current) {
-          const saved = await saveDraft();
+          const saved = await leaveDraft();
           if (!isCurrent()) return;
           if (!saved) {
             returnToDraft();
@@ -1013,7 +1068,7 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
     navigate,
     replaceFlow,
     routeReadScope,
-    saveDraft,
+    leaveDraft,
     scopeState.scope,
     stepIndex,
     view,
@@ -1047,9 +1102,13 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       retryRoute,
       openSecrets,
       saveDraft,
+      privateMode,
+      setPrivateMode,
+      checkpoint,
       updateDraft,
       discardDraft,
       clearSelection,
+      reportLatestRun,
       refreshNavigation,
     }),
     [
@@ -1063,10 +1122,14 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
       flow,
       flows,
       folders,
+      reportLatestRun,
       refreshNavigation,
       createAndSelectFlow,
       duplicateAndSelectFlow,
       saveDraft,
+      privateMode,
+      setPrivateMode,
+      checkpoint,
       selectFlow,
       reloadFlow,
       retryRoute,

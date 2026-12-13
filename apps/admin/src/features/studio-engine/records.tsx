@@ -15,6 +15,7 @@ import {
   type RecordListTotal,
 } from "./retained-list-results";
 import { RecordOriginLinks } from "./record-origin-links";
+import { RecordActionButtons } from "./record-actions";
 import {
   collectionCapabilities,
   supportsLocalRecordTools,
@@ -2323,7 +2324,12 @@ function RecordTableRowActions({
 }) {
   const t = useMessages(recordsMessages);
 
-  if (!trash && !collectionCapabilities(object).delete) return null;
+  if (
+    !trash &&
+    !collectionCapabilities(object).delete &&
+    !getStudioRuntime().connectorPresetTransport
+  )
+    return null;
   return (
     <DataTable.Col
       label={t("Acciones")}
@@ -2741,6 +2747,18 @@ function RecordRowAction({
       className="records-table-row-actions"
       onClick={(event) => event.stopPropagation()}
     >
+      {!trash && record && (
+        <RecordActionButtons
+          object={object.name}
+          record={record}
+          fields={Object.entries(object.config.fields)
+            .filter(
+              ([, field]) =>
+                !field.hidden && !field.readOnly && !field.config?.sensitive,
+            )
+            .map(([field]) => field)}
+        />
+      )}
       {trash ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -2759,7 +2777,7 @@ function RecordRowAction({
             {t("Restaurar")}
           </TooltipContent>
         </Tooltip>
-      ) : (
+      ) : collectionCapabilities(object).delete ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -2778,31 +2796,33 @@ function RecordRowAction({
             {permanent ? t("Eliminar") : t("Mover a papelera")}
           </TooltipContent>
         </Tooltip>
+      ) : null}
+      {(trash || collectionCapabilities(object).delete) && (
+        <Confirm
+          isOpen={pending?.action === "delete"}
+          title={t("Eliminar %{p0}", { p0: pending?.label ?? label })}
+          content={
+            hubspotArchive
+              ? "¿Archivar este registro en HubSpot?"
+              : permanent
+                ? t(
+                    "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.",
+                  )
+                : t("¿Mover este registro a la papelera?")
+          }
+          confirm={
+            hubspotArchive
+              ? t("Archivar en HubSpot")
+              : permanent
+                ? t("Eliminar permanentemente")
+                : t("Mover a papelera")
+          }
+          confirmColor="warning"
+          loading={busy}
+          onClose={close}
+          onConfirm={() => void run()}
+        />
       )}
-      <Confirm
-        isOpen={pending?.action === "delete"}
-        title={t("Eliminar %{p0}", { p0: pending?.label ?? label })}
-        content={
-          hubspotArchive
-            ? "¿Archivar este registro en HubSpot?"
-            : permanent
-              ? t(
-                  "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.",
-                )
-              : t("¿Mover este registro a la papelera?")
-        }
-        confirm={
-          hubspotArchive
-            ? t("Archivar en HubSpot")
-            : permanent
-              ? t("Eliminar permanentemente")
-              : t("Mover a papelera")
-        }
-        confirmColor="warning"
-        loading={busy}
-        onClose={close}
-        onConfirm={() => void run()}
-      />
       <Confirm
         isOpen={pending?.action === "restore"}
         title={t("Restaurar %{p0}", { p0: pending?.label ?? label })}

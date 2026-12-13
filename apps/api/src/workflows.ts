@@ -2,12 +2,14 @@ import {
   processWorkflows,
   type NativeExecutionPolicy,
 } from "@savia/flows-native/runtime";
+import { connectorHeaders } from "./routes/savia-request";
 import { findPrincipal, loadActor } from "./auth/identity-repository";
 import { canManageSharedCrm } from "./external-crm/hubspot-access";
 import type { RealtimeHubClient } from "./realtime/hub-client";
 import { publishRealtime } from "./realtime/hub-client";
 import { tenantRoom } from "./realtime/protocol";
 import type { SaviaFlowsService } from "./routes/savia-flows";
+import type { SaviaRequestService } from "@savia/studio-shared/savia-request-quotes";
 
 const EXECUTION_POLICY_URL =
   "https://savia-flows.internal/internal/savia/execution-policy";
@@ -192,16 +194,54 @@ export function publishWorkflowInboxHint(
   });
 }
 
+export function workflowRequestService(
+  db: D1Database,
+  service: SaviaRequestService,
+): SaviaRequestService {
+  return {
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith("/api/connectors/"))
+        return service.fetch(request);
+      const workspace = request.headers.get("x-savia-tenant") ?? "";
+      const execution = request.headers.get("x-savia-workflow-execution");
+      const principalId = request.headers.get("x-savia-actor");
+      const denied = () => new Response(null, { status: 403 });
+      if (!execution || !principalId || !/^tenant:[1-9]\d*$/.test(workspace))
+        return denied();
+      const startedAt = Date.now();
+      const [principal, tenant] = await Promise.all([
+        findPrincipal(db, principalId),
+        db
+          .prepare(
+            "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
+          )
+          .bind(Number(workspace.slice(7)))
+          .first(),
+      ]);
+      if (!principal?.isActive || !tenant) return denied();
+      const actor = await loadActor(db, principal);
+      if (!canManageSharedCrm(actor, workspace)) return denied();
+      const headers = connectorHeaders(actor, workspace, startedAt);
+      headers.set("x-savia-workflow-execution", execution);
+      return service.fetch(new Request(request, { headers }));
+    },
+  };
+}
 export async function runScheduledWorkflows(
   db: D1Database,
   encryptionKey?: string,
   fetcher?: typeof fetch,
   realtime?: RealtimeHubClient,
   executionPolicy?: NativeExecutionPolicy,
+  saviaRequestService?: SaviaRequestService,
 ) {
   return processWorkflows(db, workflowAuthorizer(db), {
     webhooks: { encryptionKey, fetcher },
     ...(executionPolicy ? { executionPolicy } : {}),
+    ...(saviaRequestService
+      ? { saviaRequestService: workflowRequestService(db, saviaRequestService) }
+      : {}),
     onExecutionTransition(workspace, executionId) {
       const match = /^tenant:(0|[1-9]\d*)$/.exec(workspace);
       if (!match) return;

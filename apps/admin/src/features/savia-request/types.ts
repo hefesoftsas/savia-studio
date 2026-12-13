@@ -1,4 +1,5 @@
 export type FlowSummary = {
+  lastRun?: { mode: string; status: string; createdAt: string };
   id: string;
   name: string;
   folderPath?: string;
@@ -27,6 +28,7 @@ export function hasRenamedVariableKey(variable: RequestVariable): boolean {
 }
 
 export type RequestStep = {
+  connectionId?: string;
   id: string;
   name: string;
   url: string;
@@ -34,6 +36,25 @@ export type RequestStep = {
   headers: Record<string, string>;
   body: string;
   bodyType?: string;
+  mock?: {
+    status: number;
+    body: string;
+    contentType: "application/json" | "text/plain" | "application/xml";
+  };
+  outputs?: Array<{ path: string; key: string }>;
+  oauth?: {
+    authorizationUrl?: string;
+    redirectUri?: string;
+    tokenUrl: string;
+    clientIdKey: string;
+    clientSecretKey: string;
+    scope?: string;
+  };
+  checks?: Array<{
+    kind: "exists" | "equals" | "status";
+    path: string;
+    expected: string;
+  }>;
   auth?: { username: string; password: string };
   cache?: {
     enabled: boolean;
@@ -60,6 +81,25 @@ export type RequestFlow = Omit<FlowSummary, "steps"> & {
 };
 
 export type RequestTrace = {
+  stepId?: string;
+  startedAt?: string;
+  endedAt?: string;
+  usedVariables?: string[];
+  dependencyStepIds?: string[];
+  producedVariables?: string[];
+  inspectedVariables?: string[];
+  publicMockValues?: Record<string, string | number | boolean>;
+  debug?: {
+    method: string;
+    origin: string;
+    headerNames: string[];
+    requestBytes: number;
+    responseBytes: number;
+    contentType: string;
+    headersMs: number;
+  };
+  media?: { type: string; base64: string };
+  textPreview?: string;
   name: string;
   status: string;
   durationMs: number;
@@ -78,6 +118,7 @@ export type RequestRun = {
   status: string;
   createdAt: string;
   versionId: string | null;
+  environment?: "development" | "test" | "production";
   steps: RequestTrace[];
   result: Record<string, unknown> | null;
   error?: string;

@@ -113,6 +113,7 @@ type AuthServiceBinding = {
 };
 
 type AssistantSecrets = {
+  SAVIA_REQUEST?: import("./routes/savia-request").SaviaRequestService;
   STUDIO_INTEGRATION_KEY?: string;
   CRM_INTEGRATION_KEY?: string;
   ASSISTANT_SETTINGS_ENCRYPTION_KEY?: string;
@@ -348,6 +349,7 @@ function assistantServiceFromEnvironment(
   return new SaviaAssistantService(
     {
       database: environment.DB,
+      requestService: environment.SAVIA_REQUEST,
       mcpUrl,
       mcpFetch: environment.MCP?.fetch.bind(environment.MCP) as
         typeof fetch | undefined,
@@ -437,10 +439,7 @@ export async function runCompanionSessionJobs(
           "A workspace is required for recording processing.",
           403,
         );
-      return configuration.effectiveConfigurationForTenant(
-        ownerId,
-        tenantId,
-      );
+      return configuration.effectiveConfigurationForTenant(ownerId, tenantId);
     },
   );
   // The durable scan rotates sessions; R2 leases fence overlapping invocations.
@@ -451,7 +450,9 @@ export async function runCompanionSessionJobs(
     ),
   ]);
   if (report.scanned)
-    console.info(JSON.stringify({ event: "companion_session_batch", ...report }));
+    console.info(
+      JSON.stringify({ event: "companion_session_batch", ...report }),
+    );
 }
 
 export type RuntimeOverrides = {
@@ -840,6 +841,7 @@ const runtime = {
           workflowFetch,
           realtime,
           nativeExecutionPolicyFromEnvironment(environment),
+          environment.SAVIA_REQUEST,
         ),
         runPluginMonitors(environment.DB, {
           integrationKey: studioIntegrationKeyFromEnvironment(environment),
@@ -882,6 +884,7 @@ const runtime = {
         workflowFetch,
         realtime,
         nativeExecutionPolicyFromEnvironment(environment),
+        environment.SAVIA_REQUEST,
       ),
       runPluginMonitors(environment.DB, {
         integrationKey: studioIntegrationKeyFromEnvironment(environment),

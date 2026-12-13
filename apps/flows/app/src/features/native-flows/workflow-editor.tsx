@@ -1,7 +1,7 @@
 import { useNativeMessages } from "./use-native-messages";
 import { WorkflowDestinationPicker } from "./workflow-webhooks";
 import { TriggerConditions } from "./workflow-trigger-conditions";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
@@ -11,6 +11,10 @@ import {
   type WorkflowNode,
   type WorkflowValue,
 } from "@savia/studio-shared/workflows";
+import {
+  loadRequestWorkflowCatalog,
+  type RequestWorkflowAction,
+} from "./request-workflow-catalog";
 
 export const stepLabels: Record<WorkflowNode["type"], string> = {
   webhook: "Enviar webhook",
@@ -22,6 +26,8 @@ export const stepLabels: Record<WorkflowNode["type"], string> = {
   task: "Crear tarea",
   notification: "Notificación interna",
   delay: "Esperar",
+  savia_request: "Ejecutar Savia Request",
+  savia_request_sync: "Sincronizar Savia Request",
 };
 export function newStep(
   type: WorkflowNode["type"],
@@ -66,6 +72,23 @@ export function newStep(
       return { ...base, type, title: "", assignee: { ref: "system.owner" } };
     case "delay":
       return { ...base, type, seconds: 60 };
+    case "savia_request":
+      return { ...base, type, flowId: "", versionId: "", input: {} };
+    case "savia_request_sync":
+      return {
+        ...base,
+        type,
+        flowId: "",
+        versionId: "",
+        input: {},
+        collection,
+        cursorInput: "",
+        rowsPath: "items",
+        cursorPath: "nextCursor",
+        values: {},
+        matchField: "",
+        conflictPolicy: "skip",
+      };
   }
 }
 export function ValueInput({
@@ -527,6 +550,65 @@ export function StepEditor({
   onChange: (patch: Partial<WorkflowNode>) => void;
 }) {
   const t = useNativeMessages();
+  const [requestActions, setRequestActions] = useState<RequestWorkflowAction[]>(
+    [],
+  );
+  const [requestCatalogError, setRequestCatalogError] = useState("");
+  const [requestCatalogLoading, setRequestCatalogLoading] = useState(false);
+  const [requestCatalogLoaded, setRequestCatalogLoaded] = useState(false);
+  const [manualRequestActionFor, setManualRequestActionFor] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    if (node.type !== "savia_request" && node.type !== "savia_request_sync")
+      return;
+    let active = true;
+    setRequestCatalogLoading(true);
+    setRequestCatalogLoaded(false);
+    setRequestActions([]);
+    setRequestCatalogError("");
+    loadRequestWorkflowCatalog(organizationId)
+      .then((result) => {
+        if (active) {
+          setRequestActions(result.actions);
+          setRequestCatalogLoaded(true);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active)
+          setRequestCatalogError(
+            error instanceof Error
+              ? error.message
+              : t("Could not load the Savia Request catalog."),
+          );
+      })
+      .finally(() => {
+        if (active) setRequestCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [node.type, organizationId]);
+  useEffect(() => {
+    if (
+      (node.type !== "savia_request" && node.type !== "savia_request_sync") ||
+      !requestCatalogLoaded ||
+      !node.liveConnector
+    )
+      return;
+    const action = requestActions.find(
+      (item) =>
+        item.flowId === node.flowId && item.versionId === node.versionId,
+    );
+    if (
+      !action?.live?.some(
+        (grant) =>
+          grant.id === node.liveConnector?.id &&
+          grant.revision === node.liveConnector?.revision,
+      )
+    )
+      patch({ liveConnector: undefined });
+  }, [node, requestActions, requestCatalogLoaded]);
 
   const object =
     "collection" in node
@@ -652,7 +734,261 @@ export function StepEditor({
           onChange={patch}
         />
       ) : null}
-      {"values" in node ? (
+      {node.type === "savia_request" || node.type === "savia_request_sync"
+        ? (() => {
+            const actionKey = (action: RequestWorkflowAction) =>
+              `${action.flowId}:${action.versionId}`;
+            const selectedAction =
+              manualRequestActionFor === node.id
+                ? undefined
+                : requestActions.find(
+                    (action) =>
+                      action.flowId === node.flowId &&
+                      action.versionId === node.versionId,
+                  );
+            const selectedKey = selectedAction
+              ? actionKey(selectedAction)
+              : "manual";
+            return (
+              <>
+                <label>
+                  {t("Published Savia Request action")}
+                  <select
+                    value={selectedKey}
+                    onChange={(event) => {
+                      if (event.target.value === "manual") {
+                        setManualRequestActionFor(node.id);
+                        patch({ liveConnector: undefined });
+                        return;
+                      }
+                      const action = requestActions.find(
+                        (item) => actionKey(item) === event.target.value,
+                      );
+                      if (!action) return;
+                      setManualRequestActionFor(null);
+                      const input = Object.fromEntries(
+                        action.inputs.map((name) => [
+                          name,
+                          node.input[name] ?? "",
+                        ]),
+                      );
+                      patch({
+                        flowId: action.flowId,
+                        versionId: action.versionId,
+                        input,
+                        liveConnector: undefined,
+                      });
+                    }}
+                  >
+                    <option value="manual">{t("Manual action")}</option>
+                    {requestActions.map((action) => (
+                      <option key={actionKey(action)} value={actionKey(action)}>
+                        {action.name} · {action.flowId} · {action.versionId}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {requestCatalogLoading ? (
+                  <p role="status">{t("Loading Savia Request catalog…")}</p>
+                ) : null}
+                {requestCatalogError ? (
+                  <p role="alert">{requestCatalogError}</p>
+                ) : null}
+                {!selectedAction ? (
+                  <>
+                    <label>
+                      {t("Published Savia Request flow ID")}
+                      <Input
+                        value={node.flowId}
+                        onChange={(e) =>
+                          patch({
+                            flowId: e.target.value,
+                            liveConnector: undefined,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      {t("Pinned version ID")}
+                      <Input
+                        value={node.versionId}
+                        onChange={(e) =>
+                          patch({
+                            versionId: e.target.value,
+                            liveConnector: undefined,
+                          })
+                        }
+                      />
+                    </label>
+                    <Mappings
+                      values={node.input}
+                      onChange={(input) => patch({ input })}
+                      fields={[]}
+                      variables={variables}
+                    />
+                  </>
+                ) : (
+                  <fieldset>
+                    <legend>{t("Published action inputs")}</legend>
+                    {selectedAction.inputs.map((name) => (
+                      <div className="wf-mapping" key={name}>
+                        <label>{name}</label>
+                        <ValueInput
+                          label={t("Value for %{name}", { name })}
+                          value={node.input[name] ?? ""}
+                          onChange={(value) =>
+                            patch({ input: { ...node.input, [name]: value } })
+                          }
+                          variables={variables}
+                        />
+                      </div>
+                    ))}
+                  </fieldset>
+                )}
+                <label>
+                  {t("Execution mode")}
+                  <select
+                    value={
+                      node.liveConnector
+                        ? `${node.liveConnector.id}:${node.liveConnector.revision}`
+                        : "mock"
+                    }
+                    onChange={(event) => {
+                      if (event.target.value === "mock")
+                        return patch({ liveConnector: undefined });
+                      const grant = selectedAction?.live?.find(
+                        (item) =>
+                          `${item.id}:${item.revision}` === event.target.value,
+                      );
+                      if (grant)
+                        patch({
+                          liveConnector: {
+                            id: grant.id,
+                            revision: grant.revision,
+                          },
+                        });
+                    }}
+                  >
+                    <option value="mock">{t("Simulation (mock)")}</option>
+                    {(selectedAction?.live ?? []).map((grant) => (
+                      <option
+                        key={`${grant.id}:${grant.revision}`}
+                        value={`${grant.id}:${grant.revision}`}
+                      >
+                        {t("Authorized live action · %{name}", {
+                          name: grant.name,
+                        })}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="wf-muted">
+                  {node.liveConnector
+                    ? t(
+                        "Live action uses the authorization configured in Requests.",
+                      )
+                    : t(
+                        "Runs in mock mode against the selected published version.",
+                      )}
+                </p>
+              </>
+            );
+          })()
+        : null}
+      {node.type === "savia_request_sync" ? (
+        <fieldset className="grid gap-2 rounded border p-2">
+          <legend>{t("Paginación y sincronización")}</legend>
+          <label>
+            {t("Colección de destino")}
+            <select
+              value={node.collection}
+              onChange={(event) => patch({ collection: event.target.value })}
+            >
+              {objects.map((object) => (
+                <option key={object.name} value={object.name}>
+                  {object.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Entrada de cursor")}
+            <Input
+              value={node.cursorInput}
+              onChange={(event) => patch({ cursorInput: event.target.value })}
+            />
+          </label>
+          <label>
+            {t("Ruta del arreglo")}
+            <Input
+              value={node.rowsPath}
+              onChange={(event) => patch({ rowsPath: event.target.value })}
+            />
+          </label>
+          <label>
+            {t("Ruta del cursor siguiente")}
+            <Input
+              value={node.cursorPath}
+              onChange={(event) => patch({ cursorPath: event.target.value })}
+            />
+          </label>
+          <label>
+            {t("Campo único")}
+            <select
+              value={node.matchField}
+              onChange={(event) => patch({ matchField: event.target.value })}
+            >
+              {fields
+                .filter((field) => {
+                  const definition = objects.find(
+                    (object) => object.name === node.collection,
+                  )?.config.fields[field];
+                  return (
+                    definition?.config?.unique &&
+                    !definition.config.multiple &&
+                    ["Textbox", "Dropdown"].includes(definition.type)
+                  );
+                })
+                .map((field) => (
+                  <option key={field} value={field}>
+                    {field}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            {t("Política de conflicto")}
+            <select
+              value={node.conflictPolicy}
+              onChange={(event) =>
+                patch({
+                  conflictPolicy:
+                    event.target.value === "update" ? "update" : "skip",
+                })
+              }
+            >
+              <option value="skip">{t("Conservar registro")}</option>
+              <option value="update">
+                {t("Actualizar campos mapeados con control de versión")}
+              </option>
+            </select>
+          </label>
+          {fields.map((field) => (
+            <label key={field}>
+              {t("Ruta de campo %{field}", { field })}
+              <Input
+                value={node.values[field] ?? ""}
+                onChange={(event) =>
+                  patch({
+                    values: { ...node.values, [field]: event.target.value },
+                  })
+                }
+              />
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {"values" in node && node.type !== "savia_request_sync" ? (
         <Mappings
           values={node.values}
           onChange={(values) => patch({ values })}
@@ -665,7 +1001,12 @@ export function StepEditor({
           {t("Evitar duplicados por campo único")}
           <select
             value={node.matchField ?? ""}
-            onChange={(e) => patch({ matchField: e.target.value || undefined })}
+            onChange={(e) =>
+              patch({
+                matchField: e.target.value || undefined,
+                conflictPolicy: e.target.value ? "skip" : undefined,
+              })
+            }
           >
             <option value="">{t("Crear siempre")}</option>
             {fields
@@ -684,6 +1025,25 @@ export function StepEditor({
                   {field}
                 </option>
               ))}
+          </select>
+        </label>
+      ) : null}
+      {node.type === "create" && node.matchField ? (
+        <label>
+          {t("Si la clave ya existe")}
+          <select
+            value={node.conflictPolicy ?? "skip"}
+            onChange={(event) =>
+              patch({
+                conflictPolicy:
+                  event.target.value === "update" ? "update" : "skip",
+              })
+            }
+          >
+            <option value="skip">{t("Conservar registro")}</option>
+            <option value="update">
+              {t("Actualizar campos mapeados con control de versión")}
+            </option>
           </select>
         </label>
       ) : null}

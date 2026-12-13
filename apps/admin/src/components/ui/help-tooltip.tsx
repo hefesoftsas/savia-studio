@@ -6,9 +6,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 export function HelpTooltip({
   label,
   children,
+  triggerClassName,
+  contentClassName,
 }: {
   label: string;
   children: string;
+  triggerClassName?: string;
+  contentClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -19,7 +23,9 @@ export function HelpTooltip({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-11 shrink-0 text-muted-foreground"
+          className={
+            triggerClassName ?? "size-11 shrink-0 text-muted-foreground"
+          }
           aria-label={label}
           onClick={(event) => {
             // Radix closes tooltips on click; keep help available to touch users.
@@ -33,7 +39,7 @@ export function HelpTooltip({
       <TooltipContent
         sideOffset={4}
         collisionPadding={12}
-        className="max-w-xs text-sm leading-5"
+        className={contentClassName ?? "max-w-xs text-sm leading-5"}
       >
         {children}
       </TooltipContent>

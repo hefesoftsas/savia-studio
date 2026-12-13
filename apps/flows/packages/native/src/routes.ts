@@ -257,6 +257,61 @@ export function registerWorkflows(
       ).executions(c.req.param("id")),
     }),
   );
+  app.get("/api/workflow-receipts", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      data: await (
+        await repository(c, "history")
+      ).webhookHistory(workflowRequests.list.parse(c.req.query()).cursor),
+    });
+  });
+  app.get("/api/workflow-receipts/:id", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      data: await (
+        await repository(c, "history")
+      ).inspectWebhook(c.req.param("id")),
+    });
+  });
+  app.post("/api/workflow-receipts/:id/resume", async (c) =>
+    c.json(
+      {
+        data: await (
+          await repository(c, "execute")
+        ).resumeWebhook(c.req.param("id")),
+      },
+      202,
+    ),
+  );
+  app.get("/api/workflow-executions/request-health", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      data: await (
+        await repository(c, "history")
+      ).requestHealth(
+        workflowRequests.list.parse({
+          cursor: c.req.query("cursor") || undefined,
+        }).cursor,
+        c.req.query("issues") === "1",
+      ),
+    });
+  });
+  app.post("/api/workflow-executions/:id/request-retry", async (c) =>
+    c.json(
+      {
+        data: await (
+          await repository(c, "execute")
+        ).retrySimulation(c.req.param("id")),
+      },
+      202,
+    ),
+  );
+  app.post("/api/workflow-executions/:id/request-review", async (c) => {
+    const repo = await repository(c, "execute");
+    return c.json({
+      data: await repo.reviewRequest(c.req.param("id"), c.get("principalId")),
+    });
+  });
   app.get("/api/workflow-executions/:id", async (c) =>
     c.json({
       data: await (await repository(c, "history")).execution(c.req.param("id")),

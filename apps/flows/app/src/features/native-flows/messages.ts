@@ -2154,6 +2154,89 @@ export const automationMessages = {
     "Execution mode",
     "Modo de execução",
   ],
+  "Published Savia Request action": [
+    "Acción publicada de Savia Request",
+    "Published Savia Request action",
+    "Ação publicada do Savia Request",
+  ],
+  "Sincronizar Savia Request": [
+    "Sincronizar Savia Request",
+    "Sync Savia Request",
+    "Sincronizar Savia Request",
+  ],
+  "Paginación y sincronización": [
+    "Paginación y sincronización",
+    "Pagination and sync",
+    "Paginação e sincronização",
+  ],
+  "Colección de destino": [
+    "Colección de destino",
+    "Target collection",
+    "Coleção de destino",
+  ],
+  "Entrada de cursor": [
+    "Entrada de cursor",
+    "Cursor input",
+    "Entrada do cursor",
+  ],
+  "Ruta del arreglo": ["Ruta del arreglo", "Rows path", "Caminho da lista"],
+  "Ruta del cursor siguiente": [
+    "Ruta del cursor siguiente",
+    "Next cursor path",
+    "Caminho do próximo cursor",
+  ],
+  "Campo único": ["Campo único", "Unique field", "Campo único"],
+  "Política de conflicto": [
+    "Política de conflicto",
+    "Conflict policy",
+    "Política de conflito",
+  ],
+  "Ruta de campo %{field}": [
+    "Ruta de campo %{field}",
+    "Path for %{field}",
+    "Caminho do campo %{field}",
+  ],
+  "Published Savia Request flow ID": [
+    "ID del flujo publicado de Savia Request",
+    "Published Savia Request flow ID",
+    "ID do fluxo publicado do Savia Request",
+  ],
+  "Pinned version ID": [
+    "ID de la versión fijada",
+    "Pinned version ID",
+    "ID da versão fixada",
+  ],
+  "Manual action": ["Acción manual", "Manual action", "Ação manual"],
+  "Published action inputs": [
+    "Entradas de la acción publicada",
+    "Published action inputs",
+    "Entradas da ação publicada",
+  ],
+  "Could not load the Savia Request catalog.": [
+    "No se pudo cargar el catálogo de Savia Request.",
+    "Could not load the Savia Request catalog.",
+    "Não foi possível carregar o catálogo do Savia Request.",
+  ],
+  "Simulation (mock)": [
+    "Simulación (mock)",
+    "Simulation (mock)",
+    "Simulação (mock)",
+  ],
+  "Authorized live action · %{name}": [
+    "Acción real autorizada · %{name}",
+    "Authorized live action · %{name}",
+    "Ação real autorizada · %{name}",
+  ],
+  "Live action uses the authorization configured in Requests.": [
+    "La acción real usa el permiso autorizado desde Requests.",
+    "Live action uses the authorization configured in Requests.",
+    "A ação real usa a autorização configurada em Requests.",
+  ],
+  "Runs in mock mode against the selected published version.": [
+    "Se ejecutará en modo simulado (mock) con la versión publicada indicada.",
+    "Runs in mock mode against the selected published version.",
+    "Será executado em modo simulado (mock) usando a versão publicada indicada.",
+  ],
   "Real — contacta proveedores": [
     "Real — contacta proveedores",
     "Live — contacts providers",
@@ -2597,6 +2680,21 @@ export const automationMessages = {
     "Evitar duplicados por campo único",
     "Prevent duplicates by unique field",
     "Evitar duplicados por campo único",
+  ],
+  "Si la clave ya existe": [
+    "Si la clave ya existe",
+    "If the key already exists",
+    "Se a chave já existir",
+  ],
+  "Conservar registro": [
+    "Conservar registro",
+    "Keep existing record",
+    "Manter o registro",
+  ],
+  "Actualizar campos mapeados con control de versión": [
+    "Actualizar campos mapeados con control de versión",
+    "Update mapped fields with a version check",
+    "Atualizar campos mapeados com controle de versão",
   ],
   "Crear siempre": ["Crear siempre", "Always create", "Criar sempre"],
   "ID del registro": ["ID del registro", "Record ID", "ID do registro"],

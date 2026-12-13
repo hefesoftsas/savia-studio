@@ -513,6 +513,25 @@ describe("edge gateway", () => {
     },
   );
 
+  it("forwards a cancellation to a running Savia Request", async () => {
+    const api = {
+      fetch: vi.fn(async (_request: Request, _options?: RequestInit) =>
+        Response.json({}),
+      ),
+    };
+    const controller = new AbortController();
+    const request = new Request(
+      "https://demo.savia.hefesoft.com/v1/savia-request/api/flows/sample/runs?tenant=tenant%3A101",
+      { method: "POST", signal: controller.signal },
+    );
+    await gatewayFetch(request, {
+      API: api,
+      ASSETS: { fetch: vi.fn(async () => new Response("admin")) },
+    });
+    controller.abort();
+    expect(api.fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  });
+
   it("does not add the tenant header on the canonical host", async () => {
     const api = { fetch: vi.fn(async () => Response.json({ via: "api" })) };
     const assets = { fetch: vi.fn(async () => new Response("admin")) };
