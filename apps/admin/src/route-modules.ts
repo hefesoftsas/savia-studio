@@ -1,7 +1,14 @@
+import { catalog } from "virtual:savia-workspace-modules";
+import { loadWorkspaceModule } from "@/features/personal-plugins/module-loader";
+
+export function preloadPersonalScreen(screen: keyof typeof catalog) {
+  const { id, version } = catalog[screen];
+  return loadWorkspaceModule({ id, version });
+}
+
 export const loadStudioEngine = () => import("@/features/studio-engine/app");
 
-export const loadMyDayPage = () =>
-  import("@/features/personal-integrations/my-day-page");
+export const loadMyDayPage = () => preloadPersonalScreen("my-day");
 
 export const loadSaviaRequestWorkspace = () =>
   import("@/features/savia-request/savia-request-workspace");

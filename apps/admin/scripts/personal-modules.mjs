@@ -19,6 +19,7 @@ const catalog = Object.fromEntries(
     }),
 );
 export const shared = [
+  "@/features/pages/read-cache",
   "@/features/assistant/assistant-context",
   "@/features/workspace-options/workspace-option-availability",
   "react",

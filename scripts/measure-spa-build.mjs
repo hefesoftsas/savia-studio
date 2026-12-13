@@ -48,17 +48,20 @@ export async function measureSpaBuild(directory) {
   // reported separately from this deterministic cold dependency payload.
   const privateApp = pick(/^assets\/app-[\w-]+\.js$/);
   const startupModules = [];
-  const sharedImports = new Set();
+  const sharedImports = new Map();
+  const pagesModules = [];
   for (const [name] of original) {
     if (!/^workspace-modules\/[^/]+\/[^/]+\/manifest\.json$/.test(name))
       continue;
     const manifest = JSON.parse(await readFile(join(root, name), "utf8"));
     if (manifest.access !== "landing" && !manifest.sidebar) continue;
-    startupModules.push(
+    const assets = [
       name,
       ...manifest.assets.map((asset) => join(dirname(name), asset.name)),
-    );
-    for (const specifier of manifest.imports) sharedImports.add(specifier);
+    ];
+    startupModules.push(...assets);
+    if (name.includes("/custom.personal-pages/")) pagesModules.push(...assets);
+    sharedImports.set(name, new Set(manifest.imports));
   }
   const flowsHost = pick(/^assets\/savia-flows-page-[\w-]{8}\.js$/);
   const studioPage = pick(/^assets\/studio-page-[\w-]{8}\.js$/);
@@ -109,7 +112,7 @@ export async function measureSpaBuild(directory) {
       ? specifier.slice(1)
       : join(dirname(name), specifier).replaceAll("\\", "/");
   }
-  const sharedEntries = new Set();
+  const sharedEntries = new Map();
   async function dependencies(name) {
     if (cache.has(name)) return cache.get(name);
     const result = [];
@@ -174,7 +177,9 @@ export async function measureSpaBuild(directory) {
         walkAst(ast, (node) => {
           if (
             node.type !== "Property" ||
-            !sharedImports.has(node.key.value ?? node.key.name) ||
+            ![...sharedImports.values()].some((imports) =>
+              imports.has(node.key.value ?? node.key.name),
+            ) ||
             node.value.type !== "ArrowFunctionExpression"
           )
             return;
@@ -187,7 +192,10 @@ export async function measureSpaBuild(directory) {
                 ? source.quasis[0].value.cooked
                 : source.value;
             if (typeof specifier === "string")
-              sharedEntries.add(localImport(name, specifier));
+              sharedEntries.set(
+                node.key.value ?? node.key.name,
+                localImport(name, specifier),
+              );
           });
         });
       for (const node of ast.body) {
@@ -232,10 +240,16 @@ export async function measureSpaBuild(directory) {
         await visit(dependency);
     }
     for (const entry of entries) await visit(entry);
-    if (entries.includes(privateApp)) {
-      for (const name of sharedEntries) await visit(name);
-      entries = [...entries, ...sharedEntries];
+    // Only selected workspace releases load their declared host imports.
+    const hostEntries = new Set();
+    for (const entry of entries) {
+      for (const specifier of sharedImports.get(entry) ?? []) {
+        const host = sharedEntries.get(specifier);
+        if (host) hostEntries.add(host);
+      }
     }
+    for (const name of hostEntries) await visit(name);
+    entries = [...entries, ...hostEntries];
     // Visiting parents discovers metadata for their lazy startup children.
     for (const entry of entries)
       for (const asset of preloads.get(entry) ?? []) await visit(asset);
@@ -303,7 +317,11 @@ export async function measureSpaBuild(directory) {
         ? await closure([...privateEntries, requestPage, requestWorkspace])
         : undefined,
     officeHome: office ? await closure([...privateEntries, office]) : undefined,
-    pagesHome: pages ? await closure([...privateEntries, pages]) : undefined,
+    pagesHome: pagesModules.length
+      ? await closure([...privateEntries, ...pagesModules])
+      : pages
+        ? await closure([...privateEntries, pages])
+        : undefined,
     authenticatedMyDay: await closure([
       ...privateEntries,
       ...(myDay ? [myDay] : []),

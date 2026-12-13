@@ -2,6 +2,7 @@ import type { StudioRootProps } from "./features/studio-engine/app";
 import { preloadablePage } from "./preloadable-page";
 import {
   loadMyDayPage,
+  preloadPersonalScreen,
   loadStudioEngine,
   loadLocalWorkspaceRuntime,
   loadSaviaRequestWorkspace,
@@ -33,16 +34,11 @@ export const OfficeSuitePage = preloadablePage(async () => ({
   default: (await import("@/features/office-suite/office-suite-page"))
     .OfficeSuitePage,
 }));
-export const PagesPage = preloadablePage(async () => ({
-  default: (await import("@/features/pages/pages-page")).PagesPage,
-}));
-export const BookingPage = preloadablePage(async () => ({
-  default: (await import("@/features/bookings/booking-page")).BookingPage,
-}));
-export const CompanionRecordingsPage = preloadablePage(async () => ({
-  default: (await import("@/features/companion/recordings-page"))
-    .CompanionRecordingsPage,
-}));
+export const PagesPage = { preload: () => preloadPersonalScreen("pages") };
+const BookingPage = { preload: () => preloadPersonalScreen("bookings") };
+const CompanionRecordingsPage = {
+  preload: () => preloadPersonalScreen("companion-recordings"),
+};
 export const ServiceCredentialsPage = preloadablePage(async () => ({
   default: (await import("@/features/service-credentials"))
     .ServiceCredentialsPage,

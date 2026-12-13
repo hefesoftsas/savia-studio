@@ -69,7 +69,17 @@ export function privateStartup(bundle: Record<string, Entry>) {
       "#/office-suite": route(
         "/src/features/office-suite/office-suite-page.tsx",
       ),
-      "#/pages": route("/src/features/pages/pages-page.tsx"),
+      // Workspace releases resolve their version after authentication.
+      // Only a standalone Pages entry can have static module hints.
+      ...(entries.some(
+        (item) =>
+          item.facadeModuleId?.endsWith("/src/features/pages/pages-page.tsx") ||
+          item.moduleIds?.some((id) =>
+            id.endsWith("/src/features/pages/pages-page.tsx"),
+          ),
+      )
+        ? { "#/pages": route("/src/features/pages/pages-page.tsx") }
+        : {}),
       "#/studio": route("/src/features/studio/studio-page.tsx"),
       "#/savia-flows": route("/src/features/savia-flows/savia-flows-page.tsx"),
       "#/savia-request": route(
@@ -114,10 +124,16 @@ export function routeHints(
   studioStorage?: string,
   flowsScript?: string,
 ) {
+  // Bound speculative requests. The route loader fetches the remaining
+  // dependencies normally once access has been confirmed.
+  const limits: Record<string, number> = {
+    "#/savia-flows": 2,
+    "#/savia-request": 13,
+  };
   const urls = Object.fromEntries(
     Object.entries(routes).map(([path, files]) => [
       path,
-      files.map((name) => "/" + name),
+      files.slice(0, limits[path] ?? files.length).map((name) => "/" + name),
     ]),
   );
   return `if (location.pathname === "/" && navigator.onLine !== false) {

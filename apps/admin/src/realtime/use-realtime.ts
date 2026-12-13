@@ -378,16 +378,20 @@ function connectRoom(
         const now = Date.now();
         for (const [key, until] of deadlines)
           if (until <= now) deadlines.delete(key);
-        backoffMs = MAX_BACKOFF_MS;
         const key = ticketLimitKey(error, roomKey);
         const retryAt = retryDeadlineFromError(error);
+        const explicit =
+          key === PRINCIPAL_LIMIT && retryAt !== undefined && retryAt > now;
+        backoffMs = explicit
+          ? Math.min(MAX_BACKOFF_MS, retryAt - now)
+          : MAX_BACKOFF_MS;
         deadlines.set(
           key,
           Math.max(deadlines.get(key) ?? 0, now + backoffMs, retryAt ?? 0),
         );
         // Spread retries without adding another minute to the API's
         // explicit cooldown. connect() rechecks longer shared deadlines.
-        if (key === PRINCIPAL_LIMIT && retryAt !== undefined && retryAt > now) {
+        if (explicit) {
           scheduleRetry(PRINCIPAL_RETRY_JITTER_MS);
           return;
         }

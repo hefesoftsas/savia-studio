@@ -1,5 +1,7 @@
 # SPA build size and startup payload
 
+Personal screens use the workspace module registry. On a direct Pages visit, Admin can prepare the default module while it checks access. The selected release mounts only after authorization. The host and module share the session-scoped Pages cache so the verified startup index can satisfy the first list request.
+
 The Admin build retains every brand icon and variant. A build-time transform
 replaces the generated per-icon renderer with one shared React factory and interns
 identical SVG subtrees and long repeated geometry strings. It preserves geometry,
@@ -74,14 +76,20 @@ After a production build, run:
 ```sh
 node scripts/measure-spa-build.mjs apps/admin/dist /tmp/savia-build-report.json
 node scripts/check-spa-build.mjs apps/admin/dist
+pnpm --filter @savia/admin run verify:navigation
 ```
 
 The report separates original files, all published files and compression sidecars.
 Startup payloads follow static ESM imports from the emitted HTML. The
 private shell adds the private app entry. Office, Pages and authenticated
-My Day each add the static dependencies of the selected route. Office
-and Pages each have a 360,000 byte gzip limit, with at most 32 and 29
-assets respectively. My Day allows at most 53 assets. The Studio records report adds the Studio page, engine,
+My Day each add the dependencies of the selected route. Workspace modules
+include the selected release manifest, its assets and the shared host imports it requests.
+The release build retains the existing 85 MB originals, 1.5 MB compressed boot
+and 2 MB compressed My Day limits. The separate `verify:navigation` command
+checks stricter route budgets and lazy entry points. These targets were
+developed for standalone screens. Flows and Request limit speculative hints to 2 and 13 assets respectively.
+Pages ships as a workspace module and has no static direct-link hints.
+The Studio records report adds the Studio page, engine,
 local workspace runtime and record list. Its entry matching uses Vite's
 eight-character chunk hashes to distinguish the two app entries from icon
 modules. Each measurement includes CSS from Vite's dynamic-entry preload metadata. Each file is compressed

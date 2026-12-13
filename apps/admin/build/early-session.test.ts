@@ -82,6 +82,9 @@ it("preloads the private shell without evaluating routes or repeating the initia
       viteMetadata: { importedCss: new Set(["editor.css"]) },
     },
   };
+  const { "pages.js": standalonePages, ...modular } = bundle;
+  expect(standalonePages).toBeDefined();
+  expect(privateStartup(modular).routes).not.toHaveProperty("#/pages");
   expect(privateStartup(bundle)).toEqual({
     refresh: "refresh.js",
     studioStorage: "storage.js",
@@ -295,4 +298,17 @@ it("queues both private hints after metadata and before the blocking stylesheet"
   expect(html).toContain('"/app.js"');
   expect(html).toContain('"/pages.js"');
   expect(() => insertPrivateHints(style, [], {})).toThrow(/viewport/);
+});
+
+it("limits speculative requests without changing dependency order", () => {
+  const files = Array.from({ length: 40 }, (_, i) => "asset-" + i + ".js");
+  const hints = routeHints({
+    "#/savia-flows": files,
+    "#/savia-request": files,
+  });
+  const routes = JSON.parse(hints.match(/const routes = (\{.*\});/)![1]);
+  expect(routes["#/savia-flows"]).toEqual(["/asset-0.js", "/asset-1.js"]);
+  expect(routes["#/savia-request"]).toEqual(
+    files.slice(0, 13).map((file) => "/" + file),
+  );
 });

@@ -219,6 +219,9 @@ test("counts the landing module, sidebar and dynamically shared libraries in the
   const report = await measureSpaBuild(root);
   const assets = report.authenticatedMyDay.assets.map((x) => x.name);
   assert.equal(assets.length, 7);
+  assert.equal(report.privateShell.requests, 2);
+  assert.equal(report.pagesHome.requests, 5);
+  assert(!report.pagesHome.assets.some(({ name }) => name.includes("my-day")));
   assert(assets.includes("assets/react.js"));
   assert(!assets.some((x) => x.includes("bookings")));
 });

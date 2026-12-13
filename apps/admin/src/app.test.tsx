@@ -1,7 +1,14 @@
 /// <reference types="vitest/jsdom" />
 
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { defaultTenantBranding } from "@savia/tenant-host/branding";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -919,7 +926,9 @@ describe("App", () => {
     expect(flowNavigation).toBeVisible();
     expect(saviaRequest).toBeVisible();
     expect(saviaRequest.closest("li")).toContainElement(flowNavigation);
-    await user.click(screen.getByRole("button", { name: /Autos/ }));
+    await user.click(
+      within(flowNavigation).getByRole("button", { name: /Autos/ }),
+    );
     await waitFor(() => expect(window.location.hash).toContain("tenantId=42"));
   });
 
