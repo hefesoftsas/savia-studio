@@ -790,12 +790,14 @@ it.each(["schema", "summary"])(
     let stalledSignal: AbortSignal | null | undefined;
     let schemaReads = 0;
     let summaryReads = 0;
+    let stallSchemaRefresh = stage === "schema";
     const apiClient = new ApiClient({
       baseUrl: "https://savia.test",
       tokenSource: { getAccessToken: async () => "test" },
       fetcher: async (url, init) => {
         if (String(url).endsWith("/objects")) {
-          if (++schemaReads === 2 && stage === "schema") {
+          schemaReads++;
+          if (stallSchemaRefresh && schemaReads > 1) {
             stalledSignal = init?.signal;
             return stalled;
           }
@@ -856,6 +858,7 @@ it.each(["schema", "summary"])(
           : "No pudimos cargar este resumen.",
       );
 
+      stallSchemaRefresh = false;
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
       });
