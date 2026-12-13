@@ -200,6 +200,37 @@ async function hostedActionStep(t, id) {
   };
 }
 
+test("hosted Request actions update the packager and include the runtime module", async (t) => {
+  const { cwd, run } = await hostedActionStep(t, "request_actions");
+  const hosted = join(cwd, ".hosted-plugins", "hosted");
+  const server = "apps/savia-request/src/server";
+  await mkdir(join(hosted, server), { recursive: true });
+  await mkdir(join(cwd, server), { recursive: true });
+  await mkdir(join(cwd, "scripts"));
+  const packager = join(cwd, "scripts/pack-store-plugin.mjs");
+  await writeFile(packager, "base\n");
+  await writeFile(join(hosted, server, "insurance-journey.ts"), "export {};\n");
+  await writeFile(
+    join(hosted, "insurance-journey.patch"),
+    [
+      "--- a/scripts/pack-store-plugin.mjs",
+      "+++ b/scripts/pack-store-plugin.mjs",
+      "@@ -1 +1 @@",
+      "-base",
+      "+assembled",
+      "",
+    ].join("\n"),
+  );
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(packager, "utf8"), "assembled\n");
+  assert.equal(
+    await readFile(join(cwd, server, "insurance-journey.ts"), "utf8"),
+    "export {};\n",
+  );
+  assert.equal(run().status, 1);
+});
+
 test("hosted compatibility reports an incompatible patch without publishing its contents", async (t) => {
   const { cwd, git, run } = await hostedActionStep(t, "compatibility");
   const upstream = join(cwd, ".hosted-plugins");

@@ -116,6 +116,9 @@ test("release asset flags identify Office and store plugin changes independently
     storePluginsChanged: true,
   });
   assert.equal(releaseRuntimeChanged(hostedPluginRevision), true);
+  const assembly = [".github/actions/prepare-hosted-plugins/action.yml"];
+  assert.equal(releaseRuntimeChanged(assembly), true);
+  assert.equal(releaseAssetFlags(assembly).storePluginsChanged, true);
   assert.deepEqual(releaseAssetFlags(null), {
     officeRuntimeChanged: true,
     storePluginsChanged: true,

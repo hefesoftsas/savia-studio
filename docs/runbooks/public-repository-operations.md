@@ -11,7 +11,9 @@ The public workspace includes the SDK, authoring tools, and the
 [HTTP echo example](../../store-ports/http-echo/). First-party plugin sources
 and hosted provider definitions, contracts, and runbooks are maintained in the
 private Savia plugins repository. The hosted release applies the private
-compatibility patch before building the workspace. If the patch changes the
+compatibility patch, then assembles the matching Request actions, Store
+validator and packager before building the workspace. Changes to the hosted
+assembly action republish both the runtime and the Store. If the patch changes the
 frontend inputs, Preview builds the frontend from the assembled sources.
 
 ## Continuous integration
