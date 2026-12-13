@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,8 +102,19 @@ function summarizeMigration(record) {
     /^D1 (?:query did not return results|batch result is incomplete|did not return the migration history)/.test(
       message,
     )
-  )
-    return { category: "D1_RESPONSE_INCOMPLETE" };
+  ) {
+    const diagnostic = { category: "D1_RESPONSE_INCOMPLETE" };
+    const batch = message.match(
+      /^D1 batch result is incomplete \(([0-9]{4}_[a-z0-9_]+\.sql)\)\.$/,
+    );
+    if (batch) {
+      const migrations = readdirSync(
+        new URL("../../packages/db/migrations/", import.meta.url),
+      );
+      if (migrations.includes(batch[1])) diagnostic.migration = batch[1];
+    }
+    return diagnostic;
+  }
   return { category: "D1_MIGRATION_FAILED" };
 }
 

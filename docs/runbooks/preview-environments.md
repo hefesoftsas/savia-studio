@@ -108,6 +108,11 @@ If a request times out, the update stops before publishing Workers. Running the
 update again reads the migration history before applying any pending files.
 The migration runner requires a successful result for every statement in the
 D1 batch, including its migration-history entry, before reporting success.
+Separate top-level statements in new migrations with `--> statement-breakpoint`.
+Keep each trigger body together. The runner handles older files with missing
+markers by filename to preserve their recorded checksums. For incomplete
+batches, the Preview diagnostic workflow can identify the migration when
+its filename matches a checked-in SQL file.
 If D1 rejects a batch after another update records the same migration filename
 in the history, the runner continues with the remaining files without replaying
 the committed migration.
