@@ -847,9 +847,11 @@ describe("Realtime hub", () => {
     });
     expect(capacity.status).toBe(429);
     expect(capacity.headers.get("Retry-After")).toBe("60");
-    expect(await capacity.json()).toMatchObject({
+    const capacityBody = await capacity.json();
+    expect(capacityBody).toMatchObject({
       error: { code: "REALTIME_LIMIT" },
     });
+    expect(capacityBody).not.toHaveProperty("error.scope");
 
     // The emulated binding resets on wall-clock minute boundaries. Control
     // its decision here so CI crossing a minute cannot reset the test burst.
@@ -876,7 +878,22 @@ describe("Realtime hub", () => {
     expect(throttled.status).toBe(429);
     expect(throttled.headers.get("Retry-After")).toBe("60");
     expect(await throttled.json()).toMatchObject({
-      error: { code: "REALTIME_LIMIT" },
+      error: { code: "REALTIME_LIMIT", scope: "principal" },
+    });
+    limit.mockResolvedValueOnce({ success: false });
+    const blockedTicket = await memberApp.request(
+      "/v1/realtime/ticket",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ topics: ["records"], tenantId: 101 }),
+      },
+      rateLimitEnv,
+    );
+    expect(blockedTicket.status).toBe(429);
+    expect(blockedTicket.headers.get("Retry-After")).toBe("60");
+    expect(await blockedTicket.json()).toMatchObject({
+      error: { code: "REALTIME_LIMIT", scope: "principal" },
     });
     const recovered = await memberApp.request(
       `/v1/realtime/subscribe?room=tenant:999&ticket=${crypto.randomUUID()}`,
@@ -884,7 +901,7 @@ describe("Realtime hub", () => {
       rateLimitEnv,
     );
     expect(recovered.status).toBe(403);
-    expect(limit).toHaveBeenCalledTimes(32);
+    expect(limit).toHaveBeenCalledTimes(33);
     expect(
       limit.mock.calls.every(
         ([input]) => input.key === "principal:test-agency-member",

@@ -1,5 +1,11 @@
+import { flowsHostMessages } from "./flows-host";
+import { studioWorkspaceMessages } from "./studio-workspace";
+
 // Built-in automation, integration, and workspace messages. Protocol and brand names retain their spelling.
 export const automationMessages = {
+  ...studioWorkspaceMessages,
+  ...flowsHostMessages,
+
   "Token de acceso": ["Token de acceso", "Access token", "Token de acesso"],
   "Token de servicio": [
     "Token de servicio",
@@ -130,6 +136,7 @@ export const automationMessages = {
     "Screen deleted",
     "Tela excluída",
   ],
+
   "Para cotizar con proveedores reales, configura sus conexiones después de habilitar el Cotizador.":
     [
       "Para cotizar con proveedores reales, configura sus conexiones después de habilitar el Cotizador.",
@@ -153,30 +160,10 @@ export const automationMessages = {
     "Opções avançadas",
   ],
   Aplicaciones: ["Aplicaciones", "Applications", "Aplicativos"],
-  "Selecciona un tenant": [
-    "Selecciona un tenant",
-    "Select a tenant",
-    "Selecione um tenant",
-  ],
   "Las pantallas y los plugins que administras pertenecen a este tenant.": [
     "Las pantallas y los plugins que administras pertenecen a este tenant.",
     "The screens and plugins you manage belong to this tenant.",
     "As telas e os plugins que você administra pertencem a este tenant.",
-  ],
-  "Selecciona un tenant para administrar sus pantallas y plugins.": [
-    "Selecciona un tenant para administrar sus pantallas y plugins.",
-    "Select a tenant to manage its screens and plugins.",
-    "Selecione um tenant para administrar suas telas e plugins.",
-  ],
-  "El espacio de trabajo del enlace no está disponible.": [
-    "El espacio de trabajo del enlace no está disponible.",
-    "The workspace linked here is unavailable.",
-    "O espaço de trabalho deste link está indisponível.",
-  ],
-  "No tienes tenants disponibles. Solicita acceso a un administrador.": [
-    "No tienes tenants disponibles. Solicita acceso a un administrador.",
-    "You have no available tenants. Ask an administrator for access.",
-    "Você não tem tenants disponíveis. Solicite acesso a um administrador.",
   ],
   "Administración avanzada": [
     "Administración avanzada",
@@ -190,33 +177,6 @@ export const automationMessages = {
     "As telas e os plugins que você administra pertencem a este espaço.",
   ],
   Plugins: ["Plugins", "Plugins", "Plugins"],
-  "Cargando espacio de trabajo…": [
-    "Cargando espacio de trabajo…",
-    "Loading workspace…",
-    "Carregando espaço de trabalho…",
-  ],
-  "Volver a": ["Volver a", "Back to", "Voltar para"],
-  "la lista": ["la lista", "the list", "a lista"],
-  "Vamos paso a paso. Podrás revisar tus respuestas antes de guardar.": [
-    "Vamos paso a paso. Podrás revisar tus respuestas antes de guardar.",
-    "Let's go step by step. You can review your answers before saving.",
-    "Vamos passo a passo. Você poderá revisar suas respostas antes de salvar.",
-  ],
-  "Pantalla eliminada del menú": [
-    "Pantalla eliminada del menú",
-    "Screen removed from the menu",
-    "Tela removida do menu",
-  ],
-  "Pantalla recuperada": [
-    "Pantalla recuperada",
-    "Screen restored",
-    "Tela recuperada",
-  ],
-  "Menú de pantallas actualizado": [
-    "Menú de pantallas actualizado",
-    "Screen menu updated",
-    "Menu de telas atualizado",
-  ],
   "Pantalla «%{value0}» y sus registros eliminados": [
     "Pantalla «%{value0}» y sus registros eliminados",
     "Screen “%{value0}” and its records deleted",
@@ -562,11 +522,6 @@ export const automationMessages = {
     "Every change tells a story",
     "Cada alteração deixa uma história",
   ],
-  "Historial de cambios": [
-    "Historial de cambios",
-    "Change history",
-    "Histórico de alterações",
-  ],
   "Las últimas 100 operaciones guardadas": [
     "Las últimas 100 operaciones guardadas",
     "The latest 100 saved operations",
@@ -578,7 +533,6 @@ export const automationMessages = {
     " para esta tela",
   ],
   " en el dominio": [" en el dominio", " in the domain", " no domínio"],
-  Actualizar: ["Actualizar", "Refresh", "Atualizar"],
   "Tu historia está por empezar": [
     "Tu historia está por empezar",
     "Your story is about to begin",
@@ -589,12 +543,6 @@ export const automationMessages = {
     "Create a record or publish a form to see the first change.",
     "Crie um registro ou publique um formulário para ver a primeira alteração.",
   ],
-  "Tu acceso a este espacio cambió. Conecta y verifica tu sesión para continuar.":
-    [
-      "Tu acceso a este espacio cambió. Conecta y verifica tu sesión para continuar.",
-      "Your access to this workspace changed. Connect and verify your session to continue.",
-      "Seu acesso a este espaço mudou. Conecte-se e verifique sua sessão para continuar.",
-    ],
   "Clientes, cotizaciones y API": [
     "Clientes, cotizaciones y API",
     "Clients, quotes, and API",
@@ -628,7 +576,6 @@ export const automationMessages = {
       "Add the objects and their relationship. You can then create your own records.",
       "Adicione os objetos e sua relação. Depois, você poderá criar seus próprios registros.",
     ],
-  "Procesando…": ["Procesando…", "Processing…", "Processando…"],
   "Acciones comerciales": [
     "Acciones comerciales",
     "Business actions",
@@ -991,7 +938,6 @@ export const automationMessages = {
     "It runs isolated: no access to your credentials or other workspaces.",
     "Executa isolado: sem acesso às suas credenciais ou a outros espaços.",
   ],
-  Integraciones: ["Integraciones", "Integrations", "Integrações"],
   "De API a herramienta.": [
     "De API a herramienta.",
     "From API to tool.",
@@ -1132,7 +1078,6 @@ export const automationMessages = {
     "Save the connection to enable execution.",
     "Salve a conexão para habilitar a execução.",
   ],
-  Operaciones: ["Operaciones", "Operations", "Operações"],
   "El contrato no define operaciones.": [
     "El contrato no define operaciones.",
     "The contract does not define any operations.",
@@ -1180,7 +1125,6 @@ export const automationMessages = {
   HTTP: ["HTTP", "HTTP", "HTTP"],
   Intentos: ["Intentos", "Attempts", "Tentativas"],
   Duración: ["Duración", "Duration", "Duração"],
-  Fecha: ["Fecha", "Date", "Data"],
   ms: ["ms", "ms", "ms"],
   "Aún no hay ejecuciones.": [
     "Aún no hay ejecuciones.",
@@ -1489,7 +1433,6 @@ export const automationMessages = {
     "As execuções aparecerão aqui quando um registro corresponder a uma regra.",
   ],
   Regla: ["Regla", "Rule", "Regra"],
-  Registro: ["Registro", "Record", "Registro"],
   "Regla eliminada": ["Regla eliminada", "Rule deleted", "Regra excluída"],
   "Editar automatización": [
     "Editar automatización",
@@ -2309,7 +2252,6 @@ export const automationMessages = {
     "Select at least two results to see their differences.",
     "Selecione pelo menos dois resultados para ver suas diferenças.",
   ],
-  Configuración: ["Configuración", "Settings", "Configuração"],
   "Administra las credenciales del espacio. Se cifran en el servidor y no se devuelven al navegador.":
     [
       "Administra las credenciales del espacio. Se cifran en el servidor y no se devuelven al navegador.",
@@ -2950,12 +2892,6 @@ export const automationMessages = {
     "%{value0} workflows",
     "%{value0} fluxos",
   ],
-  "Cargando historial…": [
-    "Cargando historial…",
-    "Loading history…",
-    "Carregando histórico…",
-  ],
-  "Cargando…": ["Cargando…", "Loading…", "Carregando…"],
   "Crear mi primer flujo": [
     "Crear mi primer flujo",
     "Create my first workflow",
@@ -3096,69 +3032,9 @@ export const automationMessages = {
   ],
   Notificación: ["Notificación", "Notification", "Notificação"],
   Resolver: ["Resolver", "Resolve", "Resolver"],
-  "No se pudieron cargar los tenants.": [
-    "No se pudieron cargar los tenants.",
-    "Could not load tenants.",
-    "Não foi possível carregar os tenants.",
-  ],
-  "No se pudo preparar el tenant.": [
-    "No se pudo preparar el tenant.",
-    "Could not prepare the tenant.",
-    "Não foi possível preparar o tenant.",
-  ],
   " en el tenant": [" en el tenant", " in the tenant", " no tenant"],
-  "Studio está disponible para administradores de organización y plataforma.": [
-    "Studio está disponible para administradores de organización y plataforma.",
-    "Studio is available to organization and platform administrators.",
-    "O Studio está disponível para administradores de organização e plataforma.",
-  ],
   CRM: ["CRM", "CRM", "CRM"],
   operaciones: ["operaciones", "operations", "operações"],
-  "No se pudo abrir el espacio local.": [
-    "No se pudo abrir el espacio local.",
-    "Could not open the local workspace.",
-    "Não foi possível abrir o espaço local.",
-  ],
-  "Recarga para reintentar. No se guardaron cambios localmente.": [
-    "Recarga para reintentar. No se guardaron cambios localmente.",
-    "Reload to retry. No changes were saved locally.",
-    "Recarregue para tentar novamente. Nenhuma alteração foi salva localmente.",
-  ],
-  "Guardado en este dispositivo · sincronización pendiente": [
-    "Guardado en este dispositivo · sincronización pendiente",
-    "Saved on this device · sync pending",
-    "Salvo neste dispositivo · sincronização pendente",
-  ],
-  "Sincroniza el registro antes de asociar sus archivos.": [
-    "Sincroniza el registro antes de asociar sus archivos.",
-    "Sync this record before attaching its files.",
-    "Sincronize o registro antes de anexar os arquivos.",
-  ],
-  "No se pudo conectar con Savia. Reintenta.": [
-    "No se pudo conectar con Savia. Reintenta.",
-    "Could not connect to Savia. Try again.",
-    "Não foi possível conectar ao Savia. Tente novamente.",
-  ],
-  "Cambios guardados": [
-    "Cambios guardados",
-    "Changes saved",
-    "Alterações salvas",
-  ],
-  "Registro archivado en HubSpot": [
-    "Registro archivado en HubSpot",
-    "Record archived in HubSpot",
-    "Registro arquivado no HubSpot",
-  ],
-  "Registro movido a la papelera": [
-    "Registro movido a la papelera",
-    "Record moved to trash",
-    "Registro movido para a lixeira",
-  ],
-  "Movido a la papelera en este dispositivo · sincronización pendiente": [
-    "Movido a la papelera en este dispositivo · sincronización pendiente",
-    "Moved to trash on this device · sync pending",
-    "Movido para a lixeira neste dispositivo · sincronização pendente",
-  ],
   " %{value0} no disponibles con esta conexión.": [
     " %{value0} no disponibles con esta conexión.",
     " %{value0} unavailable with this connection.",
@@ -3282,9 +3158,6 @@ export const automationMessages = {
     "Execution submitted. Check its status in the history.",
     "Execução enviada. Consulte seu status no histórico.",
   ],
-  Historial: ["Historial", "History", "Histórico"],
-  Nombre: ["Nombre", "Name", "Nome"],
-  "Creando…": ["Creando…", "Creating…", "Criando…"],
   "Sin sincronizar": ["Sin sincronizar", "Not synced", "Não sincronizado"],
   Sincronizado: ["Sincronizado", "Synced", "Sincronizado"],
   "Sincronización en curso": [

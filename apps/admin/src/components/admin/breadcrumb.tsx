@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Separator } from "@/components/ui/separator";
@@ -57,7 +57,7 @@ import { Translate } from "ra-core";
  * );
  */
 export const Breadcrumb = ({ children, ref }: BreadcrumbProps) => {
-  const t = useMessages(settingsMessages);
+  const t = useMessages(adminShellMessages);
   const breadcrumbPortal = document.getElementById("breadcrumb");
   const isMobile = useIsMobile();
   const [open, setOpen] = React.useState(false);

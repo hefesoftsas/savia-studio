@@ -1,4 +1,6 @@
 export const loadStudioEngine = () => import("@/features/studio-engine/app");
+export const loadMyDayPage = () =>
+  import("@/features/personal-integrations/my-day-page");
 
 export const loadSaviaRequestWorkspace = () =>
   import("@/features/savia-request/savia-request-workspace");

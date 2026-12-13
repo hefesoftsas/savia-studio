@@ -1,17 +1,11 @@
 import {
   CancelWorkflowExecutionResponse,
-  CreateWorkflowRequest,
-  CreateWorkflowResponse,
-  DeleteWorkflowResponse,
   Edge,
   ExecuteWorkflowRequest,
   ExecuteWorkflowResponse,
   GetBotTriggerResponse,
   GetEmailTriggerResponse,
   GetWorkflowResponse,
-  ListWorkflowsResponse,
-  UpdateWorkflowRequest,
-  UpdateWorkflowResponse,
   WorkflowExecution,
   WorkflowWithMetadata,
 } from "@savia/flows-types";
@@ -42,8 +36,14 @@ import {
   settleExecutionAttempt,
 } from "./execution-attempt";
 
-// Base endpoint for workflows
-const API_ENDPOINT_BASE = "/workflows";
+import { WORKFLOWS_ENDPOINT as API_ENDPOINT_BASE } from "./workflow-catalog";
+export {
+  createWorkflow,
+  deleteWorkflow,
+  getWorkflow,
+  updateWorkflow,
+  useWorkflows,
+} from "./workflow-catalog";
 
 /**
  * Type representing a connection validation result
@@ -51,43 +51,6 @@ const API_ENDPOINT_BASE = "/workflows";
 export type ConnectionValidationResult =
   | { status: "valid" }
   | { status: "invalid"; reason: string };
-
-/**
- * Hook to list all workflows for the current organization
- */
-export const useWorkflows = (): {
-  workflows: WorkflowWithMetadata[];
-  workflowsError: Error | null;
-  isWorkflowsLoading: boolean;
-  mutateWorkflows: () => Promise<any>;
-} => {
-  const { organization } = useAuth();
-  const orgId = organization?.id;
-
-  // Create a unique SWR key that includes the organization ID
-  const swrKey = orgId ? `/${orgId}${API_ENDPOINT_BASE}` : null;
-
-  const { data, error, isLoading, mutate } = useSWR(
-    swrKey,
-    swrKey && orgId
-      ? async () => {
-          const response = await makeOrgRequest<ListWorkflowsResponse>(
-            orgId,
-            API_ENDPOINT_BASE,
-            ""
-          );
-          return response.workflows;
-        }
-      : null
-  );
-
-  return {
-    workflows: data || [],
-    workflowsError: error || null,
-    isWorkflowsLoading: isLoading,
-    mutateWorkflows: mutate,
-  };
-};
 
 /**
  * Hook to get a specific workflow by ID
@@ -155,78 +118,6 @@ export const useWorkflowWithOrgId = (
     isWorkflowLoading: isLoading,
     mutateWorkflow: mutate,
   };
-};
-
-/**
- * Create a new workflow for the current organization
- */
-export const createWorkflow = async (
-  request: CreateWorkflowRequest,
-  orgId: string
-): Promise<WorkflowWithMetadata> => {
-  const response = await makeOrgRequest<CreateWorkflowResponse>(
-    orgId,
-    API_ENDPOINT_BASE,
-    "",
-    {
-      method: "POST",
-      body: JSON.stringify(request),
-    }
-  );
-
-  return response;
-};
-
-/**
- * Update an existing workflow
- */
-export const updateWorkflow = async (
-  id: string,
-  request: UpdateWorkflowRequest,
-  orgId: string
-): Promise<WorkflowWithMetadata> => {
-  const response = await makeOrgRequest<UpdateWorkflowResponse>(
-    orgId,
-    API_ENDPOINT_BASE,
-    `/${id}`,
-    {
-      method: "PUT",
-      body: JSON.stringify(request),
-    }
-  );
-
-  return response;
-};
-
-/**
- * Get a workflow by ID
- */
-export const getWorkflow = async (
-  id: string,
-  orgId: string
-): Promise<WorkflowWithMetadata> => {
-  return await makeOrgRequest<GetWorkflowResponse>(
-    orgId,
-    API_ENDPOINT_BASE,
-    `/${id}`
-  );
-};
-
-/**
- * Delete a workflow by ID
- */
-export const deleteWorkflow = async (
-  id: string,
-  orgId: string
-): Promise<DeleteWorkflowResponse> => {
-  return await makeOrgRequest<DeleteWorkflowResponse>(
-    orgId,
-    API_ENDPOINT_BASE,
-    `/${id}`,
-    {
-      method: "DELETE",
-    }
-  );
 };
 
 /**

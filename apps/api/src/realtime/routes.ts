@@ -142,6 +142,7 @@ export function registerRealtimeRoutes(
           error: {
             code: "REALTIME_LIMIT",
             message: "Too many realtime attempts.",
+            scope: "principal",
           },
         },
         429,

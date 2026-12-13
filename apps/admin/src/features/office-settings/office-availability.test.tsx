@@ -110,3 +110,39 @@ it("never carries enabled state or a late response into a different tenant", asy
     "https://savia.test/v1/tenants/102/office-settings",
   ]);
 });
+
+it("uses the initial flag only on mount and rechecks it on focus", async () => {
+  let requests = 0;
+  const client = new ApiClient({
+    baseUrl: "https://savia.test",
+    tokenSource: { getAccessToken: async () => null },
+    fetcher: async () => {
+      requests++;
+      return Response.json({ data: { enabled: false } });
+    },
+  });
+  const view = (tenantId?: number) => (
+    <OfficeAvailabilityProvider
+      apiClient={client}
+      tenantId={tenantId}
+      takeInitial={initial}
+    >
+      <Access />
+    </OfficeAvailabilityProvider>
+  );
+  let claimed = 0;
+  const initial = () => {
+    claimed++;
+    return true;
+  };
+  const { rerender } = render(view());
+  await screen.findByText("Office available");
+  expect(requests).toBe(0);
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByText("Office unavailable");
+  expect(requests).toBe(1);
+  rerender(view(101));
+  await screen.findByText("Office unavailable");
+  expect(requests).toBe(2);
+  expect(claimed).toBe(1);
+});

@@ -1,3 +1,4 @@
+import { rotateSessionScope } from "@/auth/session-generation";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { IdentityClient } from "./identity-client";
@@ -14,6 +15,18 @@ function delayed<T>() {
 }
 
 describe("IdentityClient", () => {
+  it("cancels a grant if the principal changes while loading validation", async () => {
+    const post = vi.fn();
+    const client = new IdentityClient({ post } as unknown as ApiClient);
+    const pending = client.grantMembership("p1", {
+      tenantId: 7,
+      role: "viewer",
+    });
+    rotateSessionScope("principal-change");
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("coalesces concurrent list calls into a single network request", async () => {
     const mockUsers = [
       {

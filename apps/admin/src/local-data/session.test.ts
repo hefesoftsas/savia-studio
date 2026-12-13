@@ -1,8 +1,10 @@
 import "fake-indexeddb/auto";
+import { BetterAuthOAuthSession } from "@/auth/better-auth-oauth-session";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createLocalSession,
   clearSessionCache,
+  readVerificationScope,
   readWorkspaceMetadata,
   removeWorkspaceMetadata,
   removeWorkspacePluginMetadata,
@@ -287,4 +289,107 @@ it("plugin development invalidation clears current-principal transport caches on
     expect(await readWorkspaceMetadata(key)).toBeUndefined();
   expect(await readWorkspaceMetadata(keys[4])).toBe(keys[4]);
   await Promise.all(keys.map((key) => removeWorkspaceMetadata(key)));
+});
+
+it("shares one profile read within a synchronous batch and rechecks later entries", async () => {
+  const session = createLocalSession(remote(), "test");
+  await session.checkSession();
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  await Promise.all([
+    session.getIdentity(),
+    session.getPermissions(),
+    session.getIdentity(),
+  ]);
+  expect(get).toHaveBeenCalledTimes(1);
+  await session.getPermissions();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("only sends startup permissions after online proof and tolerates a failed warmup", async () => {
+  const verified = vi.fn(() => {
+    throw new Error("warmup failed");
+  });
+  const api = remote();
+  const session = createLocalSession(
+    api,
+    "test",
+    () => api.checkSession(),
+    verified,
+  );
+  await session.checkSession();
+  expect(verified).toHaveBeenCalledExactlyOnceWith(permissions);
+  const offline = remote();
+  vi.mocked(offline.checkSession).mockRejectedValue(
+    new TypeError("Failed to fetch"),
+  );
+  await createLocalSession(
+    offline,
+    "test",
+    () => offline.checkSession(),
+    verified,
+  ).checkSession();
+  expect(verified).toHaveBeenCalledTimes(1);
+});
+
+it("matches a startup verification only to its original persisted owner and revision", async () => {
+  const owner = remote();
+  const check = vi.fn(async (_scope?: string) => {});
+  const session = createLocalSession(owner, "test", check);
+  const initial = await readVerificationScope("test");
+  expect(initial).toBeDefined();
+  await session.checkSession();
+  expect(check).toHaveBeenLastCalledWith(initial);
+  const provisioned = await readVerificationScope("test");
+  expect(provisioned).not.toBe(initial);
+  await session.checkSession();
+  expect(check).toHaveBeenLastCalledWith(provisioned);
+
+  await clearSessionCache("test");
+  const revoked = await readVerificationScope("test");
+  expect(revoked).not.toBe(provisioned);
+  await session.checkSession();
+  expect(check).toHaveBeenLastCalledWith(revoked);
+  expect(await readVerificationScope("test")).not.toBe(provisioned);
+});
+
+it("discards an early success revoked by another tab before the first local check", async () => {
+  const identity = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: { id: "old", attributes: { displayName: "Old" } },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  const api = new BetterAuthOAuthSession({
+    apiUrl: "http://127.0.0.1:8787",
+    fetcher: async (input) => {
+      if (String(input).endsWith("/refresh"))
+        return Response.json({
+          access_token: "test",
+          token_type: "Bearer",
+          expires_in: 300,
+          scope: "savia.api.read",
+        });
+      if (String(input).endsWith("/identity/me")) return identity();
+      return Response.json({});
+    },
+  });
+  const session = createLocalSession(api, "test", (scope) =>
+    api.verifySession(scope),
+  );
+  const original = await readVerificationScope("test");
+  await api.prepareInitialRefresh(() => readVerificationScope("test"));
+  expect(identity).toHaveBeenCalledOnce();
+  expect(await readVerificationScope("test")).toBe(original);
+  await clearSessionCache("test");
+  await expect(session.checkSession()).rejects.toMatchObject({ status: 403 });
+  expect(identity).toHaveBeenCalledTimes(2);
+  const offline = remote();
+  vi.mocked(offline.checkSession).mockRejectedValue(
+    new TypeError("Failed to fetch"),
+  );
+  await expect(
+    createLocalSession(offline, "test").checkSession(),
+  ).rejects.toThrow("Conecta");
 });

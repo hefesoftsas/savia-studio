@@ -1,7 +1,7 @@
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -645,6 +645,49 @@ export default function RecordLinks({
     />
   );
 }
+export function recordLinkPageOptions(
+  collection: string,
+  id: string,
+  page: number,
+  showGroupTabs: boolean,
+  activeGroupKey?: string,
+) {
+  const base = `/record-links/${enc(collection)}/${enc(id)}`;
+  const linkKeys = studioRecordLinkQueryKeys(
+    getStudioRuntime(),
+    collection,
+    id,
+  );
+  const activeKeySeparator = activeGroupKey?.lastIndexOf(":") ?? -1;
+  const selectedRelation =
+    activeKeySeparator >= 0
+      ? activeGroupKey?.slice(0, activeKeySeparator)
+      : undefined;
+  const selectedDirection =
+    activeKeySeparator >= 0
+      ? activeGroupKey?.slice(activeKeySeparator + 1)
+      : undefined;
+  return queryOptions({
+    queryKey: [...linkKeys.rows, page, showGroupTabs ? "all" : activeGroupKey],
+    queryFn: ({ signal }) =>
+      api<{
+        data: PagedRelationGroup[];
+        hasUnavailableRelations?: boolean;
+      }>(
+        `${base}?page=${page}&perPage=20&includeRecords=true${
+          !showGroupTabs && selectedRelation
+            ? `&relationId=${enc(selectedRelation)}&direction=${enc(selectedDirection ?? "")}`
+            : ""
+        }`,
+        "GET",
+        undefined,
+        { signal },
+      ),
+    meta: recordLinkReadMeta,
+    staleTime: !showGroupTabs && page === 1 ? 3000 : 0,
+  });
+}
+
 function RecordLinksContent({
   object,
   record,
@@ -662,33 +705,15 @@ function RecordLinksContent({
   const runtime = getStudioRuntime();
   const base = `/record-links/${enc(object.name)}/${enc(record.id)}`;
   const linkKeys = studioRecordLinkQueryKeys(runtime, object.name, record.id);
-  const activeKeySeparator = activeGroupKey?.lastIndexOf(":") ?? -1;
-  const selectedRelation =
-    activeKeySeparator >= 0
-      ? activeGroupKey?.slice(0, activeKeySeparator)
-      : undefined;
-  const selectedDirection =
-    activeKeySeparator >= 0
-      ? activeGroupKey?.slice(activeKeySeparator + 1)
-      : undefined;
-  const query = useQuery({
-    queryKey: [...linkKeys.rows, page, showGroupTabs ? "all" : activeGroupKey],
-    queryFn: ({ signal }) =>
-      api<{
-        data: PagedRelationGroup[];
-        hasUnavailableRelations?: boolean;
-      }>(
-        `${base}?page=${page}&perPage=20&includeRecords=true${
-          !showGroupTabs && selectedRelation
-            ? `&relationId=${enc(selectedRelation)}&direction=${enc(selectedDirection ?? "")}`
-            : ""
-        }`,
-        "GET",
-        undefined,
-        { signal },
-      ),
-    meta: recordLinkReadMeta,
-  });
+  const query = useQuery(
+    recordLinkPageOptions(
+      object.name,
+      record.id,
+      page,
+      showGroupTabs,
+      activeGroupKey,
+    ),
+  );
   useDiscardUnavailableRecordLinkPages(object.name, record.id, query.error);
   const groups =
     object.config.studio?.collection?.kind === "crm"

@@ -1,6 +1,6 @@
 import { uiMessages } from "@/i18n/locales/ui";
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import * as React from "react";
 import { useCallback, useId } from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
@@ -93,7 +93,7 @@ export const AutocompleteInput = (
     } & Pick<PopoverProps, "modal">,
 ) => {
   const ui = useMessages(uiMessages);
-  const t = useMessages(settingsMessages);
+  const t = useMessages(adminShellMessages);
   const {
     filterToQuery = DefaultFilterToQuery,
     inputText,

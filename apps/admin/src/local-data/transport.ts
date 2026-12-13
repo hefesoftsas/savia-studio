@@ -1,7 +1,7 @@
+import type { MetadataRead } from "./catalog-read";
 import { localRecordLinks } from "./link-snapshots";
 import { embeddedApiPathname } from "@/api/embedded-transport";
 import { isOfflineError } from "@/offline/offline-error";
-import { validateRecord } from "@savia/studio-shared/metadata";
 import { LocalDeleteConflict, type LocalStore } from "./store";
 import type { SyncTransport } from "./contracts";
 import { queryRecords, querySummary, queryRecordDetail } from "./query";
@@ -13,7 +13,16 @@ import {
 
 const response = (error: string, status = 503) =>
   Response.json({ error }, { status });
-const revalidatedMetadata = new Map<string, { checkedAt: number }>();
+function localRecordFailure(error: unknown) {
+  if (error instanceof LocalDeleteConflict)
+    return response("El registro cambió; recarga antes de eliminar.", 409);
+  return response(
+    error instanceof Error
+      ? error.message
+      : "No se pudo guardar o consultar el registro local.",
+    error instanceof SyntaxError ? 422 : 400,
+  );
+}
 /** Routes replicated CRM operations through the local store. */
 export function createLocalTransport(
   store: LocalStore,
@@ -22,6 +31,7 @@ export function createLocalTransport(
   requestSync: () => void = () => {
     void syncNow().catch(() => undefined);
   },
+  revalidatedMetadata = new Map<string, MetadataRead>(),
 ): SyncTransport {
   return async (path, init = {}) => {
     if (!embeddedApiPathname(path)) return response("Ruta no permitida.", 400);
@@ -161,9 +171,128 @@ export function createLocalTransport(
       segments[1] === "record-detail" &&
       segments.length === 4 &&
       method === "GET";
-    if ((recordRoute || detailRoute) && segments[2]) {
+    if (recordRoute && segments[2] && method !== "GET") {
+      const collection = segments[2];
+      const action =
+        method === "POST" ? "create" : method === "PATCH" ? "update" : "delete";
+      // Resolve code before opening IndexedDB. A network wait inside a
+      // transaction can let the browser commit it before the write.
+      const validation =
+        action === "delete"
+          ? undefined
+          : await import("@savia/studio-shared/record-validation");
+      const write = async () => {
+        const definition = await store.db.collections.get(collection);
+        if (!definition) return "missing" as const;
+        if (definition.capability === "remote") return "remote" as const;
+        if (!(await store.db.syncState.get(collection))?.hydrated)
+          return "cold" as const;
+        if (definition.capability !== "read-write")
+          return response("Esta colección es de solo lectura local.", 403);
+        const id = action === "create" ? crypto.randomUUID() : segments[3];
+        const existing =
+          action === "create" ? undefined : await store.get(collection, id);
+        if (action !== "create" && (!existing || existing.deleted_at != null))
+          return response("Registro no encontrado.", 404);
+        const deleteVersion =
+          action === "delete" ? url.searchParams.get("version") : null;
+        const expectsLocalDraft = deleteVersion === "local";
+        if (
+          deleteVersion !== null &&
+          !expectsLocalDraft &&
+          (!/^\d+$/.test(deleteVersion) ||
+            !Number.isSafeInteger(Number(deleteVersion)) ||
+            Number(deleteVersion) < 1)
+        )
+          return response("La versión del registro no es válida.", 422);
+        const input =
+          action === "delete"
+            ? {}
+            : (JSON.parse(String(init.body ?? "{}")) as Record<
+                string,
+                unknown
+              >);
+        const validated = !validation
+          ? { data: undefined, errors: {} }
+          : validation.validateRecord(
+              definition.object,
+              Object.fromEntries(
+                Object.entries({ ...existing, ...input }).filter(
+                  ([key]) => key in definition.object.config.fields,
+                ),
+              ),
+            );
+        if (Object.keys(validated.errors).length)
+          return response(Object.values(validated.errors).join(" "), 422);
+        const baseVersion =
+          deleteVersion !== null
+            ? expectsLocalDraft
+              ? null
+              : Number(deleteVersion)
+            : action === "update" && typeof input._version === "number"
+              ? input._version
+              : existing?._version;
+        const { data, mutationId } = await store.mutateWithReceipt(
+          collection,
+          action,
+          id,
+          validated.data,
+          baseVersion,
+        );
+        // A durable local transaction, not a network acknowledgement, is success here.
+        return Response.json(
+          { data, local: true, mutationId },
+          { status: action === "create" ? 201 : 200 },
+        );
+      };
+      // Validate and enqueue against one snapshot. Otherwise a large pull can
+      // run between every read and the subsequent durable write. Deletes keep
+      // their version check at mutation time, including unconfirmed drafts.
+      const attempt = async () => {
+        try {
+          const db = store.db;
+          return await (action === "delete"
+            ? write()
+            : db.transaction(
+                "rw",
+                [db.records, db.syncState, db.outbox, db.collections],
+                write,
+              ));
+        } catch (error) {
+          return localRecordFailure(error);
+        }
+      };
+      let result = await attempt();
+      if (result === "missing" || result === "cold") {
+        // Provision outside IndexedDB and recheck permissions on return.
+        const known = result === "cold";
+        await syncNow(collection);
+        result = await attempt();
+        if (result === "cold" || (known && typeof result === "string"))
+          return response(
+            "Esta colección todavía no está lista sin conexión. Conecta para completar la descarga.",
+          );
+      }
+      if (typeof result !== "string") return result;
+      // Remote writes fall through to the shared post-write sync hook.
+    }
+    if ((recordRoute || detailRoute) && segments[2] && method === "GET") {
       const collection = segments[2];
       let definition = await store.db.collections.get(collection);
+      // A cold replica can take hundreds of pulls. Let the scoped API
+      // serve the visible page while replication runs. A pending bundle can
+      // affect several collections, so never bypass any unsent workspace edits.
+      if (
+        method === "GET" &&
+        navigator.onLine !== false &&
+        definition?.capability !== "remote" &&
+        !(await store.db.syncState.get(collection))?.hydrated &&
+        !(await store.db.outbox.count()) &&
+        !(await store.authorizationError())
+      ) {
+        requestSync();
+        return network(path, { ...init, cache: "no-store" });
+      }
       if (!definition) {
         await syncNow(collection);
         definition = await store.db.collections.get(collection);
@@ -236,89 +365,8 @@ export function createLocalTransport(
             }
             return Response.json({ data: document });
           }
-          const action =
-            method === "POST" && segments.length === 3
-              ? "create"
-              : method === "PATCH" && segments.length === 4
-                ? "update"
-                : method === "DELETE" && segments.length === 4
-                  ? "delete"
-                  : undefined;
-          if (action) {
-            if (definition.capability !== "read-write")
-              return response("Esta colección es de solo lectura local.", 403);
-            const id = action === "create" ? crypto.randomUUID() : segments[3];
-            const existing =
-              action === "create" ? undefined : await store.get(collection, id);
-            if (
-              action !== "create" &&
-              (!existing || existing.deleted_at != null)
-            )
-              return response("Registro no encontrado.", 404);
-            const deleteVersion =
-              action === "delete" ? url.searchParams.get("version") : null;
-            const expectsLocalDraft = deleteVersion === "local";
-            if (
-              deleteVersion !== null &&
-              !expectsLocalDraft &&
-              (!/^\d+$/.test(deleteVersion) ||
-                !Number.isSafeInteger(Number(deleteVersion)) ||
-                Number(deleteVersion) < 1)
-            )
-              return response("La versión del registro no es válida.", 422);
-            const input =
-              action === "delete"
-                ? {}
-                : (JSON.parse(String(init.body ?? "{}")) as Record<
-                    string,
-                    unknown
-                  >);
-            const validated =
-              action === "delete"
-                ? { data: undefined, errors: {} }
-                : validateRecord(
-                    definition.object,
-                    Object.fromEntries(
-                      Object.entries({ ...existing, ...input }).filter(
-                        ([key]) => key in definition.object.config.fields,
-                      ),
-                    ),
-                  );
-            if (Object.keys(validated.errors).length)
-              return response(Object.values(validated.errors).join(" "), 422);
-            const baseVersion =
-              deleteVersion !== null
-                ? expectsLocalDraft
-                  ? null
-                  : Number(deleteVersion)
-                : action === "update" && typeof input._version === "number"
-                  ? input._version
-                  : existing?._version;
-            const { data, mutationId } = await store.mutateWithReceipt(
-              collection,
-              action,
-              id,
-              validated.data,
-              baseVersion,
-            );
-            // A durable local transaction, not a network acknowledgement, is success here.
-            return Response.json(
-              { data, local: true, mutationId },
-              { status: action === "create" ? 201 : 200 },
-            );
-          }
         } catch (error) {
-          if (error instanceof LocalDeleteConflict)
-            return response(
-              "El registro cambió; recarga antes de eliminar.",
-              409,
-            );
-          return response(
-            error instanceof Error
-              ? error.message
-              : "No se pudo guardar o consultar el registro local.",
-            error instanceof SyntaxError ? 422 : 400,
-          );
+          return localRecordFailure(error);
         }
       }
     }
@@ -357,18 +405,7 @@ export function createLocalTransport(
       ? await readWorkspaceMetadata<unknown>(key)
       : undefined;
     if (useCachedMetadata && cached === undefined && objectCatalog) {
-      try {
-        const [principal, apiBasePath] = JSON.parse(store.scope) as [
-          string,
-          string,
-        ];
-        const navigationKey = `${principal}:navigation:${apiBasePath}`;
-        const navCached = await readWorkspaceMetadata<unknown>(navigationKey);
-        if (navCached !== undefined) cached = navCached;
-      } catch {}
-      if (cached === undefined) {
-        cached = await readWorkspaceMetadata<unknown>(`${store.scope}:objects`);
-      }
+      cached = await readWorkspaceMetadata<unknown>(`${store.scope}:objects`);
     }
     if (emptyViews && cached === undefined && navigator.onLine === false)
       cached = emptyViews;
@@ -383,6 +420,17 @@ export function createLocalTransport(
           .catch(() => undefined);
       }
       return Response.json(cached);
+    }
+    if (useCachedMetadata && path === "/api/objects" && !init.cache) {
+      const join = revalidatedMetadata.get(key)?.join;
+      if (
+        join &&
+        !init.credentials &&
+        !Array.from(new Headers(init.headers).keys()).some(
+          (header) => header !== "content-type" && header !== "accept",
+        )
+      )
+        return Response.json(await join(init.signal));
     }
     let result: Response;
     const read = cacheable ? beginMetadataRead() : undefined;
@@ -448,6 +496,11 @@ export function createLocalTransport(
       ) {
         // Bindings, source policies, and object mutations change the authoritative collection catalog.
         // Refresh every metadata fallback before navigating or editing again.
+        // Fence pending reads before the first asynchronous deletion.
+        for (const cachedKey of revalidatedMetadata.keys()) {
+          if (cachedKey.startsWith(`${store.scope}:metadata:/api/objects`))
+            revalidatedMetadata.delete(cachedKey);
+        }
         const removes: Promise<unknown>[] = [
           removeWorkspaceMetadata(`${store.scope}:metadata:/api/objects`),
           removeWorkspaceMetadata(`${store.scope}:objects`),
@@ -466,10 +519,6 @@ export function createLocalTransport(
           removes.push(removeWorkspaceMetadata(`navigation:${apiBasePath}`));
         } catch {}
         await Promise.allSettled(removes);
-        for (const cachedKey of revalidatedMetadata.keys()) {
-          if (cachedKey.startsWith(`${store.scope}:metadata:/api/objects`))
-            revalidatedMetadata.delete(cachedKey);
-        }
       }
       if (extensionCatalogMutation || solutionCatalogMutation) {
         // Package installs and removals change the same tenant extension catalog.

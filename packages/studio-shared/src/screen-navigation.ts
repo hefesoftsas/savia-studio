@@ -1,18 +1,9 @@
 import { z } from "zod";
-import { LUCIDE_ICON_IDS } from "./lucide-icon-ids";
-
-let lucideIcons: ReadonlySet<string> | undefined;
-
-function isLucideIconId(value: string): boolean {
-  return (lucideIcons ??= new Set<string>(LUCIDE_ICON_IDS)).has(value);
-}
-
-export const screenNavigationSections = [
-  "operation",
-  "productivity",
-  "administration",
-  "management",
-] as const;
+import {
+  screenNavigationSections,
+  isLucideIconId,
+} from "./screen-navigation-values";
+export { screenNavigationSections } from "./screen-navigation-values";
 export const screenNavigationSectionSchema = z.enum(screenNavigationSections);
 export type ScreenNavigationSection = z.infer<
   typeof screenNavigationSectionSchema

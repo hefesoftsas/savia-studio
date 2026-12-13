@@ -1,5 +1,5 @@
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useReducer, type ReactNode } from "react";
 import { ListContextProvider, useListContext, type RaRecord } from "ra-core";
@@ -26,7 +26,7 @@ export function RetainedListResults({
   children: ReactNode;
   onListTotal?: (result: RecordListTotal) => void;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const locale = useAppLocale();
 
   const context = useListContext();

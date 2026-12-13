@@ -97,17 +97,29 @@ function tenantPath(path: string, tenantId: number): string {
   return `${path}${separator}tenant=${encodeURIComponent(`tenant:${tenantId}`)}`;
 }
 
+export function flowsApiPath(path: string, tenantId: number) {
+  return "/v1/savia-flows" + tenantPath(path, tenantId);
+}
+
 export function createSaviaFlowsHostBridge(options: {
   frame: HTMLIFrameElement;
   api: ApiClient;
   tenantId: number;
   origin: string;
   theme?: FlowsTheme;
+  startup?: {
+    take: (
+      path: string,
+      signal: AbortSignal,
+    ) => Response | Promise<Response> | undefined;
+    discard: () => void;
+  };
 }) {
   const channel = crypto.randomUUID();
   const pending = new Map<string, AbortController>();
   let started = false;
   let disposed = false;
+  let paused = false;
   let theme = options.theme;
   const child = options.frame.contentWindow;
 
@@ -184,7 +196,12 @@ export function createSaviaFlowsHostBridge(options: {
   };
 
   const onMessage = (event: MessageEvent) => {
-    if (disposed || event.origin !== options.origin || event.source !== child)
+    if (
+      paused ||
+      disposed ||
+      event.origin !== options.origin ||
+      event.source !== child
+    )
       return;
     const data = event.data as Partial<BridgeMessage> | null;
     if (!data || data.namespace !== NS) return;
@@ -277,7 +294,8 @@ export function createSaviaFlowsHostBridge(options: {
     pending.set(id, controller);
     const requestPath = socket
       ? "/v1/savia-flows/ws-ticket"
-      : `/v1/savia-flows${tenantPath(path, options.tenantId)}`;
+      : flowsApiPath(path, options.tenantId);
+    const headers = safeHeaders(data.headers);
     const requestInit: RequestInit = socket
       ? {
           method: "POST",
@@ -287,19 +305,39 @@ export function createSaviaFlowsHostBridge(options: {
         }
       : {
           method,
-          headers: safeHeaders(data.headers),
+          headers,
           body: data.body,
           signal: controller.signal,
           redirect: "manual",
         };
-    if (!socket) requestInit.headers = safeHeaders(data.headers);
-    void options.api
-      .requestResponse(
-        socket
-          ? `${requestPath}?tenant=${encodeURIComponent(`tenant:${options.tenantId}`)}`
-          : requestPath,
-        requestInit,
-      )
+    // Check the channel, tenant and request shape before accepting a
+    // one-use response. Custom and conditional requests always go online.
+    const dashboardPath = `/tenant:${options.tenantId}/dashboard`;
+    const simpleRead =
+      !socket &&
+      method === "GET" &&
+      !data.body &&
+      headers.get("content-type") === "application/json" &&
+      Array.from(headers.keys()).length === 1;
+    let initial: Response | Promise<Response> | undefined;
+    if (simpleRead && (path === "/auth/user" || path === dashboardPath))
+      initial = options.startup?.take(requestPath, controller.signal);
+    else if (
+      method !== "GET" ||
+      socket ||
+      path.startsWith("/auth/") ||
+      path.startsWith(dashboardPath)
+    )
+      options.startup?.discard();
+    const response = initial
+      ? Promise.resolve(initial)
+      : options.api.requestResponse(
+          socket
+            ? `${requestPath}?tenant=${encodeURIComponent(`tenant:${options.tenantId}`)}`
+            : requestPath,
+          requestInit,
+        );
+    void response
       .then((response) => reply(id, response))
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
@@ -322,6 +360,14 @@ export function createSaviaFlowsHostBridge(options: {
       window.addEventListener("message", onMessage);
       started = true;
       post({ type: "init", theme });
+    },
+    pauseIfIdle() {
+      if (disposed || pending.size) return false;
+      paused = true;
+      return true;
+    },
+    resume() {
+      paused = false;
     },
     setTheme(value: FlowsTheme) {
       theme = value;

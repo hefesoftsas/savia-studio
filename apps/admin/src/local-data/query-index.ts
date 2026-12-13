@@ -12,17 +12,28 @@ const scalar = (value: unknown): string | number | null =>
       : typeof value === "object"
         ? JSON.stringify(value)
         : (value as string | number);
-const encode = (value: string) =>
-  Array.from(value)
-    .map((c) => c.codePointAt(0)!.toString(16).padStart(6, "0"))
-    .join("");
+// The persisted keys use six lowercase hex digits per Unicode code point.
+// Cache only the alphabet, never field values from a workspace.
+const hex = (code: number) => code.toString(16).padStart(6, "0");
+const ascending = Array.from({ length: 128 }, (_, i) => hex(i));
+const descending = Array.from({ length: 128 }, (_, i) => hex(0x10ffff - i));
+
+export function encodeIndexText(value: string, reverse = false) {
+  const alphabet = reverse ? descending : ascending;
+  let result = "";
+  for (const char of value) {
+    const code = char.codePointAt(0)!;
+    result += alphabet[code] ?? hex(reverse ? 0x10ffff - code : code);
+  }
+  return reverse ? result + "z" : result;
+}
 const decode = (value: string) =>
   value.replace(/.{6}/g, (code) => String.fromCodePoint(parseInt(code, 16)));
 const valueKey = (value: unknown) => {
   const v = scalar(value);
   return [
     v === null ? 0 : typeof v === "number" ? 1 : 2,
-    typeof v === "string" ? encode(v) : (v ?? ""),
+    typeof v === "string" ? encodeIndexText(v) : (v ?? ""),
   ];
 };
 export const intersect = (left: Set<string>, right: Set<string>) =>

@@ -15,6 +15,7 @@ import {
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { isOfflineError } from "@/offline/offline-error";
 import { isReadAuthenticationRequired } from "@/queries/read-state";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 
 type AvailabilityResponse =
@@ -52,20 +53,20 @@ export function isTemporaryOptionsError(error: unknown): boolean {
 
 function WorkspaceOptionSettingsSync({
   tenantId,
-  queryTenantId,
-  refresh,
+  schedule,
 }: {
   tenantId: number;
-  queryTenantId: number | null;
-  refresh: () => Promise<void>;
+  schedule: () => void;
 }) {
-  useRealtimeRefresh({
+  useRealtimeTopics({
     topics: ["settings"],
     tenantId,
-    refreshScope: String(queryTenantId),
-    refreshOnInitialConnect: true,
-    accepts: (event) => event.collection === "workspace-options",
-    refresh,
+    onConnected: (reason) => {
+      if (reason !== "subscription-change") schedule();
+    },
+    onEvent: (event) => {
+      if (event.collection === "workspace-options") schedule();
+    },
   });
   return null;
 }
@@ -73,8 +74,13 @@ function WorkspaceOptionSettingsSync({
 export function WorkspaceOptionAvailabilityProvider({
   apiClient,
   enabled = true,
+  takeInitial,
   children,
-}: PropsWithChildren<{ apiClient: ApiClient; enabled?: boolean }>) {
+}: PropsWithChildren<{
+  apiClient: ApiClient;
+  enabled?: boolean;
+  takeInitial?: () => AvailabilityResponse["data"] | undefined;
+}>) {
   const tenant = useCurrentTenant();
   const { permissions } = usePermissions<AuthPermissions>();
   const queryClient = useQueryClient();
@@ -93,6 +99,17 @@ export function WorkspaceOptionAvailabilityProvider({
       discardOnError: (error: unknown) => !isTemporaryOptionsError(error),
     },
     queryFn: async ({ signal }) => {
+      if (
+        tenantId === null &&
+        queryClient.getQueryState(queryKey)?.dataUpdatedAt === 0 &&
+        ready &&
+        !signal.aborted &&
+        generation === getSessionGeneration() &&
+        !getSessionReadsPaused()
+      ) {
+        const initial = takeInitial?.();
+        if (initial) return initial;
+      }
       const { data } = await apiClient.get<AvailabilityResponse>(
         tenantId === null
           ? "/v1/workspace-options"
@@ -125,7 +142,9 @@ export function WorkspaceOptionAvailabilityProvider({
       return;
     await queryClient.invalidateQueries({ queryKey, exact: true });
   };
-  useRealtimeRefresh({
+  // Every room refreshes the same aggregate query. Share one burst timer
+  // and one follow-up read if a hint arrives while the refresh is in flight.
+  const { schedule } = useRealtimeRefresh({
     topics: ["account"],
     enabled: ready,
     refreshScope: String(tenantId),
@@ -152,8 +171,7 @@ export function WorkspaceOptionAvailabilityProvider({
           <WorkspaceOptionSettingsSync
             key={id}
             tenantId={id}
-            queryTenantId={tenantId}
-            refresh={refreshAvailability}
+            schedule={schedule}
           />
         ))}
       {children}

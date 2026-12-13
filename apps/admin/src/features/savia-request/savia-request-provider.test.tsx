@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import {
+  Router,
+  MemoryRouter,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import type { AppServices } from "@/app-services";
 import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import {
@@ -20,9 +25,13 @@ import {
   requestFixturePermissions,
 } from "./test/request-client-fixture";
 
+const access = vi.hoisted(() => ({ canAccess: true, isPending: false }));
+const subscribe = vi.hoisted(() => vi.fn());
+vi.mock("@/realtime/use-realtime", () => ({ useRealtimeTopics: subscribe }));
+
 vi.mock("ra-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ra-core")>()),
-  useCanAccess: () => ({ canAccess: true, isPending: false }),
+  useCanAccess: () => access,
   usePermissions: () => ({ permissions: requestFixturePermissions }),
 }));
 
@@ -164,10 +173,116 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  access.canAccess = true;
+  access.isPending = false;
+  subscribe.mockClear();
   clearAllSaviaRequestSnapshots();
 });
 
 describe("SaviaRequestProvider", () => {
+  it("joins the authorized tenant room before mounting the editor", async () => {
+    renderProvider("/savia-request");
+    await waitFor(() =>
+      expect(subscribe).toHaveBeenCalledWith({
+        topics: ["integrations"],
+        tenantId: 101,
+        waitForRoute: true,
+      }),
+    );
+  });
+
+  it.each([true, false])(
+    "skips the room without confirmed editor access (pending %s)",
+    async (pending) => {
+      access.isPending = pending;
+      access.canAccess = false;
+      renderProvider("/savia-request");
+      await act(async () => {});
+      expect(subscribe).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["/savia-request/docs?flow=autos&step=0", "/my-day"])(
+    "skips the editor room on %s",
+    async (path) => {
+      renderProvider(path);
+      await act(async () => {});
+      expect(subscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the opening reads when the router replaces its navigator", async () => {
+    const pending = deferred<{ flows: RequestFlow[]; first: RequestFlow }>();
+    const get = vi.fn(async (url: string) =>
+      url.includes("/folders?") ? [] : pending.promise,
+    );
+    const services = { apiClient: { get } } as unknown as AppServices;
+    const mount = (replace: () => void) => (
+      <Router
+        location="/savia-request"
+        navigator={{
+          replace,
+          push: vi.fn(),
+          go: vi.fn(),
+          createHref: () => "/savia-request",
+        }}
+      >
+        <AppServicesProvider services={services}>
+          <SaviaRequestProvider>
+            <WorkspaceProbe />
+          </SaviaRequestProvider>
+        </AppServicesProvider>
+      </Router>
+    );
+    const previous = vi.fn();
+    const current = vi.fn();
+    const { rerender } = render(mount(previous));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    rerender(mount(current));
+    await act(async () => pending.resolve({ flows: [autos], first: autos }));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(previous).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("active-flow")).toHaveTextContent("Autos");
+  });
+
+  it.each([true, false])(
+    "checks the included flow against the selected summary (matches %s)",
+    async (matches) => {
+      const get = vi.fn(async (path: string) => {
+        if (
+          path ===
+          "/v1/savia-request/api/flows?include=first&tenant=tenant%3A101"
+        )
+          return {
+            flows: [{ id: autos.id, name: autos.name, steps: [] }],
+            first: matches ? autos : hogar,
+          };
+        if (path === "/v1/savia-request/api/folders?tenant=tenant%3A101")
+          return [];
+        if (path === "/v1/savia-request/api/flows/autos?tenant=tenant%3A101")
+          return autos;
+        throw new Error("Unexpected request");
+      });
+      render(
+        <MemoryRouter initialEntries={["/savia-request"]}>
+          <AppServicesProvider
+            services={{ apiClient: { get } } as unknown as AppServices}
+          >
+            <SaviaRequestProvider>
+              <WorkspaceProbe />
+            </SaviaRequestProvider>
+          </AppServicesProvider>
+        </MemoryRouter>,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("active-flow")).toHaveTextContent("Autos"),
+      );
+      expect(
+        get.mock.calls.filter(([url]) => url.includes("/flows/autos?")),
+      ).toHaveLength(matches ? 0 : 1);
+    },
+  );
+
   it("restores the requested flow and step from the Savia Request URL", async () => {
     renderProvider("/savia-request?flow=autos&step=1");
 

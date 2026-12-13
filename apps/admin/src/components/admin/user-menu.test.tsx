@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
@@ -61,7 +67,7 @@ const mockPromptInstall = vi.fn();
 let mockIsInstallable = false;
 let mockIsInstalled = false;
 
-vi.mock("@/pwa", () => ({
+vi.mock("@/pwa/use-pwa-install", () => ({
   usePwaInstall: () => ({
     isInstallable: mockIsInstallable,
     isInstalled: mockIsInstalled,
@@ -70,6 +76,8 @@ vi.mock("@/pwa", () => ({
     isIOS: false,
     promptInstall: mockPromptInstall,
   }),
+}));
+vi.mock("@/pwa/pwa-install-button", () => ({
   PwaInstallButton: ({ onAction }: { onAction?: () => void }) => {
     if (mockIsInstalled) return null;
     return (
@@ -84,7 +92,6 @@ vi.mock("@/pwa", () => ({
       </button>
     );
   },
-  PwaInstallDialog: () => null,
 }));
 
 import { UserMenu } from "./user-menu";
@@ -142,6 +149,35 @@ describe("UserMenu", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("shows pending feedback and cancels an opening menu with Escape", async () => {
+    const { getByRole, queryByRole } = renderMenu();
+    const trigger = getByRole("button", { name: /Abrir menú de cuenta/i });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await act(async () => {
+      await import("./account-menu");
+    });
+    expect(trigger).toHaveAttribute("aria-busy", "false");
+    expect(queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it.each(["ArrowDown", "Enter", " "])(
+    "opens on the first %j and restores focus after Escape",
+    async (key) => {
+      const { getByRole, findByRole, queryByRole } = renderMenu();
+      const button = () =>
+        getByRole("button", { name: /Abrir menú de cuenta/i });
+      fireEvent.keyDown(button(), { key });
+      const menu = await findByRole("menu");
+      fireEvent.keyDown(menu, { key: "Escape" });
+      await waitFor(() => expect(queryByRole("menu")).not.toBeInTheDocument());
+      await waitFor(() => expect(button()).toHaveFocus());
+      fireEvent.pointerDown(button(), { button: 0 });
+      expect(await findByRole("menu")).toBeVisible();
+    },
+  );
+
   it("returns a platform administrator to the tenant list in the current environment", async () => {
     const originalUrl = window.location.href;
     jsdom.reconfigure({ url: "https://comunidad.savia-preview.hefesoft.com/" });
@@ -187,10 +223,11 @@ describe("UserMenu", () => {
     "keeps tenant branding out of the personal menu for administrators: %j",
     async (permissions) => {
       mockPermissions = permissions;
-      const { getByRole, queryByRole } = renderMenu();
+      const { getByRole, queryByRole, findByRole } = renderMenu();
       const trigger = getByRole("button", { name: /Abrir menú de cuenta/i });
       fireEvent.pointerDown(trigger);
       fireEvent.click(trigger);
+      await findByRole("menu");
       expect(
         queryByRole("menuitem", { name: "Identidad del tenant" }),
       ).not.toBeInTheDocument();

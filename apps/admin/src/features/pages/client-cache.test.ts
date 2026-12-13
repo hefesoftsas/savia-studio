@@ -1,3 +1,4 @@
+import { pagesReadCache } from "./read-cache";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { usePagesIndex } from "./use-pages-index";
 import { afterEach, expect, it, vi } from "vitest";
@@ -444,4 +445,18 @@ it("keeps the live index ordered and bounded after saving a page outside the lis
   });
   expect(result.current.pages).toHaveLength(200);
   expect(result.current.pages[0].id).toBe("notes");
+});
+
+it("uses the startup index once and never resurrects it after access denial", async () => {
+  const { api, client, fetcher } = setup();
+  pagesReadCache(api, []);
+  expect(await client.list()).toEqual([]);
+  expect(fetcher).not.toHaveBeenCalled();
+  fetcher.mockResolvedValueOnce(
+    Response.json({ error: { code: "FORBIDDEN" } }, { status: 403 }),
+  );
+  await expect(client.list("", true)).rejects.toMatchObject({ status: 403 });
+  pagesReadCache(api, []);
+  expect(client.cachedList()).toBeUndefined();
+  expect(await client.list()).toEqual([page]);
 });

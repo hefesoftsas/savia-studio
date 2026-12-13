@@ -41,7 +41,7 @@ import {
   ArrowRight,
   Info,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import { api } from "./api";
 import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
 import { parseCsv } from "@savia/studio-shared/csv";

@@ -54,7 +54,7 @@ it("applies formatting to selected text without submitting the form", () => {
     screen.getByRole("button", { name: "Bold", exact: true }),
   ).toHaveAttribute("type", "button");
 });
-it("renders formatting while blocking raw HTML, scripts and unsafe links", () => {
+it("renders formatting while blocking raw HTML, scripts and unsafe links", async () => {
   const { container } = render(
     <RichTextValue
       value={
@@ -62,7 +62,12 @@ it("renders formatting while blocking raw HTML, scripts and unsafe links", () =>
       }
     />,
   );
-  expect(container.querySelector("strong")).toHaveTextContent("Hello");
+  expect(
+    container.querySelector("script, img, a[href^='javascript:']"),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(container.querySelector("strong")).toHaveTextContent("Hello"),
+  );
   expect(container.querySelector("li")).toHaveTextContent("Item");
   expect(container.querySelector("script, img")).toBeNull();
   expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
@@ -116,7 +121,7 @@ it("saves a dynamic form with multiple choices and rich text", async () => {
 
 it.each(["http", "https"])(
   "opens rich-text %s links without leaving the record",
-  (scheme) => {
+  async (scheme) => {
     const openRecord = vi.fn();
     const url = `${scheme}://example.com/docs`;
     render(
@@ -126,7 +131,9 @@ it.each(["http", "https"])(
         />
       </div>,
     );
-    const documentation = screen.getByRole("link", { name: "Documentation" });
+    const documentation = await screen.findByRole("link", {
+      name: "Documentation",
+    });
     expect(documentation).toHaveAttribute("href", url);
     expect(documentation).toHaveAttribute("target", "_blank");
     expect(documentation).toHaveAttribute("rel", "noopener noreferrer");

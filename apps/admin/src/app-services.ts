@@ -1,4 +1,5 @@
 import { isOfflineError } from "./offline/offline-error";
+import { initialStudioStartup } from "./studio-startup";
 import { RequestResultClient } from "./api/request-result-client";
 import { ApiClient } from "./api/api-client";
 import { AssistantConfigurationClient } from "./api/assistant-configuration-client";
@@ -31,8 +32,12 @@ import { clearCachedTenantOptions } from "@/features/savia-request/savia-request
 export function createAppServices(
   remoteSession = new BetterAuthOAuthSession({ apiUrl }),
 ) {
-  const authSession = createLocalSession(remoteSession, apiUrl, () =>
-    remoteSession.verifySession(),
+  const warmStudio = initialStudioStartup();
+  const authSession = createLocalSession(
+    remoteSession,
+    apiUrl,
+    (scope) => remoteSession.verifySession(scope),
+    (permissions) => warmStudio?.(apiClient, permissions),
   );
   const apiClient = new ApiClient({
     baseUrl: apiUrl,
@@ -73,6 +78,10 @@ export function createAppServices(
 
   return {
     authSession,
+    takeInitialPagesAvailability: () =>
+      remoteSession.takeInitialPagesAvailability(),
+    takeInitialOfficeAvailability: () =>
+      remoteSession.takeInitialOfficeAvailability(),
     authProvider: createReactAdminAuthProvider(authSession, {
       onLogout: clearOfflineData,
       canAccessCrm: async () => {

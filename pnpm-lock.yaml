@@ -10,7 +10,7 @@ patchedDependencies:
   better-auth@1.7.6: bd670c0934f807ff50d6c81830a62ab1f58305ca2c45c61df250cf3c0eb4b58b
   ical.js@2.2.1: 2bb03fad0e683eed4fc37893bc8af925d2dab86758e1c38f6603c62523df3c72
   monaco-editor@0.52.2: 4ec442045504c5f8707b22e107cef25caab9debe4ba7ba978ca2ea24aaa0a1c1
-  ra-core@5.15.2: 2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90
+  ra-core@5.15.2: 937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9
   swr@2.5.1: 06005a4e57f8614bc6f2612772fa30647dc9403a356f8e559195dc2e7db62583
 
 importers:
@@ -254,6 +254,9 @@ importers:
       fast-xml-parser:
         specifier: ^5.2.5
         version: 5.11.1
+      idb:
+        specifier: 7.1.1
+        version: 7.1.1
       inflection:
         specifier: ^3.0.2
         version: 3.0.2
@@ -289,7 +292,7 @@ importers:
         version: 9.5.1
       ra-core:
         specifier: ^5.15.2
-        version: 5.15.2(patch_hash=2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+        version: 5.15.2(patch_hash=937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
       ra-i18n-polyglot:
         specifier: ^5.15.0
         version: 5.15.2(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
@@ -23431,7 +23434,7 @@ snapshots:
 
   quickselect@2.0.0: {}
 
-  ra-core@5.15.2(patch_hash=2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8):
+  ra-core@5.15.2(patch_hash=937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8):
     dependencies:
       '@tanstack/react-query': 5.102.8(react@19.2.8)
       date-fns: 3.6.0
@@ -23451,7 +23454,7 @@ snapshots:
   ra-i18n-polyglot@5.15.2(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8):
     dependencies:
       node-polyglot: 2.6.0
-      ra-core: 5.15.2(patch_hash=2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+      ra-core: 5.15.2(patch_hash=937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
     transitivePeerDependencies:
       - '@tanstack/react-query'
       - react
@@ -23462,7 +23465,7 @@ snapshots:
 
   ra-language-english@5.15.2(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8):
     dependencies:
-      ra-core: 5.15.2(patch_hash=2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+      ra-core: 5.15.2(patch_hash=937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
     transitivePeerDependencies:
       - '@tanstack/react-query'
       - react
@@ -23473,7 +23476,7 @@ snapshots:
 
   ra-language-pt-br@1.5.1(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8):
     dependencies:
-      ra-core: 5.15.2(patch_hash=2119722531e366aab994f74f21311ae228039678cab577cc6675fc8c35290c90)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+      ra-core: 5.15.2(patch_hash=937f9b1c1360f679829031f630dbb7ebc195c536f9d8094318b7a6d7feaa3af9)(@tanstack/react-query@5.102.8(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-hook-form@7.87.0(react@19.2.8))(react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
     transitivePeerDependencies:
       - '@tanstack/react-query'
       - react

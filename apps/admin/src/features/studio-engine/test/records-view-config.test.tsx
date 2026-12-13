@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import React from "react";
+import { useStore } from "ra-core";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -26,6 +27,12 @@ import { createLocalTransport } from "@/local-data/transport";
 // Studio route changes can wait for data and a Suspense boundary before the
 // destination is interactive. These assertions check behavior, not latency.
 const studioViewWait = { timeout: 5000 };
+
+async function findViewConfigPanel() {
+  // The pending dialog can be dismissed before the drawer code arrives.
+  await screen.findByRole("button", { name: "Cerrar configuración" });
+  return screen.getByRole("dialog", { name: "Configurar vista" });
+}
 
 afterEach(async () => {
   cleanup();
@@ -636,6 +643,166 @@ it("confirms an interrupted record save and associates its queued attachment wit
   });
 });
 
+it("uses the saved column selection on the first commit after returning", async () => {
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({
+        data: [],
+        defaultRevision: "v1",
+        default: {
+          config: {
+            columns: ["displayName"],
+            columnAliases: { displayName: "Saved label" },
+          },
+        },
+      });
+    if (path.startsWith("/api/records/agency_profiles"))
+      return Response.json({
+        data: [
+          {
+            id: "one",
+            displayName: "Visible profile",
+            email: "hidden@example.test",
+          },
+        ],
+        total: 1,
+      });
+    return Response.json({ data: {} });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 0, transport });
+  const queryClient = createStudioQueryClient();
+  const page = (
+    <Root
+      embedded
+      queryClient={queryClient}
+      search="object=agency_profiles&view=records"
+    />
+  );
+  const first = render(page);
+  await screen.findByText("Visible profile");
+  await within(screen.getByRole("table")).findByText("Saved label");
+  first.unmount();
+  const commits: string[] = [];
+  render(
+    <React.Profiler
+      id="return"
+      onRender={() => {
+        const table = document.querySelector(".records-table table");
+        if (table) commits.push(table.textContent ?? "");
+      }}
+    >
+      {page}
+    </React.Profiler>,
+  );
+  await screen.findByText("Visible profile");
+  expect(commits[0]).toContain("Saved label");
+  expect(commits.join(" ")).not.toContain("hidden@example.test");
+  expect(
+    transport.mock.calls.filter(
+      ([path]) => path === "/api/views/agency_profiles",
+    ),
+  ).toHaveLength(1);
+});
+
+it("updates row action labels on locale changes without losing selection or scroll", async () => {
+  function LocaleSwitch() {
+    const [, setLocale] = useStore<string>("locale");
+    return <button onClick={() => setLocale("en")}>Switch to English</button>;
+  }
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({ data: [], default: null });
+    if (path.startsWith("/api/records/agency_profiles"))
+      return Response.json({
+        data: [{ id: "agency-1", displayName: "Savia" }],
+        total: 1,
+      });
+    return Response.json({ data: {} });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 0, transport });
+  render(
+    <>
+      <LocaleSwitch />
+      <Root
+        embedded
+        queryClient={createStudioQueryClient()}
+        search="object=agency_profiles&view=records"
+      />
+    </>,
+  );
+  const action = await screen.findByRole(
+    "button",
+    { name: "Eliminar Savia" },
+    studioViewWait,
+  );
+  const checkbox = within(action.closest("tr")!).getByRole("checkbox");
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+  const viewport = action.closest('[data-slot="table-container"]')!;
+  viewport.scrollTop = 100;
+  fireEvent.click(screen.getByText("Switch to English"));
+  await waitFor(() => expect(action).toHaveAccessibleName("Delete Savia"));
+  expect(action).toBeVisible();
+  expect(checkbox).toBeChecked();
+  expect(viewport.scrollTop).toBe(100);
+  expect(
+    transport.mock.calls.filter(([path]) =>
+      path.startsWith("/api/records/agency_profiles"),
+    ),
+  ).toHaveLength(1);
+});
+
+it("updates a selected row and its action label after a same-size refresh", async () => {
+  let displayName = "Original profile";
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [agencyProfiles] });
+    if (path === "/api/views/agency_profiles")
+      return Response.json({ data: [], default: null });
+    if (path.startsWith("/api/records/agency_profiles"))
+      return Response.json({
+        data: [{ id: "agency-1", displayName }],
+        total: 1,
+      });
+    return Response.json({ data: {} });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 0, transport });
+  const queryClient = createStudioQueryClient();
+  render(
+    <Root
+      embedded
+      queryClient={queryClient}
+      search="object=agency_profiles&view=records"
+    />,
+  );
+  const original = await screen.findByText(displayName);
+  const row = original.closest("tr")!;
+  const open = within(row).getByRole("button", {
+    name: "Abrir Original profile",
+  });
+  expect(open.parentElement?.tagName).toBe("TD");
+  const checkbox = within(row).getByRole("checkbox");
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+  displayName = "Updated profile";
+  await act(async () => {
+    await queryClient.invalidateQueries({
+      queryKey: ["agency_profiles", "getList"],
+    });
+  });
+  expect(await screen.findByText(displayName)).toBeVisible();
+  expect(screen.queryByText("Original profile")).toBeNull();
+  expect(open).toHaveAccessibleName("Abrir Updated profile");
+  expect(
+    within(row).getByRole("button", { name: "Eliminar Updated profile" }),
+  ).toBeVisible();
+  expect(checkbox).toBeChecked();
+});
+
 it("retains the loaded record table when a same-scope refresh fails transiently", async () => {
   let recordReads = 0;
   const transport = vi.fn(async (path: string) => {
@@ -841,7 +1008,7 @@ it("lets CRM users hide the integration column from the table designer", async (
   fireEvent.click(
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   const visibility = within(panel).getByRole("switch", {
     name: "Visible CRM",
   });
@@ -1699,6 +1866,14 @@ it.each([
       const heading = screen.getByRole("heading", { name: /Contactos/ });
       expect(await within(heading).findByText("6")).toBeVisible();
 
+      await waitFor(() =>
+        expect(postMessage.mock.lastCall?.[0]).toMatchObject({
+          type: "savia-studio-navigation",
+          hubspotCount: { name: "hubspot_contacts", total: 6 },
+        }),
+      );
+      postMessage.mockClear();
+
       await act(async () => {
         await queryClient.invalidateQueries({
           queryKey: ["hubspot_contacts", "getList"],
@@ -1709,10 +1884,13 @@ it.each([
       expect(warning).toHaveTextContent("Colección no disponible");
       expect(screen.queryByText("Contacto anterior")).not.toBeInTheDocument();
       expect(within(heading).queryByText("6")).not.toBeInTheDocument();
-      expect(postMessage.mock.lastCall?.[0]).toMatchObject({
-        type: "savia-studio-navigation",
-        hubspotCount: undefined,
-      });
+      // The navigation message is sent by a separate effect after the render.
+      await waitFor(() =>
+        expect(postMessage.mock.lastCall?.[0]).toMatchObject({
+          type: "savia-studio-navigation",
+          hubspotCount: undefined,
+        }),
+      );
       expect(summary).toHaveBeenCalledTimes(countFromSummary ? 1 : 0);
       postMessage.mockClear();
 
@@ -2982,10 +3160,11 @@ it("reveals directional controls for an overflowing records table", async () => 
     '[data-slot="table-container"]',
   ) as HTMLDivElement;
   const scrollBy = vi.fn();
+  const measureWidth = vi.fn(() => 1200);
   Object.defineProperties(viewport, {
     clientWidth: { configurable: true, value: 480 },
     scrollLeft: { configurable: true, value: 0, writable: true },
-    scrollWidth: { configurable: true, value: 1200 },
+    scrollWidth: { configurable: true, get: measureWidth },
     scrollBy: { configurable: true, value: scrollBy },
   });
 
@@ -2997,11 +3176,26 @@ it("reveals directional controls for an overflowing records table", async () => 
   fireEvent.click(next);
   expect(scrollBy).toHaveBeenCalledWith({ left: 384, behavior: "smooth" });
 
+  measureWidth.mockClear();
+  viewport.scrollTop = 48;
+  fireEvent.scroll(viewport);
+  viewport.scrollTop = 96;
+  fireEvent.scroll(viewport);
+  expect(measureWidth).not.toHaveBeenCalled();
+
   viewport.scrollLeft = 384;
   fireEvent.scroll(viewport);
   expect(
     await screen.findByRole("button", { name: "Ver columnas a la izquierda" }),
   ).toBeVisible();
+  measureWidth.mockReturnValue(480);
+  fireEvent(window, new Event("resize"));
+  expect(
+    screen.queryByRole("button", { name: "Ver columnas a la derecha" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Ver columnas a la izquierda" }),
+  ).toBeNull();
 });
 
 it("explains how to recover after hiding every table column", async () => {
@@ -3025,7 +3219,7 @@ it("explains how to recover after hiding every table column", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   fireEvent.click(
     within(panel).getByRole("button", { name: "Ocultar todas las columnas" }),
   );
@@ -3149,7 +3343,7 @@ it("lists custom views and deletes them from the configuration drawer", async ()
   expect(await screen.findByRole("button", { name: "Test" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Configurar vista" }));
 
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   expect(
     within(panel).getByRole("heading", { name: "Mis vistas" }),
   ).toBeVisible();
@@ -3203,7 +3397,7 @@ it("opens a searchable table-column panel and restores the default selection", a
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
 
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   expect(within(panel).getByText("4 de 4 columnas visibles")).toBeVisible();
   expect(
     within(panel).getByRole("searchbox", { name: "Buscar columna" }),
@@ -3292,7 +3486,7 @@ it("applies aliases, visibility and drag order to the current table only", async
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
 
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   fireEvent.change(
     within(panel).getByRole("textbox", {
       name: "Alias de organization · displayName",
@@ -3395,7 +3589,7 @@ it("saves table aliases and restores them after reopening the records view", asy
   fireEvent.click(
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
   const save = within(panel).getByRole("button", { name: "Guardar cambios" });
   expect(save).toBeDisabled();
   fireEvent.change(
@@ -3509,7 +3703,7 @@ it.each(["conflict", "committed", "unchanged", "legacy"] as const)(
       fireEvent.click(
         await screen.findByRole("button", { name: "Configurar vista" }),
       );
-      const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+      const panel = await findViewConfigPanel();
       const alias = within(panel).getByRole("textbox", {
         name: "Alias de organization · displayName",
       });
@@ -3635,9 +3829,30 @@ it("shows a per-row delete action for collections that allow deletion", async ()
   const records = await screen.findByRole("region", {
     name: "Registros de Perfiles de agencia",
   });
+  const button = within(records).getByRole("button", {
+    name: "Eliminar Savia",
+  });
+  expect(button).toHaveAccessibleDescription("Mover a papelera");
   expect(
-    within(records).getByRole("button", { name: "Eliminar Savia" }),
-  ).toBeVisible();
+    records.querySelector('tbody [data-slot="tooltip-trigger"]'),
+  ).toBeNull();
+  // JSDOM has no layout. Floating UI hides detached anchors in a zero-size
+  // viewport. Assert mount identity here and check visibility in Chromium.
+  fireEvent.pointerOver(button, { pointerType: "mouse" });
+  const pointerHint = await screen.findByRole("tooltip", { hidden: true });
+  expect(pointerHint).toHaveTextContent("Mover a papelera");
+  fireEvent.pointerOut(button);
+  expect(pointerHint).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Tab" });
+  act(() => button.focus());
+  const keyboardHint = await screen.findByRole("tooltip", { hidden: true });
+  expect(keyboardHint).toHaveTextContent("Mover a papelera");
+  expect(button).toHaveFocus();
+  fireEvent.scroll(records);
+  expect(keyboardHint).toBeInTheDocument();
+  fireEvent.keyDown(button, { key: "Escape" });
+  await waitFor(() => expect(keyboardHint).not.toBeInTheDocument());
+  expect(button).toHaveFocus();
 });
 
 it("hides per-row delete when the collection does not allow deletion", async () => {
@@ -4578,6 +4793,33 @@ it("does not offer bulk delete for collections without delete capability", async
   ).not.toBeInTheDocument();
 });
 
+it("opens source-form settings directly without mounting the table controls", async () => {
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [sourceAgencyProfiles] });
+    return Response.json({ data: [], total: 0, default: null });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 0,
+    businessSetupEnabled: false,
+    transport,
+  });
+  render(
+    <Root
+      embedded
+      search="object=agency_profiles&view=records&configure=form"
+    />,
+  );
+  const panel = await findViewConfigPanel();
+  expect(
+    await within(panel).findByRole("radio", { name: "Una columna" }),
+  ).toBeChecked();
+  expect(panel.querySelector(".view-column-item")).toBeNull();
+  fireEvent.click(within(panel).getByRole("tab", { name: "Tabla" }));
+  expect(panel.querySelectorAll(".view-column-item")).toHaveLength(4);
+});
+
 it("saves source-form column layout from the records configuration drawer", async () => {
   let savedObject: Record<string, unknown> | null = null;
   const transport = vi.fn(async (path: string, init?: RequestInit) => {
@@ -4616,7 +4858,11 @@ it("saves source-form column layout from the records configuration drawer", asyn
   fireEvent.click(
     await screen.findByRole("button", { name: "Configurar vista" }),
   );
-  const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+  const panel = await findViewConfigPanel();
+  const search = within(panel).getByRole("searchbox", {
+    name: "Buscar columna",
+  });
+  fireEvent.change(search, { target: { value: "email" } });
   fireEvent.click(within(panel).getByRole("tab", { name: "Formulario" }));
   expect(
     within(panel).queryByRole("combobox", {
@@ -4634,6 +4880,18 @@ it("saves source-form column layout from the records configuration drawer", asyn
   expect(within(panel).getByTestId("form-layout-preview-2")).toBeVisible();
   fireEvent.click(twoColumns);
   expect(twoColumns).toBeChecked();
+  expect(
+    panel.querySelectorAll(".view-config-columns, .view-config-advanced"),
+  ).toHaveLength(0);
+  fireEvent.click(within(panel).getByRole("tab", { name: "Tabla" }));
+  expect(
+    within(panel).getByRole("searchbox", { name: "Buscar columna" }),
+  ).toHaveValue("email");
+  fireEvent.click(within(panel).getByRole("tab", { name: "Formulario" }));
+  expect(
+    await within(panel).findByRole("radio", { name: "Dos columnas" }),
+  ).toBeChecked();
+
   fireEvent.click(
     within(panel).getByRole("button", { name: "Guardar cambios" }),
   );
@@ -4726,7 +4984,7 @@ it.each(["clean", "background", "conflict", "committed", "unchanged"] as const)(
       fireEvent.click(
         await screen.findByRole("button", { name: "Configurar vista" }),
       );
-      const panel = screen.getByRole("dialog", { name: "Configurar vista" });
+      const panel = await findViewConfigPanel();
       fireEvent.click(within(panel).getByRole("tab", { name: "Formulario" }));
       const twoColumns = await within(panel).findByRole("radio", {
         name: "Dos columnas",
@@ -5455,4 +5713,51 @@ it("does not submit or acknowledge a visibility change after the workspace switc
   expect(
     screen.getByRole("switch", { name: `Desactivar ${object.label}` }),
   ).toHaveAttribute("aria-checked", "true");
+});
+
+it("builds the ordered public screen picker when leaving a record list", async () => {
+  const first = {
+    name: "alpha",
+    label: "Alpha",
+    config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+  };
+  const second = { ...first, name: "beta", label: "Beta" };
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({ data: [second, sourceAgencyProfiles, first] });
+    if (path === "/api/views/beta")
+      return Response.json({ data: [], default: null });
+    if (path.startsWith("/api/records/beta"))
+      return Response.json({
+        data: [{ id: "r1", name: "Selected record" }],
+        total: 1,
+      });
+    return Response.json({ data: {} });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 42, transport });
+  const client = createStudioQueryClient();
+  const route = (view: string) => (
+    <Root embedded queryClient={client} search={`object=beta&view=${view}`} />
+  );
+  const root = render(route("records"));
+  const open = await screen.findByRole(
+    "button",
+    { name: "Abrir Selected record" },
+    studioViewWait,
+  );
+  expect(open).toHaveClass("record-name");
+  expect(open.parentElement?.tagName).toBe("TD");
+  expect(screen.queryByLabelText("Pantalla a configurar")).toBeNull();
+  root.rerender(route("screen-public-link"));
+  const picker = await screen.findByLabelText(
+    "Pantalla a configurar",
+    {},
+    studioViewWait,
+  );
+  expect(picker).toHaveValue("beta");
+  expect(
+    within(picker)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Alpha", "Beta"]);
 });

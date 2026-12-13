@@ -562,6 +562,55 @@ function roleFor(row: PageRow, principalId: string): PageRole | null {
   return row.owner_id === principalId ? "owner" : null;
 }
 
+export function preparePageList(
+  db: D1Database,
+  tenantId: number,
+  principalId: string,
+  query: string,
+) {
+  const needle = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
+  // Bound each ordered input before merging. CROSS JOIN keeps SQLite on
+  // the principal's grants first, then the pages_root index, even without
+  // ANALYZE statistics. Ownership takes precedence over a redundant grant.
+  return db
+    .prepare(
+      `WITH owned AS (
+      SELECT id,updated_at,'owner' AS actor_role FROM pages
+      WHERE tenant_id=? AND owner_id=? AND (?='' OR title LIKE ? ESCAPE '\\' OR search_text LIKE ? ESCAPE '\\')
+      ORDER BY updated_at DESC LIMIT 200
+     ), shared_pages AS (
+      SELECT p.id,p.updated_at,s.role AS actor_role FROM page_shares s
+      JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1
+      JOIN identity_principal i ON i.id=s.principal_id AND i.is_active=1
+      JOIN tenants t ON t.id=s.tenant_id AND t.is_active=1
+      CROSS JOIN pages p
+      WHERE p.root_id=s.root_id AND p.tenant_id=s.tenant_id AND p.owner_id<>s.principal_id
+        AND s.principal_id=? AND s.tenant_id=?
+        AND (?='' OR p.title LIKE ? ESCAPE '\\' OR p.search_text LIKE ? ESCAPE '\\')
+      ORDER BY p.updated_at DESC LIMIT 200
+     ), visible AS (
+      SELECT * FROM owned UNION ALL SELECT * FROM shared_pages ORDER BY updated_at DESC LIMIT 200
+     )
+     SELECT p.id,p.parent_id,p.root_id,p.title,p.kind,p.version,p.updated_at,p.owner_id,p.binding_json,
+      CASE WHEN ?='' THEN '' ELSE p.search_text END AS search_text,
+      v.actor_role, EXISTS(SELECT 1 FROM page_shares s WHERE s.root_id=p.root_id) AS is_shared
+      FROM visible v JOIN pages p ON p.id=v.id ORDER BY v.updated_at DESC`,
+    )
+    .bind(
+      tenantId,
+      principalId,
+      query.trim(),
+      needle,
+      needle,
+      principalId,
+      tenantId,
+      query.trim(),
+      needle,
+      needle,
+      query.trim(),
+    );
+}
+
 export class PagesService {
   constructor(
     private readonly db: D1Database,
@@ -643,41 +692,26 @@ export class PagesService {
 
   async list(query: string) {
     const tenantId = await this.tenant();
-    const needle = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
-    const rows = await this.db
-      .prepare(
-        `SELECT p.id,p.parent_id,p.root_id,p.title,p.kind,p.version,p.updated_at,p.owner_id,p.binding_json,
-      CASE WHEN ?='' THEN '' ELSE p.search_text END AS search_text,
-      CASE WHEN p.owner_id=? THEN 'owner' ELSE COALESCE((SELECT s.role FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN identity_principal i ON i.id=s.principal_id AND i.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=? AND s.tenant_id=p.tenant_id),'reader') END AS actor_role, EXISTS(SELECT 1 FROM page_shares shared WHERE shared.root_id=p.root_id) AS is_shared FROM pages p WHERE p.tenant_id=? AND
-      (p.owner_id=? OR EXISTS (SELECT 1 FROM page_shares s JOIN identity_tenant_membership m ON m.principal_id=s.principal_id AND m.tenant_id=s.tenant_id AND m.is_active=1 JOIN identity_principal i ON i.id=s.principal_id AND i.is_active=1 JOIN tenants t ON t.id=s.tenant_id AND t.is_active=1 WHERE s.root_id=p.root_id AND s.principal_id=? AND s.tenant_id=p.tenant_id)) AND
-      (?='' OR p.title LIKE ? ESCAPE '\\' OR p.search_text LIKE ? ESCAPE '\\') ORDER BY p.updated_at DESC LIMIT 200`,
-      )
-      .bind(
-        query.trim(),
-        this.actor.principal.id,
-        this.actor.principal.id,
-        tenantId,
-        this.actor.principal.id,
-        this.actor.principal.id,
-        query.trim(),
-        needle,
-        needle,
-      )
-      .all<
-        Pick<
-          PageRow,
-          | "id"
-          | "parent_id"
-          | "root_id"
-          | "title"
-          | "kind"
-          | "version"
-          | "updated_at"
-          | "owner_id"
-          | "binding_json"
-          | "search_text"
-        > & { actor_role: PageRole; is_shared: number }
-      >();
+    const rows = await preparePageList(
+      this.db,
+      tenantId,
+      this.actor.principal.id,
+      query,
+    ).all<
+      Pick<
+        PageRow,
+        | "id"
+        | "parent_id"
+        | "root_id"
+        | "title"
+        | "kind"
+        | "version"
+        | "updated_at"
+        | "owner_id"
+        | "binding_json"
+        | "search_text"
+      > & { actor_role: PageRole; is_shared: number }
+    >();
     return (rows.results ?? []).map((row) => {
       const summary = {
         id: row.id,

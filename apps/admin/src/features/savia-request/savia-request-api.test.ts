@@ -40,6 +40,20 @@ describe("createSaviaRequestApi", () => {
     ).toBe("Bearer access-token");
   });
 
+  it("requests the initial detail only on the scoped opening call", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ flows: [], first: null }));
+    const api = createSaviaRequestApi(createClient(fetcher), {
+      tenant: "tenant:101",
+    });
+    await expect(api.openFlows()).resolves.toEqual({ flows: [], first: null });
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://admin.test/v1/savia-request/api/flows?include=first&tenant=tenant%3A101",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
   it("sends every write operation to its matching proxy endpoint", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

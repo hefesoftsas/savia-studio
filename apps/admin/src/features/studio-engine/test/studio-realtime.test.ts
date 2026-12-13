@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
-import { afterEach, expect, it } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   invalidateStudioRealtimeEvent,
   studioRealtimeQueryKeys,
@@ -48,7 +48,8 @@ it("invalidates only the affected Studio record detail and keeps other collectio
     client.getQueryState(["record-detail", "accounts", "42", 1])?.isInvalidated,
   ).toBe(false);
   expect(
-    client.getQueryState(["summary", "requests", "hubspot-total"])?.isInvalidated,
+    client.getQueryState(["summary", "requests", "hubspot-total"])
+      ?.isInvalidated,
   ).toBe(true);
   client.clear();
 });
@@ -113,4 +114,29 @@ it("invalidates each CRM provider discovery cache when sources change", async ()
       client.getQueryState(["crm-workspace", provider, "/t/3"])?.isInvalidated,
     ).toBe(true);
   client.clear();
+});
+
+it("refetches each active detail only once when a record hint matches multiple prefixes", async () => {
+  const client = new QueryClient();
+  const queryKey = ["record-detail", "requests", "42", 1];
+  client.setQueryData(queryKey, "previous");
+  const queryFn = vi.fn(async () => "updated");
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn,
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await invalidateStudioRealtimeEvent(client, {
+      topic: "records",
+      collection: "requests",
+      id: "42",
+    });
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(queryKey)).toBe("updated");
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });

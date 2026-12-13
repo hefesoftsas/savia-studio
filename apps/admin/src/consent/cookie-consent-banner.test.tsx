@@ -67,11 +67,11 @@ describe("CookieConsentBanner", () => {
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 
-  it("saves custom preferences from the preferences dialog", () => {
+  it("saves custom preferences from the preferences dialog", async () => {
     renderBanner();
 
     fireEvent.click(screen.getByRole("button", { name: /Preferencias/i }));
-    fireEvent.click(screen.getByLabelText(/analíticas/i));
+    fireEvent.click(await screen.findByLabelText(/analíticas/i));
     fireEvent.click(
       screen.getByRole("button", { name: /Guardar preferencias/i }),
     );
@@ -81,6 +81,26 @@ describe("CookieConsentBanner", () => {
       marketing: false,
     });
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("keeps unsaved choices local when the preferences dialog closes", async () => {
+    renderBanner();
+    const open = screen.getByRole("button", { name: /Preferencias/i });
+    fireEvent.focus(open);
+    fireEvent.pointerEnter(open);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByLabelText(/marketing/i));
+    fireEvent.click(screen.getByRole("button", { name: /Cancelar/i }));
+    expect(getCookieConsent()).toBeNull();
+    fireEvent.click(open);
+    expect(screen.getByLabelText(/marketing/i)).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /Cancelar/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Solo esenciales/i }));
+    expect(getCookieConsent()?.optional).toEqual({
+      analytics: false,
+      marketing: false,
+    });
   });
 
   it("renders nothing when a valid consent is already stored", () => {

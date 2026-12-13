@@ -21,6 +21,18 @@ describe("studio-query-cache", () => {
     expect(second).toBe(first);
   });
 
+  it("drops records and bootstrap state when the replica scope changes", () => {
+    const owner = "env|user-1";
+    const previous = getStudioQueryClient("crm", owner, "scope-a");
+    previous.setQueryData(["records"], ["old"]);
+    markStudioBootstrapped("crm", owner);
+    const current = getStudioQueryClient("crm", owner, "scope-b");
+    expect(current).not.toBe(previous);
+    expect(previous.getQueryData(["records"])).toBeUndefined();
+    expect(current.getQueryData(["records"])).toBeUndefined();
+    expect(isStudioBootstrapped("crm", owner)).toBe(false);
+  });
+
   it("isolates tenants", () => {
     const crm = getStudioQueryClient("crm", "env|user-1");
     const ops = getStudioQueryClient("ops", "env|user-1");

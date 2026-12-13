@@ -1,3 +1,4 @@
+import "./native-flows-catalog.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import useSWRInfinite from "swr/infinite";
 import type { SWRInfiniteKeyLoader } from "swr/infinite";
@@ -125,7 +126,11 @@ function NativeFlowsCatalogForOrganization({
   };
 
   return (
-    <section className="native-catalog" aria-labelledby="native-flows-title">
+    <section
+      tabIndex={0}
+      className="native-catalog"
+      aria-labelledby="native-flows-title"
+    >
       <div className="native-catalog-heading">
         <div className="native-catalog-icon" aria-hidden="true">
           <WorkflowIcon size={18} />

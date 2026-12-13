@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { openLocalStore, type LocalStore } from "./store";
 import { syncOnce } from "./sync";
 let store: LocalStore;
@@ -436,6 +436,303 @@ it("exposes background failures and activity, retains queued edits, and persists
     } finally {
       reopened.close();
     }
+  } finally {
+    release();
+    coordinator.stop();
+    if (original) Object.defineProperty(navigator, "locks", original);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+it("yields a background pull to a new write and resumes from the committed cursor", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+  let chain = Promise.resolve();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (
+        _name: string,
+        _options: unknown,
+        callback: (lock: object) => Promise<void>,
+      ) => {
+        const next = chain.then(() => callback({}));
+        chain = next.catch(() => undefined);
+        return next;
+      },
+    },
+  });
+  const collections = ["archive", "people"].map((name) => ({
+    name,
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+  }));
+  await store.refreshManifest(collections);
+  await store.applyPull("people", {
+    documents: [],
+    cursor: "current",
+    hasMore: false,
+  });
+  const { createSyncCoordinator } = await import("./sync");
+  let releaseRead!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let finish!: () => void;
+  const resumed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const events: string[] = [];
+  const coordinator = createSyncCoordinator(store, async (path, init) => {
+    if (path.endsWith("manifest")) return Response.json({ collections });
+    if (path.includes("push/people")) {
+      events.push("push");
+      return Response.json({
+        data: { id: "draft", name: "Edited", _version: 1 },
+      });
+    }
+    if (path.includes("pull/archive")) {
+      if (!path.includes("cursor="))
+        return Response.json({
+          documents: [],
+          cursor: "checkpoint",
+          hasMore: true,
+        });
+      expect(path).toContain("cursor=checkpoint");
+      if (!events.length) {
+        events.push("pull");
+        releaseRead();
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              events.push("aborted");
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          ),
+        );
+      }
+      events.push("resumed");
+      finish();
+    }
+    return Response.json({ documents: [], cursor: "done", hasMore: false });
+  });
+  try {
+    coordinator.start();
+    await reading;
+    await store.mutate("people", "create", "draft", { name: "Edited" });
+    await resumed;
+    expect(events).toEqual(["pull", "aborted", "push", "resumed"]);
+    expect(await store.db.outbox.count()).toBe(0);
+    expect((await store.get("people", "draft"))?._version).toBe(1);
+  } finally {
+    coordinator.stop();
+    await chain;
+    if (original) Object.defineProperty(navigator, "locks", original);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+it("shortens only initial automatic pulls during local edits and resumes from the same cursor", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const collection = {
+    name: "people",
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+    latestSequence: 100,
+  };
+  let now = 100;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const requests: string[] = [];
+  const network = async (path: string) => {
+    if (path.endsWith("/manifest"))
+      return Response.json({ collections: [collection] });
+    requests.push(path);
+    if (requests.length === 1) store.noteRecordEdit();
+    if (requests.length === 2) now += 2000;
+    return Response.json({
+      documents: [],
+      cursor: String(requests.length),
+      hasMore: requests.length < 3,
+    });
+  };
+  try {
+    await syncOnce(store, network);
+    expect(requests).toEqual([
+      "/api/local-sync/pull/people?limit=250",
+      "/api/local-sync/pull/people?limit=50&cursor=1",
+      "/api/local-sync/pull/people?limit=250&cursor=2",
+    ]);
+    store.noteRecordEdit();
+    await syncOnce(store, network, undefined, "people");
+    expect(requests.at(-1)).toBe(
+      "/api/local-sync/pull/people?limit=250&cursor=3",
+    );
+    await syncOnce(store, network);
+    expect(requests.at(-1)).toBe(
+      "/api/local-sync/pull/people?limit=250&cursor=4",
+    );
+    await store.db.syncState.update("people", { hydrated: false });
+    await syncOnce(store, network, undefined, "people");
+    expect(requests.at(-1)).toBe(
+      "/api/local-sync/pull/people?limit=250&cursor=5",
+    );
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("checks a current workspace without per-collection outbox and cursor transactions", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const collections = Array.from({ length: 100 }, (_, i) => ({
+    name: "items_" + i,
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+    latestSequence: 42,
+  }));
+  const cursor = btoa(JSON.stringify({ sequence: 42 }));
+  await store.refreshManifest(collections);
+  await store.db.syncState.bulkPut(
+    collections.map(({ name }) => ({
+      collection: name,
+      hydrated: true,
+      cursor,
+    })),
+  );
+  const queueReads = vi.spyOn(store.db.outbox, "where");
+  const cursorReads = vi.spyOn(store.db.syncState, "get");
+  const transport = vi.fn(async (path: string) => {
+    if (path.endsWith("/manifest")) return Response.json({ collections });
+    throw new Error("Unexpected pull");
+  });
+  await syncOnce(store, transport);
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(queueReads).not.toHaveBeenCalled();
+  expect(
+    cursorReads.mock.calls.filter(([key]) => String(key).startsWith("items_")),
+  ).toHaveLength(0);
+});
+
+it("pulls only missing, partial or stale collections from a mixed workspace", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const collections = ["current", "partial", "missing", "stale", "remote"].map(
+    (name) => ({
+      name,
+      object: { config: { fields: {} } } as never,
+      capability:
+        name === "remote" ? ("remote" as const) : ("read-write" as const),
+      schemaVersion: 1,
+      latestSequence: 42,
+    }),
+  );
+  await store.refreshManifest(collections);
+  const cursor = (sequence: number) => btoa(JSON.stringify({ sequence }));
+  await store.db.syncState.bulkPut([
+    { collection: "current", hydrated: true, cursor: cursor(42) },
+    { collection: "partial", hydrated: false, cursor: cursor(42) },
+    { collection: "stale", hydrated: true, cursor: cursor(41) },
+  ]);
+  const pulls: string[] = [];
+  const network = async (path: string) => {
+    if (path.endsWith("/manifest")) return Response.json({ collections });
+    pulls.push(path);
+    return Response.json({ documents: [], hasMore: false, cursor: cursor(42) });
+  };
+  await syncOnce(store, network);
+  await syncOnce(store, network);
+  expect(pulls).toEqual([
+    `/api/local-sync/pull/partial?limit=250&cursor=${encodeURIComponent(cursor(42))}`,
+    "/api/local-sync/pull/missing?limit=250",
+    `/api/local-sync/pull/stale?limit=250&cursor=${encodeURIComponent(cursor(41))}`,
+  ]);
+});
+
+it("pushes an edit committed during a foreground refresh as soon as its lock is free", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const definition = {
+    name: "people",
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+    latestSequence: 2,
+  };
+  await store.refreshManifest([definition]);
+  await store.applyPull("people", {
+    documents: [],
+    cursor: "first",
+    hasMore: false,
+  });
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+  let locked = false;
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: async (
+        _key: string,
+        _options: unknown,
+        callback: (lock: object) => Promise<void>,
+      ) => {
+        expect(locked).toBe(false);
+        locked = true;
+        try {
+          await callback({});
+        } finally {
+          locked = false;
+        }
+      },
+    },
+  });
+  const { createSyncCoordinator } = await import("./sync");
+  let reading!: () => void;
+  const started = new Promise<void>((resolve) => {
+    reading = resolve;
+  });
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pulls = 0;
+  const pushes: string[] = [];
+  const coordinator = createSyncCoordinator(store, async (path, init) => {
+    if (path.endsWith("/manifest"))
+      return Response.json({ collections: [definition] });
+    if (path.includes("/push/")) {
+      pushes.push(JSON.parse(String(init?.body)).mutationId);
+      return Response.json({
+        data: { id: "new", name: "During refresh", _version: 1 },
+      });
+    }
+    if (++pulls === 1) {
+      reading();
+      await barrier;
+    }
+    return Response.json({ documents: [], cursor: "next", hasMore: false });
+  });
+  try {
+    coordinator.start();
+    const refresh = coordinator.syncNow(undefined, true);
+    await started;
+    const { mutationId } = await store.mutateWithReceipt(
+      "people",
+      "create",
+      "new",
+      { name: "During refresh" },
+    );
+    coordinator.requestSync();
+    // Let the immediate wake-up run while the foreground pull owns the lock.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(pushes).toEqual([]);
+    release();
+    await refresh;
+    await vi.waitFor(async () => {
+      expect(pushes).toEqual([mutationId]);
+      expect(await store.db.outbox.count()).toBe(0);
+      expect(locked).toBe(false);
+    });
   } finally {
     release();
     coordinator.stop();

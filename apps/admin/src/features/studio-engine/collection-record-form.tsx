@@ -469,6 +469,17 @@ function ManualRelationsForm(props: DynamicFormProps) {
     }
   }
   const error = definitions.error ?? existing.error;
+  function refreshRelationQueries() {
+    // Persisting the record and its links is the user's save operation. Query
+    // refreshes are follow-up work and should not keep the form locked or turn
+    // a successful write into an apparent failure.
+    void client
+      .invalidateQueries({ queryKey: ["record-links"] })
+      .catch(() => undefined);
+    void client
+      .invalidateQueries({ queryKey: ["record-link-form"] })
+      .catch(() => undefined);
+  }
   const uploadTemporary = props.onUploadTemporaryAttachment;
   async function confirmPendingReceipt(allowUnconfirmedRetry = false) {
     const pending = pendingReceipt.current;
@@ -716,8 +727,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
         if (firstSave) await draft.current?.clear();
         setRestored(false);
         setDirty(false);
-        await client.invalidateQueries({ queryKey: ["record-links"] });
-        await client.invalidateQueries({ queryKey: ["record-link-form"] });
+        refreshRelationQueries();
         return saved;
       }
       const target = savedRecord.current ?? previous;
@@ -762,8 +772,7 @@ function ManualRelationsForm(props: DynamicFormProps) {
           };
         }
       }
-      await client.invalidateQueries({ queryKey: ["record-links"] });
-      await client.invalidateQueries({ queryKey: ["record-link-form"] });
+      refreshRelationQueries();
       return saved;
     } catch (error) {
       if (receiptRequest && pendingReceipt.current === receiptRequest) {

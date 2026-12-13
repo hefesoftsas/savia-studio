@@ -1,3 +1,4 @@
+import { initialOfficeRead, initialPagesRead } from "./initial-office";
 import type { UserIdentity } from "ra-core";
 import { isAllowedTenantOrigin } from "@savia/tenant-host";
 import {
@@ -5,7 +6,7 @@ import {
   type AdminResume,
 } from "@savia/tenant-host/admin-resume";
 import { adminAuthorizeUrl } from "./admin-authorize-url";
-import { getSessionGeneration, rotateSessionScope } from "./session-scope";
+import { getSessionGeneration, rotateSessionScope } from "./session-generation";
 import { isOfflineError } from "../offline/offline-error";
 import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "../api/request-timeout";
 import { OAuthCallbackError } from "./auth-session";
@@ -167,6 +168,18 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private initialRefresh: Promise<void> | null = null;
 
+  private initialPages?: ReturnType<typeof initialPagesRead>;
+  private initialOffice?: ReturnType<typeof initialOfficeRead>;
+
+  private startupProof?: {
+    pages: ReturnType<typeof initialPagesRead>;
+    office: ReturnType<typeof initialOfficeRead>;
+    scope: string;
+    generation: number;
+    startedAt: number;
+    response: Promise<Response>;
+  };
+
   private authenticationRequests = new AbortController();
 
   private refreshAllowed = true;
@@ -212,6 +225,7 @@ export class BetterAuthOAuthSession implements AuthSession {
     this.navigation = settings.navigation ?? defaultNavigation();
     if (typeof window !== "undefined") {
       window.addEventListener("savia:identity-changed", () => {
+        this.startupProof = undefined;
         this.identityPromise = null;
         this.identitySettled = false;
         this.avatarPromise = null;
@@ -260,6 +274,7 @@ export class BetterAuthOAuthSession implements AuthSession {
     this.callbackPromise = null;
     this.refreshPromise = null;
     this.initialRefresh = null;
+    this.startupProof = undefined;
     this.identityPromise = null;
     this.identitySettled = false;
     this.avatarPromise = null;
@@ -285,11 +300,70 @@ export class BetterAuthOAuthSession implements AuthSession {
     return await callbackPromise;
   }
 
-  async prepareInitialRefresh(): Promise<void> {
+  async prepareInitialRefresh(
+    readScope?: () => Promise<string | undefined>,
+    onIdentityResponse?: () => void,
+  ): Promise<void> {
     if (!this.refreshAllowed || this.accessToken || this.isOAuthCallbackUrl())
       return;
+    const generation = getSessionGeneration();
+    const office = initialOfficeRead(this.settings.apiUrl);
+    const pages = initialPagesRead(this.settings.apiUrl);
     this.initialRefresh ??= this.refreshAccessToken();
+    const scopeRead = readScope?.().catch(() => undefined);
     await this.initialRefresh;
+    const scope = await scopeRead;
+    if (
+      !scope ||
+      !this.accessToken ||
+      this.identityPromise ||
+      this.startupProof ||
+      generation !== getSessionGeneration() ||
+      this.accessTokenExpiresAt <= Date.now() + 30_000
+    )
+      return;
+    // Start the first online verification, never a lease write. The regular
+    // renewal still checks the owner and commits through the IDB transaction.
+    const startedAt = Date.now();
+    const response = this.requestIdentity(this.accessToken);
+    const proof = { scope, generation, startedAt, response, office, pages };
+    this.startupProof = proof;
+    // Preserve failures for the normal auth / offline recovery path.
+    const signal = this.authenticationRequests.signal;
+    void response
+      .then((result) => {
+        if (
+          result.ok &&
+          !signal.aborted &&
+          generation === getSessionGeneration()
+        ) {
+          onIdentityResponse?.();
+          if (this.startupProof === proof && this.accessToken) {
+            void office?.start(this.fetcher, this.accessToken);
+            if (pages) {
+              // Inspect a copy only. The normal lease renewal must still verify
+              // and consume the original identity before any summary is used.
+              const member = result
+                .clone()
+                .json()
+                .then(
+                  ({ data }) =>
+                    this.scopes.has("savia.api.read") &&
+                    data?.attributes?.isActive === true &&
+                    typeof data.id === "string" &&
+                    typeof data.attributes.displayName === "string" &&
+                    Array.isArray(data.attributes.globalRoles) &&
+                    data.attributes.globalRoles.length === 0 &&
+                    activeMemberships(data).length === 1,
+                )
+                .catch(() => false);
+              void pages.start(this.fetcher, this.accessToken, member);
+            }
+          }
+        }
+      })
+      .catch(() => undefined);
+    void this.sessionAvatar();
   }
 
   async getAccessToken(): Promise<string | null> {
@@ -386,9 +460,41 @@ export class BetterAuthOAuthSession implements AuthSession {
     await this.requireAccessToken();
   }
 
-  /** Fresh server proof for offline lease renewal; never use a settled identity cache. */
-  async verifySession(): Promise<void> {
+  takeInitialPagesAvailability() {
+    const pages = this.initialPages;
+    this.initialPages = undefined;
+    return pages?.take();
+  }
+
+  takeInitialOfficeAvailability(): boolean | undefined {
+    const office = this.initialOffice;
+    this.initialOffice = undefined;
+    return office?.take();
+  }
+
+  /** Only the first renewal can claim its own early server request. */
+  async verifySession(scope?: string): Promise<void> {
     const token = await this.requireAccessToken();
+    this.initialOffice = undefined;
+    this.initialPages = undefined;
+    const proof = this.startupProof;
+    this.startupProof = undefined;
+    if (
+      proof &&
+      !this.identityPromise &&
+      proof.scope === scope &&
+      proof.generation === getSessionGeneration()
+    ) {
+      const age = Date.now() - proof.startedAt;
+      if (age >= 0 && age < 5_000) {
+        await this.saviaIdentity(token, proof.response);
+        if (token === this.accessToken) {
+          this.initialOffice = proof.office;
+          this.initialPages = proof.pages;
+        }
+        return;
+      }
+    }
     if (this.identitySettled) {
       this.identityPromise = null;
       this.identitySettled = false;
@@ -532,6 +638,9 @@ export class BetterAuthOAuthSession implements AuthSession {
     scopes: Set<string>;
   }): void {
     if (this.accessToken !== token.accessToken) {
+      this.initialOffice = undefined;
+      this.initialPages = undefined;
+      this.startupProof = undefined;
       this.identityPromise = null;
       this.identitySettled = false;
       this.avatarPromise = null;
@@ -589,21 +698,25 @@ export class BetterAuthOAuthSession implements AuthSession {
     return this.avatarPromise;
   }
 
-  private async saviaIdentity(accessToken: string): Promise<SaviaIdentity> {
+  private requestIdentity(accessToken: string) {
+    return this.fetcher(requestUrl(this.settings.apiUrl, "/v1/identity/me"), {
+      method: "GET",
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+  }
+
+  private async saviaIdentity(
+    accessToken: string,
+    startupResponse?: Promise<Response>,
+  ): Promise<SaviaIdentity> {
     if (!this.identityPromise) {
       const requestGeneration = getSessionGeneration();
       this.identitySettled = false;
-      const pending = this.fetcher(
-        requestUrl(this.settings.apiUrl, "/v1/identity/me"),
-        {
-          method: "GET",
-          credentials: "include",
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${accessToken}`,
-          },
-        },
-      )
+      const pending = (startupResponse ?? this.requestIdentity(accessToken))
         .then(async (response): Promise<SaviaIdentity> => {
           if (!response.ok)
             throw Object.assign(new Error(await responseMessage(response)), {

@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { uiMessages } from "@/i18n/locales/ui";
+import { paginationMessages } from "@/i18n/locales/pagination";
 import * as React from "react";
 import {
   ChevronLeftIcon,
@@ -12,7 +12,7 @@ import type { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button";
 
 function Pagination({ className, ...props }: React.ComponentProps<"nav">) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(paginationMessages);
   return (
     <nav
       role="navigation"
@@ -73,7 +73,7 @@ function PaginationPrevious({
   className,
   ...props
 }: React.ComponentProps<typeof PaginationLink>) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(paginationMessages);
   return (
     <PaginationLink
       aria-label={t("Go to previous page")}
@@ -91,7 +91,7 @@ function PaginationNext({
   className,
   ...props
 }: React.ComponentProps<typeof PaginationLink>) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(paginationMessages);
   return (
     <PaginationLink
       aria-label={t("Go to next page")}
@@ -109,7 +109,7 @@ function PaginationEllipsis({
   className,
   ...props
 }: React.ComponentProps<"span">) {
-  const t = useMessages(uiMessages);
+  const t = useMessages(paginationMessages);
   return (
     <span
       aria-hidden

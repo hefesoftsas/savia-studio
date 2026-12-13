@@ -1,36 +1,39 @@
 import { z } from "zod";
 
-export const menuBlockSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("ungrouped"),
-    screens: z.array(z.string().min(1).max(300)),
-  }),
-  z.object({
-    kind: z.literal("section"),
-    id: z.string().min(1).max(48),
-    label: z.string().trim().min(1).max(80),
-    screens: z.array(z.string().min(1).max(300)),
-  }),
-]);
+export const menuBlockSchema = /* @__PURE__ */ (() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("ungrouped"),
+      screens: z.array(z.string().min(1).max(300)),
+    }),
+    z.object({
+      kind: z.literal("section"),
+      id: z.string().min(1).max(48),
+      label: z.string().trim().min(1).max(80),
+      screens: z.array(z.string().min(1).max(300)),
+    }),
+  ]))();
 
-export const screenMenuLayoutSchema = z.object({
-  version: z.literal(1),
-  blocks: z.array(menuBlockSchema),
-});
+export const screenMenuLayoutSchema = /* @__PURE__ */ (() =>
+  z.object({
+    version: z.literal(1),
+    blocks: z.array(menuBlockSchema),
+  }))();
 
-const legacyScreenMenuLayoutSchema = z.object({
-  version: z.literal(1),
-  entries: z.array(
-    z.discriminatedUnion("kind", [
-      z.object({
-        kind: z.literal("section"),
-        id: z.string(),
-        label: z.string(),
-      }),
-      z.object({ kind: z.literal("screen"), name: z.string() }),
-    ]),
-  ),
-});
+const legacyScreenMenuLayoutSchema = /* @__PURE__ */ (() =>
+  z.object({
+    version: z.literal(1),
+    entries: z.array(
+      z.discriminatedUnion("kind", [
+        z.object({
+          kind: z.literal("section"),
+          id: z.string(),
+          label: z.string(),
+        }),
+        z.object({ kind: z.literal("screen"), name: z.string() }),
+      ]),
+    ),
+  }))();
 
 export type MenuBlock = z.infer<typeof menuBlockSchema>;
 export type ScreenMenuLayout = z.infer<typeof screenMenuLayoutSchema>;
@@ -40,7 +43,11 @@ export function createMenuSectionId(): string {
 }
 
 export function normalizeMenuLayout(
-  layout: ScreenMenuLayout | z.infer<typeof legacyScreenMenuLayoutSchema> | null | undefined,
+  layout:
+    | ScreenMenuLayout
+    | z.infer<typeof legacyScreenMenuLayoutSchema>
+    | null
+    | undefined,
 ): ScreenMenuLayout | null {
   if (!layout) return null;
   const current = screenMenuLayoutSchema.safeParse(layout);
@@ -61,7 +68,8 @@ function parseLegacyEntries(
 
   const pushCurrent = () => {
     if (!current) return;
-    if (current.kind === "section" || current.screens.length) blocks.push(current);
+    if (current.kind === "section" || current.screens.length)
+      blocks.push(current);
     current = null;
   };
 
@@ -83,7 +91,9 @@ function parseLegacyEntries(
   return blocks;
 }
 
-export function defaultMenuLayout(screenNames: readonly string[]): ScreenMenuLayout {
+export function defaultMenuLayout(
+  screenNames: readonly string[],
+): ScreenMenuLayout {
   if (!screenNames.length) return { version: 1, blocks: [] };
   return {
     version: 1,
@@ -238,7 +248,8 @@ function rebuildLayoutPreservingSections(
   }
 
   const nextBlocks: MenuBlock[] = [];
-  if (ungrouped.length) nextBlocks.push({ kind: "ungrouped", screens: ungrouped });
+  if (ungrouped.length)
+    nextBlocks.push({ kind: "ungrouped", screens: ungrouped });
   for (const block of layout.blocks) {
     if (block.kind !== "section") continue;
     const section = sectionMeta.get(block.id);
@@ -285,7 +296,12 @@ export function moveScreenToSection(
     } else {
       nextBlocks = [
         ...stripped,
-        { kind: "section", id: sectionBlock.id, label: sectionBlock.label, screens: [moving] },
+        {
+          kind: "section",
+          id: sectionBlock.id,
+          label: sectionBlock.label,
+          screens: [moving],
+        },
       ];
     }
   } else {
@@ -324,7 +340,9 @@ export function moveMenuSectionBlock(
   );
   let insertAt = sectionOnly.length;
   if (beforeSectionId) {
-    const targetIndex = sectionOnly.findIndex((block) => block.id === beforeSectionId);
+    const targetIndex = sectionOnly.findIndex(
+      (block) => block.id === beforeSectionId,
+    );
     insertAt = targetIndex < 0 ? sectionOnly.length : targetIndex;
   }
   const nextSections = [...sectionOnly];
@@ -360,12 +378,16 @@ function mergeUngroupedBlocks(blocks: MenuBlock[]): MenuBlock[] {
   return merged;
 }
 
-export function hasMenuSections(layout: ScreenMenuLayout | null | undefined): boolean {
+export function hasMenuSections(
+  layout: ScreenMenuLayout | null | undefined,
+): boolean {
   return Boolean(layout?.blocks.some((block) => block.kind === "section"));
 }
 
 /** @deprecated Use getMenuBlocks instead */
-export function parseMenuBlocks(entries: readonly { kind: string }[]): MenuBlock[] {
+export function parseMenuBlocks(
+  entries: readonly { kind: string }[],
+): MenuBlock[] {
   return parseLegacyEntries(
     entries as z.infer<typeof legacyScreenMenuLayoutSchema>["entries"],
   );

@@ -15,7 +15,7 @@ import {
   isReadAccessDenied,
   isReadAuthenticationRequired,
 } from "@/queries/read-state";
-import { bookingMessages } from "./booking-messages";
+import { bookingAccessMessages } from "./booking-access-messages";
 import { isBookingPlatformHost } from "./booking-organization-link";
 import { BookingSignInRecovery } from "./booking-sign-in-recovery";
 
@@ -31,7 +31,7 @@ export function BookingWorkspacePicker({
   hostname: string;
   allowedTenantIds?: readonly number[];
 }) {
-  const t = useMessages(bookingMessages);
+  const t = useMessages(bookingAccessMessages);
   const headingId = useId();
   const sessionGeneration = useSessionGeneration();
   const { search } = useLocation();

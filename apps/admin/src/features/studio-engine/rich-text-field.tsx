@@ -1,52 +1,31 @@
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
-import { useRef, useState } from "react";
+import { recordListMessages } from "@/i18n/locales/record-list";
+import { lazy, Suspense, useRef, useState } from "react";
 import type { IFieldProps } from "@form-eng/core";
-import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
+// Keep the field readable while the renderer loads or if a chunk is
+// unavailable offline. React escapes the source, including raw HTML.
+function PlainText({ value }: { value: string }) {
+  return <span className="whitespace-pre-wrap break-words">{value}</span>;
+}
+const Markdown = lazy(() =>
+  import("./rich-text-markdown").catch(() => ({ default: PlainText })),
+);
+
 export function RichTextValue({ value }: { value: unknown }) {
+  const text = String(value ?? "");
+  if (!text.trim()) return null;
   return (
-    <div className="space-y-2 break-words [&_a]:text-primary [&_a]:underline [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_blockquote]:border-l [&_blockquote]:pl-3">
-      <ReactMarkdown
-        skipHtml
-        allowedElements={[
-          "p",
-          "strong",
-          "em",
-          "ul",
-          "ol",
-          "li",
-          "a",
-          "br",
-          "blockquote",
-          "code",
-        ]}
-        unwrapDisallowed
-        components={{
-          a: ({ href, children }) =>
-            href && /^(https?:|mailto:)/i.test(href) ? (
-              <a
-                href={href}
-                target={/^mailto:/i.test(href) ? undefined : "_blank"}
-                rel="noopener noreferrer"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
-        }}
-      >
-        {String(value ?? "")}
-      </ReactMarkdown>
-    </div>
+    <Suspense fallback={<PlainText value={text} />}>
+      <Markdown value={text} />
+    </Suspense>
   );
 }
+
 export function RichTextField(props: IFieldProps) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const ref = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);

@@ -1,4 +1,7 @@
+import { bootstrapMessages } from "./bootstrap";
+
 export const publicFormsMessages = {
+  ...bootstrapMessages,
   "Este formulario no está disponible temporalmente. Inténtalo más tarde o contacta a quien compartió el enlace.":
     [
       "Este formulario no está disponible temporalmente. Inténtalo más tarde o contacta a quien compartió el enlace.",
@@ -415,13 +418,6 @@ export const publicFormsMessages = {
       "Configure a expiração e o limite de envios acima e clique em Publicar link para compartilhá-lo.",
     ],
   Copiar: ["Copiar", "Copy", "Copiar"],
-  "Cargando…": ["Cargando…", "Loading…", "Carregando…"],
-  Idioma: ["Idioma", "Language", "Idioma"],
-  "El enlace público no es válido.": [
-    "El enlace público no es válido.",
-    "The public link is invalid.",
-    "O link público é inválido.",
-  ],
   COTIZACIONES: ["COTIZACIONES", "QUOTES", "COTAÇÕES"],
   "Cotizador por pasos": [
     "Cotizador por pasos",

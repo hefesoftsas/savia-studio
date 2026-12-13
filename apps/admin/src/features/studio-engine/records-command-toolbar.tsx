@@ -1,5 +1,5 @@
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -14,13 +14,13 @@ import {
 } from "@/components/ui/tooltip";
 import {
   Columns3,
+  FileSpreadsheet,
   ListFilter,
   LoaderCircle,
   Search,
   Table2,
   Trash2,
 } from "lucide-react";
-import MicrosoftExcel from "@thesvg/react/microsoft-excel";
 import { useEffect, useState } from "react";
 import type { CollectionCapabilities } from "./collection-capabilities";
 import {
@@ -84,7 +84,7 @@ export function RecordsCommandToolbar({
   stageOptions: Array<{ value: string; label: string }>;
   showTrash: boolean;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState(filters);
@@ -277,7 +277,7 @@ export function RecordsCommandToolbar({
                     className="size-4 motion-safe:animate-spin"
                   />
                 ) : (
-                  <MicrosoftExcel aria-hidden className="size-4" />
+                  <FileSpreadsheet aria-hidden className="size-4" />
                 )}
               </Button>
             </TooltipTrigger>

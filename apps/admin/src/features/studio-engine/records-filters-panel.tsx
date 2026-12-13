@@ -1,10 +1,13 @@
-import { resolveFieldLabel } from "@savia/studio-shared/field-labels";
+import { resolveFieldLabel } from "@savia/studio-shared/field-label-values";
 import { useAppLocale, useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plus, Trash2 } from "lucide-react";
-import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
+import {
+  fieldEntries,
+  type StudioObject,
+} from "@savia/studio-shared/record-runtime";
 
 export type RecordsFilterCondition = {
   field: string;
@@ -16,7 +19,7 @@ export type RecordsFilters = {
   conditions: RecordsFilterCondition[];
 };
 
-const FILTER_OPERATORS: Record<string, keyof typeof recordsMessages> = {
+const FILTER_OPERATORS: Record<string, keyof typeof recordListMessages> = {
   eq: "Igual",
   ne: "Diferente",
   contains: "Contiene",
@@ -43,7 +46,7 @@ export function RecordsFiltersPanel({
     value: Partial<RecordsFilterCondition>,
   ) => void;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const labelLocale = useAppLocale();
 
   const fields = fieldEntries(object);

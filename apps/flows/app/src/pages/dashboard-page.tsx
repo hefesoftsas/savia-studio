@@ -1,8 +1,4 @@
-import type {
-  CreateWorkflowRequest,
-  WorkflowRuntime,
-  WorkflowTrigger,
-} from "@savia/flows-types";
+import type { CreateWorkflowRequest } from "@savia/flows-types";
 import FileDown from "lucide-react/icons/file-down";
 import Logs from "lucide-react/icons/logs";
 import MapIcon from "lucide-react/icons/map";
@@ -25,20 +21,26 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { CreateWorkflowDialog } from "@/components/workflow/create-workflow-dialog";
-import { buildInitialTriggerNodes } from "@/components/workflow/trigger-node-mapping";
 import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
 import { useDashboard } from "@/services/dashboard-service";
-import { useNodeTypes } from "@/services/type-service";
-import { createWorkflow, useWorkflows } from "@/services/workflow-service";
+import { createWorkflow, useWorkflows } from "@/services/workflow-catalog";
+
+import {
+  getLoadedWorkflowsPage,
+  loadWorkflowsPage,
+  loadTemplatesPage,
+} from "./workflows-loader";
 
 export function DashboardPage() {
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  // Mount on first use and preserve the draft across close and reopen.
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState<boolean>();
   const navigate = useNavigate();
-  const { setBreadcrumbs } = usePageBreadcrumbs([]);
+  usePageBreadcrumbs([{ label: "Dashboard" }]);
   const { dashboardStats, dashboardStatsError, isDashboardStatsLoading } =
     useDashboard();
   const { getOrgUrl } = useOrgUrl();
+  const workflowsUrl = getOrgUrl("workflows");
   const { organization, user } = useAuth();
   const canManage = Boolean(
     user?.platformAdmin ||
@@ -47,39 +49,39 @@ export function DashboardPage() {
   );
   const orgId = organization?.id || "";
   const { mutateWorkflows } = useWorkflows();
-  const { nodeTypes } = useNodeTypes({ revalidateOnFocus: false });
   const { start: startTour } = useTour();
 
+  const dashboardReady = Boolean(
+    dashboardStats && !dashboardStatsError && !isDashboardStatsLoading,
+  );
   useEffect(() => {
-    setBreadcrumbs([{ label: "Dashboard" }]);
-  }, [setBreadcrumbs]);
+    if (!dashboardReady) return;
+    const connection = (
+      navigator as Navigator & {
+        connection?: { saveData?: boolean; effectiveType?: string };
+      }
+    ).connection;
+    if (connection?.saveData || connection?.effectiveType?.endsWith("2g"))
+      return;
 
-  const handleCreateWorkflow = async (
-    name: string,
-    trigger: WorkflowTrigger,
-    description?: string,
-    runtime?: WorkflowRuntime,
-  ) => {
-    if (!orgId) return;
+    // Only warm the list modules. Its queries still run inside the protected route.
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible") {
+        void Promise.all([loadWorkflowsPage(), loadTemplatesPage()]).catch(
+          () => {
+            // Leave error handling to the route if the user opens it.
+          },
+        );
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [dashboardReady]);
 
-    try {
-      const initialNodes = buildInitialTriggerNodes(trigger, nodeTypes || []);
-      const request: CreateWorkflowRequest = {
-        name,
-        description,
-        trigger,
-        runtime,
-        nodes: initialNodes,
-        edges: [],
-      };
-
-      const newWorkflow = await createWorkflow(request, orgId);
-
-      mutateWorkflows();
-      navigate(getOrgUrl(`workflows/${newWorkflow.id}`));
-    } catch (error) {
-      console.error("Failed to create workflow:", error);
-    }
+  const handleCreateWorkflow = async (request: CreateWorkflowRequest) => {
+    if (!orgId) throw new Error("No active organization");
+    const newWorkflow = await createWorkflow(request, orgId);
+    void mutateWorkflows();
+    navigate(getOrgUrl(`workflows/${newWorkflow.id}`));
   };
 
   if (isDashboardStatsLoading) {
@@ -156,7 +158,27 @@ export function DashboardPage() {
               className="mt-4 text-xs h-8"
               asChild
             >
-              <Link to={getOrgUrl("workflows")}>View Workflows</Link>
+              <Link
+                to={workflowsUrl}
+                onClick={(event) => {
+                  // Commit the already-loaded catalog in the click frame. Leave
+                  // cold navigation and browser shortcuts to the normal link.
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    !getLoadedWorkflowsPage()
+                  )
+                    return;
+                  event.preventDefault();
+                  void navigate(workflowsUrl, { flushSync: true });
+                }}
+              >
+                View Workflows
+              </Link>
             </Button>
           </CardContent>
         </Card>
@@ -184,8 +206,9 @@ export function DashboardPage() {
         </Card>
       </div>
 
-      {canManage ? (
+      {canManage && isCreateDialogOpen !== undefined ? (
         <CreateWorkflowDialog
+          key={orgId}
           open={isCreateDialogOpen}
           onOpenChange={setIsCreateDialogOpen}
           onCreateWorkflow={handleCreateWorkflow}

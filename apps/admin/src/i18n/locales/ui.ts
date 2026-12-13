@@ -1,8 +1,8 @@
+import { shellUiMessages } from "./shell-ui";
+
 export const uiMessages = {
+  ...shellUiMessages,
   breadcrumb: ["Ruta de navegación", "breadcrumb", "Caminho de navegação"],
-  "Abrir asistente": ["Abrir asistente", "Open assistant", "Abrir assistente"],
-  Asistente: ["Asistente", "Assistant", "Assistente"],
-  "Savia assistant": ["Asistente Savia", "Savia assistant", "Assistente Savia"],
   "Answers to help you decide and act": [
     "Respuestas para decidir y actuar",
     "Answers to help you decide and act",
@@ -149,16 +149,18 @@ export const uiMessages = {
     "Runner image support is unavailable",
     "O suporte a imagens não está disponível no Runner",
   ],
-  "Runner image support is no longer available. Remove staged images or choose another provider.": [
-    "La compatibilidad con imágenes de Runner ya no está disponible. Quita las imágenes adjuntas o elige otro proveedor.",
-    "Runner image support is no longer available. Remove staged images or choose another provider.",
-    "O suporte a imagens do Runner não está mais disponível. Remova as imagens anexadas ou escolha outro provedor.",
-  ],
-  "These attachments cannot be sent to Runner. Remove them or choose another provider.": [
-    "Estos adjuntos no se pueden enviar a Runner. Quítalos o elige otro proveedor.",
-    "These attachments cannot be sent to Runner. Remove them or choose another provider.",
-    "Não é possível enviar estes anexos ao Runner. Remova-os ou escolha outro provedor.",
-  ],
+  "Runner image support is no longer available. Remove staged images or choose another provider.":
+    [
+      "La compatibilidad con imágenes de Runner ya no está disponible. Quita las imágenes adjuntas o elige otro proveedor.",
+      "Runner image support is no longer available. Remove staged images or choose another provider.",
+      "O suporte a imagens do Runner não está mais disponível. Remova as imagens anexadas ou escolha outro provedor.",
+    ],
+  "These attachments cannot be sent to Runner. Remove them or choose another provider.":
+    [
+      "Estos adjuntos no se pueden enviar a Runner. Quítalos o elige otro proveedor.",
+      "These attachments cannot be sent to Runner. Remove them or choose another provider.",
+      "Não é possível enviar estes anexos ao Runner. Remova-os ou escolha outro provedor.",
+    ],
   "Voice dictation": ["Dictado por voz", "Voice dictation", "Ditado por voz"],
   "Voice dictation is not supported in this browser": [
     "El dictado por voz no es compatible con este navegador.",
@@ -272,49 +274,8 @@ export const uiMessages = {
     "A resposta foi interrompida. Tente novamente.",
   ],
   More: ["Más", "More", "Mais"],
-  Close: ["Cerrar", "Close", "Fechar"],
-  pagination: ["Paginación", "pagination", "Paginação"],
-  "Go to previous page": [
-    "Ir a la página anterior",
-    "Go to previous page",
-    "Ir para a página anterior",
-  ],
-  Previous: ["Anterior", "Previous", "Anterior"],
-  "Go to next page": [
-    "Ir a la página siguiente",
-    "Go to next page",
-    "Ir para a próxima página",
-  ],
-  Next: ["Siguiente", "Next", "Próxima"],
-  "More pages": ["Más páginas", "More pages", "Mais páginas"],
-  Sidebar: ["Menú lateral", "Sidebar", "Menu lateral"],
-  "Displays the mobile sidebar.": [
-    "Muestra el menú lateral móvil.",
-    "Displays the mobile sidebar.",
-    "Exibe o menu lateral móvel.",
-  ],
-  "Toggle Sidebar": [
-    "Alternar menú lateral",
-    "Toggle Sidebar",
-    "Alternar menu lateral",
-  ],
-  "Redimensionar menú lateral": [
-    "Redimensionar menú lateral",
-    "Resize sidebar",
-    "Redimensionar menu lateral",
-  ],
-  "Arrastra para cambiar el ancho": [
-    "Arrastra para cambiar el ancho",
-    "Drag to change the width",
-    "Arraste para alterar a largura",
-  ],
   "Search...": ["Buscar…", "Search...", "Pesquisar…"],
   Clear: ["Limpiar", "Clear", "Limpar"],
-  "Cargando identidad del tenant…": [
-    "Cargando identidad de la organización…",
-    "Loading tenant identity…",
-    "Carregando identidade da organização…",
-  ],
   "Add widget": ["Agregar widget", "Add widget", "Adicionar widget"],
   "Combine your agenda with collection summaries in one dashboard. Everything saves automatically and you can reorder widgets by dragging.":
     [

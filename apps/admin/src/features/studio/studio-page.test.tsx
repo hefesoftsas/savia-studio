@@ -11,14 +11,37 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppServicesProvider } from "@/features/assistant/assistant-context";
+import { useRealtimeTopics } from "@/realtime/use-realtime";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { invalidateTenantWorkspaces } from "@/api/tenant-workspaces-client";
+import {
+  getStudioQueryOwner,
+  getStudioQueryClient,
+} from "@/features/studio-engine/studio-query-cache";
 import { getStudioRuntime } from "@/features/studio-engine/runtime";
 import { PluginStudioPage, StudioPage } from "./studio-page";
 import { STUDIO_TENANTS_CHANGED } from "./studio-tenants";
+let enginePending: Promise<void> | undefined;
+const connected = vi.fn();
+let mountBridge: (() => void) | undefined;
+function DelayedBridge() {
+  const [ready, setReady] = useState(false);
+  mountBridge = () => setReady(true);
+  return ready ? <EngineSubscription /> : null;
+}
+function EngineSubscription() {
+  useRealtimeTopics({
+    topics: ["records", "studio", "settings", "integrations", "workflows"],
+    tenantId: getStudioRuntime().tenantId,
+    onConnected: connected,
+  });
+  return null;
+}
 const workspaceRendered = vi.hoisted(() => vi.fn());
 
 vi.mock("ra-core", async (importOriginal) => ({
@@ -27,8 +50,14 @@ vi.mock("ra-core", async (importOriginal) => ({
 }));
 vi.mock("@/features/studio-engine/app", () => ({
   default: ({ search }: { search?: string }) => {
+    if (enginePending) throw enginePending;
     workspaceRendered(search, getStudioRuntime().apiBasePath);
-    return <p>Espacio CRM {search}</p>;
+    return (
+      <>
+        <DelayedBridge />
+        <p>Espacio CRM {search}</p>
+      </>
+    );
   },
 }));
 vi.mock("@/features/studio-engine/plugin-project-workspace", () => ({
@@ -53,6 +82,10 @@ afterEach(() => {
   invalidateTenantWorkspaces();
   vi.restoreAllMocks();
   workspaceRendered.mockClear();
+  enginePending = undefined;
+  mountBridge = undefined;
+  connected.mockClear();
+  vi.unstubAllGlobals();
 });
 
 const platform = {
@@ -107,6 +140,125 @@ describe("Studio tenant integration", () => {
     expect(getStudioRuntime().apiBasePath).toBe(tenant.apiBasePath);
   });
 
+  it.each([0, 999])(
+    "never subscribes to an inaccessible tenant %s from the URL",
+    async (id) => {
+      const services = servicesFor([platform, tenant]);
+      const post = vi.fn();
+      services.apiClient.post = post;
+      render(
+        <AppServicesProvider services={services}>
+          <MemoryRouter initialEntries={["/studio?tenantId=" + id]}>
+            <StudioPage services={services} />
+          </MemoryRouter>
+        </AppServicesProvider>,
+      );
+      await screen.findByText(/Selecciona un tenant para administrar/);
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
+  it("aborts the ticket on exit while the authorized replica is opening", async () => {
+    const post = vi.fn(() => new Promise<never>(() => {}));
+    const services = {
+      ...servicesFor([tenant]),
+      localData: { open: vi.fn(() => new Promise<never>(() => {})) },
+    } as unknown as AppServices;
+    services.apiClient.post = post;
+    const view = render(
+      <AppServicesProvider services={services}>
+        <MemoryRouter initialEntries={["/studio?tenantId=101"]}>
+          <StudioPage services={services} />
+        </MemoryRouter>
+      </AppServicesProvider>,
+    );
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(services.localData.open).toHaveBeenCalledWith(tenant.apiBasePath);
+    const signal = vi.mocked(services.apiClient.post).mock.calls[0][2]?.signal;
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+
+  it("hands the authorized loading socket to the engine with initial catch-up", async () => {
+    let finish!: () => void;
+    enginePending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const close = vi.fn();
+    let acknowledge!: () => void;
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        close = close;
+        onmessage?: (event: { data: string }) => void;
+        constructor() {
+          acknowledge = () =>
+            this.onmessage?.({ data: '{"type":"connected"}' });
+        }
+      },
+    );
+    const services = servicesFor([tenant]);
+    const post = vi
+      .fn()
+      .mockResolvedValue({ data: { room: "tenant:101", ticket: "fixture" } });
+    services.apiClient.post = post;
+    const view = render(
+      <AppServicesProvider services={services}>
+        <MemoryRouter initialEntries={["/studio?tenantId=101"]}>
+          <StudioPage services={services} />
+        </MemoryRouter>
+      </AppServicesProvider>,
+    );
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post).toHaveBeenCalledWith(
+      "/v1/realtime/ticket",
+      {
+        tenantId: 101,
+        topics: ["integrations", "records", "settings", "studio", "workflows"],
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(workspaceRendered).not.toHaveBeenCalled();
+    await act(async () => acknowledge());
+    expect(connected).not.toHaveBeenCalled();
+    await act(async () => {
+      enginePending = undefined;
+      finish();
+    });
+    await screen.findByText(/Espacio CRM/);
+    // The engine can commit its shell before mounting its query bridge.
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => mountBridge!());
+    expect(connected).toHaveBeenCalledExactlyOnceWith("initial");
+    expect(post).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+    view.unmount();
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  });
+  it("discards cached rows between entries when identity cannot be verified", async () => {
+    const services = servicesFor([tenant]);
+    vi.spyOn(services.authSession, "getIdentity").mockRejectedValue(
+      new Error("unavailable"),
+    );
+    const first = mount(services);
+    await screen.findByText(/Espacio CRM/);
+    const owner = getStudioQueryOwner()!;
+    const client = getStudioQueryClient(tenant.id, owner);
+    client.setQueryData(["contacts"], ["private"]);
+    first.unmount();
+    mount(services);
+    await screen.findByText(/Espacio CRM/);
+    expect(getStudioQueryOwner()).not.toBe(owner);
+    expect(client.getQueryData(["contacts"])).toBeUndefined();
+  });
+  it("verifies the owner once for a standalone workspace", async () => {
+    const services = servicesFor([tenant]);
+    const identity = vi.spyOn(services.authSession, "getIdentity");
+    mount(services);
+    await screen.findByText(/Espacio CRM/);
+    expect(identity).toHaveBeenCalledTimes(1);
+  });
   it.each([
     {
       name: "Studio",
@@ -346,27 +498,36 @@ describe("Studio tenant integration", () => {
   it("closes the local workspace when leaving Studio", async () => {
     const close = vi.fn();
     const fakeStore = {
-      status: vi.fn(async () => ({})),
-      subscribe: vi.fn(() => () => undefined),
-      db: {
-        outbox: { toArray: vi.fn(async () => []) },
-        syncState: { toArray: vi.fn(async () => []) },
-        collections: { toArray: vi.fn(async () => []) },
-        conflicts: { toArray: vi.fn(async () => []) },
-      },
+      syncSnapshot: vi.fn(async () => ({
+        status: { pending: 0, errors: 0, conflicts: 0 },
+        ops: [],
+        states: [],
+        collections: [],
+        conflicts: [],
+      })),
+      subscribeSyncStatus: vi.fn(() => () => undefined),
     };
     const services = {
       ...servicesFor([tenant]),
       localData: {
-        open: vi.fn(async () => ({ close, store: fakeStore })),
+        open: vi.fn(async () => ({
+          close,
+          store: fakeStore,
+          principalId: "replica-user",
+        })),
         cachedMetadata: vi.fn(async (_name: string, load: () => unknown) =>
           load(),
         ),
       },
     } as unknown as AppServices;
+    const identity = vi.spyOn(services.authSession, "getIdentity");
     const mounted = mount(services, "/studio?tenantId=101&view=records");
     await screen.findByText(/Espacio CRM/);
     expect(services.localData.open).toHaveBeenCalledWith(tenant.apiBasePath);
+    expect(identity).not.toHaveBeenCalled();
+    expect(getStudioQueryOwner()).toBe(
+      window.location.origin + "|replica-user",
+    );
     mounted.unmount();
     expect(close).toHaveBeenCalledTimes(1);
   });

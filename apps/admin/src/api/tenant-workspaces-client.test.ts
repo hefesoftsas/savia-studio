@@ -3,6 +3,7 @@ import { rotateSessionScope } from "@/auth/session-scope";
 import type { ApiClient } from "./api-client";
 import {
   fetchTenantWorkspaces,
+  cachedTenantWorkspaces,
   invalidateTenantWorkspaces,
   type TenantWorkspace,
 } from "./tenant-workspaces-client";
@@ -112,4 +113,28 @@ describe("tenant workspace catalog", () => {
       expect(get).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+it("only exposes fresh same-client workspace lists in the current session", async () => {
+  const client = {
+    get: vi.fn().mockResolvedValue({ data: workspaces }),
+  } as unknown as ApiClient;
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    const pending = fetchTenantWorkspaces(client);
+    expect(cachedTenantWorkspaces(client)).toBeUndefined();
+    await pending;
+    expect(cachedTenantWorkspaces(client)).toBe(workspaces);
+    expect(cachedTenantWorkspaces({} as ApiClient)).toBeUndefined();
+    now.mockReturnValue(31000);
+    expect(cachedTenantWorkspaces(client)).toBeUndefined();
+    await fetchTenantWorkspaces(client);
+    rotateSessionScope("principal-change");
+    expect(cachedTenantWorkspaces(client)).toBeUndefined();
+    await fetchTenantWorkspaces(client);
+    invalidateTenantWorkspaces();
+    expect(cachedTenantWorkspaces(client)).toBeUndefined();
+  } finally {
+    now.mockRestore();
+  }
 });

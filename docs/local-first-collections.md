@@ -4,8 +4,8 @@ Owner: Savia platform. Reviewed: 2026-09-18.
 
 ## Data flow
 
-The embedded CRM reads eligible collections from a scoped Dexie/IndexedDB replica,
-even while online. React Query caches derived results in memory; it is no longer
+After the first sync, the embedded CRM reads eligible collections from a scoped
+Dexie/IndexedDB replica even while online. React Query caches derived results in memory; it is no longer
 persisted as the data model. Record creation, editing and deletion commit the
 visible record and its outbox mutation in one local transaction. The UI can finish
 without waiting for HTTP. Server validation, authorization and business rules
@@ -214,11 +214,17 @@ notifications additionally evict affected collections; empty sync heartbeats do
 not change the revision. Legacy replicas acquire their first revision on the next
 pull. Summaries aggregate scalar group/amount index keys without loading records.
 
-Hydrated native collections paginate locally with zero list HTTP calls. First
-provisioning coalesces requests for the same collection, preempts an unrelated
+Hydrated native collections paginate locally with zero list HTTP calls.
+While the first snapshot is incomplete, an online list, summary or record read
+can use the authorized API with HTTP caching disabled. This requires an empty
+workspace outbox and no authorization block. The requested page is independent
+of the background download. It never marks the replica complete or replaces
+pending changes. Writes and offline reads retain the provisioning checks.
+
+Foreground provisioning coalesces requests for the same collection, preempts an unrelated
 background pass in the same coordinator, and downloads the requested collection
 before resuming background work. It still needs that collection's complete first
-snapshot; another tab's Web Lock and explicit full manual synchronization may
+snapshot. Another tab's Web Lock and explicit full manual synchronization may
 still delay it. Aborted pushes retain their idempotency keys.
 
 Remote collections continue to paginate through their backend. Native D1 listing
@@ -275,3 +281,29 @@ the current authority for pending work and conflicts. Scoped replica notificatio
 refresh lists while leaving active drafts untouched. Payments obtain a fresh server
 record and remain online operations. Reusable editor code must already have loaded
 in the current authorized page; preparation is not an offline application installer.
+
+## Responsiveness during initial replication
+
+The coordinator drains queued writes for eligible collections before starting
+long pulls. A newly committed edit can interrupt a background pull and request
+another pass under the workspace Web Lock. The pass resumes from the committed
+cursor. It does not interrupt an in-flight push to prioritize a later edit.
+
+A pull page can write records in bulk when it has no removals and none
+of its rows overlap pending edits. The overlap check includes members of
+related-record bundles, even when the parent belongs to another collection.
+Other pages retain per-record redaction and quarantine checks. Index
+updates and the cursor commit in the same transaction. The list can show its first authorized page while replication
+continues. Partial snapshot batches avoid repeated list refreshes while
+permissions, local edits and completed snapshots still trigger updates.
+
+Local creates and edits check collection access, hydration, the existing
+record and field validation in the same IndexedDB transaction as the
+record, outbox entry and revision update. If a collection is missing or
+cold, the transaction ends before synchronization starts. The next attempt
+checks the current manifest and readiness again. Remote writes retain
+their post-success sync request. Deletes still check draft versions when
+the mutation is persisted.
+
+The [NAS browser checks](guides/spa-build-performance.md#follow-up-on-the-isolated-nas)
+exercise a failed outbox write and a successful retry during replication.

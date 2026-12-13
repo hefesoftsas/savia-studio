@@ -1,4 +1,11 @@
-import { resolveFieldLabel } from "@savia/studio-shared/field-labels";
+import {
+  FormColumnPicker,
+  FormLabelsEditor,
+  CollectionOptionsEditor,
+  prepareSourceFormControls,
+} from "./source-form-controls";
+import { previewCell, type RecordSavePreview } from "./record-save-preview";
+import { resolveFieldLabel } from "@savia/studio-shared/field-label-values";
 import {
   CRM_INTEGRATION_COLUMN_KEY,
   hasCrmIntegrationColumn,
@@ -6,8 +13,9 @@ import {
 } from "@savia/studio-shared/record-table-columns";
 import { intlLocale, useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
-import { FieldValueDisplay } from "./field-value-display";
+import { recordListMessages } from "@/i18n/locales/record-list";
+import { currencyFormat } from "./field-value";
+import { LocalizedFieldValue } from "./field-value-display";
 import RecordHistorySettingsButton from "./record-history-settings";
 import { useDebouncedSearch } from "./use-debounced-search";
 import {
@@ -20,7 +28,6 @@ import {
   supportsLocalRecordTools,
 } from "./collection-capabilities";
 import React, {
-  lazy,
   Suspense,
   useState,
   useEffect,
@@ -38,8 +45,11 @@ import {
   useRecordContext,
   type ListBaseProps,
 } from "ra-core";
-import { BulkActionsToolbar } from "@/components/admin/bulk-actions-toolbar";
-import { DataTable } from "@/components/admin/data-table";
+import { SelectionToolbar } from "@/components/admin/selection-toolbar";
+import {
+  DataTableGrid as DataTable,
+  prepareTableRows,
+} from "@/components/admin/data-table-grid";
 import { TableSkeleton } from "@/components/admin/table-skeleton";
 import { Confirm } from "@/components/admin/confirm";
 import {
@@ -49,12 +59,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerHeader,
-  DrawerTitle,
-} from "@/components/ui/drawer";
+  StudioDrawer,
+  prepareStudioDrawer,
+  prepareTouchDrawer,
+} from "./studio-drawer";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -62,7 +70,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { toast } from "sonner";
+import { toast } from "@/components/admin/toast";
 import {
   ArchiveRestore,
   Search,
@@ -106,14 +114,15 @@ import {
   usesNativeRecordStorage,
   type StudioObject,
   type StudioRecord,
-} from "@savia/studio-shared/metadata";
+} from "@savia/studio-shared/record-runtime";
 import {
   formatMapLocationSummary,
   parseMapLocation,
-} from "@savia/studio-shared/map-location";
-import { recordsCsvFilename } from "@savia/studio-shared/records-csv-export";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+} from "@savia/studio-shared/map-location-value";
+import { recordsCsvFilename } from "@savia/studio-shared/records-csv-filename";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import { getScrollParent, syncScrollButtonPosition } from "./table-scroll";
+import { resetRecordListViewport } from "./record-list-context";
 import "./records.css";
 import { RecordsCommandToolbar } from "./records-command-toolbar";
 import {
@@ -198,32 +207,11 @@ const money = (
 ) => {
   const code = currency || "COP";
   try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: code,
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    }).format(Number(v) || 0);
+    return currencyFormat(locale, code, decimals).format(Number(v) || 0);
   } catch {
     return String(v ?? "");
   }
 };
-
-const FormColumnPicker = lazy(() =>
-  import("./form-layout-picker").then((module) => ({
-    default: module.FormColumnPicker,
-  })),
-);
-const FormLabelsEditor = lazy(() =>
-  import("./form-labels-editor").then((module) => ({
-    default: module.FormLabelsEditor,
-  })),
-);
-const CollectionOptionsEditor = lazy(() =>
-  import("./collection-options-editor").then((module) => ({
-    default: module.CollectionOptionsEditor,
-  })),
-);
 
 type HorizontalScrollState = {
   hasOverflow: boolean;
@@ -248,32 +236,55 @@ function useHorizontalTableScroll(columns: string[], dataLength: number) {
     if (!viewport) return;
 
     let rafId: number | null = null;
-    const scrollContainer = getScrollParent(shell);
+    let scrollContainer: HTMLElement | null = null;
 
-    const syncHorizontal = () => {
+    let lastLeft: number | undefined;
+    let hasOverflow = false;
+    const syncHorizontal = (left: number) => {
+      lastLeft = left;
       const maxScrollLeft = Math.max(
         0,
         viewport.scrollWidth - viewport.clientWidth,
       );
-      const hasOverflow = maxScrollLeft > 1;
-      setState({
-        hasOverflow,
-        canScrollLeft: hasOverflow && viewport.scrollLeft > 1,
-        canScrollRight: hasOverflow && viewport.scrollLeft < maxScrollLeft - 1,
-      });
+      hasOverflow = maxScrollLeft > 1;
+      const canScrollLeft = hasOverflow && left > 1;
+      const canScrollRight = hasOverflow && left < maxScrollLeft - 1;
+      setState((previous) =>
+        previous.hasOverflow === hasOverflow &&
+        previous.canScrollLeft === canScrollLeft &&
+        previous.canScrollRight === canScrollRight
+          ? previous
+          : { hasOverflow, canScrollLeft, canScrollRight },
+      );
+    };
+
+    // Vertical row scrolling leaves the horizontal controls unchanged.
+    // Resize notifications still recompute overflow at the same offset.
+    const onViewportScroll = () => {
+      const left = viewport.scrollLeft;
+      if (left !== lastLeft) syncHorizontal(left);
     };
 
     const syncVertical = () => {
-      syncScrollButtonPosition(shell);
+      if (hasOverflow) syncScrollButtonPosition(shell, scrollContainer);
     };
 
     const onVerticalScroll = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(syncVertical);
+      if (!hasOverflow || rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncVertical();
+      });
     };
 
     const syncAll = () => {
-      syncHorizontal();
+      const parent = getScrollParent(shell);
+      if (parent !== scrollContainer) {
+        scrollContainer?.removeEventListener("scroll", onVerticalScroll);
+        scrollContainer = parent;
+        parent?.addEventListener("scroll", onVerticalScroll, { passive: true });
+      }
+      syncHorizontal(viewport.scrollLeft);
       syncVertical();
     };
 
@@ -282,19 +293,20 @@ function useHorizontalTableScroll(columns: string[], dataLength: number) {
         ? undefined
         : new ResizeObserver(syncAll);
 
-    syncAll();
-    viewport.addEventListener("scroll", syncHorizontal, { passive: true });
+    // ResizeObserver reports initial geometry after layout. Avoid forcing
+    // synchronous style calculation while the first rows are mounting.
+    if (!resizeObserver) syncAll();
+    viewport.addEventListener("scroll", onViewportScroll, { passive: true });
     window.addEventListener("resize", syncAll);
     window.addEventListener("scroll", onVerticalScroll, { passive: true });
-    scrollContainer?.addEventListener("scroll", onVerticalScroll, {
-      passive: true,
-    });
     resizeObserver?.observe(viewport);
+    const table = viewport.querySelector("table");
+    if (table) resizeObserver?.observe(table);
     if (shell) resizeObserver?.observe(shell);
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
-      viewport.removeEventListener("scroll", syncHorizontal);
+      viewport.removeEventListener("scroll", onViewportScroll);
       window.removeEventListener("resize", syncAll);
       window.removeEventListener("scroll", onVerticalScroll);
       scrollContainer?.removeEventListener("scroll", onVerticalScroll);
@@ -430,8 +442,13 @@ function hasSameTablePreferences(
     )
   );
 }
-export default function Records({
+// Shell and editor updates need not redraw unchanged rows. List, locale and
+// query subscriptions still update their consumers independently.
+export default React.memo(Records);
+
+function Records({
   object,
+  preview,
   onOpen,
   initialConfigTab,
   onCollectionTotal,
@@ -439,12 +456,13 @@ export default function Records({
   object: StudioObject;
   onOpen: (record: StudioRecord) => void;
   initialConfigTab?: ConfigTab;
+  preview?: RecordSavePreview;
   onCollectionTotal?: (result: RecordListTotal, unfiltered: boolean) => void;
 }) {
   const labelLocale = useAppLocale();
   const uiLocale = intlLocale(labelLocale);
 
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const capabilities = collectionCapabilities(object);
   const showTrash =
@@ -460,75 +478,60 @@ export default function Records({
     object.config.studio?.business ?? "",
   );
   const crmIntegrationColumnAvailable = hasCrmIntegrationColumn(object);
-  const availableFields = fieldEntries(object).filter(
-    ([, field]) => field.type !== R2_ATTACHMENT_TYPE,
-  );
-  const fieldColumnKeys = availableFields.map(([key]) => key);
-  const availableColumnKeys = crmIntegrationColumnAvailable
-    ? [CRM_INTEGRATION_COLUMN_KEY, ...fieldColumnKeys]
-    : fieldColumnKeys;
-  const defaultFieldColumns = managedCustomer
-    ? [
-        "name",
-        "agency_name",
-        "person_type",
-        "id_number",
-        "email",
-        "phone",
-        "source",
-      ].filter((name) => Boolean(object.config.fields[name]))
-    : availableFields
-        .filter(([, f]) => !f.hidden && f.type !== "Textarea")
-        .map(([k]) => k);
-  const defaults: Settings = {
-    q: "",
-    searchField: "",
-    stage: "",
-    filters: { logic: "and", conditions: [] },
-    columns: crmIntegrationColumnAvailable
-      ? [CRM_INTEGRATION_COLUMN_KEY, ...defaultFieldColumns]
-      : defaultFieldColumns,
-    columnOrder: availableColumnKeys,
-    columnAliases: {},
-    sort: {
-      field:
-        !supportsLocalRecordTools(object) && !managedCustomer
-          ? (availableFields[0]?.[0] ?? "id")
-          : "updated_at",
-      order: "DESC",
-    },
-    group: "",
-    mode: "table",
-    perPage: 25,
-  };
-  const [s, setS] = useState(defaults),
-    [config, setConfig] = useState(false),
-    [configTab, setConfigTab] = useState<ConfigTab>(
-      initialConfigTab === "form" && canConfigureSourceForm ? "form" : "table",
-    ),
-    [columnQuery, setColumnQuery] = useState(""),
-    [draggedColumn, setDraggedColumn] = useState<string | null>(null),
-    [dropColumn, setDropColumn] = useState<string | null>(null),
-    [name, setName] = useState(""),
-    [trashOpen, setTrash] = useState(false),
-    [viewId, setViewId] = useState(""),
-    [pendingViewDeletion, setPendingViewDeletion] = useState<SavedView | null>(
-      null,
-    ),
-    [savedTablePreferences, setSavedTablePreferences] =
-      useState<TablePreferences>(() => tablePreferences(defaults)),
-    [savingTablePreferences, setSavingTablePreferences] = useState(false),
-    [formColumns, setFormColumns] = useState<1 | 2 | 3>(
-      object.config.studio?.columns ?? 1,
-    ),
-    [savedFormColumns, setSavedFormColumns] = useState<1 | 2 | 3>(
-      object.config.studio?.columns ?? 1,
-    ),
-    [savingFormColumns, setSavingFormColumns] = useState(false);
-  const appliedDefaultFor = useRef<{
-    objectName: string;
-    revision?: string;
-  } | null>(null);
+  const { availableFields, availableColumnKeys } = useMemo(() => {
+    const availableFields = fieldEntries(object).filter(
+      ([, field]) => field.type !== R2_ATTACHMENT_TYPE,
+    );
+    const fieldColumnKeys = availableFields.map(([key]) => key);
+    return {
+      availableFields,
+      availableColumnKeys: crmIntegrationColumnAvailable
+        ? [CRM_INTEGRATION_COLUMN_KEY, ...fieldColumnKeys]
+        : fieldColumnKeys,
+    };
+  }, [object, crmIntegrationColumnAvailable]);
+  const defaults = useMemo<Settings>(() => {
+    const defaultFieldColumns = managedCustomer
+      ? [
+          "name",
+          "agency_name",
+          "person_type",
+          "id_number",
+          "email",
+          "phone",
+          "source",
+        ].filter((name) => Boolean(object.config.fields[name]))
+      : availableFields
+          .filter(([, f]) => !f.hidden && f.type !== "Textarea")
+          .map(([k]) => k);
+    return {
+      q: "",
+      searchField: "",
+      stage: "",
+      filters: { logic: "and", conditions: [] },
+      columns: crmIntegrationColumnAvailable
+        ? [CRM_INTEGRATION_COLUMN_KEY, ...defaultFieldColumns]
+        : defaultFieldColumns,
+      columnOrder: availableColumnKeys,
+      columnAliases: {},
+      sort: {
+        field:
+          !supportsLocalRecordTools(object) && !managedCustomer
+            ? (availableFields[0]?.[0] ?? "id")
+            : "updated_at",
+        order: "DESC",
+      },
+      group: "",
+      mode: "table",
+      perPage: 25,
+    };
+  }, [
+    availableColumnKeys,
+    availableFields,
+    crmIntegrationColumnAvailable,
+    managedCustomer,
+    object,
+  ]);
   const workspace = useRef(getStudioRuntime()).current;
   const mounted = useRef(true);
   useEffect(() => {
@@ -549,13 +552,66 @@ export default function Records({
   const exportRetry = useRetryDeadline();
   const client = useQueryClient();
   const pipeline = isLinkedCollection ? undefined : getPipeline(object);
-  const mode = pipeline ? s.mode : "table";
-  const stage = isLinkedCollection ? "" : s.stage;
   const views = useQuery({
     queryKey: ["views", object.name],
     queryFn: () => request<ViewsResponse>(`/views/${object.name}`),
     staleTime: 60_000,
   });
+  const openFormSettings =
+    initialConfigTab === "form" && canConfigureSourceForm;
+  // Reuse the authorized view on the first render. Applying it after mount
+  // briefly showed default columns and rebuilt the grid on every return.
+  const [s, setS] = useState<Settings>(() =>
+      views.data
+        ? {
+            ...defaults,
+            ...normalizeTablePreferences(
+              views.data.default?.config,
+              defaults,
+              availableColumnKeys,
+            ),
+          }
+        : defaults,
+    ),
+    [config, setConfig] = useState(openFormSettings),
+    [configTab, setConfigTab] = useState<ConfigTab>(
+      openFormSettings ? "form" : "table",
+    ),
+    [columnQuery, setColumnQuery] = useState(""),
+    [draggedColumn, setDraggedColumn] = useState<string | null>(null),
+    [dropColumn, setDropColumn] = useState<string | null>(null),
+    [name, setName] = useState(""),
+    [trashOpen, setTrash] = useState(false),
+    [viewId, setViewId] = useState(""),
+    [pendingViewDeletion, setPendingViewDeletion] = useState<SavedView | null>(
+      null,
+    ),
+    [savedTablePreferences, setSavedTablePreferences] =
+      useState<TablePreferences>(() => tablePreferences(s)),
+    [savingTablePreferences, setSavingTablePreferences] = useState(false),
+    [formColumns, setFormColumns] = useState<1 | 2 | 3>(
+      object.config.studio?.columns ?? 1,
+    ),
+    [savedFormColumns, setSavedFormColumns] = useState<1 | 2 | 3>(
+      object.config.studio?.columns ?? 1,
+    ),
+    [savingFormColumns, setSavingFormColumns] = useState(false);
+  const appliedDefaultFor = useRef<{
+    objectName: string;
+    revision?: string;
+  } | null>(
+    views.data
+      ? {
+          objectName: object.name,
+          revision:
+            typeof views.data.defaultRevision === "string"
+              ? views.data.defaultRevision
+              : undefined,
+        }
+      : null,
+  );
+  const mode = pipeline ? s.mode : "table";
+  const stage = isLinkedCollection ? "" : s.stage;
   const savedViews = Array.isArray(views.data?.data)
     ? (views.data.data as SavedView[])
     : [];
@@ -567,8 +623,14 @@ export default function Records({
       defaults,
       availableColumnKeys,
     );
-    setS((previous) => ({ ...previous, ...preferences }));
-    setSavedTablePreferences(preferences);
+    setS((previous) =>
+      hasSameTablePreferences(previous, preferences)
+        ? previous
+        : { ...previous, ...preferences },
+    );
+    setSavedTablePreferences((previous) =>
+      hasSameTablePreferences(previous, preferences) ? previous : preferences,
+    );
     appliedDefaultFor.current = {
       objectName: object.name,
       revision:
@@ -578,10 +640,10 @@ export default function Records({
     };
   }, [availableColumnKeys, defaults, object.name, views.data]);
   useEffect(() => {
-    if (initialConfigTab !== "form" || !canConfigureSourceForm) return;
+    if (!openFormSettings) return;
     setConfigTab("form");
     setConfig(true);
-  }, [canConfigureSourceForm, initialConfigTab]);
+  }, [openFormSettings]);
   const trash = showTrash && trashOpen;
   useEffect(() => {
     if (!showTrash) setTrash(false);
@@ -647,10 +709,14 @@ export default function Records({
     __collectionFilter: capabilities.filter,
     __collectionSort: capabilities.sort,
   });
-  const [appliedListFilter, setAppliedListFilter] = useState<string>();
+  // RecordsList supplies exactly this initial filter to ListBase with route
+  // and store synchronization disabled. Subsequent edits still wait for
+  // the controller to acknowledge the new filter before enabling export.
+  const listFilterKey = JSON.stringify(listFilter);
+  const [appliedListFilter, setAppliedListFilter] = useState(listFilterKey);
   const csvSearchPending =
     (capabilities.search !== false && s.q !== querySearch) ||
-    (mode === "table" && appliedListFilter !== JSON.stringify(listFilter));
+    (mode === "table" && appliedListFilter !== listFilterKey);
   const unfiltered =
     !trash &&
     (capabilities.search === false || !querySearch) &&
@@ -689,10 +755,16 @@ export default function Records({
     )
       client.removeQueries({ queryKey: summaryScope, type: "inactive" });
   }, [client, summary.error, summaryScope]);
-  const orderedColumnKeys = orderColumns(s.columnOrder, availableColumnKeys);
-  const visibleColumnKeys = orderedColumnKeys.filter((key) =>
-    s.columns.includes(key),
+  const orderedColumnKeys = useMemo(
+    () => orderColumns(s.columnOrder, availableColumnKeys),
+    [s.columnOrder, availableColumnKeys],
   );
+  const selectedColumns = useMemo(() => new Set(s.columns), [s.columns]);
+  const visibleColumnKeys = useMemo(
+    () => orderedColumnKeys.filter((key) => selectedColumns.has(key)),
+    [orderedColumnKeys, selectedColumns],
+  );
+  const editingTable = config && configTab === "table";
   const normalizedColumnQuery = columnQuery.trim().toLocaleLowerCase(uiLocale);
   const showCrmIntegrationColumn =
     crmIntegrationColumnAvailable &&
@@ -703,35 +775,31 @@ export default function Records({
       ].some((value) =>
         value.toLocaleLowerCase(uiLocale).includes(normalizedColumnQuery),
       ));
-  const tableFields = orderedColumnKeys
-    .map((key) => [key, object.config.fields[key]] as const)
-    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] =>
-      Boolean(entry[1]),
-    )
-    .filter(([key, field]) => {
-      if (!normalizedColumnQuery) return true;
-      return [
-        key,
-        resolveFieldLabel(field, labelLocale),
-        s.columnAliases[key] ?? "",
-      ].some((value) =>
-        value.toLocaleLowerCase(uiLocale).includes(normalizedColumnQuery),
-      );
-    });
-  const visibleColumnCount = s.columns.filter((key) =>
-    availableColumnKeys.includes(key),
-  ).length;
+  const tableFields = editingTable
+    ? orderedColumnKeys
+        .map((key) => [key, object.config.fields[key]] as const)
+        .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] =>
+          Boolean(entry[1]),
+        )
+        .filter(([key, field]) => {
+          if (!normalizedColumnQuery) return true;
+          return [
+            key,
+            resolveFieldLabel(field, labelLocale),
+            s.columnAliases[key] ?? "",
+          ].some((value) =>
+            value.toLocaleLowerCase(uiLocale).includes(normalizedColumnQuery),
+          );
+        })
+    : [];
   const canExportCsv =
     capabilities.list &&
     object.exportFields?.length !== 0 &&
     (!source ||
       source.kind === "domain" ||
       (source.kind === "crm" && source.sourceId === "hubspot"));
-  const currentTablePreferences = tablePreferences(s);
-  const tablePreferencesDirty = !hasSameTablePreferences(
-    currentTablePreferences,
-    savedTablePreferences,
-  );
+  const tablePreferencesDirty =
+    editingTable && !hasSameTablePreferences(s, savedTablePreferences);
   const columnLabel = (key: string) =>
     key === CRM_INTEGRATION_COLUMN_KEY
       ? CRM_INTEGRATION_COLUMN_LABEL
@@ -845,8 +913,7 @@ export default function Records({
       if (!isCurrentWorkspace()) return false;
       appliedDefaultFor.current = { objectName: object.name, revision };
       setS((previous) =>
-        options.preserveDraft &&
-        !hasSameTablePreferences(tablePreferences(previous), preferences)
+        options.preserveDraft && !hasSameTablePreferences(previous, preferences)
           ? previous
           : { ...previous, ...saved },
       );
@@ -966,9 +1033,13 @@ export default function Records({
   const [formFields, setFormFields] = useState(object.config.fields);
   const [savedFormFields, setSavedFormFields] = useState(object.config.fields);
   const formDraftBaseline = useRef(object);
-  const formColumnsDirty =
-    formColumns !== savedFormColumns ||
-    JSON.stringify(formFields) !== JSON.stringify(savedFormFields);
+  const formFieldsDirty = useMemo(
+    () =>
+      formFields !== savedFormFields &&
+      JSON.stringify(formFields) !== JSON.stringify(savedFormFields),
+    [formFields, savedFormFields],
+  );
+  const formColumnsDirty = formColumns !== savedFormColumns || formFieldsDirty;
   const resetFormDraft = (source: StudioObject) => {
     formDraftBaseline.current = source;
     setFormFields(source.config.fields);
@@ -1250,6 +1321,8 @@ export default function Records({
                   className="save-view-trigger"
                   aria-label={t("Configurar vista")}
                   aria-expanded={config}
+                  onPointerEnter={prepareStudioDrawer}
+                  onFocus={prepareStudioDrawer}
                   onClick={() => {
                     setColumnQuery("");
                     setConfigTab("table");
@@ -1394,10 +1467,11 @@ export default function Records({
               storeKey={false}
             >
               <RetainedListResults
-                scope={`${getStudioRuntime().localWorkspace?.scope ?? getStudioRuntime().apiBasePath}:${object.name}:${trash}`}
+                scope={`${workspace.localWorkspace?.scope ?? workspace.apiBasePath}:${object.name}:${trash}`}
                 onListTotal={onCollectionTotal ? reportListTotal : undefined}
               >
                 <RecordTable
+                  preview={preview}
                   object={object}
                   columnAliases={s.columnAliases}
                   columns={visibleColumnKeys}
@@ -1420,15 +1494,14 @@ export default function Records({
         </div>
       </div>
       {config && (
-        <Drawer
-          open
-          direction="right"
-          onOpenChange={(open) => {
-            setConfig(open);
-            if (!open) setColumnQuery("");
+        <StudioDrawer
+          title={t("Configurar vista")}
+          className="view-config-drawer"
+          onClose={() => {
+            setConfig(false);
+            setColumnQuery("");
           }}
-        >
-          <DrawerContent className="view-config-drawer">
+          header={({ DrawerHeader, DrawerTitle, DrawerDescription }) => (
             <DrawerHeader className="view-config-header">
               <div className="view-config-title-row">
                 <div>
@@ -1462,8 +1535,8 @@ export default function Records({
               </div>
               {configTab === "table" && (
                 <p className="view-config-count" role="status">
-                  {visibleColumnCount} {t("de")} {availableColumnKeys.length}{" "}
-                  {t("columnas visibles")}
+                  {visibleColumnKeys.length} {t("de")}{" "}
+                  {availableColumnKeys.length} {t("columnas visibles")}
                 </p>
               )}
               {canConfigureSourceForm && (
@@ -1484,6 +1557,8 @@ export default function Records({
                     type="button"
                     role="tab"
                     aria-selected={configTab === "form"}
+                    onFocus={prepareSourceFormControls}
+                    onPointerEnter={prepareSourceFormControls}
                     onClick={() => setConfigTab("form")}
                   >
                     {t("Formulario")}
@@ -1491,474 +1566,479 @@ export default function Records({
                 </div>
               )}
             </DrawerHeader>
-            <div className="view-config">
-              {canConfigureSourceForm && configTab === "form" && (
-                <Suspense
-                  fallback={<p role="status">{t("Cargando configuración…")}</p>}
-                >
-                  <section
-                    className="view-config-form"
-                    aria-label={t("Formulario")}
-                  >
-                    <h3>{t("Distribución del formulario")}</h3>
-                    <FormColumnPicker
-                      className="form-column-picker--compact"
-                      name="view-form-columns"
-                      value={formColumns}
-                      onChange={setFormColumns}
-                    />
-                    <FormLabelsEditor
-                      fields={formFields}
-                      onChange={setFormFields}
-                    />
-                    <CollectionOptionsEditor
-                      object={object}
-                      fields={formFields}
-                      onChange={setFormFields}
-                    />
-                  </section>
-                </Suspense>
-              )}
-              <section
-                className="view-config-columns"
-                aria-label={t("Columnas de la tabla")}
-                hidden={configTab !== "table"}
+          )}
+        >
+          <div className="view-config">
+            {canConfigureSourceForm && configTab === "form" && (
+              <Suspense
+                fallback={<p role="status">{t("Cargando configuración…")}</p>}
               >
-                <div className="view-config-search">
-                  <Search size={16} aria-hidden="true" />
-                  <label
-                    className="view-config-sr-only"
-                    htmlFor="column-search"
-                  >
-                    {t("Buscar columna")}
-                  </label>
-                  <Input
-                    id="column-search"
-                    type="search"
-                    aria-label={t("Buscar columna")}
-                    placeholder={t("Buscar columna")}
-                    value={columnQuery}
-                    onChange={(event) => setColumnQuery(event.target.value)}
+                <section
+                  className="view-config-form"
+                  aria-label={t("Formulario")}
+                >
+                  <h3>{t("Distribución del formulario")}</h3>
+                  <FormColumnPicker
+                    className="form-column-picker--compact"
+                    name="view-form-columns"
+                    value={formColumns}
+                    onChange={setFormColumns}
                   />
-                </div>
-                <div className="view-config-actions">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("Mostrar todas las columnas")}
-                    onClick={() => patch({ columns: availableColumnKeys })}
-                  >
-                    {t("Mostrar todas")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("Ocultar todas las columnas")}
-                    onClick={() => patch({ columns: [] })}
-                  >
-                    {t("Ocultar todas")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("Restablecer columnas")}
-                    onClick={() =>
-                      patch({
-                        columns: defaults.columns,
-                        columnOrder: defaults.columnOrder,
-                        columnAliases: defaults.columnAliases,
-                      })
-                    }
-                  >
-                    {t("Restablecer")}
-                  </Button>
-                </div>
-                {columnQuery && (
-                  <p className="view-config-search-hint">
-                    {t("Borra la búsqueda para reordenar columnas.")}
-                  </p>
-                )}
-                {showCrmIntegrationColumn || tableFields.length ? (
-                  <ol
-                    className="view-column-list"
-                    aria-label={t("Columnas de la tabla")}
-                  >
-                    {showCrmIntegrationColumn && (
-                      <li
-                        aria-label={t("Columna %{p0}", {
-                          p0: CRM_INTEGRATION_COLUMN_LABEL,
-                        })}
-                        className="view-column-item view-column-item--system"
-                      >
-                        <button
-                          aria-label={t("Reordenar CRM (columna fija)")}
-                          className="view-column-grip"
-                          disabled
-                          title={t("La columna CRM permanece al inicio")}
-                          type="button"
+                  <FormLabelsEditor
+                    fields={formFields}
+                    onChange={setFormFields}
+                  />
+                  <CollectionOptionsEditor
+                    object={object}
+                    fields={formFields}
+                    onChange={setFormFields}
+                  />
+                </section>
+              </Suspense>
+            )}
+            {editingTable && (
+              <>
+                <section
+                  className="view-config-columns"
+                  aria-label={t("Columnas de la tabla")}
+                >
+                  <div className="view-config-search">
+                    <Search size={16} aria-hidden="true" />
+                    <label
+                      className="view-config-sr-only"
+                      htmlFor="column-search"
+                    >
+                      {t("Buscar columna")}
+                    </label>
+                    <Input
+                      id="column-search"
+                      type="search"
+                      aria-label={t("Buscar columna")}
+                      placeholder={t("Buscar columna")}
+                      value={columnQuery}
+                      onChange={(event) => setColumnQuery(event.target.value)}
+                    />
+                  </div>
+                  <div className="view-config-actions">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t("Mostrar todas las columnas")}
+                      onClick={() => patch({ columns: availableColumnKeys })}
+                    >
+                      {t("Mostrar todas")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t("Ocultar todas las columnas")}
+                      onClick={() => patch({ columns: [] })}
+                    >
+                      {t("Ocultar todas")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t("Restablecer columnas")}
+                      onClick={() =>
+                        patch({
+                          columns: defaults.columns,
+                          columnOrder: defaults.columnOrder,
+                          columnAliases: defaults.columnAliases,
+                        })
+                      }
+                    >
+                      {t("Restablecer")}
+                    </Button>
+                  </div>
+                  {columnQuery && (
+                    <p className="view-config-search-hint">
+                      {t("Borra la búsqueda para reordenar columnas.")}
+                    </p>
+                  )}
+                  {showCrmIntegrationColumn || tableFields.length ? (
+                    <ol
+                      className="view-column-list"
+                      aria-label={t("Columnas de la tabla")}
+                    >
+                      {showCrmIntegrationColumn && (
+                        <li
+                          aria-label={t("Columna %{p0}", {
+                            p0: CRM_INTEGRATION_COLUMN_LABEL,
+                          })}
+                          className="view-column-item view-column-item--system"
                         >
-                          <GripVertical aria-hidden="true" size={17} />
-                        </button>
-                        <div className="view-column-details">
-                          <strong className="view-column-system-label">
-                            {CRM_INTEGRATION_COLUMN_LABEL}
-                          </strong>
-                          <span className="view-column-source">
-                            {t("Integración del registro")}
-                          </span>
-                        </div>
-                        <div className="view-column-visibility">
-                          <Switch
-                            aria-label={t("Visible %{p0}", {
-                              p0: CRM_INTEGRATION_COLUMN_LABEL,
-                            })}
-                            checked={s.columns.includes(
-                              CRM_INTEGRATION_COLUMN_KEY,
-                            )}
-                            onCheckedChange={(checked) =>
-                              patch({
-                                columns: checked
-                                  ? [
-                                      CRM_INTEGRATION_COLUMN_KEY,
-                                      ...s.columns.filter(
+                          <button
+                            aria-label={t("Reordenar CRM (columna fija)")}
+                            className="view-column-grip"
+                            disabled
+                            title={t("La columna CRM permanece al inicio")}
+                            type="button"
+                          >
+                            <GripVertical aria-hidden="true" size={17} />
+                          </button>
+                          <div className="view-column-details">
+                            <strong className="view-column-system-label">
+                              {CRM_INTEGRATION_COLUMN_LABEL}
+                            </strong>
+                            <span className="view-column-source">
+                              {t("Integración del registro")}
+                            </span>
+                          </div>
+                          <div className="view-column-visibility">
+                            <Switch
+                              aria-label={t("Visible %{p0}", {
+                                p0: CRM_INTEGRATION_COLUMN_LABEL,
+                              })}
+                              checked={selectedColumns.has(
+                                CRM_INTEGRATION_COLUMN_KEY,
+                              )}
+                              onCheckedChange={(checked) =>
+                                patch({
+                                  columns: checked
+                                    ? [
+                                        CRM_INTEGRATION_COLUMN_KEY,
+                                        ...s.columns.filter(
+                                          (column) =>
+                                            column !==
+                                            CRM_INTEGRATION_COLUMN_KEY,
+                                        ),
+                                      ]
+                                    : s.columns.filter(
                                         (column) =>
                                           column !== CRM_INTEGRATION_COLUMN_KEY,
                                       ),
-                                    ]
-                                  : s.columns.filter(
-                                      (column) =>
-                                        column !== CRM_INTEGRATION_COLUMN_KEY,
-                                    ),
-                              })
-                            }
-                          />
-                          <span>
-                            {s.columns.includes(CRM_INTEGRATION_COLUMN_KEY)
-                              ? t("Visible")
-                              : t("Oculta")}
-                          </span>
-                        </div>
-                      </li>
-                    )}
-                    {tableFields.map(([key, field]) => (
-                      <li
-                        aria-label={t("Campo %{p0}", {
-                          p0: resolveFieldLabel(field, labelLocale),
-                        })}
-                        className={`view-column-item${
-                          draggedColumn === key ? " is-dragging" : ""
-                        }${dropColumn === key ? " is-drop-target" : ""}`}
-                        key={key}
-                        onDragOver={(event) => {
-                          if (!draggedColumn || columnQuery) return;
-                          event.preventDefault();
-                          setDropColumn(key);
-                        }}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          if (draggedColumn && !columnQuery)
-                            reorderColumn(draggedColumn, key);
-                          setDraggedColumn(null);
-                          setDropColumn(null);
-                        }}
-                      >
-                        <button
-                          aria-label={t(
-                            "Reordenar %{p0} con Alt y las flechas",
-                            { p0: columnLabel(key) },
-                          )}
-                          className="view-column-grip"
-                          disabled={Boolean(columnQuery)}
-                          draggable={!columnQuery}
-                          onDragEnd={() => {
-                            setDraggedColumn(null);
-                            setDropColumn(null);
-                          }}
-                          onDragStart={(event) => {
-                            if (columnQuery) return;
-                            if (event.dataTransfer)
-                              event.dataTransfer.effectAllowed = "move";
-                            setDraggedColumn(key);
-                          }}
-                          onKeyDown={(event) => {
-                            if (!event.altKey) return;
-                            if (event.key === "ArrowUp") {
-                              event.preventDefault();
-                              moveColumnBy(key, -1);
-                            }
-                            if (event.key === "ArrowDown") {
-                              event.preventDefault();
-                              moveColumnBy(key, 1);
-                            }
-                          }}
-                          type="button"
-                          title={t("Arrastra para reordenar")}
-                        >
-                          <GripVertical aria-hidden="true" size={17} />
-                        </button>
-                        <div className="view-column-details">
-                          <label
-                            className="view-column-alias"
-                            htmlFor={`column-alias-${key}`}
-                          >
-                            <span className="view-config-sr-only">
-                              {t("Alias de")}{" "}
-                              {resolveFieldLabel(field, labelLocale)}
-                            </span>
-                            <Input
-                              id={`column-alias-${key}`}
-                              aria-label={t("Alias de %{p0}", {
-                                p0: resolveFieldLabel(field, labelLocale),
-                              })}
-                              maxLength={100}
-                              value={
-                                s.columnAliases[key] ??
-                                resolveFieldLabel(field, labelLocale)
-                              }
-                              onChange={(event) =>
-                                patch({
-                                  columnAliases: {
-                                    ...s.columnAliases,
-                                    [key]: event.target.value,
-                                  },
                                 })
                               }
                             />
-                          </label>
-                          <span className="view-column-source">
-                            {t("Campo de origen:")} {key}
-                          </span>
-                        </div>
-                        <div className="view-column-visibility">
-                          <Switch
-                            aria-label={t("Visible %{p0}", {
-                              p0: resolveFieldLabel(field, labelLocale),
-                            })}
-                            checked={s.columns.includes(key)}
-                            onCheckedChange={(checked) =>
+                            <span>
+                              {selectedColumns.has(CRM_INTEGRATION_COLUMN_KEY)
+                                ? t("Visible")
+                                : t("Oculta")}
+                            </span>
+                          </div>
+                        </li>
+                      )}
+                      {tableFields.map(([key, field]) => (
+                        <li
+                          aria-label={t("Campo %{p0}", {
+                            p0: resolveFieldLabel(field, labelLocale),
+                          })}
+                          className={`view-column-item${
+                            draggedColumn === key ? " is-dragging" : ""
+                          }${dropColumn === key ? " is-drop-target" : ""}`}
+                          key={key}
+                          onDragOver={(event) => {
+                            if (!draggedColumn || columnQuery) return;
+                            event.preventDefault();
+                            setDropColumn(key);
+                          }}
+                          onDrop={(event) => {
+                            event.preventDefault();
+                            if (draggedColumn && !columnQuery)
+                              reorderColumn(draggedColumn, key);
+                            setDraggedColumn(null);
+                            setDropColumn(null);
+                          }}
+                        >
+                          <button
+                            aria-label={t(
+                              "Reordenar %{p0} con Alt y las flechas",
+                              {
+                                p0: columnLabel(key),
+                              },
+                            )}
+                            className="view-column-grip"
+                            disabled={Boolean(columnQuery)}
+                            draggable={!columnQuery}
+                            onDragEnd={() => {
+                              setDraggedColumn(null);
+                              setDropColumn(null);
+                            }}
+                            onDragStart={(event) => {
+                              if (columnQuery) return;
+                              if (event.dataTransfer)
+                                event.dataTransfer.effectAllowed = "move";
+                              setDraggedColumn(key);
+                            }}
+                            onKeyDown={(event) => {
+                              if (!event.altKey) return;
+                              if (event.key === "ArrowUp") {
+                                event.preventDefault();
+                                moveColumnBy(key, -1);
+                              }
+                              if (event.key === "ArrowDown") {
+                                event.preventDefault();
+                                moveColumnBy(key, 1);
+                              }
+                            }}
+                            type="button"
+                            title={t("Arrastra para reordenar")}
+                          >
+                            <GripVertical aria-hidden="true" size={17} />
+                          </button>
+                          <div className="view-column-details">
+                            <label
+                              className="view-column-alias"
+                              htmlFor={`column-alias-${key}`}
+                            >
+                              <span className="view-config-sr-only">
+                                {t("Alias de")}{" "}
+                                {resolveFieldLabel(field, labelLocale)}
+                              </span>
+                              <Input
+                                id={`column-alias-${key}`}
+                                aria-label={t("Alias de %{p0}", {
+                                  p0: resolveFieldLabel(field, labelLocale),
+                                })}
+                                maxLength={100}
+                                value={
+                                  s.columnAliases[key] ??
+                                  resolveFieldLabel(field, labelLocale)
+                                }
+                                onChange={(event) =>
+                                  patch({
+                                    columnAliases: {
+                                      ...s.columnAliases,
+                                      [key]: event.target.value,
+                                    },
+                                  })
+                                }
+                              />
+                            </label>
+                            <span className="view-column-source">
+                              {t("Campo de origen:")} {key}
+                            </span>
+                          </div>
+                          <div className="view-column-visibility">
+                            <Switch
+                              aria-label={t("Visible %{p0}", {
+                                p0: resolveFieldLabel(field, labelLocale),
+                              })}
+                              checked={selectedColumns.has(key)}
+                              onCheckedChange={(checked) =>
+                                patch({
+                                  columns: checked
+                                    ? [...s.columns, key]
+                                    : s.columns.filter(
+                                        (column) => column !== key,
+                                      ),
+                                })
+                              }
+                            />
+                            <span>
+                              {selectedColumns.has(key)
+                                ? t("Visible")
+                                : t("Oculta")}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="view-config-empty">
+                      {t("No encontramos columnas con ese nombre.")}
+                    </p>
+                  )}
+                </section>
+                {(capabilities.sort !== false ||
+                  supportsLocalRecordTools(object)) && (
+                  <section
+                    className="view-config-advanced"
+                    aria-label={t("Orden y agrupación")}
+                  >
+                    <h3>{t("Orden y agrupación")}</h3>
+                    {capabilities.sort !== false && (
+                      <>
+                        <label>
+                          {t("Ordenar por")}
+                          <select
+                            className="select-input"
+                            value={s.sort.field}
+                            onChange={(e) =>
                               patch({
-                                columns: checked
-                                  ? [...s.columns, key]
-                                  : s.columns.filter(
-                                      (column) => column !== key,
-                                    ),
+                                sort: { ...s.sort, field: e.target.value },
                               })
                             }
-                          />
-                          <span>
-                            {s.columns.includes(key)
-                              ? t("Visible")
-                              : t("Oculta")}
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <p className="view-config-empty">
-                    {t("No encontramos columnas con ese nombre.")}
-                  </p>
-                )}
-              </section>
-              {(capabilities.sort !== false ||
-                supportsLocalRecordTools(object)) && (
-                <section
-                  className="view-config-advanced"
-                  aria-label={t("Orden y agrupación")}
-                  hidden={configTab !== "table"}
-                >
-                  <h3>{t("Orden y agrupación")}</h3>
-                  {capabilities.sort !== false && (
-                    <>
-                      <label>
-                        {t("Ordenar por")}
+                          >
+                            {supportsLocalRecordTools(object) && (
+                              <option value="updated_at">
+                                {t("Última actualización")}
+                              </option>
+                            )}
+                            {availableFields.map(([key, f]) => (
+                              <option key={key} value={key}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <select
+                          aria-label={t("Dirección del orden")}
                           className="select-input"
-                          value={s.sort.field}
+                          value={s.sort.order}
                           onChange={(e) =>
                             patch({
-                              sort: { ...s.sort, field: e.target.value },
+                              sort: {
+                                ...s.sort,
+                                order: e.target.value as "ASC" | "DESC",
+                              },
                             })
                           }
                         >
-                          {supportsLocalRecordTools(object) && (
-                            <option value="updated_at">
-                              {t("Última actualización")}
-                            </option>
-                          )}
-                          {availableFields.map(([key, f]) => (
-                            <option key={key} value={key}>
-                              {f.label}
-                            </option>
-                          ))}
+                          <option value="ASC">{t("Ascendente")}</option>
+                          <option value="DESC">{t("Descendente")}</option>
+                        </select>
+                      </>
+                    )}
+                    {supportsLocalRecordTools(object) && (
+                      <label>
+                        {t("Agrupar resumen por")}
+                        <select
+                          className="select-input"
+                          value={s.group}
+                          onChange={(e) => patch({ group: e.target.value })}
+                        >
+                          <option value="">
+                            {pipeline
+                              ? t("Etapa del pipeline")
+                              : t("Sin agrupación")}
+                          </option>
+                          {availableFields
+                            .filter(([, f]) => !f.config?.multiple)
+                            .map(([key, f]) => (
+                              <option key={key} value={key}>
+                                {f.label}
+                              </option>
+                            ))}
                         </select>
                       </label>
-                      <select
-                        aria-label={t("Dirección del orden")}
-                        className="select-input"
-                        value={s.sort.order}
-                        onChange={(e) =>
-                          patch({
-                            sort: {
-                              ...s.sort,
-                              order: e.target.value as "ASC" | "DESC",
-                            },
-                          })
-                        }
-                      >
-                        <option value="ASC">{t("Ascendente")}</option>
-                        <option value="DESC">{t("Descendente")}</option>
-                      </select>
-                    </>
-                  )}
-                  {supportsLocalRecordTools(object) && (
-                    <label>
-                      {t("Agrupar resumen por")}
-                      <select
-                        className="select-input"
-                        value={s.group}
-                        onChange={(e) => patch({ group: e.target.value })}
-                      >
-                        <option value="">
-                          {pipeline
-                            ? t("Etapa del pipeline")
-                            : t("Sin agrupación")}
-                        </option>
-                        {availableFields
-                          .filter(([, f]) => !f.config?.multiple)
-                          .map(([key, f]) => (
-                            <option key={key} value={key}>
-                              {f.label}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                  )}
-                </section>
-              )}
-              <section
-                className="view-config-advanced view-config-saved"
-                aria-label={t("Guardar vista")}
-                hidden={configTab !== "table"}
-              >
-                <h3>{t("Guardar vista")}</h3>
-                <form
-                  className="save-view-row"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    try {
-                      await api(`/views/${object.name}`, "POST", {
-                        name,
-                        config: s,
-                      });
-                      setName("");
-                      await views.refetch();
-                      toast.success(t("Vista guardada"));
-                    } catch (e) {
-                      toast.error((e as Error).message);
-                    }
-                  }}
-                >
-                  <Input
-                    required
-                    maxLength={80}
-                    aria-label={t("Nombre de vista")}
-                    placeholder={t("Nombre de esta vista")}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                  <Button type="submit">
-                    <Save size={15} />
-                    {t("Guardar vista")}
-                  </Button>
-                </form>
-                {savedViews.length > 0 && (
-                  <section
-                    className="view-saved-list"
-                    aria-label={t("Mis vistas")}
-                  >
-                    <h4>{t("Mis vistas")}</h4>
-                    <ul>
-                      {savedViews.map((view) => (
-                        <li key={view.id}>
-                          <button
-                            className={viewId === view.id ? "selected" : ""}
-                            type="button"
-                            onClick={() => applySavedView(view)}
-                          >
-                            {view.name}
-                          </button>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label={t("Eliminar vista %{p0}", {
-                                  p0: view.name,
-                                })}
-                                onClick={() => setPendingViewDeletion(view)}
-                              >
-                                <Trash2 size={14} />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent side="bottom" sideOffset={6}>
-                              {t("Eliminar vista")}
-                            </TooltipContent>
-                          </Tooltip>
-                        </li>
-                      ))}
-                    </ul>
+                    )}
                   </section>
                 )}
-              </section>
-            </div>
-            <footer className="view-config-footer">
-              {configTab === "form" ? (
-                <>
-                  <p className="view-config-save-status" role="status">
-                    {savingFormColumns
-                      ? t("Guardando cambios…")
-                      : formColumnsDirty
-                        ? t("Cambios sin guardar")
-                        : t("Cambios guardados")}
-                  </p>
-                  <Button
-                    type="button"
-                    disabled={!formColumnsDirty || savingFormColumns}
-                    onClick={() => void saveFormColumns()}
+                <section
+                  className="view-config-advanced view-config-saved"
+                  aria-label={t("Guardar vista")}
+                >
+                  <h3>{t("Guardar vista")}</h3>
+                  <form
+                    className="save-view-row"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        await api(`/views/${object.name}`, "POST", {
+                          name,
+                          config: s,
+                        });
+                        setName("");
+                        await views.refetch();
+                        toast.success(t("Vista guardada"));
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      }
+                    }}
                   >
-                    <Save size={15} />
-                    {savingFormColumns ? t("Guardando…") : t("Guardar cambios")}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <p className="view-config-save-status" role="status">
-                    {savingTablePreferences
-                      ? t("Guardando cambios…")
-                      : tablePreferencesDirty
-                        ? t("Cambios sin guardar")
-                        : t("Cambios guardados")}
-                  </p>
-                  <Button
-                    type="button"
-                    disabled={!tablePreferencesDirty || savingTablePreferences}
-                    onClick={() => void saveTablePreferences()}
-                  >
-                    <Save size={15} />
-                    {savingTablePreferences
-                      ? t("Guardando…")
-                      : t("Guardar cambios")}
-                  </Button>
-                </>
-              )}
-            </footer>
-          </DrawerContent>
-        </Drawer>
+                    <Input
+                      required
+                      maxLength={80}
+                      aria-label={t("Nombre de vista")}
+                      placeholder={t("Nombre de esta vista")}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                    <Button type="submit">
+                      <Save size={15} />
+                      {t("Guardar vista")}
+                    </Button>
+                  </form>
+                  {savedViews.length > 0 && (
+                    <section
+                      className="view-saved-list"
+                      aria-label={t("Mis vistas")}
+                    >
+                      <h4>{t("Mis vistas")}</h4>
+                      <ul>
+                        {savedViews.map((view) => (
+                          <li key={view.id}>
+                            <button
+                              className={viewId === view.id ? "selected" : ""}
+                              type="button"
+                              onClick={() => applySavedView(view)}
+                            >
+                              {view.name}
+                            </button>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={t("Eliminar vista %{p0}", {
+                                    p0: view.name,
+                                  })}
+                                  onClick={() => setPendingViewDeletion(view)}
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="bottom" sideOffset={6}>
+                                {t("Eliminar vista")}
+                              </TooltipContent>
+                            </Tooltip>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </section>
+              </>
+            )}
+          </div>
+          <footer className="view-config-footer">
+            {configTab === "form" ? (
+              <>
+                <p className="view-config-save-status" role="status">
+                  {savingFormColumns
+                    ? t("Guardando cambios…")
+                    : formColumnsDirty
+                      ? t("Cambios sin guardar")
+                      : t("Cambios guardados")}
+                </p>
+                <Button
+                  type="button"
+                  disabled={!formColumnsDirty || savingFormColumns}
+                  onClick={() => void saveFormColumns()}
+                >
+                  <Save size={15} />
+                  {savingFormColumns ? t("Guardando…") : t("Guardar cambios")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="view-config-save-status" role="status">
+                  {savingTablePreferences
+                    ? t("Guardando cambios…")
+                    : tablePreferencesDirty
+                      ? t("Cambios sin guardar")
+                      : t("Cambios guardados")}
+                </p>
+                <Button
+                  type="button"
+                  disabled={!tablePreferencesDirty || savingTablePreferences}
+                  onClick={() => void saveTablePreferences()}
+                >
+                  <Save size={15} />
+                  {savingTablePreferences
+                    ? t("Guardando…")
+                    : t("Guardar cambios")}
+                </Button>
+              </>
+            )}
+          </footer>
+        </StudioDrawer>
       )}
       <Confirm
         isOpen={Boolean(pendingViewDeletion)}
@@ -2034,6 +2114,7 @@ function RecordsListContent({
 
 function RecordTable({
   object,
+  preview,
   columns,
   columnAliases,
   trash,
@@ -2047,6 +2128,7 @@ function RecordTable({
   object: StudioObject;
   columns: string[];
   columnAliases: Record<string, string>;
+  preview?: RecordSavePreview;
   trash: boolean;
   onOpen: (r: StudioRecord) => void;
   onSort: (sort: Settings["sort"]) => void;
@@ -2055,10 +2137,11 @@ function RecordTable({
   onPerPage: (n: number) => void;
   onConfigureColumns: () => void;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const labelLocale = useAppLocale();
 
   const {
+    refetch,
     data = EMPTY_RECORDS,
     total,
     isPending,
@@ -2067,23 +2150,45 @@ function RecordTable({
     setSort,
     page,
     perPage,
+    filter,
+    filterValues,
     meta,
     hasNextPage,
     setPerPage,
   } = useListContext<StudioRecord>();
+  useEffect(() => prepareTableRows(perPage), [perPage]);
+  const listContextKey = JSON.stringify([
+    filter,
+    filterValues,
+    sort,
+    page,
+    perPage,
+  ]);
+  const previousListContext = useRef(listContextKey);
   const { canScrollLeft, canScrollRight, hasOverflow, scrollByPage, shellRef } =
     useHorizontalTableScroll(columns, data.length);
+  useLayoutEffect(() => {
+    const previousContext = previousListContext.current;
+    if (previousContext === listContextKey) return;
+    previousListContext.current = listContextKey;
+    const viewport = shellRef.current?.querySelector(
+      '[data-slot="table-container"]',
+    ) as HTMLDivElement | null;
+    resetRecordListViewport(previousContext, listContextKey, viewport);
+  }, [listContextKey, shellRef]);
   useEffect(() => {
-    setSort(desiredSort);
+    if (sort.field !== desiredSort.field || sort.order !== desiredSort.order)
+      setSort(desiredSort);
   }, [desiredSort.field, desiredSort.order]);
   useEffect(() => {
-    setPerPage(desiredPerPage);
+    if (perPage !== desiredPerPage) setPerPage(desiredPerPage);
   }, [desiredPerPage]);
   useEffect(() => {
-    onPerPage(perPage);
+    if (perPage !== desiredPerPage) onPerPage(perPage);
   }, [perPage]);
   useEffect(() => {
-    onSort(sort);
+    if (sort.field !== desiredSort.field || sort.order !== desiredSort.order)
+      onSort(sort);
   }, [sort.field, sort.order]);
   const primaryColumnKey = columns.find(
     (key) => key !== CRM_INTEGRATION_COLUMN_KEY,
@@ -2093,6 +2198,147 @@ function RecordTable({
     !trash &&
     usesNativeRecordStorage(object) &&
     collectionCapabilities(object).delete;
+  const rowOffset = getListRecordOffset(page ?? 1, perPage, meta?.recordOffset);
+  const showGrid =
+    !error && !isPending && columns.length > 0 && data.length > 0;
+  useEffect(() => {
+    if (showGrid) return prepareTouchDrawer();
+  }, [showGrid]);
+  // DataTableBase subscribes to records, sorting and selection directly. Keep
+  // column elements stable when the list context changes only its selection.
+  const grid = useMemo(() => {
+    if (!showGrid) return null;
+    const capabilities = collectionCapabilities(object);
+    return (
+      <DataTable
+        virtualize
+        total={total}
+        rowOffset={rowOffset}
+        className="records-table"
+        resource={object.name}
+        hasBulkActions={canBulkDelete}
+        rowClick={(_id, _resource, record) => {
+          if (!trash && capabilities.read) onOpen(record as StudioRecord);
+          return false;
+        }}
+      >
+        {columns.map((key) =>
+          key === CRM_INTEGRATION_COLUMN_KEY ? (
+            <DataTable.Col
+              key={key}
+              source={CRM_INTEGRATION_COLUMN_KEY}
+              label={CRM_INTEGRATION_COLUMN_LABEL}
+              disableSort
+              className="records-table-origin-column"
+              headerClassName="records-table-origin-column"
+              render={(r) => <RecordOriginLinks record={r} iconOnly />}
+            />
+          ) : (
+            <DataTable.Col
+              key={key}
+              className={
+                key === primaryColumnKey
+                  ? "records-table-primary-column"
+                  : undefined
+              }
+              disableSort={capabilities.sort === false}
+              source={key}
+              label={
+                columnAliases[key]?.trim() ||
+                resolveFieldLabel(object.config.fields[key], labelLocale)
+              }
+              render={(r) => {
+                const field = object.config.fields[key];
+                const value = field.config?.relation ? (
+                  <RelatedValue
+                    objectName={String(field.config.relation)}
+                    value={r[key]}
+                  />
+                ) : object.config.studio?.business === "managed-customer" &&
+                  key === "email" ? (
+                  displayCustomerEmail(r[key])
+                ) : (
+                  <LocalizedFieldValue
+                    locale={labelLocale}
+                    value={previewCell(r as StudioRecord, key, preview)}
+                    field={field}
+                  />
+                );
+                const primary =
+                  key === primaryColumnKey && !trash && capabilities.read;
+                const richText = field.type === "RichText";
+                const cell =
+                  key === "name" && (!primary || richText) ? (
+                    <div className="record-name">{value}</div>
+                  ) : (
+                    value
+                  );
+                if (!primary) return cell;
+                const button = (
+                  <button
+                    type="button"
+                    className={
+                      key === "name" && !richText
+                        ? "record-name underline-offset-4 hover:underline focus-visible:underline"
+                        : "text-left text-primary underline-offset-4 hover:underline focus-visible:underline"
+                    }
+                    aria-label={t("Abrir %{p0}", {
+                      p0: String(r[key] ?? r.id),
+                    })}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpen(r as StudioRecord);
+                    }}
+                  >
+                    {richText ? t("Open record") : cell}
+                  </button>
+                );
+                // Only rich text needs a separate preview above the action.
+                return richText ? (
+                  <div className="grid justify-items-start gap-1">
+                    {cell}
+                    {button}
+                  </div>
+                ) : (
+                  button
+                );
+              }}
+            />
+          ),
+        )}
+        {(trash || capabilities.delete) && (
+          <DataTable.Col
+            label={t("Acciones")}
+            disableSort
+            className="records-table-actions-column"
+            headerClassName="records-table-actions-column"
+          >
+            <RecordRowAction
+              t={t}
+              object={object}
+              trash={trash}
+              refetch={refetch}
+            />
+          </DataTable.Col>
+        )}
+      </DataTable>
+    );
+  }, [
+    showGrid,
+    total,
+    rowOffset,
+    object,
+    canBulkDelete,
+    trash,
+    onOpen,
+    columns,
+    primaryColumnKey,
+    columnAliases,
+    labelLocale,
+    preview,
+    t,
+    refetch,
+  ]);
   if (error) return <div role="alert">{error.message}</div>;
   if (isPending)
     return (
@@ -2129,6 +2375,8 @@ function RecordTable({
               size="sm"
               type="button"
               variant="outline"
+              onPointerEnter={prepareStudioDrawer}
+              onFocus={prepareStudioDrawer}
               onClick={onConfigureColumns}
             >
               {t("Configurar columnas")}
@@ -2147,101 +2395,7 @@ function RecordTable({
             data-scroll-left={canScrollLeft || undefined}
             data-scroll-right={canScrollRight || undefined}
           >
-            <DataTable
-              virtualize
-              total={total}
-              rowOffset={getListRecordOffset(
-                page ?? 1,
-                perPage,
-                meta?.recordOffset,
-              )}
-              className="records-table"
-              resource={object.name}
-              bulkActionButtons={false}
-              hasBulkActions={canBulkDelete}
-              rowClick={(_id, _resource, record) => {
-                if (!trash && collectionCapabilities(object).read)
-                  onOpen(record as StudioRecord);
-                return false;
-              }}
-            >
-              {columns.map((key) =>
-                key === CRM_INTEGRATION_COLUMN_KEY ? (
-                  <DataTable.Col
-                    key={key}
-                    source={CRM_INTEGRATION_COLUMN_KEY}
-                    label={CRM_INTEGRATION_COLUMN_LABEL}
-                    disableSort
-                    className="records-table-origin-column"
-                    headerClassName="records-table-origin-column"
-                    render={(r) => <RecordOriginLinks record={r} iconOnly />}
-                  />
-                ) : (
-                  <DataTable.Col
-                    key={key}
-                    className={
-                      key === primaryColumnKey
-                        ? "records-table-primary-column"
-                        : undefined
-                    }
-                    disableSort={collectionCapabilities(object).sort === false}
-                    source={key}
-                    label={
-                      columnAliases[key]?.trim() ||
-                      resolveFieldLabel(object.config.fields[key], labelLocale)
-                    }
-                    render={(r) => {
-                      const cell = (
-                        <div className={key === "name" ? "record-name" : ""}>
-                          {object.config.fields[key].config?.relation ? (
-                            <RelatedValue
-                              objectName={String(
-                                object.config.fields[key].config?.relation,
-                              )}
-                              value={r[key]}
-                            />
-                          ) : object.config.studio?.business ===
-                              "managed-customer" && key === "email" ? (
-                            displayCustomerEmail(r[key])
-                          ) : (
-                            <FieldValueDisplay
-                              value={r[key]}
-                              field={object.config.fields[key]}
-                            />
-                          )}
-                        </div>
-                      );
-                      return key === primaryColumnKey &&
-                        !trash &&
-                        collectionCapabilities(object).read ? (
-                        <div className="grid justify-items-start gap-1">
-                          {object.config.fields[key].type === "RichText" &&
-                            cell}
-                          <button
-                            type="button"
-                            className="text-left text-primary underline-offset-4 hover:underline focus-visible:underline"
-                            aria-label={t("Abrir %{p0}", {
-                              p0: String(r[key] ?? r.id),
-                            })}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onOpen(r as StudioRecord);
-                            }}
-                          >
-                            {object.config.fields[key].type === "RichText"
-                              ? t("Open record")
-                              : cell}
-                          </button>
-                        </div>
-                      ) : (
-                        cell
-                      );
-                    }}
-                  />
-                ),
-              )}
-              <RecordTableRowActions object={object} trash={trash} />
-            </DataTable>
+            {grid}
             {hasOverflow && (
               <div className="records-table-scroll-controls">
                 {canScrollLeft && (
@@ -2314,28 +2468,6 @@ function RecordTable({
   );
 }
 
-function RecordTableRowActions({
-  object,
-  trash,
-}: {
-  object: StudioObject;
-  trash: boolean;
-}) {
-  const t = useMessages(recordsMessages);
-
-  if (!trash && !collectionCapabilities(object).delete) return null;
-  return (
-    <DataTable.Col
-      label={t("Acciones")}
-      disableSort
-      className="records-table-actions-column"
-      headerClassName="records-table-actions-column"
-    >
-      <RecordRowAction object={object} trash={trash} />
-    </DataTable.Col>
-  );
-}
-
 async function recordVersionsForBulkDelete(
   request: typeof api,
   objectName: string,
@@ -2394,7 +2526,7 @@ function validRecordVersion(version: unknown): version is number {
 }
 
 function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const {
     selectedIds,
@@ -2423,6 +2555,7 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
   const pendingSelection = useRef<AbortController | null>(null);
   const ambiguouslySubmitted = useRef(new Set<string>());
   useEffect(() => {
+    if (!ambiguouslySubmitted.current.size) return;
     const selected = new Set((selectedIds ?? []).map(String));
     for (const id of ambiguouslySubmitted.current)
       if (!selected.has(id)) ambiguouslySubmitted.current.delete(id);
@@ -2562,9 +2695,10 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
       setBusy(false);
     }
   };
+  if (!count && !confirmOpen) return null;
   return (
     <>
-      <BulkActionsToolbar>
+      <SelectionToolbar>
         <Button
           type="button"
           variant="outline"
@@ -2586,40 +2720,43 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
           <Trash2 size={15} />
           {t("Eliminar")}
         </Button>
-      </BulkActionsToolbar>
-      <Confirm
-        isOpen={confirmOpen}
-        title={
-          count === 1
-            ? t("Eliminar registro")
-            : t("Eliminar %{p0} registros", { p0: count })
-        }
-        content={
-          count === 1
-            ? t("¿Mover este registro a la papelera?")
-            : t("¿Mover %{p0} registros a la papelera?", { p0: count })
-        }
-        confirm={t("Mover a papelera")}
-        confirmColor="warning"
-        loading={busy}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={() => void runDelete()}
-      />
+      </SelectionToolbar>
+      {confirmOpen && (
+        <Confirm
+          isOpen
+          title={
+            count === 1
+              ? t("Eliminar registro")
+              : t("Eliminar %{p0} registros", { p0: count })
+          }
+          content={
+            count === 1
+              ? t("¿Mover este registro a la papelera?")
+              : t("¿Mover %{p0} registros a la papelera?", { p0: count })
+          }
+          confirm={t("Mover a papelera")}
+          confirmColor="warning"
+          loading={busy}
+          onClose={() => setConfirmOpen(false)}
+          onConfirm={() => void runDelete()}
+        />
+      )}
     </>
   );
 }
 
 function RecordRowAction({
+  t,
   object,
   trash,
+  refetch,
 }: {
+  t: ReturnType<typeof useMessages<typeof recordListMessages>>;
   object: StudioObject;
   trash: boolean;
+  refetch: ReturnType<typeof useListContext<StudioRecord>>["refetch"];
 }) {
-  const t = useMessages(recordsMessages);
-
   const record = useRecordContext<StudioRecord>();
-  const { refetch } = useListContext<StudioRecord>();
   const workspace = useRef(getStudioRuntime()).current;
   const [pending, setPending] = useState<{
     action: "delete" | "restore";
@@ -2627,6 +2764,10 @@ function RecordRowAction({
     version: number | undefined;
     label: string;
   } | null>(null);
+  const [hintSource, setHintSource] = useState<"pointer" | "keyboard">();
+  const dismissHint = () => setHintSource(undefined);
+  const dismissPointerHint = () =>
+    setHintSource((source) => (source === "pointer" ? undefined : source));
   const [busy, setBusy] = useState(false);
   if (!record) return null;
   const hubspotArchive = isHubspotArchive(
@@ -2736,87 +2877,117 @@ function RecordRowAction({
       setBusy(false);
     }
   };
+  const hint = trash
+    ? t("Restaurar")
+    : permanent
+      ? t("Eliminar")
+      : t("Mover a papelera");
   return (
     <div
       className="records-table-row-actions"
       onClick={(event) => event.stopPropagation()}
     >
-      {trash ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t("Restaurar %{p0}", { p0: label })}
-              disabled={busy}
-              onClick={() => confirm("restore")}
+      <span className="relative inline-flex">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={trash ? undefined : "records-table-row-delete"}
+          aria-label={
+            trash
+              ? t("Restaurar %{p0}", { p0: label })
+              : t("Eliminar %{p0}", { p0: label })
+          }
+          aria-description={hint}
+          disabled={busy}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch")
+              setHintSource((source) => source ?? "pointer");
+          }}
+          onPointerLeave={dismissPointerHint}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible"))
+              setHintSource("keyboard");
+          }}
+          onBlur={dismissHint}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") dismissHint();
+          }}
+          onClick={() => {
+            dismissHint();
+            confirm(trash ? "restore" : "delete");
+          }}
+        >
+          {trash ? <ArchiveRestore size={15} /> : <Trash2 size={15} />}
+        </Button>
+        {/* Keep the button mounted and focused when the floating hint opens. */}
+        {/* Tabbing can scroll the button into view. Only pointer hints
+            should close on that scroll. Keyboard hints follow focus. */}
+        {hintSource && (
+          <Tooltip open onOpenChange={dismissPointerHint}>
+            <TooltipTrigger asChild>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+              />
+            </TooltipTrigger>
+            <TooltipContent
+              side="left"
+              sideOffset={6}
+              hideWhenDetached
+              onEscapeKeyDown={dismissHint}
+              onPointerDownOutside={dismissHint}
             >
-              <ArchiveRestore size={15} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="left" sideOffset={6}>
-            {t("Restaurar")}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="records-table-row-delete"
-              aria-label={t("Eliminar %{p0}", { p0: label })}
-              disabled={busy}
-              onClick={() => confirm("delete")}
-            >
-              <Trash2 size={15} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="left" sideOffset={6}>
-            {permanent ? t("Eliminar") : t("Mover a papelera")}
-          </TooltipContent>
-        </Tooltip>
-      )}
-      <Confirm
-        isOpen={pending?.action === "delete"}
-        title={t("Eliminar %{p0}", { p0: pending?.label ?? label })}
-        content={
-          hubspotArchive
-            ? "¿Archivar este registro en HubSpot?"
-            : permanent
-              ? t(
-                  "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.",
-                )
-              : t("¿Mover este registro a la papelera?")
-        }
-        confirm={
-          hubspotArchive
-            ? t("Archivar en HubSpot")
-            : permanent
-              ? t("Eliminar permanentemente")
-              : t("Mover a papelera")
-        }
-        confirmColor="warning"
-        loading={busy}
-        onClose={close}
-        onConfirm={() => void run()}
-      />
-      <Confirm
-        isOpen={pending?.action === "restore"}
-        title={t("Restaurar %{p0}", { p0: pending?.label ?? label })}
-        content={t(
-          "El registro volverá a la lista principal si cumple la estructura actual y el servidor confirma la restauración.",
+              {hint}
+            </TooltipContent>
+          </Tooltip>
         )}
-        confirm={t("Restaurar")}
-        loading={busy}
-        onClose={close}
-        onConfirm={() => void run()}
-      />
+      </span>
+      {pending?.action === "delete" && (
+        <Confirm
+          isOpen
+          title={t("Eliminar %{p0}", { p0: pending.label })}
+          content={
+            hubspotArchive
+              ? "¿Archivar este registro en HubSpot?"
+              : permanent
+                ? t(
+                    "¿Eliminar permanentemente este registro? Esta acción no se puede deshacer.",
+                  )
+                : t("¿Mover este registro a la papelera?")
+          }
+          confirm={
+            hubspotArchive
+              ? t("Archivar en HubSpot")
+              : permanent
+                ? t("Eliminar permanentemente")
+                : t("Mover a papelera")
+          }
+          confirmColor="warning"
+          loading={busy}
+          onClose={close}
+          onConfirm={() => void run()}
+        />
+      )}
+      {pending?.action === "restore" && (
+        <Confirm
+          isOpen
+          title={t("Restaurar %{p0}", { p0: pending.label })}
+          content={t(
+            "El registro volverá a la lista principal si cumple la estructura actual y el servidor confirma la restauración.",
+          )}
+          confirm={t("Restaurar")}
+          loading={busy}
+          onClose={close}
+          onConfirm={() => void run()}
+        />
+      )}
     </div>
   );
 }
+
+const sourcePageSizes = [10, 25, 50, 100];
+const nativePageSizes = [...sourcePageSizes, 200];
 
 function RecordsFooter({
   dataLength,
@@ -2827,7 +2998,7 @@ function RecordsFooter({
   object: StudioObject;
   total: number | undefined;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const { meta } = useListContext();
 
   return (
@@ -2843,9 +3014,7 @@ function RecordsFooter({
       <ListPagination
         maxPage={meta?.maxPage}
         rowsPerPageOptions={
-          object.config.studio?.collection
-            ? [10, 25, 50, 100]
-            : [10, 25, 50, 100, 200]
+          object.config.studio?.collection ? sourcePageSizes : nativePageSizes
         }
       />
     </div>
@@ -2864,7 +3033,7 @@ function CollectionReadError({
   onRetry: () => void;
   retryLabel?: string;
 }) {
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
   const locale = useAppLocale();
   const retryAt = retryDeadlineFromError(error);
   const retryBlocked = useRetryBlocked(retryAt);
@@ -2934,7 +3103,7 @@ function PipelineColumnPage({
   const labelLocale = useAppLocale();
   const uiLocale = intlLocale(labelLocale);
 
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const [page, setPage] = useState(1);
   const pipeline = getPipeline(object)!;

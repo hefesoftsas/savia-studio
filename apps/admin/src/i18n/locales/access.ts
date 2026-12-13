@@ -1,20 +1,11 @@
+import { realtimeMessages } from "./realtime-messages";
 export const accessMessages = {
-  "Changes arrived from another session. Your edits are preserved.": [
-    "Hay cambios de otra sesión. Tus ediciones se conservan.",
-    "Changes arrived from another session. Your edits are preserved.",
-    "Há alterações de outra sessão. Suas edições foram preservadas.",
-  ],
-  "Reload and discard draft": [
-    "Recargar y descartar borrador",
-    "Reload and discard draft",
-    "Recarregar e descartar rascunho",
-  ],
+  ...realtimeMessages,
   "The saved option changed. Your draft is preserved.": [
     "La opción guardada cambió. Tu borrador se conserva.",
     "The saved option changed. Your draft is preserved.",
     "A opção salva mudou. Seu rascunho foi preservado.",
   ],
-  "Reloading…": ["Recargando…", "Reloading…", "Recarregando…"],
   "This role was removed. Your draft is preserved but cannot be saved.": [
     "Este rol fue eliminado. Tu borrador se conserva, pero ya no puede guardarse.",
     "This role was removed. Your draft is preserved but cannot be saved.",

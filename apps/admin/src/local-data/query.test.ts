@@ -628,3 +628,65 @@ test("a query finishing after database close cannot repopulate its disposed cach
   cache.put("late", "deals", ["two"]);
   expect(cache.get("late")).toBeUndefined();
 });
+
+test("preserves stored ascending and descending Unicode keys byte for byte", () => {
+  const text =
+    Array.from({ length: 256 }, (_, i) => String.fromCodePoint(i)).join("") +
+    "中é🧭\ud800!\udfff\u{10ffff}";
+  for (const value of ["", "A", "AA", text, { title: text }]) {
+    const row = { id: "1", name: value } as unknown as StudioRecord;
+    const [asc, desc] = createRecordSortKeys("people", row).filter((key) =>
+      key[1].startsWith("name:"),
+    );
+    const source = typeof value === "string" ? value : JSON.stringify(value);
+    const encode = (reverse: boolean) =>
+      Array.from(source, (c) => {
+        const cp = c.codePointAt(0)!;
+        return (reverse ? 0x10ffff - cp : cp).toString(16).padStart(6, "0");
+      }).join("");
+    expect(asc).toEqual(["people", "name:ASC:active", 2, encode(false), "1"]);
+    expect(desc).toEqual([
+      "people",
+      "name:DESC:active",
+      -2,
+      encode(true) + "z",
+      "1",
+    ]);
+  }
+});
+
+test("validates filters before opening a list or summary transaction", async () => {
+  const db = await setup([]);
+  const transaction = vi.spyOn(db.records.db, "transaction");
+  for (const read of [queryRecords, querySummary]) {
+    for (const filters of [
+      "{",
+      '{"conditions":[{"field":"stage","op":"other"}]}',
+      JSON.stringify({
+        conditions: Array(21).fill({ field: "stage", op: "empty" }),
+      }),
+    ]) {
+      await expect(
+        read(
+          db,
+          "deals",
+          object,
+          new URLSearchParams({ group: "stage", filters }),
+        ),
+      ).rejects.toThrow();
+    }
+  }
+  expect(transaction).not.toHaveBeenCalled();
+});
+
+test("keeps the validated filter and cache key together across an asynchronous import", async () => {
+  const db = await setup([{ stage: "Won" }, { stage: "Open" }]);
+  const filter = (value: string) =>
+    JSON.stringify({ conditions: [{ field: "stage", op: "eq", value }] });
+  const params = new URLSearchParams({ filters: filter("Won") });
+  const first = queryRecords(db, "deals", object, params);
+  params.set("filters", filter("Open"));
+  expect((await first).data.map((row) => row.stage)).toEqual(["Won"]);
+  const second = await queryRecords(db, "deals", object, params);
+  expect(second.data.map((row) => row.stage)).toEqual(["Open"]);
+});

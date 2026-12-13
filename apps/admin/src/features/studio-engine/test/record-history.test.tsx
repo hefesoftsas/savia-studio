@@ -117,8 +117,13 @@ it("reloads stale settings before another save and uses the fresh version", asyn
       <RecordHistorySettingsButton object={object} />
     </QueryClientProvider>,
   );
+  const trigger = screen.getByRole("button", { name: "Configurar historial" });
+  fireEvent.pointerEnter(trigger);
+  fireEvent.focus(trigger);
+  await vi.dynamicImportSettled();
   expect(api).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Configurar historial" }));
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
   fireEvent.click(
     await screen.findByRole("button", { name: "Guardar configuración" }),
   );

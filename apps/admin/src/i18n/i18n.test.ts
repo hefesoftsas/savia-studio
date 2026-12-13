@@ -53,3 +53,24 @@ describe("i18n messages", () => {
     expect(extraInPt, "Keys in PT but missing in ES").toEqual([]);
   });
 });
+
+it("matches the previous nested English fallback for every built-in locale", async () => {
+  const { default: mergeWith } = await import("lodash/mergeWith");
+  const { default: english } = await import("ra-language-english");
+  const { default: portuguese } = await import("ra-language-pt-br");
+  const { spanishRaMessages } = await import("./locales/ra-es");
+  const { saviaMessagesByLocale } = await import("./locales/savia");
+  for (const locale of ["en", "es", "pt"] as const) {
+    const overrides =
+      locale === "es" ? spanishRaMessages : locale === "pt" ? portuguese : {};
+    const expected = mergeWith(
+      {},
+      english,
+      overrides,
+      saviaMessagesByLocale[locale],
+      (a: unknown, b: unknown) => (Array.isArray(a) ? b : undefined),
+    );
+    expect(getMessages(locale)).toEqual(expected);
+    expect(getMessages(locale)).toBe(getMessages(locale));
+  }
+});

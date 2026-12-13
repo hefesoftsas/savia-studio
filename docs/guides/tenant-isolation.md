@@ -195,8 +195,10 @@ remove it from the draft and keep the other selections. Review the role list
 before saving the option again.
 An open workspace rechecks available options when a saved rule or the signed-in
 user's role assignments change. It also rechecks when the workspace or account
-realtime connection starts or recovers. The platform Bookings picker refreshes
-its organization choices when a workspace rule changes.
+realtime connection starts or recovers. Account and workspace notifications
+within a 200 ms burst share one availability check for the active scope. A
+later notification during that check queues a follow-up read. The platform
+Bookings picker refreshes its organization choices when a workspace rule changes.
 
 To configure screens or data sources for an active commercial tenant, open its
 **Configuration** tab in **Tenants** and choose **Open tenant in Studio**. Studio,

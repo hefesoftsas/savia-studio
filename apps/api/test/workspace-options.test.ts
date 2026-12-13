@@ -54,11 +54,12 @@ function appFor(
   realtime?: RealtimeHubClient,
   db: D1Database = env.DB,
   globalRoles: AppActor["globalRoles"] = [],
+  platform = false,
 ) {
   const tenantId = id === "other" ? 9472 : 9471;
   const actor = {
     principal: { id, isActive: true },
-    globalRoles,
+    globalRoles: platform ? ["platform_admin"] : globalRoles,
     memberships: [
       {
         tenantId,
@@ -730,4 +731,73 @@ it("resolves booking releases for each accessible organization on a shared host"
       .bind(id)
       .run();
   }
+});
+
+it("bounds availability reads by membership or explicit tenant on a large host", async () => {
+  await env.DB.prepare(
+    `WITH RECURSIVE ids(id) AS (
+       VALUES(100000) UNION ALL SELECT id+1 FROM ids WHERE id<101999
+     ) INSERT INTO tenants(id,id_slug,name,is_active,created_at,updated_at)
+       SELECT id,'other-'||id,'Other '||id,1,'2026-09-05','2026-09-05' FROM ids`,
+  ).run();
+  await env.DB.prepare(
+    "DELETE FROM workspace_options WHERE tenant_id IN (9471,9472)",
+  ).run();
+  let reads = 0;
+  const db = new Proxy(env.DB, {
+    get(target, key) {
+      if (key === "batch")
+        return async (statements: D1PreparedStatement[]) => {
+          const results = await target.batch(statements);
+          reads += results.reduce((n, r) => n + r.meta.rows_read, 0);
+          return results;
+        };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const member = appFor("viewer", undefined, db);
+  const platform = appFor("admin", undefined, db, [], true);
+  const read = async (app: OpenAPIHono, tenantId?: number) => {
+    reads = 0;
+    const res = await app.request(
+      current + (tenantId ? `?tenantId=${tenantId}` : ""),
+    );
+    expect(res.status).toBe(200);
+    const { data } = await res.json<{ data: { bookingTenantIds: number[] } }>();
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(50);
+    return data;
+  };
+  expect((await read(member)).bookingTenantIds).toEqual([9471]);
+  expect((await read(member, 9471)).bookingTenantIds).toEqual([9471]);
+  expect(await read(member, 9472)).toEqual({
+    bookingTenantIds: [],
+    pages: false,
+    "companion-recordings": false,
+  });
+  expect((await read(platform, 9472)).bookingTenantIds).toEqual([9472]);
+  const all = await (
+    await platform.request(current)
+  ).json<{ data: { bookingTenantIds: number[] } }>();
+  expect(all.data.bookingTenantIds).toEqual(
+    expect.arrayContaining([9471, 9472, 101999]),
+  );
+  await env.DB.prepare("UPDATE tenants SET is_active=0 WHERE id=101999").run();
+  expect(await read(platform, 101999)).toEqual({
+    bookingTenantIds: [],
+    pages: false,
+    "companion-recordings": false,
+  });
+  await env.DB.prepare(
+    "UPDATE identity_tenant_membership SET is_active=0 WHERE principal_id='viewer'",
+  ).run();
+  expect(await read(member, 9471)).toEqual({
+    bookingTenantIds: [],
+    pages: false,
+    "companion-recordings": false,
+  });
+  await env.DB.prepare(
+    "UPDATE identity_tenant_membership SET is_active=1 WHERE principal_id='viewer'",
+  ).run();
 });

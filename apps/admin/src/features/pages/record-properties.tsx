@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApiClient } from "@/api/api-client";
 import { useMessages } from "@/i18n/core";
 import type { RecordBinding } from "./client";
-import { collectionHref } from "./collection-block";
+import { collectionHref } from "./collection-href";
 import { pagesMessages } from "./messages";
 
 /** Properties always come from the viewer's authorized collection API. */

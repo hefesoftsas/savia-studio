@@ -1,3 +1,286 @@
+// Keep common controls independent of private hooks. Group small modules
+// already used together so opening a workspace needs fewer requests.
+const adminChunks = new Map([
+  ["features/office-suite/storage-provider-icon.tsx", "office-storage-icons"],
+  ["features/office/new-office-file.ts", "office-formats"],
+  // The history client calls the same transport as the records list.
+  // Keep history UI, the replica and the Studio runtime outside this group.
+  ["features/studio-engine/api.ts", "studio-api"],
+  ["features/studio-engine/record-path.ts", "studio-api"],
+  ["features/studio-engine/record-history-client.ts", "studio-api"],
+  // The Studio list includes both sets of captions on first render.
+  ["i18n/locales/record-list.ts", "record-list"],
+  ["i18n/locales/studio-screen-actions.ts", "record-list"],
+  ["features/studio-engine/collection-capabilities.ts", "record-helpers"],
+  ["features/studio-engine/table-scroll.ts", "record-helpers"],
+  ["components/ui/button.tsx", "ui-base"],
+  // Public forms and private lists both use these controls. Bundle the
+  // React-only hooks here to avoid a separate request at the end of a
+  // cold Studio list load. Keep private session dependencies out.
+  ["hooks/use-retry-blocked.ts", "entry-controls"],
+  ["features/studio-engine/use-debounced-search.ts", "entry-controls"],
+  ["features/bookings/booking-access-messages.ts", "entry-controls"],
+  ["features/pages/pages-sidebar-messages.ts", "entry-controls"],
+  ["components/ui/input.tsx", "entry-controls"],
+  ["components/ui/alert.tsx", "display-controls"],
+  ["components/ui/badge.tsx", "display-controls"],
+  ["components/ui/card.tsx", "display-controls"],
+  ["components/ui/pagination.tsx", "display-controls"],
+  ["i18n/locales/pagination.ts", "display-controls"],
+  ["components/ui/textarea.tsx", "display-controls"],
+  ["i18n/core.ts", "ui-base"],
+  ["lib/utils.ts", "ui-base"],
+  ["api/request-timeout.ts", "http-common"],
+  ["api/response-body-timeout.ts", "http-common"],
+  ["api/response-media-type.ts", "http-common"],
+  ["api/retry-after.ts", "http-common"],
+  ["offline/offline-error.ts", "http-common"],
+  ["auth/admin-authorize-url.ts", "tenant-host"],
+  ["auth/session-generation.ts", "http-common"],
+  // Private entry dependencies shared by independently loaded workspaces.
+  // Keep their transitive dependencies outside this group.
+  ["api/api-client.ts", "session-hooks"],
+  ["api/tenant-workspaces-client.ts", "session-hooks"],
+  ["features/assistant/assistant-context.tsx", "session-hooks"],
+
+  ["features/notifications/client.ts", "session-hooks"],
+  ["features/notifications/queries.ts", "session-hooks"],
+  ["features/pages/read-cache.ts", "session-hooks"],
+  ["features/savia-request/savia-request-route.ts", "session-hooks"],
+  ["features/studio-engine/use-lookup-icon.ts", "session-hooks"],
+  ["features/studio/studio-navigation.ts", "session-hooks"],
+  ["features/tenant-branding/tenant-branding-provider.tsx", "session-hooks"],
+  ["features/tenants/current-tenant-query.ts", "session-hooks"],
+  ["features/tenants/use-current-tenant.ts", "session-hooks"],
+  ["i18n/locales/realtime-messages.ts", "session-hooks"],
+  ["queries/query-policy.ts", "session-hooks"],
+  ["realtime/read-invalidation.ts", "session-hooks"],
+  ["auth/logout-progress.ts", "session-hooks"],
+  ["auth/session-scope.ts", "session-hooks"],
+  ["offline/use-online-status.ts", "session-hooks"],
+  ["queries/query-keys.ts", "session-hooks"],
+  ["queries/read-state.ts", "session-hooks"],
+  ["realtime/use-realtime.ts", "session-hooks"],
+  ["realtime/use-realtime-query.ts", "session-hooks"],
+  ["realtime/use-realtime-refresh.tsx", "session-hooks"],
+  ["components/ui/skeleton.tsx", "loading-ui"],
+  ["components/admin/page-skeletons.tsx", "loading-ui"],
+  ["components/admin/table-skeleton.tsx", "loading-ui"],
+  ["components/admin/read-refresh-status.tsx", "loading-ui"],
+]);
+
+export function adminModuleChunk(id: string) {
+  const clean = id.replaceAll("\\", "/").split("?")[0]!;
+  // All four list and editor consumers already import the private hooks.
+  // Avoid a separate HTTP/1 request for this small, dependency-free helper.
+  if (clean.endsWith("/node_modules/ra-core/dist/util/shallowEqual.js"))
+    return "session-hooks";
+  // Keep the existing star icon with the list captions. The configurable
+  // icon catalog uses a separate query variant and must remain independent.
+  if (
+    id
+      .replaceAll("\\", "/")
+      .endsWith("/node_modules/lucide-react/dist/esm/icons/star.mjs")
+  )
+    return "record-list";
+  // The format helpers are already required when rendering the Office list.
+  if (clean.endsWith("/packages/studio-shared/src/office.ts"))
+    return "office-formats";
+  if (
+    /\/node_modules\/@thesvg\/react\/dist\/(google-drive|microsoft-onedrive)\.js$/.test(
+      clean,
+    )
+  )
+    return "office-storage-icons";
+  // The shell reads the extension registry and plugin contracts together.
+  // Never follow their imports into optional solution packages.
+  if (
+    /\/packages\/studio-shared\/src\/(extension-registry-view|plugin-api)\.ts$/.test(
+      clean,
+    ) ||
+    /\/packages\/release-catalog\/src\/(index|runtime)\.ts$/.test(clean)
+  )
+    return "session-hooks";
+  // The private sidebar always reads sections and applies branding.
+  // Keep the schema, lookup catalog and branding editor out of this group.
+  if (
+    /\/packages\/studio-shared\/src\/screen-navigation-values\.ts$/.test(
+      clean,
+    ) ||
+    /\/packages\/tenant-host\/src\/(branding|color-theme)\.ts$/.test(clean)
+  )
+    return "session-hooks";
+  if (
+    /\/packages\/studio-shared\/src\/(canonical-json|record-runtime|record-table-columns|field-label-values|map-location-value)\.ts$/.test(
+      clean,
+    )
+  )
+    return "record-helpers";
+  // A label needs the positioning engine and its Radix adapters together.
+  // Exclude their transitive dependencies and the optional popover itself.
+  if (
+    /\/node_modules\/(?:@floating-ui\/(?:core|utils|dom|react-dom)|@radix-ui\/react-(?:popper|arrow|visually-hidden|tooltip))\/dist\/[^/]+\.mjs$/.test(
+      clean,
+    ) ||
+    clean.endsWith("/apps/admin/src/components/ui/tooltip.tsx")
+  )
+    return "positioned-labels";
+  const root = "/apps/admin/src/";
+  const start = clean.lastIndexOf(root);
+  return start === -1
+    ? undefined
+    : adminChunks.get(clean.slice(start + root.length));
+}
+
+// The private session hooks already import these React Admin contexts. Keep public
+// i18n and store hooks, optional controllers and editors out of this group.
+const privateContexts = new Set([
+  "auth/AuthContext.js",
+  "auth/useAuthProvider.js",
+  "auth/useCanAccess.js",
+  "auth/useLogout.js",
+  "auth/useLogoutIfAccessDenied.js",
+  "auth/usePermissions.js",
+  "controller/record/RecordContext.js",
+  "controller/record/useRecordContext.js",
+  "core/ResourceContext.js",
+  "core/ResourceDefinitionContext.js",
+  "dataProvider/DataProviderContext.js",
+  "dataProvider/defaultDataProvider.js",
+  "dataProvider/undo/AddUndoableMutationContext.js",
+  "core/useResourceContext.js",
+  "notification/AddNotificationContext.js",
+  "notification/useAddNotificationContext.js",
+  "notification/useNotify.js",
+  "routing/BasenameContext.js",
+  "routing/RouterProviderContext.js",
+  "routing/adapters/reactRouterProvider.js",
+  "routing/useBasename.js",
+  "routing/useCreatePath.js",
+  "routing/useLocation.js",
+  "routing/useNavigate.js",
+  "store/useResetStore.js",
+]);
+
+export function privateContextChunk(id: string) {
+  const path = id.replaceAll("\\", "/").split("?")[0]!;
+  const marker = "/node_modules/ra-core/dist/";
+  const index = path.lastIndexOf(marker);
+  return index !== -1 && privateContexts.has(path.slice(index + marker.length))
+    ? "session-hooks"
+    : null;
+}
+
+// Shared by the initial public and private controls. Do not include menus,
+// focus navigation or their dependencies in the common boot graph.
+const bootPrimitives = new Set([
+  "primitive",
+  "react-primitive",
+  "react-dismissable-layer",
+  "react-portal",
+  "react-presence",
+  "react-use-controllable-state",
+  "react-context",
+  "react-use-effect-event",
+  "react-id",
+  "react-use-size",
+  "react-label",
+  "react-use-callback-ref",
+  "react-use-layout-effect",
+]);
+
+export function bootPrimitiveChunk(id: string) {
+  if (
+    id
+      .replaceAll("\\", "/")
+      .split("?")[0]
+      ?.endsWith("/apps/admin/src/components/ui/label.tsx")
+  )
+    return "boot-primitives";
+  const match =
+    /\/node_modules\/@radix-ui\/([\w-]+)\/dist\/index\.mjs(?:\?|$)/.exec(
+      id.replaceAll("\\", "/"),
+    );
+  return match && bootPrimitives.has(match[1]!) ? "boot-primitives" : null;
+}
+
+function collectionFocusChunk(id: string) {
+  return /\/node_modules\/@radix-ui\/react-(collection|direction|roving-focus|use-is-hydrated)\/dist\/index\.mjs(?:\?|$)/.test(
+    id.replaceAll("\\", "/"),
+  )
+    ? "collection-focus"
+    : null;
+}
+
+const isolatedGroups = new Set([
+  "positioned-labels",
+  "entry-controls",
+  "office-storage-icons",
+  "office-formats",
+  // Pagination imports Lucide. Its shared icon factory must stay in boot.
+  "display-controls",
+  "session-hooks",
+  "record-helpers",
+  "studio-api",
+  "record-list",
+]);
+
+// Do not move shared dependencies of the private hooks into their group.
+// Otherwise public entries import session code just to render a button.
+export const saviaCodeSplitting = {
+  groups: [
+    {
+      name: "ui-base",
+      test: (id: string) => adminModuleChunk(id) === "ui-base",
+      priority: 1,
+      includeDependenciesRecursively: true,
+    },
+    {
+      name: (id: string) => {
+        const group = adminModuleChunk(id);
+        return group && isolatedGroups.has(group)
+          ? group
+          : (privateContextChunk(id) ??
+              collectionFocusChunk(id) ??
+              bootPrimitiveChunk(id));
+      },
+      includeDependenciesRecursively: false,
+    },
+    {
+      name: (id: string) => {
+        const group = adminModuleChunk(id);
+        if (group && (isolatedGroups.has(group) || group === "ui-base"))
+          return null;
+        return group ?? saviaManualChunk(id) ?? null;
+      },
+      includeDependenciesRecursively: true,
+    },
+  ],
+};
+
+// These static imports already travel together on the records screen.
+// Leave the configurable copies lazy, including aliases resolved by Vite.
+const pagesIcons = new Set([
+  "bookmark",
+  "folder-plus",
+  "info",
+  "play",
+  "upload",
+]);
+const listIcons = new Set([
+  "arrow-down-a-z",
+  "boxes",
+  "check",
+  "circle-check",
+  "circle-question-mark",
+  "ellipsis",
+  "file-spreadsheet",
+  "paperclip",
+  "save",
+  "table-2",
+  "users",
+]);
+
 export function saviaManualChunk(id: string): string | undefined {
   const normalized = id.replaceAll("\0", "").replaceAll("\\", "/");
   // Shared by optional catalogs and eager brand icons. Keep this factory out
@@ -10,6 +293,20 @@ export function saviaManualChunk(id: string): string | undefined {
   const lastNodeModules = clean.lastIndexOf("/node_modules/");
   if (lastNodeModules === -1) return undefined;
   const pkgPath = clean.slice(lastNodeModules + "/node_modules/".length);
+  if (pkgPath.startsWith("jsonexport/dist/")) return "csv-encoder";
+  const icon = /^lucide-react\/dist\/esm\/icons\/([\w-]+)\.mjs$/.exec(pkgPath);
+  if (
+    icon &&
+    !normalized.includes("?") &&
+    (icon[1] === "arrow-up" || icon[1] === "arrow-down")
+  )
+    return "sort-arrows";
+  if (icon && !normalized.includes("?") && icon[1] === "download")
+    return "loading-ui";
+  if (icon && !normalized.includes("?") && listIcons.has(icon[1]!))
+    return "list-icons";
+  if (icon && !normalized.includes("?") && pagesIcons.has(icon[1]!))
+    return "pages-icons";
   // The extension host lives in a separate document. Do not pull its
   // services into the shared app vendor chunk or offline shell.
   if (
@@ -47,18 +344,14 @@ export function saviaManualChunk(id: string): string | undefined {
     pkgPath.startsWith("scheduler/")
   )
     return "react-vendor";
-  if (pkgPath.startsWith("@tanstack/react-query")) return "query-vendor";
-  if (pkgPath.startsWith("@dnd-kit/")) return "dnd-vendor";
   if (
-    pkgPath.startsWith("@radix-ui/") ||
-    pkgPath === "sonner" ||
-    pkgPath.startsWith("sonner/") ||
-    pkgPath === "tailwind-merge" ||
-    pkgPath.startsWith("tailwind-merge/") ||
-    pkgPath.startsWith("tailwindcss")
+    pkgPath.startsWith("@tanstack/react-query/") ||
+    /^@tanstack\/query-core\/build\/modern\/(?:queryClient|queryCache|mutationCache)\.js$/.test(
+      pkgPath,
+    )
   )
-    return "ui-vendor";
-  // Let the bundler preserve optional dependency boundaries. A catch-all
-  // vendor chunk pulls editor, docs and other route-only libraries into boot.
+    return "query-vendor";
+  // Let optional controls, drag sensors and distinct tailwind-merge versions
+  // follow their consumers. A shared UI chunk forces them all into boot.
   return undefined;
 }

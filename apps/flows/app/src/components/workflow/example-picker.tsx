@@ -41,6 +41,7 @@ import { Input } from "@/components/ui/input";
 import {
   Tooltip,
   TooltipContent,
+  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/utils/utils";
@@ -61,8 +62,7 @@ interface ExamplePickerProps {
 
 /** Open name dialog: creating a new example, or renaming an existing one. */
 type NameDraft =
-  | { kind: "create" }
-  | { kind: "rename"; example: WorkflowExample };
+  { kind: "create" } | { kind: "rename"; example: WorkflowExample };
 
 /**
  * Selects and captures examples.
@@ -98,7 +98,7 @@ export function ExamplePicker({
     setDraftName(
       draft.kind === "rename"
         ? draft.example.name
-        : `Example ${examples.length + 1}`
+        : `Example ${examples.length + 1}`,
     );
     setNaming(draft);
     setMenuOpen(false);
@@ -121,21 +121,23 @@ export function ExamplePicker({
         {/* Composed by hand rather than via ActionBarButton, which owns its own
             onClick and cannot forward the trigger props. No wrapper element:
             ActionBarGroup rounds its direct child, which has to be the button. */}
-        <Tooltip delayDuration={0}>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <Button
-                className={cn(
-                  actionBarButtonBaseClassName,
-                  actionBarButtonOutlineClassName
-                )}
-              >
-                <FlaskConical className="size-4!" />
-              </Button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Examples</TooltipContent>
-        </Tooltip>
+        <TooltipProvider delayDuration={0}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  className={cn(
+                    actionBarButtonBaseClassName,
+                    actionBarButtonOutlineClassName,
+                  )}
+                >
+                  <FlaskConical className="size-4!" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Examples</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
 
         <DropdownMenuContent align="end" className="w-72">
           {examples.length === 0 && (
@@ -160,7 +162,7 @@ export function ExamplePicker({
                 <Check
                   className={cn(
                     "size-4 shrink-0",
-                    example.id === activeId ? "opacity-100" : "opacity-0"
+                    example.id === activeId ? "opacity-100" : "opacity-0",
                   )}
                 />
                 <span

@@ -1,6 +1,6 @@
 import { intlLocale, useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
-import { recordsMessages } from "@/i18n/locales/records";
+import { recordListMessages } from "@/i18n/locales/record-list";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { historyRequest } from "./record-history-client";
@@ -15,7 +15,7 @@ type Usage = {
 export function RecordHistoryUsage({ path }: { path: string }) {
   const uiLocale = intlLocale(useAppLocale());
 
-  const t = useMessages(recordsMessages);
+  const t = useMessages(recordListMessages);
 
   const [requested, setRequested] = useState(0);
   const [data, setData] = useState<Usage>();

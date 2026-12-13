@@ -1562,3 +1562,150 @@ it("does not reuse the previous principal permissions when token renewal fails",
     clock.mockRestore();
   }
 });
+
+describe("first private document verification", () => {
+  function fixture() {
+    const identity = vi.fn(async () =>
+      Response.json({
+        data: { id: "user", attributes: { displayName: "User" } },
+      }),
+    );
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      fetcher: async (input) => {
+        if (String(input).endsWith("/refresh"))
+          return Response.json({
+            access_token: "test",
+            token_type: "Bearer",
+            expires_in: 300,
+            scope: "savia.api.read",
+          });
+        if (String(input).endsWith("/identity/me")) return identity();
+        return Response.json({});
+      },
+    });
+    return { session, identity };
+  }
+
+  it.each([200, 403])(
+    "signals route hints only for a successful early identity response (%i)",
+    async (status) => {
+      const { session, identity } = fixture();
+      const onResponse = vi.fn();
+      if (status === 403)
+        identity.mockResolvedValueOnce(Response.json({}, { status }));
+      await session.prepareInitialRefresh(async () => "scope", onResponse);
+      if (status === 403)
+        await expect(session.verifySession("scope")).rejects.toMatchObject({
+          status,
+        });
+      else await session.verifySession("scope");
+      expect(identity).toHaveBeenCalledOnce();
+      expect(onResponse).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
+
+  it("ignores a late successful identity response after sign out", async () => {
+    const { session, identity } = fixture();
+    let finish!: (response: Response) => void;
+    identity.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const onResponse = vi.fn();
+    await session.prepareInitialRefresh(async () => "scope", onResponse);
+    await session.clearSession();
+    finish(Response.json({}));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onResponse).not.toHaveBeenCalled();
+  });
+
+  it("starts proof during refresh and hands it to only the first matching renewal", async () => {
+    const { session, identity } = fixture();
+    await session.prepareInitialRefresh(async () => "scope");
+    expect(identity).toHaveBeenCalledOnce();
+    await session.verifySession("scope");
+    expect(identity).toHaveBeenCalledOnce();
+    await session.verifySession("scope");
+    expect(identity).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["revoked", "expired", "invalidated", "missing"])(
+    "rechecks a %s startup proof",
+    async (reason) => {
+      const { session, identity } = fixture();
+      const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+      try {
+        await session.prepareInitialRefresh(async () => "scope");
+        if (reason === "expired") now.mockReturnValue(110_000);
+        if (reason === "invalidated")
+          window.dispatchEvent(new Event("savia:identity-changed"));
+        await session.verifySession(
+          reason === "missing"
+            ? undefined
+            : reason === "revoked"
+              ? "new"
+              : "scope",
+        );
+        expect(identity).toHaveBeenCalledTimes(2);
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
+  it("skips speculative identity without a readable lease scope", async () => {
+    const { session, identity } = fixture();
+    await session.prepareInitialRefresh(async () => undefined);
+    expect(identity).not.toHaveBeenCalled();
+    await session.verifySession();
+    expect(identity).toHaveBeenCalledOnce();
+  });
+
+  it("delivers a rejected startup response to the first renewal without retrying", async () => {
+    const { session, identity } = fixture();
+    identity.mockResolvedValueOnce(Response.json({}, { status: 403 }));
+    await session.prepareInitialRefresh(async () => "scope");
+    await expect(session.verifySession("scope")).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(identity).toHaveBeenCalledOnce();
+    await session.verifySession("scope");
+    expect(identity).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not use a failed early network read to grant access", async () => {
+    const { session, identity } = fixture();
+    identity.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await session.prepareInitialRefresh(async () => "scope");
+    await expect(session.verifySession("scope")).rejects.toThrow(
+      "Failed to fetch",
+    );
+    expect(identity).toHaveBeenCalledOnce();
+  });
+
+  it("ignores an outstanding scope read after logout", async () => {
+    const { session, identity } = fixture();
+    let finish!: (value: string) => void;
+    const scope = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const startup = session.prepareInitialRefresh(() => scope);
+    await session.checkSession();
+    await session.clearSession();
+    finish("scope");
+    await startup;
+    expect(identity).not.toHaveBeenCalled();
+  });
+
+  it("drops the verification on logout", async () => {
+    const { session, identity } = fixture();
+    await session.prepareInitialRefresh(async () => "scope");
+    await session.clearSession();
+    await expect(session.verifySession("scope")).rejects.toThrow(
+      "Authentication is required",
+    );
+    expect(identity).toHaveBeenCalledOnce();
+  });
+});

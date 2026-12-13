@@ -17,16 +17,16 @@ export interface UseNodeTypes {
  * Hook to fetch available node types (now public endpoint)
  */
 export const useNodeTypes = (
-  options?: SWRConfiguration<NodeType[]>
+  options?: SWRConfiguration<NodeType[]> | null,
 ): UseNodeTypes => {
   const { data, error, isLoading, mutate } = useSWR(
-    API_ENDPOINT_BASE,
+    options === null ? null : API_ENDPOINT_BASE,
     async () => {
       const response =
         await makeRequest<GetNodeTypesResponse>(API_ENDPOINT_BASE);
       return response.nodeTypes;
     },
-    options
+    options ?? undefined,
   );
 
   return {

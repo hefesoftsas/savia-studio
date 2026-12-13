@@ -1,6 +1,6 @@
 import { uiMessages } from "@/i18n/locales/ui";
 import { useMessages } from "@/i18n/core";
-import { settingsMessages } from "@/i18n/locales/settings";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import type { ComponentProps, ReactNode } from "react";
 import { useState, useEffect, Children } from "react";
 import { createPortal } from "react-dom";
@@ -121,7 +121,7 @@ export interface ColumnsButtonProps extends ComponentProps<typeof Button> {
  */
 export const ColumnsSelector = ({ children }: ColumnsSelectorProps) => {
   const ui = useMessages(uiMessages);
-  const t = useMessages(settingsMessages);
+  const t = useMessages(adminShellMessages);
   const translate = useTranslate();
   const { storeKey, defaultHiddenColumns } = useDataTableStoreContext();
   const [columnRanks, setColumnRanks] = useStore<number[] | undefined>(

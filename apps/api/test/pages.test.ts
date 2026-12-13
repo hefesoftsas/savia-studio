@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppActor, Authenticator } from "../src/auth/types";
 import { authenticationMiddleware } from "../src/auth/middleware";
-import { PagesService } from "../src/pages/service";
+import { PagesService, preparePageList } from "../src/pages/service";
 import { registerPagesRoutes } from "../src/routes/pages";
 
 const migrations = Object.entries(
@@ -119,6 +119,52 @@ async function seed() {
 describe("Pages API", () => {
   beforeAll(applyMigrations);
   beforeEach(seed);
+
+  it("limits reads to owned and shared candidates in a 100,000-page tenant", async () => {
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+       INSERT INTO pages(id,tenant_id,owner_id,root_id,title,created_at,updated_at)
+       SELECT 'p'||i,9201,CASE WHEN i%10=0 THEN 'page-reader' ELSE 'page-owner' END,
+         'p'||i,'Title '||i,'2026-01-01',printf('%06d',i) FROM n`,
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO page_shares(root_id,tenant_id,principal_id,role,created_at)
+       SELECT id,9201,'page-reader','editor','2026-01-01' FROM pages
+       WHERE CAST(substr(id,2) AS INTEGER)%1000=3 OR id='p100000'`,
+    ).run();
+    const list = (query: string) =>
+      preparePageList(env.DB, 9201, "page-reader", query).all<{
+        id: string;
+        actor_role: string;
+      }>();
+    const recent = await list("");
+    const search = await list("9999");
+    expect(recent.results).toHaveLength(200);
+    expect(recent.results[0]).toMatchObject({
+      id: "p100000",
+      actor_role: "owner",
+    });
+    expect(recent.results[1].id).toBe("p99990");
+    expect(recent.results[100]).toMatchObject({
+      id: "p99003",
+      actor_role: "editor",
+    });
+    expect(new Set(recent.results.map((row) => row.id)).size).toBe(200);
+    expect(search.results.map((row) => row.id)).toEqual(["p99990"]);
+    expect(recent.meta.rows_read).toBeLessThan(3000);
+    expect(search.meta.rows_read).toBeLessThan(20000);
+    const service = new PagesService(env.DB, actor("page-reader", 9201));
+    expect(await service.list("99003")).toMatchObject([
+      { id: "p99003", role: "editor", isShared: true },
+    ]);
+    await env.DB.prepare(
+      "DELETE FROM page_shares WHERE root_id='p99003' AND principal_id='page-reader'",
+    ).run();
+    expect(await service.list("99003")).toEqual([]);
+    expect((await service.list("")).some((page) => page.id === "p99003")).toBe(
+      false,
+    );
+  });
 
   it("uses the verified active commercial workspace for a platform admin without membership", async () => {
     const platformAdmin = {

@@ -21,6 +21,11 @@ const PageContext = createContext<PageContextType>({
   setBreadcrumbs: () => {},
 });
 
+// Pages that publish a breadcrumb should not rerender when the header reads it.
+const BreadcrumbsSetterContext = createContext<
+  PageContextType["setBreadcrumbs"]
+>(() => {});
+
 export function PageProvider({ children }: { children: ReactNode }) {
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
 
@@ -34,7 +39,11 @@ export function PageProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <PageContext.Provider value={pageContext}>{children}</PageContext.Provider>
+    <BreadcrumbsSetterContext.Provider value={setBreadcrumbs}>
+      <PageContext.Provider value={pageContext}>
+        {children}
+      </PageContext.Provider>
+    </BreadcrumbsSetterContext.Provider>
   );
 }
 
@@ -45,6 +54,5 @@ export function useBreadcrumbs() {
 }
 
 export function useBreadcrumbsSetter() {
-  const { setBreadcrumbs } = useContext(PageContext);
-  return setBreadcrumbs;
+  return useContext(BreadcrumbsSetterContext);
 }

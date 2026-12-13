@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History, Download, Trash2 } from "lucide-react";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
-import { automationMessages } from "@/i18n/locales/automation";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,7 +25,7 @@ type AuditEvent = {
 };
 
 export default function Audit({ objectName }: { objectName?: string }) {
-  const t = useMessages(automationMessages);
+  const t = useMessages(studioWorkspaceMessages);
   const locale = useAppLocale();
   const [target, setTarget] = useState<AuditEvent | "all" | null>(null);
   const [busy, setBusy] = useState(false);

@@ -14,7 +14,14 @@ export function requestClientFixture<
       (path: string, ...args: never[]) => {
         const scope = /[?&]tenant=tenant%3A101$/.exec(path);
         if (!scope) throw new Error(`Missing fixture tenant in ${path}`);
-        return method(path.slice(0, scope.index), ...args);
+        // Existing fixtures emulate older workers that ignore optional includes.
+        const resource = path.slice(0, scope.index);
+        return method(
+          resource === "/v1/savia-request/api/flows?include=first"
+            ? "/v1/savia-request/api/flows"
+            : resource,
+          ...args,
+        );
       },
     ]),
   ) as T;

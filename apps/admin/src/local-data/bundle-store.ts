@@ -1,7 +1,4 @@
-import {
-  validateRecord,
-  type StudioRecord,
-} from "@savia/studio-shared/metadata";
+import { type StudioRecord } from "@savia/studio-shared/record-runtime";
 import type {
   RelatedRecordBundle,
   RelatedRecordBundleReceipt,
@@ -63,6 +60,28 @@ export async function enqueueBundleWithInput(
   mutationId: string,
 ) {
   const input = structuredClone(original);
+  const { validateRecord } =
+    await import("@savia/studio-shared/record-validation");
+  return enqueueValidatedBundle(
+    s,
+    collection,
+    input,
+    definitions,
+    mutationId,
+    validateRecord,
+  );
+}
+
+// A local conflict rebase calls this inside its existing transaction.
+// Never wait for a module download between IndexedDB operations.
+function enqueueValidatedBundle(
+  s: LocalStore,
+  collection: string,
+  input: RelatedRecordBundle,
+  definitions: RelationDefinition[],
+  mutationId: string,
+  validateRecord: typeof import("@savia/studio-shared/record-validation").validateRecord,
+) {
   return bundleTransaction(s, async () => {
     if (await s.db.outbox.get(mutationId))
       throw new Error("Operation already exists");
@@ -352,6 +371,10 @@ export async function resolveBundle(
   }>,
   groups: RecordRelationGroup[],
 ) {
+  const validation =
+    mode === "local"
+      ? await import("@savia/studio-shared/record-validation")
+      : undefined;
   return bundleTransaction(s, async () => {
     const mutation = await s.db.outbox.get(mutationId);
     if (!mutation?.bundle) throw new Error("Bundle is no longer available");
@@ -446,7 +469,7 @@ export async function resolveBundle(
       id: mutation.id,
       groups: snapshots,
     });
-    if (mode === "local") {
+    if (validation) {
       const input = structuredClone(mutation.bundle.input);
       const rebase = (
         collection: string,
@@ -473,12 +496,13 @@ export async function resolveBundle(
             row,
           );
       }
-      await enqueueBundle(
+      await enqueueValidatedBundle(
         s,
         mutation.collection,
         input,
         mutation.bundle.definitions,
         crypto.randomUUID(),
+        validation.validateRecord,
       );
     }
   });

@@ -27,12 +27,18 @@ export async function measureSpaBuild(directory) {
   const js = original.filter(
     ([name]) => name.startsWith("assets/") && name.endsWith(".js"),
   );
-  const html = await readFile(join(root, "index.html"), "utf8");
-  const initial = [
-    ...html.matchAll(
-      /<(?:script|link)\b[^>]*(?:src|href)="([^"]+\.(?:js|css))"[^>]*>/g,
-    ),
-  ].map((x) => x[1].replace(/^\//, ""));
+  async function htmlEntries(name) {
+    const html = await readFile(join(root, name), "utf8");
+    return [
+      ...html.matchAll(
+        /<(?:script|link)\b[^>]*(?:src|href)="([^"]+\.(?:js|css))"[^>]*>/g,
+      ),
+    ].map((match) => localImport(name, match[1]));
+  }
+  const initial = await htmlEntries("index.html");
+  const flows = files.has("flows-ui/index.html")
+    ? await htmlEntries("flows-ui/index.html")
+    : undefined;
   const pick = (pattern) =>
     js
       .filter(([name]) => pattern.test(name))
@@ -54,6 +60,14 @@ export async function measureSpaBuild(directory) {
     );
     for (const specifier of manifest.imports) sharedImports.add(specifier);
   }
+  const flowsHost = pick(/^assets\/savia-flows-page-[\w-]{8}\.js$/);
+  const studioPage = pick(/^assets\/studio-page-[\w-]{8}\.js$/);
+  const requestPage = pick(/^assets\/savia-request-page-[\w-]{8}\.js$/);
+  const requestWorkspace = pick(
+    /^assets\/savia-request-workspace-[\w-]{8}\.js$/,
+  );
+  const office = pick(/^assets\/office-suite-page-[\w-]{8}\.js$/);
+  const pages = pick(/^assets\/pages-page-[\w-]{8}\.js$/);
   const myDay = pick(/^assets\/my-day-page-[\w-]+\.js$/);
   if (
     !privateApp ||
@@ -61,6 +75,20 @@ export async function measureSpaBuild(directory) {
       !startupModules.some((name) => name.includes("custom.personal-my-day/")))
   )
     throw new Error("Missing private app or My Day entry");
+  // Vite emits eight-character hashes. Both app entries (shell and
+  // Studio engine) and the dynamically imported records grid matter.
+  // Match the hash exactly to exclude app-store and app-window icons.
+  const studioRoots = js
+    .map(([name]) => name)
+    .filter((name) =>
+      /^assets\/(?:studio-page|workspace-runtime|app)-[\w-]{8}\.js$/.test(name),
+    );
+  const refresh = pick(/^assets\/initial-refresh-[\w-]{8}\.js$/);
+  const privateEntries = [
+    ...initial,
+    privateApp,
+    ...(refresh ? [refresh] : []),
+  ];
   const cache = new Map();
   const preloads = new Map();
   function walkAst(root, callback) {
@@ -179,6 +207,21 @@ export async function measureSpaBuild(directory) {
     cache.set(name, result);
     return result;
   }
+  const assetSizes = new Map();
+  async function measureAsset(name) {
+    if (assetSizes.has(name)) return assetSizes.get(name);
+    const data = await readFile(join(root, name));
+    const sizes = {
+      name,
+      bytes: data.length,
+      gzipBytes: gzipSync(data, { level: 6 }).length,
+      brotliBytes: brotliCompressSync(data, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+      }).length,
+    };
+    assetSizes.set(name, sizes);
+    return sizes;
+  }
   async function closure(entries) {
     const visited = new Set();
     async function visit(name) {
@@ -197,17 +240,8 @@ export async function measureSpaBuild(directory) {
     for (const entry of entries)
       for (const asset of preloads.get(entry) ?? []) await visit(asset);
     const assets = [];
-    for (const name of [...visited].sort()) {
-      const data = await readFile(join(root, name));
-      assets.push({
-        name,
-        bytes: data.length,
-        gzipBytes: gzipSync(data, { level: 6 }).length,
-        brotliBytes: brotliCompressSync(data, {
-          params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
-        }).length,
-      });
-    }
+    for (const name of [...visited].sort())
+      assets.push(await measureAsset(name));
     return {
       requests: assets.length,
       bytes: assets.reduce((n, x) => n + x.bytes, 0),
@@ -216,9 +250,26 @@ export async function measureSpaBuild(directory) {
       assets,
     };
   }
+  // A deferred editor catalog can share the grid's records-* basename.
+  // Discover which entry the shell preloads. Static imports of either file
+  // are still followed normally. Count all candidates if metadata is absent.
+  const privateShell = await closure(privateEntries);
+  // Check the union for private imports. A visitor only loads their own route.
+  const publicEntries = js
+    .map(([name]) => name)
+    .filter((name) =>
+      /^assets\/(?:registration-page|public-(?:booking-manage-page|booking-page|form-page|quote-page|page))-[\w-]{8}\.js$/.test(
+        name,
+      ),
+    );
+  const candidates = js
+    .map(([name]) => name)
+    .filter((name) => /^assets\/records-[\w-]{8}\.js$/.test(name));
+  const grids = candidates.filter((name) => preloads.has(name));
+  studioRoots.push(...(grids.length ? grids : candidates));
   return {
     method:
-      "Production files; HTML JS/CSS plus static ESM closure and Vite preload assets for selected startup roots. Authenticated startup adds the private application and My Day, including lazy entry CSS. Compression measured per file; excludes API, images, idle prefetch and service-worker population. Not a network timing or Web Vitals measurement.",
+      "Production files; HTML JS/CSS plus static ESM closure and Vite preload assets for selected startup roots. Private shell adds the private application and the early refresh module. Request includes its page and workspace. Studio page excludes the lazy engine. Office, Pages home and authenticated My Day each include their own route. Studio records adds the local workspace runtime, Studio page, engine and records entries. Includes lazy entry CSS. Flows dashboard measures the separate iframe document without the Admin shell. Compression measured per file; excludes API, images, idle prefetch and service-worker population. Not a network timing or Web Vitals measurement.",
     installers: {
       files: original.filter(([name]) => name.startsWith("downloads/")).length,
       bytes: original
@@ -240,12 +291,29 @@ export async function measureSpaBuild(directory) {
         original.reduce((n, x) => n + x[1], 0),
     },
     boot: await closure(initial),
+    publicEntries,
+    publicRoutes: await closure(publicEntries),
+    earlyRefresh: refresh ? await closure([refresh]) : undefined,
+    privateShell,
+    studioPage: studioPage
+      ? await closure([...privateEntries, studioPage])
+      : undefined,
+    requestHome:
+      requestPage && requestWorkspace
+        ? await closure([...privateEntries, requestPage, requestWorkspace])
+        : undefined,
+    officeHome: office ? await closure([...privateEntries, office]) : undefined,
+    pagesHome: pages ? await closure([...privateEntries, pages]) : undefined,
     authenticatedMyDay: await closure([
-      ...initial,
-      privateApp,
+      ...privateEntries,
       ...(myDay ? [myDay] : []),
       ...startupModules,
     ]),
+    studioRecords: await closure([...privateEntries, ...studioRoots]),
+    flowsHost: flowsHost
+      ? await closure([...privateEntries, flowsHost])
+      : undefined,
+    flowsDashboard: flows ? await closure(flows) : undefined,
     largest: original
       .sort((a, b) => b[1] - a[1])
       .slice(0, 15)
@@ -267,6 +335,33 @@ if (
       {
         ...result,
         boot: { ...result.boot, assets: undefined },
+        studioPage: result.studioPage && {
+          ...result.studioPage,
+          assets: undefined,
+        },
+        requestHome: result.requestHome && {
+          ...result.requestHome,
+          assets: undefined,
+        },
+        officeHome: result.officeHome && {
+          ...result.officeHome,
+          assets: undefined,
+        },
+        pagesHome: result.pagesHome && {
+          ...result.pagesHome,
+          assets: undefined,
+        },
+        flowsHost: result.flowsHost && {
+          ...result.flowsHost,
+          assets: undefined,
+        },
+        flowsDashboard: result.flowsDashboard && {
+          ...result.flowsDashboard,
+          assets: undefined,
+        },
+        studioRecords: { ...result.studioRecords, assets: undefined },
+        publicRoutes: { ...result.publicRoutes, assets: undefined },
+        privateShell: { ...result.privateShell, assets: undefined },
         authenticatedMyDay: { ...result.authenticatedMyDay, assets: undefined },
       },
       null,

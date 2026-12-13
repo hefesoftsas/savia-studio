@@ -142,6 +142,7 @@ it("unlocks revoked workspaces only after an authenticated tenant manifest succe
   });
   const manager = createWorkspaceManager(session, client, environment);
   const workspace = await manager.open(prefix);
+  expect(workspace.authorizationErrorOnOpen).toBe("Revoked");
   await expect(workspace.syncNow()).rejects.toThrow();
   expect(await workspace.store.authorizationError()).toBe("Revoked");
   authorized = true;
@@ -351,6 +352,318 @@ it("does not claim an authoritative cached result when no replica is hydrated", 
     );
   } finally {
     workspace.close();
+    await manager.clear();
+  }
+});
+
+it("starts both scope reads together and rejects a principal change during opening", async () => {
+  const { rotateSessionScope } = await import("@/auth/session-scope");
+  const identity = deferred<{ id: string }>();
+  const session = {
+    getIdentity: vi.fn(() => identity.promise),
+    getPermissions: vi.fn().mockResolvedValue({ memberships: [] }),
+  } as unknown as AuthSession;
+  const manager = createWorkspaceManager(session, {} as ApiClient, "switch");
+  const opening = manager.open("/embedded");
+  expect(session.getPermissions).toHaveBeenCalledOnce();
+  rotateSessionScope("principal-change");
+  identity.resolve({ id: "previous" });
+  await expect(opening).rejects.toThrow("La sesión cambió.");
+});
+
+it("shares a fresh sidebar catalog only with the same authorized Studio scope", async () => {
+  const { writeWorkspaceMetadata, removeWorkspacePluginMetadata } =
+    await import("./session");
+  let id = "first";
+  let role = "admin";
+  const environment = "shared-catalog";
+  const prefix = "/v1/studio/42";
+  const principal = (user: string) => JSON.stringify([environment, user]);
+  const session = {
+    getIdentity: async () => ({ id }),
+    getPermissions: async () => ({ memberships: [{ tenantId: 42, role }] }),
+  } as unknown as AuthSession;
+  const fetcher = vi.fn(async (_input: RequestInfo | URL) =>
+    Response.json({ data: [{ name: "latest" }] }),
+  );
+  const manager = createWorkspaceManager(
+    session,
+    new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher,
+    }),
+    environment,
+  );
+  const catalog = { data: [{ name: "contacts" }] };
+  const load = vi.fn(async () => catalog);
+  await writeWorkspaceMetadata(`${principal(id)}:navigation:${prefix}`, {
+    data: [{ name: "unscoped" }],
+  });
+  try {
+    await expect(manager.cachedMetadata(prefix, load)).resolves.toEqual(
+      catalog,
+    );
+    const workspace = await manager.open(prefix);
+    const objects = () =>
+      fetcher.mock.calls.filter((args) =>
+        String(args[0]).endsWith("/api/objects"),
+      );
+    expect(await (await workspace.transport("/api/objects")).json()).toEqual(
+      catalog,
+    );
+    expect(objects()).toHaveLength(0);
+    const latest = { data: [{ name: "latest" }] };
+    expect(
+      await (
+        await workspace.transport("/api/objects", { cache: "no-store" })
+      ).json(),
+    ).toEqual(latest);
+    expect(objects()).toHaveLength(1);
+    await expect(manager.cachedMetadata(prefix, load)).resolves.toEqual(latest);
+    expect(load).toHaveBeenCalledOnce();
+    workspace.close();
+    role = "viewer";
+    const limited = vi.fn(async () => ({ data: [] }));
+    await expect(manager.cachedMetadata(prefix, limited)).resolves.toEqual({
+      data: [],
+    });
+    role = "admin";
+    await manager.cachedMetadata("/v1/studio/43", limited);
+    id = "second";
+    await manager.cachedMetadata(prefix, limited);
+    expect(limited).toHaveBeenCalledTimes(3);
+  } finally {
+    await manager.clear();
+    for (const user of ["first", "second"])
+      await removeWorkspacePluginMetadata(principal(user));
+  }
+});
+
+it("discards a late sidebar response after a newer authoritative read", async () => {
+  const environment = "superseded-catalog";
+  const session = {
+    getIdentity: async () => ({ id: "user" }),
+    getPermissions: async () => ({ memberships: [] }),
+  } as unknown as AuthSession;
+  const prefix = "/v1/studio/42";
+  const latest = { data: [{ name: "current" }] };
+  const manager = createWorkspaceManager(
+    session,
+    new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async () => Response.json(latest),
+    }),
+    environment,
+  );
+  const old = deferred<typeof latest>();
+  const load = vi.fn(() => old.promise);
+  try {
+    const workspace = await manager.open(prefix);
+    const previous = manager.cachedMetadata(prefix, load);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await workspace.transport("/api/objects", { cache: "no-store" });
+    old.resolve({ data: [{ name: "obsolete" }] });
+    await expect(previous).rejects.toMatchObject({ name: "AbortError" });
+    await expect(manager.cachedMetadata(prefix, load)).resolves.toEqual(latest);
+  } finally {
+    await manager.forgetMetadata();
+    await manager.clear();
+  }
+});
+
+it.each(["session change", "catalog mutation"])(
+  "does not restore outdated sidebar metadata after a %s",
+  async (event) => {
+    const { rotateSessionScope } = await import("@/auth/session-scope");
+    const session = {
+      getIdentity: async () => ({ id: "owner" }),
+      getPermissions: async () => ({ memberships: [] }),
+    } as unknown as AuthSession;
+    const manager = createWorkspaceManager(
+      session,
+      new ApiClient({
+        baseUrl: "https://savia.test",
+        tokenSource: { getAccessToken: async () => "test" },
+        fetcher: async () => Response.json({ ok: true }),
+      }),
+      "sidebar-" + event,
+    );
+    const prefix = "/v1/studio/42";
+    const old = deferred<{ data: string[] }>();
+    const load = vi.fn(() => old.promise);
+    try {
+      const workspace = await manager.open(prefix);
+      const previous = manager.cachedMetadata(prefix, load);
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      if (event === "session change") rotateSessionScope("principal-change");
+      else
+        await workspace.transport("/api/objects/obsolete", {
+          method: "DELETE",
+        });
+      old.resolve({ data: ["obsolete"] });
+      await expect(previous).rejects.toMatchObject({ name: "AbortError" });
+      const fresh = vi.fn(async () => ({ data: ["current"] }));
+      await expect(manager.cachedMetadata(prefix, fresh)).resolves.toEqual({
+        data: ["current"],
+      });
+      expect(fresh).toHaveBeenCalledOnce();
+    } finally {
+      await manager.forgetMetadata();
+      await manager.clear();
+    }
+  },
+);
+
+it.each([
+  "success",
+  "sidebar leaves",
+  "table leaves",
+  "denied",
+  "superseded",
+  "session changes",
+] as const)(
+  "shares a cold sidebar read with the table and fences its result when %s",
+  async (scenario) => {
+    const { rotateSessionScope } = await import("@/auth/session-scope");
+    const prefix = "/v1/studio/42";
+    const session = {
+      getIdentity: async () => ({ id: "owner" }),
+      getPermissions: async () => ({
+        memberships: [{ tenantId: 42, role: "member" }],
+      }),
+    } as unknown as AuthSession;
+    const network = vi.fn(async () => Response.json({ data: ["fresh"] }));
+    const manager = createWorkspaceManager(
+      session,
+      new ApiClient({
+        baseUrl: "https://savia.test",
+        tokenSource: { getAccessToken: async () => "test" },
+        fetcher: network,
+      }),
+      "concurrent-" + scenario,
+    );
+    const sidebar = new AbortController();
+    const table = new AbortController();
+    const result = deferred<{ data: string[] }>();
+    const load = vi.fn((_signal: AbortSignal) => result.promise);
+    try {
+      const workspace = await manager.open(prefix);
+      const first = manager.cachedMetadata(prefix, load, sidebar.signal);
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      const listening = vi.spyOn(table.signal, "addEventListener");
+      const second = workspace
+        .transport("/api/objects", {
+          method: "GET",
+          headers: { "Content-Type": "application/json" },
+          signal: table.signal,
+        })
+        .then((response) => response.json());
+      const settled = Promise.allSettled([first, second]);
+      await vi.waitFor(() =>
+        expect(listening).toHaveBeenCalledWith("abort", expect.any(Function), {
+          once: true,
+        }),
+      );
+      expect(network).not.toHaveBeenCalled();
+      if (scenario === "sidebar leaves") sidebar.abort();
+      if (scenario === "table leaves") table.abort();
+      if (scenario === "session changes")
+        rotateSessionScope("principal-change");
+      if (scenario === "denied")
+        sidebar.abort(Object.assign(new Error("Denied"), { status: 403 }));
+      if (scenario === "superseded") {
+        const fresh = await workspace.transport("/api/objects", {
+          cache: "no-store",
+        });
+        expect(await fresh.json()).toEqual({ data: ["fresh"] });
+        expect(network).toHaveBeenCalledOnce();
+      }
+      expect(load.mock.calls[0][0].aborted).toBe(scenario === "denied");
+      const catalog = { data: ["contacts"] };
+      result.resolve(catalog);
+      const responses = await settled;
+      for (const [index, response] of responses.entries()) {
+        if (scenario === "denied")
+          expect(response).toMatchObject({
+            status: "rejected",
+            reason: { status: 403 },
+          });
+        else if (
+          scenario === "session changes" ||
+          scenario === "superseded" ||
+          (scenario === "sidebar leaves" && index === 0) ||
+          (scenario === "table leaves" && index === 1)
+        )
+          expect(response).toMatchObject({
+            status: "rejected",
+            reason: { name: "AbortError" },
+          });
+        else expect(response).toEqual({ status: "fulfilled", value: catalog });
+      }
+      const next = vi.fn(async () => ({ data: ["reloaded"] }));
+      const saved = await manager.cachedMetadata(prefix, next);
+      expect(saved).toEqual(
+        scenario === "denied" || scenario === "session changes"
+          ? { data: ["reloaded"] }
+          : scenario === "superseded"
+            ? { data: ["fresh"] }
+            : catalog,
+      );
+    } finally {
+      result.resolve({ data: [] });
+      await manager.forgetMetadata();
+      await manager.clear();
+    }
+  },
+);
+
+it("does not share an in-flight catalog across tenants, permissions or principals", async () => {
+  let id = "first";
+  let role = "admin";
+  const session = {
+    getIdentity: async () => ({ id }),
+    getPermissions: async () => ({ role }),
+  } as unknown as AuthSession;
+  const prefix = "/v1/studio/42";
+  const network = vi.fn(async () => Response.json({ data: ["independent"] }));
+  const manager = createWorkspaceManager(
+    session,
+    new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: network,
+    }),
+    "pending-scope",
+  );
+  const pending = deferred<{ data: string[] }>();
+  const load = vi.fn(() => pending.promise);
+  const controller = new AbortController();
+  const first = manager.cachedMetadata(prefix, load, controller.signal);
+  try {
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    for (const [user, permission, tenant] of [
+      ["first", "admin", "43"],
+      ["first", "viewer", "42"],
+      ["second", "admin", "42"],
+    ]) {
+      id = user;
+      role = permission;
+      const workspace = await manager.open("/v1/studio/" + tenant);
+      expect(await (await workspace.transport("/api/objects")).json()).toEqual({
+        data: ["independent"],
+      });
+      workspace.close();
+    }
+    expect(network).toHaveBeenCalledTimes(3);
+  } finally {
+    controller.abort();
+    pending.resolve({ data: [] });
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await manager.forgetMetadata();
+    id = "first";
+    await manager.forgetMetadata();
     await manager.clear();
   }
 });
