@@ -1959,7 +1959,7 @@ on slow mobile took 59.6 ms. No hosted environments were measured.
 ### Pages and Request controls
 
 Use `--control-feedback` to check Pages and Request on both the cold
-visit and return. It also works with the full matrix. It does not
+visit and return. It also works with the full test grid. It does not
 exercise the intermediate Request screen on the Studio round trip.
 Compare reports with the same option. The summary includes
 `controlFeedback` and checks both samples against the strict 50 ms limit.
@@ -2013,7 +2013,7 @@ The 50 ms feedback check applies to the workflow and template search
 controls. Missing or inconsistent result timing also fails the check.
 Keep these reports separate from dashboard-only runs.
 
-The baseline used the full matrix above. The intermediate build prepared
+The baseline used the full test grid above. The intermediate build prepared
 the modules and deferred the icons but still waited for data to show the
 input. Two isolated Flows runs per profile then exercised the same build
 with early search. The last two columns give both observations, in order,
@@ -2068,7 +2068,7 @@ took 5,591 ms. The stack restart and small groups limit timing comparisons.
 
 The final combined run enabled `--control-feedback --scroll --row-feedback
 --flows-routes`. It included the updated Pages menu and Flows template
-search. The additional interactions differ from the earlier matrix, so
+search. The additional interactions differ from the earlier test grid, so
 these observations are reported separately. Times are cold / return
 milliseconds for a single trial per cell.
 
@@ -2092,14 +2092,14 @@ results followed at 159, 138 and 358 ms from the click.
 
 During slow mobile, the Studio via My Day cold readiness check timed out.
 The NAS host's ten-second memory pressure readings reached 82.87% some
-and 48.23% full during this part of the matrix. The isolated app cgroup
+and 48.23% full during this part of the test grid. The isolated app cgroup
 recorded zero OOM kills and its restart count did not change. The
 association does not establish the cause of the timeout.
 
 A separate retry of Studio via My Day on slow mobile finished in 8,406 /
 109 ms with 44 ms selection feedback and zero blank frames. Its 120
 scroll frames had a 16.8 ms p95 and one interval above 50 ms. It does
-not replace the failed observation in the matrix.
+not replace the failed observation in the test grid.
 
 ### Cold browser context and request attribution
 
@@ -2324,7 +2324,7 @@ check. All three returned in under 100 ms and showed selection in under
 The six long scroll intervals and the earlier desktop failure remain
 relevant to smoothness. These single successful repeats do not establish
 reliability. No other module's end-to-end results were refreshed in this
-series. The earlier five-module matrix remains separate.
+series. The earlier five-module test grid remains separate.
 
 ### Pages list and deferred document editor on the isolated NAS
 
@@ -3672,7 +3672,7 @@ full authenticated application. Type checking, the asset checks and
 editor module. Low host swap headroom precluded another NAS browser run.
 Preview and production were unchanged.
 
-### Authenticated NAS matrix after the Request editor change
+### Authenticated NAS test grid after the Request editor change
 
 The isolated local stack used the built Admin and Flows assets, local D1
 and 100,000 synthetic contacts. Chromium had 1.5 CPUs, 700 MiB of RAM
@@ -4409,7 +4409,7 @@ The asset build, Admin type check, 139 focused tests and 60 navigation
 and measurement tests passed. Admin and Flows documents and all three
 new chunks matched the isolated NAS responses after decompression.
 The NAS memory guard did not admit a new authenticated slow-mobile
-browser within its two-minute window. The previous authenticated matrix
+browser within its two-minute window. The previous authenticated test grid
 belongs to the preceding build.
 
 ### Precompressed transport for the isolated local server
@@ -4634,7 +4634,7 @@ records were requested, the two-second target had already been missed.
 Completed HTTP 429 responses for realtime tickets went from 43 to 17.
 The server's rate limit spans journeys and its remaining allowance varied.
 These single trials cannot attribute the timing or error-count differences
-to the change. Three HTTP 404 responses per matrix were for the optional
+to the change. Three HTTP 404 responses per test grid were for the optional
 Request example bundle status. The server returns 404 without a compiled
 bundle and the client hides the row when status is unavailable.
 
@@ -5510,7 +5510,7 @@ bundle status checks returned HTTP 404 again.
 Of 30 control interactions, 29 met the 50 ms target. The first desktop
 Request interaction took 51.2 ms. Three additional isolated desktop
 runs measured 36.3, 34.6 and 33.4 ms for that interaction. These runs
-do not replace the original miss or count toward the matrix.
+do not replace the original miss or count toward the test grid.
 
 The production asset build, size checks, Admin and Flows type checks,
 165 Flows tests and 68 measurement tests passed. Two Admin UI lookups
@@ -5725,7 +5725,7 @@ Two additional Studio via Request journeys sampled ten selections each.
 The first was slowest at 40.0 ms on desktop and 43.4 ms on mobile.
 The remaining 18 took 13.1–16.9 ms. Three separate mobile Request
 journeys measured 37.6, 35.9 and 33.7 ms for the first control. These
-extra samples do not replace the misses in the original matrix.
+extra samples do not replace the misses in the original test grid.
 
 The asset build, Admin type check, 148 focused Admin tests, 69 measurement
 tests and the offline browser probe passed. The preceding build failed
@@ -5925,7 +5925,7 @@ Admin assets locally with NAS sign-in and data. The test proxy returned
 HTTP 429 for each ticket request with the same error code, message and
 60-second retry header, varying only the scope marker. The report entry
 hashes confirmed each build. These synthetic responses were excluded
-from the natural NAS matrix. Each cell represents one fresh desktop
+from the natural NAS test grid. Each cell represents one fresh desktop
 Flows → My Day → Flows journey.
 
 | Injected ticket response | Previous attempts | Candidate attempts |
@@ -5967,7 +5967,7 @@ throttling. The builds used the same compression settings. The private
 shell stayed at 24 requests and grew from 336,130 to 336,203 gzip bytes.
 The NAS matched 97 decoded and 89 compressed responses.
 
-Three slow mobile samples per build and destination combined the matrix
+Three slow mobile samples per build and destination combined the test grid
 run with two additional cold visits. Times are medians in milliseconds
 from navigation start. Each visit requested the destination entry once.
 
@@ -5980,7 +5980,7 @@ The downloads began earlier in every candidate sample. Pages still
 took 3004 ms in one repeat. Host load varied during the runs, so these
 small samples cannot establish a stable improvement in total latency.
 
-The matrix below shows one journey per build and profile in milliseconds.
+The test grid below shows one journey per build and profile in milliseconds.
 Cold and return cells compare the previous build with the candidate.
 Candidate feedback covers first and return controls, Workflows and
 Templates search in Flows, and return row selection in Studio.
@@ -6127,7 +6127,7 @@ The NAS matched 96 decoded and 88 compressed responses. An additional
 desktop Chromium run collapsed the rail, hovered and focused the Workflows
 link, dismissed the label with Escape, checked focus and reopened the rail.
 
-The matrix run and two additional cold slow mobile visits per build
+The test grid run and two additional cold slow mobile visits per build
 gave the following Flows medians. JavaScript transfer sizes come from
 the embedded frame's Resource Timing entries and include transfer overhead.
 
@@ -6285,7 +6285,7 @@ Templates search inputs for Flows, and row selection on return for Studio.
 The comparison gate failed. All 12 ordinary starts took 415–926 ms.
 The six slow mobile starts took 2,633–4,386 ms. All 18 returns took
 6–68 ms. Four of 30 feedback samples missed 50 ms, up from zero in
-the prior matrix. They were the first Pages action on desktop and mobile,
+the prior test grid. They were the first Pages action on desktop and mobile,
 the first Request action on desktop and the desktop Studio selection
 after returning via Request. Single runs with varying host load cannot
 attribute these differences to the recovery change. No blank frames
@@ -6333,7 +6333,7 @@ timeouts. The build, Admin type check and 70 navigation and asset tests
 passed.
 
 Each cell below shows the median before → after in milliseconds for
-three fresh contexts per build and profile, including the matrix sample.
+three fresh contexts per build and profile, including the test grid sample.
 
 | Profile | Cold Pages | First menu | Reopened menu | Return to Pages |
 | --- | ---: | ---: | ---: | ---: |
@@ -6549,7 +6549,7 @@ fresh signed-in contexts, service workers blocked, HTTP/1 and local
 Brotli quality 11. Slow mobile used a 390 × 844 touch viewport at DPR 2,
 150 ms latency, 200,000 bytes/s down and 93,750 bytes/s up without CPU
 throttling. Each build had two dedicated Studio → My Day → Studio trials
-plus the corresponding matrix trial. The earlier build ran first.
+plus the corresponding test grid trial. The earlier build ran first.
 
 | Median of three trials | Previous | Grouped |
 | --- | ---: | ---: |
@@ -6570,7 +6570,7 @@ two seconds from a genuinely empty cache requires less code before
 usable rows. In the slow profile, Office used one fewer asset. Request
 transferred an extra 549 bytes across the same 37 assets.
 
-### Local browser matrix
+### Local browser test grid
 
 One complete journey per profile and destination per build. The same
 fixture and browser settings were used on desktop and mobile without
@@ -6711,7 +6711,7 @@ open when timing started. These results do not measure editor startup.
 ### Studio opening on a slow connection
 
 The Studio → My Day → Studio comparison used three cold visits per
-build, two dedicated runs and one from the full matrix. The earlier
+build, two dedicated runs and one from the full test grid. The earlier
 build ran first. Values below are medians.
 
 | Metric | Previous | Candidate |
@@ -6760,7 +6760,7 @@ Template searches in Flows and row selection on return in Studio.
 | Slow mobile | Request | 3189 → 3084 | 7 → 10 | 39.0 / 15.2 |
 
 All six cold Studio traces recorded 50 Admin assets with no validator
-or regex chunk. The matrix had 18 returns at 4–29 ms and 30 interactions
+or regex chunk. The test grid had 18 returns at 4–29 ms and 30 interactions
 at 14.8–49.4 ms. No blank frames were observed in 3,715 navigation or
 720 scroll samples. Studio scroll p95 was 16.7–16.8 ms with no frame
 over 50 ms. Desktop and ordinary mobile cold starts took 382–970 ms.
@@ -6768,7 +6768,7 @@ The comparison gate failed on all six slow cold starts (2,610–3,934 ms).
 
 The three optional Request example status checks returned 404. Realtime
 tickets received five principal-scoped 429s, up from two. The candidate
-save trials ran before the matrix and used the same synthetic principal.
+save trials ran before the test grid and used the same synthetic principal.
 Rate windows span contexts, so rejection counts are sensitive to trial
 order. The shared machine also experienced heavy load during the builds.
 The measurements do not establish a general speedup across modules.
@@ -6829,7 +6829,7 @@ in Flows and row selection on return in Studio.
 | Slow mobile | Studio via Request | 3863 → 3897 | 21 → 14 | 34.4 |
 | Slow mobile | Request | 3084 → 3103 | 10 → 6 | 36.2 / 17.3 |
 
-The matrix produced 18 returns at 4–34 ms and 30 interactions at
+The test grid produced 18 returns at 4–34 ms and 30 interactions at
 14.4–41.3 ms. No blank frames were observed in 3,724 navigation samples
 or 720 scroll samples. The six Studio scroll p95 values were 16.7–16.8 ms
 with no frame over 50 ms. Cold desktop and ordinary mobile starts took
@@ -6837,7 +6837,7 @@ with no frame over 50 ms. Cold desktop and ordinary mobile starts took
 (2,610–3,980 ms), so the comparison failed its performance gate. Three
 realtime ticket requests returned 429 and the three optional Request
 example checks returned 404. The unit suite ran alongside part of the
-browser matrix. Individual differences in either direction can reflect
+browser test grid. Individual differences in either direction can reflect
 machine load and network variability.
 
 Two additional slow Studio trials per build brought the sample to three
@@ -6878,7 +6878,7 @@ to 328,995 gzip bytes. The NAS matched 99 raw and 94 encoded responses.
 
 The browser settings, 100,000 contacts and isolated NAS tenant match
 the preceding translation experiment. Each slow Office and Pages series
-combines two extra visits and the corresponding matrix run. For Pages,
+combines two extra visits and the corresponding test grid run. For Pages,
 the three first visits went from three ticket POSTs each to two each.
 Office still issued three on every first visit. None of those twelve
 first visits received a ticket 429. Median cold times were 2,615 → 2,655 ms
@@ -6892,9 +6892,9 @@ request dispatch from time to first byte after dispatch. Missing browser
 timing fields remain null. The timing entries exclude URLs, payloads,
 room identifiers and ticket values. Use Playwright counts for totals,
 since Resource Timing can omit pending and aborted calls. This diagnostic
-was added after the slow matrix started.
+was added after the slow test grid started.
 
-The following matrix uses the same first visit, return and feedback
+The following test grid uses the same first visit, return and feedback
 definitions as the preceding experiment. Times are in milliseconds.
 
 | Profile | Destination | Cold | Return | Feedback |
@@ -6918,7 +6918,7 @@ definitions as the preceding experiment. Times are in milliseconds.
 | Slow mobile | Studio via Request | 3897 → 3942 | 14 → 25 | 34.4 |
 | Slow mobile | Request | 3103 → 3022 | 6 → 12 | 40.0 / 17.9 |
 
-The matrix recorded 3,733 navigation samples and 720 scroll frames with
+The test grid recorded 3,733 navigation samples and 720 scroll frames with
 no blanks. All 18 returns (4–25 ms) and all 30 interactions (13.6–40 ms)
 passed. Studio scroll p95 was 16.7–16.8 ms with no frame over 50 ms.
 Desktop and mobile started in 367–839 ms. The six throttled cold starts
@@ -6932,7 +6932,7 @@ principal is used across otherwise fresh contexts. A rejected ticket can
 also suppress later attempts, so the aggregate drop cannot all be credited
 to batching. Three optional Request example status checks returned 404.
 
-After the matrix, the isolated container restarted during a separate
+After the test grid, the isolated container restarted during a separate
 Office diagnostic. The incomplete run was excluded and both HTML
 entries were verified again. The initial diagnostic captured the cold
 resource list too early for Office. Ticket timings now use the existing
@@ -6980,7 +6980,7 @@ NAS tenant, 100,000 contacts and local Chromium profiles were used with
 HTTP/1, Brotli quality 11 and service workers blocked. Slow mobile used
 390 × 844, DPR 2, 150 ms latency and 200,000 / 93,750 bytes per second
 down / up. No CPU throttling was applied. For each build and screen the
-following medians combine two extra slow visits with the matrix visit.
+following medians combine two extra slow visits with the test grid visit.
 Times are milliseconds from navigation start.
 
 | Screen | Route entry start | Entry complete | Last route asset complete | Availability start | Useful |
@@ -6995,7 +6995,7 @@ of the gain. Office had one slower candidate visit at 2,720 ms. These
 small samples do not establish a general speedup. Availability still
 starts after two seconds in the slow profile.
 
-The full matrix uses one journey per destination and profile. The
+The full test grid uses one journey per destination and profile. The
 first two numeric columns show before → after in milliseconds. Feedback
 covers first and return controls for Office, Pages and Request, the
 workflow and template searches in Flows and Studio row selection on return.
@@ -7030,7 +7030,7 @@ slower on their individual runs. Mobile Office was 35 ms faster and
 Pages was 33 ms slower. The six cold slow visits (2,472–4,032 ms) failed
 the comparison gate. The isolated fixture recorded four principal-scoped
 ticket 429s versus five previously, and three optional Request status
-404s. There were 41 ticket POSTs in each matrix. No Preview or production
+404s. There were 41 ticket POSTs in each test grid. No Preview or production
 deployment was performed.
 
 ## Office startup dependencies on the isolated NAS
@@ -7074,9 +7074,9 @@ that every observed asset was necessary for rendering.
 
 ### Slow mobile availability and useful content
 
-The Office medians use the matrix and two additional trials per build.
+The Office medians use the test grid and two additional trials per build.
 The Pages medians use only the two additional trials per build, since
-the matrix also includes a Pages interaction probe. Times are in ms
+the test grid also includes a Pages interaction probe. Times are in ms
 from navigation start except the final interval. Medians are computed
 independently for each column.
 
@@ -7093,7 +7093,7 @@ last asset. Pages has a longer interval between the availability result
 and the visible list or empty state. These samples are too small to
 attribute all variation in API time to the bundle change.
 
-### Navigation matrix with grouped Office dependencies
+### Navigation test grid with grouped Office dependencies
 
 Each cell compares one journey per build, in milliseconds. Feedback
 shows the candidate's first and return controls in Office, Pages and
@@ -7130,7 +7130,7 @@ Cold desktop and ordinary mobile loads took 375–850 ms. Office was
 All six slow starts (2,388–4,062 ms) missed the two-second comparison
 gate. Three optional Request example status checks returned 404 and two
 realtime ticket calls returned principal-scoped 429s. The preceding
-matrix recorded four such 429s. Ticket requests rose from 41 to 42 and
+test grid recorded four such 429s. Ticket requests rose from 41 to 42 and
 the same synthetic principal was used across visits, so this change in
 rejections cannot be attributed to the Office grouping.
 
@@ -7169,7 +7169,7 @@ deployment.
 ### Slow mobile route assets
 
 Each time below is a median in milliseconds from navigation start.
-Each build and route has two extra trials and the matching matrix
+Each build and route has two extra trials and the matching test grid
 visit. The Studio journey returns via My Day. The first two columns
 of times cover only the additional static dependencies for each route.
 The last Admin asset excludes the Flows iframe. Measurements of
@@ -7193,12 +7193,12 @@ response end and last observed script response end on the parent
 navigation clock. It records numbers only and skips retained frames on
 return. The last script here is the last one visible in Resource Timing
 at measurement time, excluding later background imports. The slow
-matrix visit started the frame at 2,408 ms, finished the document
+test grid visit started the frame at 2,408 ms, finished the document
 response at 2,573 ms and finished the observed scripts at 3,586 ms.
 The dashboard was useful at 3,964 ms, another 378 ms later. Host startup
 and iframe startup remain separate costs.
 
-### Full direct-link matrix
+### Full direct-link test grid
 
 Times are in ms for one journey per build, profile and destination.
 Feedback is for the candidate's first and return controls in Office,
@@ -7226,7 +7226,7 @@ selection on return in Studio.
 | Slow mobile | Studio via Request | 3992 → 3829 | 23 → 15 | 37.9 |
 | Slow mobile | Request | 3038 → 2901 | 14 → 7 | 32.8 / 17.9 |
 
-Each of the 24 candidate cold traces (18 matrix visits and six additional
+Each of the 24 candidate cold traces (18 test grid visits and six additional
 visits) contained a single entry for each hinted file for that route and
 none of the other four page entries. All three Flows returns retained
 the iframe. The 18 returns took 5–30 ms and all 30 feedback observations
@@ -7235,14 +7235,14 @@ samples. Studio scroll p95 ranged from 16.7 to 16.8 ms without a frame
 over 50 ms.
 
 Desktop and ordinary mobile cold starts took 333–909 ms. Desktop Studio
-via My Day was slower in the single matrix run (786 → 909 ms). The six
+via My Day was slower in the single test grid run (786 → 909 ms). The six
 slow cold loads took 2,399–3,964 ms and still failed the comparison gate.
-The matrix contained 39 ticket requests and four principal-scoped 429s
+The test grid contained 39 ticket requests and four principal-scoped 429s
 versus 42 requests and two 429s before. The same synthetic account was
 used across fresh contexts. The rate window can span trials, and these
 runs do not isolate the effect of the hints on rate limiting. The three
 optional Request example checks still returned 404. Host swap space was
-exhausted during part of the matrix, which may have affected timings.
+exhausted during part of the test grid, which may have affected timings.
 
 ## Flows catalog and execution code on the isolated NAS
 
@@ -7260,7 +7260,7 @@ An earlier trial deferred the creation dialog as well. In two slow
 mobile visits, script bytes through dashboard readiness fell from
 146,515 to 138,810, but the total after 1.5 seconds rose from 191,440
 to 204,262 as the list loaded more shared chunks. We discarded that
-variant. The isolated API exited during its subsequent matrix run.
+variant. The isolated API exited during its subsequent test grid run.
 We restarted only the test container and excluded the interrupted run.
 
 | Flows dashboard measurement | Before | Retained build |
@@ -7284,7 +7284,7 @@ B/s up. No CPU throttling was applied. All results here are local.
 Preview and production were untouched.
 
 Each build had two dedicated slow mobile Flows visits plus one from the
-full matrix. Median milestones from navigation start in milliseconds
+full test grid. Median milestones from navigation start in milliseconds
 were as follows.
 
 | Milestone | Before | Retained build |
@@ -7300,10 +7300,10 @@ were as follows.
 
 The median cold visit improved by 66 ms. The iframe itself started 30 ms
 earlier, so the bundle change cannot explain the entire difference. The
-single matrix visit was 13 ms slower. The iframe still starts after the
+single test grid visit was 13 ms slower. The iframe still starts after the
 two-second goal on this connection.
 
-The matrix below reports one visit per build and scenario in milliseconds.
+The test grid below reports one visit per build and scenario in milliseconds.
 Feedback on the retained build covers first and return controls for Office,
 Pages and Request, the workflow and template searches for Flows, and a
 row action on return for Studio.
@@ -7335,9 +7335,9 @@ frames in 3,703 navigation samples or 720 scroll samples. Studio scroll
 p95 was 16.7–16.8 ms with no frame over 50 ms.
 
 Desktop and mobile cold visits took 332–907 ms. Flows was slower in all
-three individual matrix visits despite the smaller payload. On slow
+three individual test grid visits despite the smaller payload. On slow
 mobile, Studio via My Day increased by 415 ms. The six slow mobile cold
-visits took 2,385–4,292 ms and failed the comparison gate. The matrix
+visits took 2,385–4,292 ms and failed the comparison gate. The test grid
 recorded 40 realtime ticket requests and four principal-scoped 429s,
 compared with 39 and four previously. All four occurred on mobile.
 The three optional Request example checks returned 404.
@@ -7365,11 +7365,11 @@ in milliseconds, excluding server confirmation.
 A separate slow mobile Flows check observed the workflow name field
 36.1 ms after the create click. Closing and reopening the dialog retained
 the unsaved text. The check did not submit a workflow. A realtime ticket
-was rate limited during this extra visit, outside the matrix.
+was rate limited during this extra visit, outside the test grid.
 
 ## Switching among all five modules in one tab
 
-The independent cold matrix repeatedly creates new authenticated browser
+The independent cold test grid repeatedly creates new authenticated browser
 contexts. To measure another common pattern, the opt-in `workspace-loop`
 journey opens Studio, Request, Office, Pages and Flows twice in that
 order and ends in Studio. It uses one document and revisits each screen's
@@ -7378,7 +7378,7 @@ first normalized hash. The standard six journeys remain unchanged.
 Use the existing login environment and point the runner at the local
 test stack. The following example assumes the local contacts fixture.
 Run the command separately for each profile. Keep those reports separate
-from the independent cold matrix.
+from the independent cold test grid.
 
 ```sh
 node scripts/navigation-perf/measure-navigation.mjs \
@@ -7571,7 +7571,7 @@ B/s download and 93,750 B/s upload without CPU throttling. No Preview
 or production changes were made. The test stack matched 109 raw and 100
 encoded response hashes.
 
-Office and Pages each had two focused visits and one matrix visit per
+Office and Pages each had two focused visits and one test grid visit per
 build. The table shows their slow mobile medians in milliseconds from
 navigation start. Return time is measured from the SPA navigation back
 to the first normalized URL.
@@ -7591,7 +7591,7 @@ All three retained-build cold visits were faster than any baseline
 visit for each of these two routes. Neither met the two-second cold
 target. Their workspace option requests still started after that point.
 
-The matrix below reports a single run per scenario and build in
+The test grid below reports a single run per scenario and build in
 milliseconds. Feedback on the retained build covers the first and
 return controls for Office, Pages and Request, the workflow and
 template searches for Flows, and a row action on return for Studio.
@@ -7617,7 +7617,7 @@ template searches for Flows, and a row action on return for Studio.
 | Slow mobile | Studio via Request | 3875 → 3706 | 23 → 15 | 34.9 |
 | Slow mobile | Request | 2900 → 2751 | 18 → 7 | 33.0 / 13.5 |
 
-The cold matrix had six improvements on slow mobile, ranging from 109
+The cold test grid had six improvements on slow mobile, ranging from 109
 to 171 ms. All six still exceeded two seconds. Across these routes the
 median private script request moved from 627.5 to 172 ms, receipt from
 2,166 to 2,014 ms and workspace options from 2,199 to 2,044 ms. Identity
@@ -7651,7 +7651,7 @@ for workflow search and 28–30 ms for template search. Each Studio visit
 measured five row selections. The first took 39.3–44.7 ms and the next
 four took 11.9–15.8 ms. All 21 follow-up observations passed. No ticket
 429 appeared in these extra visits. The two original misses remain in
-the matrix. The first Studio selection consistently took longer than
+the test grid. The first Studio selection consistently took longer than
 later clicks and deserves further investigation.
 
 All 92 targeted Admin tests and 78 navigation and build tests passed.
@@ -7763,7 +7763,7 @@ personal ticket request on the authenticated Office journey and supplied
 an HTTP 429 with principal scope and a 60-second Retry-After. The next
 personal request reached the isolated NAS after 61,564 ms. The real API
 returned 201 and the browser received a frame on the principal socket.
-The injected rejection is excluded from the ordinary navigation matrix.
+The injected rejection is excluded from the ordinary navigation test grid.
 The private shell grew by 17 gzip bytes without adding requests.
 
 ### Accounting for the login page
@@ -7898,7 +7898,7 @@ Each cell compares one observation per build in milliseconds. Feedback
 on the updated API is the first and return click for Office, Pages and
 Request, workflow and template search for Flows, and row selection
 after returning to Studio. The comparison includes all trials in the
-matrix, independent of the focused Flows checks.
+test grid, independent of the focused Flows checks.
 
 | Profile | Journey | Cold before → after | Return before → after | Feedback |
 | --- | --- | ---: | ---: | ---: |
@@ -7926,7 +7926,7 @@ Median workspace option durations were 74 → 119.5 ms on desktop,
 database savings are measurable with a large tenant population. The
 browser measurements vary in both directions. The six slow mobile
 cold starts still failed the two-second gate. All 18 returns took 5–33 ms
-and all 30 feedback samples in this matrix took 12.6–44 ms. No blank
+and all 30 feedback samples in this test grid took 12.6–44 ms. No blank
 frames appeared in 3,720 navigation samples or 720 scroll frames.
 Studio scroll p95 ranged from 16.7 to 16.8 ms.
 
@@ -8023,7 +8023,7 @@ isolated container restarted automatically. That report is preserved
 separately. The table uses a fresh mobile run after the authentication
 endpoint responded again. Host load and the restart affect comparability.
 The adapter recorded 42 ticket attempts and one HTTP 429 in the completed
-matrix. Three optional Request example status checks returned 404.
+test grid. Three optional Request example status checks returned 404.
 All 80 navigation and build tests passed.
 
 ## Office availability during direct startup
@@ -8069,7 +8069,7 @@ already beyond the two-second budget.
 These are local Chromium measurements over a loopback HTTP/1 connection
 to the separate NAS instance with 100,000 synthetic contacts. Slow
 mobile uses a 390 × 844 viewport at device scale 2, 150 ms latency,
-200,000 bytes/s down and 93,750 bytes/s up. The full matrix below
+200,000 bytes/s down and 93,750 bytes/s up. The full test grid below
 has one journey per profile and version. Its Office comparison uses
 one of the three baseline trials and an additional new trial. Timing
 is in milliseconds. Feedback covers the first and returning controls
@@ -8096,7 +8096,7 @@ where available, Studio row selection and the two Flows searches.
 | slow-mobile | Studio via Request |         3994 → 3911 |               24 → 46 |         47.5 |
 | slow-mobile | Request            |         2783 → 2874 |                7 → 29 |  54.7 / 11.7 |
 
-The full matrix recorded one Office settings request per direct visit.
+The full test grid recorded one Office settings request per direct visit.
 All 12 desktop and mobile starts passed. All six slow mobile starts
 missed the target. Returns took 8–53 ms. No blank samples appeared in
 3,800 navigation frames or 720 scroll frames. Studio scroll p95 was
@@ -8330,7 +8330,7 @@ The local comparison used fresh Chromium contexts over the HTTP/1 loopback
 adapter to the dedicated NAS, with 100,000 synthetic contacts, the same
 embedded Flows build and service workers blocked. Mobile used 390 × 844
 at DPR 2. Slow mobile added 150 ms latency, 200,000 B/s down and 93,750
-B/s up. No CPU throttling was applied. The matrix compares one visit per
+B/s up. No CPU throttling was applied. The test grid compares one visit per
 version and profile. Feedback in milliseconds covers the new build's first
 and returning controls, the two Flows searches or a Studio row selection.
 
@@ -8356,7 +8356,7 @@ and returning controls, the two Flows searches or a Studio row selection.
 | slow-mobile | Request            |         2703 → 2711 |               11 → 12 | 37.8 / 17.3 |
 
 Two additional Studio via My Day trials per version on slow mobile
-give three trials per version including the matrix. Median milestones
+give three trials per version including the test grid. Median milestones
 and intervals are shown below. Each interval is calculated per visit
 before taking its median.
 
@@ -8452,7 +8452,7 @@ in 3,784 navigation frames and 720 scroll frames. Studio scroll p95
 was 16.7–16.8 ms. One slow mobile realtime ticket returned HTTP 429.
 Three optional Request example status reads returned HTTP 404.
 
-In the slow mobile Studio via My Day matrix visit, the list request
+In the slow mobile Studio via My Day test grid visit, the list request
 started 158 ms earlier but took 686 ms instead of 200 ms. The first byte
 arrived after 681 ms. The browser trace cannot attribute that delay to
 D1, the adapter or the network. Desktop and mobile list requests in
@@ -8463,7 +8463,7 @@ desktop, 871 and 874 ms on mobile and 3,621 and 3,639 ms on slow
 mobile. The desktop and mobile samples remain slower than the single
 baseline visits. More runs are needed to establish a regression.
 
-Including the matrix visit and the two additional standard runs per
+Including the test grid visit and the two additional standard runs per
 build on slow mobile, the median delay from the last asset to the list
 request fell from 188 to 12 ms. The median request started at 3,432 ms
 instead of 3,509 ms. Median time to a useful list fell from 3,724 to
@@ -8593,7 +8593,7 @@ Studio took 3,543 → 3,542 ms. During an earlier baseline attempt the
 isolated API exited and restarted. The interrupted run is excluded.
 The repeat used the same baseline HTML hash after service recovery.
 
-The independent matrix below uses one visit per journey, build and
+The independent test grid below uses one visit per journey, build and
 profile. Local Chromium accessed the isolated NAS through the HTTP/1
 loopback adapter with 100,000 synthetic contacts. Service workers were
 blocked. Mobile used 390 × 844 at DPR 2. Slow mobile added 150 ms latency,
@@ -8712,7 +8712,7 @@ frames or 720 scroll frames. Studio scroll p95 was 16.7–16.8 ms. Three
 realtime tickets returned HTTP 429 and three optional Request example
 status reads returned HTTP 404.
 
-The first browser matrix, before adjusting notification CSS, recorded
+The first browser test grid, before adjusting notification CSS, recorded
 six feedback misses out of 30, including 57.7 ms on a mobile Studio
 return from Request. Ten extra selections on that return took 4.0–45.3
 ms. The isolated API exited during an earlier slow mobile attempt.
@@ -8823,7 +8823,7 @@ not a simultaneous rendering of all records.
 
 Across journeys excluding login, the browser attempted 39 realtime
 tickets. Six hit the principal limit, five on mobile and one on slow
-mobile, up from three in the previous matrix. One desktop request
+mobile, up from three in the previous test grid. One desktop request
 had no observed response. Three optional Request example status reads
 returned 404. The back-to-back visits use a shared synthetic principal.
 Rate limits were left in place. The scroll and visual samples do not
@@ -9065,7 +9065,7 @@ used two tickets each with no throttling or missing responses. Two
 optional Request example status reads returned 404. Only the slow
 mobile cold gate failed in these loops. The browser host had less
 concurrent work than in the previous loop comparison. The independent
-18-session matrix above predates the storage hint. Its three rejections
+18-session test grid above predates the storage hint. Its three rejections
 remain an open issue.
 
 The isolated NAS matched 104 raw and 97 encoded responses. The final
@@ -9138,7 +9138,7 @@ Admin tests, 81 navigation and build tests and offline browser checks passed.
 
 A fresh Request visit could open the sidebar connection and immediately
 replace it when the lazy editor subscribed to integrations. In the first
-desktop matrix the second request started 2 ms after the first. The
+desktop test grid the second request started 2 ms after the first. The
 provider now joins the tenant room when access and scope are confirmed
 on the editor route. The sidebar can include integrations in its first
 ticket. The workspace retains its own event filtering, refresh and draft
@@ -9179,7 +9179,7 @@ repeating all three profiles. The cause of the process exit is unknown.
 With the earlier subscription alone, slow mobile Request made five
 ticket requests. The first tenant ticket lacked the sidebar topics.
 The sidebar joined 97 ms later. Subsequent navigation replaced the
-connection again. This intermediate matrix recorded 40 journey ticket
+connection again. This intermediate test grid recorded 40 journey ticket
 requests and three principal rejections, versus 39 and five before.
 
 The final version removes the separate 200 ms Request deadline. It
@@ -9306,7 +9306,7 @@ is reproducible. The timings overlap. One Office and three Pages cold
 visits missed the target in each build. All twelve returns took 4–12 ms
 with no blank frames or rejected tickets.
 
-### Independent matrix
+### Independent test grid
 
 The baseline is the final Request subscription build above. The candidate
 repeated its six journeys per profile with the same isolated NAS, tenant
@@ -9456,7 +9456,7 @@ Office passed with 34 ms to spare in the new run. The new build had
 39.7 ms. No blank frames were observed in 3,718 navigation and 720
 scroll samples. No scroll frame exceeded 50 ms.
 
-The new matrix recorded five HTTP 429 responses across four mobile
+The new test grid recorded five HTTP 429 responses across four mobile
 journeys out of 35 realtime ticket requests, versus three out of 37
 previously. No ticket responses were missing. Three optional Request
 example reads returned HTTP 404. Nine journeys failed the combined
@@ -9705,7 +9705,7 @@ output. The dedicated NAS matched 108 raw and 101 encoded responses.
 
 ### Browser comparison on the isolated NAS
 
-The first matrix compares the CSV build with the smaller assistant
+The first test grid compares the CSV build with the smaller assistant
 bar using the same previously compiled API. Source file checksums
 matched, but the NAS launcher had released the compiler and its active
 worker artifact still contained the older SQL. The runs therefore
@@ -9823,8 +9823,8 @@ cost only.
 
 ### Five-module comparison
 
-The prior assistant bar matrix ran before the Pages backend restart.
-The candidate matrix includes both changes. Both runs used 100,000
+The prior assistant bar test grid ran before the Pages backend restart.
+The candidate test grid includes both changes. Both runs used 100,000
 Studio contacts and six fresh browser contexts per profile. The rows
 below are single observations, in milliseconds.
 
@@ -9855,7 +9855,7 @@ journeys and Request missed. All 18 returns took 4–24 ms and all 30
 control samples took at most 41.7 ms. No blanks were observed in
 3,719 navigation and 720 scroll samples. No scroll frame exceeded
 50 ms. One of 38 ticket requests returned HTTP 429 in mobile Request,
-versus three of 37 previously. Neither matrix lost a ticket response.
+versus three of 37 previously. Neither test grid lost a ticket response.
 Three optional Request example reads returned HTTP 404. Five journeys
 failed the overall gate. The ticket counts depend on the shared
 principal's rate window. No rate limits changed.
@@ -9914,7 +9914,7 @@ but the timing differences are estimates from three trials per variant.
 
 ### Five-module check after the Request change
 
-The previous column uses the Pages index matrix above. Each cell is a
+The previous column uses the Pages index test grid above. Each cell is a
 single observation. The browser used the 100,000-contact Studio fixture.
 
 | Profile     | Route              | Cold before → after | Return after | Feedback after |
@@ -9948,7 +9948,7 @@ p95 was 16.7–16.8 ms and no scroll frame exceeded 50 ms.
 Two of 36 realtime ticket requests returned HTTP 429 in the ordinary
 mobile Flows and Studio via My Day journeys. No ticket response was
 lost. Three optional Request example reads returned HTTP 404. Six
-journeys failed the overall gate. No rate limits changed. The matrix
+journeys failed the overall gate. No rate limits changed. The test grid
 measures initial reads and interactions. It does not establish save
 latency or recovery from a failed mutation across the five modules.
 
@@ -10006,12 +10006,12 @@ The table shows requests and gzip bytes for static dependency graphs.
 The 43-file Studio graph saves one transfer and 212 gzip bytes. The
 shared private shell grows by 269 gzip bytes. The 107 original and
 100 encoded resources in the delivery check matched the local build.
-For the matrix and final Studio probes, the NAS served the actual HTML.
+For the test grid and final Studio probes, the NAS served the actual HTML.
 The browser used fresh Chromium contexts, service workers disabled,
 the local HTTP/1 adapter and the synthetic 100,000-contact tenant.
 Slow mobile uses 390 × 844 at DPR 2, 150 ms latency, 200,000 B/s down,
 93,750 B/s up and no CPU throttling. Each row compares one observation
-from the Request matrix above with one from this build, in milliseconds.
+from the Request test grid above with one from this build, in milliseconds.
 
 | Profile     | Route              | Cold before → after | Return after | Feedback after |
 | ----------- | ------------------ | ------------------: | -----------: | -------------: |
@@ -10049,8 +10049,8 @@ failed the overall gate. No rate limits were changed.
 Three additional slow-mobile Studio visits via My Day took 3,454,
 3,448 and 3,457 ms. Returns took 17–22 ms, with row feedback at
 33.1–35.8 ms. All six tickets succeeded. No further API restart occurred
-during the full matrix and these repeats. The earlier ordering controls
+during the full test grid and these repeats. The earlier ordering controls
 took 3,474 and 3,458 ms. The small difference from those controls means
-the single matrix deltas should not be treated as a guaranteed speedup.
+the single test grid deltas should not be treated as a guaranteed speedup.
 The first records request still started at 3,248–3,277 ms, well beyond
 the cold target even before its response. These checks were local only.

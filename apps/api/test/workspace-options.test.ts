@@ -774,6 +774,7 @@ it("bounds availability reads by membership or explicit tenant on a large host",
   expect(await read(member, 9472)).toEqual({
     bookingTenantIds: [],
     pages: false,
+    "my-day": false,
     "companion-recordings": false,
   });
   expect((await read(platform, 9472)).bookingTenantIds).toEqual([9472]);
@@ -787,6 +788,7 @@ it("bounds availability reads by membership or explicit tenant on a large host",
   expect(await read(platform, 101999)).toEqual({
     bookingTenantIds: [],
     pages: false,
+    "my-day": false,
     "companion-recordings": false,
   });
   await env.DB.prepare(
@@ -795,6 +797,7 @@ it("bounds availability reads by membership or explicit tenant on a large host",
   expect(await read(member, 9471)).toEqual({
     bookingTenantIds: [],
     pages: false,
+    "my-day": false,
     "companion-recordings": false,
   });
   await env.DB.prepare(

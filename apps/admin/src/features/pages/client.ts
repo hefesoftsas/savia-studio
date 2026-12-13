@@ -1,4 +1,4 @@
-import { pagesReadCache } from "./read-cache";
+import { pagesReadCache } from "@/api/pages-read-cache";
 import { publishPageChange } from "./page-events";
 import type { ApiClient } from "@/api/api-client";
 import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeout";

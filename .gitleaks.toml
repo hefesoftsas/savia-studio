@@ -100,3 +100,10 @@ condition = "AND"
 paths = ['''^apps/api/src/(?:auth/identity-access-change|routes/tenant-purge)\.ts$''']
 regexTarget = "line"
 regexes = ['''^\s*SET lease_token=excluded\.lease_token,lease_until=excluded\.lease_until\s*$''']
+
+[[allowlists]]
+description = "Synthetic cURL credentials in the Request diagnostic redaction test"
+condition = "AND"
+paths = ['''^apps/admin/src/features/savia-request/request-transfer\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*"curl -u account:private https://example\.test/items",\s*$''']

@@ -46,7 +46,10 @@ import {
 } from "./client";
 import { preloadablePage } from "@/preloadable-page";
 import { publishPageChange } from "./page-events";
-import { pagesReadCache, subscribePageIndexDenials } from "./read-cache";
+import {
+  pagesReadCache,
+  subscribePageIndexDenials,
+} from "@/api/pages-read-cache";
 import { usePagesIndex } from "./use-pages-index";
 import { PagesCloudflareSearch } from "@/features/tenant-pages-search/pages-cloudflare-search";
 import { retireLocalPageSearchCaches } from "@/features/tenant-pages-search/retire-local-search-cache";

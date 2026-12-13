@@ -3,7 +3,7 @@ import type { ApiClient } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { PagesClient, type PageSummary } from "./client";
 import { subscribePageChanges } from "./page-events";
-import { subscribePageIndexDenials } from "./read-cache";
+import { subscribePageIndexDenials } from "@/api/pages-read-cache";
 
 export function usePagesIndex(api: ApiClient, enabled = true, query = "") {
   const client = useMemo(() => new PagesClient(api), [api]);

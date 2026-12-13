@@ -1,4 +1,4 @@
-import { pagesReadCache } from "./read-cache";
+import { pagesReadCache } from "@/api/pages-read-cache";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { usePagesIndex } from "./use-pages-index";
 import { afterEach, expect, it, vi } from "vitest";

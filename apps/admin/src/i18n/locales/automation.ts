@@ -3,6 +3,7 @@ import { studioWorkspaceMessages } from "./studio-workspace";
 
 // Built-in automation, integration, and workspace messages. Protocol and brand names retain their spelling.
 export const automationMessages = {
+  "https://…": ["https://…", "https://…", "https://…"],
   ...studioWorkspaceMessages,
   ...flowsHostMessages,
 

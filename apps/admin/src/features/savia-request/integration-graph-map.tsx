@@ -502,11 +502,12 @@ function MiniMap({
         role="img"
         aria-label="Vista general del lienzo. Haz clic para centrar el mapa"
         onClick={(event) => {
-          const matrix = event.currentTarget.getScreenCTM();
-          if (!matrix) return;
-          const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(
-            matrix.inverse(),
-          );
+          const screenTransform = event.currentTarget.getScreenCTM();
+          if (!screenTransform) return;
+          const at = screenTransform.inverse().transformPoint({
+            x: event.clientX,
+            y: event.clientY,
+          });
           onNavigate(at.x, at.y);
         }}
         tabIndex={0}

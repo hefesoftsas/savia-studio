@@ -33,13 +33,13 @@ and the 18 screenshots. Retain the output outside the checkout.
   audio metadata. It includes synthetic request handling and scenario setup.
   Compare runs on the same machine under similar load. The browser clock is
   fixed for content while elapsed times come from the Node monotonic clock.
-- The version matrix uses the prior and current Runner protocol clients against
+- The version comparison uses the prior and current Runner protocol clients against
   both generations of API routes and credentials. It exercises section changes,
   the recording service switch and diagnostic completion. It builds the
   historical modules from Git using current dependencies and migrations.
   It does not install historical desktop applications.
 
-See the [parity matrix](personal-parity.md) for workload details. Keep changed
+See the [parity table](personal-parity.md) for workload details. Keep changed
 screen assets local until release coordinates are updated for publication.
 
 ## Separate 24-hour run

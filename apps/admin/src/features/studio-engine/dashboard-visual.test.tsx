@@ -1,12 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { render } from "./test/locale-test-render";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DashboardWidget } from "@savia/studio-shared/dashboard-layout";
 import {
   aggregateRows,
   DashboardVisual,
   dimensionLabel,
 } from "./dashboard-visual";
+
+afterEach(cleanup);
 
 const widget: DashboardWidget = {
   id: "1",
@@ -25,6 +28,23 @@ const widget: DashboardWidget = {
 };
 
 describe("dashboard visuals", () => {
+  it.each([
+    ["en", "Ventas, bar chart"],
+    ["pt", "Ventas, gráfico de barras"],
+  ] as const)(
+    "localizes the chart label in %s and preserves the title",
+    (locale, name) => {
+      render(
+        <DashboardVisual
+          widget={widget}
+          rows={[{ region: "Norte", amount: 3 }]}
+          onSelect={vi.fn()}
+        />,
+        { locale },
+      );
+      expect(screen.getByRole("group", { name })).toBeVisible();
+    },
+  );
   it("aggregates numeric strings, negatives, and secondary values using configured aggregate", () => {
     expect(
       aggregateRows(widget, [

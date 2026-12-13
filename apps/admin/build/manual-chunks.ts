@@ -45,7 +45,7 @@ const adminChunks = new Map([
 
   ["features/notifications/client.ts", "session-hooks"],
   ["features/notifications/queries.ts", "session-hooks"],
-  ["features/pages/read-cache.ts", "session-hooks"],
+  ["api/pages-read-cache.ts", "session-hooks"],
   ["features/savia-request/savia-request-route.ts", "session-hooks"],
   ["features/studio-engine/use-lookup-icon.ts", "session-hooks"],
   ["features/studio/studio-navigation.ts", "session-hooks"],

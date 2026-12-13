@@ -1,3 +1,5 @@
+import { useMessages } from "@/i18n/core";
+import { dashboardMessages } from "@/i18n/locales/dashboard";
 import type { DashboardWidget } from "@savia/studio-shared/dashboard-layout";
 import type { KeyboardEvent } from "react";
 import "./dashboard-visual.css";
@@ -71,6 +73,7 @@ export function DashboardVisual({
   rows: DashboardRow[];
   onSelect: (value: string) => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const color = `dashboard-visual--${widget.color}`;
   const allValue = aggregate(
     rows.map((row) => finiteNumber(row[widget.measure])).filter(isNumber),
@@ -85,7 +88,9 @@ export function DashboardVisual({
   )
     return (
       <p role="status">
-        Hay valores negativos. Usa barras, línea o tabla para compararlos.
+        {t(
+          "Hay valores negativos. Usa barras, línea o tabla para compararlos.",
+        )}
       </p>
     );
   if (
@@ -94,7 +99,7 @@ export function DashboardVisual({
   )
     return (
       <p role="status">
-        Más de 40 categorías. Aplica un filtro o elige una tabla.
+        {t("Más de 40 categorías. Aplica un filtro o elige una tabla.")}
       </p>
     );
   return (
@@ -104,18 +109,21 @@ export function DashboardVisual({
           className="dashboard-visual__kpi"
           type="button"
           onClick={() => onSelect("")}
-          aria-label={`${widget.title}: ${formatValue(allValue, widget.format)}. Ver todos los registros`}
+          aria-label={t("%{value0}: %{value1}. Ver todos los registros", {
+            value0: String(widget.title),
+            value1: String(formatValue(allValue, widget.format)),
+          })}
         >
           <span className="dashboard-visual__kpi-value">
             {formatValue(allValue, widget.format)}
           </span>
           <span className="dashboard-visual__caption">
-            {rows.length} registros
+            {rows.length} {t("registros")}
           </span>
         </button>
       ) : rows.length === 0 ? (
         <p className="dashboard-visual__empty" role="status">
-          Sin datos para mostrar
+          {t("Sin datos para mostrar")}
         </p>
       ) : widget.kind === "scatter" ? (
         <Scatter widget={widget} rows={rows} onSelect={onSelect} />
@@ -150,6 +158,7 @@ function Bars({
   onSelect: (value: string) => void;
   line: boolean;
 }) {
+  const t = useMessages(dashboardMessages);
   const visible = groups.filter(
     (item): item is DashboardAggregate & { value: number } =>
       item.value !== null,
@@ -179,7 +188,7 @@ function Bars({
   if (!points.length)
     return (
       <p className="dashboard-visual__empty" role="status">
-        No hay valores numéricos para mostrar
+        {t("No hay valores numéricos para mostrar")}
       </p>
     );
   return (
@@ -188,7 +197,7 @@ function Bars({
         <p className="db-comparison">
           {last.dimension} · {formatValue(last.value, widget.format)} ·{" "}
           {previous.value === 0
-            ? "Sin base"
+            ? t("Sin base")
             : new Intl.NumberFormat("es-CO", {
                 style: "percent",
                 signDisplay: "exceptZero",
@@ -196,14 +205,17 @@ function Bars({
               }).format(
                 (last.value - previous.value) / Math.abs(previous.value),
               )}{" "}
-          frente a {previous.dimension}
+          {t("frente a")} {previous.dimension}
         </p>
       )}
       <svg
         className="dashboard-visual__chart"
         viewBox="0 0 360 190"
         role="group"
-        aria-label={`${widget.title}, gráfico ${line ? "de líneas" : "de barras"}`}
+        aria-label={t(
+          line ? "%{title}, gráfico de líneas" : "%{title}, gráfico de barras",
+          { title: widget.title },
+        )}
       >
         <line
           x1="34"
@@ -232,7 +244,10 @@ function Bars({
               key={point.dimension}
               role="button"
               tabIndex={0}
-              aria-label={`${point.dimension}: ${formatValue(point.value, widget.format)}. Filtrar`}
+              aria-label={t("%{value0}: %{value1}. Filtrar", {
+                value0: String(point.dimension),
+                value1: String(formatValue(point.value, widget.format)),
+              })}
               onClick={() => onSelect(point.dimension)}
               onKeyDown={activate(() => onSelect(point.dimension))}
             >
@@ -297,6 +312,7 @@ function ChartPoint({
   label: string;
   onClick: () => void;
 }) {
+  const t = useMessages(dashboardMessages);
   return (
     <circle
       cx={x}
@@ -305,7 +321,7 @@ function ChartPoint({
       className="dashboard-visual__point"
       role="button"
       tabIndex={0}
-      aria-label={`${label}. Filtrar`}
+      aria-label={t("%{value0}. Filtrar", { value0: String(label) })}
       onClick={onClick}
       onKeyDown={activate(onClick)}
     >
@@ -323,6 +339,7 @@ function Donut({
   groups: DashboardAggregate[];
   onSelect: (value: string) => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const total = groups.reduce(
     (sum, item) => sum + Math.abs(item.value ?? 0),
     0,
@@ -342,7 +359,9 @@ function Donut({
         viewBox="0 0 120 120"
         className="dashboard-visual__donut"
         role="group"
-        aria-label={`${widget.title}, distribución por categoría`}
+        aria-label={t("%{value0}, distribución por categoría", {
+          value0: String(widget.title),
+        })}
       >
         <circle
           cx="60"
@@ -372,7 +391,10 @@ function Donut({
                   className="dashboard-visual__donut-segment"
                   role="button"
                   tabIndex={0}
-                  aria-label={`${item.dimension}: ${formatValue(item.value, widget.format)}. Filtrar`}
+                  aria-label={t("%{value0}: %{value1}. Filtrar", {
+                    value0: String(item.dimension),
+                    value1: String(formatValue(item.value, widget.format)),
+                  })}
                   onClick={() => onSelect(item.dimension)}
                   onKeyDown={activate(() => onSelect(item.dimension))}
                 >
@@ -440,6 +462,7 @@ function Stacked({
   groups: DashboardAggregate[];
   onSelect: (value: string) => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const max = Math.max(
     1,
     ...groups.map(
@@ -450,7 +473,9 @@ function Stacked({
     <div
       className="dashboard-visual__stacked"
       role="group"
-      aria-label={`${widget.title}, barras apiladas`}
+      aria-label={t("%{value0}, barras apiladas", {
+        value0: String(widget.title),
+      })}
     >
       {groups.map((item) => {
         const first = (Math.abs(item.value ?? 0) / max) * 100;
@@ -462,7 +487,13 @@ function Stacked({
             className="dashboard-visual__stack-row"
             key={item.dimension}
             onClick={() => onSelect(item.dimension)}
-            aria-label={`${item.dimension}: ${formatValue(item.value, widget.format)} y ${formatValue(item.secondary ?? null, widget.format)}. Filtrar`}
+            aria-label={t("%{value0}: %{value1} y %{value2}. Filtrar", {
+              value0: String(item.dimension),
+              value1: String(formatValue(item.value, widget.format)),
+              value2: String(
+                formatValue(item.secondary ?? null, widget.format),
+              ),
+            })}
           >
             <span>{truncate(item.dimension, 22)}</span>
             <i>
@@ -489,12 +520,13 @@ function Funnel({
   groups: DashboardAggregate[];
   onSelect: (value: string) => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const max = Math.max(1, ...groups.map((item) => Math.abs(item.value ?? 0)));
   return (
     <div
       className="dashboard-visual__funnel"
       role="group"
-      aria-label={`${widget.title}, embudo`}
+      aria-label={t("%{value0}, embudo", { value0: String(widget.title) })}
     >
       {[...groups]
         .sort((a, b) => Math.abs(b.value ?? 0) - Math.abs(a.value ?? 0))
@@ -504,7 +536,10 @@ function Funnel({
 
             key={item.dimension}
             onClick={() => onSelect(item.dimension)}
-            aria-label={`${item.dimension}: ${formatValue(item.value, widget.format)}. Filtrar`}
+            aria-label={t("%{value0}: %{value1}. Filtrar", {
+              value0: String(item.dimension),
+              value1: String(formatValue(item.value, widget.format)),
+            })}
           >
             <span>{item.dimension}</span>
             <i
@@ -528,6 +563,7 @@ function Scatter({
   rows: DashboardRow[];
   onSelect: (value: string) => void;
 }) {
+  const t = useMessages(dashboardMessages);
   const points = aggregateRows(widget, rows)
     .map((row, index) => ({
       x: row.value,
@@ -544,7 +580,7 @@ function Scatter({
   if (!points.length)
     return (
       <p className="dashboard-visual__empty" role="status">
-        No hay pares numéricos para mostrar
+        {t("No hay pares numéricos para mostrar")}
       </p>
     );
   const xs = chartBounds(points.map((point) => point.x));
@@ -555,7 +591,11 @@ function Scatter({
         className="dashboard-visual__chart"
         viewBox="0 0 360 190"
         role="group"
-        aria-label={`${widget.title}, dispersión de ${widget.measure} y ${widget.secondary}`}
+        aria-label={t("%{value0}, dispersión de %{value1} y %{value2}", {
+          value0: String(widget.title),
+          value1: String(widget.measure),
+          value2: String(widget.secondary),
+        })}
       >
         <line
           x1="34"

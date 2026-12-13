@@ -21,7 +21,7 @@ import { WorkspaceOptionAvailabilityProvider } from "@/features/workspace-option
 import { officeSuiteMessages } from "@/features/office-suite/messages";
 import { prefetchWidgetCatalogs } from "@/features/workspace-catalog/catalog-read";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
-import { pagesReadCache } from "@/features/pages/read-cache";
+import { pagesReadCache } from "@/api/pages-read-cache";
 import { PagesClient } from "@/features/pages/client";
 import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
 import { useMessages } from "@/i18n/core";
