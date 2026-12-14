@@ -1,3 +1,4 @@
+import { parsePluginStoreZip } from "@savia/studio-server/plugin-store";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -215,6 +216,50 @@ describe("private plugin registry", () => {
     expect(downloaded.headers.get("x-plugin-sha256")).toBe(
       await sha256(original),
     );
+    expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(original);
+  });
+
+  it("stores host-managed actions without enabling them in the workspace parser", async () => {
+    const actions = [
+      { id: "facts-refresh", kind: "hosted" },
+      {
+        id: "report-generate",
+        kind: "runner",
+        jobKind: "analysis",
+        operation: "enqueue",
+      },
+      ...Array.from({ length: 19 }, (_, index) => ({
+        id: `lookup-${index}`,
+        kind: "hosted",
+      })),
+    ];
+    const original = await zip({
+      "savia-extension.json": JSON.stringify({
+        format: "savia.extension",
+        formatVersion: 1,
+        id: "custom.host-managed",
+        version: "1.0.0",
+        label: "Host-managed sample",
+        description: "Registry fixture",
+        apiVersion: 1,
+      }),
+      "dist/plugin.js": "export default {};",
+      "store.json": JSON.stringify({
+        format: "savia.store",
+        formatVersion: 1,
+        actions,
+      }),
+    });
+    await expect(parsePluginStoreZip(original)).rejects.toThrow("savia.store");
+    const path = "/v1/plugins/custom.host-managed/1.0.0";
+    const uploaded = await request(path, writeToken, {
+      method: "PUT",
+      headers: { "content-type": "application/zip" },
+      body: body(original),
+    });
+    expect(uploaded.status).toBe(201);
+    const downloaded = await request(path, readOnlyToken);
+    expect(downloaded.status).toBe(200);
     expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(original);
   });
 

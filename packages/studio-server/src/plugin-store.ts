@@ -16,12 +16,14 @@ import {
   assertStoreHttpUrl,
   pluginStoreManifestSchema,
   redactSecrets,
+  registryStoreJsonSchema,
   renderTemplate,
   sanitizeStoreCollection,
   storeJsonSchema,
   storeMcpActions,
   validatePluginEntrySource,
   type PluginStoreManifest,
+  type RegistryStoreJson,
   type StoreCollection,
   type StoreConnector,
   type StoreHttpAction,
@@ -137,10 +139,10 @@ async function assertStoreQuota(
     fail("El espacio alcanzó la cuota de 64 MiB del store.", 413);
 }
 
-export type ParsedStoreZip = {
+export type ParsedStoreZip<Store = StoreJson> = {
   manifest: PluginStoreManifest;
   entryJs: string;
-  store: StoreJson | null;
+  store: Store | null;
   sourceFiles?: PluginStoreSourceFiles;
   sha256: string;
   sizeBytes: number;
@@ -281,9 +283,24 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
-export async function parsePluginStoreZip(
+export function parsePluginStoreZip(
   bytes: Uint8Array,
 ): Promise<ParsedStoreZip> {
+  return parseStoreZip(bytes, storeJsonSchema);
+}
+
+export function parseRegistryStoreZip(
+  bytes: Uint8Array,
+): Promise<ParsedStoreZip<RegistryStoreJson>> {
+  return parseStoreZip(bytes, registryStoreJsonSchema);
+}
+
+async function parseStoreZip<
+  Store extends Pick<StoreJson, "collections" | "personalScreen">,
+>(
+  bytes: Uint8Array,
+  storeSchema: z.ZodType<Store>,
+): Promise<ParsedStoreZip<Store>> {
   if (bytes.length === 0) throw new Error("El archivo ZIP está vacío.");
   if (bytes.length > PLUGIN_STORE_MAX_ZIP_BYTES)
     throw new Error("El ZIP supera el máximo de 6 MB.");
@@ -310,10 +327,10 @@ export async function parsePluginStoreZip(
   const entryJs = new TextDecoder().decode(entryFile.data);
   validatePluginEntrySource(entryJs);
   const storeEntry = byName.get(PLUGIN_STORE_CONFIG_PATH);
-  let store: StoreJson | null = null;
+  let store: Store | null = null;
   if (storeEntry) {
     try {
-      store = storeJsonSchema.parse(
+      store = storeSchema.parse(
         JSON.parse(new TextDecoder().decode(storeEntry.data)),
       );
       if (

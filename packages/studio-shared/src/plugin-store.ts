@@ -830,7 +830,20 @@ const storeHttpActionSchema = z
   })
   .strict();
 
-export const storeJsonSchema = z
+const registryStoreActionSchema = z.union([
+  storeActionSchema,
+  z.object({ id: solutionIdSchema, kind: z.literal("hosted") }).strict(),
+  z
+    .object({
+      id: solutionIdSchema,
+      kind: z.literal("runner"),
+      jobKind: solutionIdSchema,
+      operation: z.enum(["enqueue", "status", "cancel"]),
+    })
+    .strict(),
+]);
+
+const storeJsonBaseSchema = z
   .object({
     format: z.literal("savia.store"),
     personalScreen: z
@@ -854,8 +867,52 @@ export const storeJsonSchema = z
       .strict()
       .optional(),
   })
-  .strict()
-  .superRefine((config, ctx) => {
+  .strict();
+
+export const storeJsonSchema = storeJsonBaseSchema.superRefine(
+  validateStoreJson(false),
+);
+
+// The registry distributes ZIPs for hosts that implement additional actions.
+// Workspace installation keeps the runtime schema above.
+export const registryStoreJsonSchema = storeJsonBaseSchema
+  .extend({ actions: z.array(registryStoreActionSchema).max(128).default([]) })
+  .superRefine(validateStoreJson(true));
+
+function isPublicMonitorAction(
+  action: z.output<typeof storeHttpActionSchema>,
+  connector: z.output<typeof storeConnectorSchema> | undefined,
+): boolean {
+  if (
+    !connector ||
+    connector.allowConfiguredHost ||
+    connector.secretFields.length ||
+    connector.allowedHosts.some((host) => host.startsWith("*.")) ||
+    !action.connectionOptional ||
+    action.request.method !== "GET" ||
+    action.request.body !== undefined ||
+    action.request.url.includes("{{") ||
+    Object.entries(action.request.headers).some(
+      ([key, value]) => key.toLowerCase() !== "accept" || value.includes("{{"),
+    )
+  )
+    return false;
+
+  try {
+    assertStoreHttpUrl(action.request.url, connector.allowedHosts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateStoreJson(allowPublicHttpMonitors: boolean) {
+  return (
+    config: Omit<z.output<typeof storeJsonBaseSchema>, "actions"> & {
+      actions: z.output<typeof registryStoreActionSchema>[];
+    },
+    ctx: z.RefinementCtx,
+  ) => {
     const namedScreenIds = new Set<string>();
     const namedScreenPaths = new Set<string>();
     for (const [index, screen] of config.screens.entries()) {
@@ -913,14 +970,25 @@ export const storeJsonSchema = z
       const action = config.actions.find(
         (candidate) => candidate.id === monitor.actionId,
       );
-      if (!action || action.kind !== "mcp")
+      const publicHttp =
+        allowPublicHttpMonitors &&
+        action?.kind === "http" &&
+        isPublicMonitorAction(
+          action,
+          config.connectors.find(({ id }) => id === action.connector),
+        );
+      if (action?.kind !== "mcp" && !publicHttp)
         ctx.addIssue({
           code: "custom",
           path: ["monitors", index, "actionId"],
-          message:
-            "El monitor debe usar una acción MCP declarada de solo lectura.",
+          message: allowPublicHttpMonitors
+            ? "El monitor debe usar una acción MCP de solo lectura o una consulta HTTP pública."
+            : "El monitor debe usar una acción MCP declarada de solo lectura.",
         });
-      else if (!action.inputArguments.includes(monitor.lookup.argument))
+      else if (
+        action?.kind === "mcp" &&
+        !action.inputArguments.includes(monitor.lookup.argument)
+      )
         ctx.addIssue({
           code: "custom",
           path: ["monitors", index, "lookup", "argument"],
@@ -1052,9 +1120,11 @@ export const storeJsonSchema = z
           message: `La acción ${action.id} solo puede exponerse al asistente si es GET.`,
         });
     }
-  });
+  };
+}
 
 export type StoreJson = z.infer<typeof storeJsonSchema>;
+export type RegistryStoreJson = z.infer<typeof registryStoreJsonSchema>;
 export type StoreSimulationAction = z.infer<typeof storeSimulationActionSchema>;
 export type StoreDelegatedAction = z.infer<typeof storeDelegatedActionSchema>;
 export type StoreHttpAction = z.infer<typeof storeHttpActionSchema>;

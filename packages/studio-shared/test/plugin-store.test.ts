@@ -6,6 +6,7 @@ import {
   PLUGIN_STORE_MANIFEST_PATH,
   pluginStoreManifestSchema,
   redactSecrets,
+  registryStoreJsonSchema,
   renderSimulationOutput,
   renderTemplate,
   sanitizeAssistantCopy,
@@ -535,6 +536,60 @@ describe("store.json declarativo", () => {
               notifications: { ...monitor.notifications, [key]: undefined },
             },
           ],
+        }).success,
+      ).toBe(false);
+    }
+    const httpAction = {
+      id: "detail",
+      kind: "http",
+      connector: "public-records",
+      connectionOptional: true,
+      request: { method: "GET", url: "https://records.example.com/detail" },
+    };
+    const httpConfig = {
+      ...parsed,
+      actions: [httpAction],
+      connectors: [
+        {
+          id: "public-records",
+          label: "Public records",
+          allowedHosts: ["records.example.com"],
+          configSchema: { type: "object" },
+        },
+      ],
+    };
+    expect(registryStoreJsonSchema.safeParse(httpConfig).success).toBe(true);
+    expect(storeJsonSchema.safeParse(httpConfig).success).toBe(false);
+    for (const request of [
+      { ...httpAction.request, method: "POST" },
+      { ...httpAction.request, url: "https://unlisted.example.com/detail" },
+      { ...httpAction.request, headers: { Authorization: "credential" } },
+    ]) {
+      expect(
+        registryStoreJsonSchema.safeParse({
+          ...httpConfig,
+          actions: [{ ...httpAction, request }],
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("keeps host-managed actions exclusive to the registry even below the workspace limit", () => {
+    for (const action of [
+      { id: "sync", kind: "hosted" },
+      { id: "queue", kind: "runner", jobKind: "analysis", operation: "enqueue" },
+    ]) {
+      const config = {
+        format: "savia.store",
+        formatVersion: 1,
+        actions: [action],
+      };
+      expect(registryStoreJsonSchema.safeParse(config).success).toBe(true);
+      expect(storeJsonSchema.safeParse(config).success).toBe(false);
+      expect(
+        registryStoreJsonSchema.safeParse({
+          ...config,
+          actions: [{ ...action, unexpected: true }],
         }).success,
       ).toBe(false);
     }

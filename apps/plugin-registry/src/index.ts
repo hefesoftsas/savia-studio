@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { parsePluginStoreZip } from "@savia/studio-server/plugin-store";
+import { parseRegistryStoreZip } from "@savia/studio-server/plugin-store";
 import { PLUGIN_STORE_MAX_ZIP_BYTES } from "@savia/studio-shared/plugin-store";
 
 type Permission = "read" | "publish";
@@ -145,7 +145,7 @@ function stableJson(value: unknown): string {
 }
 
 async function semanticSha256(
-  parsed: Awaited<ReturnType<typeof parsePluginStoreZip>>,
+  parsed: Awaited<ReturnType<typeof parseRegistryStoreZip>>,
 ): Promise<string> {
   const semantic = new TextEncoder().encode(
     stableJson({
@@ -169,7 +169,7 @@ async function semanticSha256ForExisting(
   const body = await bucket.get(key);
   if (!body || body.size > PLUGIN_STORE_MAX_ZIP_BYTES)
     throw new Error("The registry package cannot be verified.");
-  const parsed = await parsePluginStoreZip(
+  const parsed = await parseRegistryStoreZip(
     new Uint8Array(await body.arrayBuffer()),
   );
   if (parsed.manifest.id !== id || parsed.manifest.version !== version)
@@ -477,9 +477,9 @@ app.put("/v1/plugins/:id/:version", async (c) => {
     );
   const body = await readZipBody(c.req.raw);
   if (body instanceof Response) return body;
-  let parsed: Awaited<ReturnType<typeof parsePluginStoreZip>>;
+  let parsed: Awaited<ReturnType<typeof parseRegistryStoreZip>>;
   try {
-    parsed = await parsePluginStoreZip(body);
+    parsed = await parseRegistryStoreZip(body);
   } catch {
     return jsonError(
       400,
