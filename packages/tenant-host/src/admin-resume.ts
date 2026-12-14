@@ -41,6 +41,15 @@ const studioTabs: Record<string, readonly string[]> = {
   screens: ["menu", "screens", "table"],
 };
 
+const studioPluginPath =
+  /^\/studio\/plugins\/[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$(?![\s\S])/;
+
+function isStudioPluginResumePath(path: string): boolean {
+  if (path.length > 217 || !studioPluginPath.test(path)) return false;
+  const [, , , plugin, ...segments] = path.split("/");
+  return plugin.length <= 100 && segments.join("/").length <= 100;
+}
+
 function normalizeStudioRouteQuery(query: string): string {
   const input = new URLSearchParams(query);
   const single = (key: string) => {
@@ -56,8 +65,14 @@ function normalizeStudioRouteQuery(query: string): string {
   const record = single("record");
   const configure = single("configure");
   const normalized = new URLSearchParams();
-  if (Number.isSafeInteger(tenantId))
+  if (Number.isSafeInteger(tenantId)) {
     normalized.set("tenantId", String(tenantId));
+    const pluginPath = single("pluginPath");
+    if (isStudioPluginResumePath(pluginPath)) {
+      normalized.set("pluginPath", pluginPath);
+      return normalized.toString();
+    }
+  }
   if (/^[a-z][a-z0-9_]{0,47}$/.test(object)) normalized.set("object", object);
   if (view) normalized.set("view", view);
   if (studioTabs[view]?.includes(tab)) normalized.set("tab", tab);
@@ -90,6 +105,18 @@ export function readAdminResume(
         ? normalizeBookingRouteQuery(raw)
         : normalizeStudioRouteQuery(raw),
   };
+}
+
+export function adminResumeHref(resume: AdminResume): string {
+  const query = new URLSearchParams(resume.query);
+  const pluginPath = resume.route === "studio" ? query.get("pluginPath") : null;
+  query.delete("pluginPath");
+  const path =
+    pluginPath && isStudioPluginResumePath(pluginPath)
+      ? pluginPath
+      : `/${resume.route}`;
+  const search = query.toString();
+  return `#${path}${search ? `?${search}` : ""}`;
 }
 
 /** Navigation hints only. The callback still requires the server transaction. */

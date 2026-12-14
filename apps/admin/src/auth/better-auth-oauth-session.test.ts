@@ -429,6 +429,30 @@ describe("BetterAuthOAuthSession", () => {
     },
   );
 
+  it("preserves a named plugin deep link when starting sign-in", async () => {
+    const path = "/studio/plugins/custom.invoices/reports/monthly";
+    const redirect = vi.fn();
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      navigation: {
+        currentUrl: () =>
+          `http://127.0.0.1:5173/#${path}?tenantId=14&ignored=1`,
+        redirect,
+      },
+    });
+
+    await session.login();
+    const authorize = new URL(redirect.mock.calls[0][0]);
+    const query = new URLSearchParams(
+      authorize.searchParams.get("studio_query") ?? "",
+    );
+    expect(authorize.searchParams.get("resume")).toBe("studio");
+    expect(Object.fromEntries(query)).toEqual({
+      tenantId: "14",
+      pluginPath: path,
+    });
+  });
+
   it("returns to the Studio destination if starting again after a callback failure", async () => {
     const apiUrl = "https://savia-preview.hefesoft.com";
     const returnOrigin = "https://demo.savia-preview.hefesoft.com";

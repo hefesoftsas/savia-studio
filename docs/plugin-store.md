@@ -788,6 +788,10 @@ declare a unique ID and relative path for each view.
 Open the second view at `/studio/plugins/custom.billing/reports/overdue?tenantId=14`
 for plugin `custom.billing`. The shell resolves the path against the enabled
 version and passes the declared ID, path and optional object to the renderer.
+If sign-in is required, Studio preserves the named screen path and tenant ID
+through the callback. It drops unrelated query parameters and checks access
+when the screen opens.
+
 Use the ID in navigation sections. Sidebar preferences namespace it as
 `page:14:plugin:custom.billing:overdue`. Existing object and view links still work.
 
