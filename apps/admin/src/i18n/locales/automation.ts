@@ -1923,6 +1923,13 @@ export const automationMessages = {
   ],
   "Tipo de página": ["Tipo de página", "Page type", "Tipo de página"],
   Formulario: ["Formulario", "Form", "Formulário"],
+  CRUD: ["CRUD", "CRUD", "CRUD"],
+  "Ejemplo de respuesta JSON": [
+    '[{"id": "1", "nombre": "Ejemplo"}]',
+    '[{"id": "1", "name": "Example"}]',
+    '[{"id": "1", "nome": "Exemplo"}]',
+  ],
+  "Ejemplo de ruta JSON Pointer": ["/data/items", "/data/items", "/data/items"],
   "Usar una respuesta JSON": [
     "Usar una respuesta JSON",
     "Use a JSON response",

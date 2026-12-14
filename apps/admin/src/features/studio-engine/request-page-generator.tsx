@@ -406,7 +406,7 @@ export default function RequestPageGenerator({
                     setError("");
                   }}
                 />
-                CRUD
+                {t("CRUD")}
               </label>
             </div>
           </fieldset>
@@ -541,7 +541,7 @@ export default function RequestPageGenerator({
                     aria-label={t("Usar una respuesta JSON")}
                     rows={3}
                     value={responseSample}
-                    placeholder='[{"id": "1", "nombre": "Ejemplo"}]'
+                    placeholder={t("Ejemplo de respuesta JSON")}
                     onChange={(event) => {
                       setResponseSample(event.target.value);
                       setDetected(undefined);
@@ -612,7 +612,7 @@ export default function RequestPageGenerator({
                     {t("Ruta de filas JSON Pointer")}
                     <Input
                       value={crud.rowsPointer}
-                      placeholder="/data/items"
+                      placeholder={t("Ejemplo de ruta JSON Pointer")}
                       onChange={(event) =>
                         setCrud((current) => ({
                           ...current,
