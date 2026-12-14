@@ -52,9 +52,12 @@ commercial workspace selects its installed version through the Store.
   actions, connectors, collections, screens, widgets, bundles,
   settings and MCP flags.
 - **Idempotent collection requirements**: missing collections get a
-  minimal one; a compatible existing one is kept untouched; an
-  incompatible one fails install without activating. **Repair
-  installation** re-runs the idempotent install.
+  minimal one. Upgrades add optional fields and can expand a dropdown when
+  its options still match the previously installed version and the new
+  version retains every existing option. Workspace-customized options are
+  preserved. If they lack a value required by the new version, the upgrade
+  fails and the existing version stays installed. **Repair installation**
+  re-runs the idempotent install.
 - **Per-tenant state** (`studio-server/src/extensions.ts`): `install`
   → `enabled` on/off. No arbitrary hooks or migrations, no
   downgrades, no destructive uninstall, and anything required by

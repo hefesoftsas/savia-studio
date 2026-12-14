@@ -474,6 +474,9 @@ export function registerExtensions(
       );
     await assertDependencies(c.env.DB, tenant, extension.manifest, registry);
     const current = await installation(c.env.DB, tenant, id);
+    const order = current
+      ? compareSolutionVersions(extension.manifest.version, current.version)
+      : 0;
     // Deployment updates must never install an optional plugin or re-enable it.
     if (c.req.query("update") === "enabled" && current?.enabled !== 1)
       return fail("Deployment updates require an enabled installation.", 409);
@@ -503,10 +506,6 @@ export function registerExtensions(
         )
       : null;
     if (current) {
-      const order = compareSolutionVersions(
-        extension.manifest.version,
-        current.version,
-      );
       if (order < 0 && !body.data.allowDowngrade)
         return fail("No se puede instalar una versión anterior.", 409);
       if (
@@ -560,6 +559,9 @@ export function registerExtensions(
         extension.manifest.version,
       ),
       id,
+      current && order > 0
+        ? await storeObjectRequirements(c.env.DB, tenant, id, current.version)
+        : [],
     );
     await transaction(c.env.DB, [
       ...(storeArtifactGuard ? [storeArtifactGuard.start] : []),

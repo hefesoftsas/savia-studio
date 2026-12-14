@@ -1,5 +1,6 @@
 import { configSchema } from "@savia/studio-shared/metadata";
 import type { ExtensionObjectRequirement } from "@savia/studio-shared/extension-package";
+import { canonicalJson } from "@savia/studio-shared/solution-package";
 import { fail } from "./context";
 import { audit, guard } from "./services";
 
@@ -129,6 +130,7 @@ export async function prepareExtensionObjectProvisioning(
   tenant: string,
   requirements: ReadonlyMap<string, ExtensionObjectRequirement>,
   extensionId: string,
+  previousRequirements: readonly ExtensionObjectRequirement[] = [],
 ): Promise<PreparedProvisioning> {
   const combined: PreparedProvisioning = { starts: [], writes: [], ends: [] };
   for (const requirement of requirements.values()) {
@@ -138,6 +140,11 @@ export async function prepareExtensionObjectProvisioning(
       tenant,
       requirement,
       extensionId,
+      previousRequirements.find(
+        (previous) =>
+          previous.id === extensionId &&
+          previous.object.name === requirement.object.name,
+      ),
     );
     combined.starts.push(...prepared.starts);
     combined.writes.push(...prepared.writes);
@@ -151,18 +158,56 @@ async function prepareObjectProvisioning(
   tenant: string,
   requirement: ExtensionObjectRequirement,
   extensionId: string,
+  previous?: ExtensionObjectRequirement,
 ): Promise<PreparedProvisioning> {
   const existing = await storedObject(db, tenant, requirement.object.name);
   if (existing) {
-    const state = extensionObjectProvisioningState(
-      existing.config,
-      requirement,
-    );
-    if (!state.compatible)
-      return fail(
+    const incompatible = () =>
+      fail(
         `La colección ${requirement.object.name} no cumple el contrato de la extensión.`,
         409,
       );
+    const config = readConfig(existing);
+    if (
+      !config?.fields ||
+      typeof config.fields !== "object" ||
+      Array.isArray(config.fields)
+    )
+      return incompatible();
+    const fields = config.fields;
+    const expandedDropdowns: string[] = [];
+    // Only expand options that still match the previous plugin version.
+    for (const [name, before] of Object.entries(
+      previous?.object.config.fields ?? {},
+    )) {
+      const current = fields[name];
+      const after = requirement.object.config.fields[name];
+      if (
+        before.type !== "Dropdown" ||
+        current?.type !== "Dropdown" ||
+        after?.type !== "Dropdown" ||
+        !Array.isArray(current.options) ||
+        !before.options ||
+        !after.options ||
+        after.options.length <= before.options.length ||
+        canonicalJson(current.options) !== canonicalJson(before.options)
+      )
+        continue;
+      const nextOptions = new Map(
+        after.options.map((option) => [option.value, canonicalJson(option)]),
+      );
+      if (
+        nextOptions.size !== after.options.length ||
+        !before.options.every(
+          (option) => nextOptions.get(option.value) === canonicalJson(option),
+        )
+      )
+        continue;
+      fields[name] = { ...current, options: after.options };
+      expandedDropdowns.push(name);
+    }
+    const state = extensionObjectProvisioningState(config, requirement);
+    if (!state.compatible) return incompatible();
     const unchanged = guard(
       db,
       "SELECT version=? AND label=? AND description=? AND config=? FROM studio_objects WHERE tenant_id=? AND name=?",
@@ -175,13 +220,10 @@ async function prepareObjectProvisioning(
         requirement.object.name,
       ],
     );
-    const config = JSON.parse(existing.config);
-    const fields = config.fields;
     const additions = state.optionalFieldAdditions.map(
       (name) => [name, requirement.object.config.fields[name]] as const,
     );
-    // Add optional fields only; existing types, labels, layouts and required
-    // fields belong to the workspace and must not be replaced by an upgrade.
+    // Add optional fields without changing the workspace's field order.
     const nextConfig = additions.length
       ? {
           ...config,
@@ -194,12 +236,8 @@ async function prepareObjectProvisioning(
           ],
         }
       : config;
-    if (!fieldsAreCompatible(nextConfig, requirement))
-      return fail(
-        `La colección ${requirement.object.name} no cumple el contrato de la extensión.`,
-        409,
-      );
-    if (!additions.length)
+    if (!fieldsAreCompatible(nextConfig, requirement)) return incompatible();
+    if (!additions.length && !expandedDropdowns.length)
       return { starts: [unchanged.start], writes: [], ends: [unchanged.end] };
     configSchema.parse(nextConfig);
     const next = {
@@ -236,6 +274,7 @@ async function prepareObjectProvisioning(
             extensionId,
             version: next.version,
             addedFields: additions.map(([name]) => name),
+            ...(expandedDropdowns.length ? { expandedDropdowns } : {}),
           },
         ),
       ],

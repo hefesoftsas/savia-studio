@@ -2354,6 +2354,141 @@ describe("provisión de colecciones del store", () => {
     expect(await storedObject(tenant, "task_details")).not.toBeNull();
   });
 
+  it.each([
+    {
+      scenario: "unchanged",
+      customized: null,
+      status: 200,
+      expands: true,
+    },
+    {
+      scenario: "compatible-custom-options",
+      customized: [
+        { value: "open", label: "New task" },
+        { value: "closed", label: "Closed" },
+        { value: "blocked", label: "Waiting on someone" },
+        { value: "review", label: "In review" },
+      ],
+      status: 200,
+      expands: false,
+    },
+    {
+      scenario: "incompatible-custom-options",
+      customized: [
+        { value: "open", label: "Open" },
+        { value: "closed", label: "Closed" },
+        { value: "review", label: "In review" },
+      ],
+      status: 409,
+      expands: false,
+    },
+    {
+      scenario: "removed-package-option",
+      customized: null,
+      removesOption: true,
+      status: 409,
+      expands: false,
+    },
+  ])(
+    "upgrades collection dropdowns safely with $scenario",
+    async ({ scenario, customized, removesOption, status, expands }) => {
+      const tenant = `store-dropdown-${scenario}`;
+      const path = "/extensions/custom.demo/install";
+      const open = { value: "open", label: "Open" };
+      const closed = { value: "closed", label: "Closed" };
+      const blocked = { value: "blocked", label: "Blocked" };
+      const options = [open, closed];
+      const task = tareasStore.collections[0];
+      const storeWithOptions = (choices: typeof options) => ({
+        ...tareasStore,
+        collections: [
+          {
+            object: {
+              ...task.object,
+              config: {
+                ...task.object.config,
+                fields: {
+                  ...task.object.config.fields,
+                  status: {
+                    type: "Dropdown",
+                    label: "Status",
+                    options: choices,
+                  },
+                },
+                fieldOrder: ["name", "status"],
+              },
+            },
+            requiredFields: {
+              ...task.requiredFields,
+              status: {
+                types: ["Dropdown"],
+                optionValues: choices.map(({ value }) => value),
+              },
+            },
+          },
+        ],
+      });
+      expect(
+        (
+          await uploadZip(
+            tenant,
+            pluginZip({ store: storeWithOptions(options) }),
+          )
+        ).status,
+      ).toBe(200);
+      expect((await api(tenant, path, "POST")).status).toBe(200);
+
+      const installed = (await storedObject(tenant, "tareas"))!;
+      const config = JSON.parse(installed.config);
+      config.fields.status.label = "Task status";
+      config.fields.status.options = customized ?? options;
+      await platform.env.DB.prepare(
+        "UPDATE studio_objects SET config=? WHERE tenant_id=? AND name='tareas'",
+      )
+        .bind(JSON.stringify(config), tenant)
+        .run();
+
+      const nextOptions = removesOption
+        ? [open, blocked, { value: "review", label: "In review" }]
+        : [...options, blocked];
+      expect(
+        (
+          await uploadZip(
+            tenant,
+            pluginZip({
+              manifest: { version: "1.0.1" },
+              store: storeWithOptions(nextOptions),
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      expect((await api(tenant, path, "POST")).status).toBe(status);
+
+      const upgraded = (await storedObject(tenant, "tareas"))!;
+      expect(upgraded.version).toBe(expands ? 2 : 1);
+      expect(JSON.parse(upgraded.config)).toEqual({
+        ...config,
+        fields: {
+          ...config.fields,
+          status: {
+            ...config.fields.status,
+            options: expands ? nextOptions : (customized ?? options),
+          },
+        },
+      });
+      const installation = await platform.env.DB.prepare(
+        "SELECT version FROM studio_extension_installations WHERE tenant_id=? AND id='custom.demo'",
+      )
+        .bind(tenant)
+        .first<{ version: string }>();
+      expect(installation?.version).toBe(status === 200 ? "1.0.1" : "1.0.0");
+      if (expands) {
+        expect((await api(tenant, path, "POST")).status).toBe(200);
+        expect(await storedObject(tenant, "tareas")).toEqual(upgraded);
+      }
+    },
+  );
+
   it("crea la colección al instalar y la repara al reinstalar.", async () => {
     const tenant = "store-provision";
     await uploadZip(tenant, pluginZip({ store: tareasStore }));
