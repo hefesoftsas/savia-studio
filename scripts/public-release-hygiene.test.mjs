@@ -148,7 +148,7 @@ const technicalIdentifiers = new Set(["AES128", "SHA256"]);
 const approvedVendorHashes = new Map([
   [
     "apps/companion/src-tauri/Cargo.lock",
-    "fd371fd03e94b8eb9d6fe6c14399919dccf3b147d383cdf7582c27045e22b4bb",
+    "8e4b8a19f318759ddde233669b497c362fac370dad8e6ec8201f7793e9219f8a",
   ],
   [
     "apps/admin/public/login/lottie-light.min.js",

@@ -53,6 +53,7 @@ services:
       - apps_mcp_modules:/workspace/apps/mcp/node_modules
       - apps_plugin_registry_modules:/workspace/apps/plugin-registry/node_modules
       - apps_hook_executor_modules:/workspace/apps/hook-executor/node_modules
+      - apps_runner_modules:/workspace/apps/runner/node_modules
       - apps_savia_request_modules:/workspace/apps/savia-request/node_modules
       - apps_self_hosted_modules:/workspace/apps/self-hosted/node_modules
       - apps_vscode_modules:/workspace/apps/vscode/node_modules
@@ -135,6 +136,7 @@ volumes:
   apps_mcp_modules:
   apps_plugin_registry_modules:
   apps_hook_executor_modules:
+  apps_runner_modules:
   apps_savia_request_modules:
   apps_self_hosted_modules:
   apps_vscode_modules:

@@ -151,7 +151,13 @@ function read32(bytes: Uint8Array, offset: number): number {
   );
 }
 
+export type OfficeXmlParser = (source: string) => XMLDocument;
+
+const parseBrowserXml: OfficeXmlParser = (source) =>
+  new DOMParser().parseFromString(source, "application/xml");
+
 function parseXml(
+  parse: OfficeXmlParser,
   files: Record<string, Uint8Array>,
   path: string,
 ): XMLDocument {
@@ -168,7 +174,7 @@ function parseXml(
   if (/TargetMode\s*=\s*(["'])External\1/i.test(source))
     throw invalid("contains an external relationship");
 
-  const parsed = new DOMParser().parseFromString(source, "application/xml");
+  const parsed = parse(source);
   if (
     parsed.getElementsByTagName("parsererror").length ||
     !parsed.documentElement
@@ -177,15 +183,17 @@ function parseXml(
   return parsed;
 }
 
-function descendants(parent: ParentNode, localName: string): Element[] {
-  return Array.from(parent.querySelectorAll("*")).filter(
+function descendants(parent: Document | Element, localName: string): Element[] {
+  return Array.from(parent.getElementsByTagName("*")).filter(
     (element) => element.localName === localName,
   );
 }
 
-function children(parent: ParentNode, localName: string): Element[] {
-  return Array.from(parent.children).filter(
-    (element) => element.localName === localName,
+function children(parent: Element, localName?: string): Element[] {
+  return Array.from(parent.childNodes).filter(
+    (node): node is Element =>
+      node.nodeType === 1 &&
+      (localName === undefined || (node as Element).localName === localName),
   );
 }
 
@@ -210,12 +218,15 @@ function textOf(element: Element): string {
     .join("");
 }
 
-function extractDocx(files: Record<string, Uint8Array>): string {
-  const document = parseXml(files, "word/document.xml");
+function extractDocx(
+  files: Record<string, Uint8Array>,
+  parse: OfficeXmlParser,
+): string {
+  const document = parseXml(parse, files, "word/document.xml");
   const body = descendants(document, "body")[0];
   if (!body) throw invalid("has no document body");
   const output: string[] = [];
-  for (const block of Array.from(body.children)) {
+  for (const block of children(body)) {
     if (block.localName === "p") {
       const paragraph = textOf(block).trim();
       if (paragraph) output.push(paragraph);
@@ -241,9 +252,12 @@ function packagePath(target: string): string {
   return parts.join("/");
 }
 
-function extractXlsx(files: Record<string, Uint8Array>): string {
-  const workbook = parseXml(files, "xl/workbook.xml");
-  const relationships = parseXml(files, "xl/_rels/workbook.xml.rels");
+function extractXlsx(
+  files: Record<string, Uint8Array>,
+  parse: OfficeXmlParser,
+): string {
+  const workbook = parseXml(parse, files, "xl/workbook.xml");
+  const relationships = parseXml(parse, files, "xl/_rels/workbook.xml.rels");
   const relTargets = new Map(
     descendants(relationships, "Relationship").map((relationship) => [
       relationship.getAttribute("Id") ?? "",
@@ -251,10 +265,11 @@ function extractXlsx(files: Record<string, Uint8Array>): string {
     ]),
   );
   const sharedStrings = files["xl/sharedStrings.xml"]
-    ? descendants(parseXml(files, "xl/sharedStrings.xml"), "si").map((item) =>
-        descendants(item, "t")
-          .map((text) => text.textContent ?? "")
-          .join(""),
+    ? descendants(parseXml(parse, files, "xl/sharedStrings.xml"), "si").map(
+        (item) =>
+          descendants(item, "t")
+            .map((text) => text.textContent ?? "")
+            .join(""),
       )
     : [];
   const output: string[] = [];
@@ -266,7 +281,7 @@ function extractXlsx(files: Record<string, Uint8Array>): string {
     const target = relTargets.get(relationId);
     if (!name || !target)
       throw invalid("has a sheet with a missing relationship");
-    const sheetXml = parseXml(files, packagePath(target));
+    const sheetXml = parseXml(parse, files, packagePath(target));
     const sheetOutput: string[] = [];
     for (const cell of descendants(sheetXml, "c")) {
       const address = cell.getAttribute("r");
@@ -303,6 +318,7 @@ function extractXlsx(files: Record<string, Uint8Array>): string {
 export function extractOfficeDocumentText(
   bytes: Uint8Array,
   extension: ".docx" | ".xlsx",
+  parse = parseBrowserXml,
 ): string {
   if (!bytes.length) throw invalid("is empty");
   const expectedEntries = preflightZip(bytes);
@@ -318,7 +334,10 @@ export function extractOfficeDocumentText(
   }
   let output: string;
   try {
-    output = extension === ".docx" ? extractDocx(files) : extractXlsx(files);
+    output =
+      extension === ".docx"
+        ? extractDocx(files, parse)
+        : extractXlsx(files, parse);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Office document "))
       throw error;

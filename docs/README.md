@@ -45,6 +45,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [Local personal plugin certification](guides/personal-certification.md) — [parity table](guides/personal-parity.md), version checks, keyboard navigation and endurance testing.
 - [Runner recovery and personal plugin regression](guides/runner-resilience.md) — isolated NAS checks, desktop and mobile comparisons, and plugin lifecycle coverage.
 - [Savia Companion](companion/README.md) — desktop meeting capture validation, architecture, detailed epics and cross-platform evidence gates.
+- [Savia Runner for Linux](guides/runner-linux.md) — install and operate a headless Runner for chat, documents and audio.
 
 - [Codex orchestration](guides/codex-orchestration.md) — Astra coordination, Luna workers, and local permissions.
 

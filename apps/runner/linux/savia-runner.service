@@ -1,0 +1,27 @@
+[Unit]
+Description=Savia Runner
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=savia-runner
+Group=savia-runner
+StateDirectory=savia-runner
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/savia-runner
+ExecStart=/usr/local/bin/savia-runner run
+Restart=on-failure
+RestartSec=15s
+KillMode=mixed
+TimeoutStopSec=180s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

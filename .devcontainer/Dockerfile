@@ -30,6 +30,7 @@ RUN mkdir -p \
     /workspace/apps/mcp/node_modules \
     /workspace/apps/plugin-registry/node_modules \
     /workspace/apps/hook-executor/node_modules \
+    /workspace/apps/runner/node_modules \
     /workspace/apps/savia-request/node_modules \
     /workspace/apps/self-hosted/node_modules \
     /workspace/apps/vscode/node_modules \

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/companion/**"
+      - "apps/runner/native/**"
       - ".github/workflows/companion-desktop.yml"
   workflow_dispatch:
 

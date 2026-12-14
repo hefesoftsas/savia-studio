@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+runner_dir=$(dirname "$(readlink -f "$0")")
+exec "$runner_dir/node" "$runner_dir/cli.mjs" "$@"
