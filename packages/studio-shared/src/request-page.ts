@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { StudioObject } from "./metadata";
+import { reservedRecordFields } from "./record-runtime";
 import { fieldLabelsSchema, resolveFieldLabel } from "./field-labels";
 import { materializeSchema, type SchemaNode } from "./json-schema";
 import {
@@ -207,7 +208,9 @@ export const requestCrudSchema = z
     create: requestCrudFlowId,
     update: requestCrudFlowId,
     delete: requestCrudFlowId,
-    idField: fieldId,
+    idField: fieldId.refine((field) => !reservedRecordFields.has(field), {
+      message: "El campo ID de Savia está reservado.",
+    }),
     rowIdKey: z.string().min(1).max(150),
     responseFields: z.record(fieldId, z.string().min(1)).optional(),
     rowsPointer: z
@@ -592,7 +595,11 @@ function bindRequestCrudColumns(
             : undefined)));
     if (!name || (responseFields.has(name) && name !== mapped)) {
       const base = (
-        /^[a-z]/.test(normalized) ? normalized : `field_${normalized}`
+        reservedRecordFields.has(normalized)
+          ? `request_${normalized}`
+          : /^[a-z]/.test(normalized)
+            ? normalized
+            : `field_${normalized}`
       ).slice(0, 48);
       name = base;
       for (let suffix = 2; name in fields; suffix++) {
@@ -671,7 +678,7 @@ export function generateRequestPage(
     for (const [key, schema] of Object.entries(operation.input)) {
       const ui = schema["x-savia-field"] ?? {};
       const normalizedName = requestFieldName(key);
-      const name =
+      const fieldName =
         rowAction &&
         normalizedName === "id" &&
         !fieldsForAction.includes(crud.idField)
@@ -679,6 +686,10 @@ export function generateRequestPage(
           : crud && ui.bind
             ? requestFieldName(ui.bind)
             : normalizedName;
+      const name =
+        crud && reservedRecordFields.has(fieldName)
+          ? `request_${fieldName}`
+          : fieldName;
       fieldId.parse(name);
       if (Object.values(input).includes(name))
         throw new Error("Dos entradas producen el mismo campo: " + name);

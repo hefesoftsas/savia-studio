@@ -27,13 +27,20 @@ describe("request page CRUD runtime", () => {
           name: { type: "Textbox", label: "Name", required: true },
           age: { type: "Number", label: "Age" },
           product_id: { type: "Textbox", label: "Product ID" },
+          record_id: { type: "Textbox", label: "External ID" },
           provider_status: {
             type: "Textbox",
             label: "Provider status",
             readOnly: true,
           },
         },
-        fieldOrder: ["provider_status", "name", "age", "product_id"],
+        fieldOrder: [
+          "provider_status",
+          "name",
+          "age",
+          "product_id",
+          "record_id",
+        ],
         studio: {
           requestPage: requestPageSchema.parse({
             version: 1,
@@ -44,7 +51,7 @@ describe("request page CRUD runtime", () => {
               create: "create",
               update: "update",
               delete: "delete",
-              idField: "id",
+              idField: "record_id",
               rowIdKey: "id",
               rowsPointer: "/people",
               responseFields: { provider_status: "providerStatus" },
@@ -77,7 +84,7 @@ describe("request page CRUD runtime", () => {
                   person_name: "name",
                   person_age: "age",
                   productId: "product_id",
-                  person_id: "id",
+                  person_id: "record_id",
                 },
               },
               {
@@ -85,7 +92,7 @@ describe("request page CRUD runtime", () => {
                 label: "Delete",
                 operationId: "delete",
                 kind: "submit",
-                input: { person_id: "id" },
+                input: { person_id: "record_id" },
               },
             ],
           }),
@@ -137,10 +144,10 @@ describe("request page CRUD runtime", () => {
         });
       }
       if (request.actionId === "delete") {
-        rows = rows.filter((row) => row.id !== request.values.id);
+        rows = rows.filter((row) => row.id !== request.values.record_id);
       }
       if (request.actionId === "update") {
-        expect(request.values.id).toBe("external-1");
+        expect(request.values.record_id).toBe("external-1");
         rows = [
           {
             ...rows[0],
@@ -224,7 +231,7 @@ describe("request page CRUD runtime", () => {
       name: "Ada Lovelace",
       age: 32,
       product_id: "P-1",
-      id: "external-1",
+      record_id: "external-1",
     });
 
     await user.click(screen.getByRole("button", { name: "Nuevo" }));
@@ -243,7 +250,7 @@ describe("request page CRUD runtime", () => {
     );
     expect(
       actionCalls.find((call) => call.actionId === "delete")?.values,
-    ).toEqual({ id: "external-2" });
+    ).toEqual({ record_id: "external-2" });
 
     await user.click(screen.getByRole("button", { name: "Nuevo" }));
     await user.type(

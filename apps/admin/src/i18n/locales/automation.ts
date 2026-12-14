@@ -2011,6 +2011,11 @@ export const automationMessages = {
     "Savia ID field",
     "Campo de ID do Savia",
   ],
+  "El campo ID de Savia está reservado.": [
+    "El campo ID de Savia está reservado.",
+    "The Savia ID field is reserved.",
+    "O campo de ID do Savia é reservado.",
+  ],
   "Propiedad ID en la fila": [
     "Propiedad ID en la fila",
     "Row ID property",

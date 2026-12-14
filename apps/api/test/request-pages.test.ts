@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestApp } from "./test-app";
 import {
   platformAdministratorAuthenticator,
+  agencyAdministratorAuthenticator,
   agencyMemberAuthenticator,
 } from "./auth-fixtures";
 import type { Authenticator } from "../src/auth/types";
@@ -288,7 +289,10 @@ describe("generated request pages", () => {
 
 it("keeps request results generic across solution installations", async () => {
   const serviceDocument = JSON.parse(
-    JSON.stringify(document).replaceAll("test-request", "example-lookup-autos-provider"),
+    JSON.stringify(document).replaceAll(
+      "test-request",
+      "example-lookup-autos-provider",
+    ),
   );
   const page = generateRequestPage(serviceDocument, {
     name: "service_lookup",
@@ -315,7 +319,10 @@ it("keeps request results generic across solution installations", async () => {
         if (new URL(request.url).pathname === "/api/openapi.json")
           return Response.json(serviceDocument);
         if (request.method === "GET")
-          return Response.json({ id: "example-lookup-autos-provider", kind: "lookup" });
+          return Response.json({
+            id: "example-lookup-autos-provider",
+            kind: "lookup",
+          });
         return Response.json({
           id: crypto.randomUUID(),
           flowId: "example-lookup-autos-provider",
@@ -341,4 +348,125 @@ it("keeps request results generic across solution installations", async () => {
     expect(saved.result?.type, JSON.stringify(saved)).toBe("request");
     expect(saved.result.data.result.placa).toBe("TESTCAR");
   }
+});
+
+it("scopes configured CRUD lists to active tenant administrators", async () => {
+  const field = { type: "string" };
+  const fields = {
+    "asset-list": {},
+    "asset-create": { name: field },
+    "asset-update": { id: field, name: field },
+    "asset-delete": { id: field },
+  };
+  const catalog = {
+    openapi: "3.1.0",
+    paths: Object.fromEntries(
+      Object.entries(fields).map(([id, properties]) => [
+        `/api/flows/${id}/runs`,
+        {
+          post: {
+            operationId: `execute_${id}`,
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: { properties: { input: { properties } } },
+                },
+              },
+            },
+          },
+        },
+      ]),
+    ),
+  };
+  const page = generateRequestPage(catalog, {
+    name: "tenant_assets",
+    label: "Assets",
+    operationIds: [],
+    crud: {
+      list: "asset-list",
+      create: "asset-create",
+      update: "asset-update",
+      delete: "asset-delete",
+      idField: "record_id",
+      rowIdKey: "externalId",
+      responseFields: { name: "displayName" },
+      rowsPointer: "/items",
+    },
+  });
+  await env.DB.prepare(
+    "INSERT INTO tenants(id,id_slug,name,kind,is_active,created_at,updated_at) VALUES(101,'request-assets','Request assets','commercial',1,'2026-01-01','2026-01-01')",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO studio_objects(tenant_id,name,label,description,config) VALUES(?,?,?,?,?)",
+  )
+    .bind(
+      "tenant:101",
+      page.name,
+      page.label,
+      page.description,
+      JSON.stringify(page.config),
+    )
+    .run();
+  const fetch = vi.fn(async (request: Request) => {
+    expect(request.headers.get("x-savia-tenant")).toBe("tenant:101");
+    const path = new URL(request.url).pathname;
+    if (path === "/api/openapi.json") return Response.json(catalog);
+    if (path === "/api/flows/asset-list")
+      return Response.json({ id: "asset-list", kind: "request" });
+    expect(path).toBe("/api/flows/asset-list/runs");
+    return Response.json({
+      id: crypto.randomUUID(),
+      flowId: "asset-list",
+      status: "success",
+      mode: "mock",
+      createdAt: new Date().toISOString(),
+      versionId: null,
+      steps: [],
+      result: {
+        items: [{ externalId: "asset-1", displayName: "Example", extra: 42 }],
+      },
+    });
+  });
+  const admin = createTestApp({
+    auth: agencyAdministratorAuthenticator(),
+    saviaRequestService: { fetch },
+  });
+  const viewer = createTestApp({
+    auth: agencyMemberAuthenticator(),
+    saviaRequestService: { fetch },
+  });
+  const body = {
+    ...input(),
+    tenantId: 101,
+    pageName: page.name,
+    actionId: "asset-list",
+    values: {},
+  };
+
+  expect((await admin.request("/v1/request-pages/openapi.json")).status).toBe(
+    403,
+  );
+  expect((await post(viewer, body)).status).toBe(403);
+  expect((await post(admin, { ...body, tenantId: 102 })).status).toBe(403);
+  const undeclared = await post(admin, { ...body, actionId: "other-flow" });
+  expect(undeclared.status, await undeclared.text()).toBe(404);
+  expect(fetch).not.toHaveBeenCalled();
+
+  const response = await post(admin, body);
+  expect(response.status).toBe(200);
+  const run = await response.json<{
+    status: string;
+    result: { data: unknown };
+  }>();
+  expect(run.status).toBe("complete");
+  expect(run.result.data).toEqual([
+    { externalId: "asset-1", displayName: "Example" },
+  ]);
+  expect(fetch).toHaveBeenCalledTimes(3);
+
+  await env.DB.prepare("UPDATE tenants SET is_active=0 WHERE id=101").run();
+  expect((await post(admin, { ...body, id: crypto.randomUUID() })).status).toBe(
+    404,
+  );
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

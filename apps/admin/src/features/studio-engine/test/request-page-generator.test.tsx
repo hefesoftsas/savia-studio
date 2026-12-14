@@ -8,6 +8,7 @@ import {
 import { render } from "./locale-test-render";
 import { afterEach, expect, it, vi } from "vitest";
 import RequestPageGenerator from "../request-page-generator";
+import { configSchema } from "@savia/studio-shared/metadata";
 
 const request = vi.hoisted(() => vi.fn());
 const requestCrud = vi.hoisted(() => vi.fn());
@@ -193,7 +194,7 @@ it("shows explicit CRUD flow and row mapping controls in CRUD mode", async () =>
   fireEvent.click(screen.getByText("Ajustes avanzados"));
   expect(
     screen.getByRole("textbox", { name: "Campo ID de Savia" }),
-  ).toHaveValue("id");
+  ).toHaveValue("record_id");
   expect(
     screen.getByRole("textbox", { name: "Propiedad ID en la fila" }),
   ).toHaveValue("id");
@@ -215,7 +216,7 @@ it("shows explicit CRUD flow and row mapping controls in CRUD mode", async () =>
     {
       target: {
         value: JSON.stringify([
-          { id: "1", unitPrice: 9 },
+          { id: "1", unitPrice: 9, version: 1 },
           { id: "2", inStock: false },
         ]),
       },
@@ -228,9 +229,11 @@ it("shows explicit CRUD flow and row mapping controls in CRUD mode", async () =>
   fireEvent.click(generate);
   await waitFor(() => expect(api).toHaveBeenCalled());
   const saved = api.mock.calls[0][2];
+  expect(configSchema.safeParse(saved.config).success).toBe(true);
   expect(saved.config.studio.requestPage.crud.responseFields).toEqual({
-    id: "id",
+    record_id: "id",
     unit_price: "unitPrice",
+    request_version: "version",
     in_stock: "inStock",
   });
   expect(saved.config.fields.unit_price).toMatchObject({
@@ -393,7 +396,7 @@ it("edits existing CRUD mappings without resetting screen metadata or fields", a
             create: "create-runs",
             update: "update-runs",
             delete: "delete-runs",
-            idField: "id",
+            idField: "record_id",
             rowIdKey: "id",
             rowsPointer: "/data/items",
             responseFields: { customer_name: "customer_name" },
@@ -450,6 +453,6 @@ it("edits existing CRUD mappings without resetting screen metadata or fields", a
   expect(saved.config.fieldOrder).toEqual([
     "legacy_note",
     "customer_name",
-    "id",
+    "record_id",
   ]);
 });

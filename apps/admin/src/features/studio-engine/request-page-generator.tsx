@@ -30,6 +30,7 @@ import {
   type RequestOperation,
 } from "@savia/studio-shared/request-page";
 import type { StudioObject } from "@savia/studio-shared/metadata";
+import { reservedRecordFields } from "@savia/studio-shared/record-runtime";
 export default function RequestPageGenerator({
   onCreated,
   embedded = false,
@@ -61,7 +62,7 @@ export default function RequestPageGenerator({
       create: "",
       update: "",
       delete: "",
-      idField: "id",
+      idField: "record_id",
       rowIdKey: "id",
       rowsPointer: "",
     },
@@ -298,6 +299,14 @@ export default function RequestPageGenerator({
             setError(
               t("Completa los dos identificadores en Ajustes avanzados."),
             );
+            return;
+          }
+          if (
+            mode === "crud" &&
+            reservedRecordFields.has(crud.idField.trim())
+          ) {
+            setAdvanced(true);
+            setError(t("El campo ID de Savia está reservado."));
             return;
           }
           setBusy(true);

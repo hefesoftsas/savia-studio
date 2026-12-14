@@ -20,6 +20,17 @@ export function usesNativeRecordStorage(object: StudioObject): boolean {
   return !studio?.collection && !studio?.business;
 }
 
+export const reservedRecordFields: ReadonlySet<string> = new Set([
+  "id",
+  "created_at",
+  "updated_at",
+  "deleted_at",
+  "version",
+  "constructor",
+  "prototype",
+  "_version",
+]);
+
 export const MAX_BULK_RECORDS = 200;
 export const R2_ATTACHMENT_TYPE = "R2Attachment" as const;
 export const FORM_HTML_TYPE = "FormHtml" as const;

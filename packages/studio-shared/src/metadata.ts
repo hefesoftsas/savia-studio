@@ -21,6 +21,7 @@ import {
   FORM_HTML_TYPE,
   R2_ATTACHMENT_TYPE,
   recordSurfaces,
+  reservedRecordFields,
   type RecordSurface,
   isStaticOptionField,
 } from "./record-runtime";
@@ -32,6 +33,7 @@ export {
   type RecordSurface,
   isStaticOptionField,
   usesNativeRecordStorage,
+  reservedRecordFields,
   MAX_BULK_RECORDS,
   fieldTextFormat,
   fieldEntries,
@@ -168,16 +170,6 @@ export {
 export const identifier = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,47}$/, "Usa minúsculas, números y guion bajo.");
-export const reservedRecordFields: ReadonlySet<string> = new Set([
-  "id",
-  "created_at",
-  "updated_at",
-  "deleted_at",
-  "version",
-  "constructor",
-  "prototype",
-  "_version",
-]);
 export const supportedTypes = [
   "Textbox",
   "Textarea",

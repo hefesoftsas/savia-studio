@@ -205,8 +205,8 @@ export function registerRequestPageRoutes(
 ) {
   app.use("/v1/request-pages/*", async (c, next) => {
     const actor = actorFromContext(c);
-    // Execution performs its own tenant and configured-action checks below.
-    // The catalog and history remain platform administration endpoints.
+    // The catalog and execution routes enforce the selected tenant below.
+    // Run history remains a platform administration endpoint.
     if (
       !actor.globalRoles.includes("platform_admin") &&
       !(c.req.method === "POST" && c.req.path === "/v1/request-pages/runs") &&
@@ -338,6 +338,7 @@ export function registerRequestPageRoutes(
         403,
       );
     if (
+      (!platformAdmin || body.tenantId !== 0) &&
       !(await db
         .prepare(
           "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
