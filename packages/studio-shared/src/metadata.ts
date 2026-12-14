@@ -139,6 +139,7 @@ export type StudioObject = {
   config: IFormConfig & {
     studio?: StudioConfig;
     performance?: RecordPerformance;
+    requestResponseColumnsKnown?: boolean;
   };
   count?: number;
   version?: number;
@@ -398,6 +399,7 @@ export const configSchema = z
     fieldOrder: z.array(z.union([identifier, z.literal("_id")])),
     studio: studio.optional(),
     performance: recordPerformanceSchema.optional(),
+    requestResponseColumnsKnown: z.boolean().optional(),
   })
   .passthrough()
   .superRefine((config, ctx) => {

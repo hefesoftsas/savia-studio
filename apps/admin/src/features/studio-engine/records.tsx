@@ -76,6 +76,7 @@ import {
   ArchiveRestore,
   Search,
   Plus,
+  Pencil,
   SlidersHorizontal,
   Trash2,
   Save,
@@ -453,12 +454,18 @@ function Records({
   onOpen,
   initialConfigTab,
   onCollectionTotal,
+  requestSource,
 }: {
   object: StudioObject;
   onOpen: (record: StudioRecord) => void;
   initialConfigTab?: ConfigTab;
   preview?: RecordSavePreview;
   onCollectionTotal?: (result: RecordListTotal, unfiltered: boolean) => void;
+  requestSource?: {
+    cacheKey: string;
+    editRecord: (record: StudioRecord) => Promise<void>;
+    deleteRecord: (record: StudioRecord) => Promise<void>;
+  };
 }) {
   const labelLocale = useAppLocale();
   const uiLocale = intlLocale(labelLocale);
@@ -467,6 +474,7 @@ function Records({
 
   const capabilities = collectionCapabilities(object);
   const showTrash =
+    !requestSource &&
     usesNativeRecordStorage(object) &&
     capabilities.read &&
     capabilities.restore === true;
@@ -552,11 +560,13 @@ function Records({
   const exportInProgress = useRef(false);
   const exportRetry = useRetryDeadline();
   const client = useQueryClient();
-  const pipeline = isLinkedCollection ? undefined : getPipeline(object);
+  const pipeline =
+    requestSource || isLinkedCollection ? undefined : getPipeline(object);
   const views = useQuery({
     queryKey: ["views", object.name],
     queryFn: () => request<ViewsResponse>(`/views/${object.name}`),
     staleTime: 60_000,
+    enabled: !requestSource,
   });
   const openFormSettings =
     initialConfigTab === "form" && canConfigureSourceForm;
@@ -794,6 +804,7 @@ function Records({
         })
     : [];
   const canExportCsv =
+    !requestSource &&
     capabilities.list &&
     object.exportFields?.length !== 0 &&
     (!source ||
@@ -1338,7 +1349,7 @@ function Records({
               </TooltipContent>
             </Tooltip>
           </div>
-          <RecordHistorySettingsButton object={object} />
+          {!requestSource && <RecordHistorySettingsButton object={object} />}
           <RecordsCommandToolbar
             object={object}
             capabilities={capabilities}
@@ -1464,6 +1475,14 @@ function Records({
               sort={s.sort}
               filter={listFilter}
               onFilterApplied={setAppliedListFilter}
+              queryOptions={
+                requestSource
+                  ? {
+                      meta: { requestSource: requestSource.cacheKey },
+                      retry: false,
+                    }
+                  : undefined
+              }
               disableSyncWithLocation
               storeKey={false}
             >
@@ -1477,6 +1496,8 @@ function Records({
                   columnAliases={s.columnAliases}
                   columns={visibleColumnKeys}
                   trash={trash}
+                  editRecord={requestSource?.editRecord}
+                  deleteRecord={requestSource?.deleteRecord}
                   onOpen={onOpen}
                   desiredSort={s.sort}
                   desiredPerPage={s.perPage}
@@ -2062,14 +2083,20 @@ function RecordsList({
   children,
   filter,
   onFilterApplied,
+  queryOptions,
   ...props
 }: ListBaseProps & {
   filter: Record<string, unknown>;
   onFilterApplied: (key: string) => void;
+  queryOptions?: ListBaseProps["queryOptions"];
 }) {
   const initialFilter = useRef(filter);
   return (
-    <ListBase {...props} filterDefaultValues={initialFilter.current}>
+    <ListBase
+      {...props}
+      queryOptions={queryOptions}
+      filterDefaultValues={initialFilter.current}
+    >
       <RecordsListContent filter={filter} onFilterApplied={onFilterApplied}>
         {children}
       </RecordsListContent>
@@ -2119,6 +2146,8 @@ function RecordTable({
   columns,
   columnAliases,
   trash,
+  editRecord,
+  deleteRecord,
   onOpen,
   onSort,
   desiredSort,
@@ -2131,6 +2160,8 @@ function RecordTable({
   columnAliases: Record<string, string>;
   preview?: RecordSavePreview;
   trash: boolean;
+  editRecord?: (record: StudioRecord) => Promise<void>;
+  deleteRecord?: (record: StudioRecord) => Promise<void>;
   onOpen: (r: StudioRecord) => void;
   onSort: (sort: Settings["sort"]) => void;
   desiredSort: Settings["sort"];
@@ -2197,6 +2228,7 @@ function RecordTable({
   const canBulkDelete =
     columns.length > 0 &&
     !trash &&
+    !deleteRecord &&
     usesNativeRecordStorage(object) &&
     collectionCapabilities(object).delete;
   const rowOffset = getListRecordOffset(page ?? 1, perPage, meta?.recordOffset);
@@ -2307,7 +2339,9 @@ function RecordTable({
             />
           ),
         )}
-        {(trash ||
+        {(editRecord ||
+          deleteRecord ||
+          trash ||
           capabilities.delete ||
           getStudioRuntime().connectorPresetTransport) && (
           <DataTable.Col
@@ -2321,6 +2355,8 @@ function RecordTable({
               object={object}
               trash={trash}
               refetch={refetch}
+              editRecord={editRecord}
+              deleteRecord={deleteRecord}
             />
           </DataTable.Col>
         )}
@@ -2753,11 +2789,15 @@ function RecordRowAction({
   object,
   trash,
   refetch,
+  editRecord,
+  deleteRecord,
 }: {
   t: ReturnType<typeof useMessages<typeof recordListMessages>>;
   object: StudioObject;
   trash: boolean;
   refetch: ReturnType<typeof useListContext<StudioRecord>>["refetch"];
+  editRecord?: (record: StudioRecord) => Promise<void>;
+  deleteRecord?: (record: StudioRecord) => Promise<void>;
 }) {
   const record = useRecordContext<StudioRecord>();
   const workspace = useRef(getStudioRuntime()).current;
@@ -2777,7 +2817,7 @@ function RecordRowAction({
     object.config.studio?.collection?.sourceId,
     object.config.studio?.collection?.kind,
   );
-  const permanent = !usesNativeRecordStorage(object);
+  const permanent = Boolean(deleteRecord) || !usesNativeRecordStorage(object);
   const label = recordLabel(record);
   const isCurrent = () =>
     workspace === getStudioRuntime() &&
@@ -2833,10 +2873,12 @@ function RecordRowAction({
         if (!isCurrent()) return;
         toast.success(t("Registro restaurado"));
       } else {
-        const result = await request<{ local?: boolean } | undefined>(
-          recordDeletionPath(object.name, id, version),
-          "DELETE",
-        );
+        const result = deleteRecord
+          ? (await deleteRecord(record), undefined)
+          : await request<{ local?: boolean } | undefined>(
+              recordDeletionPath(object.name, id, version),
+              "DELETE",
+            );
         if (!isCurrent()) return;
         toast.success(
           result?.local === true
@@ -2890,6 +2932,25 @@ function RecordRowAction({
       className="records-table-row-actions"
       onClick={(event) => event.stopPropagation()}
     >
+      {!trash && editRecord && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t("Editar %{p0}", { p0: label })}
+              disabled={busy}
+              onClick={() => void editRecord(record)}
+            >
+              <Pencil size={15} aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={6}>
+            {t("Editar")}
+          </TooltipContent>
+        </Tooltip>
+      )}
       {!trash && record && (
         <RecordActionButtons
           object={object.name}
@@ -2902,7 +2963,7 @@ function RecordRowAction({
             .map(([field]) => field)}
         />
       )}
-      {(trash || collectionCapabilities(object).delete) && (
+      {(trash || collectionCapabilities(object).delete || deleteRecord) && (
         <span className="relative inline-flex">
           <Button
             type="button"

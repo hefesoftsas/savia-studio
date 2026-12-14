@@ -26,6 +26,9 @@ import type { StudioObject } from "@savia/studio-shared/metadata";
 import type { ExtensionActionExecutor } from "@savia/studio-shared/extension-runtime";
 import type { SaviaRequestService } from "@savia/studio-shared/savia-request-quotes";
 import type { AppActor } from "../auth/types";
+import { requestPageSchema } from "@savia/studio-shared/request-page";
+import { canReadCollectionPage } from "@savia/studio-server/access-authorization";
+import { requestCollectionRows } from "./request-collection-records";
 import type { CrmRouteDependencies } from "../routes/crm";
 import {
   createHubspotWorkspaceApp,
@@ -65,6 +68,10 @@ export type CollectionGatewayContext = {
   collectionFetch?: typeof fetch;
   actionExecutor?: ExtensionActionExecutor;
   saviaRequestService?: SaviaRequestService;
+  readRequestCollection?: (
+    pageName: string,
+    actionId: string,
+  ) => Promise<unknown>;
   beforeInstall?: SolutionOptions["beforeInstall"];
 };
 
@@ -80,6 +87,19 @@ export function canManageTenantExtensions(
       membership.isActive &&
       (membership.tenantId ?? membership.agencyId) === tenantId &&
       ["agency_admin", "tenant_admin"].includes(membership.role),
+  );
+}
+
+function canReadRequestCollection(actor: AppActor, tenant: string) {
+  if (actor.globalRoles.includes("platform_admin")) return true;
+  const tenantId = Number(tenant.replace(/^tenant:/, ""));
+  return actor.memberships.some(
+    (membership) =>
+      membership.isActive &&
+      (membership.tenantId ?? membership.agencyId) === tenantId &&
+      ["agency_admin", "tenant_admin", "admin", "owner"].includes(
+        membership.role,
+      ),
   );
 }
 
@@ -151,6 +171,104 @@ export function createCollectionGateway(context: CollectionGatewayContext) {
     async prepare() {},
     async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname;
+      const requestObjectPath =
+        /^\/api\/(records|import|export)\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+      if (requestObjectPath) {
+        const objectName = decodeURIComponent(requestObjectPath[2]!);
+        const stored = await db
+          .prepare(
+            "SELECT name,label,description,config FROM studio_objects WHERE tenant_id=? AND name=?",
+          )
+          .bind(tenant, objectName)
+          .first<StudioObject>();
+        if (stored) {
+          const object = {
+            ...stored,
+            config:
+              typeof stored.config === "string"
+                ? JSON.parse(stored.config)
+                : stored.config,
+          } as StudioObject;
+          const page = requestPageSchema.safeParse(
+            object.config.studio?.requestPage,
+          );
+          if (page.success && page.data.crud) {
+            if (!canReadRequestCollection(actor, tenant))
+              return Response.json(
+                { error: "Tenant administration access is required." },
+                { status: 403 },
+              );
+            if (requestObjectPath[1] !== "records" || request.method !== "GET")
+              return Response.json(
+                {
+                  error:
+                    "Request-backed collections are read-only through this route.",
+                },
+                { status: 403 },
+              );
+            if (
+              context.accessPolicy &&
+              !canReadCollectionPage(context.accessPolicy, objectName)
+            )
+              return Response.json(
+                {
+                  error: "You do not have permission to read this collection.",
+                },
+                { status: 403 },
+              );
+            if (!context.readRequestCollection)
+              return Response.json(
+                { error: "The configured request service is unavailable." },
+                { status: 503 },
+              );
+            try {
+              const records = await requestCollectionRows(
+                object,
+                context.readRequestCollection,
+                context.accessPolicy,
+              );
+              if (requestObjectPath[3]) {
+                const id = decodeURIComponent(requestObjectPath[3]);
+                const record = records.find((candidate) => candidate.id === id);
+                return record
+                  ? Response.json({ data: record })
+                  : Response.json(
+                      { error: "Record not found." },
+                      { status: 404 },
+                    );
+              }
+              const url = new URL(request.url);
+              const pageNumber = Math.max(
+                1,
+                Number(url.searchParams.get("page")) || 1,
+              );
+              const perPage = Math.min(
+                100,
+                Math.max(1, Number(url.searchParams.get("perPage")) || 25),
+              );
+              const start = (pageNumber - 1) * perPage;
+              return Response.json({
+                data: records.slice(start, start + perPage),
+                total: records.length,
+                page: pageNumber,
+                perPage,
+              });
+            } catch (error) {
+              const status =
+                error && typeof error === "object" && "status" in error
+                  ? Number((error as { status: unknown }).status)
+                  : 503;
+              const safeStatus = [403, 404, 503].includes(status)
+                ? status
+                : 503;
+              return Response.json(
+                { error: "The configured request could not be completed." },
+                { status: safeStatus },
+              );
+            }
+          }
+        }
+      }
       if (/^\/api\/record-bundles\/[^/]+\/?$/.test(path))
         return createRecordBundlesApp({
           db: historyDatabase(

@@ -34,7 +34,8 @@ async function capability(
   object: ReturnType<typeof parseObject>,
 ) {
   const studio = object.config.studio;
-  if (studio?.business || studio?.collection) return "remote" as const;
+  if (studio?.business || studio?.collection || studio?.requestPage?.crud)
+    return "remote" as const;
   const exists = await db
     .prepare(dialectFor(db).tableExists("crm_collection_bindings").sql)
     .bind(...dialectFor(db).tableExists("crm_collection_bindings").parameters)
@@ -135,6 +136,7 @@ export function registerLocalSync(
         const isRemote = Boolean(
           studio?.business ||
           studio?.collection ||
+          studio?.requestPage?.crud ||
           boundObjects.has(object.name),
         );
         return {

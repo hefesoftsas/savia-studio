@@ -51,6 +51,22 @@ versioned schema. Files go to R2.
 > external sync tables (`crm_connections`, `crm_sync_*`,
 > `crm_collection_bindings`).
 
+## Screens backed by Savia Request
+
+A screen can use four published Savia Request flows for list, create, update,
+and delete operations. Configure the CRUD flow IDs in the screen generator and
+map each flow's input parameters to Studio fields. The four IDs must be distinct.
+Tenant administrators configure and run these screens within their workspace.
+The list flow supplies the records shown by the screen. Its configured row
+identifier targets update and delete actions. For direct record links and
+relation pickers, configure the list flow to run without required inputs.
+
+In the designer, refresh fields from the list response or paste a JSON response
+or schema. Review the detected fields and their labels, choose which response
+fields appear in the list, then publish the screen. Create and update forms show
+only the fields mapped to the selected flow's inputs. These screens call the
+configured flows directly. The connected provider stores the records.
+
 ## Everything configurable generates its own API
 
 - `/v1/studio/:tenantId/api/*` (`/v1/dynamic-crm/*` alias kept): per-object

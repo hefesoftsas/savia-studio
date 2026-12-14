@@ -128,6 +128,24 @@ async function seedCacheFlow(
     .run();
 }
 
+it("sends a DELETE with an empty JSON body without decoding it", async () => {
+  await seedCacheFlow("delete-empty-json", { method: "DELETE" });
+  const flow = (await getFlow(platform.env, "delete-empty-json", TENANT_A))!;
+  flow.steps[0]!.body = "  ";
+  const fetchProvider = vi.fn(async (request: Request) => {
+    expect(request.method).toBe("DELETE");
+    expect(request.body).toBeNull();
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal("fetch", fetchProvider);
+
+  const run = await execute(platform.env, flow, {}, "live", null, TENANT_A);
+
+  expect(fetchProvider).toHaveBeenCalledTimes(1);
+  expect(run.status).toBe("success");
+  expect(run.steps[0]?.httpStatus).toBe(204);
+});
+
 describe("tenant execution secrets", () => {
   it("injects and redacts shared headers only for the selected tenant and approved host", async () => {
     await seedCacheFlow("connected");

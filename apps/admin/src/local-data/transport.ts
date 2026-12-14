@@ -45,6 +45,8 @@ export function createLocalTransport(
       url.pathname === "/api/bootstrap" ||
       url.pathname === "/api/business/setup";
     if (segments[1] === "local-sync") return network(path, init);
+    if (method === "GET" && segments[1] === "collection-relations")
+      return network(path, { ...init, cache: "no-store" });
     // Destructive confirmation must always reflect the current backend scope.
     // Do not persist previews or fall back to stale/offline metadata.
     if (
@@ -297,6 +299,8 @@ export function createLocalTransport(
         await syncNow(collection);
         definition = await store.db.collections.get(collection);
       }
+      if (definition?.object.config.studio?.requestPage?.crud)
+        return network(path, init);
       if (definition && definition.capability !== "remote") {
         if (
           method === "GET" &&
@@ -377,8 +381,7 @@ export function createLocalTransport(
         (segments.length === 4 && segments[3] === "settings"));
     const cacheable =
       method === "GET" &&
-      (["objects", "views", "collection-relations"].includes(segments[1]) ||
-        isExtensionSettings);
+      (["objects", "views"].includes(segments[1]) || isExtensionSettings);
     const key = `${store.scope}:metadata:${path}`;
     const useCachedMetadata = cacheable && init.cache !== "no-store";
     const objectCatalog = segments[1] === "objects" && segments.length === 2;

@@ -186,7 +186,7 @@ export default function RecordDetail({
   refreshError?: Error | null;
   onRetryRead?: () => void;
   onPrepareEdit?: () => void;
-  onEdit: (record: StudioRecord) => void;
+  onEdit?: (record: StudioRecord) => void;
   onDuplicate?: (record: StudioRecord) => void;
   onClose: () => void;
   onRefresh: () => void;
@@ -217,6 +217,7 @@ export default function RecordDetail({
     [saving, setSaving] = useState(false),
     [fileError, setFileError] = useState("");
   const collectionLinks = Boolean(onNavigate);
+  const requestCollection = Boolean(object.config.studio?.requestPage?.crud);
   const managedCustomer = !supportsLocalRecordTools(object);
   const capabilities = collectionCapabilities(object);
   const isHubSpotCollection = isHubspotCollection(
@@ -228,7 +229,7 @@ export default function RecordDetail({
   const detail = useQuery({
     // HubSpot relations are read separately. The record prop already holds
     // the same provider read that the expanded endpoint would repeat.
-    enabled: !isHubSpotCollection,
+    enabled: !isHubSpotCollection && !requestCollection,
     queryKey: ["record-detail", object.name, record.id, relationPage],
     queryFn: () =>
       api<{ data: { record: StudioRecord; relations: Relation[] } }>(
@@ -634,7 +635,7 @@ export default function RecordDetail({
                   {duplicating ? t("Cargando copia…") : t("Duplicar")}
                 </Button>
               )}
-              {capabilities.update && (
+              {capabilities.update && onEdit && (
                 <Button
                   variant="outline"
                   size="sm"

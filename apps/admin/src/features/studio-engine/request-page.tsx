@@ -14,7 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { StudioObject } from "@savia/studio-shared/metadata";
+import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
 import {
   requestPageSchema,
   type RequestAction,
@@ -33,6 +33,7 @@ import { LookupActions } from "./lookup-actions";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { isReadAccessDenied } from "@/queries/read-state";
+import RequestCrudPage from "./request-crud-page";
 
 function RefreshResultsButton({ onClick }: { onClick: () => void }) {
   const t = useMessages(automationMessages);
@@ -151,7 +152,26 @@ type QuoteSubmission = {
   pendingActions: Map<string, string>;
 };
 
-export default function RequestPage({ object }: { object: StudioObject }) {
+export default function RequestPage({
+  object,
+  onOpenRecord,
+}: {
+  object: StudioObject;
+  onOpenRecord?: (record: StudioRecord) => void;
+}) {
+  const config = requestPageSchema.parse(object.config.studio?.requestPage);
+  if (config.crud)
+    return (
+      <RequestCrudPage
+        object={object}
+        config={{ ...config, crud: config.crud }}
+        onOpenRecord={onOpenRecord}
+      />
+    );
+  return <LegacyRequestPage object={object} />;
+}
+
+function LegacyRequestPage({ object }: { object: StudioObject }) {
   const t = useMessages(automationMessages);
   const locale = useAppLocale();
   const labels: Record<string, string> = {

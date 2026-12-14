@@ -13610,6 +13610,20 @@ export interface paths {
           };
         };
         /** @description Solicitud rechazada */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Solicitud rechazada */
         404: {
           headers: {
             [name: string]: unknown;

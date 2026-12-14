@@ -76,7 +76,6 @@ import {
   memoryStore,
 } from "ra-core";
 import { ListPagination } from "@/components/admin/list-pagination";
-import { ScreenListSkeleton } from "@/components/admin/page-skeletons";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -88,20 +87,13 @@ import { CollectionFollow } from "@/features/notifications/collection-follow";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
 import { prepareSourceFormControls } from "./source-form-controls";
-import { StudioDrawer, prepareStudioDrawer } from "./studio-drawer";
+import { prepareStudioDrawer } from "./studio-drawer";
+import { Loading, Modal } from "./record-editor-surface";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toaster, toast } from "@/components/admin/toast";
 import {
   ArrowUpRight,
-  ArrowLeft,
   Plus,
   Search,
   SlidersHorizontal,
@@ -343,124 +335,7 @@ function prepareRecordForm(object: StudioObject, action: "create" | "edit") {
   void DynamicForm.preload().catch(() => undefined);
 }
 
-const Loading = () => {
-  const t = useMessages(studioWorkspaceMessages);
-
-  return (
-    <div
-      className="w-full space-y-4 py-4"
-      role="status"
-      aria-label={t("Cargando espacio de trabajo…")}
-    >
-      <span className="sr-only">{t("Cargando espacio de trabajo…")}</span>
-      <ScreenListSkeleton count={4} />
-    </div>
-  );
-};
 const Records = StudioRecords.withLoading(Loading);
-
-function Modal({
-  title,
-  description,
-  children,
-  onClose,
-  wide = false,
-  conversational = false,
-  page = false,
-  drawer = false,
-  drawerLong = false,
-  saving = false,
-  dialogClassName = "",
-}: {
-  title: string;
-  description: string;
-  children: React.ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-  conversational?: boolean;
-  page?: boolean;
-  drawer?: boolean;
-  drawerLong?: boolean;
-  saving?: boolean;
-  dialogClassName?: string;
-}) {
-  const t = useMessages(studioWorkspaceMessages);
-
-  if (page)
-    return (
-      <section
-        className={
-          "record-page " + (conversational ? "record-page-conversation" : "")
-        }
-      >
-        <Button variant="ghost" disabled={saving} onClick={onClose}>
-          <ArrowLeft size={16} />
-          {t("Volver a")}{" "}
-          {title.split(" · ").slice(1).join(" · ") || t("la lista")}
-        </Button>
-        <header className="record-page-heading">
-          <h1>{title}</h1>
-          <p>
-            {conversational
-              ? t(
-                  "Vamos paso a paso. Podrás revisar tus respuestas antes de guardar.",
-                )
-              : description}
-          </p>
-        </header>
-        <Suspense fallback={<Loading />}>{children}</Suspense>
-      </section>
-    );
-  const copy = conversational
-    ? t("Vamos paso a paso. Podrás revisar tus respuestas antes de guardar.")
-    : description;
-  if (drawer)
-    return (
-      <StudioDrawer
-        title={title}
-        saving={saving}
-        onClose={onClose}
-        className={
-          drawerLong
-            ? "record-drawer record-drawer-long data-[vaul-drawer-direction=right]:w-[min(48rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-3xl"
-            : "record-drawer record-drawer-short data-[vaul-drawer-direction=right]:w-[min(24rem,92vw)] data-[vaul-drawer-direction=right]:sm:max-w-md"
-        }
-        header={({ DrawerHeader, DrawerTitle, DrawerDescription }) => (
-          <DrawerHeader>
-            <DrawerTitle>{title}</DrawerTitle>
-            <DrawerDescription>{copy}</DrawerDescription>
-          </DrawerHeader>
-        )}
-      >
-        <div className="record-drawer-body">
-          <Suspense fallback={<Loading />}>{children}</Suspense>
-        </div>
-      </StudioDrawer>
-    );
-  return (
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent
-        closeDisabled={saving}
-        className={
-          "savia-crm-record-dialog " +
-          dialogClassName +
-          " " +
-          (conversational
-            ? "record-dialog conversation-dialog"
-            : wide
-              ? "wide-dialog"
-              : "record-dialog")
-        }
-      >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{copy}</DialogDescription>
-        </DialogHeader>
-        <Suspense fallback={<Loading />}>{children}</Suspense>
-      </DialogContent>
-    </Dialog>
-  );
-}
 function updateLocation(params: URLSearchParams, replace = false) {
   const runtime = getStudioRuntime();
   if (runtime.navigate) {
@@ -1568,6 +1443,14 @@ function App({
       <main className="page-content">
         <Suspense fallback={<Loading />}>
           <RequestPageGenerator
+            existing={
+              object?.config.studio?.requestPage?.crud ? object : undefined
+            }
+            onCancel={() =>
+              object
+                ? navigate(object.name, "admin-screen")
+                : navigate(selected, "screens")
+            }
             onCreated={async (created) => {
               await refresh();
               navigate(created.name, "records");
@@ -2698,7 +2581,11 @@ function App({
             </div>
           ) : view === "records" && object.config.studio?.requestPage ? (
             <Suspense fallback={<Loading />}>
-              <RequestPage key={object.name} object={object} />
+              <RequestPage
+                key={object.name}
+                object={object}
+                onOpenRecord={openRecord}
+              />
             </Suspense>
           ) : view === "records" ||
             view === "new-object" ||
@@ -2945,8 +2832,14 @@ function App({
               refreshError={detailQuery.error}
               onRetryRead={() => void detailQuery.refetch()}
               onPrepareEdit={() => prepareRecordForm(object, "edit")}
-              onEdit={editRecord}
-              onDuplicate={duplicateRecord}
+              onEdit={
+                object.config.studio?.requestPage?.crud ? undefined : editRecord
+              }
+              onDuplicate={
+                object.config.studio?.requestPage?.crud
+                  ? undefined
+                  : duplicateRecord
+              }
               onNavigate={(name, id) =>
                 navigate(name, "records", { record: id })
               }

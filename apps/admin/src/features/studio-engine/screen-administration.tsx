@@ -726,6 +726,17 @@ export default function ScreenAdministration({
       usesSourceFormSettings =
         !capabilities.schema && !capabilities.customFields;
     const options = [
+      ...(screen.config.studio?.requestPage?.crud && runtime.requestTransport
+        ? [
+            {
+              group: "data",
+              icon: Plug,
+              view: "request-page-generator",
+              label: t("Flujos de Savia request"),
+              description: t("Selecciona los flows CRUD de esta pantalla."),
+            },
+          ]
+        : []),
       ...(tenantTools &&
       capabilities.schema &&
       pluginLookupFields(screen.name, extensions).length

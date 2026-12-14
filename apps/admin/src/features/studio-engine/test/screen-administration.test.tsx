@@ -886,3 +886,42 @@ it("navigates to public link management when selected in screen configuration", 
   fireEvent.click(linkOption);
   expect(navigate).toHaveBeenCalledWith("screen_0", "screen-public-link");
 });
+
+it("opens the CRUD flow configuration from an existing Request screen", () => {
+  const navigate = vi.fn();
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 4,
+    requestTransport: vi.fn(),
+  });
+  const requestScreen = {
+    ...objects[0],
+    config: {
+      ...objects[0]!.config,
+      studio: {
+        requestPage: { crud: {} },
+      },
+    },
+  } as any;
+  render(
+    <ScreenAdministration
+      objects={[requestScreen]}
+      selected={requestScreen.name}
+      detail
+      tenantTools
+      onNavigate={navigate}
+      onVisibilityChange={vi.fn()}
+      onMenuLayoutChange={vi.fn()}
+      onDeletePermanent={vi.fn()}
+      onLoadDeletionPreview={loadDeletionPreview}
+    />,
+  );
+  const option = screen.getByRole("button", {
+    name: "Flujos de Savia request de Proyectos",
+  });
+  fireEvent.click(option);
+  expect(navigate).toHaveBeenCalledWith(
+    requestScreen.name,
+    "request-page-generator",
+  );
+});

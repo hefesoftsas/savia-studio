@@ -5,6 +5,7 @@ import { getStudioRuntime } from "./runtime";
 export function supportsRecordHistory(object: StudioObject) {
   return (
     !object.config.studio?.collection &&
+    !object.config.studio?.requestPage?.crud &&
     !["managed-customer", "managed-agency"].includes(
       object.config.studio?.business ?? "",
     )

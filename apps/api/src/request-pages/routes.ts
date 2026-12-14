@@ -12,6 +12,8 @@ import {
 import {
   requestPageSchema,
   requestOperations,
+  requestCrudRows,
+  requestCrudRoles,
 } from "@savia/studio-shared/request-page";
 import {
   configSchema,
@@ -61,6 +63,22 @@ const errorResponse = {
     },
   },
 };
+function isTenantEditor(
+  actor: ReturnType<typeof actorFromContext>,
+  tenantId: number,
+) {
+  return (
+    actor.globalRoles.includes("platform_admin") ||
+    actor.memberships.some(
+      (membership) =>
+        membership.isActive &&
+        (membership.tenantId ?? membership.agencyId) === tenantId &&
+        ["agency_admin", "tenant_admin", "admin", "owner"].includes(
+          membership.role,
+        ),
+    )
+  );
+}
 const executeRoute = createRoute({
   method: "post",
   path: "/v1/request-pages/runs",
@@ -88,6 +106,7 @@ const executeRoute = createRoute({
   responses: {
     200: response,
     400: errorResponse,
+    403: errorResponse,
     404: errorResponse,
     409: errorResponse,
     503: errorResponse,
@@ -185,7 +204,18 @@ export function registerRequestPageRoutes(
   ) => Promise<readonly ResultNormalizer[]> = async () => [],
 ) {
   app.use("/v1/request-pages/*", async (c, next) => {
-    requirePlatformAdministrator(actorFromContext(c));
+    const actor = actorFromContext(c);
+    // Execution performs its own tenant and configured-action checks below.
+    // The catalog and history remain platform administration endpoints.
+    if (
+      !actor.globalRoles.includes("platform_admin") &&
+      !(c.req.method === "POST" && c.req.path === "/v1/request-pages/runs") &&
+      !(
+        c.req.method === "GET" &&
+        c.req.path === "/v1/request-pages/openapi.json"
+      )
+    )
+      requirePlatformAdministrator(actor);
     c.header("cache-control", "no-store");
     await next();
   });
@@ -201,6 +231,29 @@ export function registerRequestPageRoutes(
     if (requested.data !== undefined)
       assertWorkspaceTenant(actor, requested.data);
     const activeTenant = actor.workspaceTenantId ?? requested.data;
+    if (
+      activeTenant === undefined &&
+      !actor.globalRoles.includes("platform_admin")
+    )
+      return c.json(
+        {
+          error: {
+            code: "AUTHORIZATION_FORBIDDEN",
+            message: "Tenant administration access is required.",
+          },
+        },
+        403,
+      );
+    if (activeTenant !== undefined && !isTenantEditor(actor, activeTenant))
+      return c.json(
+        {
+          error: {
+            code: "AUTHORIZATION_FORBIDDEN",
+            message: "Tenant administration access is required.",
+          },
+        },
+        403,
+      );
     if (
       activeTenant &&
       !(await db
@@ -232,6 +285,7 @@ export function registerRequestPageRoutes(
     return c.json(await privateJson(service, "/api/openapi.json", headers));
   });
   app.openapi(listRoute, async (c) => {
+    requirePlatformAdministrator(actorFromContext(c));
     const query = c.req.valid("query");
     const rows = await db
       .prepare(
@@ -251,13 +305,16 @@ export function registerRequestPageRoutes(
     assertWorkspaceTenant(actor, body.tenantId);
     const owner = actor.principal.id;
     const tenant = `tenant:${body.tenantId}`;
+    const platformAdmin = actor.globalRoles.includes("platform_admin");
     const headers = saviaRequestHeaders(
       actor,
       body.tenantId > 0 ? tenant : undefined,
       Date.now(),
     );
-    const error = (message: string, status: 400 | 404 | 409 | 503 = 400) =>
-      c.json({ error: { code: "REQUEST_PAGE_ERROR", message } }, status);
+    const error = (
+      message: string,
+      status: 400 | 403 | 404 | 409 | 503 = 400,
+    ) => c.json({ error: { code: "REQUEST_PAGE_ERROR", message } }, status);
     const replay = (row: Row) => {
       if (
         row.tenant_id !== tenant ||
@@ -269,12 +326,26 @@ export function registerRequestPageRoutes(
         return error("Ese identificador corresponde a otra ejecución.", 409);
       return c.json(publicRun(row), 200);
     };
-    const existing = await db
+    const savedRun = await db
       .prepare("SELECT * FROM request_page_runs WHERE id=? AND principal_id=?")
       .bind(body.id, owner)
       .first<Row>();
-    if (existing) return replay(existing);
-    if (!service) return error("Savia request no está disponible.", 503);
+    if (savedRun && actor.globalRoles.includes("platform_admin"))
+      return replay(savedRun);
+    if (!platformAdmin && !isTenantEditor(actor, body.tenantId))
+      return error(
+        "Solo los administradores del tenant pueden ejecutar estas acciones.",
+        403,
+      );
+    if (
+      !(await db
+        .prepare(
+          "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
+        )
+        .bind(body.tenantId)
+        .first())
+    )
+      return error("Tenant not found.", 404);
     const stored = await db
       .prepare(
         "SELECT name,label,description,config FROM studio_objects WHERE tenant_id=? AND name=?",
@@ -297,7 +368,22 @@ export function registerRequestPageRoutes(
     const action = config.actions.find((a) => a.id === body.actionId);
     if (!action || object.config.studio?.screen?.hidden)
       return error("La acción no está disponible en esta página.", 404);
-    const document = await privateJson(service, "/api/openapi.json", headers);
+    const crudRole = requestCrudRoles.find(
+      (role) => config.crud?.[role] === body.actionId,
+    );
+    if (!platformAdmin && !crudRole)
+      return error("Solo se pueden ejecutar acciones CRUD configuradas.", 403);
+    const executionHeaders =
+      crudRole && body.tenantId > 0
+        ? saviaRequestHeaders(actor, tenant, Date.now())
+        : headers;
+    if (savedRun) return replay(savedRun);
+    if (!service) return error("Savia request no está disponible.", 503);
+    const document = await privateJson(
+      service,
+      "/api/openapi.json",
+      executionHeaders,
+    );
     const catalog = requestOperations(document);
     const operation = catalog.find(
       (o) => o.id === action.id && o.operationId === action.operationId,
@@ -317,7 +403,7 @@ export function registerRequestPageRoutes(
         "Cambió el contrato del request. Vuelve a generar la página.",
         409,
       );
-    if (action.kind === "submit") {
+    if (action.kind === "submit" && !crudRole) {
       const validation = validateRecord(object, body.values);
       if (Object.keys(validation.errors).length)
         return error(Object.values(validation.errors).join(" "));
@@ -397,12 +483,12 @@ export function registerRequestPageRoutes(
       const flow = (await privateJson(
         service,
         "/api/flows/" + action.id,
-        headers,
+        executionHeaders,
       )) as FlowDescriptor;
       const run = (await privateJson(
         service,
         "/api/flows/" + action.id + "/runs",
-        headers,
+        executionHeaders,
         { mode: body.mode, input },
       )) as RunResult;
       if (run.flowId !== action.id)
@@ -412,6 +498,24 @@ export function registerRequestPageRoutes(
         run,
         await normalizersForTenant(tenant),
       );
+      if (crudRole === "list" && config.crud) {
+        const raw =
+          result.data && typeof result.data === "object"
+            ? (result.data as { result?: unknown }).result
+            : undefined;
+        const rows = requestCrudRows(raw, config.crud);
+        const responseKeys = new Set([
+          config.crud.rowIdKey,
+          ...Object.keys(object.config.fields).map(
+            (field) => config.crud!.responseFields?.[field] ?? field,
+          ),
+        ]);
+        result.data = rows.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([key]) => responseKeys.has(key)),
+          ),
+        );
+      }
       const configurationError = (run as RunResult & { error?: string }).error;
       if (
         typeof configurationError === "string" &&
