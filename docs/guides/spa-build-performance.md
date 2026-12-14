@@ -20,6 +20,11 @@ manually selected chunk.
 
 Admin uses Rolldown code splitting groups. The shared button, localization
 helpers and class name utilities take priority over the private groups.
+Keep the release catalog outside the session hooks group. The hosted catalog
+imports metadata that reads navigation sections and extends the shared registry
+during module initialization. Grouping the catalog with those exports creates
+a cycle that prevents the login screen from opening.
+
 The session hooks group includes only explicitly listed modules. Capturing
 its transitive dependencies also moves the connectivity check used by
 public update recovery into this group. The build rejects that dependency

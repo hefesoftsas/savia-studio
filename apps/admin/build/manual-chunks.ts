@@ -93,12 +93,12 @@ export function adminModuleChunk(id: string) {
   )
     return "office-storage-icons";
   // The shell reads the extension registry and plugin contracts together.
-  // Never follow their imports into optional solution packages.
+  // Let the bundler place the release catalog independently. Hosted catalogs
+  // import schemas and classes that depend on these session exports.
   if (
     /\/packages\/studio-shared\/src\/(extension-registry-view|plugin-api)\.ts$/.test(
       clean,
-    ) ||
-    /\/packages\/release-catalog\/src\/(index|runtime)\.ts$/.test(clean)
+    )
   )
     return "session-hooks";
   // The private sidebar always reads sections and applies branding.
