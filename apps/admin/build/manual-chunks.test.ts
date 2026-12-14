@@ -282,13 +282,12 @@ it("groups only the shell extension contracts and the static download icon", () 
   for (const file of [
     "packages/studio-shared/src/extension-registry-view.ts",
     "packages/studio-shared/src/plugin-api.ts",
-    "packages/release-catalog/src/index.ts",
-    "packages/release-catalog/src/runtime.ts",
   ])
     expect(adminModuleChunk("/repo/" + file)).toBe("session-hooks");
-  expect(
-    adminModuleChunk("/repo/packages/release-catalog/src/solution.ts"),
-  ).toBeUndefined();
+  for (const file of ["index", "runtime", "solution"])
+    expect(
+      adminModuleChunk(`/repo/packages/release-catalog/src/${file}.ts`),
+    ).toBeUndefined();
   const icon = "/repo/node_modules/lucide-react/dist/esm/icons/download.mjs";
   expect(saviaManualChunk(icon)).toBe("loading-ui");
   expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
@@ -323,7 +322,7 @@ it("ships session hooks, private contexts and extension contracts in one request
     "/repo/apps/admin/src/api/api-client.ts",
     "/repo/node_modules/ra-core/dist/auth/usePermissions.js",
     "/repo/packages/studio-shared/src/plugin-api.ts",
-    "/repo/packages/release-catalog/src/runtime.ts",
+    "/repo/packages/studio-shared/src/extension-registry-view.ts",
   ];
   const entry = "/repo/entry.js";
   const result = await build({
@@ -418,4 +417,49 @@ it("combines the Studio list transport and captions without eager history or des
   const star = "/repo/node_modules/lucide-react/dist/esm/icons/star.mjs";
   expect(resolve(star)).toBe("record-list");
   expect(resolve(star + "?savia-configurable-icon")).toBeNull();
+});
+
+it("initializes shared navigation and registry exports before the hosted catalog", async () => {
+  const entry = "/repo/entry.js";
+  const catalog = "/repo/packages/release-catalog/src/runtime.ts";
+  const shared = "/repo/packages/studio-shared/src";
+  const registry = shared + "/extension-registry-view.ts";
+  const values = shared + "/screen-navigation-values.ts";
+  const metadata = shared + "/metadata.ts";
+  const modules: Record<string, string> = {
+    [entry]: `import { catalog } from "${catalog}"; console.log(catalog);`,
+    [catalog]: `import { Registry } from "${metadata}"; export const catalog = new Registry();`,
+    [metadata]: `import { Base } from "${registry}";
+      import { sections } from "${values}";
+      export class Registry extends Base { static keys = Object.values(sections); }`,
+    [registry]: "export class Base {}",
+    [values]: 'export const sections = ["operation"];',
+  };
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "hosted-catalog",
+        enforce: "pre",
+        resolveId: (id) => (id in modules ? id : null),
+        load: (id) => modules[id],
+      },
+    ],
+    build: {
+      write: false,
+      rollupOptions: {
+        input: entry,
+        output: { codeSplitting: saviaCodeSplitting },
+      },
+    },
+  });
+  const chunks = [result]
+    .flat()
+    .flatMap((r) => r.output)
+    .filter((chunk) => chunk.type === "chunk");
+  const session = chunks.find((chunk) => chunk.moduleIds.includes(registry));
+  expect(session?.moduleIds).toContain(values);
+  expect(session?.moduleIds).not.toContain(catalog);
+  expect(session?.imports).toEqual([]);
 });
