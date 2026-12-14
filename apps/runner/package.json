@@ -1,0 +1,22 @@
+{
+  "name": "@savia/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@savia/companion": "workspace:*",
+    "@xmldom/xmldom": "0.9.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "esbuild": "0.28.1",
+    "fflate": "0.8.3",
+    "typescript": "^5.9.3"
+  }
+}

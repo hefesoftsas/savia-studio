@@ -5,6 +5,12 @@
   "description": "Savia Companion meeting capture feasibility workspace",
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
+  "exports": {
+    "./runner-api": "./src/runner-api.ts",
+    "./runner-tasks": "./src/hosted-runner-tasks.ts",
+    "./runner-office": "./src/office-document-text.ts",
+    "./runner-origin": "./src/client.ts"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs && vitest run",
     "audio:inspect": "node scripts/inspect-wav.mjs",

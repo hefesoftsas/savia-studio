@@ -6,6 +6,15 @@ import {
   type RunnerTaskHandler,
 } from "./runner-api";
 
+export type RunnerInference = <T>(
+  operation:
+    | "runner_ai_generate"
+    | "runner_ai_analyze_pdf"
+    | "runner_ai_transcribe_audio",
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+) => Promise<T>;
+
 const DOCUMENT_ASSET_LIMIT = 5 * 1024 * 1024;
 const TRANSCRIPTION_ASSET_LIMIT = 50_000_000;
 const TRANSCRIPTION_SLICE_BYTES = 16 * 1024 * 1024;
@@ -74,18 +83,24 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 async function analyzePdf(
+  infer: RunnerInference,
+  signal: AbortSignal,
   pdf: Uint8Array,
   system: string,
   prompt: string,
   sessionId: string,
 ): Promise<RunnerJson> {
-  const result = await native<unknown>("runner_ai_analyze_pdf", {
-    filename: "document.pdf",
-    system,
-    prompt,
-    pdfBase64: encodeBase64(pdf),
-    sessionId,
-  });
+  const result = await infer<unknown>(
+    "runner_ai_analyze_pdf",
+    {
+      filename: "document.pdf",
+      system,
+      prompt,
+      pdfBase64: encodeBase64(pdf),
+      sessionId,
+    },
+    signal,
+  );
   if (
     typeof result !== "object" ||
     result === null ||
@@ -141,7 +156,10 @@ function transcriptionTaskInput(
   return input;
 }
 
-const audioTranscriptionTask = (convert: boolean): RunnerTaskHandler => ({
+const audioTranscriptionTask = (
+  infer: RunnerInference,
+  convert: boolean,
+): RunnerTaskHandler => ({
   capability: convert
     ? "savia-ai-transcription-converted"
     : "savia-ai-transcription",
@@ -166,12 +184,16 @@ const audioTranscriptionTask = (convert: boolean): RunnerTaskHandler => ({
         throw new Error("The transcription audio slice had an invalid size.");
       audio.set(slice, offset);
     }
-    const result = await native<unknown>("runner_ai_transcribe_audio", {
-      format: input.format,
-      ...(input.language ? { language: input.language } : {}),
-      audioBase64: encodeBase64(audio),
-      sessionId: context.job.id,
-    });
+    const result = await infer<unknown>(
+      "runner_ai_transcribe_audio",
+      {
+        format: input.format,
+        ...(input.language ? { language: input.language } : {}),
+        audioBase64: encodeBase64(audio),
+        sessionId: context.job.id,
+      },
+      context.signal,
+    );
     if (
       typeof result !== "object" ||
       result === null ||
@@ -186,18 +208,24 @@ const audioTranscriptionTask = (convert: boolean): RunnerTaskHandler => ({
   },
 });
 
-export const transcriptionTask = audioTranscriptionTask(false);
-export const convertedTranscriptionTask = audioTranscriptionTask(true);
-
-export const documentAnalysisTask: RunnerTaskHandler = {
+const createDocumentAnalysisTask = (
+  infer: RunnerInference,
+): RunnerTaskHandler => ({
   capability: "savia-ai-documents",
   renewWhileRunning: true,
   async run(value, context) {
     const input = taskInput(value, "PDF");
     const pdf = await context.fetchAsset(input.assetId, DOCUMENT_ASSET_LIMIT);
-    return analyzePdf(pdf, input.system, input.prompt, context.job.id);
+    return analyzePdf(
+      infer,
+      context.signal,
+      pdf,
+      input.system,
+      input.prompt,
+      context.job.id,
+    );
   },
-};
+});
 
 type WhatsappPdfTaskInput = {
   assetId: string;
@@ -256,7 +284,9 @@ function whatsappPdfTaskInput(
   return input;
 }
 
-export const whatsappPdfAnalysisTask: RunnerTaskHandler = {
+const createWhatsappPdfAnalysisTask = (
+  infer: RunnerInference,
+): RunnerTaskHandler => ({
   capability: "savia-ai-whatsapp-pdf",
   renewWhileRunning: true,
   async run(value, context) {
@@ -264,11 +294,21 @@ export const whatsappPdfAnalysisTask: RunnerTaskHandler = {
     const pdf = await context.fetchAsset(input.assetId, DOCUMENT_ASSET_LIMIT);
     if (pdf.byteLength !== input.size)
       throw new Error("The WhatsApp PDF asset had an invalid size.");
-    return analyzePdf(pdf, WHATSAPP_PDF_SYSTEM, input.prompt, context.job.id);
+    return analyzePdf(
+      infer,
+      context.signal,
+      pdf,
+      WHATSAPP_PDF_SYSTEM,
+      input.prompt,
+      context.job.id,
+    );
   },
-};
+});
 
-export const officeDocumentAnalysisTask: RunnerTaskHandler = {
+const createOfficeDocumentAnalysisTask = (
+  infer: RunnerInference,
+  extractOffice: typeof extractOfficeDocumentText,
+): RunnerTaskHandler => ({
   capability: "savia-ai-office-documents",
   renewWhileRunning: true,
   async run(value, context) {
@@ -279,27 +319,31 @@ export const officeDocumentAnalysisTask: RunnerTaskHandler = {
       : ".xlsx";
     let documentText: string;
     try {
-      documentText = extractOfficeDocumentText(file, extension);
+      documentText = extractOffice(file, extension);
     } catch {
       throw new RunnerTaskFailure("OFFICE_DOCUMENT_UNREADABLE");
     }
-    const result = await native<{
+    const result = await infer<{
       choices?: { message?: { content?: unknown } }[];
-    }>("runner_ai_generate", {
-      request: {
-        messages: [
-          { role: "system", content: input.system },
-          {
-            role: "user",
-            content: JSON.stringify({ request: input.prompt, documentText }),
-          },
-        ],
-        reasoning_effort: "low",
-        max_tokens: 4000,
-        temperature: 0.1,
+    }>(
+      "runner_ai_generate",
+      {
+        request: {
+          messages: [
+            { role: "system", content: input.system },
+            {
+              role: "user",
+              content: JSON.stringify({ request: input.prompt, documentText }),
+            },
+          ],
+          reasoning_effort: "low",
+          max_tokens: 4000,
+          temperature: 0.1,
+        },
+        sessionId: context.job.id,
       },
-      sessionId: context.job.id,
-    });
+      context.signal,
+    );
     const analysis = result?.choices?.[0]?.message?.content;
     if (
       typeof analysis !== "string" ||
@@ -309,20 +353,52 @@ export const officeDocumentAnalysisTask: RunnerTaskHandler = {
       throw new Error("The Office document analysis result was invalid.");
     return { analysis: analysis.trim() };
   },
-};
-
-const runnerAiGenerate = (capability: string): RunnerTaskHandler => ({
-  capability,
-  renewWhileRunning: true,
-  run: (input, { job }) =>
-    native<RunnerJson>("runner_ai_generate", {
-      request: input,
-      sessionId: job.id,
-    }),
 });
 
-export const chatTask = runnerAiGenerate("savia-ai");
-export const visionTask = runnerAiGenerate("savia-ai-vision");
+const runnerAiGenerate = (
+  infer: RunnerInference,
+  capability: string,
+): RunnerTaskHandler => ({
+  capability,
+  renewWhileRunning: true,
+  run: (input, { job, signal }) =>
+    infer<RunnerJson>(
+      "runner_ai_generate",
+      {
+        request: input,
+        sessionId: job.id,
+      },
+      signal,
+    ),
+});
+
+export function createRunnerAiTasks(
+  infer: RunnerInference,
+  extractOffice = extractOfficeDocumentText,
+) {
+  return {
+    chatTask: runnerAiGenerate(infer, "savia-ai"),
+    visionTask: runnerAiGenerate(infer, "savia-ai-vision"),
+    documentAnalysisTask: createDocumentAnalysisTask(infer),
+    whatsappPdfAnalysisTask: createWhatsappPdfAnalysisTask(infer),
+    officeDocumentAnalysisTask: createOfficeDocumentAnalysisTask(
+      infer,
+      extractOffice,
+    ),
+    transcriptionTask: audioTranscriptionTask(infer, false),
+    convertedTranscriptionTask: audioTranscriptionTask(infer, true),
+  };
+}
+
+export const {
+  chatTask,
+  visionTask,
+  documentAnalysisTask,
+  whatsappPdfAnalysisTask,
+  officeDocumentAnalysisTask,
+  transcriptionTask,
+  convertedTranscriptionTask,
+} = createRunnerAiTasks((operation, args) => native(operation, args));
 
 /** A deployment can compose reviewed job handlers into its Companion distribution. */
 export const hostedRunnerTasks = {} as const;

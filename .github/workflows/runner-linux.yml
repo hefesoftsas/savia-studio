@@ -1,0 +1,49 @@
+name: Savia Runner Linux
+
+on:
+  pull_request:
+    paths:
+      - "apps/runner/**"
+      - "apps/companion/src/**"
+      - "apps/companion/package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/runner-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux Runner (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    container: node:22-bookworm
+    timeout-minutes: 30
+    env:
+      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --global pnpm@11.24.0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - run: pnpm install --frozen-lockfile --filter @savia/runner...
+      - run: pnpm --filter @savia/runner typecheck && pnpm --filter @savia/runner test
+      - run: cargo test --locked && cargo build --locked --release
+        working-directory: apps/runner/native
+      - run: apps/runner/scripts/package-linux.sh apps/runner/native/target/release/savia-runner-inference apps/runner/dist/release
+      - run: |
+          tar -xzf apps/runner/dist/release/savia-runner-*-linux-${{ matrix.arch }}.tar.gz -C "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}"/savia-runner-*-linux-${{ matrix.arch }}/savia-runner --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: savia-runner-linux-${{ matrix.arch }}
+          path: apps/runner/dist/release/
+          if-no-files-found: error
