@@ -142,6 +142,43 @@ it("enforces cardinality atomically with concurrent writes, including incoming o
     ).status,
   ).toBe(200);
 });
+
+it("rejects field matching for Savia Request screens without blocking manual associations", async () => {
+  await env.DB.prepare(
+    "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES(?,?,?,?)",
+  )
+    .bind(
+      "relations:a",
+      "request_products",
+      "Request products",
+      JSON.stringify({ studio: { requestPage: { crud: {} } } }),
+    )
+    .run();
+  const payload = {
+    sourceObject: "request_products",
+    targetObject: "clients_test",
+    sourceLabel: "Clients",
+    targetLabel: "Products",
+    cardinality: "many-to-many",
+  };
+  expect(
+    (
+      await call("collection-relations", "POST", {
+        ...payload,
+        storage: "fields",
+      })
+    ).status,
+  ).toBe(422);
+  const response = await call("collection-relations", "POST", {
+    ...payload,
+    storage: "local",
+  });
+  expect(response.status).toBe(201);
+  const body = (await response.json()) as { data: { id: string } };
+  expect(
+    (await call(`collection-relations/${body.data.id}`, "DELETE")).status,
+  ).toBe(200);
+});
 it("validates definitions and bounded pagination, and hides unreadable collections", async () => {
   expect(
     (
