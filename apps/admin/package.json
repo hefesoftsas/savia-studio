@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:preview": "node --import tsx build/dev-preview.ts",
     "build": "pnpm run typecheck && pnpm run build:downloads && vite build && pnpm run verify:build",
     "build:assets": "pnpm run build:downloads && vite build && pnpm run verify:build",
     "build:downloads": "node ../../scripts/prepare-vscode-download.mjs",

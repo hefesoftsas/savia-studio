@@ -90,6 +90,36 @@ it("rejects invalid deployment initialization before touching the database", asy
   prepare.mockRestore();
 });
 
+it("reuses branch Preview readiness across Auth handlers for the same Worker version", async () => {
+  const environment = {
+    ...env,
+    BETTER_AUTH_SECRET: "branch-preview-auth-test-secret-only-for-tests",
+    SAVIA_BRANCH_AUTH_VERSION: { id: "8d5336d2-2640-4b24-8b76-8d149bb64ad1" },
+  };
+  const metadata = () => new Request(`${origin}/_internal/oauth/admin-client`);
+  expect((await createAuthHandler(environment).fetch(metadata())).status).toBe(
+    200,
+  );
+
+  const prepare = vi.spyOn(environment.AUTH_DB, "prepare");
+  try {
+    const response = await createAuthHandler({ ...environment }).fetch(
+      metadata(),
+    );
+    expect(response.status).toBe(200);
+    expect(
+      prepare.mock.calls.some(([query]) =>
+        String(query).includes("savia_auth_deployment_readiness"),
+      ),
+    ).toBe(true);
+    expect(
+      prepare.mock.calls.some(([query]) => schemaIntrospection(query)),
+    ).toBe(false);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
 it("loads persisted readiness without schema or bootstrap work in a fresh handler", async () => {
   const revision = "4123456789abcdef0123456789abcdef01234567";
   const environment = managedEnvironment(revision);

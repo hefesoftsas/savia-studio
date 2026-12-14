@@ -109,6 +109,7 @@ export type AuthWorkerEnvironment = SocialEnvironment & {
   SAVIA_SMTP_ALLOW_INSECURE?: string;
   SAVIA_INTERNAL_BRIDGE_KEY?: string;
   SAVIA_AUTH_DEPLOYMENT_REVISION?: string;
+  SAVIA_BRANCH_AUTH_VERSION?: Pick<WorkerVersionMetadata, "id">;
   SAVIA_SSO_ALLOW_LOCAL_IDP?: string;
   SAVIA_IDENTITY?: { fetch(request: Request): Promise<Response> };
 };
@@ -1113,7 +1114,7 @@ export function createAuthHandler(
   let readinessLoad:
     { cacheKey: string; promise: Promise<AuthBootstrap | null> } | undefined;
 
-  async function loadManagedReadiness(
+  async function loadDeploymentReadiness(
     revision: string,
   ): Promise<AuthBootstrap | null> {
     const fingerprint = await authConfigurationFingerprint(environment);
@@ -1149,13 +1150,19 @@ export function createAuthHandler(
     await initializeFederatedEmailVerificationSchema(environment);
     await checkAuthSchema(auth);
     const bootstrap = await ensureAuthBootstrap(auth, environment);
+    await persistDeploymentReadiness(revision, bootstrap);
+  }
+
+  async function persistDeploymentReadiness(
+    revision: string,
+    bootstrap: AuthBootstrap,
+  ) {
     const fingerprint = await authConfigurationFingerprint(environment);
-    const readiness = {
+    await saveAuthReadiness(environment.AUTH_DB, {
       revision,
       configurationFingerprint: fingerprint,
       bootstrap,
-    };
-    await saveAuthReadiness(environment.AUTH_DB, readiness);
+    });
     readinessCache = {
       cacheKey: `${revision}:${fingerprint}`,
       bootstrap,
@@ -1281,24 +1288,30 @@ export function createAuthHandler(
 
       let bootstrap: AuthBootstrap;
       let auth: ReturnType<typeof createBetterAuth>;
-      if (managedDeployment) {
-        if (!isDeploymentRevision(deploymentRevision))
-          return Response.json(
-            { error: "Auth deployment revision is not configured." },
-            { status: 503 },
-          );
-        const readinessStarted = performance.now();
-        const ready = await loadManagedReadiness(deploymentRevision);
+      if (managedDeployment && !isDeploymentRevision(deploymentRevision)) {
+        return Response.json(
+          { error: "Auth deployment revision is not configured." },
+          { status: 503 },
+        );
+      }
+      const branchRevision = environment.SAVIA_BRANCH_AUTH_VERSION?.id;
+      const readinessRevision = deploymentRevision ?? branchRevision;
+      const readinessStarted = performance.now();
+      const ready = readinessRevision
+        ? await loadDeploymentReadiness(readinessRevision)
+        : null;
+      if (readinessRevision)
         timings.auth_readiness = performance.now() - readinessStarted;
-        if (!ready)
-          return Response.json(
-            { error: "Auth deployment is not initialized." },
-            { status: 503 },
-          );
+      if (ready) {
         bootstrap = ready;
         auth = instance ??= createBetterAuth(environment, dependencies, {
           seedOAuthResources: false,
         });
+      } else if (managedDeployment) {
+        return Response.json(
+          { error: "Auth deployment is not initialized." },
+          { status: 503 },
+        );
       } else {
         // Native startup migrates and verifies the schema under its deployment lock.
         auth = instance ??= createBetterAuth(environment, dependencies, {
@@ -1315,6 +1328,8 @@ export function createAuthHandler(
         timings.auth_schema = performance.now() - schemaStarted;
         const bootstrapStarted = performance.now();
         bootstrap = await ensureAuthBootstrap(auth, environment);
+        if (branchRevision)
+          await persistDeploymentReadiness(branchRevision, bootstrap);
         timings.auth_bootstrap = performance.now() - bootstrapStarted;
       }
       timings.dispatchStarted = performance.now();

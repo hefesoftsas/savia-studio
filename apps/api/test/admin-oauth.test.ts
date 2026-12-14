@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApiShell } from "../src/api-shell";
 import { createApp } from "../src/app";
 
 const migrationSqls = Object.entries(
@@ -400,6 +401,46 @@ describe("admin OAuth bridge", () => {
       });
     },
   );
+
+  it("allows a slow Auth cold start before redirecting a branch Preview login", async () => {
+    const canonicalHost = "savia-preview-feat-test.account.workers.dev";
+    const origin = `https://${canonicalHost}`;
+    const app = createApiShell(
+      env.DB,
+      undefined,
+      {
+        fetch: async (request) => {
+          if (
+            new URL(request.url).pathname === "/_internal/oauth/admin-client"
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 5_000));
+            return Response.json({
+              ...adminClient,
+              redirectUri: `${origin}/auth/callback`,
+              resource: origin,
+            });
+          }
+          return Response.json({ redirect: true, url: "/api/auth/login" });
+        },
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { canonicalHost },
+    );
+
+    vi.useFakeTimers();
+    try {
+      const pending = app.request(`${origin}/api/auth/admin/authorize`);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const response = await pending;
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(`${origin}/api/auth/login`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("times out a stalled admin-client lookup before creating a transaction", async () => {
     const authFetch = vi.fn(() => new Promise<Response>(() => {}));
@@ -870,14 +911,17 @@ describe("admin OAuth bridge", () => {
       const authorize = await f.app.request(
         `${canonicalOrigin}/api/auth/admin/authorize?${search}`,
       );
-      const state = new URL(authorize.headers.get("location")!).searchParams.get(
-        "state",
-      );
+      const state = new URL(
+        authorize.headers.get("location")!,
+      ).searchParams.get("state");
       const failure = await f.app.request(
         `${canonicalOrigin}/api/auth/admin/callback`,
         {
           method: "POST",
-          headers: { "content-type": "application/json", origin: canonicalOrigin },
+          headers: {
+            "content-type": "application/json",
+            origin: canonicalOrigin,
+          },
           body: JSON.stringify({ authorizationFailed: true, state }),
         },
       );

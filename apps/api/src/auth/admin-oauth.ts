@@ -41,6 +41,9 @@ const transactionLifetimeMilliseconds = 5 * 60 * 1000;
 const transactionRecoveryMilliseconds = 5 * 60 * 1000;
 const authProviderTimeoutMilliseconds = 10_000;
 const authClientLookupTimeoutMilliseconds = 4_000;
+const branchPreviewAuthClientLookupTimeoutMilliseconds = 8_000;
+const branchPreviewHostname =
+  /^savia-preview-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/;
 const refreshCookieName = "savia.admin_refresh_token";
 const refreshCookiePath = "/api/auth/admin";
 const refreshTokenLifetimeSeconds = 30 * 24 * 60 * 60;
@@ -350,13 +353,14 @@ function validClient(value: unknown): value is AdminOAuthClient {
 
 async function adminClient(
   service: AuthService | undefined,
+  timeoutMilliseconds: number,
 ): Promise<AdminOAuthClient | undefined> {
   if (!service) return undefined;
   const result = await requestAuthJson(
     service,
     "https://savia-auth.internal/_internal/oauth/admin-client",
     undefined,
-    authClientLookupTimeoutMilliseconds,
+    timeoutMilliseconds,
   );
   return result?.response.ok && validClient(result.payload)
     ? result.payload
@@ -603,6 +607,13 @@ export function registerAdminOAuthRoutes(
   service?: AuthService,
   canonicalHost: string = DEFAULT_CANONICAL_HOST,
 ): void {
+  const getAdminClient = () =>
+    adminClient(
+      service,
+      branchPreviewHostname.test(canonicalHost)
+        ? branchPreviewAuthClientLookupTimeoutMilliseconds
+        : authClientLookupTimeoutMilliseconds,
+    );
   const cors = (origin: string | null, client: AdminOAuthClient) =>
     corsHeaders(origin, client, canonicalHost);
   const cookieDomain = (url: string) =>
@@ -691,7 +702,7 @@ export function registerAdminOAuthRoutes(
         503,
       );
     let phaseStarted = performance.now();
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     const clientDuration = performance.now() - phaseStarted;
     if (!client)
       return error(
@@ -777,7 +788,7 @@ export function registerAdminOAuthRoutes(
   });
 
   app.options("/api/auth/admin/callback", async (context) => {
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client)
       return error(
         "AUTHENTICATION_UNAVAILABLE",
@@ -791,7 +802,7 @@ export function registerAdminOAuthRoutes(
   });
 
   app.options("/api/auth/admin/refresh", async (context) => {
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client)
       return error(
         "AUTHENTICATION_UNAVAILABLE",
@@ -805,7 +816,7 @@ export function registerAdminOAuthRoutes(
   });
 
   app.options("/api/auth/admin/logout", async (context) => {
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client)
       return error(
         "AUTHENTICATION_UNAVAILABLE",
@@ -819,7 +830,7 @@ export function registerAdminOAuthRoutes(
   });
 
   app.post("/api/auth/admin/callback", async (context) => {
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client)
       return error(
         "AUTHENTICATION_UNAVAILABLE",
@@ -1026,7 +1037,7 @@ export function registerAdminOAuthRoutes(
             return { tokenHash, record };
           })()
         : null;
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client) {
       await earlySessionLookup?.catch(() => undefined);
       return error(
@@ -1182,7 +1193,7 @@ export function registerAdminOAuthRoutes(
   });
 
   app.post("/api/auth/admin/logout", async (context) => {
-    const client = await adminClient(service);
+    const client = await getAdminClient();
     if (!client)
       return error(
         "AUTHENTICATION_UNAVAILABLE",

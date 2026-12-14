@@ -34,6 +34,7 @@ export function workerConfig(
       ...base,
       name: names.workers.auth,
       main: resolve(workspaceRoot, "apps/auth/src/index.ts"),
+      version_metadata: { binding: "SAVIA_BRANCH_AUTH_VERSION" },
       compatibility_flags: ["nodejs_compat"],
       ...(identityReady
         ? {

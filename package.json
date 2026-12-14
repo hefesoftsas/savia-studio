@@ -10,6 +10,7 @@
     "test:e2e:mcp": "node scripts/mcp-e2e.mjs",
     "test:e2e:mcp:runner": "node --test scripts/mcp-e2e.test.mjs",
     "dev": "sh scripts/dev-local.sh",
+    "dev:preview": "pnpm --filter @savia/admin run dev:preview",
     "deploy:preview": "node scripts/preview-update.mjs",
     "dev:mail": "docker compose up -d mailpit",
     "legacy:postgres": "docker compose --profile legacy-source up -d postgres",
