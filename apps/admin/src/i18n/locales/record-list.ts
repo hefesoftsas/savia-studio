@@ -792,4 +792,6 @@ export const recordListMessages = {
     "No icons match “%{p0}”.",
     "Nenhum ícone corresponde a “%{p0}”.",
   ],
+  Editar: ["Editar", "Edit", "Editar"],
+  "Editar %{p0}": ["Editar %{p0}", "Edit %{p0}", "Editar %{p0}"],
 } as const satisfies MessageCatalog;

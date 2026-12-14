@@ -19,7 +19,12 @@ export async function localRecordLinks(
       { status: 403 },
     );
   const metadata = await store.db.collections.get(collection);
-  if (!metadata || metadata.capability === "remote") return network(path, init);
+  if (
+    !metadata ||
+    metadata.capability === "remote" ||
+    metadata.object.config.studio?.requestPage?.crud
+  )
+    return network(path, init);
   const policyIdentity = (await store.db.syncState.get("$policy"))
     ?.policyIdentity;
   const collectionState = JSON.stringify(metadata);

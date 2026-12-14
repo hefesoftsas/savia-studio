@@ -3263,6 +3263,77 @@ export const studioMessages = {
     "Inspect an MCP tool to get its fields.",
     "Inspecione uma ferramenta MCP para obter seus campos.",
   ],
+  "Flujos de Savia request": [
+    "Flujos de Savia request",
+    "Savia Request flows",
+    "Fluxos do Savia Request",
+  ],
+  "Selecciona los flows CRUD de esta pantalla.": [
+    "Selecciona los flows CRUD de esta pantalla.",
+    "Choose the CRUD flows for this screen.",
+    "Selecione os fluxos CRUD desta tela.",
+  ],
+  "Campos de Savia Request": [
+    "Campos de Savia Request",
+    "Savia Request fields",
+    "Campos do Savia Request",
+  ],
+  "Actualizar campos desde Listar": [
+    "Actualizar campos desde Listar",
+    "Refresh fields from List",
+    "Atualizar campos de Listar",
+  ],
+  "Actualizando campos…": [
+    "Actualizando campos…",
+    "Refreshing fields…",
+    "Atualizando campos…",
+  ],
+  "Usar JSON o esquema": [
+    "Usar JSON o esquema",
+    "Use JSON or schema",
+    "Usar JSON ou esquema",
+  ],
+  "Respuesta JSON o esquema de Listar": [
+    "Respuesta JSON o esquema de Listar",
+    "List response JSON or schema",
+    "JSON ou esquema da resposta de Listar",
+  ],
+  "Detectar campos": ["Detectar campos", "Detect fields", "Detectar campos"],
+  "Campos actualizados. Publica para aplicar los cambios.": [
+    "Campos actualizados. Publica para aplicar los cambios.",
+    "Fields updated. Publish to apply the changes.",
+    "Campos atualizados. Publique para aplicar as alterações.",
+  ],
+  "Los campos de Listar ya están actualizados.": [
+    "Los campos de Listar ya están actualizados.",
+    "List fields are already up to date.",
+    "Os campos de Listar já estão atualizados.",
+  ],
+  "Listar requiere datos de entrada. Usa su respuesta JSON o su esquema.": [
+    "Listar requiere datos de entrada. Usa su respuesta JSON o su esquema.",
+    "List requires input. Use its response JSON or schema.",
+    "Listar requer dados de entrada. Use o JSON ou esquema da resposta.",
+  ],
+  "No se pudieron actualizar los campos de Listar.": [
+    "No se pudieron actualizar los campos de Listar.",
+    "Could not refresh fields from List.",
+    "Não foi possível atualizar os campos de Listar.",
+  ],
+  "Listar no devolvió registros. Usa una respuesta JSON o un esquema.": [
+    "Listar no devolvió registros. Usa una respuesta JSON o un esquema.",
+    "List returned no records. Use response JSON or a schema.",
+    "Listar não retornou registros. Use o JSON da resposta ou um esquema.",
+  ],
+  "Mostrar en el listado": [
+    "Mostrar en el listado",
+    "Show in list",
+    "Mostrar na lista",
+  ],
+  "Savia usa este identificador para editar y eliminar.": [
+    "Savia usa este identificador para editar y eliminar.",
+    "Savia uses this identifier to edit and delete records.",
+    "O Savia usa este identificador para editar e excluir.",
+  ],
   "requestFields mapea campos de Studio a parámetros del API. responseFields usa rutas JSON como /nombre. dataPointer localiza los registros, idPointer su identificador e idBodyField el parámetro de ID en comandos sin {id} en la ruta. pageParameter, sizeParameter y searchParameter nombran los parámetros de consulta.":
     [
       "requestFields mapea campos de Studio a parámetros del API. responseFields usa rutas JSON como /nombre. dataPointer localiza los registros, idPointer su identificador e idBodyField el parámetro de ID en comandos sin {id} en la ruta. pageParameter, sizeParameter y searchParameter nombran los parámetros de consulta.",

@@ -19,6 +19,10 @@ import {
 } from "./designer-field-dnd";
 import { RequestActionsEditor } from "./request-actions-editor";
 import {
+  importRequestCrudDefinition,
+  importRequestCrudFields,
+  requestCrudResponseDefinition,
+  requestCrudRows,
   requestPageSchema,
   type RequestPageConfig,
 } from "@savia/studio-shared/request-page";
@@ -69,7 +73,10 @@ import { StudioHelpTooltip } from "./studio-help-tooltip";
 import { usePropertyPanelFilter } from "./use-property-panel-filter";
 import { propertySearchTerms } from "@savia/studio-shared/property-panel-search";
 import { LookupActions } from "./lookup-actions";
-import { executeRequestPageAction } from "./request-page-api";
+import {
+  executeRequestPageAction,
+  requestCrudCatalog,
+} from "./request-page-api";
 import WizardDesigner from "./wizard-designer";
 import { serviceCredentialsHref } from "./service-credentials";
 import { RuleEditor, parseValue } from "./rule-editor";
@@ -215,10 +222,12 @@ function Properties({
   objectName,
   studio,
   setStudio,
+  requestColumnsKnown,
 }: {
   objectName: string;
   studio: Studio;
   setStudio: (studio: Studio) => void;
+  requestColumnsKnown: boolean;
 }) {
   const t = useMessages(studioMessages);
   const locale = useAppLocale();
@@ -252,6 +261,50 @@ function Properties({
     );
   const field = selectedField;
   const config = field.config ?? {};
+  const crud = studio.requestPage?.crud;
+  if (crud) {
+    const isColumn =
+      !requestColumnsKnown || Object.hasOwn(crud.responseFields ?? {}, id);
+    return (
+      <aside className="studio-properties" key={id}>
+        <div className="studio-properties-header">
+          <div className="studio-properties-heading">
+            <h3>{t("Propiedades del campo")}</h3>
+            <span className="studio-properties-field-badge">
+              {fieldTypeLabel(field.type, locale)}
+            </span>
+          </div>
+        </div>
+        <div className="studio-properties-body">
+          <Control label={t("Etiqueta")}>
+            <LocalizedFieldLabelEditor
+              field={field}
+              onChange={({ label, labels }) =>
+                updateField(id, { label, labels })
+              }
+            />
+          </Control>
+          {isColumn && (
+            <Flag
+              label={t("Mostrar en el listado")}
+              value={config.requestListHidden !== true && !field.hidden}
+              onChange={(visible) =>
+                updateField(id, {
+                  config: { ...config, requestListHidden: !visible },
+                  ...(visible && field.hidden ? { hidden: false } : {}),
+                })
+              }
+            />
+          )}
+          {id === crud.idField && (
+            <p className="studio-field-help">
+              {t("Savia usa este identificador para editar y eliminar.")}
+            </p>
+          )}
+        </div>
+      </aside>
+    );
+  }
   const addressAutocomplete =
     typeof config.addressAutocomplete === "object" && config.addressAutocomplete
       ? (config.addressAutocomplete as {
@@ -1707,6 +1760,9 @@ function Editor({
   const [drop, setDrop] = useState<string[]>([]);
   const [newFieldId, setNewFieldId] = useState("");
   const [paletteSearch, setPaletteSearch] = useState("");
+  const [requestDefinition, setRequestDefinition] = useState("");
+  const [readingRequestFields, setReadingRequestFields] = useState(false);
+  const [requestFieldsNotice, setRequestFieldsNotice] = useState("");
   const versions = useQuery({
     queryKey: [
       "object-versions",
@@ -1718,18 +1774,34 @@ function Editor({
       request(`/objects/${object.name}/versions`, "GET", undefined, { signal }),
     enabled: mode === "versions",
   });
-  const config = useMemo(
-    () => ({
+  const config = useMemo(() => {
+    const page = studio.requestPage;
+    const crud = page?.crud;
+    const { saviaRequestDraftColumns, ...settings } =
+      state.settings as typeof state.settings & {
+        saviaRequestDraftColumns?: Record<string, string>;
+      };
+    const responseFields = saviaRequestDraftColumns ?? crud?.responseFields;
+    return {
       ...object.config,
       version: 2 as const,
       fields: state.fields,
       fieldOrder: state.fieldOrder,
-      settings: state.settings,
-      studio,
-    }),
-    [object.config, state.fields, state.fieldOrder, state.settings, studio],
-  );
+      settings,
+      ...(saviaRequestDraftColumns
+        ? { requestResponseColumnsKnown: true }
+        : {}),
+      studio:
+        page && crud && responseFields
+          ? {
+              ...studio,
+              requestPage: { ...page, crud: { ...crud, responseFields } },
+            }
+          : studio,
+    };
+  }, [object.config, state.fields, state.fieldOrder, state.settings, studio]);
   const draft = useMemo(() => ({ ...object, config }), [object, config]);
+  const crud = config.studio.requestPage?.crud;
   const removed = Object.keys(object.config.fields).filter(
     (n) => !state.fields[n],
   );
@@ -1748,6 +1820,109 @@ function Editor({
     () => filterPaletteFieldTypes(palette, paletteSearch),
     [paletteSearch, locale],
   );
+  function applyRequestFields(current: StudioObject, next: StudioObject) {
+    const before =
+      current.config.studio?.requestPage?.crud?.responseFields ?? {};
+    const after = next.config.studio?.requestPage?.crud?.responseFields ?? {};
+    const changed =
+      current.config.requestResponseColumnsKnown !== true ||
+      JSON.stringify(after) !== JSON.stringify(before) ||
+      JSON.stringify(next.config.fields) !==
+        JSON.stringify(current.config.fields);
+    const nextPage = next.config.studio?.requestPage;
+    if (changed && nextPage) {
+      importConfig({
+        ...next.config,
+        version: 2,
+        settings: {
+          ...next.config.settings,
+          saviaRequestDraftColumns: after,
+        } as typeof next.config.settings & {
+          saviaRequestDraftColumns?: Record<string, string>;
+        },
+      });
+      setRequestDefinition("");
+    }
+    setRequestFieldsNotice(
+      changed
+        ? t("Campos actualizados. Publica para aplicar los cambios.")
+        : t("Los campos de Listar ya están actualizados."),
+    );
+  }
+  async function refreshRequestFields(source: "list" | "json") {
+    if (!crud || readingRequestFields) return;
+    setError("");
+    setRequestFieldsNotice("");
+    setReadingRequestFields(true);
+    try {
+      if (source === "json") {
+        const parsed = JSON.parse(requestDefinition);
+        const current = draft;
+        applyRequestFields(
+          current,
+          parsed &&
+            !Array.isArray(parsed) &&
+            (parsed.type === "array" || parsed.properties || parsed.$ref)
+            ? importRequestCrudDefinition(current, parsed)
+            : importRequestCrudFields(current, requestCrudRows(parsed, crud)),
+        );
+        return;
+      }
+      const catalog = await requestCrudCatalog();
+      const definition = requestCrudResponseDefinition(
+        catalog as Record<string, unknown>,
+        crud,
+      );
+      if (definition) {
+        applyRequestFields(
+          draft,
+          importRequestCrudDefinition(draft, definition),
+        );
+        return;
+      }
+      const action = config.studio.requestPage?.actions.find(
+        ({ id }) => id === crud.list,
+      );
+      if (!action || Object.keys(action.input).length) {
+        setRequestFieldsNotice(
+          t(
+            "Listar requiere datos de entrada. Usa su respuesta JSON o su esquema.",
+          ),
+        );
+        return;
+      }
+      const run = await executeRequestPageAction(
+        object.name,
+        action,
+        {},
+        "live",
+      );
+      if (run.status !== "complete" || run.result?.status !== "success") {
+        throw new Error(
+          run.error ||
+            run.result?.errors?.[0]?.message ||
+            t("No se pudieron actualizar los campos de Listar."),
+        );
+      }
+      const rows = requestCrudRows(run.result.data, {
+        ...crud,
+        rowsPointer: "",
+      });
+      if (!rows.length) {
+        setRequestFieldsNotice(
+          t(
+            "Listar no devolvió registros. Usa una respuesta JSON o un esquema.",
+          ),
+        );
+        return;
+      }
+      applyRequestFields(draft, importRequestCrudFields(draft, rows));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setReadingRequestFields(false);
+    }
+  }
   function addPaletteType(type: string) {
     const resolved = resolvePaletteFieldId(
       newFieldId,
@@ -2112,70 +2287,121 @@ function Editor({
           </Button>
           <div className="dfd-root crm-designer" onClickCapture={canvasCopy}>
             <div className="dfd-body">
-              <div className="dfd-palette">
-                <h3 className="dfd-palette-title">{t("Agregar campo")}</h3>
-                <PaletteTypeSearch
-                  query={paletteSearch}
-                  onQueryChange={setPaletteSearch}
-                />
-                <details className="palette-new-field-id">
-                  <summary className="palette-new-field-id-summary">
-                    <span>{t("Identificador")}</span>
-                    <StudioHelpTooltip label={t("Identificador al agregar")}>
-                      {t(
-                        "Opcional. Déjalo vacío para generar uno automático al agregar el campo.",
-                      )}
-                    </StudioHelpTooltip>
-                  </summary>
-                  <Control
-                    label={t("Identificador personalizado")}
-                    help={t("Vacío = automático. Minúsculas, números y _.")}
-                  >
-                    <Input
-                      value={newFieldId}
-                      placeholder="mi_campo"
-                      onChange={(e) => {
-                        setNewFieldId(e.target.value);
-                        if (error) setError("");
-                      }}
-                    />
-                  </Control>
-                </details>
-                {!filteredPalette.length ? (
-                  <p className="palette-type-search-empty" role="status">
-                    {t("Sin tipos coincidentes para «")}
-                    {paletteSearch.trim()}».
-                  </p>
-                ) : null}
-                {filteredPalette.map(({ type, label, icon: Icon }) => (
-                  <button
-                    className="palette-field"
-                    key={type}
+              {crud ? (
+                <section
+                  className="designer-request-source"
+                  aria-label={t("Campos de Savia Request")}
+                >
+                  <h3 className="designer-request-source-title">
+                    {t("Campos de Savia Request")}
+                  </h3>
+                  <Button
                     type="button"
-                    data-palette-type={type}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(designerPaletteDragType, type);
-                      e.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onClick={() => addPaletteType(type)}
+                    variant="outline"
+                    className="designer-request-refresh min-h-11"
+                    disabled={busy || readingRequestFields}
+                    onClick={() => void refreshRequestFields("list")}
                   >
-                    <span className="palette-field-icon" aria-hidden="true">
-                      <Icon size={15} />
-                    </span>
-                    {label}
-                  </button>
-                ))}
-              </div>
+                    {readingRequestFields
+                      ? t("Actualizando campos…")
+                      : t("Actualizar campos desde Listar")}
+                  </Button>
+                  <details className="designer-request-json">
+                    <summary>{t("Usar JSON o esquema")}</summary>
+                    <Textarea
+                      aria-label={t("Respuesta JSON o esquema de Listar")}
+                      value={requestDefinition}
+                      onChange={(event) =>
+                        setRequestDefinition(event.target.value)
+                      }
+                      rows={4}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={
+                        busy ||
+                        readingRequestFields ||
+                        !requestDefinition.trim()
+                      }
+                      onClick={() => void refreshRequestFields("json")}
+                    >
+                      {t("Detectar campos")}
+                    </Button>
+                  </details>
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {requestFieldsNotice}
+                  </p>
+                </section>
+              ) : (
+                <div className="dfd-palette">
+                  <h3 className="dfd-palette-title">{t("Agregar campo")}</h3>
+                  <PaletteTypeSearch
+                    query={paletteSearch}
+                    onQueryChange={setPaletteSearch}
+                  />
+                  <details className="palette-new-field-id">
+                    <summary className="palette-new-field-id-summary">
+                      <span>{t("Identificador")}</span>
+                      <StudioHelpTooltip label={t("Identificador al agregar")}>
+                        {t(
+                          "Opcional. Déjalo vacío para generar uno automático al agregar el campo.",
+                        )}
+                      </StudioHelpTooltip>
+                    </summary>
+                    <Control
+                      label={t("Identificador personalizado")}
+                      help={t("Vacío = automático. Minúsculas, números y _.")}
+                    >
+                      <Input
+                        value={newFieldId}
+                        placeholder="mi_campo"
+                        onChange={(e) => {
+                          setNewFieldId(e.target.value);
+                          if (error) setError("");
+                        }}
+                      />
+                    </Control>
+                  </details>
+                  {!filteredPalette.length ? (
+                    <p className="palette-type-search-empty" role="status">
+                      {t("Sin tipos coincidentes para «")}
+                      {paletteSearch.trim()}».
+                    </p>
+                  ) : null}
+                  {filteredPalette.map(({ type, label, icon: Icon }) => (
+                    <button
+                      className="palette-field"
+                      key={type}
+                      type="button"
+                      data-palette-type={type}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(designerPaletteDragType, type);
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                      onClick={() => addPaletteType(type)}
+                    >
+                      <span className="palette-field-icon" aria-hidden="true">
+                        <Icon size={15} />
+                      </span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <GroupedDesignerCanvas
                 sections={studio.sections}
-                requestPage={studio.requestPage}
-                onPaletteDrop={addPaletteField}
+                requestPage={config.studio.requestPage}
+                onPaletteDrop={crud ? undefined : addPaletteField}
               />
               <Properties
                 objectName={object.name}
-                studio={studio}
+                studio={config.studio}
                 setStudio={setStudio}
+                requestColumnsKnown={
+                  config.requestResponseColumnsKnown === true
+                }
               />
             </div>
           </div>

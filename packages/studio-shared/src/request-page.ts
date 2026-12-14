@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { StudioObject } from "./metadata";
+import { reservedRecordFields } from "./record-runtime";
 import { fieldLabelsSchema, resolveFieldLabel } from "./field-labels";
-import { materializeSchema } from "./json-schema";
+import { materializeSchema, type SchemaNode } from "./json-schema";
 import {
   isLookupIconId,
   lookupIconLabel,
@@ -198,6 +199,71 @@ export function reorderResultColumns(
 export function isValidResultColumnPointer(value: string): boolean {
   return resultColumnPointerSchema.safeParse(value).success;
 }
+export const requestCrudRoles = ["list", "create", "update", "delete"] as const;
+export type RequestCrudRole = (typeof requestCrudRoles)[number];
+const requestCrudFlowId = z.string().regex(/^[a-z0-9-]{1,80}$/);
+export const requestCrudSchema = z
+  .object({
+    list: requestCrudFlowId,
+    create: requestCrudFlowId,
+    update: requestCrudFlowId,
+    delete: requestCrudFlowId,
+    idField: fieldId.refine((field) => !reservedRecordFields.has(field), {
+      message: "El campo ID de Savia está reservado.",
+    }),
+    rowIdKey: z.string().min(1).max(150),
+    responseFields: z.record(fieldId, z.string().min(1)).optional(),
+    rowsPointer: z
+      .string()
+      .max(256)
+      .regex(/^(?:\/(?:[^~\/]|~[01])*)*$/),
+  })
+  .strict()
+  .refine(
+    (crud) => new Set(requestCrudRoles.map((role) => crud[role])).size === 4,
+    {
+      message: "Selecciona un flow distinto para cada acción.",
+    },
+  );
+export type RequestCrudConfig = z.infer<typeof requestCrudSchema>;
+
+export function requestCrudRows(raw: unknown, crud: RequestCrudConfig) {
+  let list = raw;
+  for (const segment of crud.rowsPointer.split("/").slice(1)) {
+    const key = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+    list =
+      list !== null && typeof list === "object" && Object.hasOwn(list, key)
+        ? (list as Record<string, unknown>)[key]
+        : undefined;
+  }
+  if (!Array.isArray(list))
+    throw new Error(
+      "Listar debe devolver un arreglo de registros en la ruta configurada.",
+    );
+  const seen = new Set<string>();
+  return list.map((value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Listar debe devolver objetos.");
+    const row = value as Record<string, unknown>;
+    const id = Object.hasOwn(row, crud.rowIdKey)
+      ? row[crud.rowIdKey]
+      : undefined;
+    if (
+      (typeof id !== "string" && typeof id !== "number") ||
+      (typeof id === "number" && !Number.isSafeInteger(id)) ||
+      String(id).length === 0 ||
+      String(id).trim() !== String(id) ||
+      seen.has(String(id))
+    ) {
+      throw new Error(
+        "Cada registro necesita un identificador único y válido.",
+      );
+    }
+    seen.add(String(id));
+    return row;
+  });
+}
+
 export const requestPageSchema = z
   .object({
     version: z.literal(1),
@@ -213,11 +279,38 @@ export const requestPageSchema = z
       .optional(),
     submitLabel: z.string().min(1).max(80).default("Ejecutar"),
     actions: z.array(requestActionSchema).min(1).max(20),
+    crud: requestCrudSchema.optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
     if (new Set(value.actions.map((a) => a.id)).size !== value.actions.length)
       ctx.addIssue({ code: "custom", message: "No repitas una operación." });
+    const crud = value.crud;
+    if (crud) {
+      for (const role of requestCrudRoles) {
+        const action = value.actions.find(
+          (candidate) =>
+            candidate.id === crud[role] && candidate.kind === "submit",
+        );
+        if (!action) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["crud", role],
+            message: "Selecciona un flow válido para esta acción.",
+          });
+        } else if (
+          (role === "update" || role === "delete") &&
+          !Object.values(action.input).includes(crud.idField)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["crud", "idField"],
+            message:
+              "Editar y Eliminar deben recibir el identificador del registro.",
+          });
+        }
+      }
+    }
     if (!value.actions.some((a) => a.kind === "submit"))
       ctx.addIssue({
         code: "custom",
@@ -366,6 +459,194 @@ export const requestFieldName = (key: string) =>
     .replace(/[^a-zA-Z0-9_]/g, "_")
     .toLowerCase();
 
+/** Add response properties as ordinary Studio fields and retain their original JSON keys. */
+export function importRequestCrudFields(
+  object: StudioObject,
+  rows: Record<string, unknown>[],
+): StudioObject {
+  const kinds = new Map<string, Set<string>>();
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row)) {
+      const types = kinds.get(key) ?? new Set<string>();
+      if (value != null) types.add(typeof value);
+      kinds.set(key, types);
+    }
+  }
+  return bindRequestCrudColumns(
+    object,
+    new Map([...kinds].map(([key, types]) => [key, { type: [...types] }])),
+  );
+}
+
+function responseProperties(schema: SchemaNode, rowsPointer: string) {
+  let list = schema;
+  for (const segment of rowsPointer.split("/").slice(1)) {
+    const key = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+    list =
+      list?.properties?.[key] ?? (/^\d+$/.test(key) ? list?.items : undefined);
+  }
+  return list?.items?.properties as Record<string, SchemaNode> | undefined;
+}
+
+export function importRequestCrudDefinition(
+  object: StudioObject,
+  definition: SchemaNode,
+): StudioObject {
+  const crud = object.config.studio?.requestPage?.crud;
+  if (!crud) return object;
+  const schema = materializeSchema(definition, definition);
+  const properties = responseProperties(schema, crud.rowsPointer);
+  if (!properties || !Object.hasOwn(properties, crud.rowIdKey))
+    throw new Error(
+      "El esquema de Listar debe definir las filas y su identificador.",
+    );
+  return bindRequestCrudColumns(
+    object,
+    new Map(Object.entries(properties)),
+    true,
+  );
+}
+
+export function requestCrudResponseDefinition(
+  document: SchemaNode,
+  crud: RequestCrudConfig,
+): SchemaNode | undefined {
+  const operation = document.paths?.[`/api/flows/${crud.list}/runs`]?.post;
+  for (const [status, response] of Object.entries<SchemaNode>(
+    operation?.responses ?? {},
+  )) {
+    const schema = response.content?.["application/json"]?.schema;
+    if (!status.startsWith("2") || !schema) continue;
+    const responseSchema = materializeSchema(document, schema);
+    const payload =
+      responseSchema.properties?.result?.properties?.data ??
+      responseSchema.properties?.result ??
+      responseSchema;
+    const properties = responseProperties(payload, crud.rowsPointer);
+    if (properties && Object.hasOwn(properties, crud.rowIdKey)) return payload;
+  }
+}
+
+function requestColumnType(schema: SchemaNode) {
+  const types = new Set(
+    (Array.isArray(schema.type) ? schema.type : [schema.type]).filter(
+      (type) => type !== "null",
+    ),
+  );
+  if (types.size !== 1) return "Textbox";
+  if (types.has("boolean")) return "Toggle";
+  if (types.has("number") || types.has("integer")) return "Number";
+  if (schema.format === "date") return "DateControl";
+  if (schema.format === "email") return "Email";
+  if (schema.format === "uri") return "Url";
+  return "Textbox";
+}
+
+function bindRequestCrudColumns(
+  object: StudioObject,
+  properties: Map<string, SchemaNode>,
+  authoritative = false,
+): StudioObject {
+  const studio = object.config.studio;
+  const page = studio?.requestPage;
+  const crud = page?.crud;
+  if (!page || !crud) return object;
+
+  const fields = { ...object.config.fields };
+  const order = [...(object.config.fieldOrder ?? Object.keys(fields))];
+  const responseFields = new Map(Object.entries(crud.responseFields ?? {}));
+  const mappedFields = new Map(
+    [...responseFields].map(([field, key]) => [key, field]),
+  );
+  if (authoritative) {
+    for (const [field, key] of responseFields) {
+      if (!properties.has(key)) responseFields.delete(field);
+    }
+  }
+
+  const actionFields = new Map(
+    page.actions
+      .filter(
+        (action) => action.id === crud.update || action.id === crud.create,
+      )
+      .flatMap((action) => Object.entries(action.input)),
+  );
+  const boundInputs = new Set(
+    page.actions.flatMap((action) => Object.values(action.input)),
+  );
+  const orderedKeys = [...properties.keys()]
+    .filter((key) => key && (authoritative || !mappedFields.has(key)))
+    .sort((a, b) => {
+      const rank = (key: string) =>
+        key === crud.rowIdKey ? 0 : Object.hasOwn(fields, key) ? 1 : 2;
+      return rank(a) - rank(b);
+    });
+  for (const key of orderedKeys) {
+    const schema = properties.get(key)!;
+    const normalized = requestFieldName(key);
+    const mapped = mappedFields.get(key);
+    let name =
+      mapped ??
+      (key === crud.rowIdKey
+        ? crud.idField
+        : (actionFields.get(key) ??
+          (Object.hasOwn(fields, normalized) && !responseFields.has(normalized)
+            ? normalized
+            : undefined)));
+    if (!name || (responseFields.has(name) && name !== mapped)) {
+      const base = (
+        reservedRecordFields.has(normalized)
+          ? `request_${normalized}`
+          : /^[a-z]/.test(normalized)
+            ? normalized
+            : `field_${normalized}`
+      ).slice(0, 48);
+      name = base;
+      for (let suffix = 2; name in fields; suffix++) {
+        const ending = `_${suffix}`;
+        name = base.slice(0, 48 - ending.length) + ending;
+      }
+    }
+    const type = requestColumnType(schema);
+    if (!Object.hasOwn(fields, name)) {
+      fields[name] = {
+        label: (typeof schema.title === "string" ? schema.title : key).slice(
+          0,
+          150,
+        ),
+        type,
+        readOnly: true,
+      };
+      order.push(name);
+    } else if (
+      authoritative &&
+      !boundInputs.has(name) &&
+      fields[name].readOnly &&
+      fields[name].type !== type
+    ) {
+      fields[name] = { ...fields[name], type };
+    }
+    responseFields.set(name, key);
+  }
+
+  return {
+    ...object,
+    config: {
+      ...object.config,
+      fields,
+      fieldOrder: order,
+      requestResponseColumnsKnown: true,
+      studio: {
+        ...studio,
+        requestPage: {
+          ...page,
+          crud: { ...crud, responseFields: Object.fromEntries(responseFields) },
+        },
+      },
+    },
+  };
+}
+
 /** Generate real CRM metadata from the operation contracts, never from sample values. */
 export function generateRequestPage(
   document: unknown,
@@ -374,25 +655,45 @@ export function generateRequestPage(
     label: string;
     operationIds: string[];
     lookupIds?: string[];
+    crud?: RequestCrudConfig;
   },
 ): StudioObject {
   const operations = requestOperations(document);
   const fields: StudioObject["config"]["fields"] = {};
   const sections = new Map<string, string>();
-  const selected = options.operationIds.map((id) => {
+  const crud = options.crud ? requestCrudSchema.parse(options.crud) : undefined;
+  const ids = crud
+    ? requestCrudRoles.map((role) => crud[role])
+    : options.operationIds;
+  const selected = ids.map((id) => {
     const operation = operations.find((o) => o.id === id);
     if (!operation) throw new Error(`Operación no disponible: ${id}`);
     return operation;
   });
   const actions: RequestAction[] = selected.map((operation) => {
     const input: Record<string, string> = {};
+    const rowAction =
+      crud && (crud.update === operation.id || crud.delete === operation.id);
+    const fieldsForAction = Object.keys(operation.input).map(requestFieldName);
     for (const [key, schema] of Object.entries(operation.input)) {
-      const name = requestFieldName(key);
+      const ui = schema["x-savia-field"] ?? {};
+      const normalizedName = requestFieldName(key);
+      const fieldName =
+        rowAction &&
+        normalizedName === "id" &&
+        !fieldsForAction.includes(crud.idField)
+          ? crud.idField
+          : crud && ui.bind
+            ? requestFieldName(ui.bind)
+            : normalizedName;
+      const name =
+        crud && reservedRecordFields.has(fieldName)
+          ? `request_${fieldName}`
+          : fieldName;
       fieldId.parse(name);
       if (Object.values(input).includes(name))
         throw new Error("Dos entradas producen el mismo campo: " + name);
       input[key] = name;
-      const ui = schema["x-savia-field"] ?? {};
       const type =
         ui.type ??
         (schema.contentSchema
@@ -439,12 +740,14 @@ export function generateRequestPage(
       };
       if (
         fields[name] &&
-        JSON.stringify(fields[name]) !== JSON.stringify(definition)
+        (crud
+          ? fields[name].type !== definition.type
+          : JSON.stringify(fields[name]) !== JSON.stringify(definition))
       )
         throw new Error(
           `Contratos incompatibles para ${key}. Genera páginas separadas.`,
         );
-      fields[name] = definition;
+      fields[name] ??= definition;
       if (ui.section) sections.set(ui.section, ui.sectionLabel ?? ui.section);
     }
     return {
@@ -484,11 +787,12 @@ export function generateRequestPage(
       output,
     });
   }
-  return {
+  const object: StudioObject = {
     name: options.name,
     label: options.label,
-    description:
-      "Completa el formulario y consulta los resultados de las operaciones seleccionadas.",
+    description: crud
+      ? "Consulta y administra registros mediante Savia request."
+      : "Completa el formulario y consulta los resultados de las operaciones seleccionadas.",
     config: {
       version: 2,
       fields,
@@ -515,10 +819,14 @@ export function generateRequestPage(
         requestPage: requestPageSchema.parse({
           version: 1,
           source: "savia-request",
-          submitLabel: "Cotizar",
+          submitLabel: crud ? "Guardar" : "Cotizar",
           actions,
+          ...(crud ? { crud } : {}),
         }),
       },
     },
   };
+  const definition =
+    crud && requestCrudResponseDefinition(document as SchemaNode, crud);
+  return definition ? importRequestCrudDefinition(object, definition) : object;
 }

@@ -95,11 +95,21 @@ export function GroupedDesignerCanvas({
     () => new Set(sections.map((section) => section.id)),
     [sections],
   );
+  const isRequestField = useMemo(() => {
+    if (!requestPage?.crud) return () => true;
+    const fields = new Set([
+      requestPage.crud.idField,
+      ...Object.keys(requestPage.crud.responseFields ?? {}),
+      ...requestPage.actions.flatMap((action) => Object.values(action.input)),
+    ]);
+    return (name: string) => fields.has(name);
+  }, [requestPage]);
 
   const groups = useMemo(() => {
     const hasUnassigned = state.fieldOrder.some((name) => {
       const field = state.fields[name];
       if (!field) return false;
+      if (!isRequestField(name)) return false;
       const section = field.config?.section;
       return typeof section !== "string" || !sectionIds.has(section);
     });
@@ -109,7 +119,7 @@ export function GroupedDesignerCanvas({
     }));
     if (!hasUnassigned) return base;
     return [...base, { id: "", label: t("Sin sección") }];
-  }, [sectionIds, sections, state.fieldOrder, state.fields, t]);
+  }, [sectionIds, sections, state.fieldOrder, state.fields, isRequestField, t]);
 
   const fieldsBySection = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -118,13 +128,14 @@ export function GroupedDesignerCanvas({
     for (const name of state.fieldOrder) {
       const field = state.fields[name];
       if (!field) continue;
+      if (!isRequestField(name)) continue;
       const resolved = resolvedSectionId(state.fields, name, sectionIds);
       const bucket = map.get(resolved);
       if (bucket) bucket.push(name);
       else map.get("")!.push(name);
     }
     return map;
-  }, [sectionIds, sections, state.fieldOrder, state.fields]);
+  }, [sectionIds, sections, state.fieldOrder, state.fields, isRequestField]);
 
   useEffect(() => {
     setOpenZones(new Set(groups.map((group) => zoneKey(group.id))));
@@ -580,32 +591,34 @@ export function GroupedDesignerCanvas({
                                 {fieldTypeMeta(field, labelLocale)}
                               </span>
                             </button>
-                            <div className="grouped-designer-field-actions">
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                className="size-7 shrink-0"
-                                aria-label={t("Duplicar %{v1}", {
-                                  v1: displayLabel,
-                                })}
-                                onClick={() => duplicateField(id)}
-                              >
-                                <Copy size={14} />
-                              </Button>
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                className="size-7 shrink-0"
-                                aria-label={t("Eliminar %{v1}", {
-                                  v1: displayLabel,
-                                })}
-                                onClick={() => removeField(id)}
-                              >
-                                <Trash2 size={14} />
-                              </Button>
-                            </div>
+                            {!requestPage?.crud && (
+                              <div className="grouped-designer-field-actions">
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7 shrink-0"
+                                  aria-label={t("Duplicar %{v1}", {
+                                    v1: displayLabel,
+                                  })}
+                                  onClick={() => duplicateField(id)}
+                                >
+                                  <Copy size={14} />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7 shrink-0"
+                                  aria-label={t("Eliminar %{v1}", {
+                                    v1: displayLabel,
+                                  })}
+                                  onClick={() => removeField(id)}
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              </div>
+                            )}
                             {(sources.length > 0 || queries.length > 0) && (
                               <div className="grouped-designer-field-notes">
                                 {sources.map((action) => {

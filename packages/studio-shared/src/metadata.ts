@@ -21,6 +21,7 @@ import {
   FORM_HTML_TYPE,
   R2_ATTACHMENT_TYPE,
   recordSurfaces,
+  reservedRecordFields,
   type RecordSurface,
   isStaticOptionField,
 } from "./record-runtime";
@@ -32,6 +33,7 @@ export {
   type RecordSurface,
   isStaticOptionField,
   usesNativeRecordStorage,
+  reservedRecordFields,
   MAX_BULK_RECORDS,
   fieldTextFormat,
   fieldEntries,
@@ -139,6 +141,7 @@ export type StudioObject = {
   config: IFormConfig & {
     studio?: StudioConfig;
     performance?: RecordPerformance;
+    requestResponseColumnsKnown?: boolean;
   };
   count?: number;
   version?: number;
@@ -167,16 +170,6 @@ export {
 export const identifier = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,47}$/, "Usa minúsculas, números y guion bajo.");
-export const reservedRecordFields: ReadonlySet<string> = new Set([
-  "id",
-  "created_at",
-  "updated_at",
-  "deleted_at",
-  "version",
-  "constructor",
-  "prototype",
-  "_version",
-]);
 export const supportedTypes = [
   "Textbox",
   "Textarea",
@@ -398,6 +391,7 @@ export const configSchema = z
     fieldOrder: z.array(z.union([identifier, z.literal("_id")])),
     studio: studio.optional(),
     performance: recordPerformanceSchema.optional(),
+    requestResponseColumnsKnown: z.boolean().optional(),
   })
   .passthrough()
   .superRefine((config, ctx) => {

@@ -354,6 +354,34 @@ export function registerStudioRoutes(
       actionExecutor,
       beforeInstall,
       saviaRequestService,
+      readRequestCollection: async (pageName, actionId) => {
+        const headers = new Headers({ "content-type": "application/json" });
+        for (const name of ["authorization", "cookie", "origin"])
+          if (c.req.header(name)) headers.set(name, c.req.header(name)!);
+        const response = await app.fetch(
+          new Request(new URL("/v1/request-pages/runs", url.origin), {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              id: crypto.randomUUID(),
+              tenantId,
+              pageName,
+              actionId,
+              mode: "live",
+              values: {},
+            }),
+          }),
+        );
+        if (!response.ok) {
+          const error = new Error(
+            "Request collection execution failed.",
+          ) as Error & { status: number };
+          error.status = response.status;
+          throw error;
+        }
+        const run = (await response.json()) as { result?: { data?: unknown } };
+        return run.result?.data;
+      },
     });
     await gateway.prepare();
     const syncMatch = /^\/api\/local-sync\/push\/([^/]+)$/.exec(path);

@@ -34,6 +34,12 @@ export async function requestPageApi<T>(
     transport,
   );
 }
+export function requestCrudCatalog(): Promise<unknown> {
+  const tenantId = getStudioRuntime().tenantId ?? 0;
+  return requestPageApi(
+    "/openapi.json?tenantId=" + encodeURIComponent(tenantId),
+  );
+}
 export async function executeRequestPageAction(
   pageName: string,
   action: RequestAction,

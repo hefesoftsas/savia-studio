@@ -1921,6 +1921,123 @@ export const automationMessages = {
     "Operations on form submission",
     "Operações ao enviar o formulário",
   ],
+  "Tipo de página": ["Tipo de página", "Page type", "Tipo de página"],
+  Formulario: ["Formulario", "Form", "Formulário"],
+  CRUD: ["CRUD", "CRUD", "CRUD"],
+  "Ejemplo de respuesta JSON": [
+    '[{"id": "1", "nombre": "Ejemplo"}]',
+    '[{"id": "1", "name": "Example"}]',
+    '[{"id": "1", "nome": "Exemplo"}]',
+  ],
+  "Ejemplo de ruta JSON Pointer": ["/data/items", "/data/items", "/data/items"],
+  "Usar una respuesta JSON": [
+    "Usar una respuesta JSON",
+    "Use a JSON response",
+    "Usar uma resposta JSON",
+  ],
+  "Detectar campos de Listar": [
+    "Detectar campos de Listar",
+    "Detect List fields",
+    "Detectar campos de Listar",
+  ],
+  "Listar devolvió una lista vacía. Usa una respuesta con al menos un registro.":
+    [
+      "Listar devolvió una lista vacía. Usa una respuesta con al menos un registro.",
+      "List returned an empty list. Use a response with at least one record.",
+      "Listar retornou uma lista vazia. Use uma resposta com pelo menos um registro.",
+    ],
+  "Campos detectados. Guarda la pantalla para agregarlos.": [
+    "Campos detectados. Guarda la pantalla para agregarlos.",
+    "Fields detected. Save the screen to add them.",
+    "Campos detectados. Salve a tela para adicioná-los.",
+  ],
+  "Acciones de la pantalla": [
+    "Acciones de la pantalla",
+    "Screen actions",
+    "Ações da tela",
+  ],
+  "Campos que se muestran": [
+    "Campos que se muestran",
+    "Displayed fields",
+    "Campos exibidos",
+  ],
+  "Flujo no disponible": [
+    "Flujo no disponible",
+    "Flow unavailable",
+    "Fluxo indisponível",
+  ],
+  "Puedes agregar los campos que devuelve Listar como columnas.": [
+    "Puedes agregar los campos que devuelve Listar como columnas.",
+    "You can add the fields returned by List as columns.",
+    "Você pode adicionar os campos retornados por Listar como colunas.",
+  ],
+  "Detectar desde el JSON": [
+    "Detectar desde el JSON",
+    "Detect from JSON",
+    "Detectar a partir do JSON",
+  ],
+  "Ajustes avanzados": [
+    "Ajustes avanzados",
+    "Advanced settings",
+    "Configurações avançadas",
+  ],
+  "Selecciona un registro con un identificador válido.": [
+    "Selecciona un registro con un identificador válido.",
+    "Select a record with a valid identifier.",
+    "Selecione um registro com um identificador válido.",
+  ],
+  "El espacio activo cambió.": [
+    "El espacio activo cambió.",
+    "The active workspace changed.",
+    "O espaço ativo mudou.",
+  ],
+  "Completa los dos identificadores en Ajustes avanzados.": [
+    "Completa los dos identificadores en Ajustes avanzados.",
+    "Fill in both identifiers under Advanced settings.",
+    "Preencha os dois identificadores em Configurações avançadas.",
+  ],
+  "%{value0} de %{value1} acciones conectadas": [
+    "%{value0} de %{value1} acciones conectadas",
+    "%{value0} of %{value1} actions connected",
+    "%{value0} de %{value1} ações conectadas",
+  ],
+  "Guardar cambios": ["Guardar cambios", "Save changes", "Salvar alterações"],
+  "Listar registros": ["Listar registros", "List records", "Listar registros"],
+  "Eliminar registro": [
+    "Eliminar registro",
+    "Delete record",
+    "Excluir registro",
+  ],
+  "Selecciona un flujo": [
+    "Selecciona un flujo",
+    "Select a flow",
+    "Selecione um fluxo",
+  ],
+  "Campo ID de Savia": [
+    "Campo ID de Savia",
+    "Savia ID field",
+    "Campo de ID do Savia",
+  ],
+  "El campo ID de Savia está reservado.": [
+    "El campo ID de Savia está reservado.",
+    "The Savia ID field is reserved.",
+    "O campo de ID do Savia é reservado.",
+  ],
+  "Propiedad ID en la fila": [
+    "Propiedad ID en la fila",
+    "Row ID property",
+    "Propriedade de ID na linha",
+  ],
+  "Ruta de filas JSON Pointer": [
+    "Ruta de filas JSON Pointer",
+    "Rows JSON Pointer",
+    "JSON Pointer das linhas",
+  ],
+  "Cargando flujos CRUD…": [
+    "Cargando flujos CRUD…",
+    "Loading CRUD flows…",
+    "Carregando fluxos CRUD…",
+  ],
   "campos de entrada": [
     "campos de entrada",
     "input fields",
@@ -3309,6 +3426,11 @@ export const automationMessages = {
     "No se pudo completar la operación. Intenta de nuevo.",
     "Could not complete the operation. Try again.",
     "Não foi possível concluir a operação. Tente novamente.",
+  ],
+  "La lista no devolvió registros válidos.": [
+    "La lista no devolvió registros válidos.",
+    "The list returned invalid records.",
+    "A lista retornou registros inválidos.",
   ],
   Activo: ["Activo", "Active", "Ativo"],
   Inactivo: ["Inactivo", "Inactive", "Inativo"],

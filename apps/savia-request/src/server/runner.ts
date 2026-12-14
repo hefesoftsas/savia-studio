@@ -413,8 +413,12 @@ export async function execute(
             : contentType.includes("xml")
               ? "xml"
               : (step.bodyType ?? "xml");
+          const emptyDeleteBody =
+            step.method === "DELETE" && !before.body.trim();
           const body =
-            step.bodyType === "none" || ["GET", "HEAD"].includes(step.method)
+            step.bodyType === "none" ||
+            ["GET", "HEAD"].includes(step.method) ||
+            emptyDeleteBody
               ? undefined
               : requestBody(before.body, values, type);
           trace.debug = {
