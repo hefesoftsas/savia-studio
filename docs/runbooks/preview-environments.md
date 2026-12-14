@@ -44,6 +44,41 @@ preview deploy includes its own connector gateway worker and encryption secret;
 the API binds to that branch worker, and the web gateway gets the preview R2
 bucket for office assets.
 
+## Develop Admin locally against a Preview
+
+With dependencies installed, set `PREVIEW_GATEWAY_URL` to the HTTPS gateway URL
+printed by the branch deployment and run from the repository root.
+
+```sh
+pnpm dev:preview --url "$PREVIEW_GATEWAY_URL"
+```
+
+The command also
+accepts tenant URLs under `savia-preview.hefesoft.com`, such as
+`https://savia-seguros.savia-preview.hefesoft.com`. Edits to Admin reload in
+the dedicated Chrome window. API requests, Auth and realtime subscriptions use
+the selected Preview and its data. A tenant can briefly navigate to the hosted
+Preview's canonical sign-in domain during OAuth.
+
+The command needs Chrome or Chromium and OpenSSL. If Chrome is installed outside
+its standard location, point `SAVIA_PREVIEW_CHROME` to its executable. The
+launcher keeps the HTTPS Preview origin inside a temporary browser profile so
+OAuth redirects and secure cookies work with local assets. It trusts the
+temporary certificate only in that profile. Sign in there with a Preview test
+account. A bootstrap administrator on a fresh Preview enrolls MFA on first
+sign-in. After Auth initializes, branch Workers share readiness in D1 for the
+active Auth Worker version. The branch API allows up to eight seconds for the
+Auth client lookup. Quit that Chrome instance or stop the command to remove the temporary
+profile. Open the URL in your regular browser to test the deployed assets.
+
+For a smoke test, sign in in the dedicated window, reload the page and confirm
+that the session is restored through `POST /api/auth/admin/refresh`. Open a
+screen that uses realtime and confirm in DevTools that its
+`/v1/realtime/subscribe` WebSocket upgrades to HTTP 101 and receives its
+subscription acknowledgement. Then publish the changed components to your
+isolated branch Preview and repeat the smoke test in the regular browser before
+opening the PR.
+
 ## Update individual components from a local checkout
 
 Once the required resources for an isolated branch Preview exist, reuse them for manual

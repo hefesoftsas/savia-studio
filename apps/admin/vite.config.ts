@@ -5,6 +5,7 @@ import {
   SERVICE_ROUTE_EXACT,
   SERVICE_ROUTE_PREFIX,
 } from "./src/service-routes.ts";
+import { adminServiceProxy } from "./build/service-proxy.ts";
 import { pluginDevelopmentReload } from "./build/plugin-development.ts";
 import { officePlugin } from "./build/office-plugin.ts";
 import { collectOfflineShellAssets } from "./build/offline-shell-assets.ts";
@@ -42,9 +43,6 @@ const useLocalApi = process.env.SAVIA_DEV_USE_LOCAL_API === "true";
 const devApiTarget =
   (useLocalApi ? undefined : process.env.SAVIA_DEV_API_URL) ||
   "http://127.0.0.1:8787";
-// Keep the browser's public origin for CSRF checks, authentication redirects,
-// and editor socket URLs, including the default local API on a different port.
-const devChangeOrigin = false;
 
 export default defineConfig({
   publicDir: process.env.SAVIA_ADMIN_PUBLIC_DIR || "public",
@@ -237,34 +235,7 @@ export default defineConfig({
     },
   },
   server: {
-    proxy: {
-      // `ws: true` is required so the realtime WebSocket
-      // (/v1/realtime/subscribe) reaches the API through the dev server
-      // instead of failing and leaving LiveIndicator stuck on connecting.
-      "/api": {
-        target: devApiTarget,
-        changeOrigin: devChangeOrigin,
-        ws: true,
-      },
-      "/v1": {
-        target: devApiTarget,
-        changeOrigin: devChangeOrigin,
-        ws: true,
-      },
-      "^/s/": {
-        target: devApiTarget,
-        changeOrigin: devChangeOrigin,
-      },
-      "/.well-known": {
-        target: devApiTarget,
-        changeOrigin: devChangeOrigin,
-        ws: true,
-      },
-      [SERVICE_ROUTE_EXACT.source]: {
-        target: devApiTarget,
-        changeOrigin: devChangeOrigin,
-      },
-    },
+    proxy: adminServiceProxy(devApiTarget),
   },
   test: {
     environment: "jsdom",
