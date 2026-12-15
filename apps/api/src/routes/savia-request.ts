@@ -1,4 +1,4 @@
-import { isLocalPublicOrigin } from "../public-forms/captcha";
+import { isLocalStudioEnvironment } from "./local-studio-environment";
 import { streamingRequest } from "../lib/streaming-request";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
@@ -119,14 +119,7 @@ export function registerSaviaRequestRoutes(
     const path = source.pathname.slice(PROXY_PATH.length);
     let tenant = "";
     try {
-      const env = c.env as
-        | { SAVIA_API_RESOURCE?: string; SAVIA_OAUTH_ISSUER?: string }
-        | undefined;
-      tenant = parseTenant(
-        source,
-        isLocalPublicOrigin(env?.SAVIA_API_RESOURCE) &&
-          isLocalPublicOrigin(env?.SAVIA_OAUTH_ISSUER),
-      );
+      tenant = parseTenant(source, isLocalStudioEnvironment(c.env));
     } catch (response) {
       return response as Response;
     }

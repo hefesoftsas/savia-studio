@@ -1,3 +1,4 @@
+import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import type { AppServices } from "@/app-services";
 import {
   fetchTenantWorkspaces,
@@ -27,6 +28,7 @@ export function selectStudioTenant(
 export function operationalStudioTenants(
   tenants: StudioTenant[],
 ): StudioTenant[] {
+  if (localStudioWorkspaceEnabled()) return tenants;
   return tenants.filter(
     (tenant) => tenant.tenantId !== 0 && tenant.kind !== "platform",
   );

@@ -1,3 +1,4 @@
+import { isLocalStudioEnvironment } from "./local-studio-environment";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { dialectFor } from "@savia/db/dialect";
 import { AccessControlError, denyAccess } from "../auth/access-registry";
@@ -306,6 +307,7 @@ export async function readAvailability(
   actor: AppActor,
   tenantId?: number,
   requireWorkspace = false,
+  localStudio = false,
 ) {
   const principalId = actor.principal.id;
   // Runner keys never inherit global privileges. Only use the verified owner
@@ -351,12 +353,13 @@ export async function readAvailability(
        LEFT JOIN plugin_store_artifacts a ON a.tenant_id=i.tenant_id AND a.id=i.id AND a.version=i.version
          AND i.id='custom.personal-'||${dialectFor(db).jsonText("a.store_json", "$.personalScreen")}
        LEFT JOIN workspace_options o ON o.tenant_id=t.id AND i.id='custom.personal-'||o.option_id
-       WHERE t.kind='commercial' AND t.is_active=1 ${tenantFilter}
+       WHERE (t.kind='commercial' OR (t.id=0 AND t.kind='platform' AND ?=1)) AND t.is_active=1 ${tenantFilter}
          AND (m.principal_id IS NOT NULL OR ?=1)
        ORDER BY t.id`,
         )
         .bind(
           principalId,
+          Number(localStudio && platform),
           ...(tenantId === undefined ? [] : [tenantId]),
           Number(platform),
         ),
@@ -411,7 +414,10 @@ export async function readAvailability(
     );
   };
   const memberTenantId = [...tenants].find(([, tenant]) => tenant.member)?.[0];
-  const current = tenantId ?? memberTenantId;
+  const current =
+    tenantId ??
+    memberTenantId ??
+    (localStudio && platform && tenants.has(0) ? 0 : undefined);
   const versions = current === undefined ? undefined : releases.get(current);
   const moduleVersions =
     versions && current !== undefined
@@ -510,6 +516,8 @@ export function registerWorkspaceOptionRoutes(
           db,
           actor,
           tenantId ?? actor.workspaceTenantId,
+          false,
+          isLocalStudioEnvironment(c.env),
         ),
       },
       200,

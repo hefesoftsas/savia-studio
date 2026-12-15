@@ -1,9 +1,11 @@
 # Savia Request workspace
 
 Use the scope selector to check which tenant or platform configuration you are editing.
-In a local Studio development session, platform administrators open **Savia Local**
+With `VITE_SAVIA_LOCAL_STUDIO_WORKSPACE=1` on a loopback development host,
+platform administrators can open workspace zero in Studio and use **Savia Local**
 by default. This workspace uses `tenant:0` and keeps its flows separate from
-the shared catalog. Explicit commercial tenant links retain their selected scope.
+the shared catalog. Both the API resource and OAuth issuer must use loopback
+origins for local access. Explicit commercial tenant links retain their selected scope.
 
 Hover over **Flows** to reveal **+** (Nuevo request) and **Crear carpeta**.
 Use **+** on a folder row to preselect that folder, even when collapsed.

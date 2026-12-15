@@ -78,6 +78,7 @@ const screens = [
   "bookings",
   "companion-recordings",
   "my-day",
+  "office-suite",
   "pages",
 ] as const;
 const tenantId = 9491;
@@ -379,7 +380,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
       )
       .run();
     await env.DB.prepare(
-      "UPDATE studio_extension_installations SET version='1.0.0',manifest=? WHERE tenant_id=? AND id=?",
+      "UPDATE studio_extension_installations SET version='1.0.0',enabled=1,manifest=? WHERE tenant_id=? AND id=?",
     )
       .bind(oldManifest, tenant, id)
       .run();

@@ -1,3 +1,4 @@
+import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import {
   prepareStudioModules,
   SaviaRequestWorkspace,
@@ -286,7 +287,9 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
   const { isPending } = usePermissions();
   const { pathname, search } = useLocation();
   const platformConsole =
-    !tenant.isDedicated && (isPending || tenant.isPlatformAdmin);
+    !tenant.isDedicated &&
+    (isPending || tenant.isPlatformAdmin) &&
+    !localStudioWorkspaceEnabled();
   const platformBookings =
     platformConsole && matchPath("/bookings", pathname) !== null;
   let content = props.children;

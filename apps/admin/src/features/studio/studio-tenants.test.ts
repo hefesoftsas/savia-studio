@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   operationalStudioTenants,
   selectStudioTenant,
@@ -30,6 +30,20 @@ describe("Studio tenant selection", () => {
 
   it("does not invent a tenant when the requested id is absent", () => {
     expect(selectStudioTenant(tenants, 9)).toBeUndefined();
+  });
+
+  it("includes the reserved workspace only for an opted-in loopback development app", () => {
+    vi.stubEnv("VITE_SAVIA_LOCAL_STUDIO_WORKSPACE", "1");
+    vi.stubEnv("DEV", true);
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    try {
+      expect(operationalStudioTenants(tenants)).toEqual(tenants);
+      vi.stubGlobal("location", { hostname: "savia.example.test" });
+      expect(operationalStudioTenants(tenants)).toEqual([tenants[1]]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("omits the reserved platform workspace from operational Studio catalogs", () => {

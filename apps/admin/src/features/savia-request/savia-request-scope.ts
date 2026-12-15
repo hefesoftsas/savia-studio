@@ -1,3 +1,4 @@
+import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import {
   useCallback,
   useEffect,
@@ -265,13 +266,7 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
     ? undefined
     : resolveScope({
         dedicatedTenantId,
-        localWorkspace:
-          !isDedicated &&
-          import.meta.env.DEV &&
-          import.meta.env.VITE_SAVIA_LOCAL_STUDIO_WORKSPACE === "1" &&
-          ["localhost", "127.0.0.1", "[::1]"].includes(
-            window.location.hostname,
-          ),
+        localWorkspace: !isDedicated && localStudioWorkspaceEnabled(),
         memberships: permissions?.memberships,
         isPlatformAdmin,
         override: tenantId === undefined ? null : scopeForTenantId(tenantId),

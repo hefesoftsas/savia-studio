@@ -835,3 +835,52 @@ it("bounds availability reads by membership or explicit tenant on a large host",
     "UPDATE identity_tenant_membership SET is_active=1 WHERE principal_id='viewer'",
   ).run();
 });
+
+it("includes platform workspace releases only for local administrators", async () => {
+  const local = {
+    SAVIA_API_RESOURCE: "http://127.0.0.1:8787",
+    SAVIA_OAUTH_ISSUER: "http://localhost:8788",
+  };
+  const read = async (platform: boolean, bindings?: typeof local) => {
+    const response = await appFor(
+      "admin",
+      undefined,
+      env.DB,
+      [],
+      platform,
+    ).request(current, {}, bindings);
+    expect(response.status).toBe(200);
+    return (await response.json<{ data: { bookingTenantIds: number[] } }>())
+      .data.bookingTenantIds;
+  };
+  const id = "custom.personal-bookings";
+  try {
+    await env.DB.prepare(
+      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:0',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:0',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    expect(await read(true, local)).toContain(0);
+    expect(await read(false, local)).not.toContain(0);
+    expect(await read(true)).not.toContain(0);
+    expect(
+      await read(true, { ...local, SAVIA_OAUTH_ISSUER: "https://example.org" }),
+    ).not.toContain(0);
+  } finally {
+    await env.DB.prepare(
+      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:0' AND id=?",
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:0' AND id=?",
+    )
+      .bind(id)
+      .run();
+  }
+});
