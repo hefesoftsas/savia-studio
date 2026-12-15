@@ -59,6 +59,19 @@ function renderStore(props: React.ComponentProps<typeof PluginStoreManager>) {
   );
 }
 
+it("opens the VS Code guide separately from the catalog", () => {
+  render(
+    <MemoryRouter initialEntries={["/plugins?tenantId=0&help=vscode"]}>
+      <PluginStoreManager onChanged={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("Trabajar desde VS Code")).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Mis plugins" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Mis plugins" }));
+  expect(screen.getByRole("heading", { name: "Mis plugins" })).toBeVisible();
+  expect(screen.queryByText("Trabajar desde VS Code")).toBeNull();
+});
+
 const item = {
   manifest: {
     id: "custom.demo",
@@ -367,6 +380,7 @@ it("serializes plugin and connection changes through reconciliation", async () =
   await act(async () => inventoryRefresh.resolve());
   expect(installSecond).toBeEnabled();
 
+  fireEvent.click(screen.getByLabelText("Detalles de Demo"));
   const saveConnection = screen.getByRole("button", {
     name: "Configurar conexión de Demo API",
   });
@@ -470,7 +484,7 @@ it("muestra el estado vacío del store", async () => {
   ).toBeInTheDocument();
 });
 
-it("agrupa varias versiones del mismo plugin en una sola tarjeta", async () => {
+it("agrupa varias versiones del mismo plugin en una sola fila", async () => {
   const installed = { enabled: true, version: "2.0.3" };
   const versions = ["1.3.0", "1.3.1", "2.0.0", "2.0.3"].map((version) => ({
     ...item,
@@ -484,7 +498,10 @@ it("agrupa varias versiones del mismo plugin en una sola tarjeta", async () => {
   expect(await screen.findByText("Demo")).toBeInTheDocument();
   expect(screen.getAllByText("Demo")).toHaveLength(1);
   expect(screen.getByText("2.0.3")).toBeInTheDocument();
-  expect(screen.getByText("4 versiones")).toBeInTheDocument();
+  expect(screen.getByText("Versiones anteriores (3)")).not.toBeVisible();
+  fireEvent.click(screen.getByLabelText("Detalles de Demo"));
+  expect(screen.getByText("Versiones anteriores (3)")).toBeVisible();
+  expect(screen.getAllByText("2.0.3")).toHaveLength(1);
   expect(screen.getByText("Mostrando 1 de 1 plugins")).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Editar última versión" }),
@@ -688,7 +705,13 @@ it("allows local-only version deletion and reports a failed request without remo
   expect(screen.getByText("Demo")).toBeInTheDocument();
 });
 
-it.each(["pages", "my-day", "bookings", "companion-recordings"])(
+it.each([
+  "pages",
+  "my-day",
+  "bookings",
+  "companion-recordings",
+  "office-suite",
+])(
   "opens the installed %s screen through the host router",
   async (screenId) => {
     const active = {
@@ -701,6 +724,7 @@ it.each(["pages", "my-day", "bookings", "companion-recordings"])(
       data: [active, { ...active, version: "2.0.0", declarations: undefined }],
     });
     renderStore({ onChanged: vi.fn() });
+    fireEvent.click(await screen.findByLabelText("Detalles de Demo"));
     expect(
       await screen.findByText(/Se abre en Savia con tu sesión/),
     ).toBeVisible();
@@ -780,10 +804,27 @@ it("opens the analytics category from Connections and keeps unrelated plugins ou
       <PluginStoreManager onChanged={vi.fn()} />
     </MemoryRouter>,
   );
-  const toggle = await screen.findByRole("button", { name: "Analítica y BI" });
-  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("Analítica y BI")).toBeNull();
+  const search = screen.getByRole("searchbox", { name: "Buscar plugins" });
+  const trigger = screen.getByRole("button", { name: "Filtros (1)" });
+  expect(
+    search.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(await screen.findByText("Sample analytics")).toBeVisible();
   expect(screen.queryByText("Demo")).toBeNull();
+  fireEvent.click(trigger);
+  const toggle = await screen.findByRole("checkbox", {
+    name: "Analítica y BI",
+  });
+  expect(toggle).toBeChecked();
   fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Activos" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ver resultados" }));
+  fireEvent.change(search, { target: { value: "Demo" } });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ver resultados" }));
+  expect(search).toHaveValue("Demo");
+  expect(trigger).toHaveAccessibleName("Filtros");
   expect(await screen.findByText("Demo")).toBeVisible();
 });

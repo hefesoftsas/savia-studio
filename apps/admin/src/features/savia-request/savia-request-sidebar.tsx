@@ -1,3 +1,4 @@
+import { NewRequestDialog } from "./new-request-button";
 import {
   useEffect,
   useLayoutEffect,
@@ -17,6 +18,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Plus,
   KeyRound,
   Search,
   Trash2,
@@ -33,7 +35,6 @@ import {
   SidebarGroupLabel,
   SidebarInput,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -170,6 +171,12 @@ export function SaviaRequestSidebar({
     error?: string;
   };
   const [folderForm, setFolderForm] = useState<FolderForm>();
+  const [requestTarget, setRequestTarget] = useState<{
+    scope: typeof folderScope;
+    path: string;
+  }>();
+  const openRequest = (path: string) =>
+    setRequestTarget({ scope: folderScope, path });
   const form = folderForm?.scope === folderScope ? folderForm : undefined;
   const { deletion, confirmDeletion, closeDeletion } = useDeleteConfirmation(
     api,
@@ -213,6 +220,7 @@ export function SaviaRequestSidebar({
   useLayoutEffect(() => {
     currentFolderScope.current = folderScope;
     currentWorkspace.current = { scope: folderScope, flow };
+    setRequestTarget(undefined);
     setFolderForm(undefined);
     setPendingMove(undefined);
     setQuery("");
@@ -420,7 +428,7 @@ export function SaviaRequestSidebar({
     >
       <div
         className={cn(
-          "flex h-8 items-center justify-between",
+          "group/flows-header flex h-8 items-center justify-between",
           nested ? "px-1.5" : "px-1",
         )}
       >
@@ -434,7 +442,21 @@ export function SaviaRequestSidebar({
           </SidebarGroupLabel>
         )}
         <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label="Nuevo request"
+          title="Nuevo request"
+          className="ml-auto size-7 opacity-0 transition-opacity group-hover/flows-header:opacity-100 group-focus-within/flows-header:opacity-100 [@media(hover:none)]:opacity-100"
+          disabled={busy || form?.pending}
+          onClick={() => openRequest(flow?.folderPath || "")}
+        >
+          <Plus aria-hidden="true" className="size-4" />
+        </Button>
+        <Button
           aria-label="Crear carpeta"
+          title="Crear carpeta"
+          className="size-7 opacity-0 transition-opacity group-hover/flows-header:opacity-100 group-focus-within/flows-header:opacity-100 [@media(hover:none)]:opacity-100"
           disabled={busy || form?.pending}
           onClick={() =>
             setFolderForm(
@@ -453,6 +475,17 @@ export function SaviaRequestSidebar({
           <FolderPlus />
         </Button>
       </div>
+      {requestTarget?.scope === folderScope && (
+        <NewRequestDialog
+          folderPath={requestTarget.path}
+          onClose={() => setRequestTarget(undefined)}
+          onCreated={() => {
+            setRequestTarget(undefined);
+            setQuery("");
+            onNavigate?.();
+          }}
+        />
+      )}
       <SidebarGroupContent>
         <nav
           aria-label="Flows de Savia Request"
@@ -585,6 +618,7 @@ export function SaviaRequestSidebar({
                   forceExpanded={queryTerms.length > 0}
                   key={node.path}
                   node={node}
+                  onNew={busy || form?.pending ? undefined : openRequest}
                   onRemove={removeFolder}
                   onDrop={dropOnFolder}
                   onDragStart={(id) => {
@@ -638,6 +672,7 @@ function FolderBranch({
   selectedFlowId,
   onToggle,
   onSelect,
+  onNew,
   onRemove,
   onDrop,
   onDragStart,
@@ -649,6 +684,7 @@ function FolderBranch({
   selectedFlowId?: string;
   onToggle(path: string): void;
   onSelect(id: string): Promise<void>;
+  onNew?: (path: string) => void;
   onRemove(path: string): void;
   onDrop(event: DragEvent, path: string): void;
   onDragStart(id: string): void;
@@ -657,37 +693,54 @@ function FolderBranch({
   const open = forceExpanded || expanded.has(node.path);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        aria-expanded={open}
-        className="h-8"
-        onDragOver={(event) => {
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
-        }}
-        onDrop={(event) => onDrop(event, node.path)}
-        onClick={() => onToggle(node.path)}
-        type="button"
-      >
-        <ChevronRight
-          className={cn(
-            "transition-transform duration-200",
-            open && "rotate-90",
-          )}
-        />
-        {open ? <FolderOpen /> : <Folder />}
-        <span className="truncate">{node.name}</span>
-      </SidebarMenuButton>
-      <SidebarMenuAction
-        aria-label={`Eliminar carpeta ${node.name}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onRemove(node.path);
-        }}
-        showOnHover
-        type="button"
-      >
-        <Trash2 />
-      </SidebarMenuAction>
+      <div className="group/folder-row flex items-center">
+        <SidebarMenuButton
+          aria-expanded={open}
+          className="h-8 min-w-0 flex-1"
+          onDragOver={(event) => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }}
+          onDrop={(event) => onDrop(event, node.path)}
+          onClick={() => onToggle(node.path)}
+          type="button"
+        >
+          <ChevronRight
+            className={cn(
+              "transition-transform duration-200",
+              open && "rotate-90",
+            )}
+          />
+          {open ? <FolderOpen /> : <Folder />}
+          <span className="truncate">{node.name}</span>
+        </SidebarMenuButton>
+
+        <div className="flex shrink-0 opacity-0 transition-opacity group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100 [@media(hover:none)]:opacity-100">
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-7"
+            title="Nuevo request"
+            aria-label={`Nuevo request en ${node.path}`}
+            disabled={!onNew}
+            onClick={() => onNew?.(node.path)}
+          >
+            <Plus aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-7"
+            title="Eliminar carpeta"
+            aria-label={`Eliminar carpeta ${node.name}`}
+            onClick={() => onRemove(node.path)}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      </div>
       {open ? (
         <SidebarMenuSub className="mx-1.5 translate-x-0 px-1.5">
           {node.flows.map((flow) => (
@@ -706,6 +759,7 @@ function FolderBranch({
               forceExpanded={forceExpanded}
               key={child.path}
               node={child}
+              onNew={onNew}
               onRemove={onRemove}
               onDrop={onDrop}
               onDragStart={onDragStart}

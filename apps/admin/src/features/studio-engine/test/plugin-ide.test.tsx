@@ -24,10 +24,7 @@ it("opens VS Code setup guidance without closing the current draft", async () =>
   const guide = await screen.findByRole("menuitem", {
     name: "Trabajar desde VS Code",
   });
-  expect(guide).toHaveAttribute(
-    "href",
-    "#/studio?tenantId=12&view=admin&tab=extensions&help=vscode",
-  );
+  expect(guide).toHaveAttribute("href", "#/plugins?tenantId=12&help=vscode");
   expect(guide).toHaveAttribute("target", "_blank");
   expect(onClose).not.toHaveBeenCalled();
 });

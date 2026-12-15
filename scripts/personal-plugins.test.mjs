@@ -8,6 +8,7 @@ import {
   packWorkspaceModules,
   packPersonalPlugins,
   personalMigration,
+  workspaceReleases,
 } from "./pack-personal-plugins.mjs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -119,7 +120,7 @@ test("publishes independently built screen modules only with the operator-approv
   const dir = mkdtempSync(join(tmpdir(), "savia-workspace-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const paths = await packWorkspaceModules(dir);
-  assert.equal(paths.length, 4);
+  assert.equal(paths.length, 5);
   for (const path of paths) {
     const digest = createHash("sha256")
       .update(readFileSync(path))
@@ -158,25 +159,7 @@ test("validates each workspace module independently and keeps the release catalo
   const dir = mkdtempSync(join(tmpdir(), "savia-personal-prepublish-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const defaults = new DatabaseSync(":memory:");
-  let defaultRows;
-  try {
-    const currentRelease = readFileSync(
-      new URL(
-        "../packages/db/migrations/0124_workspace_module_releases.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    ).split("--> statement-breakpoint")[0];
-    defaults.exec(currentRelease);
-    defaultRows = defaults
-      .prepare(
-        "SELECT id,version,store_json FROM workspace_module_release_v2 ORDER BY id",
-      )
-      .all();
-  } finally {
-    defaults.close();
-  }
+  const defaultRows = workspaceReleases();
   assert.equal(defaultRows.length, Object.keys(modules).length);
   assert.deepEqual(
     defaultRows.map((row) => JSON.parse(row.store_json).personalScreen).sort(),
@@ -198,6 +181,7 @@ test("validates each workspace module independently and keeps the release catalo
     "companion-recordings": "src/features/companion/recordings-page.tsx",
     "my-day": "src/features/personal-integrations/my-day-page.tsx",
     pages: "src/features/pages/pages-page.tsx",
+    "office-suite": "src/features/office-suite/office-suite-page.tsx",
   };
   const usedHostImports = new Set();
   for (const screen of Object.keys(modules)) {

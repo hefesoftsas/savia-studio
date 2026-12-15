@@ -1,3 +1,4 @@
+import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import {
   useCallback,
   useEffect,
@@ -64,6 +65,7 @@ export function resolveScope(input: {
   dedicatedTenantId?: number | null;
   memberships?: readonly ScopeMembership[];
   isPlatformAdmin: boolean;
+  localWorkspace?: boolean;
   override?: string | null;
 }): string | undefined {
   if (
@@ -82,6 +84,7 @@ export function resolveScope(input: {
       return override;
     return undefined;
   }
+  if (input.localWorkspace && input.isPlatformAdmin) return scopeForTenantId(0);
   if (!input.isPlatformAdmin && adminScopes.length === 1) return adminScopes[0];
   return undefined;
 }
@@ -263,11 +266,13 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
     ? undefined
     : resolveScope({
         dedicatedTenantId,
+        localWorkspace: !isDedicated && localStudioWorkspaceEnabled(),
         memberships: permissions?.memberships,
         isPlatformAdmin,
         override: tenantId === undefined ? null : scopeForTenantId(tenantId),
       });
   const canOverride =
+    scope !== "tenant:0" &&
     !isDedicated &&
     (isPlatformAdmin ||
       adminScopes.length > 1 ||
@@ -290,7 +295,7 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
 
   return {
     scope,
-    label: scopeLabel(scope),
+    label: scope === "tenant:0" ? "Savia Local" : scopeLabel(scope),
     ready: scope !== undefined,
     isPlatformAdmin,
     canOverride,

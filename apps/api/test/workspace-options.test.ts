@@ -28,6 +28,14 @@ beforeAll(async () => {
       .bind(tenantId, `workspace-${tenantId}`, `Workspace ${tenantId}`)
       .run();
   }
+  const defaults = await env.DB.prepare(
+    "SELECT enabled FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id LIKE 'custom.personal-%'",
+  ).all();
+  expect(defaults.results).toHaveLength(5);
+  expect(defaults.results.every((row) => row.enabled === 0)).toBe(true);
+  await env.DB.prepare(
+    "UPDATE studio_extension_installations SET enabled=1 WHERE tenant_id IN ('tenant:9471','tenant:9472') AND id LIKE 'custom.personal-%' AND id!='custom.personal-office-suite'",
+  ).run();
   for (const [id, tenantId, role] of [
     ["admin", 9471, "tenant_admin"],
     ["viewer", 9471, "viewer"],
@@ -531,7 +539,7 @@ it("keeps personal screen installations independent and tenant scoped", async ()
       declarations: { personalScreen: string };
     }[];
   }>();
-  expect(plugins).toHaveLength(4);
+  expect(plugins).toHaveLength(5);
   for (const plugin of plugins) {
     expect(plugin.manifest.id).toBe(
       `custom.personal-${plugin.declarations.personalScreen}`,
@@ -546,6 +554,25 @@ it("keeps personal screen installations independent and tenant scoped", async ()
     bookingModuleVersions: { 9471: "2.0.0" },
   };
   expect(await read(viewer)).toEqual(defaults);
+  for (const enabled of [true, false]) {
+    const response = await admin.request(
+      "/v1/studio/9471/api/extensions/custom.personal-office-suite",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(await read(viewer)).toEqual(
+      enabled
+        ? {
+            ...defaults,
+            moduleVersions: { ...defaultModules, "office-suite": "2.0.0" },
+          }
+        : defaults,
+    );
+  }
   for (const screen of [
     "my-day",
     "pages",
@@ -778,6 +805,10 @@ it("bounds availability reads by membership or explicit tenant on a large host",
     "companion-recordings": false,
   });
   expect((await read(platform, 9472)).bookingTenantIds).toEqual([9472]);
+  expect((await read(platform, 101999)).bookingTenantIds).toEqual([]);
+  await env.DB.prepare(
+    "UPDATE studio_extension_installations SET enabled=1 WHERE tenant_id='tenant:101999' AND id='custom.personal-bookings'",
+  ).run();
   const all = await (
     await platform.request(current)
   ).json<{ data: { bookingTenantIds: number[] } }>();
@@ -803,4 +834,53 @@ it("bounds availability reads by membership or explicit tenant on a large host",
   await env.DB.prepare(
     "UPDATE identity_tenant_membership SET is_active=1 WHERE principal_id='viewer'",
   ).run();
+});
+
+it("includes platform workspace releases only for local administrators", async () => {
+  const local = {
+    SAVIA_API_RESOURCE: "http://127.0.0.1:8787",
+    SAVIA_OAUTH_ISSUER: "http://localhost:8788",
+  };
+  const read = async (platform: boolean, bindings?: typeof local) => {
+    const response = await appFor(
+      "admin",
+      undefined,
+      env.DB,
+      [],
+      platform,
+    ).request(current, {}, bindings);
+    expect(response.status).toBe(200);
+    return (await response.json<{ data: { bookingTenantIds: number[] } }>())
+      .data.bookingTenantIds;
+  };
+  const id = "custom.personal-bookings";
+  try {
+    await env.DB.prepare(
+      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:0',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:0',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    expect(await read(true, local)).toContain(0);
+    expect(await read(false, local)).not.toContain(0);
+    expect(await read(true)).not.toContain(0);
+    expect(
+      await read(true, { ...local, SAVIA_OAUTH_ISSUER: "https://example.org" }),
+    ).not.toContain(0);
+  } finally {
+    await env.DB.prepare(
+      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:0' AND id=?",
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare(
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:0' AND id=?",
+    )
+      .bind(id)
+      .run();
+  }
 });

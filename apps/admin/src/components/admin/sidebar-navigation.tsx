@@ -42,7 +42,7 @@ import {
   Bot,
   Palette,
   UsersRound,
-  Code2,
+  Puzzle,
 } from "lucide-react";
 import {
   sidebarNavigationItemIds,
@@ -192,13 +192,6 @@ export const navigationDefinitions: Record<
     section: "operation",
     icon: House,
   },
-  "office-suite": {
-    id: "office-suite",
-    labelKey: "savia.sidebar.items.office-suite",
-    route: "/office-suite",
-    section: "operation",
-    icon: FileText,
-  },
   ...workspaceNavigation,
   integrations: {
     id: "integrations",
@@ -252,9 +245,9 @@ export const navigationDefinitions: Record<
   "plugin-studio": {
     id: "plugin-studio",
     labelKey: "savia.sidebar.items.plugin-studio",
-    route: "/plugin-studio",
+    route: "/plugins",
     section: "productivity",
-    icon: Code2,
+    icon: Puzzle,
   },
 };
 
@@ -277,6 +270,7 @@ export function useVisibleSidebarNavigation(): {
   const { permissions } = usePermissions<AuthPermissions>();
   const hasDashboard = useHasDashboard();
   const location = useLocation();
+  const pluginTenant = new URLSearchParams(location.search).get("tenantId");
   const saviaRequestTenantId = readSaviaRequestTenantId(location.search);
   const scopedSaviaRequestRoute =
     saviaRequestTenantId !== undefined && isSaviaRequestPath(location.pathname);
@@ -353,23 +347,29 @@ export function useVisibleSidebarNavigation(): {
           {
             ...definition,
             route:
-              platformConsole && id === "provider-credentials"
-                ? saviaRequestHref(saviaRequestTenantId)
-                : definition.route,
+              id === "plugin-studio" &&
+              pluginTenant &&
+              /^\d+$/.test(pluginTenant)
+                ? `/plugins?tenantId=${pluginTenant}`
+                : platformConsole && id === "provider-credentials"
+                  ? saviaRequestHref(saviaRequestTenantId)
+                  : definition.route,
             label: translate(definition.labelKey),
             active:
-              definition.route === "/"
-                ? location.pathname === "/" || location.pathname === "/my-day"
-                : definition.route.startsWith("/my-integrations")
-                  ? location.pathname === "/my-integrations" &&
-                    (new URLSearchParams(location.search).get("tab") ===
-                    "virtual-employees"
-                      ? id === "virtual-employees"
-                      : id === "integrations")
-                  : definition.route.startsWith("/studio")
-                    ? location.pathname === "/studio" ||
-                      location.pathname === "/crm"
-                    : location.pathname.startsWith(definition.route),
+              id === "plugin-studio"
+                ? ["/plugins", "/plugin-studio"].includes(location.pathname)
+                : definition.route === "/"
+                  ? location.pathname === "/" || location.pathname === "/my-day"
+                  : definition.route.startsWith("/my-integrations")
+                    ? location.pathname === "/my-integrations" &&
+                      (new URLSearchParams(location.search).get("tab") ===
+                      "virtual-employees"
+                        ? id === "virtual-employees"
+                        : id === "integrations")
+                    : definition.route.startsWith("/studio")
+                      ? location.pathname === "/studio" ||
+                        location.pathname === "/crm"
+                      : location.pathname.startsWith(definition.route),
           },
         ];
       }),

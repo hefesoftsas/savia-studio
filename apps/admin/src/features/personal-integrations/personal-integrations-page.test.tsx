@@ -305,7 +305,7 @@ describe("PersonalIntegrationsPage", () => {
       screen.getByRole("link", { name: "Gestionar conexiones de BI" }),
     ).toHaveAttribute(
       "href",
-      expect.stringContaining("view=admin&tab=extensions&category=bi"),
+      expect.stringMatching(/\/plugins\?.*category=bi/),
     );
     expect(
       await screen.findByRole("heading", { name: "Google" }),

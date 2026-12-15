@@ -757,11 +757,7 @@ export default function PluginProjectWorkspace({
               className="self-start"
               onClick={onClose}
             >
-              {tr(
-                "Volver a extensiones",
-                "Back to extensions",
-                "Voltar às extensões",
-              )}
+              {tr("Volver a plugins", "Back to plugins", "Voltar aos plugins")}
             </Button>
             <h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-foreground">
               {tr(
@@ -770,6 +766,11 @@ export default function PluginProjectWorkspace({
                 "Seus projetos de plugins",
               )}
             </h1>
+            <Button asChild size="sm" variant="outline">
+              <a href={`#/plugins?tenantId=${tenantId}&help=vscode`}>
+                {tr("Guía de VS Code", "VS Code guide", "Guia do VS Code")}
+              </a>
+            </Button>
             <Button
               size="sm"
               disabled={loading || acting}

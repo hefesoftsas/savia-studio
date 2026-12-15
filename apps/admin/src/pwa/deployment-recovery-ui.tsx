@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Component, useEffect, useState, type ReactNode } from "react";
 import {
   getOnlineStatus,
@@ -102,6 +103,7 @@ export function DeploymentUpdateNotice({
   reload = reloadActivatedShell,
 }: { reload?: () => void } = {}) {
   const [available, setAvailable] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const workers = navigator.serviceWorker;
@@ -185,7 +187,14 @@ export function DeploymentUpdateNotice({
       // unregister, cache clearing, or recovery round trip is necessary.
       reload();
     };
-    const observer = new MutationObserver(apply);
+    // Registration starts before the private layout mounts. Follow the slot
+    // across navigation without registering a second service worker listener.
+    const syncSlot = () =>
+      setSlot(document.getElementById("deployment-notice"));
+    const observer = new MutationObserver((records) => {
+      if (records.some((record) => record.type === "childList")) syncSlot();
+      apply();
+    });
     const changed = () => {
       const next = workers.controller;
       if (!next || next === controller) return;
@@ -194,6 +203,7 @@ export function DeploymentUpdateNotice({
       if (!replacement || reloading) return;
       pending = true;
       releaseConnectivity ??= subscribeOnlineStatus(apply);
+      syncSlot();
       setAvailable(true);
       observer.observe(document.body, {
         childList: true,
@@ -230,12 +240,12 @@ export function DeploymentUpdateNotice({
     };
   }, [reload]);
   if (!available) return null;
-  return (
+  const notice = (
     <aside
       role="status"
       className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-3"
     >
-      <div>
+      <div className="min-w-0 flex-1 basis-96">
         <p className="font-medium">Hay una nueva versión disponible.</p>
         <p className="text-sm text-muted-foreground">
           La aplicación se actualizará automáticamente al cerrar los formularios
@@ -245,4 +255,5 @@ export function DeploymentUpdateNotice({
       <ReloadButton />
     </aside>
   );
+  return slot ? createPortal(notice, slot) : notice;
 }

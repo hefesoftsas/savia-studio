@@ -36,7 +36,10 @@ The private app registers its service worker manually. Its generated worker
 explicitly enables `skipWaiting` and `clientsClaim`: `registerType: autoUpdate`
 does not supply those defaults when `injectRegister` is disabled. A deployed
 replacement activates while existing tabs are open and triggers the app's
-update notice. The user chooses **Actualizar y recargar** to load the new app;
+update notice. In the private workspace the notice sits above the header,
+within the content column, so the sidebar can expand or collapse without
+covering the message or the reload button. The user chooses **Actualizar y
+recargar** to load the new app;
 activation itself does not reload an open form or discard its draft. Do not
 clear site data to recover a stale shell, because it can contain offline edits.
 Public forms, pages, bookings, and quote reports bypass the private app-shell

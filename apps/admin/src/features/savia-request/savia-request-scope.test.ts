@@ -8,6 +8,17 @@ import {
 } from "./savia-request-scope";
 
 describe("savia-request-scope", () => {
+  it("defaults to the local workspace only for a local platform administrator", () => {
+    const local = { localWorkspace: true, isPlatformAdmin: true };
+    expect(resolveScope(local)).toBe("tenant:0");
+    expect(resolveScope({ ...local, isPlatformAdmin: false })).toBeUndefined();
+    expect(resolveScope({ ...local, localWorkspace: false })).toBeUndefined();
+    expect(resolveScope({ ...local, override: "tenant:101" })).toBe(
+      "tenant:101",
+    );
+    expect(resolveScope({ ...local, override: "tenant:00" })).toBeUndefined();
+  });
+
   it("formats tenant scopes and labels", () => {
     expect(scopeForTenantId(101)).toBe("tenant:101");
     expect(scopeLabel("tenant:101")).toBe("tenant:101");

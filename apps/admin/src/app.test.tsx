@@ -124,6 +124,7 @@ function createServices(
         if (path.startsWith("/v1/workspace-options")) {
           return Promise.resolve({
             data: {
+              moduleVersions: { "office-suite": "2.0.0" },
               bookingTenantIds: [42],
               pages: true,
               "companion-recordings": true,

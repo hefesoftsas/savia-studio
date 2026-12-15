@@ -1,7 +1,9 @@
 # Personal screen plugin lifecycle
 
-Savia provisions four optional first party screen plugins for commercial
-workspaces: Pages, My Day, Bookings and Companion Recordings. The plugin
+Savia provisions five optional screen plugins for commercial workspaces.
+Pages, My Day, Bookings, Companion Recordings and Office Suite start disabled
+in new workspaces. Existing installations retain their activation state.
+The plugin
 installation controls access to each screen. Its content remains owned by the
 screen's existing platform service and storage.
 
@@ -14,6 +16,14 @@ installation while the screen data remains in its existing service storage.
 The API tests exercise those operations against `createStudioApp` and a
 persistent D1 test database with synthetic Pages, My Day, booking and recording
 data.
+
+## Manage plugins
+
+Open **Plugins** in the sidebar to search the catalog. The filter drawer
+combines one status with the optional Analytics and BI category. Clearing
+filters keeps the search text. Expand a row to review the version history
+or use a previous release as the starting point for a new project.
+Open **Plugin editor** and choose **VS Code guide** for installation instructions.
 
 ## Prepublication checks
 

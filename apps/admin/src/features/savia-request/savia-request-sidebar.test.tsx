@@ -99,6 +99,11 @@ function renderSidebar({
       path.endsWith(`/flows/${flowDetailReadError.id}`)
     )
       throw flowDetailReadError.error;
+    const created = flows.find(
+      (item) =>
+        item.id.startsWith("request-") && path.endsWith("/flows/" + item.id),
+    );
+    if (created) return created;
     if (path.endsWith("/flows/autos")) return autos;
     if (path.endsWith("/flows/hogar")) return hogar;
     throw new Error(`Ruta inesperada: ${path}`);
@@ -118,7 +123,10 @@ function renderSidebar({
     );
     return { ok: true };
   });
-  const put = vi.fn(async () => ({ ok: true }));
+  const put = vi.fn(async (_path: string, draft: RequestFlow) => {
+    if (draft.id?.startsWith("request-")) flows.push(draft);
+    return { ok: true };
+  });
   render(
     <SidebarProvider>
       <MemoryRouter initialEntries={["/savia-request?flow=autos&step=0"]}>
@@ -161,6 +169,68 @@ afterEach(() => {
 });
 
 describe("SaviaRequestSidebar", () => {
+  it("targets the clicked nested folder without opening it or changing the selected flow", async () => {
+    const user = userEvent.setup();
+    const { put } = renderSidebar();
+    const folder = await screen.findByRole("button", { name: "Propiedades" });
+    expect(folder).toHaveAttribute("aria-expanded", "false");
+    await user.click(
+      screen.getByRole("button", {
+        name: "Nuevo request en Cotizaciones/Propiedades",
+      }),
+    );
+    expect(screen.getByLabelText("Carpeta")).toHaveValue(
+      "Cotizaciones/Propiedades",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(folder).toHaveAttribute("aria-expanded", "false");
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByTestId("selection")).toHaveTextContent("flow=autos");
+  });
+
+  it("creates an independent blank request in the selected folder without running it", async () => {
+    const user = userEvent.setup();
+    const { put, post } = renderSidebar();
+    await screen.findAllByRole("button", { name: "Autos" });
+    const create = screen.getByRole("button", { name: "Nuevo request" });
+    await user.click(create);
+    expect(
+      screen.getByRole("button", { name: "Crear request" }),
+    ).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(put).not.toHaveBeenCalled();
+    await user.click(create);
+    await user.type(
+      screen.getByLabelText("Nombre del request"),
+      "Consultar ciudades",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Carpeta"),
+      "Cotizaciones/Propiedades",
+    );
+    await user.click(screen.getByRole("button", { name: "Crear request" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("selection")).toHaveTextContent(
+        "flow=request-",
+      ),
+    );
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0][1]).toMatchObject({
+      name: "Consultar ciudades",
+      folderPath: "Cotizaciones/Propiedades",
+      variables: [],
+      steps: [
+        {
+          name: "Consultar ciudades",
+          method: "GET",
+          url: "https://",
+          body: "",
+        },
+      ],
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("filters the contextual tree and updates the shared flow selection", async () => {
     const user = userEvent.setup();
     renderSidebar();

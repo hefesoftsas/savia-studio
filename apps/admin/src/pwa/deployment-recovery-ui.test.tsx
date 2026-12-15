@@ -1,5 +1,6 @@
 import {
   render,
+  waitFor,
   screen,
   fireEvent,
   cleanup,
@@ -74,6 +75,36 @@ it("announces a replacement worker without reloading or discarding an open app",
   expect(screen.getByLabelText("Draft")).toHaveValue("Unsaved");
   expect(reloadApplication).not.toHaveBeenCalled();
 });
+it("keeps the update inside the workspace when the layout mounts late", async () => {
+  const worker = controlledWorker();
+  const view = (workspace: boolean) => (
+    <>
+      <DeploymentUpdateNotice />
+      <form>
+        <input aria-label="Draft" defaultValue="Unsaved" />
+      </form>
+      {workspace && (
+        <main>
+          <div id="deployment-notice" />
+        </main>
+      )}
+    </>
+  );
+  const { rerender } = render(view(false));
+  replaceController(worker);
+  expect(screen.getByRole("status")).toBeVisible();
+  rerender(view(true));
+  await waitFor(() =>
+    expect(screen.getByRole("main")).toContainElement(
+      screen.getByRole("status"),
+    ),
+  );
+  rerender(view(false));
+  expect(await screen.findByRole("status")).toBeVisible();
+  expect(screen.getByLabelText("Draft")).toHaveValue("Unsaved");
+  expect(reloadApplication).not.toHaveBeenCalled();
+});
+
 it("shows a spinner while the update is being installed", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.mocked(reloadApplication).mockImplementation(() => new Promise(() => {}));

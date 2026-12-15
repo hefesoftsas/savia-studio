@@ -16,7 +16,7 @@ declare module "virtual:savia-plugin-ide-vendor/*" {
 
 declare module "virtual:savia-workspace-modules" {
   export const catalog: Record<
-    "pages" | "bookings" | "companion-recordings" | "my-day",
+    "pages" | "bookings" | "companion-recordings" | "my-day" | "office-suite",
     {
       id: string;
       version: string;

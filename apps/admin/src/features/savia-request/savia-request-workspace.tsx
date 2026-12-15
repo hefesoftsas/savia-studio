@@ -1,3 +1,4 @@
+import { emptyFlow } from "./empty-flow";
 import { readPrivateDraft } from "./private-draft";
 import { ActionTip } from "./request-help";
 import { requestPreflight } from "./request-preflight";
@@ -165,34 +166,6 @@ function executionInput(text: string): Record<string, string> {
       typeof field === "object" ? JSON.stringify(field) : String(field),
     ]),
   );
-}
-
-function emptyFlow(): RequestFlow {
-  const id = `request-${crypto.randomUUID()}`;
-  return {
-    id,
-    name: "Nuevo flow",
-    folderPath: "Mis requests",
-    provider: "Personalizado",
-    kind: "request",
-    description: "",
-    input: {},
-    variables: [],
-    versions: [],
-    steps: [
-      {
-        id: crypto.randomUUID(),
-        name: "Nuevo request",
-        url: "https://",
-        method: "GET",
-        headers: { accept: "application/json" },
-        body: "",
-        bodyType: "none",
-        pre: "",
-        post: "",
-      },
-    ],
-  };
 }
 
 function emptyStep(): RequestStep {
