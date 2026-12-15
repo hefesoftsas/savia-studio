@@ -82,8 +82,14 @@ it("preloads the private shell without evaluating routes or repeating the initia
       viteMetadata: { importedCss: new Set(["editor.css"]) },
     },
   };
-  const { "pages.js": standalonePages, ...modular } = bundle;
+  const {
+    "pages.js": standalonePages,
+    "office.js": standaloneOffice,
+    ...modular
+  } = bundle;
   expect(standalonePages).toBeDefined();
+  expect(standaloneOffice).toBeDefined();
+  expect(privateStartup(modular).routes).not.toHaveProperty("#/office-suite");
   expect(privateStartup(modular).routes).not.toHaveProperty("#/pages");
   expect(privateStartup(bundle)).toEqual({
     refresh: "refresh.js",

@@ -50,16 +50,20 @@ export async function measureSpaBuild(directory) {
   const startupModules = [];
   const sharedImports = new Map();
   const pagesModules = [];
+  const officeModules = [];
   for (const [name] of original) {
     if (!/^workspace-modules\/[^/]+\/[^/]+\/manifest\.json$/.test(name))
       continue;
     const manifest = JSON.parse(await readFile(join(root, name), "utf8"));
-    if (manifest.access !== "landing" && !manifest.sidebar) continue;
+    const officeRelease = name.includes("/custom.personal-office-suite/");
+    const startup = manifest.access === "landing" || manifest.sidebar;
+    if (!startup && !officeRelease) continue;
     const assets = [
       name,
       ...manifest.assets.map((asset) => join(dirname(name), asset.name)),
     ];
-    startupModules.push(...assets);
+    if (startup) startupModules.push(...assets);
+    if (officeRelease) officeModules.push(...assets);
     if (name.includes("/custom.personal-pages/")) pagesModules.push(...assets);
     sharedImports.set(name, new Set(manifest.imports));
   }
@@ -316,7 +320,11 @@ export async function measureSpaBuild(directory) {
       requestPage && requestWorkspace
         ? await closure([...privateEntries, requestPage, requestWorkspace])
         : undefined,
-    officeHome: office ? await closure([...privateEntries, office]) : undefined,
+    officeHome: officeModules.length
+      ? await closure([...privateEntries, ...officeModules])
+      : office
+        ? await closure([...privateEntries, office])
+        : undefined,
     pagesHome: pagesModules.length
       ? await closure([...privateEntries, ...pagesModules])
       : pages

@@ -41,6 +41,9 @@ const refreshScripts = new Set(
 const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
   (match) => match[1],
 );
+const moduleOffice = report.officeHome?.assets.some(({ name }) =>
+  name.startsWith("workspace-modules/custom.personal-office-suite/"),
+);
 const modulePages = report.pagesHome?.assets.some(({ name }) =>
   name.startsWith("workspace-modules/custom.personal-pages/"),
 );
@@ -49,7 +52,7 @@ const routeHints = inlineScripts.find((script) =>
 );
 if (
   !routeHints ||
-  !routeHints.includes("/assets/office-suite-page-") ||
+  (!moduleOffice && !routeHints.includes("/assets/office-suite-page-")) ||
   (!modulePages && !routeHints.includes("/assets/pages-page-")) ||
   routeHints.includes("/workspace-modules/") ||
   routeHints.includes("import(")
@@ -116,12 +119,13 @@ if (
   throw new Error(
     "Preload only the additional private shell styles, once each",
   );
+if (!report.officeHome) throw new Error("Missing Office home entry");
 if (!report.pagesHome) throw new Error("Missing Pages home entry");
 const shellAssets = new Set(report.privateShell.assets.map(({ name }) => name));
 // Compare the generated hints with the emitted ESM graph. A static import
 // from another route or a repeated shell dependency must not sneak in.
 const paths = [
-  ["#/office-suite", report.officeHome],
+  ...(moduleOffice ? [] : [["#/office-suite", report.officeHome]]),
   ...(modulePages ? [] : [["#/pages", report.pagesHome]]),
   ["#/studio", report.studioPage, 5],
   ["#/savia-flows", report.flowsHost, 2],
