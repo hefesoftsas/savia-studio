@@ -18,12 +18,10 @@ import {
   useOfficeAvailability,
 } from "@/features/office-settings/office-availability";
 import { WorkspaceOptionAvailabilityProvider } from "@/features/workspace-options/workspace-option-availability";
-import { officeSuiteMessages } from "@/features/office-suite/messages";
 import { prefetchWidgetCatalogs } from "@/features/workspace-catalog/catalog-read";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { pagesReadCache } from "@/api/pages-read-cache";
 import { PagesClient } from "@/features/pages/client";
-import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
 import { useMessages } from "@/i18n/core";
 import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { loadingMessages } from "@/i18n/locales/loading";
@@ -79,7 +77,10 @@ import { resolveInitialAppLocale } from "@/i18n/locale-storage";
 import { OfflineBanner } from "@/offline/offline-banner";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import { getAdminAuthorizeUrl } from "@/components/admin/loading-recovery";
-import { adminResumeHref, readAdminResume } from "@savia/tenant-host/admin-resume";
+import {
+  adminResumeHref,
+  readAdminResume,
+} from "@savia/tenant-host/admin-resume";
 import { Button } from "@/components/ui/button";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { TenantHostMismatchError } from "@/components/admin/tenant-mismatch-error";
@@ -111,29 +112,6 @@ function usePendingPageModule(preload?: () => Promise<unknown>) {
 
 // The availability check may finish before the last route script. Render
 // as soon as both are ready without waiting for a Suspense retry.
-const OfficePanel = OfficeSuitePage.withLoading(RouteLoading);
-
-function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
-  const policy = useOfficeAvailability();
-  usePendingPageModule(policy.loading ? OfficeSuitePage.preload : undefined);
-  const t = useMessages(officeAccessMessages);
-  if (policy.loading) return <RouteLoading />;
-  if (!policy.enabled)
-    return (
-      <main className="mx-auto max-w-2xl py-8" role="status">
-        <h1 className="text-xl font-semibold">{t("Office suite")}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {t(
-            policy.error
-              ? "Could not check office availability. Reload to retry."
-              : "Office suite is disabled for this tenant.",
-          )}
-        </p>
-      </main>
-    );
-  return children;
-}
-
 const adminStore = memoryStore({ locale: resolveInitialAppLocale() });
 const SharedRequestConnector = lazy(async () => ({
   default: (await import("@/features/savia-request/integration-connectors"))
@@ -285,12 +263,15 @@ function AuthLoadingFallback() {
 }
 
 function PendingPagesModule() {
+  const office = useOfficeAvailability();
   const availability = useWorkspaceOptionAvailability();
   const { pathname } = useLocation();
   usePendingPageModule(
     availability?.loading && matchPath("/pages/:pageId?", pathname)
       ? PagesPage.preload
-      : undefined,
+      : office.loading && pathname === "/office-suite"
+        ? OfficeSuitePage.preload
+        : undefined,
   );
   return null;
 }
@@ -526,22 +507,16 @@ function AppContent({
           />
           <Route path="/" element={<Navigate to="/my-day" replace />} />
           <Route
-            path="/office-suite"
-            element={
-              <Suspense fallback={<RouteLoading />}>
-                <OfficeSuiteAccess>
-                  <OfficePanel services={appServices} />
-                </OfficeSuiteAccess>
-              </Suspense>
-            }
-          />
-          <Route
             path="/studio"
             element={<StudioRoute services={appServices} />}
           />
           <Route
             path="/studio/plugins/*"
             element={<StudioRoute services={appServices} />}
+          />
+          <Route
+            path="/plugins"
+            element={<PluginStudioRoute services={appServices} />}
           />
           <Route
             path="/plugin-studio"

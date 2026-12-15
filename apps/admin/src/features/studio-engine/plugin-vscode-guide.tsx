@@ -5,7 +5,7 @@ import { useMessages } from "@/i18n/core";
 import { vscodeExtensionDownloadPath } from "@/vscode-download";
 import { pluginVscodeGuideMessages } from "./plugin-vscode-guide-messages";
 
-/** Installation guidance stays alongside the catalog, without interrupting editing. */
+/** Standalone setup instructions linked from the plugin editor. */
 export function PluginVscodeGuide({ tenantId }: { tenantId?: number }) {
   const t = useMessages(pluginVscodeGuideMessages);
   const location = useLocation();

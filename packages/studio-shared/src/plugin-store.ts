@@ -847,7 +847,13 @@ const storeJsonBaseSchema = z
   .object({
     format: z.literal("savia.store"),
     personalScreen: z
-      .enum(["pages", "bookings", "my-day", "companion-recordings"])
+      .enum([
+        "pages",
+        "bookings",
+        "my-day",
+        "companion-recordings",
+        "office-suite",
+      ])
       .optional(),
     formatVersion: z.literal(1),
     actions: z.array(storeActionSchema).max(20).default([]),

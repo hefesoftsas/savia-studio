@@ -170,7 +170,7 @@ it("updates the shared screen catalog when another version wins a settings save"
   ).toHaveLength(1);
 });
 
-it("shows tenant ZIP plugins without the compiled extension catalog", async () => {
+it("links to the dedicated plugin page without rendering the inventory in Screens", async () => {
   setStudioRuntime({
     embedded: true,
     businessSetupEnabled: false,
@@ -180,9 +180,11 @@ it("shows tenant ZIP plugins without the compiled extension catalog", async () =
 
   render(<Root embedded search="object=clientes&view=admin&tab=packages" />);
 
-  expect(
-    await screen.findByRole("heading", { name: "Mis plugins" }),
-  ).toBeVisible();
+  expect(await screen.findByRole("link", { name: /Plugins/ })).toHaveAttribute(
+    "href",
+    "#/plugins?tenantId=0",
+  );
+  expect(screen.queryByRole("heading", { name: "Mis plugins" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Extensiones" })).toBeNull();
 });
 

@@ -693,7 +693,7 @@ export function PersonalIntegrationsPage({
             <Link
               className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4"
               to={{
-                pathname: "/studio",
+                pathname: "/plugins",
                 search:
                   "?" +
                   new URLSearchParams({
@@ -702,8 +702,6 @@ export function PersonalIntegrationsPage({
                         ([key]) => key === "tenantId" || key === "domain",
                       ),
                     ),
-                    view: "admin",
-                    tab: "extensions",
                     category: "bi",
                   }),
               }}

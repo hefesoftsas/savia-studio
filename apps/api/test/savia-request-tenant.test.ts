@@ -43,6 +43,28 @@ function appFor(
 }
 
 describe("Savia request tenant scope", () => {
+  it("limits platform workspace data to local platform administrators", async () => {
+    const path = "/v1/savia-request/api/flows?tenant=tenant%3A0";
+    const local = {
+      SAVIA_API_RESOURCE: "http://127.0.0.1:8787",
+      SAVIA_OAUTH_ISSUER: "http://localhost:8788",
+    };
+    const fetcher = vi.fn((request: Request) => {
+      expect(request.headers.get("x-savia-tenant")).toBe("tenant:0");
+      return Response.json([]);
+    });
+    const admin = appFor(platformAdministratorAuthenticator(), {
+      fetch: fetcher,
+    });
+    const member = appFor(agencyAdministratorAuthenticator(), {
+      fetch: fetcher,
+    });
+    expect((await admin.request(path)).status).toBe(400);
+    expect((await member.request(path, {}, local)).status).toBe(403);
+    expect((await admin.request(path, {}, local)).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("lets a tenant admin read its own scope and forwards the tenant header", async () => {
     const before = Date.now();
     const fetcher = vi.fn(async (request: Request) => {

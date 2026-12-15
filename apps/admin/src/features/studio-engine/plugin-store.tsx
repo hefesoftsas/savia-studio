@@ -13,12 +13,34 @@ import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { pluginIdeMessages } from "./plugin-ide-messages";
 import {
+  CalendarDays,
+  CalendarClock,
+  Files,
+  AudioLines,
+  Copy,
+  History,
+  Pencil,
+  BriefcaseBusiness,
+  Puzzle,
+  Power,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  Download,
+  ArrowUpCircle,
   PackageOpen,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
+  Check,
   Trash2,
   Upload,
   X,
@@ -35,6 +57,16 @@ import {
 } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetFooter,
+  SheetTrigger,
+  SheetClose,
+} from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { api } from "./api";
 import { getStudioRuntime } from "./runtime";
@@ -51,7 +83,28 @@ import { StudioHelpTooltip } from "./studio-help-tooltip";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { PluginVscodeGuide } from "./plugin-vscode-guide";
 
+const pluginIcons = new Map([
+  ["custom.personal-office-suite", Files],
+  ["custom.personal-my-day", CalendarDays],
+  ["custom.personal-pages", Files],
+  ["custom.personal-bookings", CalendarClock],
+  ["custom.personal-companion-recordings", AudioLines],
+  ["procurement.licitaciones", BriefcaseBusiness],
+]);
+
+const filterMessages = {
+  title: ["Filtros", "Filters", "Filtros"],
+  category: ["Categoría", "Category", "Categoria"],
+  clear: ["Limpiar filtros", "Clear filters", "Limpar filtros"],
+  results: ["Ver resultados", "View results", "Ver resultados"],
+} as const;
+
 const workspaceModuleMessages = {
+  details: [
+    "Detalles de %{label}",
+    "Details for %{label}",
+    "Detalhes de %{label}",
+  ],
   session: [
     "Se abre en Savia con tu sesión y los permisos de este espacio.",
     "Opens in Savia using your session and this workspace’s permissions.",
@@ -242,14 +295,37 @@ function groupById(items: StoreItem[]): GroupedPlugin[] {
   });
 }
 
-export default function PluginStoreManager({
-  onChanged,
-  hideBundledPlugins = false,
-}: {
+type PluginStoreProps = {
   onChanged: () => void | Promise<unknown>;
   hideBundledPlugins?: boolean;
-}) {
+};
+
+export default function PluginStoreManager(props: PluginStoreProps) {
   const t = useMessages(automationMessages);
+  const { search } = useLocation();
+  if (new URLSearchParams(search).get("help") !== "vscode")
+    return <PluginCatalog {...props} />;
+
+  const tenantId = getStudioRuntime().tenantId;
+  return (
+    <div className="space-y-3">
+      <Button asChild size="sm" variant="ghost">
+        <Link to={`/plugins?tenantId=${tenantId ?? 0}`}>
+          <span aria-hidden="true">←</span>
+          {t("Mis plugins")}
+        </Link>
+      </Button>
+      <PluginVscodeGuide tenantId={tenantId} />
+    </div>
+  );
+}
+
+function PluginCatalog({
+  onChanged,
+  hideBundledPlugins = false,
+}: PluginStoreProps) {
+  const t = useMessages(automationMessages);
+  const filterT = useMessages(filterMessages);
   const moduleT = useMessages(workspaceModuleMessages);
   const deleteT = useMessages(deletionMessages);
   const bulkT = useMessages(bulkMessages);
@@ -596,10 +672,16 @@ export default function PluginStoreManager({
       setSelectedIds([...validSelectedIds, ...unselectedFilteredIds]);
   }
 
-  function clearFilters() {
+  const filterCount = Number(analyticsOnly) + Number(statusFilter !== "all");
+
+  function resetFilters() {
     setAnalyticsOnly(false);
-    setQuery("");
     setStatusFilter("all");
+  }
+
+  function clearFilters() {
+    resetFilters();
+    setQuery("");
   }
 
   const bulkDeleteSingleLabel =
@@ -644,7 +726,6 @@ export default function PluginStoreManager({
         changed={remoteChanges.changed && !needsInventoryRefresh}
         disabled={mutationPending}
       />
-      <PluginVscodeGuide tenantId={getStudioRuntime().tenantId} />
       {needsInventoryRefresh ? (
         <div className="savia-surface-card">
           <PluginInventoryRefreshNotice
@@ -653,16 +734,9 @@ export default function PluginStoreManager({
           />
         </div>
       ) : null}
-      <PluginRegistry
-        key={getStudioRuntime().tenantId}
-        workspaceVersions={items}
-        getLatestWorkspaceVersions={() => latestWorkspaceVersions.current}
-        mutationPending={writesBlocked || !inventoryReady}
-        runMutation={runMutation}
-        onImported={reconcileInventory}
-      />
+
       <div className="savia-surface-card overflow-hidden">
-        <header className="flex flex-wrap items-center gap-2 border-b px-6 py-5">
+        <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             {t("Mis plugins")}
           </h2>
@@ -705,16 +779,7 @@ export default function PluginStoreManager({
           </span>
         </header>
 
-        <div className="flex flex-col gap-3 border-b px-6 py-4 lg:flex-row lg:items-center">
-          <Button
-            type="button"
-            variant={analyticsOnly ? "default" : "outline"}
-            size="sm"
-            aria-pressed={analyticsOnly}
-            onClick={() => setAnalyticsOnly(!analyticsOnly)}
-          >
-            {t("Analítica y BI")}
-          </Button>
+        <div className="@container flex items-center gap-2 border-b px-4 py-3">
           <div className="relative min-w-0 flex-1">
             <Search
               aria-hidden="true"
@@ -724,7 +789,8 @@ export default function PluginStoreManager({
               type="search"
               className="ps-9 pe-9"
               aria-label={t("Buscar plugins")}
-              placeholder={t("Buscar por nombre, descripción o ID…")}
+              placeholder={t("Buscar plugins")}
+              title={t("Buscar por nombre, descripción o ID…")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -747,26 +813,88 @@ export default function PluginStoreManager({
               </Button>
             ) : null}
           </div>
-          <div
-            role="group"
-            aria-label={t("Filtrar por estado")}
-            className="flex flex-wrap gap-1.5"
-          >
-            {filters.map((filter) => (
+          <Sheet>
+            <SheetTrigger asChild>
               <Button
-                key={filter.value}
-                type="button"
-                size="sm"
-                variant={
-                  statusFilter === filter.value ? "secondary" : "outline"
+                aria-label={
+                  filterCount
+                    ? `${filterT("title")} (${filterCount})`
+                    : filterT("title")
                 }
-                aria-pressed={statusFilter === filter.value}
-                onClick={() => setStatusFilter(filter.value)}
+                variant={filterCount ? "secondary" : "outline"}
+                className="shrink-0 gap-2"
               >
-                {filter.label}
+                <SlidersHorizontal aria-hidden="true" />
+                <span className="@max-[24rem]:sr-only">{filterT("title")}</span>
+                {filterCount > 0 && (
+                  <span className="grid size-5 place-items-center rounded-full bg-primary text-xs text-primary-foreground">
+                    {filterCount}
+                  </span>
+                )}
               </Button>
-            ))}
-          </div>
+            </SheetTrigger>
+            <SheetContent className="w-[min(22rem,100vw)] gap-0">
+              <SheetHeader className="border-b pe-10">
+                <SheetTitle>{filterT("title")}</SheetTitle>
+                <SheetDescription aria-live="polite">
+                  {t("Mostrando %{value0} de %{value1} plugins", {
+                    value0: filtered.length,
+                    value1: grouped.length,
+                  })}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+                <fieldset className="space-y-1">
+                  <legend className="mb-2 text-sm font-semibold">
+                    {t("Filtrar por estado")}
+                  </legend>
+                  {filters.map((filter) => (
+                    <Button
+                      key={filter.value}
+                      type="button"
+                      className="w-full justify-between"
+                      variant={
+                        statusFilter === filter.value ? "secondary" : "ghost"
+                      }
+                      aria-pressed={statusFilter === filter.value}
+                      onClick={() => setStatusFilter(filter.value)}
+                    >
+                      {filter.label}
+                      {statusFilter === filter.value && (
+                        <Check aria-hidden="true" />
+                      )}
+                    </Button>
+                  ))}
+                </fieldset>
+                <div className="border-t pt-4">
+                  <h3 className="mb-2 text-sm font-semibold">
+                    {filterT("category")}
+                  </h3>
+                  <Label className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-muted">
+                    <Checkbox
+                      checked={analyticsOnly}
+                      onCheckedChange={(checked) =>
+                        setAnalyticsOnly(checked === true)
+                      }
+                    />
+                    {t("Analítica y BI")}
+                  </Label>
+                </div>
+              </div>
+              <SheetFooter className="border-t">
+                <SheetClose asChild>
+                  <Button>{filterT("results")}</Button>
+                </SheetClose>
+                <Button
+                  variant="ghost"
+                  disabled={!filterCount}
+                  onClick={resetFilters}
+                >
+                  {filterT("clear")}
+                </Button>
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
         </div>
 
         {!loading && grouped.length > 0 ? (
@@ -963,10 +1091,7 @@ export default function PluginStoreManager({
             </Button>
           </div>
         ) : (
-          <div
-            className="grid gap-4 p-6 sm:grid-cols-2 xl:grid-cols-3"
-            role="list"
-          >
+          <div className="@container divide-y border-t" role="list">
             {filtered.map((group) => {
               const item = group.latest;
               const label = resolveLocalizedContent(
@@ -993,311 +1118,365 @@ export default function PluginStoreManager({
                 personalPluginPath(group.id, item.declarations?.personalScreen);
               const open = !hostPath && openPluginId === item.manifest.id;
               const selected = selectedSet.has(group.id);
+              const Icon = pluginIcons.get(group.id) ?? Puzzle;
               return (
                 <article
                   key={group.id}
                   role="listitem"
-                  className={`flex min-w-0 flex-col rounded-xl border bg-card p-5 shadow-xs ${
-                    selected ? "border-primary/50 ring-1 ring-primary/30" : ""
-                  }`}
+                  className={
+                    selected
+                      ? "relative flex items-start gap-2 bg-secondary/40 px-3"
+                      : "relative flex items-start gap-2 px-3"
+                  }
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-start gap-2">
-                      <Checkbox
-                        className="mt-1 shrink-0"
-                        checked={selected}
-                        disabled={
-                          writesBlocked || (!selected && selectionAtLimit)
-                        }
-                        aria-label={bulkT("selectPlugin", { label })}
-                        onCheckedChange={(value) =>
-                          togglePluginSelection(group.id, value === true)
-                        }
-                      />
-                      <h3
-                        className="min-w-0 flex-1 truncate font-medium text-foreground"
-                        title={label}
-                      >
-                        {label}
-                      </h3>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <Badge variant={active ? "secondary" : "outline"}>
-                        {active
-                          ? t("Activa")
-                          : item.installed
-                            ? t("Inactiva")
-                            : t("Disponible")}
-                      </Badge>
-                      {updateAvailable ? (
-                        <Badge variant="default">
-                          {t("Actualización disponible")}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </div>
-                  <p
-                    className="mt-1.5 line-clamp-3 min-h-12 text-sm text-muted-foreground"
-                    title={description}
-                  >
-                    {description}
-                  </p>
-                  <dl className="mt-3 space-y-1 text-xs text-muted-foreground">
-                    <div className="flex flex-wrap gap-x-1">
-                      <dt className="font-medium text-foreground">
-                        {t("Versión")}
-                      </dt>
-                      <dd>
-                        {item.version}
-                        {item.installed &&
-                        item.installed.version !== item.version
-                          ? ` · ${item.installed.version}`
-                          : ""}
-                      </dd>
-                    </div>
-                    <div className="flex flex-wrap gap-x-1">
-                      <dt className="font-medium text-foreground">
-                        {t("Tamaño")}
-                      </dt>
-                      <dd>{formatBytes(item.sizeBytes)}</dd>
-                    </div>
-                    {item.manifest.requires.length ? (
-                      <div className="flex flex-wrap gap-x-1">
-                        <dt className="sr-only">{t("Versión")}</dt>
-                        <dd className="break-words">
-                          {t(" · Requiere: %{value0}", {
-                            value0: item.manifest.requires.join(", "),
-                          })}
-                        </dd>
-                      </div>
-                    ) : null}
-                    {group.versions.length > 1 ? (
-                      <div className="flex flex-wrap gap-x-1">
-                        <dd>
-                          {t("%{value0} versiones", {
-                            value0: group.versions.length,
-                          })}
-                        </dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                  <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
-                    <ShieldCheck
-                      aria-hidden="true"
-                      className="mt-0.5 size-3.5 shrink-0"
+                  <div className="flex h-16 items-center">
+                    <Checkbox
+                      className="shrink-0"
+                      checked={selected}
+                      disabled={
+                        writesBlocked || (!selected && selectionAtLimit)
+                      }
+                      aria-label={bulkT("selectPlugin", { label })}
+                      onCheckedChange={(value) =>
+                        togglePluginSelection(group.id, value === true)
+                      }
                     />
-                    <span>
-                      {workspaceModule
-                        ? moduleT("session")
-                        : t(
-                            "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
-                          )}
-                    </span>
-                  </p>
-                  <div className="mt-auto pt-4">
-                    <div className="flex flex-wrap gap-1.5 border-t pt-3">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          openPluginStudio({
-                            id: item.manifest.id,
-                            version: item.version,
-                          })
-                        }
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <details className="group/row">
+                      <summary
+                        aria-label={moduleT("details", { label })}
+                        className={`${updateAvailable ? "pe-28" : active ? "pe-18" : "pe-10"} flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden`}
                       >
-                        {ideT("editLatest")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={
-                          writesBlocked ||
-                          (active && item.installed?.version === item.version)
-                        }
-                        title={
-                          active && item.installed?.version === item.version
-                            ? deleteT("active")
-                            : undefined
-                        }
-                        aria-label={`${deleteT("version")} ${label} ${item.version}`}
-                        onClick={() => confirmDeletion(group, item.version)}
-                      >
-                        <Trash2 aria-hidden="true" className="size-4" />
-                        {deleteT("version")}
-                      </Button>
-                      {group.versions.length > 1 ? (
-                        <details className="basis-full text-sm">
-                          <summary className="cursor-pointer text-muted-foreground">
-                            {ideT("olderVersions", {
-                              count: group.versions.length - 1,
-                            })}
-                          </summary>
-                          <div className="mt-2 grid gap-2">
-                            {group.versions.slice(1).map((version) => (
-                              <div
-                                key={version.version}
-                                className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5"
-                              >
-                                <span className="font-mono text-xs">
-                                  {version.version}
-                                </span>
-                                <div className="flex flex-wrap justify-end gap-1">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      openPluginStudio({
-                                        id: version.manifest.id,
-                                        version: version.version,
-                                      })
-                                    }
-                                  >
-                                    {ideT("useAsBase")}
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={
-                                      writesBlocked ||
-                                      (active &&
-                                        item.installed?.version ===
-                                          version.version)
-                                    }
-                                    title={
-                                      active &&
-                                      item.installed?.version ===
-                                        version.version
-                                        ? deleteT("active")
-                                        : undefined
-                                    }
-                                    aria-label={`${deleteT("version")} ${label} ${version.version}`}
-                                    onClick={() =>
-                                      confirmDeletion(group, version.version)
-                                    }
-                                  >
-                                    <Trash2
-                                      aria-hidden="true"
-                                      className="size-4"
-                                    />
-                                    {deleteT("version")}
-                                  </Button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      ) : null}
-                      {!item.installed ? (
-                        <Button
-                          size="sm"
-                          disabled={writesBlocked}
-                          onClick={() =>
-                            void run(() =>
-                              api(
-                                `/extensions/${item.manifest.id}/install`,
-                                "POST",
-                              ),
-                            )
-                          }
-                          aria-label={t("Instalar %{value0}", {
-                            value0: label,
-                          })}
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="size-4 shrink-0 -rotate-90 text-muted-foreground group-open/row:rotate-0"
+                        />
+                        <span className="flex size-9 @max-[20rem]:hidden shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+                          <Icon aria-hidden="true" className="size-5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block break-words text-sm font-semibold"
+                            role="heading"
+                            aria-level={3}
+                            title={label}
+                          >
+                            {label}
+                          </span>
+                          <span className="block wrap-anywhere text-xs text-muted-foreground">
+                            v
+                            <span>
+                              {item.installed?.version ?? item.version}
+                            </span>{" "}
+                            ·{" "}
+                            {updateAvailable
+                              ? t("Actualización disponible")
+                              : formatBytes(item.sizeBytes)}
+                          </span>
+                        </span>
+                        <Badge
+                          className="gap-1.5 @max-[21rem]:sr-only"
+                          variant={active ? "secondary" : "outline"}
                         >
-                          {t("Instalar")}
-                        </Button>
-                      ) : (
-                        <>
-                          {updateAvailable ? (
+                          <span
+                            aria-hidden="true"
+                            className={
+                              active
+                                ? "size-1.5 rounded-full bg-primary"
+                                : "size-1.5 rounded-full bg-muted-foreground"
+                            }
+                          />
+                          {active
+                            ? t("Activa")
+                            : item.installed
+                              ? t("Inactiva")
+                              : t("Disponible")}
+                        </Badge>
+                      </summary>
+                      <div className="mb-3 rounded-lg bg-muted/35 px-3 py-3 @min-[32rem]:ms-6 @min-[32rem]:px-4">
+                        <p
+                          className="break-words text-sm text-muted-foreground"
+                          title={description}
+                        >
+                          {description}
+                        </p>
+                        {updateAvailable && (
+                          <p className="mt-1 text-xs font-medium text-primary">
+                            {t("Versión")} {item.version} ·{" "}
+                            {formatBytes(item.sizeBytes)}
+                          </p>
+                        )}
+                        {item.manifest.requires.length > 0 && (
+                          <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
+                            {t(" · Requiere: %{value0}", {
+                              value0: item.manifest.requires.join(", "),
+                            })}
+                          </p>
+                        )}
+                        <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+                          <ShieldCheck
+                            aria-hidden="true"
+                            className="mt-0.5 size-3.5 shrink-0"
+                          />
+                          <span>
+                            {workspaceModule
+                              ? moduleT("session")
+                              : t(
+                                  "Se ejecuta aislado: sin acceso a tus credenciales ni a otros espacios.",
+                                )}
+                          </span>
+                        </p>
+                        <div className="pt-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                               size="sm"
-                              disabled={writesBlocked}
+                              variant="outline"
                               onClick={() =>
-                                void run(() =>
-                                  api(
-                                    `/extensions/${item.manifest.id}/install`,
-                                    "POST",
-                                  ),
-                                )
+                                openPluginStudio({
+                                  id: item.manifest.id,
+                                  version: item.version,
+                                })
                               }
-                              aria-label={`${t("Actualizar")} ${label}`}
                             >
-                              {t("Actualizar")}
+                              <Pencil aria-hidden="true" />
+                              {ideT("editLatest")}
                             </Button>
+                            <Button
+                              size="icon"
+                              className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                              variant="ghost"
+                              disabled={
+                                writesBlocked ||
+                                (active &&
+                                  item.installed?.version === item.version)
+                              }
+                              title={
+                                active &&
+                                item.installed?.version === item.version
+                                  ? deleteT("active")
+                                  : deleteT("version")
+                              }
+                              aria-label={`${deleteT("version")} ${label} ${item.version}`}
+                              onClick={() =>
+                                confirmDeletion(group, item.version)
+                              }
+                            >
+                              <Trash2 aria-hidden="true" className="size-4" />
+                            </Button>
+                            {!active ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={writesBlocked}
+                                onClick={() => confirmDeletion(group)}
+                                aria-label={t("Eliminar %{value0}", {
+                                  value0: label,
+                                })}
+                              >
+                                {t("Eliminar")}
+                              </Button>
+                            ) : null}
+                          </div>
+                          {group.versions.length > 1 ? (
+                            <details className="group/history mt-3 border-t text-sm">
+                              <summary className="flex cursor-pointer list-none items-center gap-2 pt-3 text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                                <History
+                                  aria-hidden="true"
+                                  className="size-4"
+                                />
+                                <span>
+                                  {ideT("olderVersions", {
+                                    count: group.versions.length - 1,
+                                  })}
+                                </span>
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  className="ms-auto size-4 group-open/history:rotate-180"
+                                />
+                              </summary>
+                              <div className="mt-2 max-h-52 divide-y overflow-y-auto rounded-md border bg-background">
+                                {group.versions.slice(1).map((version) => (
+                                  <div
+                                    key={version.version}
+                                    className="flex items-center gap-2 ps-3 pe-1 py-1 hover:bg-muted/40"
+                                  >
+                                    <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">
+                                      {version.version}
+                                    </span>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <Button
+                                        size="sm"
+                                        title={ideT("useAsBase")}
+                                        className="h-8 text-xs text-primary @max-[24rem]:w-8 @max-[24rem]:px-0"
+                                        variant="ghost"
+                                        onClick={() =>
+                                          openPluginStudio({
+                                            id: version.manifest.id,
+                                            version: version.version,
+                                          })
+                                        }
+                                      >
+                                        <Copy aria-hidden="true" />
+                                        <span className="@max-[24rem]:sr-only">
+                                          {ideT("useAsBase")}
+                                        </span>
+                                      </Button>
+                                      <Button
+                                        size="icon"
+                                        className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                        variant="ghost"
+                                        disabled={
+                                          writesBlocked ||
+                                          (active &&
+                                            item.installed?.version ===
+                                              version.version)
+                                        }
+                                        title={
+                                          active &&
+                                          item.installed?.version ===
+                                            version.version
+                                            ? deleteT("active")
+                                            : deleteT("version")
+                                        }
+                                        aria-label={`${deleteT("version")} ${label} ${version.version}`}
+                                        onClick={() =>
+                                          confirmDeletion(
+                                            group,
+                                            version.version,
+                                          )
+                                        }
+                                      >
+                                        <Trash2
+                                          aria-hidden="true"
+                                          className="size-4"
+                                        />
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
                           ) : null}
+                        </div>
+                        {active &&
+                        (item.declarations?.connectors.length ?? 0) > 0 ? (
+                          <StoreConnections
+                            extensionId={item.manifest.id}
+                            connectors={item.declarations!.connectors}
+                            mutationPending={writesBlocked}
+                            runMutation={runMutation}
+                          />
+                        ) : null}
+                      </div>
+                    </details>
+                    {active && open ? (
+                      <div className="pt-3">
+                        <CustomPluginFrame
+                          pluginId={item.manifest.id}
+                          installationVersion={item.installed?.version}
+                          title={label}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="absolute end-3 top-4 flex items-center gap-1">
+                    {!item.installed ? (
+                      <Button
+                        size="icon"
+                        className="size-8 shrink-0"
+                        disabled={writesBlocked}
+                        onClick={() =>
+                          void run(() =>
+                            api(
+                              `/extensions/${item.manifest.id}/install`,
+                              "POST",
+                            ),
+                          )
+                        }
+                        title={t("Instalar")}
+                        aria-label={t("Instalar %{value0}", {
+                          value0: label,
+                        })}
+                      >
+                        <Download aria-hidden="true" />
+                      </Button>
+                    ) : (
+                      <>
+                        {updateAvailable ? (
                           <Button
-                            size="sm"
-                            variant="outline"
+                            size="icon"
+                            className="size-8 shrink-0"
                             disabled={writesBlocked}
                             onClick={() =>
                               void run(() =>
                                 api(
-                                  `/extensions/${item.manifest.id}`,
-                                  "PATCH",
-                                  {
-                                    enabled: !item.installed!.enabled,
-                                  },
+                                  `/extensions/${item.manifest.id}/install`,
+                                  "POST",
                                 ),
                               )
                             }
-                            aria-label={`${item.installed.enabled ? t("Desactivar") : t("Activar")} ${label}`}
+                            title={t("Actualizar")}
+                            aria-label={`${t("Actualizar")} ${label}`}
                           >
-                            {item.installed.enabled
-                              ? t("Desactivar")
-                              : t("Activar")}
+                            <ArrowUpCircle aria-hidden="true" />
                           </Button>
-                        </>
-                      )}
-                      {active ? (
+                        ) : null}
                         <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            hostPath
-                              ? navigate(hostPath)
-                              : setOpenPluginId(open ? null : item.manifest.id)
-                          }
-                          disabled={Boolean(hostPath) && writesBlocked}
-                          aria-label={t("Ver plugin %{value0}", {
-                            value0: label,
-                          })}
-                          aria-expanded={hostPath ? undefined : open}
-                        >
-                          {open ? t("Ocultar") : t("Ver")}
-                        </Button>
-                      ) : null}
-                      {!active ? (
-                        <Button
-                          size="sm"
+                          size="icon"
+                          className="size-8 shrink-0"
                           variant="ghost"
                           disabled={writesBlocked}
-                          onClick={() => confirmDeletion(group)}
-                          aria-label={t("Eliminar %{value0}", {
-                            value0: label,
-                          })}
+                          onClick={() =>
+                            void run(() =>
+                              api(`/extensions/${item.manifest.id}`, "PATCH", {
+                                enabled: !item.installed!.enabled,
+                              }),
+                            )
+                          }
+                          title={
+                            item.installed.enabled
+                              ? t("Desactivar")
+                              : t("Activar")
+                          }
+                          aria-label={`${item.installed.enabled ? t("Desactivar") : t("Activar")} ${label}`}
                         >
-                          {t("Eliminar")}
+                          <Power
+                            aria-hidden="true"
+                            className={
+                              item.installed.enabled
+                                ? "text-primary"
+                                : "text-muted-foreground"
+                            }
+                          />
                         </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                  {active && open ? (
-                    <div className="pt-3">
-                      <CustomPluginFrame
-                        pluginId={item.manifest.id}
-                        installationVersion={item.installed?.version}
-                        title={label}
-                      />
-                    </div>
-                  ) : null}
-                  {active && (item.declarations?.connectors.length ?? 0) > 0 ? (
-                    <StoreConnections
-                      extensionId={item.manifest.id}
-                      connectors={item.declarations!.connectors}
-                      mutationPending={writesBlocked}
-                      runMutation={runMutation}
-                    />
-                  ) : null}
+                      </>
+                    )}
+                    {active ? (
+                      <Button
+                        size="icon"
+                        className="size-8 shrink-0"
+                        variant="ghost"
+                        onClick={() =>
+                          hostPath
+                            ? navigate(hostPath)
+                            : setOpenPluginId(open ? null : item.manifest.id)
+                        }
+                        disabled={Boolean(hostPath) && writesBlocked}
+                        title={open ? t("Ocultar") : t("Ver")}
+                        aria-label={t("Ver plugin %{value0}", {
+                          value0: label,
+                        })}
+                        aria-expanded={hostPath ? undefined : open}
+                      >
+                        {open ? (
+                          <EyeOff aria-hidden="true" />
+                        ) : (
+                          <Eye aria-hidden="true" />
+                        )}
+                      </Button>
+                    ) : null}
+                  </div>{" "}
                 </article>
               );
             })}
@@ -1305,6 +1484,14 @@ export default function PluginStoreManager({
         )}
       </div>
 
+      <PluginRegistry
+        key={getStudioRuntime().tenantId}
+        workspaceVersions={items}
+        getLatestWorkspaceVersions={() => latestWorkspaceVersions.current}
+        mutationPending={writesBlocked || !inventoryReady}
+        runMutation={runMutation}
+        onImported={reconcileInventory}
+      />
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {

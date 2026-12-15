@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { KNOWN_CANONICAL_HOSTS } from "@savia/tenant-host";
-import { workspaceScreenVersion } from "./screens";
+import { workspaceScreenVersion, workspaceScreenVisible } from "./screens";
 
 const options = {
   bookingTenantIds: [10, 20, 30],
@@ -45,4 +45,14 @@ it("keeps the scoped release on dedicated hosts and ignores selectors on canonic
       KNOWN_CANONICAL_HOSTS[0],
     ),
   ).toBe("2.1.0");
+});
+
+it("only exposes Office when the current workspace has an enabled release", () => {
+  const active = {
+    ...options,
+    moduleVersions: { ...options.moduleVersions, "office-suite": "2.0.0" },
+  };
+  expect(workspaceScreenVisible("office-suite", active)).toBe(true);
+  expect(workspaceScreenVisible("office-suite", options, active)).toBe(false);
+  expect(workspaceScreenVisible("office-suite", undefined, active)).toBe(false);
 });

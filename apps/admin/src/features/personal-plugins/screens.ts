@@ -18,6 +18,8 @@ export function workspaceScreenVisible(
   options: Options,
   lastConfirmed?: Options,
 ) {
+  if (screen === "office-suite")
+    return Boolean(options?.moduleVersions?.[screen]);
   const { access } = catalog[screen];
   if (access === "selection") return Boolean(options?.bookingTenantIds.length);
   const data = access === "landing" ? (options ?? lastConfirmed) : options;

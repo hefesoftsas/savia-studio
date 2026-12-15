@@ -28,6 +28,14 @@ beforeAll(async () => {
       .bind(tenantId, `workspace-${tenantId}`, `Workspace ${tenantId}`)
       .run();
   }
+  const defaults = await env.DB.prepare(
+    "SELECT enabled FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id LIKE 'custom.personal-%'",
+  ).all();
+  expect(defaults.results).toHaveLength(5);
+  expect(defaults.results.every((row) => row.enabled === 0)).toBe(true);
+  await env.DB.prepare(
+    "UPDATE studio_extension_installations SET enabled=1 WHERE tenant_id IN ('tenant:9471','tenant:9472') AND id LIKE 'custom.personal-%' AND id!='custom.personal-office-suite'",
+  ).run();
   for (const [id, tenantId, role] of [
     ["admin", 9471, "tenant_admin"],
     ["viewer", 9471, "viewer"],
@@ -531,7 +539,7 @@ it("keeps personal screen installations independent and tenant scoped", async ()
       declarations: { personalScreen: string };
     }[];
   }>();
-  expect(plugins).toHaveLength(4);
+  expect(plugins).toHaveLength(5);
   for (const plugin of plugins) {
     expect(plugin.manifest.id).toBe(
       `custom.personal-${plugin.declarations.personalScreen}`,
@@ -546,6 +554,25 @@ it("keeps personal screen installations independent and tenant scoped", async ()
     bookingModuleVersions: { 9471: "2.0.0" },
   };
   expect(await read(viewer)).toEqual(defaults);
+  for (const enabled of [true, false]) {
+    const response = await admin.request(
+      "/v1/studio/9471/api/extensions/custom.personal-office-suite",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(await read(viewer)).toEqual(
+      enabled
+        ? {
+            ...defaults,
+            moduleVersions: { ...defaultModules, "office-suite": "2.0.0" },
+          }
+        : defaults,
+    );
+  }
   for (const screen of [
     "my-day",
     "pages",
@@ -778,6 +805,10 @@ it("bounds availability reads by membership or explicit tenant on a large host",
     "companion-recordings": false,
   });
   expect((await read(platform, 9472)).bookingTenantIds).toEqual([9472]);
+  expect((await read(platform, 101999)).bookingTenantIds).toEqual([]);
+  await env.DB.prepare(
+    "UPDATE studio_extension_installations SET enabled=1 WHERE tenant_id='tenant:101999' AND id='custom.personal-bookings'",
+  ).run();
   const all = await (
     await platform.request(current)
   ).json<{ data: { bookingTenantIds: number[] } }>();

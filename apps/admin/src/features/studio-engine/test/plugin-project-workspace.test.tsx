@@ -473,6 +473,10 @@ it("flushes editor changes and returns to the project list when the IDE closes",
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].files["entry.tsx"]).toBe("edited before close");
   expect(await screen.findByText("Tus proyectos de plugins")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Guía de VS Code" })).toHaveAttribute(
+    "href",
+    "#/plugins?tenantId=1&help=vscode",
+  );
 });
 it("reconciles a Save as copy retry after its first response is lost", async () => {
   const projects = new Map<string, Record<string, unknown>>();

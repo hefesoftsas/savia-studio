@@ -1,6 +1,18 @@
 # Savia Request workspace
 
 Use the scope selector to check which tenant or platform configuration you are editing.
+In a local Studio development session, platform administrators open **Savia Local**
+by default. This workspace uses `tenant:0` and keeps its flows separate from
+the shared catalog. Explicit commercial tenant links retain their selected scope.
+
+Hover over **Flows** to reveal **+** (Nuevo request) and **Crear carpeta**.
+Use **+** on a folder row to preselect that folder, even when collapsed.
+These actions also appear on keyboard focus and stay visible on touchscreens.
+Enter a name, check the destination folder and
+select **Crear request**. This saves an independent flow with one GET step.
+Set its URL and method in the editor before running it. To add a step to the
+current flow, use **+** in **Secuencia de requests** instead.
+
 The sidebar searches the flow name, ID, folder path, step names and HTTP methods.
 Words can appear in any order. For example, enter `GET cities` to narrow the tree
 to flows containing both terms. Press Escape in the search field to clear it.

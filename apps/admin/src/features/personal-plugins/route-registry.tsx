@@ -1,3 +1,6 @@
+import { useMessages } from "@/i18n/core";
+import { useOfficeAvailability } from "@/features/office-settings/office-availability";
+import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
 import {
   lazy,
   Suspense,
@@ -80,6 +83,26 @@ function Permission({
   if (!canAccess) return <Navigate to="/my-day" replace />;
   return children;
 }
+function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
+  const policy = useOfficeAvailability();
+  const t = useMessages(officeAccessMessages);
+  if (policy.loading) return <RouteLoading />;
+  if (!policy.enabled)
+    return (
+      <main className="mx-auto max-w-2xl py-8" role="status">
+        <h1 className="text-xl font-semibold">{t("Office suite")}</h1>
+        <p className="mt-2 text-muted-foreground">
+          {t(
+            policy.error
+              ? "Could not check office availability. Reload to retry."
+              : "Office suite is disabled for this tenant.",
+          )}
+        </p>
+      </main>
+    );
+  return children;
+}
+
 function WorkspaceRoute({
   screen,
   slot,
@@ -111,6 +134,8 @@ function WorkspaceRoute({
       <WorkspaceSlot screen={screen} slot={slot} props={{ services }} />
     </Suspense>
   );
+  if (screen === "office-suite")
+    return <OfficeSuiteAccess>{content}</OfficeSuiteAccess>;
   return registration.resource ? (
     <Permission resource={registration.resource}>{content}</Permission>
   ) : (

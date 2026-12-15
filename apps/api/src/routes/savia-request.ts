@@ -1,3 +1,4 @@
+import { isLocalPublicOrigin } from "../public-forms/captcha";
 import { streamingRequest } from "../lib/streaming-request";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
@@ -20,9 +21,10 @@ const EDITOR_ROLES = new Set([
   "owner",
 ]);
 
-function parseTenant(source: URL): string {
+function parseTenant(source: URL, localWorkspace: boolean): string {
   const tenant = source.searchParams.get("tenant")?.trim() ?? "";
   if (!tenant) return "";
+  if (localWorkspace && tenant === "tenant:0") return tenant;
   if (
     !TENANT_PATTERN.test(tenant) ||
     !Number.isSafeInteger(Number(tenant.slice(7)))
@@ -117,7 +119,14 @@ export function registerSaviaRequestRoutes(
     const path = source.pathname.slice(PROXY_PATH.length);
     let tenant = "";
     try {
-      tenant = parseTenant(source);
+      const env = c.env as
+        | { SAVIA_API_RESOURCE?: string; SAVIA_OAUTH_ISSUER?: string }
+        | undefined;
+      tenant = parseTenant(
+        source,
+        isLocalPublicOrigin(env?.SAVIA_API_RESOURCE) &&
+          isLocalPublicOrigin(env?.SAVIA_OAUTH_ISSUER),
+      );
     } catch (response) {
       return response as Response;
     }
@@ -129,7 +138,7 @@ export function registerSaviaRequestRoutes(
       assertWorkspaceTenant(actor, maintenance ? undefined : tenant);
     }
     // Hono routes on the decoded path, including the worker's admin routes.
-    if (!tenant || maintenance) {
+    if (!tenant || maintenance || tenant === "tenant:0") {
       requirePlatformAdministrator(actor);
     } else if (isExecutionRequest(c.req.method, path)) {
       if (
@@ -196,9 +205,12 @@ export function registerSaviaRequestRoutes(
       // can be detected even if the private worker receives the request later.
       const active = await db
         .prepare(
-          "SELECT id FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
+          "SELECT id FROM tenants WHERE id=? AND kind=? AND is_active=1 AND purge_token IS NULL",
         )
-        .bind(Number(tenant.slice(7)))
+        .bind(
+          Number(tenant.slice(7)),
+          tenant === "tenant:0" ? "platform" : "commercial",
+        )
         .first();
       if (!active)
         return c.json(

@@ -1,4 +1,4 @@
-import PluginStoreManager from "./plugin-store";
+import { Link as PluginLink } from "react-router-dom";
 import SolutionManager from "./solution-manager";
 import { getStudioRuntime } from "./runtime";
 
@@ -12,11 +12,12 @@ export default function StudioExtensionsTab({
   return (
     <>
       <SolutionManager onChanged={onChanged} />
-      <PluginStoreManager
-        key={getStudioRuntime().tenantId}
-        hideBundledPlugins
-        onChanged={onChanged}
-      />
+      <PluginLink
+        className="inline-flex text-sm font-medium text-primary hover:underline"
+        to={`/plugins?tenantId=${getStudioRuntime().tenantId ?? 0}`}
+      >
+        Plugins →
+      </PluginLink>
     </>
   );
 }

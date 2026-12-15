@@ -75,6 +75,9 @@ import "./embedded.css";
 const DashboardBuilder = lazy(
   () => import("../studio-engine/dashboard-builder"),
 );
+const PluginStoreManager = lazy(
+  () => import("@/features/studio-engine/plugin-store"),
+);
 const PluginProjectWorkspace = lazy(
   () => import("@/features/studio-engine/plugin-project-workspace"),
 );
@@ -362,9 +365,7 @@ export function StudioPage({
               : undefined
           }
           onExitPluginStudio={() =>
-            navigate(
-              `/studio?tenantId=${selected.tenantId}&view=admin&tab=extensions`,
-            )
+            navigate(`/plugins?tenantId=${selected.tenantId}`)
           }
           onPluginSourceOpened={() => {
             const next = new URLSearchParams(params);
@@ -476,6 +477,7 @@ function StudioWorkspace({
 }) {
   const t = useMessages(studioWorkspaceMessages);
 
+  const pluginsPage = useLocation().pathname === "/plugins";
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
   const transport = useMemo(
@@ -591,14 +593,22 @@ function StudioWorkspace({
       ) : (
         <div
           className={
-            pluginStudio
+            pluginStudio && !pluginsPage
               ? "-mx-3 -mb-6 flex min-h-0 min-w-0 flex-1 flex-col sm:-mx-4"
               : "min-w-0 w-full"
           }
           title={pluginStudio ? undefined : t("Studio")}
         >
           <LocalSyncStatus workspace={workspace}>
-            {pluginStudio ? (
+            {pluginsPage ? (
+              <Suspense fallback={<RouteLoading variant="screens" />}>
+                <PluginStoreManager
+                  key={tenant.tenantId}
+                  hideBundledPlugins
+                  onChanged={() => studioClient.invalidateQueries()}
+                />
+              </Suspense>
+            ) : pluginStudio ? (
               <Suspense fallback={<RouteLoading variant="screens" />}>
                 <PluginProjectWorkspace
                   tenantId={tenant.tenantId}

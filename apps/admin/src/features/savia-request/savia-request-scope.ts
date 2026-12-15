@@ -64,6 +64,7 @@ export function resolveScope(input: {
   dedicatedTenantId?: number | null;
   memberships?: readonly ScopeMembership[];
   isPlatformAdmin: boolean;
+  localWorkspace?: boolean;
   override?: string | null;
 }): string | undefined {
   if (
@@ -82,6 +83,7 @@ export function resolveScope(input: {
       return override;
     return undefined;
   }
+  if (input.localWorkspace && input.isPlatformAdmin) return scopeForTenantId(0);
   if (!input.isPlatformAdmin && adminScopes.length === 1) return adminScopes[0];
   return undefined;
 }
@@ -263,11 +265,19 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
     ? undefined
     : resolveScope({
         dedicatedTenantId,
+        localWorkspace:
+          !isDedicated &&
+          import.meta.env.DEV &&
+          import.meta.env.VITE_SAVIA_LOCAL_STUDIO_WORKSPACE === "1" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(
+            window.location.hostname,
+          ),
         memberships: permissions?.memberships,
         isPlatformAdmin,
         override: tenantId === undefined ? null : scopeForTenantId(tenantId),
       });
   const canOverride =
+    scope !== "tenant:0" &&
     !isDedicated &&
     (isPlatformAdmin ||
       adminScopes.length > 1 ||
@@ -290,7 +300,7 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
 
   return {
     scope,
-    label: scopeLabel(scope),
+    label: scope === "tenant:0" ? "Savia Local" : scopeLabel(scope),
     ready: scope !== undefined,
     isPlatformAdmin,
     canOverride,

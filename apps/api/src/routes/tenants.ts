@@ -1217,7 +1217,7 @@ export function registerTenantRoutes(
           names.map((name) =>
             db
               .prepare(
-                // An otherwise empty workspace contains the four default installations.
+                // An otherwise empty workspace contains the default personal installations.
                 // The tenant deletion trigger removes those exact snapshots.
                 `SELECT 1 FROM "${name}" WHERE (tenant_id=? OR tenant_id LIKE ?)
                  ${name === "studio_extension_installations" ? "AND (id,version,manifest) NOT IN (SELECT id,version,manifest FROM personal_screen_defaults)" : ""}

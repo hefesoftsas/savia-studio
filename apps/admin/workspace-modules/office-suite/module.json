@@ -1,0 +1,8 @@
+{
+  "id": "custom.personal-office-suite",
+  "version": "2.0.0",
+  "path": "/office-suite",
+  "routes": { "/office-suite": "OfficeSuitePage" },
+  "icon": "FileText",
+  "access": "workspace"
+}

@@ -30,10 +30,9 @@ export const PersonalIntegrationsPage = preloadablePage(async () => ({
     await import("@/features/personal-integrations/personal-integrations-page")
   ).PersonalIntegrationsPage,
 }));
-export const OfficeSuitePage = preloadablePage(async () => ({
-  default: (await import("@/features/office-suite/office-suite-page"))
-    .OfficeSuitePage,
-}));
+export const OfficeSuitePage = {
+  preload: () => preloadPersonalScreen("office-suite"),
+};
 export const PagesPage = { preload: () => preloadPersonalScreen("pages") };
 const BookingPage = { preload: () => preloadPersonalScreen("bookings") };
 const CompanionRecordingsPage = {
@@ -59,6 +58,7 @@ const routes = new Map<string, { preload: () => Promise<unknown> }>([
   ["/", { preload: loadMyDayPage }],
   ["/my-day", { preload: loadMyDayPage }],
   ["/studio", StudioPage],
+  ["/plugins", PluginStudioPage],
   ["/plugin-studio", PluginStudioPage],
   ["/savia-request", SaviaRequestPage],
   ["/savia-flows", SaviaFlowsPage],

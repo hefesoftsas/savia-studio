@@ -259,7 +259,9 @@ export default function PluginIde({
     selectedOriginal ? [selectedOriginal] : [],
   );
   const [prompt, setPrompt] = useState("");
-  const [provider, setProvider] = useState<"openrouter" | "companion-runner">("openrouter");
+  const [provider, setProvider] = useState<"openrouter" | "companion-runner">(
+    "openrouter",
+  );
   const [history, setHistory] = useState<ChatMessage[]>(initialHistory ?? []);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [undo, setUndo] = useState<IdeFiles | null>(null);
@@ -1152,7 +1154,7 @@ export default function PluginIde({
             <DropdownMenuContent align="end">
               <DropdownMenuItem asChild>
                 <a
-                  href={`#/studio?tenantId=${tenantId}&view=admin&tab=extensions&help=vscode`}
+                  href={`#/plugins?tenantId=${tenantId}&help=vscode`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -1610,7 +1612,9 @@ export default function PluginIde({
                             "/api/assistant/plugin-completion",
                             {
                               tenantId,
-                              ...(provider === "companion-runner" ? { provider } : {}),
+                              ...(provider === "companion-runner"
+                                ? { provider }
+                                : {}),
                               filename: "entry.tsx",
                               prefix,
                               suffix,
@@ -1687,7 +1691,10 @@ export default function PluginIde({
                                             "/api/assistant/plugin-completion",
                                             {
                                               tenantId,
-                                              ...(provider === "companion-runner" ? { provider } : {}),
+                                              ...(provider ===
+                                              "companion-runner"
+                                                ? { provider }
+                                                : {}),
                                               filename: "entry.tsx",
                                               prefix,
                                               suffix,

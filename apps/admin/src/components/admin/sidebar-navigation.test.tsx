@@ -25,7 +25,7 @@ describe("sidebar navigation registry", () => {
     expect(item).toMatchObject({
       id: "plugin-studio",
       labelKey: "savia.sidebar.items.plugin-studio",
-      route: "/plugin-studio",
+      route: "/plugins",
       section: "productivity",
     });
     expect(

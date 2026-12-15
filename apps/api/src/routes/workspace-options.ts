@@ -322,7 +322,7 @@ export async function readAvailability(
           .bind(principalId)
           .first(),
       ));
-  type PersonalPlugin = OptionId | "my-day";
+  type PersonalPlugin = OptionId | "my-day" | "office-suite";
   type TenantOptionRow = {
     plugin: PersonalPlugin | null;
     plugin_version: string | null;

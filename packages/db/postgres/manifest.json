@@ -393,6 +393,10 @@
     {
       "filename": "0126_request_workflow_sync.sql",
       "sha256": "3e75c96a4c70785c73a20d749fd933d36cc7309f504397fd6901c34788ffd43c"
+    },
+    {
+      "filename": "0127_office_module_opt_in.sql",
+      "sha256": "d42a8129858b529277ccffb5c41dcb62a8dc6c5500e6f8439d13bd39175b8873"
     }
   ],
   "sqliteOnlyDerivedTables": [
