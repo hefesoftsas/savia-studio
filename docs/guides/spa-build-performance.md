@@ -93,7 +93,9 @@ The release build retains the existing 85 MB originals, 1.5 MB compressed boot
 and 2 MB compressed My Day limits. The separate `verify:navigation` command
 checks stricter route budgets and lazy entry points. These targets were
 developed for standalone screens. Flows and Request limit speculative hints to 2 and 13 assets respectively.
-Pages ships as a workspace module and has no static direct-link hints.
+Pages and Office Suite ship as workspace modules. They resolve their installed
+release after sign-in, so static direct-link hints only apply to standalone
+entries. Office assets stay out of the My Day startup graph.
 The Studio records report adds the Studio page, engine,
 local workspace runtime and record list. Its entry matching uses Vite's
 eight-character chunk hashes to distinguish the two app entries from icon

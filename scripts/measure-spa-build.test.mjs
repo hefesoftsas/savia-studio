@@ -203,6 +203,7 @@ test("counts the landing module, sidebar and dynamically shared libraries in the
     ["my-day", { access: "landing" }],
     ["pages", { sidebar: "PagesSidebar" }],
     ["bookings", {}],
+    ["office-suite", { access: "workspace" }],
   ]) {
     const directory = "workspace-modules/custom.personal-" + key + "/2.0.0/";
     files[directory + "manifest.json"] = JSON.stringify({
@@ -220,6 +221,13 @@ test("counts the landing module, sidebar and dynamically shared libraries in the
   const assets = report.authenticatedMyDay.assets.map((x) => x.name);
   assert.equal(assets.length, 7);
   assert.equal(report.privateShell.requests, 2);
+  assert.equal(report.officeHome.requests, 5);
+  assert(
+    report.officeHome.assets.some(({ name }) =>
+      name.includes("custom.personal-office-suite/"),
+    ),
+  );
+  assert(!assets.some((name) => name.includes("office-suite")));
   assert.equal(report.pagesHome.requests, 5);
   assert(!report.pagesHome.assets.some(({ name }) => name.includes("my-day")));
   assert(assets.includes("assets/react.js"));

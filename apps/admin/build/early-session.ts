@@ -26,13 +26,16 @@ export function flowsDashboardScript(bundle: Record<string, Entry>) {
 // Keep the static private shell separate from optional direct-link hints.
 export function privateStartup(bundle: Record<string, Entry>) {
   const entries = Object.values(bundle);
-  function find(suffix: string) {
-    const entry = entries.find(
+  function lookup(suffix: string) {
+    return entries.find(
       (item) =>
         item.type === "chunk" &&
         (item.facadeModuleId?.endsWith(suffix) ||
           item.moduleIds?.some((id) => id.endsWith(suffix))),
     );
+  }
+  function find(suffix: string) {
+    const entry = lookup(suffix);
     if (!entry) throw new Error("Missing startup module " + suffix);
     return entry.fileName;
   }
@@ -66,18 +69,16 @@ export function privateStartup(bundle: Record<string, Entry>) {
     session,
     shell,
     routes: {
-      "#/office-suite": route(
-        "/src/features/office-suite/office-suite-page.tsx",
-      ),
       // Workspace releases resolve their version after authentication.
-      // Only a standalone Pages entry can have static module hints.
-      ...(entries.some(
-        (item) =>
-          item.facadeModuleId?.endsWith("/src/features/pages/pages-page.tsx") ||
-          item.moduleIds?.some((id) =>
-            id.endsWith("/src/features/pages/pages-page.tsx"),
-          ),
-      )
+      // Only standalone entries can have static direct-link hints.
+      ...(lookup("/src/features/office-suite/office-suite-page.tsx")
+        ? {
+            "#/office-suite": route(
+              "/src/features/office-suite/office-suite-page.tsx",
+            ),
+          }
+        : {}),
+      ...(lookup("/src/features/pages/pages-page.tsx")
         ? { "#/pages": route("/src/features/pages/pages-page.tsx") }
         : {}),
       "#/studio": route("/src/features/studio/studio-page.tsx"),
