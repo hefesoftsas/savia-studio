@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { readAdminOAuthState, readAdminResume } from "../src/admin-resume";
+import {
+  adminResumeHref,
+  readAdminOAuthState,
+  readAdminResume,
+} from "../src/admin-resume";
 
 it("preserves supported Studio navigation and drops unrelated query values", () => {
   const query =
@@ -47,4 +51,21 @@ it("parses Bookings and Studio route hints in OAuth state", () => {
   expect(
     readAdminOAuthState("transaction.bookings?tab=availability")?.query,
   ).toBe("tab=availability");
+});
+
+it("resumes a named Studio page on its canonical path in the same tenant", () => {
+  const path = "/studio/plugins/custom.invoices/reports/monthly";
+  const query = new URLSearchParams({
+    tenantId: "14",
+    pluginPath: path,
+    object: "unrelated",
+  }).toString();
+  const resume = readAdminResume("studio", query)!;
+  expect(new URLSearchParams(resume.query).get("pluginPath")).toBe(path);
+  expect(adminResumeHref(resume)).toBe(`#${path}?tenantId=14`);
+  expect(
+    adminResumeHref(
+      readAdminResume("studio", "tenantId=14&pluginPath=%2Foutside")!,
+    ),
+  ).toBe("#/studio?tenantId=14");
 });

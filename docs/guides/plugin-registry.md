@@ -12,6 +12,8 @@ The registry stores published ZIP releases in a dedicated private R2 bucket, ind
 
 Do not put credentials in plugin manifests, lockfiles, Git, frontend environment variables, or browser storage. Never embed tenant SMTP, OAuth, provider or database credentials in plugin source or `store.json`; publishing does not redact package contents. Per-tenant connection secrets and runtime settings remain in the existing environment database.
 
+The registry can distribute packages that declare `hosted` and `runner` actions or use fixed, credential-free HTTP GET monitors. The consuming workspace still validates the package against its installed runtime. Deploy the compatible backend and Companion Runner before importing packages that require them.
+
 ## Provision the independent registry
 
 The independent `infra/pulumi/shared-registry` project owns the protected bucket.

@@ -67,6 +67,10 @@ fields appear in the list, then publish the screen. Create and update forms show
 only the fields mapped to the selected flow's inputs. These screens call the
 configured flows directly. The connected provider stores the records.
 
+Use manual associations by record ID when either screen uses Savia Request
+CRUD flows. Studio cannot match fields against the remote list. It reads
+saved relation definitions from the server even if local metadata is cached.
+
 ## Everything configurable generates its own API
 
 - `/v1/studio/:tenantId/api/*` (`/v1/dynamic-crm/*` alias kept): per-object

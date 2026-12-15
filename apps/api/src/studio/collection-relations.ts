@@ -189,6 +189,7 @@ export function createCollectionRelationsApp({
     if (
       (a.source && a.source.kind !== "local") ||
       (b.source && b.source.kind !== "local") ||
+      [a, b].some((o) => Boolean(o.config.studio?.requestPage?.crud)) ||
       [a, b].some((o) => nativeRelations?.supportsFieldQuery?.(o) === false)
     )
       fail(

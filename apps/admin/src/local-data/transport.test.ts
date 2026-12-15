@@ -35,6 +35,27 @@ function store() {
   };
 }
 describe("local CRM transport", () => {
+  it("reads saved relation definitions from the backend even with a stale metadata cache", async () => {
+    const { writeWorkspaceMetadata } = await import("./session");
+    const local = { ...store(), scope: "relations-current" };
+    await writeWorkspaceMetadata(
+      `${local.scope}:metadata:/api/collection-relations`,
+      { data: [] },
+    );
+    const network = vi
+      .fn()
+      .mockResolvedValue(Response.json({ data: [{ id: "saved" }] }));
+    const transport = createLocalTransport(
+      local as never,
+      network,
+      async () => {},
+    );
+    expect(await (await transport("/api/collection-relations")).json()).toEqual(
+      {
+        data: [{ id: "saved" }],
+      },
+    );
+  });
   it("reads hydrated record details without HTTP", async () => {
     const network = vi.fn();
     const transport = createLocalTransport(

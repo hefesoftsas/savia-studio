@@ -79,7 +79,7 @@ import { resolveInitialAppLocale } from "@/i18n/locale-storage";
 import { OfflineBanner } from "@/offline/offline-banner";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import { getAdminAuthorizeUrl } from "@/components/admin/loading-recovery";
-import { readAdminResume } from "@savia/tenant-host/admin-resume";
+import { adminResumeHref, readAdminResume } from "@savia/tenant-host/admin-resume";
 import { Button } from "@/components/ui/button";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { TenantHostMismatchError } from "@/components/admin/tenant-mismatch-error";
@@ -406,9 +406,7 @@ function AppContent({
         returnRoute,
         returnRoute === "studio" ? returnStudioQuery : returnBookingQuery,
       );
-      const destination = resume
-        ? `#/${resume.route}${resume.query ? `?${resume.query}` : ""}`
-        : undefined;
+      const destination = resume ? adminResumeHref(resume) : undefined;
       if (returnOrigin) {
         try {
           const target = new URL(returnOrigin);

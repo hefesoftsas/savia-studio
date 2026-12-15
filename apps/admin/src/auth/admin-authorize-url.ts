@@ -1,4 +1,5 @@
 import { isAllowedTenantOrigin } from "@savia/tenant-host";
+import { parseStudioPluginPath } from "@savia/studio-shared/plugin-screens";
 import {
   adminResumeQueryParam,
   readAdminResume,
@@ -9,6 +10,11 @@ export function adminResumeForPath(
   pathname: unknown,
   search?: unknown,
 ): AdminResume | undefined {
+  if (typeof pathname === "string" && parseStudioPluginPath(pathname)) {
+    const query = new URLSearchParams(typeof search === "string" ? search : "");
+    query.set("pluginPath", pathname);
+    return readAdminResume("studio", query.toString());
+  }
   const match =
     typeof pathname === "string"
       ? /^\/(bookings|studio|crm)\/*$/i.exec(pathname)
