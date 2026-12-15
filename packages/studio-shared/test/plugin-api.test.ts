@@ -31,6 +31,7 @@ describe("plugin collection API", () => {
       },
     });
 
+    await savia.assistant?.setLauncherVisible?.(false);
     await savia.assistant?.open({
       title: "Sample dossier",
       actionId: "dossier-call",
@@ -39,6 +40,11 @@ describe("plugin collection API", () => {
     });
 
     expect(calls).toEqual([
+      [
+        "/extensions/sample.plugin/assistant/launcher",
+        "POST",
+        { visible: false },
+      ],
       [
         "/extensions/sample.plugin/assistant/open",
         "POST",

@@ -360,6 +360,9 @@ export function CustomPluginFrame({
     return true;
   }
 
+  const [hiddenLauncherFrame, setHiddenLauncherFrame] = useState<string | null>(
+    null,
+  );
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [readyFrame, setReadyFrame] = useState<string | null>(null);
   const [failedFrame, setFailedFrame] = useState<string | null>(null);
@@ -714,7 +717,12 @@ export function CustomPluginFrame({
         return;
       }
       const closePath = `/extensions/${encodeURIComponent(pluginId)}/assistant/close`;
-      if (message.path === assistantPath || message.path === closePath) {
+      const launcherPath = `/extensions/${encodeURIComponent(pluginId)}/assistant/launcher`;
+      if (
+        message.path === assistantPath ||
+        message.path === closePath ||
+        message.path === launcherPath
+      ) {
         if (message.type !== "request" || typeof message.id !== "string")
           return;
         const binding = panelBindingRef.current;
@@ -740,6 +748,21 @@ export function CustomPluginFrame({
         };
         if (message.method !== "POST") {
           reply(false, undefined, "Opening the assistant requires POST.");
+          return;
+        }
+        if (message.path === launcherPath) {
+          const visible = (message.body as { visible?: unknown } | null)
+            ?.visible;
+          if (!screen || binding || typeof visible !== "boolean") {
+            reply(
+              false,
+              undefined,
+              "Expected a screen and boolean visibility.",
+            );
+            return;
+          }
+          setHiddenLauncherFrame(visible ? null : frameKey);
+          reply(true, null);
           return;
         }
         if (message.path === closePath) {
@@ -1383,6 +1406,14 @@ export function CustomPluginFrame({
           ) : null}
           <iframe
             key={frameKey}
+            data-hide-assistant-launcher={
+              screen &&
+              !panelBinding &&
+              hiddenLauncherFrame === frameKey &&
+              failedFrame !== frameKey
+                ? ""
+                : undefined
+            }
             ref={frameRef}
             inert={checkingAccess}
             src={useCache ? undefined : shellUrl}

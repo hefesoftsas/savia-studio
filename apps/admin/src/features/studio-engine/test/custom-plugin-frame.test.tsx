@@ -407,6 +407,40 @@ it("round trips actual HashRouter history, preserving scope and replace semantic
   window.history.replaceState(null, "", "/");
 });
 
+it("scopes launcher visibility to the requesting screen", () => {
+  render(
+    <CustomPluginFrame
+      pluginId="demo"
+      title="Demo"
+      screen={{ object: "tenders", view: "records", hasSettings: false }}
+    />,
+  );
+  const frame = screen.getByTitle("Demo") as HTMLIFrameElement;
+  const toggle = (visible: unknown) =>
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          ns: "savia-plugin",
+          type: "request",
+          id: "toggle",
+          method: "POST",
+          path: "/extensions/demo/assistant/launcher",
+          body: { visible },
+        },
+      }),
+    );
+  const hidden = () => frame.hasAttribute("data-hide-assistant-launcher");
+  expect(hidden()).toBe(false);
+  toggle(false);
+  expect(hidden()).toBe(true);
+  toggle("true");
+  expect(hidden()).toBe(true);
+  toggle(true);
+  expect(hidden()).toBe(false);
+});
+
 it("opens only its own extension assistant and invokes its declared action through the host API", async () => {
   const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
     Response.json({
