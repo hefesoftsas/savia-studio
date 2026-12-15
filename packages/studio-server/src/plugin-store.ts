@@ -1867,6 +1867,9 @@ const extensionPath = "/extensions/" + encodeURIComponent(PLUGIN_ID);
 const savia = {
   pluginId: PLUGIN_ID,
   assistant: {
+    async setLauncherVisible(visible) {
+      await callHost(extensionPath + "/assistant/launcher", "POST", { visible });
+    },
     async open(value) {
       await callHost(extensionPath + "/assistant/open", "POST", value);
     },

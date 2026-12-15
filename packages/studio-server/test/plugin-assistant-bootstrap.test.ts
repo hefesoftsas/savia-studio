@@ -42,6 +42,15 @@ describe("installed plugin native assistant capability", () => {
         undefined,
         undefined,
       );
+      await api.assistant.setLauncherVisible(false);
+      expect(requestHost).toHaveBeenLastCalledWith(
+        "/extensions/custom.demo/assistant/launcher",
+        "POST",
+        { visible: false },
+        panelId,
+        undefined,
+        undefined,
+      );
       await api.assistant.close();
       expect(requestHost).toHaveBeenLastCalledWith(
         "/extensions/custom.demo/assistant/close",

@@ -182,6 +182,7 @@ export type PluginApi = {
   ui?: PluginPanelApi;
   /** Open Savia's native assistant using this extension's declared server action. */
   assistant?: {
+    setLauncherVisible?(visible: boolean): Promise<void>;
     open(request: PluginAssistantOpenRequest): Promise<void>;
     close?(): Promise<void>;
   };
@@ -353,6 +354,11 @@ export function createPluginApi({
         localizeExternalError(error, normalizePluginLocale(getLocale())),
     },
     assistant: {
+      setLauncherVisible: async (visible) => {
+        await request(`${extensionPath}/assistant/launcher`, "POST", {
+          visible,
+        });
+      },
       open: async (value) => {
         await request(`${extensionPath}/assistant/open`, "POST", value);
       },
