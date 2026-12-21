@@ -181,7 +181,7 @@ export function PermissionBoard({
     );
   }
 
-  function fieldMatrix(entry: AccessCatalog[number]) {
+  function fieldPermissions(entry: AccessCatalog[number]) {
     const columns = grants
       .filter((g) => g.resource === entry.resource)
       .map((grant) => ({ grant, fields: allowedFields(entry, grant.action) }))
@@ -325,7 +325,7 @@ export function PermissionBoard({
             {t("Record access")} · {t("All records")}
           </p>
           {actions}
-          {fieldMatrix(entry)}
+          {fieldPermissions(entry)}
         </section>
       );
     return (
