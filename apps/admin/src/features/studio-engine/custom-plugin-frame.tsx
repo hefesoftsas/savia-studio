@@ -430,6 +430,40 @@ export function CustomPluginFrame({
     setFrame({ source: frameSource, revision: frame.revision + 1 });
   }
   const frameKey = `${frameSource}:${frame.revision}`;
+  useEffect(() => {
+    const iframe = frameRef.current;
+    if (!iframe || !fitContent || loadedUrl !== frameKey) return;
+    // Report available space independently of the plugin's intrinsic height.
+    function measure() {
+      if (!iframe) return;
+      const viewport = window.visualViewport;
+      const top = iframe.getBoundingClientRect().top;
+      const height = Math.floor(
+        (viewport?.height ?? window.innerHeight) -
+          Math.max(0, top - (viewport?.offsetTop ?? 0)) -
+          16,
+      );
+      iframe.contentWindow?.postMessage(
+        { ns: "savia-plugin", type: "viewport", height: Math.max(280, height) },
+        "*",
+      );
+    }
+    // The toolbar may wrap after React responds to a breakpoint change.
+    let timer: number;
+    function schedule() {
+      measure();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 250);
+    }
+    schedule();
+    window.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("resize", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("resize", schedule);
+    };
+  }, [fitContent, loadedUrl, frameKey]);
   const settingsPath = `/extensions/${encodeURIComponent(pluginId)}/settings`;
 
   useEffect(() => {

@@ -1867,6 +1867,10 @@ function requestHost(path, method, body, panelId, consistency, responseType, ide
 addEventListener("message", (event) => {
   if (event.source !== parent) return;
   const message = event.data;
+  if (message?.ns === "savia-plugin" && message.type === "viewport" && Number.isFinite(message.height)) {
+    root.style.setProperty("--savia-screen-height", message.height + "px");
+    return;
+  }
   if (message?.ns === "savia-plugin" && message.type === "route-changed" && !standby) {
     for (const listener of routeListeners) listener(message.state);
     return;
