@@ -98,6 +98,7 @@ const instructions = [
 ].join(" ");
 
 type Params = {
+  requiredProvider?: "workspace" | "companion-runner";
   db: D1Database;
   tenantId: number;
   principalId: string;
@@ -151,6 +152,12 @@ export async function recordAssistant(args: Params) {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return invalid();
   const { context, request: operation, history } = parsed.data.input;
+  if (args.requiredProvider && args.requiredProvider !== context.provider)
+    return fail(
+      "PROVIDER_CHANGED",
+      "El administrador cambió el proveedor. Vuelve a abrir el expediente.",
+      409,
+    );
   const data = await read(context.recordId);
   if (!data || Object.keys(data).length === 0) return denied();
   const snapshot = JSON.stringify(data);

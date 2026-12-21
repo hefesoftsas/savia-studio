@@ -214,3 +214,19 @@ it("uses only the configured OpenRouter model and rechecks permissions on send",
   expect(stubs.available).not.toHaveBeenCalled();
   expect(stubs.model).not.toHaveBeenCalled();
 });
+
+it("rejects a client provider override before reading a record", async () => {
+  const result = await recordAssistant({
+    ...base,
+    requiredProvider: "workspace",
+    request: new Request("https://savia.test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        input: { context, request: { method: "load" }, history: [] },
+      }),
+    }),
+  });
+  expect(result.status).toBe(409);
+  expect(read).not.toHaveBeenCalled();
+});

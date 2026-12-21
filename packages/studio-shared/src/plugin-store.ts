@@ -869,7 +869,35 @@ const storeJsonBaseSchema = z
     screens: z.array(storeScreenSchema).max(20).default([]),
     navigation: storeNavigationSchema.optional(),
     settings: z
-      .object({ defaults: z.record(z.string(), z.unknown()) })
+      .object({
+        defaults: z.record(z.string(), z.unknown()),
+        adminOptions: z
+          .array(
+            z
+              .object({
+                key: z
+                  .string()
+                  .regex(/^[a-z][a-zA-Z0-9_]{0,47}$/)
+                  .refine((k) => !Object.hasOwn(Object.prototype, k)),
+                label: z.string().trim().min(1).max(80),
+                choices: z
+                  .array(
+                    z
+                      .object({
+                        value: z.string().min(1).max(80),
+                        label: z.string().trim().min(1).max(80),
+                      })
+                      .strict(),
+                  )
+                  .min(2)
+                  .max(24),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(20)
+          .optional(),
+      })
       .strict()
       .optional(),
   })
@@ -919,6 +947,29 @@ function validateStoreJson(allowPublicHttpMonitors: boolean) {
     },
     ctx: z.RefinementCtx,
   ) => {
+    const keys = new Set<string>();
+    for (const [index, field] of (
+      config.settings?.adminOptions ?? []
+    ).entries()) {
+      const choices = new Set(field.choices.map((c) => c.value));
+      const initial = config.settings?.defaults[field.key];
+      if (
+        keys.has(field.key) ||
+        choices.size !== field.choices.length ||
+        typeof initial !== "string" ||
+        !choices.has(initial) ||
+        (field.key === "aiProvider" &&
+          (choices.size !== 2 ||
+            !choices.has("workspace") ||
+            !choices.has("companion-runner")))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["settings", "adminOptions", index],
+          message: "Opción administrativa o valor inicial no válido.",
+        });
+      keys.add(field.key);
+    }
     const namedScreenIds = new Set<string>();
     const namedScreenPaths = new Set<string>();
     for (const [index, screen] of config.screens.entries()) {
@@ -946,14 +997,20 @@ function validateStoreJson(allowPublicHttpMonitors: boolean) {
         ctx.addIssue({
           code: "custom",
           path: ["actions", index, "object"],
-          message: "La lectura debe apuntar a una colección mostrada por una pantalla declarada.",
+          message:
+            "La lectura debe apuntar a una colección mostrada por una pantalla declarada.",
         });
       if (!action.assistantActionId) continue;
-      if (config.actions.some((candidate) => candidate.id === action.assistantActionId))
+      if (
+        config.actions.some(
+          (candidate) => candidate.id === action.assistantActionId,
+        )
+      )
         ctx.addIssue({
           code: "custom",
           path: ["actions", index, "assistantActionId"],
-          message: "El alias del asistente no puede coincidir con una acción declarada.",
+          message:
+            "El alias del asistente no puede coincidir con una acción declarada.",
         });
       if (assistantActionAliases.has(action.assistantActionId))
         ctx.addIssue({

@@ -25,6 +25,8 @@ import {
   executeStoreHttpAction,
   executeStoreSaviaRequestAction,
   storeConfigFor,
+  validAdminOptions,
+  pluginAiProvider,
   storeConnectorDefinition,
   StoreHttpInputError,
 } from "./plugin-store";
@@ -67,7 +69,9 @@ async function storeSettingsFor(
   if (!config?.settings) return null;
   return {
     extensionId,
-    schema: z.record(z.string(), z.unknown()),
+    schema: z
+      .record(z.string(), z.unknown())
+      .refine((v) => validAdminOptions(config.settings!, v)),
     defaults: config.settings.defaults,
   };
 }
@@ -245,6 +249,18 @@ export function registerExtensionActions(
       })
       .strict()
       .parse(await c.req.json());
+    if (actionId === "savia-ai-provider") {
+      const config = await storeConfigFor(c.env.DB, tenantId, extensionId);
+      const provider = await pluginAiProvider(
+        c.env.DB,
+        tenantId,
+        extensionId,
+        config,
+      );
+      if (!provider)
+        return fail("Este plugin no declara proveedor de IA.", 404);
+      return c.json({ data: { output: { provider } } });
+    }
     // Acciones del store: simulación declarativa (sin red ni secretos)
     // o delegación a una acción compilada del release.
     const stored = await resolveStoreAction(

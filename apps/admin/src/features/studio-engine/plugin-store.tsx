@@ -207,6 +207,12 @@ type StoreManifest = {
   requires: string[];
 };
 
+type AdminOption = {
+  key: string;
+  label: string;
+  initial: string;
+  choices: { value: string; label: string }[];
+};
 type StoreItem = {
   manifest: StoreManifest;
   version: string;
@@ -218,6 +224,7 @@ type StoreItem = {
     actions: Array<{ id: string; kind: string }>;
     connectors: StoreConnectorDeclaration[];
     hasSettings: boolean;
+    adminOptions?: AdminOption[];
   };
   installed: { version: string; enabled: boolean } | null;
 };
@@ -304,7 +311,7 @@ export default function PluginStoreManager(props: PluginStoreProps) {
   const t = useMessages(automationMessages);
   const { search } = useLocation();
   if (new URLSearchParams(search).get("help") !== "vscode")
-    return <PluginCatalog {...props} />;
+    return <PluginCatalog key={getStudioRuntime().tenantId} {...props} />;
 
   const tenantId = getStudioRuntime().tenantId;
   return (
@@ -317,6 +324,132 @@ export default function PluginStoreManager(props: PluginStoreProps) {
       </Button>
       <PluginVscodeGuide tenantId={tenantId} />
     </div>
+  );
+}
+
+function AdminOptions({
+  item,
+  fields,
+  done,
+  close,
+}: {
+  item: StoreItem;
+  fields: AdminOption[];
+  done: () => Promise<void>;
+  close: () => void;
+}) {
+  const installing = !item.installed;
+  const path = "/extensions/" + item.manifest.id;
+  const [snapshot, setSnapshot] = useState<{
+    version: number;
+    value: Record<string, unknown>;
+  } | null>(installing ? { version: 0, value: {} } : null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (installing) return;
+    let current = true;
+    void api<{ data: { version: number; value: Record<string, unknown> } }>(
+      path + "/settings",
+    )
+      .then((r) => {
+        if (current) setSnapshot(r.data);
+      })
+      .catch(() => {
+        if (current) setError("No se pudieron cargar los ajustes.");
+      });
+    return () => {
+      current = false;
+    };
+  }, [installing, path]);
+  async function save() {
+    if (!snapshot || saving) return;
+    setSaving(true);
+    setError("");
+    const value = { ...snapshot.value };
+    for (const f of fields) value[f.key] ??= f.initial;
+    try {
+      if (installing)
+        await api(path + "/install", "POST", {
+          adminOptions: value,
+          sha256: item.sha256,
+          version: item.version,
+        });
+      else
+        await api(path + "/settings", "PUT", {
+          value,
+          version: snapshot.version,
+        });
+      close();
+      await done();
+    } catch {
+      setError(
+        "No se guardaron los ajustes. Vuelve a abrir el panel para comprobar la versión actual.",
+      );
+      setSaving(false);
+    }
+  }
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) close();
+      }}
+    >
+      <SheetContent className="flex flex-col">
+        <SheetHeader>
+          <SheetTitle>
+            {installing ? "Instalar" : "Configurar"} {item.manifest.label}
+          </SheetTitle>
+          <SheetDescription>
+            Estos ajustes se aplican a todos los usuarios de este espacio. Solo
+            los administradores pueden modificarlos.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="flex-1 space-y-4 overflow-y-auto px-4">
+          {!snapshot && !error && <p role="status">Cargando ajustes…</p>}
+          {snapshot &&
+            fields.map((f) => (
+              <label key={f.key} className="grid gap-2 text-sm font-medium">
+                {f.label}
+                <select
+                  className="h-10 w-full rounded-md border bg-background px-3"
+                  disabled={saving}
+                  value={String(snapshot.value[f.key] ?? f.initial)}
+                  onChange={(e) =>
+                    setSnapshot({
+                      ...snapshot,
+                      value: { ...snapshot.value, [f.key]: e.target.value },
+                    })
+                  }
+                >
+                  {f.choices.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                {f.key === "aiProvider" && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {(snapshot.value[f.key] ?? f.initial) === "workspace"
+                      ? "Usa la configuración de OpenRouter de este espacio."
+                      : "Cada usuario debe conectar su propio Companion Runner."}
+                  </span>
+                )}
+              </label>
+            ))}
+          {error && <p role="alert">{error}</p>}
+        </div>
+        <SheetFooter>
+          <Button variant="outline" disabled={saving} onClick={close}>
+            Cancelar
+          </Button>
+          <Button disabled={saving || !snapshot} onClick={() => void save()}>
+            {installing ? "Instalar" : "Guardar ajustes"}
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -338,6 +471,7 @@ function PluginCatalog({
   const mutationInFlight = useRef(false);
   const needsInventoryRefreshRef = useRef(false);
 
+  const [optionsItem, setOptionsItem] = useState<StoreItem | null>(null);
   const [inventory, setInventory] = useState(emptyInventory);
   const latestWorkspaceVersions = useRef(emptyInventory.items);
   const { items, bundled, canDeleteFromRegistry } = inventory;
@@ -721,6 +855,14 @@ function PluginCatalog({
 
   return (
     <section aria-label={t("Mis plugins")} className="space-y-5">
+      {optionsItem?.declarations?.adminOptions && (
+        <AdminOptions
+          item={optionsItem}
+          fields={optionsItem.declarations.adminOptions}
+          close={() => setOptionsItem(null)}
+          done={reconcileInventory}
+        />
+      )}
       <RemoteChangesNotice
         {...remoteChanges}
         changed={remoteChanges.changed && !needsInventoryRefresh}
@@ -1109,6 +1251,8 @@ function PluginCatalog({
               const installed = group.versions.find(
                 (version) => version.version === item.installed?.version,
               );
+              const configurable =
+                active && !!installed?.declarations?.adminOptions?.length;
               const hostPath = personalPluginPath(
                 group.id,
                 installed?.declarations?.personalScreen,
@@ -1146,7 +1290,7 @@ function PluginCatalog({
                     <details className="group/row">
                       <summary
                         aria-label={moduleT("details", { label })}
-                        className={`${updateAvailable ? "pe-28" : active ? "pe-18" : "pe-10"} flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden`}
+                        className={`${configurable ? (updateAvailable ? "pe-40" : "pe-28") : updateAvailable ? "pe-28" : active ? "pe-18" : "pe-10"} flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden`}
                       >
                         <ChevronDown
                           aria-hidden="true"
@@ -1381,18 +1525,33 @@ function PluginCatalog({
                     ) : null}
                   </div>
                   <div className="absolute end-3 top-4 flex items-center gap-1">
+                    {configurable && installed ? (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-8"
+                        title="Ajustes del plugin"
+                        aria-label={"Configurar " + label}
+                        disabled={writesBlocked}
+                        onClick={() => setOptionsItem(installed)}
+                      >
+                        <SlidersHorizontal aria-hidden="true" />
+                      </Button>
+                    ) : null}
                     {!item.installed ? (
                       <Button
                         size="icon"
                         className="size-8 shrink-0"
                         disabled={writesBlocked}
                         onClick={() =>
-                          void run(() =>
-                            api(
-                              `/extensions/${item.manifest.id}/install`,
-                              "POST",
-                            ),
-                          )
+                          item.declarations?.adminOptions?.length
+                            ? setOptionsItem(item)
+                            : void run(() =>
+                                api(
+                                  `/extensions/${item.manifest.id}/install`,
+                                  "POST",
+                                ),
+                              )
                         }
                         title={t("Instalar")}
                         aria-label={t("Instalar %{value0}", {
@@ -1486,6 +1645,22 @@ function PluginCatalog({
 
       <PluginRegistry
         key={getStudioRuntime().tenantId}
+        configureInstall={(release) => {
+          const releaseItem = items.find(
+            (i) =>
+              i.manifest.id === release.id &&
+              i.version === release.version &&
+              i.sha256 === release.sha256,
+          );
+          if (
+            !releaseItem ||
+            releaseItem.installed ||
+            !releaseItem.declarations?.adminOptions?.length
+          )
+            return false;
+          setOptionsItem(releaseItem);
+          return true;
+        }}
         workspaceVersions={items}
         getLatestWorkspaceVersions={() => latestWorkspaceVersions.current}
         mutationPending={writesBlocked || !inventoryReady}

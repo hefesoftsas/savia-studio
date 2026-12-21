@@ -21,6 +21,8 @@ import { prepareExtensionObjectProvisioning } from "./extension-object-requireme
 import type { ExtensionSettingsRepository } from "./extension-settings";
 import {
   storeObjectRequirements,
+  storeConfigFor,
+  validAdminOptions,
   storePluginCatalogWithConfigs,
   storePluginManifest,
   storePluginManifestRecord,
@@ -360,9 +362,10 @@ export function registerExtensions(
         );
         if (!installation?.enabled) return [];
         const screens =
-          config?.screens.filter(
-            (screen) =>
-              Boolean(screen.object && canReadCollectionPage(policy, screen.object)),
+          config?.screens.filter((screen) =>
+            Boolean(
+              screen.object && canReadCollectionPage(policy, screen.object),
+            ),
           ) ?? [];
         if (screens.length === 0) return [];
         return [
@@ -435,6 +438,7 @@ export function registerExtensions(
             /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
           )
           .optional(),
+        adminOptions: z.record(z.string(), z.string()).optional(),
         allowDowngrade: z.boolean().optional(),
         sha256: pluginDigestSchema.optional(),
       })
@@ -480,6 +484,38 @@ export function registerExtensions(
     // Deployment updates must never install an optional plugin or re-enable it.
     if (c.req.query("update") === "enabled" && current?.enabled !== 1)
       return fail("Deployment updates require an enabled installation.", 409);
+    const optionWrites: D1PreparedStatement[] = [];
+    if (body.data.adminOptions) {
+      if (current || !options.canManageExtension || !extension.storeArtifact)
+        return fail(
+          "Solo puedes definir opciones durante la instalación inicial.",
+          400,
+        );
+      const config = await storeConfigFor(c.env.DB, tenant, id, {
+        version: extension.manifest.version,
+      });
+      const fields = config?.settings?.adminOptions;
+      const value = {
+        ...config?.settings?.defaults,
+        ...body.data.adminOptions,
+      };
+      if (
+        !config?.settings ||
+        !fields ||
+        Object.keys(body.data.adminOptions).some(
+          (k) => !fields.some((f) => f.key === k),
+        ) ||
+        !validAdminOptions(config.settings, value)
+      )
+        return fail("Opciones de instalación no válidas.", 400);
+      const now = new Date().toISOString();
+      const who = c.get("principalId");
+      optionWrites.push(
+        c.env.DB.prepare(
+          "INSERT INTO extension_settings (tenant_id,extension_id,value,version,created_by_principal_id,updated_by_principal_id,created_at,updated_at) VALUES(?,?,?,1,?,?,?,?) ON CONFLICT(tenant_id,extension_id) DO UPDATE SET value=excluded.value,version=extension_settings.version+1,updated_by_principal_id=excluded.updated_by_principal_id,updated_at=excluded.updated_at",
+        ).bind(tenant, id, JSON.stringify(value), who, who, now, now),
+      );
+    }
     const currentGuard = current
       ? guard(
           c.env.DB,
@@ -569,6 +605,7 @@ export function registerExtensions(
       ...dependencyGuards.map((dependency) => dependency.start),
       ...provisioning.starts,
       ...provisioning.writes,
+      ...optionWrites,
       c.env.DB.prepare(
         `INSERT INTO studio_extension_installations(tenant_id,id,version,enabled,manifest) VALUES (?,?,?,1,?) ON CONFLICT(tenant_id,id) DO UPDATE SET version=excluded.version,enabled=1,manifest=excluded.manifest,updated_at=${dialectFor(c.env.DB).utcNow()}`,
       ).bind(tenant, id, extension.manifest.version, manifest),
