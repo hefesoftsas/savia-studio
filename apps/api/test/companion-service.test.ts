@@ -46,7 +46,7 @@ describe("Companion bounded provider adapter", () => {
     ).resolves.toEqual({
       source: "microphone",
       text: "The test words.",
-      model: "muse-spark-1.3-contributor",
+      model: "muse-ember-1.1",
       durationSeconds: 0.1,
     });
     expect(executeTranscription).toHaveBeenCalledWith("owner", {
@@ -127,7 +127,7 @@ describe("Companion bounded provider adapter", () => {
     expect(executeInference).toHaveBeenCalledWith(
       "owner",
       expect.objectContaining({
-        model: "muse-spark-1.3-contributor",
+        model: "muse-ember-1.1",
         response_format: { type: "json_object" },
         reasoning_effort: "low",
         stream: false,

@@ -169,7 +169,7 @@ const proposals = [
 ];
 
 it("uses the Companion employee provider for quote analysis without an OpenRouter key", async () => {
-  const runnerModel = "muse-spark-1.3-contributor";
+  const runnerModel = "muse-ember-1.1";
   const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
   const { presentation, complete } = presentationFactory({
     apiKey: undefined,

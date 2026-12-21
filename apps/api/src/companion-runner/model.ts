@@ -2,7 +2,7 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { z } from "@hono/zod-openapi";
 import { companionImageBytes, companionVisionMaxImageBytes } from "./vision";
 
-export const companionRunnerModelId = "muse-spark-1.3-contributor";
+export const companionRunnerModelId = "muse-ember-1.1";
 
 const requestSchema = z.object({
   messages: z.array(z.record(z.string(), z.unknown())).min(1).max(128),

@@ -13,7 +13,7 @@ import {
   createCompanionRunnerModel,
 } from "../src/companion-runner/model";
 
-const modelId = "muse-spark-1.3-contributor";
+const modelId = "muse-ember-1.1";
 
 function completion(message: Record<string, unknown>, finishReason = "stop") {
   return {

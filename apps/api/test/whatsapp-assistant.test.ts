@@ -78,7 +78,7 @@ describe("restricted WhatsApp assistant", () => {
       model: "test/model",
       tenantId: 7,
     });
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
     const generate = createWhatsappAssistant({ ...s, resolveCompanionModel });
 

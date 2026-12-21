@@ -104,7 +104,7 @@ describe("plugin authoring stream", () => {
   });
 
   it("streams with the explicitly selected Companion Runner model", async () => {
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     let selectedModel: unknown;
     const events = await run({
       provider: "companion-runner",

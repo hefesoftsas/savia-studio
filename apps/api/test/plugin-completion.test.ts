@@ -44,7 +44,7 @@ describe("plugin completion service", () => {
   });
 
   it("uses the explicitly selected Companion Runner model", async () => {
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const resolveCompanionModel = vi.fn(async (principalId: string) => {
       expect(principalId).toBe("author-1");
       return runnerModel as never;

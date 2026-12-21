@@ -25,7 +25,7 @@ const statusPath = "/v1/companion/runner/status";
 const credentialPath = "/v1/companion/runner/credential";
 const linuxCredentialsPath = "/v1/companion/runner/linux-credentials";
 const pollIntervalMs = 15_000;
-const aiModel = "Muse Spark 1.3 Contributor";
+const aiModel = "Muse Ember 1.1";
 
 type RunnerPresence = {
   connected: boolean;

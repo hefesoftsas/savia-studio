@@ -253,7 +253,7 @@ describe("private Savia Flows inference host", () => {
   });
 
   it("routes Companion requests through the account's available Runner without OpenRouter fallback", async () => {
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const generateText = vi.fn(async () => ({
       text: "Runner answer.",
       usage: { inputTokens: 4, outputTokens: 5 },

@@ -182,7 +182,7 @@ describe("plugin authoring service", () => {
   });
 
   it("uses the explicitly selected Companion Runner model", async () => {
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const generate = vi.fn(async () => ({
       object: { message: "Runner proposal", files },
     }));

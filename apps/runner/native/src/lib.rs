@@ -9,7 +9,7 @@ use std::{
 };
 
 const AUTH_PROVIDER: &str = "opencode-go";
-const RUNNER_MODEL: &str = "muse-spark-1.3-contributor";
+const RUNNER_MODEL: &str = "muse-ember-1.1";
 const COMPLETIONS_URL: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 const RESPONSES_URL: &str = "https://opencode.ai/inference/go/openai/v1/responses";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -1376,7 +1376,7 @@ mod tests {
     #[test]
     fn request_keeps_tools_and_json_schema_but_fixes_the_runner_model() {
         let request = json!({
-            "model": "muse-spark-1.3-contributor",
+            "model": "muse-ember-1.1",
             "stream": false,
             "messages": [
                 {"role": "user", "content": "Call the tool"},
