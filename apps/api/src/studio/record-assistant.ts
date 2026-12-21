@@ -193,13 +193,15 @@ export async function recordAssistant(args: Params) {
     fail(
       "CHAT_UNAVAILABLE",
       runner
-        ? "Conecta tu Companion Runner en Mis integraciones para hacer preguntas."
+        ? "Companion no está disponible para responder. Abre Savia Companion y comprueba la conexión de IA en Mis integraciones."
         : "OpenRouter no está disponible. Pide al administrador que revise la clave y el modelo en Claves y servicios.",
       503,
     );
   if (operation.method === "load") {
-    if (!runner && !(await workspaceModel(args).catch(() => null)))
-      return unavailable();
+    const available = runner
+      ? await companionInferenceAvailable(db, principalId).catch(() => false)
+      : await workspaceModel(args).catch(() => null);
+    if (!available) return unavailable();
     return result(0, []);
   }
   if (

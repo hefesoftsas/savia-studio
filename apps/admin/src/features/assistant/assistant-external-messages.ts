@@ -1,11 +1,6 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const assistantExternalMessages = {
-  "Connected assistant": [
-    "Asistente conectado",
-    "Connected assistant",
-    "Assistente conectado",
-  ],
   "Expand chat": ["Ampliar chat", "Expand chat", "Ampliar chat"],
   "Restore chat size": [
     "Restaurar tamaño del chat",

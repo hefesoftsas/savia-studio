@@ -108,3 +108,10 @@ during render to hide the floating assistant button. Pass `true` to restore it.
 The preference lasts only for the mounted screen. Other screens show the button
 by default. Embedded panels cannot change it. This leaves assistant sessions
 and explicit calls to `open` available.
+
+## Record chat availability
+
+The panel identifies the plugin without claiming that a provider is online.
+Record chats check the selected provider when opening and again before sending.
+When Companion is unavailable, reconnect it in My integrations and retry loading
+the chat. Retrying the initial load does not send a question or switch providers.
