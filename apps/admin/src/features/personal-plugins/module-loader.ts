@@ -62,6 +62,24 @@ function stylesheet(url: string, hash: string) {
     document.head.append(link);
   });
 }
+// Browsers retain a rejected dynamic import for the lifetime of the page.
+// Retry this stateless Office helper once under a distinct, fixed URL.
+// Never duplicate shared React, authentication or application contexts.
+const officeRetry = import.meta.glob("../office/office-api.ts", {
+  query: "?office-retry",
+})["../office/office-api.ts"];
+
+async function loadDependency(name: string) {
+  if (!Object.hasOwn(dependencies, name))
+    throw new Error("Unsupported workspace module import");
+  try {
+    return await dependencies[name]();
+  } catch (error) {
+    if (name !== "@/features/office/office-api" || !officeRetry) throw error;
+    return officeRetry();
+  }
+}
+
 async function instantiate(base: string, { id, version }: Coordinates) {
   const local = await tests[base]?.();
   const descriptor =
@@ -80,9 +98,7 @@ async function instantiate(base: string, { id, version }: Coordinates) {
   const imports = new Map<string, unknown>();
   await Promise.all(
     manifest.imports.map(async (name) => {
-      if (!Object.hasOwn(dependencies, name))
-        throw new Error("Unsupported workspace module import");
-      imports.set(name, await dependencies[name]());
+      imports.set(name, await loadDependency(name));
     }),
   );
   const css = manifest.assets.find((f) => f.name === "screen.css");

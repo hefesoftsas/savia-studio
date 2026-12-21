@@ -307,3 +307,10 @@ replica clears the retained tenant client and shows the access warning on
 the first render. Only an authenticated tenant manifest with a matching
 principal can resume that replica. Bootstrap responses arriving after
 unmount cannot mark the next workspace as ready.
+
+## In-app navigation
+
+Route and workspace skeletons and embedded plugin splashes appear after
+one second. Finishing earlier cancels the indicator. Requests and recovery
+timers start immediately. Cold start and authentication keep their
+continuous splash.

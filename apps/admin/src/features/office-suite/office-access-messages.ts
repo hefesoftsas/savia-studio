@@ -11,5 +11,10 @@ export const officeAccessMessages = {
     "Could not check office availability. Reload to retry.",
     "Não foi possível verificar a disponibilidade da suíte. Recarregue para tentar novamente.",
   ],
+  "Could not open Office. Retry to reload this page.": [
+    "No se pudo abrir la suite de ofimática. Al reintentar se recargará esta página.",
+    "Could not open Office. Retry to reload this page.",
+    "Não foi possível abrir a suíte de escritório. Ao tentar novamente, esta página será recarregada.",
+  ],
   "Office suite": ["Suite de ofimática", "Office suite", "Suíte de escritório"],
 } as const satisfies MessageCatalog;

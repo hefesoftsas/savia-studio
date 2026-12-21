@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useCanAccess } from "ra-core";
+import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { RefreshCw } from "lucide-react";
 import {
   Link,
@@ -100,6 +101,14 @@ export function StudioPage({
   });
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const availability = useWorkspaceOptionAvailability();
+  const hasDay =
+    (availability?.data ?? availability?.lastConfirmedData)?.["my-day"] !==
+    false;
+  const onDay = location.pathname === "/my-day";
+  const oldTool = !pluginStudio && params.get("view") === "operations";
+  const legacyTab = oldTool ? (params.get("tab") ?? "tasks") : null;
+
   const pluginScreenRoute = parseStudioPluginPath(location.pathname);
   const isPluginScreenPath = location.pathname.startsWith("/studio/plugins/");
   const sessionGeneration = useSessionGeneration();
@@ -213,6 +222,24 @@ export function StudioPage({
     setParams(next, { replace: true });
   }, [selected?.tenantId, params, setParams]);
 
+  useEffect(() => {
+    if (!legacyTab || legacyTab === "import" || !selected) return;
+    const next = new URLSearchParams(params);
+    const task = legacyTab === "tasks";
+    next.set(
+      "view",
+      task
+        ? "day-tasks"
+        : legacyTab === "reports"
+          ? "dashboards"
+          : "automations",
+    );
+    next.set("tenantId", String(selected.tenantId));
+    if (task) next.delete("tab");
+    navigate((task && hasDay ? "/my-day?" : "/studio?") + next, {
+      replace: true,
+    });
+  }, [legacyTab, hasDay, params, navigate, selected?.tenantId]);
   const requestedTool = studioItems.find(
     (item) => item.view === params.get("view"),
   );
@@ -230,6 +257,7 @@ export function StudioPage({
       ? null
       : document.getElementById("header-actions");
   const dashboards = !pluginStudio && params.get("view") === "dashboards";
+  const reports = dashboards && params.get("tab") === "reports";
   const tenantSelector =
     selected && tenants.length > 1 ? (
       <label className="flex min-w-0 max-w-full items-center gap-2">
@@ -252,6 +280,15 @@ export function StudioPage({
   const tenantContext = (
     <div className="flex flex-wrap items-center gap-2">
       {tenantSelector}
+      {selected && !onDay && !hasDay && !pluginStudio && (
+        <Button variant="outline" size="sm" asChild>
+          <Link
+            to={"/studio?tenantId=" + selected.tenantId + "&view=day-tasks"}
+          >
+            {t("Tareas")}
+          </Link>
+        </Button>
+      )}
       {selected && !pluginStudio && (
         <Button asChild variant="outline" size="sm">
           <Link
@@ -261,7 +298,7 @@ export function StudioPage({
               (dashboards ? "" : "&view=dashboards")
             }
           >
-            {dashboards ? "Volver a Studio" : "Tableros"}
+            {dashboards ? "Volver a Studio" : t("Tableros")}
           </Link>
         </Button>
       )}
@@ -342,9 +379,33 @@ export function StudioPage({
           </AlertDescription>
         </Alert>
       ) : null}
+      {selected && dashboards && (
+        <nav aria-label={t("Tableros")} className="flex gap-1 pb-3">
+          <Button size="sm" variant={!reports ? "secondary" : "ghost"} asChild>
+            <Link
+              aria-current={!reports ? "page" : undefined}
+              to={"/studio?tenantId=" + selected.tenantId + "&view=dashboards"}
+            >
+              {t("Tableros")}
+            </Link>
+          </Button>
+          <Button size="sm" variant={reports ? "secondary" : "ghost"} asChild>
+            <Link
+              aria-current={reports ? "page" : undefined}
+              to={
+                "/studio?tenantId=" +
+                selected.tenantId +
+                "&view=dashboards&tab=reports"
+              }
+            >
+              {t("Reportes")}
+            </Link>
+          </Button>
+        </nav>
+      )}
       {loading ? (
         <RouteLoading variant="screens" />
-      ) : selected && dashboards ? (
+      ) : selected && dashboards && !reports ? (
         <Suspense fallback={<RouteLoading variant="screens" />}>
           <DashboardBuilder
             key={sessionGeneration + ":" + selected.id}
@@ -391,7 +452,7 @@ export function StudioPage({
             next.set("tenantId", String(selected.tenantId));
             next.delete("domain");
             next.delete("agencyId");
-            if (isPluginScreenPath)
+            if (isPluginScreenPath || onDay)
               navigate(`/studio?${next.toString()}`, { replace });
             else setParams(next, { replace });
           }}

@@ -1,3 +1,4 @@
+import { AccessTour } from "./access-tour";
 import { useAccessRealtime } from "@/realtime/use-access-realtime";
 import { roleDisplayLabel } from "./system-role";
 import { useMessages } from "@/i18n/core";
@@ -37,6 +38,7 @@ export function RolePages({ services }: { services: AppServices }) {
     () => createAccessControlClient(services.apiClient),
     [services.apiClient],
   );
+  const [tab, setTab] = useState({ scope: "", value: "members" });
   const [selectedScope, setSelectedScope] = useState("");
   const [headerSaveTarget, setHeaderSaveTarget] =
     useState<HTMLDivElement | null>(null);
@@ -44,7 +46,7 @@ export function RolePages({ services }: { services: AppServices }) {
     roleId?: string;
     message?: keyof typeof accessMessages;
   }>();
-  const selected = editor?.roleId;
+
   const hasResolvedInitialScopes = useRef(false);
   const scopesKey = useMemo(
     () => ["access-control", "scopes", generation],
@@ -101,6 +103,11 @@ export function RolePages({ services }: { services: AppServices }) {
     enabled: Boolean(requestedScope),
     queryFn: () => client.listRoles(requestedScope),
   });
+  const onlySystemRole =
+    roles.data?.roles.length === 1 && roles.data.roles[0].protected
+      ? roles.data.roles[0]
+      : undefined;
+  const selected = editor?.roleId ?? onlySystemRole?.id;
   const catalog = useQuery({
     queryKey: ["access-control", "catalog", requestedScope, generation],
     enabled: Boolean(requestedScope),
@@ -156,19 +163,14 @@ export function RolePages({ services }: { services: AppServices }) {
   };
   if (paused) return null;
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
+    <main className="mx-auto w-full max-w-6xl space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">
             {t("Roles and permissions")}
           </h1>
-          <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {t(
-              "Manage access within a workspace. Changes apply to the next authorized server operation.",
-            )}
-          </p>
         </div>
-        <label className="grid gap-2 text-sm">
+        <label data-access-tour="workspace" className="grid gap-2 text-sm">
           {t("Workspace")}
           <select
             className="h-10 min-w-48 rounded-md border bg-background px-3"
@@ -242,17 +244,27 @@ export function RolePages({ services }: { services: AppServices }) {
           </p>
         )}
       {scope && roles.data && catalog.data && !isReadAccessDenied(error) && (
-        <Tabs defaultValue="roles" key={scope}>
-          <TabsList className="max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:max-sm:min-h-11">
-            <TabsTrigger value="roles">{t("Roles")}</TabsTrigger>
-            <TabsTrigger value="members">{t("Members")}</TabsTrigger>
-            {optionsScope && (
-              <TabsTrigger value="options">
-                {optionText("Workspace options")}
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="audit">{t("Audit")}</TabsTrigger>
-          </TabsList>
+        <Tabs
+          value={tab.scope === scope ? tab.value : "members"}
+          onValueChange={(value) => setTab({ scope, value })}
+          key={scope}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <TabsList
+              data-access-tour="tabs"
+              className="max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:max-sm:min-h-11"
+            >
+              <TabsTrigger value="members">{t("Members")}</TabsTrigger>
+              <TabsTrigger value="roles">{t("Roles")}</TabsTrigger>
+              {optionsScope && (
+                <TabsTrigger value="options">
+                  {optionText("Workspace options")}
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="audit">{t("Audit")}</TabsTrigger>
+            </TabsList>
+            <AccessTour />
+          </div>
           {optionsScope && (
             <TabsContent value="options" className="mt-5">
               <WorkspaceOptionsPanel
@@ -261,43 +273,43 @@ export function RolePages({ services }: { services: AppServices }) {
               />
             </TabsContent>
           )}
-          <TabsContent value="roles" className="mt-5">
-            <section className="grid overflow-hidden rounded-xl border bg-card shadow-xs lg:grid-cols-[15rem_minmax(0,1fr)]">
+          <TabsContent value="roles" className="mt-2">
+            <section className="min-w-0 rounded-xl border bg-card">
               <nav
                 aria-label={t("Roles")}
-                className="border-b bg-muted/20 lg:border-b-0 lg:border-r"
+                className="rounded-t-xl border-b bg-muted/20"
               >
-                <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <h2 className="text-sm font-semibold">{t("Roles")}</h2>
-                    <span className="inline-flex min-w-6 items-center justify-center rounded-full border bg-background px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
-                      {roles.data.roles.length}
-                    </span>
-                  </div>
+                <div className="flex items-center justify-between gap-3 px-4 py-2">
+                  <p className="text-sm text-muted-foreground">
+                    {t("Role guidance")}
+                  </p>
                   {selected === "new" ? (
                     <div ref={setHeaderSaveTarget} />
                   ) : (
                     <Button
                       type="button"
                       size="sm"
-                      className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                      className="shrink-0"
+                      data-access-tour="create"
                       onClick={() => setEditor({ roleId: "new" })}
                     >
                       <Plus aria-hidden="true" />
-                      <span className="sr-only sm:not-sr-only">
-                        {t("Create role")}
-                      </span>
+                      <span>{t("Create role")}</span>
                     </Button>
                   )}
                 </div>
-                {roles.data.roles.length > 0 ? (
-                  <ul className="space-y-1 p-2">
+                {onlySystemRole && selected === onlySystemRole.id ? null : roles
+                    .data.roles.length > 0 ? (
+                  <ul
+                    data-access-tour="roles"
+                    className="grid max-h-48 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-1 overflow-y-auto px-2 pb-2"
+                  >
                     {roles.data.roles.map((r) => (
                       <li key={r.id}>
                         <button
                           type="button"
                           aria-current={selected === r.id ? "true" : undefined}
-                          className="block min-h-11 w-full rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-background aria-[current=true]:font-medium aria-[current=true]:shadow-xs"
+                          className="block min-h-11 w-full rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-primary/10 aria-[current=true]:text-primary aria-[current=true]:font-medium aria-[current=true]:shadow-xs"
                           onClick={() => {
                             if (selected !== r.id) setEditor({ roleId: r.id });
                           }}
@@ -321,7 +333,7 @@ export function RolePages({ services }: { services: AppServices }) {
                   </p>
                 )}
               </nav>
-              <div className="min-w-0 bg-background p-5 sm:p-6">
+              <div className="min-w-0 p-4">
                 {selected ? (
                   <RoleEditor
                     key={scope + ":" + selected}
@@ -372,6 +384,19 @@ export function RolePages({ services }: { services: AppServices }) {
                   </div>
                 )}
               </div>
+              {roles.data.roles.some(
+                (r) => r.id === selected && r.protected,
+              ) && (
+                <div className="border-t p-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setTab({ scope, value: "members" })}
+                  >
+                    {t("Manage individual access")}
+                  </Button>
+                </div>
+              )}
             </section>
           </TabsContent>
           <TabsContent value="members" className="mt-6">
@@ -379,6 +404,7 @@ export function RolePages({ services }: { services: AppServices }) {
               client={client}
               scope={scope}
               roles={roles.data.roles}
+              catalog={catalog.data}
               onSaved={() => {
                 void refresh();
               }}

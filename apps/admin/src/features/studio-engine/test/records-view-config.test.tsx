@@ -1367,6 +1367,33 @@ it("replaces a stale collection name in an embedded record URL", async () => {
   );
 });
 
+it("opens the CSV importer scoped to the current native screen", async () => {
+  const contacts = { ...agencyProfiles, name: "contacts", label: "Contactos" };
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 0,
+    businessSetupEnabled: false,
+    transport: async (path) => {
+      if (path === "/api/objects")
+        return Response.json({ data: [agencyProfiles, contacts] });
+      return Response.json({ data: [], total: 0 });
+    },
+  });
+  render(<Root embedded search="object=contacts&view=records" />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Importar" }, studioViewWait),
+  );
+  const upload = await screen.findByLabelText(
+    "Seleccionar CSV",
+    {},
+    studioViewWait,
+  );
+  expect(upload).toHaveAttribute("accept", ".csv,text/csv");
+  const drawer = screen.getByRole("dialog", { name: "Importar" });
+  expect(drawer).toHaveTextContent("Contactos");
+  expect(drawer).not.toHaveTextContent("Perfiles de agencia");
+});
+
 it("offers a CSV export for Agency profiles", async () => {
   const transport = vi.fn(async (path: string) => {
     if (path === "/api/objects")
@@ -1389,6 +1416,9 @@ it("offers a CSV export for Agency profiles", async () => {
   expect(
     await screen.findByRole("button", { name: "Exportar a CSV" }),
   ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Importar" }),
+  ).not.toBeInTheDocument();
 });
 
 it("prevents duplicate CSV downloads and waits for Retry-After", async () => {

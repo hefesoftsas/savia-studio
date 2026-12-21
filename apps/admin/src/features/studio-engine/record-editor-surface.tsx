@@ -1,3 +1,4 @@
+import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import { Suspense, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ScreenListSkeleton } from "@/components/admin/page-skeletons";
@@ -16,6 +17,8 @@ import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 export const Loading = () => {
   const t = useMessages(studioWorkspaceMessages);
 
+  const visible = useLoadingDelay();
+  if (!visible) return null;
   return (
     <div
       className="w-full space-y-4 py-4"

@@ -1,5 +1,5 @@
-import { render, screen, cleanup } from "@testing-library/react";
-import { describe, it, expect, afterEach } from "vitest";
+import { act, render, screen, cleanup } from "@testing-library/react";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { PwaSplash, PwaSpinner, PWA_SPLASH_MESSAGE } from "./pwa-splash";
 
 describe("PwaSplash", () => {
@@ -12,6 +12,20 @@ describe("PwaSplash", () => {
     expect(status).toBeInTheDocument();
     expect(screen.getByTestId("pwa-spinner")).toBeInTheDocument();
     expect(screen.getByText(PWA_SPLASH_MESSAGE)).toBeInTheDocument();
+  });
+
+  it("delays the embedded plugin splash", () => {
+    vi.useFakeTimers();
+    try {
+      render(<PwaSplash contained />);
+      act(() => vi.advanceTimersByTime(999));
+      expect(screen.queryByRole("status")).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole("status")).toBeVisible();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it("supports a custom message", () => {

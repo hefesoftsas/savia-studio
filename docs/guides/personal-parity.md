@@ -23,6 +23,11 @@ or sharing with a second real user.
 
 ## Recovery coverage
 
+If the Office API helper fails to import, the host tries one alternate URL
+for the same helper. If Office still fails to open, Retry reloads the current
+route to clear the browser's failed module imports and repeat access checks.
+Workspace availability failures keep their separate options retry.
+
 `apps/api/test/personal-plugin-lifecycle.test.ts` seeds migrated test storage.
 A database trigger rejects each attempted upgrade. The previous enabled
 release and all saved data must remain intact. The test then upgrades,

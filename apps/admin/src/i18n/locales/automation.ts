@@ -6,6 +6,13 @@ export const automationMessages = {
   "https://…": ["https://…", "https://…", "https://…"],
   ...studioWorkspaceMessages,
   ...flowsHostMessages,
+  Reglas: ["Reglas", "Rules", "Regras"],
+  "Tareas de Savia": ["Tareas de Savia", "Savia tasks", "Tarefas do Savia"],
+  "Usa reglas para acciones sencillas o crea un flujo con varios pasos.": [
+    "Usa reglas para acciones sencillas o crea un flujo con varios pasos.",
+    "Use rules for simple actions or build a multi-step workflow.",
+    "Use regras para ações simples ou crie um fluxo com várias etapas.",
+  ],
 
   "Token de acceso": ["Token de acceso", "Access token", "Token de acesso"],
   "Token de servicio": [

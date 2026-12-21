@@ -63,6 +63,7 @@ export function RoleEditor({
   onSave: (input: RoleInput, id?: string) => Promise<unknown>;
 }) {
   const t = useMessages(accessMessages);
+  const [search, setSearch] = useState("");
   const [draft, setDraft] = useState(() =>
     makeRoleDraft(scope, revision, role),
   );
@@ -116,6 +117,17 @@ export function RoleEditor({
   }
   if (role?.protected)
     return <SystemRoleDetails role={role} catalog={catalog} />;
+  const normalize = (text: string) =>
+    text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const matches = (entry: AccessCatalog[number]) =>
+    normalize(entry.label).includes(normalize(search)) ||
+    entry.actions.some((action) =>
+      normalize(
+        Object.hasOwn(accessMessages, action)
+          ? t(action as keyof typeof accessMessages)
+          : action,
+      ).includes(normalize(search)),
+    );
   const saveContent = (
     <>
       <Save aria-hidden="true" />
@@ -215,7 +227,7 @@ export function RoleEditor({
         }
         className="space-y-6"
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div data-access-tour="name" className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="role-name">{t("Role name")}</Label>
             <Input
@@ -268,37 +280,80 @@ export function RoleEditor({
           {t("Role enabled")}
         </label>
         <div>
-          <h2 className="text-lg font-semibold">
+          <h2 data-access-tour="actions" className="text-lg font-semibold">
             {t("Pages and data permissions")}
           </h2>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            {t(
-              "Roles add access. Each rule grants its fields only on records that match its conditions. New actions start with no allowed fields.",
-            )}
+            {t("Choose resources")}
           </p>
+          {catalog.length > 1 && (
+            <Input
+              type="search"
+              className="my-3"
+              aria-label={t("Find a resource or action")}
+              placeholder={t("Find a resource or action")}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.preventDefault();
+              }}
+            />
+          )}
+          {catalog.length > 1 && !catalog.some(matches) && (
+            <p role="status">{t("No matching access")}</p>
+          )}
           {catalog.length === 0 && (
             <p className="mt-4 text-sm text-muted-foreground">
               {t("No collections are available in this scope.")}
             </p>
           )}
-          {catalog.map((entry) => (
-            <GrantEditor
-              key={entry.resource}
-              entry={entry}
-              grants={draft.grants.filter((g) => g.resource === entry.resource)}
-              onChange={(grants) =>
-                setDraft({
-                  ...draft,
-                  grants: [
-                    ...draft.grants.filter(
-                      (g) => g.resource !== entry.resource,
-                    ),
-                    ...grants,
-                  ],
-                })
-              }
-            />
-          ))}
+          {catalog.map((entry) => {
+            const grants = draft.grants.filter(
+              (g) => g.resource === entry.resource,
+            );
+            const editor = (
+              <GrantEditor
+                key={entry.resource}
+                entry={entry}
+                grants={grants}
+                onChange={(grants) =>
+                  setDraft({
+                    ...draft,
+                    grants: [
+                      ...draft.grants.filter(
+                        (g) => g.resource !== entry.resource,
+                      ),
+                      ...grants,
+                    ],
+                  })
+                }
+              />
+            );
+            if (catalog.length === 1) return editor;
+            return (
+              <details
+                key={entry.resource}
+                hidden={!matches(entry)}
+                className="border-t"
+              >
+                <summary className="cursor-pointer py-3 text-sm">
+                  <span className="font-medium">{entry.label}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {entry.resource.startsWith("page:")
+                      ? t("Page")
+                      : entry.resource.startsWith("collection:")
+                        ? t("Data")
+                        : t("Resource")}{" "}
+                    ·{" "}
+                    {grants.length
+                      ? grants.length + " " + t("actions")
+                      : t("No access selected")}
+                  </span>
+                </summary>
+                {editor}
+              </details>
+            );
+          })}
         </div>
         {!role?.protected && (
           <Button

@@ -170,7 +170,7 @@ it("updates the shared screen catalog when another version wins a settings save"
   ).toHaveLength(1);
 });
 
-it("links to the dedicated plugin page without rendering the inventory in Screens", async () => {
+it("keeps the plugin inventory and its redundant shortcut out of Screens", async () => {
   setStudioRuntime({
     embedded: true,
     businessSetupEnabled: false,
@@ -180,10 +180,10 @@ it("links to the dedicated plugin page without rendering the inventory in Screen
 
   render(<Root embedded search="object=clientes&view=admin&tab=packages" />);
 
-  expect(await screen.findByRole("link", { name: /Plugins/ })).toHaveAttribute(
-    "href",
-    "#/plugins?tenantId=0",
-  );
+  expect(
+    await screen.findByRole("tab", { name: "Funcionalidades" }),
+  ).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("link", { name: /Plugins/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Mis plugins" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Extensiones" })).toBeNull();
 });
@@ -206,17 +206,9 @@ it("returns direct screen removal to the screen settings tab", async () => {
   );
 });
 
-it.each([
-  ["operations", "reports", "Reportes"],
-  ["operations", "workflows", "Flujos de trabajo"],
-  ["operations", "automations", "Automatizaciones"],
-  ["operations", "import", "Importar y exportar"],
-  ["operations", "tasks", "Seguimiento"],
-  ["admin", "packages", "Funcionalidades"],
-  ["admin", "extensions", "Funcionalidades"],
-])(
-  "opens %s deep links on %s and preserves context when changing tabs",
-  async (view, tab, label) => {
+it.each(["packages", "extensions"])(
+  "opens admin %s links and preserves tenant context",
+  async (tab) => {
     const user = userEvent.setup();
     setStudioRuntime({
       embedded: true,
@@ -224,40 +216,30 @@ it.each([
       transport: async (path: string) =>
         Response.json({ data: path === "/api/objects" ? screens : [] }),
     });
-    const initialSearch = `tenantId=6&object=clientes&view=${view}&tab=${tab}`;
-    const { rerender } = render(<Root embedded search={initialSearch} />);
-    const selectedTab = await screen.findByRole(
-      view === "admin" ? "tab" : "button",
-      { name: label },
+    render(
+      <Root
+        embedded
+        search={`tenantId=6&object=clientes&view=admin&tab=${tab}`}
+      />,
     );
-    expect(selectedTab).toHaveAttribute(
-      view === "admin" ? "aria-selected" : "aria-current",
-      view === "admin" ? "true" : "page",
-    );
-    await user.click(
-      screen.getByRole(view === "admin" ? "tab" : "button", {
-        name: view === "admin" ? "Pantallas" : "Seguimiento",
-      }),
-    );
+    expect(
+      await screen.findByRole("tab", { name: "Funcionalidades" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Pantallas" }));
     const params = new URLSearchParams(window.location.search);
     expect(params.get("tenantId")).toBe("6");
-    expect(params.get("tab")).toBe(view === "admin" ? "screens" : "tasks");
-    rerender(<Root embedded search={params.toString()} />);
-    rerender(<Root embedded search={initialSearch} />);
-    expect(
-      await screen.findByRole(view === "admin" ? "tab" : "button", {
-        name: label,
-      }),
-    ).toHaveAttribute(
-      view === "admin" ? "aria-selected" : "aria-current",
-      view === "admin" ? "true" : "page",
-    );
+    expect(params.get("tab")).toBe("screens");
   },
 );
 
 it.each([
-  ["operations&tab=workflows", "Trabajo y resultados", "Flujos de trabajo"],
-  ["operations&tab=reports", "Trabajo y resultados", "Reportes"],
+  ["operations&tab=workflows", "Automatizaciones", "Flujos de trabajo"],
+  ["operations&tab=reports", "Reportes", null],
+  ["operations&tab=tasks", "Tareas", null],
+  ["operations&tab=import", "Importar y exportar", null],
+  ["automations", "Automatizaciones", "Reglas"],
+  ["day-tasks", "Tareas", null],
+  ["dashboards&tab=reports", "Reportes", null],
   ["integrations", "De API a herramienta.", null],
   ["audit", "Historial de cambios", null],
 ])("opens tenant tool %s without any screens", async (view, heading, tab) => {
@@ -276,4 +258,22 @@ it.each([
   expect(
     screen.queryByRole("region", { name: "Administrar pantallas" }),
   ).not.toBeInTheDocument();
+});
+
+it("keeps My day tasks independent of the first visible collection", async () => {
+  const navigate = vi.fn();
+  setStudioRuntime({
+    embedded: true,
+    navigate,
+    businessSetupEnabled: false,
+    transport: async (path) =>
+      Response.json({
+        data:
+          path === "/api/objects" ? [{ ...screens[0], name: "contacts" }] : [],
+        total: 0,
+      }),
+  });
+  render(<Root embedded search="tenantId=0&view=day-tasks" />);
+  await screen.findByText("No hay tareas en esta vista.");
+  expect(navigate).not.toHaveBeenCalled();
 });

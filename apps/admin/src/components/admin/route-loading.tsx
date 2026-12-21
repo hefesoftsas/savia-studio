@@ -1,3 +1,4 @@
+import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableSkeleton } from "./table-skeleton";
@@ -22,6 +23,8 @@ export function RouteLoading({
   className?: string;
 }) {
   const timedOut = useLoadingTimeout(`${label ?? ""}:${variant}:${compact}`);
+  const visible = useLoadingDelay();
+  if (!visible) return null;
   if (timedOut) {
     return (
       <LoadingRecovery

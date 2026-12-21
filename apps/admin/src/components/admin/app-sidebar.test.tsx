@@ -400,7 +400,11 @@ describe("AppSidebar navigation preferences", () => {
     await user.click(autoGroupButton);
     expect(autoGroupButton).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("link", { name: /Tareas/ })
+        .find((link) => link.getAttribute("href")?.includes("object=task")),
+    ).toBeVisible();
 
     // Searching by auto-group plugin name reveals its screens
     await user.click(autoGroupButton);
@@ -409,7 +413,11 @@ describe("AppSidebar navigation preferences", () => {
       "Suite operativa",
     );
     expect(screen.getByRole("link", { name: /Actividades/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: /Tareas/ })).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("link", { name: /Tareas/ })
+        .find((link) => link.getAttribute("href")?.includes("object=task")),
+    ).toBeVisible();
   });
 
   it("keeps 50 saved named routes searchable in their authorized plugin groups", async () => {
@@ -1183,12 +1191,12 @@ describe("AppSidebar navigation preferences", () => {
     // The scoped destinations gain the current object once the Studio object
     // catalog resolves; the link renders first without it.
     const operations = await screen.findByRole("link", {
-      name: "Operaciones",
+      name: "Automatizaciones",
     });
     await waitFor(() =>
       expect(operations).toHaveAttribute(
         "href",
-        "#/studio?tenantId=101&object=account&view=operations",
+        "#/studio?tenantId=101&object=account&view=automations",
       ),
     );
     expect(screen.getByRole("link", { name: "Empleados IA" })).toHaveAttribute(
@@ -1214,7 +1222,9 @@ describe("AppSidebar navigation preferences", () => {
       screen.getByRole("searchbox", { name: "Buscar en el menú" }),
       { target: { value: "automatizaciones" } },
     );
-    expect(screen.getByRole("link", { name: "Operaciones" })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Automatizaciones" }),
+    ).toBeVisible();
   });
 
   it("does not reveal denied domain tools through search", async () => {

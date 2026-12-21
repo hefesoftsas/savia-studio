@@ -1514,7 +1514,7 @@ it("sends the current host theme when the plugin becomes ready", () => {
 it("shows a ready plugin without waiting for the iframe load event", () => {
   render(<CustomPluginFrame pluginId="service.quotes" title="Ready plugin" />);
   const frame = screen.getByTitle("Ready plugin") as HTMLIFrameElement;
-  expect(screen.getByRole("status")).toBeVisible();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
   fireEvent(
     window,
     new MessageEvent("message", {
@@ -1540,7 +1540,7 @@ it("offers a fresh iframe after a plugin startup failure", () => {
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(screen.getByTitle("Failed plugin")).not.toBe(frame);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toBeVisible();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 it("offers retry when a frame never announces readiness", () => {
@@ -1576,7 +1576,7 @@ it("waits for a new readiness message when returning to a previous screen", () =
   rerender(plugin("second"));
   rerender(plugin("first"));
   expect(screen.getByTitle("Plugin")).toHaveClass("invisible");
-  expect(screen.getByRole("status")).toBeVisible();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 it("does not send a previous screen's pending response to a replacement frame", async () => {

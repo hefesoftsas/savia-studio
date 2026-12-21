@@ -561,6 +561,40 @@ export function CustomPluginFrame({
       if (revoked.current || event.source !== frameRef.current?.contentWindow)
         return;
       const ui = event.data;
+      if (
+        pluginId === "procurement.licitaciones" &&
+        ui?.ns === "savia-secop-portal-v1" &&
+        location.origin === "http://127.0.0.1:15174" &&
+        event.origin === "null" &&
+        event.ports[0]
+      ) {
+        const port = event.ports[0];
+        try {
+          const response = await fetch("http://127.0.0.1:15187/lookup", {
+            method: "POST",
+            credentials: "omit",
+            redirect: "error",
+            signal: AbortSignal.timeout(5000),
+            headers: {
+              "Content-Type": "application/json",
+              "X-Savia-Portal": "1",
+            },
+            body: JSON.stringify({
+              id: ui.id,
+              reference: ui.reference,
+              url: ui.url,
+            }),
+          });
+          if (!response.ok) throw Error();
+          if (!revoked.current) port.postMessage(await response.json());
+        } catch {
+          port.postMessage({ state: "offline" });
+        } finally {
+          port.close();
+        }
+        return;
+      }
+
       if (ui?.ns === "savia-plugin-ui" && ui.version === 1) {
         const frame = frameRef.current!.contentWindow!;
         const binding = panelBindingRef.current;
@@ -1405,6 +1439,7 @@ export function CustomPluginFrame({
             </div>
           ) : null}
           <iframe
+            data-savia-plugin=""
             key={frameKey}
             data-hide-assistant-launcher={
               screen &&

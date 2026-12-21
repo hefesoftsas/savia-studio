@@ -219,3 +219,26 @@ Denied access clears previously loaded results. Manual refresh and visible-tab
 focus or connectivity recovery read updated booking state, so reschedules move
 and cancellations disappear. Exact external event identities tied to the current
 connection suppress provider copies.
+
+## Tasks and workspace tools
+
+Studio readers can open **My day → Tasks**. When My day is disabled,
+Studio provides a Tasks shortcut. The shared status filter refreshes
+native follow-ups and visible, readable task screens from enabled store
+plugins. Each source keeps its own pagination and permissions. Plugin
+collections named `tasks` or ending in `_tasks` must expose `title`,
+`due_date` and `completed`. Open the source to update a plugin task.
+Licitaciones links include the project and use Colombia's calendar date.
+
+Open **Automations** for rules and workflows, or **Dashboards → Reports**
+for pipeline results. Compatible record screens offer CSV tools for
+the active collection. Existing Operations links retain their destination,
+including the legacy cross-collection CSV picker.
+
+My day keeps the Tasks tab on reload without selecting a default collection.
+For a linked Licitaciones task, the title opens the project task list and
+**Open project** opens the corresponding project overview.
+
+For Licitaciones, users with update access can check or uncheck a linked
+task in My day. The change uses the original record version and refreshes
+the task filters after the server responds.

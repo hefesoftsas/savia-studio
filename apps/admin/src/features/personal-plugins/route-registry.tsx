@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import { Navigate, Route, useLocation } from "react-router-dom";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
+import { Button } from "@/components/ui/button";
+import { Link, Navigate, Route, useLocation } from "react-router-dom";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
@@ -36,6 +38,7 @@ function WorkspaceSlot({
   props: SlotProps;
 }) {
   const availability = useWorkspaceOptionAvailability();
+  const t = useMessages(officeAccessMessages);
   const { search } = useLocation();
   const version = workspaceScreenVersion(
     screen,
@@ -63,9 +66,16 @@ function WorkspaceSlot({
         slots.delete(key);
         retry((n) => n + 1);
       }}
-      fallbackRender={({ resetErrorBoundary }) => (
-        <WorkspaceOptionLoadError retry={resetErrorBoundary} />
-      )}
+      fallbackRender={({ resetErrorBoundary }) =>
+        screen === "office-suite" ? (
+          <WorkspaceOptionLoadError
+            message={t("Could not open Office. Retry to reload this page.")}
+            retry={() => window.location.reload()}
+          />
+        ) : (
+          <WorkspaceOptionLoadError retry={resetErrorBoundary} />
+        )
+      }
     >
       <Component {...props} />
     </ErrorBoundary>
@@ -103,6 +113,55 @@ function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
   return children;
 }
 
+const TaskWorkspace = lazy(() =>
+  import("@/features/studio/studio-page").then(({ StudioPage }) => ({
+    default: StudioPage,
+  })),
+);
+
+function DayNavigation({
+  services,
+  children,
+}: {
+  services: AppServices;
+  children: ReactNode;
+}) {
+  const { canAccess } = useCanAccess({ resource: "studio", action: "list" });
+  const { search } = useLocation();
+  const t = useMessages(studioWorkspaceMessages);
+  const params = new URLSearchParams(search);
+  const tasks = params.get("view") === "day-tasks";
+  if (!canAccess) return children;
+  const target = new URLSearchParams({ view: "day-tasks" });
+  if (params.has("tenantId")) target.set("tenantId", params.get("tenantId")!);
+  return (
+    <>
+      <nav className="flex gap-1 px-4 pt-3" aria-label={t("Mi día")}>
+        <Button size="sm" variant={!tasks ? "secondary" : "ghost"} asChild>
+          <Link aria-current={!tasks ? "page" : undefined} to="/my-day">
+            {t("Agenda")}
+          </Link>
+        </Button>
+        <Button size="sm" variant={tasks ? "secondary" : "ghost"} asChild>
+          <Link
+            aria-current={tasks ? "page" : undefined}
+            to={"/my-day?" + target}
+          >
+            {t("Tareas")}
+          </Link>
+        </Button>
+      </nav>
+      {tasks ? (
+        <Suspense fallback={<RouteLoading />}>
+          <TaskWorkspace services={services} />
+        </Suspense>
+      ) : (
+        children
+      )}
+    </>
+  );
+}
+
 function WorkspaceRoute({
   screen,
   slot,
@@ -134,6 +193,8 @@ function WorkspaceRoute({
       <WorkspaceSlot screen={screen} slot={slot} props={{ services }} />
     </Suspense>
   );
+  if (screen === "my-day")
+    return <DayNavigation services={services}>{content}</DayNavigation>;
   if (screen === "office-suite")
     return <OfficeSuiteAccess>{content}</OfficeSuiteAccess>;
   return registration.resource ? (

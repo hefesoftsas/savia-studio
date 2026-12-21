@@ -2447,6 +2447,7 @@ export const studioMessages = {
     "Integrations and API",
     "Integrações e API",
   ],
+  Automatizaciones: ["Automatizaciones", "Automations", "Automações"],
   "Reportes y acciones": [
     "Reportes y acciones",
     "Reports and actions",

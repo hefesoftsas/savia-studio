@@ -16,6 +16,7 @@ import { RolePages } from "./role-pages";
 
 const accessClient = vi.hoisted(() => ({
   listRoles: vi.fn(),
+  getMembers: vi.fn().mockResolvedValue([]),
   getCatalog: vi.fn(),
   saveRole: vi.fn(),
   deleteRole: vi.fn(),
@@ -58,6 +59,7 @@ it("keeps the same-scope role editor and draft mounted during a transient refres
       <RolePages services={services as never} />
     </QueryClientProvider>,
   );
+  await userEvent.click(await screen.findByRole("tab", { name: "Roles" }));
   fireEvent.click(await screen.findByRole("button", { name: "Create role" }));
   fireEvent.change(screen.getByLabelText("Role name"), {
     target: { value: "reviewer" },
@@ -115,6 +117,7 @@ it.each(["save", "delete"] as const)(
         <RolePages services={{ apiClient, queryClient } as never} />
       </QueryClientProvider>,
     );
+    await userEvent.click(await screen.findByRole("tab", { name: "Roles" }));
     fireEvent.click(await screen.findByRole("button", { name: "Reviewer" }));
     const label = screen.getByLabelText("Display name");
     const save = screen.getByRole("button", { name: "Save role" });
@@ -195,6 +198,7 @@ it("keeps a new role draft after reloading from a conflict via the header action
       <RolePages services={{ apiClient, queryClient } as never} />
     </QueryClientProvider>,
   );
+  await userEvent.click(await screen.findByRole("tab", { name: "Roles" }));
   fireEvent.click(await screen.findByRole("button", { name: "Create role" }));
   const roleName = screen.getByLabelText("Role name");
   expect(roleName).toHaveFocus();
@@ -278,6 +282,7 @@ it.each(["save", "delete"] as const)(
       </QueryClientProvider>,
     );
 
+    await userEvent.click(await screen.findByRole("tab", { name: "Roles" }));
     await user.click(await screen.findByRole("button", { name: "Reviewer" }));
     if (operation === "save") {
       await user.click(screen.getByRole("button", { name: "Save role" }));
@@ -289,6 +294,7 @@ it.each(["save", "delete"] as const)(
     }
     expect(write).toHaveBeenCalledOnce();
     await user.selectOptions(screen.getByLabelText("Workspace"), "tenant:102");
+    await userEvent.click(await screen.findByRole("tab", { name: "Roles" }));
     await user.click(
       await screen.findByRole("button", { name: "Create role" }),
     );

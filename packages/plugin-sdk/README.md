@@ -62,3 +62,35 @@ function TasksScreen({ savia }: { savia: PluginApi }) {
 const plugin = defineReactPlugin(TasksScreen);
 export const { render, renderPanel } = plugin;
 ```
+
+### Quick tours in Savia
+
+Add steps to visible elements inside your plugin root. The Savia header opens
+the tour for the current screen. This works with HTML or JSX and requires no
+extra permissions.
+
+```html
+<input
+  type="search"
+  aria-label="Search tasks"
+  data-savia-tour-title="Find a task"
+  data-savia-tour="Search by name. Clear the field to see all tasks."
+  data-savia-tour-order="1"
+/>
+<button
+  type="button"
+  data-savia-tour-title="Add a task"
+  data-savia-tour="Choose a name and owner before saving."
+  data-savia-tour-order="2"
+>
+  New task
+</button>
+```
+
+Use localized plain text. Titles and descriptions are capped at 90 and 500
+characters. The first 24 visible steps in ascending numeric order are shown.
+Order defaults to zero and ties follow DOM order. Hidden controls are skipped.
+Reopen the guide after switching views. If no steps are marked, Savia looks
+for headings, tabs, search boxes, selectors and summaries. No control is
+activated. The host renders the help and clips highlights to the plugin frame.
+Previously cached offline packages need a refresh to use the new runtime.

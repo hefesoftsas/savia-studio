@@ -14,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
-import { prepareApiRuntime, tickCompanionScheduler } from "./dev-api-runtime.mjs";
+import {
+  prepareApiRuntime,
+  tickCompanionScheduler,
+} from "./dev-api-runtime.mjs";
 
 test("ticks only the private local Companion recording scheduler", async () => {
   const key = "local-development-key";
@@ -76,6 +79,10 @@ exec "$SAVIA_TEST_NODE" "$SAVIA_TEST_WORKER"
   await writeFile(
     worker,
     `const { spawn } = require("node:child_process");
+if (process.env.CRASH_ONCE && !require("node:fs").existsSync("recovered")) {
+  require("node:fs").writeFileSync("recovered", "1");
+  process.exit(1);
+}
 process.on("SIGTERM", () => process.exit(7));
 spawn(process.execPath, ["-e",
 'process.on("SIGTERM", () => {});' +
@@ -91,6 +98,7 @@ String(process.pid)
       PATH: `${root}:${process.env.PATH}`,
       SAVIA_TEST_NODE: process.execPath,
       SAVIA_TEST_WORKER: worker,
+      CRASH_ONCE: termination === "transient failure" ? "1" : "",
       SAVIA_FLOWS_ENABLED: "0",
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -118,7 +126,11 @@ String(process.pid)
   );
 }
 
-for (const termination of ["launcher hangup", "worker wrapper exit"]) {
+for (const termination of [
+  "launcher hangup",
+  "worker wrapper exit",
+  "transient failure",
+]) {
   test(`releases the local API port after ${termination}`, (t) =>
     assertRuntimeReleasesPort(t, termination));
 }

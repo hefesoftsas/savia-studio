@@ -1,3 +1,4 @@
+import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import { recordsMessages } from "@/i18n/locales/records";
@@ -35,7 +36,6 @@ import {
   RefreshCw,
   Trash2,
   Pencil,
-  CalendarDays,
   Zap,
   ChartNoAxesCombined,
   ArrowRight,
@@ -127,19 +127,24 @@ type Task = {
 export function TaskPanel({
   objectName,
   recordId,
+  status: controlledStatus,
+  onStatusChange,
   onChange,
 }: {
   objectName?: string;
   recordId?: string;
+  status?: string;
+  onStatusChange?: (value: string) => void;
   onChange?: () => void;
 }) {
   const t = useMessages(automationMessages);
   const locale = useAppLocale();
 
   const [page, setPage] = useState(1),
-    [status, setStatus] = useState("pending"),
+    [localStatus, setLocalStatus] = useState("pending"),
     [editing, setEditing] = useState<Partial<Task> | null>(null),
     [saving, setSaving] = useState(false);
+  const status = controlledStatus ?? localStatus;
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["operational-tasks", objectName, recordId, page, status],
@@ -148,6 +153,7 @@ export function TaskPanel({
         `/tasks?${new URLSearchParams({ page: String(page), status, ...(objectName ? { object: objectName } : {}), ...(recordId ? { record: recordId } : {}) })}`,
       ),
   });
+  const showLoading = useLoadingDelay(query.isPending);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["operational-tasks"] });
     void queryClient.invalidateQueries({ queryKey: ["record-activity"] });
@@ -188,7 +194,13 @@ export function TaskPanel({
     <section className="op-section">
       <div className="op-section-title">
         <div>
-          <h3>{t("Tareas y seguimiento")}</h3>
+          <h3>
+            {t(
+              controlledStatus === undefined
+                ? "Tareas y seguimiento"
+                : "Tareas de Savia",
+            )}
+          </h3>
           <p>
             {query.data?.overdue
               ? t("%{value0} tareas vencidas en el espacio de trabajo", {
@@ -221,7 +233,10 @@ export function TaskPanel({
           id="task-status"
           className="op-select"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            (onStatusChange ?? setLocalStatus)(e.target.value);
+          }}
         >
           <option value="pending">{t("Pendientes")}</option>
           <option value="overdue">{t("Vencidas")}</option>
@@ -231,14 +246,18 @@ export function TaskPanel({
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => query.refetch()}
+          onClick={() =>
+            void queryClient.invalidateQueries({
+              queryKey: ["operational-tasks"],
+            })
+          }
           aria-label={t("Actualizar tareas")}
         >
           <RefreshCw size={15} />
         </Button>
       </div>
       <OperationError error={query.error} retry={() => query.refetch()} />
-      {query.isPending ? (
+      {query.isPending && !showLoading ? null : query.isPending ? (
         <div className="space-y-3" role="status" aria-live="polite">
           <p className="op-muted">{t("Cargando tareas…")}</p>
           <div className="space-y-2">
@@ -338,7 +357,7 @@ export function TaskPanel({
           ))}
         </div>
       )}
-      {query.data && (
+      {query.data && (page > 1 || query.data.total > 20) && (
         <OperationPager page={page} total={query.data.total} onPage={setPage} />
       )}
       <Dialog
@@ -420,7 +439,7 @@ type ImportOperation = {
   controller: AbortController;
 };
 
-function ImportExport({ objects }: { objects: StudioObject[] }) {
+export function ImportExport({ objects }: { objects: StudioObject[] }) {
   const t = useMessages(automationMessages);
   const recordsText = useMessages(recordsMessages);
   const locale = useAppLocale();
@@ -622,42 +641,51 @@ function ImportExport({ objects }: { objects: StudioObject[] }) {
         </div>
       </div>
       <div className="op-toolbar">
-        <Label htmlFor="csv-object">{t("Objeto")}</Label>
-        <select
-          id="csv-object"
-          className="op-select"
-          value={objectName}
-          disabled={committing}
-          onChange={(e) => {
-            if (!invalidatePreview()) return;
-            setObjectName(e.target.value);
-            setDuplicateField("");
-            setCsv("");
-            setHeaders([]);
-            setMapping({});
-          }}
-        >
-          {objects.map((o) => (
-            <option key={o.name} value={o.name}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        {object && !object.config.studio?.collection && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={exportLabel}
-            aria-describedby={retryTime ? "csv-export-retry" : undefined}
-            title={exportLabel}
-            aria-busy={exportingCsv}
-            disabled={exportingCsv || exportBlocked}
-            onClick={() => void exportCsv(object.name)}
-          >
-            <MicrosoftExcel aria-hidden className="size-4" />
-          </Button>
+        {objects.length === 1 ? (
+          <strong>{object?.label}</strong>
+        ) : (
+          <>
+            {" "}
+            <Label htmlFor="csv-object">{t("Objeto")}</Label>
+            <select
+              id="csv-object"
+              className="op-select"
+              value={objectName}
+              disabled={committing}
+              onChange={(e) => {
+                if (!invalidatePreview()) return;
+                setObjectName(e.target.value);
+                setDuplicateField("");
+                setCsv("");
+                setHeaders([]);
+                setMapping({});
+              }}
+            >
+              {objects.map((o) => (
+                <option key={o.name} value={o.name}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </>
         )}
+        {object &&
+          object.exportFields?.length !== 0 &&
+          !object.config.studio?.collection && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={exportLabel}
+              aria-describedby={retryTime ? "csv-export-retry" : undefined}
+              title={exportLabel}
+              aria-busy={exportingCsv}
+              disabled={exportingCsv || exportBlocked}
+              onClick={() => void exportCsv(object.name)}
+            >
+              <MicrosoftExcel aria-hidden className="size-4" />
+            </Button>
+          )}
         {exportingCsv && (
           <Button
             type="button"
@@ -957,7 +985,7 @@ function Automations({ objects }: { objects: StudioObject[] }) {
     <div className="op-section">
       <div className="op-section-title">
         <div>
-          <h3>{t("Automatizaciones")}</h3>
+          <h3>{t("Reglas")}</h3>
           <p>
             {t(
               "Al crear un registro o cambiar un campo al valor indicado, programa una tarea.",
@@ -1593,54 +1621,54 @@ export default function Operations({
 }) {
   const t = useMessages(automationMessages);
 
-  const [localTab, setLocalTab] = useState("tasks");
-  const requestedTab = controlledTab ?? localTab;
-  const tab = [
-    "tasks",
-    "import",
-    "automations",
-    "workflows",
-    "reports",
-  ].includes(requestedTab)
-    ? requestedTab
-    : "tasks";
-  const setTab = (value: string) => {
-    setLocalTab(value);
-    onTabChange?.(value);
-  };
+  const workflows = controlledTab === "workflows";
+  if (controlledTab === "import" || controlledTab === "reports") {
+    return (
+      <section className="operations-page">
+        <header className="op-page-title">
+          <h1>
+            {t(
+              controlledTab === "reports" ? "Reportes" : "Importar y exportar",
+            )}
+          </h1>
+        </header>
+        {controlledTab === "reports" ? (
+          <Reports />
+        ) : (
+          <ImportExport objects={objects} />
+        )}
+      </section>
+    );
+  }
   return (
-    <main className="operations-page">
+    <section className="operations-page">
       <header className="op-page-title">
-        <h1>{t("Trabajo y resultados")}</h1>
+        <h1>{t("Automatizaciones")}</h1>
+        <p>
+          {t(
+            "Usa reglas para acciones sencillas o crea un flujo con varios pasos.",
+          )}
+        </p>
       </header>
-      <nav className="op-tabs" aria-label={t("Operaciones")}>
+      <nav className="op-tabs" aria-label={t("Automatizaciones")}>
         {[
-          { id: "tasks", label: t("Seguimiento"), Icon: CalendarDays },
-          {
-            id: "import",
-            label: t("Importar y exportar"),
-            Icon: FileSpreadsheet,
-          },
-          { id: "automations", label: t("Automatizaciones"), Icon: Zap },
+          { id: "automations", label: t("Reglas"), Icon: Zap },
           { id: "workflows", label: t("Flujos de trabajo"), Icon: ArrowRight },
-          { id: "reports", label: t("Reportes"), Icon: ChartNoAxesCombined },
         ].map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
-            aria-current={tab === id ? "page" : undefined}
-            onClick={() => setTab(id)}
+            aria-current={
+              workflows === (id === "workflows") ? "page" : undefined
+            }
+            onClick={() => onTabChange?.(id)}
           >
             <Icon size={17} />
             {label}
           </button>
         ))}
       </nav>
-      {tab === "tasks" && <TaskPanel />}
-      {tab === "import" && <ImportExport objects={objects} />}
-      {tab === "automations" && <Automations objects={objects} />}
-      {tab === "workflows" && <StudioFlowsEntry />}
-      {tab === "reports" && <Reports />}
-    </main>
+      {workflows ? <StudioFlowsEntry /> : <Automations objects={objects} />}
+    </section>
   );
 }

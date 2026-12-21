@@ -27,24 +27,29 @@
 }
 .operations-page > .op-tabs {
   display: inline-flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
   background: var(--muted);
   border: 1px solid var(--border);
   border-radius: 12px;
   margin-bottom: 28px;
-  overflow-x: auto;
+  overflow: visible;
+  box-sizing: border-box;
   max-width: 100%;
 }
 .operations-page > .op-tabs button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 5px;
+  padding: 8px 6px;
   font-size: 13px;
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border-radius: 8px;
   border: 1px solid transparent;
   color: var(--muted-foreground);

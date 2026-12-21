@@ -1738,6 +1738,50 @@ let seq = 0;
 // Report the natural content height, not the viewport-sized document height.
 // The host can then scroll screens without a second scrollbar in the iframe.
 const root = document.getElementById("root");
+// Plugins own the text and order, but never receive host DOM or selectors.
+function tourVisible(el) {
+  return el.getClientRects().length && !el.closest("[hidden],[inert],[aria-hidden=true]") && getComputedStyle(el).visibility !== "hidden";
+}
+function tourTargets() {
+  return Array.from(root.querySelectorAll("[data-savia-tour][data-savia-tour-title]"))
+    .filter(el => tourVisible(el) && el.dataset.saviaTour.trim() && el.dataset.saviaTourTitle.trim())
+    .sort((a,b) => (Number(a.dataset.saviaTourOrder)||0) - (Number(b.dataset.saviaTourOrder)||0))
+    .slice(0,24);
+}
+let guideElements = [];
+addEventListener("message", event => {
+  if (event.source !== parent || event.data?.type !== "savia:tour" || !event.ports[0]) return;
+  const port = event.ports[0];
+  const index = event.data.index;
+  if (index === undefined) {
+    guideElements = tourTargets();
+    if (guideElements.length) {
+      port.postMessage(guideElements.map(el => ({
+        title: el.dataset.saviaTourTitle.slice(0,90), text: el.dataset.saviaTour.slice(0,500)
+      })));
+    } else {
+      const kinds = [];
+      for (const [kind, selector] of [
+        ["intro","h1,h2,h3,[role=heading]"],["tabs","[role=tablist]"],
+        ["search","input[type=search],input[placeholder*=buscar i],input[placeholder*=search i]"],
+        ["filter","select,button[aria-label*=filtr i]"],["details","summary,thead,article h4"]
+      ]) {
+        const el = Array.from(root.querySelectorAll(selector)).find(tourVisible);
+        if (el) { guideElements.push(el); kinds.push({kind}); }
+      }
+      port.postMessage(kinds);
+    }
+  } else {
+    const el = Number.isInteger(index) && guideElements[index];
+    if (!el || !root.contains(el) || !tourVisible(el)) port.postMessage(null);
+    else {
+      el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+      const r = el.getBoundingClientRect();
+      port.postMessage([r.left,r.top,r.width,r.height]);
+    }
+  }
+  port.close();
+});
 let lastHeight = 0;
 let resizeScheduled = false;
 function scheduleResize() {
@@ -2467,21 +2511,27 @@ export function registerPluginStore(
             version: installed.version,
           })
         : null;
-    const declaredRoute = requestedRoute === undefined
-      ? undefined
-      : config?.screens.find(
-          (candidate) => "id" in candidate && candidate.path === requestedRoute,
-        );
-    if (requestedRoute !== undefined && (!declaredRoute || !("id" in declaredRoute)))
+    const declaredRoute =
+      requestedRoute === undefined
+        ? undefined
+        : config?.screens.find(
+            (candidate) =>
+              "id" in candidate && candidate.path === requestedRoute,
+          );
+    if (
+      requestedRoute !== undefined &&
+      (!declaredRoute || !("id" in declaredRoute))
+    )
       return fail("La ruta no está declarada por el plugin instalado.", 404);
-    const routeContext: PluginScreenContext | undefined = declaredRoute && "id" in declaredRoute
-      ? {
-          kind: "screen",
-          id: declaredRoute.id,
-          path: declaredRoute.path,
-          ...(declaredRoute.object ? { object: declaredRoute.object } : {}),
-        }
-      : undefined;
+    const routeContext: PluginScreenContext | undefined =
+      declaredRoute && "id" in declaredRoute
+        ? {
+            kind: "screen",
+            id: declaredRoute.id,
+            path: declaredRoute.path,
+            ...(declaredRoute.object ? { object: declaredRoute.object } : {}),
+          }
+        : undefined;
     if (policy) {
       const object = routeContext ? routeContext.object : screen;
       if (!object || !canReadCollectionPage(policy, object)) accessDenied();

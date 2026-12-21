@@ -9,9 +9,7 @@ export {
   isTenantApiBasePath,
   matchTenantApiBasePath,
 } from "../workspace-catalog/metadata";
-import {
-  type ScreenNavigationSection,
-} from "@savia/studio-shared/screen-navigation";
+import { type ScreenNavigationSection } from "@savia/studio-shared/screen-navigation";
 import { isScreenNavigationSection } from "@savia/studio-shared/screen-navigation-values";
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 import { parseStudioPluginPath } from "@savia/studio-shared/plugin-screens";
@@ -32,6 +30,8 @@ export function studioTenantSearch(current: URLSearchParams, tenantId: number) {
     "new-object",
     "integrations",
     "operations",
+    "automations",
+    "day-tasks",
     "audit",
     "collection-sources",
     "dashboards",
@@ -46,6 +46,11 @@ export function studioTenantSearch(current: URLSearchParams, tenantId: number) {
       : "records";
   next.set("view", target);
   const tab = current.get("tab");
+  if (
+    (target === "automations" && tab === "workflows") ||
+    (target === "dashboards" && tab === "reports")
+  )
+    next.set("tab", tab);
   if (target === "admin" && (tab === "screens" || tab === "packages"))
     next.set("tab", tab);
   if (target === "screens" && (tab === "screens" || tab === "menu"))

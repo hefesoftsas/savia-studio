@@ -1,4 +1,6 @@
+import { createPortal } from "react-dom";
 import { useMessages } from "@/i18n/core";
+import { automationMessages } from "@/i18n/locales/automation";
 import { recordListMessages } from "@/i18n/locales/record-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +17,15 @@ import {
 import {
   Columns3,
   FileSpreadsheet,
+  FileUp,
   ListFilter,
   LoaderCircle,
   Search,
   Table2,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, useEffect, useState } from "react";
+import { Modal } from "./record-editor-surface";
 import type { CollectionCapabilities } from "./collection-capabilities";
 import {
   RecordsFiltersPanel,
@@ -29,6 +33,69 @@ import {
   type RecordsFilters,
 } from "./records-filters-panel";
 import type { StudioObject } from "@savia/studio-shared/metadata";
+
+const ImportExport = lazy(() =>
+  import("./operations").then(({ ImportExport }) => ({
+    default: ImportExport,
+  })),
+);
+
+export function ScreenTransfer({ object }: { object: StudioObject }) {
+  const header = document.getElementById("header-actions");
+  const action = <ImportButton object={object} transfer />;
+  return header ? (
+    createPortal(action, header)
+  ) : (
+    <div className="flex justify-end">{action}</div>
+  );
+}
+function ImportButton({
+  object,
+  transfer = false,
+}: {
+  object: StudioObject;
+  transfer?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const t = useMessages(automationMessages);
+  const label = t(transfer ? "Importar y exportar" : "Importar");
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={label}
+            aria-haspopup="dialog"
+            onClick={() => setOpen(true)}
+          >
+            {transfer ? (
+              <FileSpreadsheet aria-hidden className="size-4" />
+            ) : (
+              <FileUp aria-hidden className="size-4" />
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>
+          {label}
+        </TooltipContent>
+      </Tooltip>
+      {open && (
+        <Modal
+          drawer
+          drawerLong
+          title={label}
+          description={object.label}
+          onClose={() => setOpen(false)}
+        >
+          <ImportExport objects={[object]} />
+        </Modal>
+      )}
+    </>
+  );
+}
 
 const emptyFilters = (): RecordsFilters => ({
   logic: "and",
@@ -45,6 +112,7 @@ export function RecordsCommandToolbar({
   searchOptions,
   filters,
   onFiltersChange,
+  canImportCsv,
   canExportCsv,
   csvExportBlocked,
   exportingCsv,
@@ -69,6 +137,7 @@ export function RecordsCommandToolbar({
   searchOptions: Array<{ key: string; label: string }>;
   filters: RecordsFilters;
   onFiltersChange: (next: RecordsFilters) => void;
+  canImportCsv: boolean;
   canExportCsv: boolean;
   csvExportBlocked: boolean;
   exportingCsv: boolean;
@@ -258,6 +327,9 @@ export function RecordsCommandToolbar({
               </div>
             </PopoverContent>
           </Popover>
+        )}
+        {!trash && canImportCsv && (
+          <ImportButton key={object.name} object={object} />
         )}
         {canExportCsv && (
           <Tooltip>

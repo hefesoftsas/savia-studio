@@ -1,5 +1,16 @@
 // Shared by the Studio workspace, audit panel and plugin frame.
 export const studioWorkspaceMessages = {
+  "Mi día": ["Mi día", "My day", "Meu dia"],
+  Agenda: ["Agenda", "Agenda", "Agenda"],
+  Tareas: ["Tareas", "Tasks", "Tarefas"],
+  Tableros: ["Tableros", "Dashboards", "Painéis"],
+  Reportes: ["Reportes", "Reports", "Relatórios"],
+  Automatizaciones: ["Automatizaciones", "Automations", "Automações"],
+  "Importar y exportar": [
+    "Importar y exportar",
+    "Import and export",
+    "Importar e exportar",
+  ],
   "Connect to use this plugin action.": [
     "Conéctate para realizar esta acción.",
     "Connect to use this plugin action.",

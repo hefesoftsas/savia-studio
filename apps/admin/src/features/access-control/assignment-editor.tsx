@@ -1,3 +1,4 @@
+import { PermissionBoard, allowedFields } from "./permission-board";
 import {
   useRealtimeRefresh,
   RemoteChangesNotice,
@@ -7,7 +8,14 @@ import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { EffectivePermissions } from "./effective-permissions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Save } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Save, ChevronRight, UserRound, ShieldCheck } from "lucide-react";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +32,8 @@ import { useDebouncedSearch } from "@/features/studio-engine/use-debounced-searc
 import type {
   AccessControlClient,
   AccessRole,
+  AccessCatalog,
+  RoleInput,
 } from "@/api/access-control-client";
 
 type AssignmentSnapshot = Awaited<
@@ -44,11 +54,13 @@ export function AssignmentEditor({
   client,
   scope,
   roles,
+  catalog = [],
   onSaved,
 }: {
   client: AccessControlClient;
   scope: string;
   roles: AccessRole[];
+  catalog?: AccessCatalog;
   onSaved: () => void;
 }) {
   const t = useMessages(accessMessages);
@@ -63,6 +75,7 @@ export function AssignmentEditor({
   const membersError =
     rosterError === "access-denied" || rosterError?.search === enteredSearch;
   const [membersRetry, setMembersRetry] = useState(0);
+
   const [member, setMember] = useState<Member>();
   const principal = member?.id ?? "";
   const [assignmentsError, setAssignmentsError] = useState(false);
@@ -87,7 +100,19 @@ export function AssignmentEditor({
       isCurrentSession() && selectionVersion.current === version,
     [isCurrentSession],
   );
-  const atRoleLimit = selection.length >= MAX_CUSTOM_ROLES_PER_USER;
+  const [grants, setGrants] = useState<RoleInput["grants"]>([]);
+  const [roleLabel, setRoleLabel] = useState("");
+  const missingFields = grants.some((g) => {
+    const entry = catalog.find((r) => r.resource === g.resource);
+    return (
+      !entry ||
+      entry.restricted ||
+      !entry.actions.includes(g.action) ||
+      (allowedFields(entry, g.action).length > 0 && !g.fields.length)
+    );
+  });
+  const count = selection.length + Number(grants.length > 0);
+  const atRoleLimit = count >= MAX_CUSTOM_ROLES_PER_USER;
   const customRoles = roles.filter((role) => !role.protected);
   const enabledRoleIds = new Set(
     customRoles.filter((role) => role.enabled).map((role) => role.id),
@@ -103,10 +128,13 @@ export function AssignmentEditor({
     setDirty(false);
     setSnapshot(undefined);
     setSelection([]);
+    setGrants([]);
+    setRoleLabel("");
     setConflict(false);
     setMessage("");
     setError("");
     setAssignmentsError(false);
+
     setMember(next);
   }, []);
   const denyRoster = useCallback(() => {
@@ -190,6 +218,8 @@ export function AssignmentEditor({
     const isCurrentRead = () => active && isCurrentSelection(version);
     setSnapshot(undefined);
     setSelection([]);
+    setGrants([]);
+    setRoleLabel("");
     setConflict(false);
     setMessage("");
     setAssignmentsError(false);
@@ -256,7 +286,7 @@ export function AssignmentEditor({
       const revised = withoutUnavailable(selection);
       setSnapshot(latest);
       setSelection(revised);
-      setDirty(!sameRoleIds(revised, latest.roleIds));
+      setDirty(grants.length > 0 || !sameRoleIds(revised, latest.roleIds));
       setMessage(
         "Some selected roles are no longer available and were removed.",
       );
@@ -280,14 +310,6 @@ export function AssignmentEditor({
         changed={remote.changed || conflict}
         disabled={busy}
       />
-      <div>
-        <h2 className="text-lg font-semibold">{t("Members")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t(
-            "Assign several roles to the same user. Their existing tenant membership and protected role remain in place.",
-          )}
-        </p>
-      </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {Object.hasOwn(accessMessages, error)
@@ -302,27 +324,37 @@ export function AssignmentEditor({
             : message}
         </p>
       )}
-      <div className="grid max-w-md gap-3">
-        <label className="grid gap-2 text-sm">
+      <div
+        data-access-tour="member"
+        className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"
+      >
+        <label className="flex min-w-0 flex-col gap-2 text-sm">
           {t("Search members")}
           <Input
             type="search"
+            placeholder={t("Name or email")}
             value={search}
             maxLength={100}
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
-        <label className="grid gap-2 text-sm">
+        <label className="flex min-w-0 flex-col gap-2 text-sm">
           {t("User")}
           <select
-            className="h-10 rounded-md border bg-background px-3"
+            className="h-9 w-full min-w-0 max-w-full truncate rounded-md border bg-background px-3"
             disabled={!selectableMembers?.length}
             value={principal}
-            onChange={(e) =>
+            onChange={(e) => {
+              if (
+                dirty &&
+                !busy &&
+                !window.confirm(t("Discard unsaved changes?"))
+              )
+                return;
               selectMember(
                 selectableMembers?.find((item) => item.id === e.target.value),
-              )
-            }
+              );
+            }}
           >
             <option value="">{t("Select a user")}</option>
             {selectableMembers?.map((m) => (
@@ -332,12 +364,37 @@ export function AssignmentEditor({
             ))}
           </select>
         </label>
-        {enteredSearch && members?.length === 0 && !membersError && (
+        {members?.length === 0 && !membersError && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("No members match your search.")}
           </p>
         )}
       </div>
+      {!principal && !!members?.length && (
+        <div className="max-h-80 divide-y overflow-auto rounded-xl border">
+          {members.map((m) => (
+            <button
+              type="button"
+              key={m.id}
+              onClick={() => selectMember(m)}
+              className="flex w-full items-center gap-3 p-3 text-left text-sm hover:bg-muted"
+            >
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                <UserRound className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block truncate font-medium">
+                  {m.displayName}
+                </strong>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {m.email}
+                </span>
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
+          ))}
+        </div>
+      )}
       <ReadRefreshStatus
         refreshing={!members && !membersError}
         error={
@@ -347,28 +404,46 @@ export function AssignmentEditor({
         retryDisabled={!online || enteredSearch !== querySearch}
       />
       {principal && (
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">{t("System roles")}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {(roles as VisibleAccessRole[])
             .filter(
-              (role) =>
-                role.protected &&
-                role.assignedUsers?.some((user) => user.id === principal),
+              (r) =>
+                r.protected && r.assignedUsers?.some((u) => u.id === principal),
             )
-            .map((role) => (
-              <p key={role.id} className="text-sm">
-                {roleDisplayLabel(role, t)}{" "}
-                <span className="text-muted-foreground">
-                  · {t("Read only")}
-                </span>
+            .map((r) => (
+              <p className="text-sm text-muted-foreground" key={r.id}>
+                {roleDisplayLabel(r, t)} · {t("Read only")}
               </p>
             ))}
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "System roles are inherited from identity or tenant membership. Custom assignments below do not remove that access.",
-            )}
-          </p>
-        </section>
+          <Dialog key={principal}>
+            <DialogTrigger asChild>
+              <Button
+                data-access-tour="effective"
+                variant="outline"
+                size="sm"
+                type="button"
+              >
+                <ShieldCheck aria-hidden />
+                {t("Effective permissions")}
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-4xl sm:p-6">
+              <div className="min-w-0 pr-6">
+                <DialogTitle>{t("Effective permissions")}</DialogTitle>
+                <DialogDescription className="truncate">
+                  {member?.displayName} · {member?.email}
+                </DialogDescription>
+              </div>
+              <EffectivePermissions
+                client={client}
+                scope={scope}
+                principalId={principal}
+                revision={snapshot?.revision}
+                catalog={catalog}
+              />
+            </DialogContent>
+          </Dialog>
+        </div>
       )}
       {principal && (
         <ReadRefreshStatus
@@ -383,10 +458,11 @@ export function AssignmentEditor({
         />
       )}
       {principal && (
-        <fieldset disabled={!online || busy || !snapshot} className="space-y-4">
-          <legend className="mb-3 text-sm font-medium">
-            {t("Custom roles")}
-          </legend>
+        <fieldset
+          disabled={!online || busy || !snapshot}
+          className="min-w-0 space-y-4"
+        >
+          <legend className="sr-only">{t("Permissions")}</legend>
           {atRoleLimit && (
             <p role="status" className="text-sm text-muted-foreground">
               {t(
@@ -395,27 +471,92 @@ export function AssignmentEditor({
               )}
             </p>
           )}
-          {customRoles.map((r) => (
-            <label key={r.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                disabled={
-                  (!r.enabled || atRoleLimit) && !selection.includes(r.id)
-                }
-                checked={selection.includes(r.id)}
-                onChange={(e) => {
-                  setDirty(true);
-                  setSelection(
-                    e.target.checked
-                      ? [...selection, r.id]
-                      : selection.filter((id) => id !== r.id),
-                  );
+          <PermissionBoard
+            key={principal}
+            user={member?.displayName || member?.email || principal}
+            catalog={catalog}
+            roles={customRoles}
+            selection={selection}
+            grants={grants}
+            limit={atRoleLimit}
+            locked={!online || busy || !snapshot || conflict}
+            onRoles={(ids) => {
+              setSelection(ids);
+              setDirty(
+                grants.length > 0 || !sameRoleIds(ids, snapshot?.roleIds ?? []),
+              );
+              setMessage("");
+              setError("");
+            }}
+            onGrants={(items) => {
+              if (!grants.length && items.length)
+                setRoleLabel(
+                  (member?.displayName + " · " + t("Permissions")).slice(
+                    0,
+                    120,
+                  ),
+                );
+              setGrants(items);
+              setDirty(
+                items.length > 0 ||
+                  !sameRoleIds(selection, snapshot?.roleIds ?? []),
+              );
+              setMessage("");
+              setError("");
+            }}
+          />
+          {grants.length > 0 && (
+            <div className="space-y-2 rounded-lg border p-3 text-sm">
+              <label className="grid gap-1">
+                {t("Name for the new role")}
+                <Input
+                  maxLength={120}
+                  value={roleLabel}
+                  onChange={(e) => setRoleLabel(e.target.value)}
+                />
+              </label>
+              <p>
+                {t(
+                  "These permissions will be saved as a new role and assigned to this user.",
+                )}
+              </p>
+              {missingFields && (
+                <p role="status">
+                  {t("Choose at least one field for each data permission.")}
+                </p>
+              )}
+            </div>
+          )}
+          {dirty && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span role="status">{t("Pending changes")}</span>
+              {customRoles
+                .filter(
+                  (r) =>
+                    selection.includes(r.id) !==
+                    snapshot?.roleIds.includes(r.id),
+                )
+                .map((r) => (
+                  <span key={r.id} className="rounded-md bg-muted px-2 py-1">
+                    {selection.includes(r.id) ? "+" : "−"} {r.label}
+                  </span>
+                ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelection(snapshot?.roleIds ?? []);
+                  setGrants([]);
+                  setDirty(false);
+                  setError("");
+                  setMessage("");
                 }}
-              />
-              {r.label}
-              {!r.enabled && t(" (disabled)")}
-            </label>
-          ))}
+              >
+                {t("Discard changes")}
+              </Button>
+            </div>
+          )}
           {hasUnavailableRoles && !conflict && (
             <div className="flex flex-wrap items-center gap-2">
               <p role="alert" className="text-sm">
@@ -436,11 +577,14 @@ export function AssignmentEditor({
             </div>
           )}
           <Button
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+            data-access-tour="save"
+            className="max-sm:w-full"
             disabled={
               conflict ||
               hasUnavailableRoles ||
-              selection.length > MAX_CUSTOM_ROLES_PER_USER
+              missingFields ||
+              (grants.length > 0 && !roleLabel.trim()) ||
+              count > MAX_CUSTOM_ROLES_PER_USER
             }
             onClick={async () => {
               if (
@@ -454,24 +598,61 @@ export function AssignmentEditor({
               const originSelection = selectionVersion.current;
               setOperation("save");
               setError("");
+              let created = false;
+              let roleIds = selection;
+              let expectedRevision = snapshot.revision;
               try {
+                if (grants.length) {
+                  if (
+                    missingFields ||
+                    !roleLabel.trim() ||
+                    count > MAX_CUSTOM_ROLES_PER_USER
+                  )
+                    return;
+                  const role = await client.saveRole({
+                    scope,
+                    expectedRevision,
+                    name: "access_" + crypto.randomUUID(),
+                    label: roleLabel.trim(),
+                    description: "",
+                    enabled: true,
+                    grants,
+                  });
+                  created = true;
+                  if (!isCurrentSelection(originSelection)) {
+                    if (isCurrentSession()) onSaved();
+                    return;
+                  }
+                  expectedRevision = role.revision;
+                  roleIds = [...selection, role.id];
+                }
                 const result = await client.replaceAssignments({
                   scope,
                   principalId: principal,
-                  roleIds: selection,
-                  expectedRevision: snapshot.revision,
+                  roleIds,
+                  expectedRevision,
                 });
                 if (isCurrentSelection(originSelection)) {
                   setDirty(false);
                   setSnapshot({
-                    roleIds: selection,
+                    roleIds,
                     revision: result.revision,
                   });
+                  setSelection(roleIds);
+                  setGrants([]);
                   setMessage("Roles saved.");
                 }
                 if (isCurrentSession()) onSaved();
               } catch (e) {
+                if (created && isCurrentSession()) onSaved();
                 if (isCurrentSelection(originSelection)) {
+                  if (created) {
+                    setConflict(true);
+                    setError(
+                      t("Role created. Check the assignment before retrying."),
+                    );
+                    return;
+                  }
                   if (
                     e instanceof ApiClientError &&
                     e.status === 409 &&
@@ -492,19 +673,11 @@ export function AssignmentEditor({
             }}
           >
             <Save aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
+            <span>
               {operation === "save" ? t("Saving…") : t("Save assignments")}
             </span>
           </Button>
         </fieldset>
-      )}
-      {principal && (
-        <EffectivePermissions
-          client={client}
-          scope={scope}
-          principalId={principal}
-          revision={snapshot?.revision}
-        />
       )}
     </section>
   );

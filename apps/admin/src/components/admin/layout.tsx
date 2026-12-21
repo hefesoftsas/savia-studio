@@ -28,6 +28,7 @@ import {
 } from "react-router-dom";
 import { useRegisterScreenContext } from "@/features/assistant/active-screen-context";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
+import { ScreenGuide } from "@/components/tour/guided-tour";
 import { AssistantBar } from "@/features/assistant/assistant-bar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
@@ -372,6 +373,13 @@ export const Layout = (props: CoreLayoutProps) => {
                 id="header-actions"
                 className="flex min-w-0 shrink-0 items-center gap-1"
               >
+                {pathname !== "/roles" && (
+                  <ScreenGuide
+                    key={pathname + search}
+                    pathname={pathname}
+                    search={search}
+                  />
+                )}
                 {!platformConsole && (
                   <>
                     <NotificationBell />
@@ -393,6 +401,7 @@ export const Layout = (props: CoreLayoutProps) => {
             >
               <Suspense fallback={<Loading />}>
                 <div
+                  data-tour-content=""
                   className={cn(
                     "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto",
                     !hasModuleNavigation && "px-3 pb-6 sm:px-4",
