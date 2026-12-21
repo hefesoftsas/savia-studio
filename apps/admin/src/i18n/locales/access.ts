@@ -1,6 +1,102 @@
 import { realtimeMessages } from "./realtime-messages";
 export const accessMessages = {
   ...realtimeMessages,
+  "Review permissions": [
+    "Ver permisos por recurso",
+    "Review permissions",
+    "Ver permissões por recurso",
+  ],
+  "Manage individual access": [
+    "Gestionar accesos por usuario",
+    "Manage individual access",
+    "Gerenciar acessos por usuário",
+  ],
+  "Role guidance": [
+    "Un rol reúne permisos que puedes asignar a varias personas.",
+    "A role groups permissions you can assign to multiple people.",
+    "Um perfil reúne permissões que você pode atribuir a várias pessoas.",
+  ],
+  "Choose resources": [
+    "Abre cada recurso para elegir qué acciones permites. Revisa los campos antes de guardar.",
+    "Open each resource to choose which actions to allow. Review fields before saving.",
+    "Abra cada recurso para escolher as ações permitidas. Confira os campos antes de salvar.",
+  ],
+  "No access selected": ["Sin asignar", "Not assigned", "Não atribuído"],
+
+  "All fields": ["Todos", "All fields", "Todos"],
+  "Discard unsaved changes?": [
+    "¿Descartar los cambios sin guardar?",
+    "Discard unsaved changes?",
+    "Descartar alterações não salvas?",
+  ],
+  "Name or email": ["Nombre o correo", "Name or email", "Nome ou e-mail"],
+  "Pending changes": [
+    "Cambios sin guardar",
+    "Pending changes",
+    "Alterações pendentes",
+  ],
+  "Role created. Check the assignment before retrying.": [
+    "Rol creado. Comprueba la asignación antes de reintentar.",
+    "Role created. Check the assignment before retrying.",
+    "Papel criado. Verifique a atribuição antes de tentar novamente.",
+  ],
+  "Choose at least one field for each data permission.": [
+    "Selecciona al menos un campo por permiso de datos.",
+    "Choose at least one field for each data permission.",
+    "Selecione pelo menos um campo por permissão de dados.",
+  ],
+  "These permissions will be saved as a new role and assigned to this user.": [
+    "Al guardar se creará un rol con estos permisos y se asignará a este usuario.",
+    "These permissions will be saved as a new role and assigned to this user.",
+    "Ao salvar, um papel com estas permissões será criado e atribuído a este usuário.",
+  ],
+  "Name for the new role": [
+    "Nombre del nuevo rol",
+    "Name for the new role",
+    "Nome do novo papel",
+  ],
+  "Discard changes": [
+    "Descartar cambios",
+    "Discard changes",
+    "Descartar alterações",
+  ],
+  "Choose a user to review or change access.": [
+    "Elige un usuario para consultar o cambiar sus accesos.",
+    "Choose a user to review or change access.",
+    "Escolha um usuário para consultar ou alterar os acessos.",
+  ],
+  "Drop roles or permissions here": [
+    "Suelta aquí roles o permisos",
+    "Drop roles or permissions here",
+    "Solte papéis ou permissões aqui",
+  ],
+  "Drag access to the user or use +. Remove it with \u00d7.": [
+    "Arrastra los accesos al usuario o pulsa +. Para quitarlos, pulsa ×.",
+    "Drag access to the user or use +. Remove it with ×.",
+    "Arraste os acessos para o usuário ou use +. Remova com ×.",
+  ],
+  "No matching access": [
+    "No hay accesos que coincidan",
+    "No matching access",
+    "Nenhum acesso encontrado",
+  ],
+  "Find a role or permission": [
+    "Buscar rol o permiso",
+    "Find a role or permission",
+    "Buscar papel ou permissão",
+  ],
+  "Record access": ["Datos", "Record access", "Dados"],
+  "Page access": ["Pantalla", "Page access", "Tela"],
+  "Selected access": [
+    "Accesos seleccionados",
+    "Selected access",
+    "Acessos selecionados",
+  ],
+  "Available access": [
+    "Accesos disponibles",
+    "Available access",
+    "Acessos disponíveis",
+  ],
   "The saved option changed. Your draft is preserved.": [
     "La opción guardada cambió. Tu borrador se conserva.",
     "The saved option changed. Your draft is preserved.",
@@ -90,13 +186,13 @@ export const accessMessages = {
     ],
   "This access comes from the user's membership in this tenant. It is managed through membership, not through custom role assignments.":
     [
-      "Este acceso proviene de la membresía del usuario en este tenant. Se administra mediante su membresía, no mediante roles personalizados.",
+      "Los permisos de este rol son fijos y dependen de la membresía en el espacio.",
       "This access comes from the user's membership in this tenant. It is managed through membership, not through custom role assignments.",
       "Este acesso vem da associação do usuário a este tenant. É gerenciado pela associação, não pelos papéis personalizados.",
     ],
   "This access comes from the user's platform administrator assignment, not from a role created in this tenant. It grants administration across the platform.":
     [
-      "Este acceso proviene de la asignación del usuario como administrador de plataforma. Permite administrar toda la plataforma y no depende de los roles creados en este tenant.",
+      "Permite administrar toda Savia. Sus permisos son fijos.",
       "This access comes from the user's platform administrator assignment, not from a role created in this tenant. It grants administration across the platform.",
       "Este acesso vem da atribuição do usuário como administrador da plataforma. Permite administrar toda a plataforma e não depende dos papéis criados neste tenant.",
     ],
@@ -198,6 +294,11 @@ export const accessMessages = {
   "Role name": ["Nombre del rol", "Role name", "Nome do papel"],
   Enabled: ["Activado", "Enabled", "Ativado"],
   Description: ["Descripción", "Description", "Descrição"],
+  "Find a resource or action": [
+    "Buscar recurso o acción",
+    "Find a resource or action",
+    "Buscar recurso ou ação",
+  ],
   Permissions: ["Permisos", "Permissions", "Permissões"],
   "Assigned roles": ["Roles asignados", "Assigned roles", "Papéis atribuídos"],
   "Not recorded": ["Sin registro", "Not recorded", "Não registrado"],

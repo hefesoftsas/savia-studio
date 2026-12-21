@@ -1,19 +1,26 @@
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
 import { useQuery } from "@tanstack/react-query";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { useOnlineStatus } from "@/offline/use-online-status";
-import type { AccessControlClient } from "@/api/access-control-client";
+import type {
+  AccessCatalog,
+  AccessControlClient,
+} from "@/api/access-control-client";
 export function EffectivePermissions({
   client,
   scope,
   principalId,
   revision,
+  catalog = [],
 }: {
   client: AccessControlClient;
   scope: string;
   principalId: string;
   revision?: number;
+  catalog?: AccessCatalog;
 }) {
   const t = useMessages(accessMessages);
   const online = useOnlineStatus();
@@ -21,14 +28,32 @@ export function EffectivePermissions({
     queryKey: ["access-control", "effective", scope, principalId, revision],
     queryFn: () => client.getEffective(scope, principalId),
   });
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase();
+  const labels = new Map<string, string>(
+    catalog.map((r) => [
+      r.resource,
+      (r.resource.startsWith("page:") ? t("Page access") : t("Record access")) +
+        " · " +
+        r.label,
+    ]),
+  );
+  const rows =
+    policy.data?.grants.filter((g) =>
+      [g.resource, labels.get(g.resource), t(g.action), ...g.fields]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(query),
+    ) ?? [];
   return (
-    <section className="space-y-3 border-t pt-5">
-      <h3 className="font-medium">{t("Effective permissions")}</h3>
-      <p className="max-w-prose text-sm text-muted-foreground">
-        {t(
-          "The server combines the user's protected role and custom roles. A field is available only when that rule's record condition matches.",
-        )}
-      </p>
+    <section className="flex min-h-0 min-w-0 flex-col gap-3">
+      <Input
+        type="search"
+        aria-label={t("Find a role or permission")}
+        placeholder={t("Resource") + " / " + t("Action") + " / " + t("Fields")}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
       {policy.isPending && (
         <p role="status" className="text-sm">
           {t("Loading current permissions…")}
@@ -41,20 +66,26 @@ export function EffectivePermissions({
         retryDisabled={!online}
       />
       {policy.data && (
-        <div className="overflow-x-auto">
+        <div
+          className="min-h-0 overflow-auto overscroll-contain rounded-md border"
+          style={{ maxHeight: "55dvh" }}
+          tabIndex={0}
+        >
           <table className="w-full text-left text-sm">
-            <thead>
+            <thead className="sticky top-0 bg-muted">
               <tr className="border-b">
-                <th className="py-2 pr-4">{t("Resource")}</th>
+                <th className="px-2 py-2">{t("Resource")}</th>
                 <th className="py-2 pr-4">{t("Action")}</th>
                 <th className="py-2 pr-4">{t("Fields")}</th>
                 <th className="py-2">{t("Record scope")}</th>
               </tr>
             </thead>
             <tbody>
-              {policy.data.grants.map((g) => (
+              {rows.map((g) => (
                 <tr key={g.id} className="border-b">
-                  <td className="py-2 pr-4">{g.resource}</td>
+                  <td className="px-2 py-2" title={g.resource}>
+                    {labels.get(g.resource) ?? g.resource}
+                  </td>
                   <td className="py-2 pr-4">
                     {g.action in accessMessages
                       ? t(g.action as keyof typeof accessMessages)
@@ -74,6 +105,9 @@ export function EffectivePermissions({
               ))}
             </tbody>
           </table>
+          {!rows.length && policy.data.grants.length > 0 && (
+            <p className="p-3 text-sm">{t("No matching access")}</p>
+          )}
           {policy.data.grants.length === 0 && (
             <p className="py-4">
               {t("This user has no grants in this workspace.")}

@@ -9,7 +9,7 @@ const saviaEnglish = {
       },
       items: {
         "domain-sources": "Data sources",
-        "domain-operations": "Operations",
+        "domain-operations": "Automations",
         "domain-history": "Tenant history",
         "domain-packages": "Packages and extensions",
         "plugin-studio": "Plugins",
@@ -37,7 +37,7 @@ const saviaEnglish = {
       hiddenResult: "Hidden from my menu",
       searchTerms: {
         "domain-sources": "collections tables data",
-        "domain-operations": "operations automations workflows reports",
+        "domain-operations": "operations automations rules workflows",
         "domain-history": "audit activity history",
         "domain-packages": "plugins extensions packages",
       },
@@ -287,7 +287,7 @@ const saviaSpanish = {
       },
       items: {
         "domain-sources": "Fuentes de datos",
-        "domain-operations": "Operaciones",
+        "domain-operations": "Automatizaciones",
         "domain-history": "Historial del tenant",
         "domain-packages": "Paquetes y extensiones",
         "plugin-studio": "Plugins",
@@ -315,7 +315,7 @@ const saviaSpanish = {
       hiddenResult: "Oculta de mi menú",
       searchTerms: {
         "domain-sources": "colecciones tablas datos",
-        "domain-operations": "operaciones automatizaciones flujos reportes",
+        "domain-operations": "operaciones automatizaciones reglas flujos",
         "domain-history": "auditoría actividad historial",
         "domain-packages": "plugins extensiones paquetes",
       },
@@ -567,7 +567,7 @@ const saviaPortuguese = {
       },
       items: {
         "domain-sources": "Fontes de dados",
-        "domain-operations": "Operações",
+        "domain-operations": "Automações",
         "domain-history": "Histórico do tenant",
         "domain-packages": "Pacotes e extensões",
         "plugin-studio": "Plugins",
@@ -595,7 +595,7 @@ const saviaPortuguese = {
       hiddenResult: "Oculta do meu menu",
       searchTerms: {
         "domain-sources": "coleções tabelas dados",
-        "domain-operations": "operações automações fluxos relatórios",
+        "domain-operations": "operações automações regras fluxos",
         "domain-history": "auditoria atividade histórico",
         "domain-packages": "plugins extensões pacotes",
       },

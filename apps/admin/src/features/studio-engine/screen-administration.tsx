@@ -229,9 +229,9 @@ export default function ScreenAdministration({
       visible: objects.length > 0,
     },
     {
-      label: t("Reportes y acciones"),
+      label: t("Automatizaciones"),
       icon: SlidersHorizontal,
-      view: "operations",
+      view: "automations",
       primary: false,
       visible: objects.length > 0,
     },

@@ -66,6 +66,8 @@ it("groups resource permissions and expands or collapses all details", () => {
     })),
   };
   render(<SystemRoleDetails role={role} />);
+  expect(screen.getByRole("searchbox")).not.toBeVisible();
+  fireEvent.click(screen.getByText(/Review permissions/));
   const detail = screen.getByText("customers").closest("details")!;
   expect(detail).not.toHaveAttribute("open");
   fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
@@ -74,4 +76,43 @@ it("groups resource permissions and expands or collapses all details", () => {
   expect(screen.getByText("Update")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
   expect(detail).not.toHaveAttribute("open");
+});
+
+it("finds an action and keeps both page and data grants for the matching resource", () => {
+  const role: VisibleAccessRole = {
+    id: "admin",
+    scope: "tenant:0",
+    name: "platform_admin",
+    legacy_role: "platform_admin",
+    label: "Admin",
+    description: "",
+    enabled: true,
+    protected: true,
+    grants: [
+      "collection:customers",
+      "page:customers",
+      "collection:products",
+    ].map((resource, i) => ({
+      id: String(i),
+      resource,
+      roleId: "admin",
+      action: i === 0 ? "update" : "read",
+      predicate: { all: true },
+      fields: [],
+    })),
+  };
+  render(<SystemRoleDetails role={role} />);
+  expect(screen.getByRole("searchbox")).not.toBeVisible();
+  fireEvent.click(screen.getByText(/Review permissions/));
+  expect(screen.getAllByText("customers")).toHaveLength(1);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "UPDATE" } });
+  expect(screen.queryByText("products")).toBeNull();
+  fireEvent.click(screen.getByText("customers"));
+  expect(screen.getByText("Read")).toBeVisible();
+  expect(screen.getByText("Update")).toBeVisible();
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(screen.getByRole("button", { name: "Expand all" })).toBeDisabled();
+  fireEvent.change(search, { target: { value: "" } });
+  expect(screen.getByText("products")).toBeVisible();
 });

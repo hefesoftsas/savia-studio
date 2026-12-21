@@ -223,66 +223,95 @@ if (
     coreVariables.COMPANION_ENABLED === "true"
       ? startCompanionScheduler(coreVariables.SAVIA_PLUGIN_DEV_KEY)
       : undefined;
-  const child = spawn(
-    "pnpm",
-    [
-      "--filter",
-      "@savia/api",
-      "exec",
-      "wrangler",
-      "dev",
-      "--local",
-      "--ip",
-      process.env.SAVIA_DEV_HOST || "127.0.0.1",
-      "--port",
-      "8787",
-      "--inspector-port",
-      "9234",
-      "--persist-to",
-      ".wrangler/state",
-      ...configs.flatMap((config) => ["--config", config]),
-    ],
-    { cwd: repository, stdio: "inherit", detached: true },
-  );
-  let killTimer;
-  function signalRuntime(signal) {
-    if (!child.pid) return false;
-    try {
-      return process.kill(-child.pid, signal);
-    } catch (error) {
-      if (error.code === "ESRCH") return false;
-      if (
-        process.platform === "darwin" &&
-        error.code === "EPERM" &&
-        (child.exitCode !== null || child.signalCode !== null)
-      ) {
-        // Darwin can report EPERM when an exited group has no live members.
+  let stopping = false;
+  let retryTimer;
+  let stopCurrent;
+  const failures = [];
+  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"])
+    process.on(signal, () => {
+      stopping = true;
+      clearTimeout(retryTimer);
+      stopCompanionScheduler?.();
+      stopCurrent?.(signal === "SIGHUP" ? "SIGTERM" : signal);
+    });
+
+  function launch() {
+    const child = spawn(
+      "pnpm",
+      [
+        "--filter",
+        "@savia/api",
+        "exec",
+        "wrangler",
+        "dev",
+        "--local",
+        "--ip",
+        process.env.SAVIA_DEV_HOST || "127.0.0.1",
+        "--port",
+        "8787",
+        "--inspector-port",
+        "9234",
+        "--persist-to",
+        ".wrangler/state",
+        ...configs.flatMap((config) => ["--config", config]),
+      ],
+      { cwd: repository, stdio: "inherit", detached: true },
+    );
+    let killTimer;
+    function signalRuntime(signal) {
+      if (!child.pid) return false;
+      try {
+        return process.kill(-child.pid, signal);
+      } catch (error) {
+        if (error.code === "ESRCH") return false;
+        if (
+          process.platform === "darwin" &&
+          error.code === "EPERM" &&
+          (child.exitCode !== null || child.signalCode !== null)
+        ) {
+          // Darwin can report EPERM when an exited group has no live members.
+          return false;
+        }
+        console.error("Could not stop the local API runtime.");
+        process.exitCode ||= 1;
         return false;
       }
-      console.error("Could not stop the local API runtime.");
-      process.exitCode ||= 1;
-      return false;
     }
+    function stopRuntime(signal) {
+      if (killTimer || !signalRuntime(signal)) return;
+      // A wrapper can exit while a descendant still holds the API port.
+      killTimer = setTimeout(() => signalRuntime("SIGKILL"), 1000);
+    }
+    stopCurrent = stopRuntime;
+    child.once("error", () => {
+      stopCompanionScheduler?.();
+      console.error("Could not start the local API runtime.");
+      process.exitCode = 1;
+    });
+    child.once("exit", (code) => {
+      stopCurrent = undefined;
+      if (killTimer && !signalRuntime(0)) clearTimeout(killTimer);
+      else stopRuntime("SIGTERM");
+
+      // Wrangler can exit with status 1 after a transient proxy disconnect.
+      // Keep the scheduler and sibling services alive during bounded recovery.
+      const now = Date.now();
+      while (failures.length && now - failures[0] >= 300_000) failures.shift();
+      if (!stopping && !process.exitCode && code === 1 && failures.length < 3) {
+        const delay = 2000 * 2 ** failures.length;
+        failures.push(now);
+        console.warn(
+          `Local API exited with status 1. Retrying in ${delay / 1000}s (${failures.length}/3).`,
+        );
+        retryTimer = setTimeout(() => {
+          if (process.exitCode) stopCompanionScheduler?.();
+          else launch();
+        }, delay);
+        return;
+      }
+      stopCompanionScheduler?.();
+      process.exitCode ||= code ?? 1;
+    });
   }
-  function stopRuntime(signal) {
-    stopCompanionScheduler?.();
-    if (killTimer || !signalRuntime(signal)) return;
-    // A wrapper can exit while a descendant still holds the API port.
-    killTimer = setTimeout(() => signalRuntime("SIGKILL"), 1000);
-  }
-  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"])
-    process.on(signal, () =>
-      stopRuntime(signal === "SIGHUP" ? "SIGTERM" : signal),
-    );
-  child.on("error", () => {
-    stopCompanionScheduler?.();
-    console.error("Could not start the local API runtime.");
-    process.exitCode = 1;
-  });
-  child.on("exit", (code) => {
-    stopCompanionScheduler?.();
-    process.exitCode = code ?? 1;
-    if (killTimer && !signalRuntime(0)) clearTimeout(killTimer);
-    else stopRuntime("SIGTERM");
-  });
+  launch();
 }

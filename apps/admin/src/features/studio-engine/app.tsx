@@ -46,7 +46,10 @@ import {
   PendingRecordAttachments,
   pendingRecordAttachmentsKey,
 } from "./pending-record-attachments";
-import { collectionCapabilities } from "./collection-capabilities";
+import {
+  supportsLocalRecordTools,
+  collectionCapabilities,
+} from "./collection-capabilities";
 import { pluginScreenKey } from "@savia/studio-shared/plugin-screens";
 import { resolveLocalizedContent } from "@savia/studio-shared/plugin-localization";
 import {
@@ -211,6 +214,9 @@ const workspaceStudioViews = new Set([
   "integrations",
   "new-object",
   "operations",
+  "automations",
+  "day-tasks",
+  "dashboards",
   "plugin-screen",
   "relations",
   "request-page-generator",
@@ -290,6 +296,14 @@ const CustomPluginFrame = lazy(() =>
   import("./custom-plugin-frame").then(({ CustomPluginFrame }) => ({
     default: CustomPluginFrame,
   })),
+);
+const ScreenTransfer = lazy(() =>
+  import("./records-command-toolbar").then(({ ScreenTransfer }) => ({
+    default: ScreenTransfer,
+  })),
+);
+const DayTasks = lazy(() =>
+  import("./day-tasks").then(({ DayTasks }) => ({ default: DayTasks })),
 );
 const Operations = lazy(() => import("./operations"));
 const PluginLookupSettings = lazy(() => import("./plugin-lookup-settings"));
@@ -786,12 +800,15 @@ function App({
     [contribution?.extensionId],
   );
   useEffect(() => {
-    if (!ready || !object || selected === object.name) return;
+    // My day aggregates multiple collections. Selecting a default object
+    // would navigate out of the personal workspace.
+    if (view === "day-tasks" || !ready || !object || selected === object.name)
+      return;
     const normalized = new URLSearchParams(location);
     normalized.set("object", object.name);
     updateLocation(normalized, true);
     setLocation(normalized);
-  }, [location, object, ready, selected, setLocation]);
+  }, [location, object, ready, selected, setLocation, view]);
   const canOpenRecord =
     ready &&
     !!recordId &&
@@ -1521,11 +1538,41 @@ function App({
           initialSection="integrations"
         />
       </Suspense>
-    ) : view === "operations" ? (
+    ) : view === "day-tasks" ||
+      (view === "operations" &&
+        (!location.get("tab") || location.get("tab") === "tasks")) ? (
+      <Suspense fallback={<Loading />}>
+        <section className="operations-page space-y-5">
+          <header className="op-page-title">
+            <h1>{t("Tareas")}</h1>
+          </header>
+          <DayTasks
+            objects={visibleObjects.flatMap((item) => {
+              const source = storeScreenFor(
+                item.name,
+                "records",
+                extensionInstallations,
+              );
+              return source && collectionCapabilities(item).read
+                ? [{ ...item, pluginId: source.extensionId }]
+                : [];
+            })}
+          />
+        </section>
+      </Suspense>
+    ) : view === "operations" ||
+      view === "automations" ||
+      view === "dashboards" ? (
       <Suspense fallback={<Loading />}>
         <Operations
           objects={objects}
-          tab={location.get("tab") ?? "tasks"}
+          tab={
+            view === "dashboards"
+              ? "reports"
+              : view === "automations" && location.get("tab") !== "workflows"
+                ? "automations"
+                : (location.get("tab") ?? "automations")
+          }
           onTabChange={selectTab}
         />
       </Suspense>
@@ -2235,8 +2282,21 @@ function App({
                           ? t("Integraciones")
                           : view === "service-credentials"
                             ? t("Claves y servicios")
-                            : view === "operations"
-                              ? t("Operaciones")
+                            : view === "operations" ||
+                                view === "automations" ||
+                                view === "day-tasks" ||
+                                view === "dashboards"
+                              ? t(
+                                  view === "day-tasks" ||
+                                    location.get("tab") === "tasks"
+                                    ? "Tareas"
+                                    : view === "dashboards" ||
+                                        location.get("tab") === "reports"
+                                      ? "Reportes"
+                                      : location.get("tab") === "import"
+                                        ? "Importar y exportar"
+                                        : "Automatizaciones",
+                                )
                               : view === "screens" || view === "remove-screen"
                                 ? t("Pantallas")
                                 : view === "screen-public-link"
@@ -2282,6 +2342,16 @@ function App({
             </Suspense>
           ) : storeScreen ? (
             <Suspense fallback={<Loading />}>
+              {object &&
+                view === "records" &&
+                !location.has("record") &&
+                collectionCapabilities(object).read &&
+                !object.config.studio?.collection &&
+                (object.exportFields?.length !== 0 ||
+                  (supportsLocalRecordTools(object) &&
+                    collectionCapabilities(object).create)) && (
+                  <ScreenTransfer key={object.name} object={object} />
+                )}
               <CustomPluginFrame
                 pluginId={storeScreen.extensionId}
                 installationVersion={screenInstallation?.installed?.version}

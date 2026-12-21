@@ -46,6 +46,9 @@ function mount(client = makeClient(), scope = "tenant:101") {
   };
 }
 afterEach(cleanup);
+function openFilters() {
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+}
 it("loads only summaries until the user selects an event, then compares captured values", async () => {
   const { client } = mount();
   expect(await screen.findByText("Ada")).toBeInTheDocument();
@@ -56,7 +59,7 @@ it("loads only summaries until the user selects an event, then compares captured
   expect(await screen.findByText("Old label")).toBeInTheDocument();
   expect(screen.getByText("New label")).toBeInTheDocument();
   expect(client.getAudit).toHaveBeenCalledWith("tenant:101", "event-1");
-  fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByText("Old label")).not.toBeInTheDocument();
 });
 it("pages by cursor and resets pagination and detail selection when filters change", async () => {
@@ -64,13 +67,14 @@ it("pages by cursor and resets pagination and detail selection when filters chan
   client.listAudit.mockResolvedValue({ data: [entry], nextCursor: "next" });
   mount(client);
   await screen.findByText("Ada");
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   await waitFor(() =>
     expect(client.listAudit).toHaveBeenLastCalledWith(
       "tenant:101",
       expect.objectContaining({ cursor: "next", limit: 25 }),
     ),
   );
+  openFilters();
   fireEvent.change(screen.getByLabelText("Action"), {
     target: { value: "assignments.saved" },
   });
@@ -85,7 +89,7 @@ it("pages by cursor and resets pagination and detail selection when filters chan
       actorId: "actor-2",
     }),
   );
-  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull();
 });
 
 it("retries the failed history page with the same cursor and filters", async () => {
@@ -94,13 +98,14 @@ it("retries the failed history page with the same cursor and filters", async () 
   client.listAudit.mockResolvedValue(firstPage);
   mount(client);
   await screen.findByText("Ada");
+  openFilters();
   fireEvent.change(screen.getByLabelText("Action"), {
     target: { value: "role.saved" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
   await screen.findByText("Ada");
   client.listAudit.mockRejectedValueOnce(new Error("History unavailable"));
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "History unavailable",
   );
@@ -122,7 +127,7 @@ it("retries the failed history page with the same cursor and filters", async () 
     cursor: "older-page",
     limit: 25,
   });
-  expect(screen.getByText(/Page 2/)).toBeInTheDocument();
+  expect(screen.getByText("Ada")).toBeInTheDocument();
 });
 
 it("returns to the first filtered history page when the API rejects an old cursor", async () => {
@@ -133,6 +138,7 @@ it("returns to the first filtered history page when the API rejects an old curso
   });
   mount(client);
   await screen.findByText("Ada");
+  openFilters();
   fireEvent.change(screen.getByLabelText("Action"), {
     target: { value: "role.saved" },
   });
@@ -145,12 +151,12 @@ it("returns to the first filtered history page when the API rejects an old curso
       "Invalid audit cursor for this scope and filters.",
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Show first page" }),
   );
 
-  await screen.findByText(/Page 1/);
+  await screen.findByText("Ada");
   expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
     action: "role.saved",
     limit: 25,
@@ -160,7 +166,7 @@ it("returns to the first filtered history page when the API rejects an old curso
   ).toHaveLength(1);
 });
 it("does not display cached summaries or snapshots after an authorization failure", async () => {
-  const { client } = mount();
+  const { client, queryClient } = mount();
   await screen.findByText("Ada");
   fireEvent.click(
     screen.getByRole("button", { name: "View changes to reviewer" }),
@@ -169,7 +175,9 @@ it("does not display cached summaries or snapshots after an authorization failur
   client.listAudit.mockRejectedValue(
     Object.assign(new Error("Access denied"), { status: 403 }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Refresh history" }));
+  await act(() =>
+    queryClient.invalidateQueries({ queryKey: ["access-control", "audit"] }),
+  );
   expect(await screen.findByRole("alert")).toHaveTextContent("Access denied");
   expect(screen.queryByText("Ada")).not.toBeInTheDocument();
   expect(screen.queryByText("Old label")).not.toBeInTheDocument();
@@ -192,6 +200,7 @@ it("clears old scope data while the new scope loads", async () => {
 it("starts fresh after a session change in the same workspace", async () => {
   const { client } = mount();
   await screen.findByText("Ada");
+  openFilters();
   fireEvent.change(screen.getByLabelText("Actor ID"), {
     target: { value: "actor-1" },
   });
@@ -223,7 +232,9 @@ it("starts fresh after a session change in the same workspace", async () => {
     nextCursor: null,
   });
   act(() => rotateSessionScope("principal-change"));
+  openFilters();
   expect(screen.getByLabelText("Actor ID")).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(await screen.findByText("Sam")).toBeVisible();
   expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
     limit: 25,
@@ -337,12 +348,13 @@ it("keeps details through a transient failure and stops showing them after the e
   ).toBeVisible();
   expect(screen.queryByText("Old label")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry details" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Close details" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
   expect(screen.getByText("Ada")).toBeVisible();
 });
 it("rejects reversed date filters before requesting history", async () => {
   const { client } = mount();
   await screen.findByText("Ada");
+  openFilters();
   fireEvent.change(screen.getByLabelText("From"), {
     target: { value: "2026-09-20T12:00" },
   });
@@ -384,4 +396,117 @@ it("keeps cached summaries hidden while retrying after detail access was revoked
   expect(
     await screen.findByText("No permission changes match these filters."),
   ).toBeInTheDocument();
+});
+
+it("shows API key changes in a dialog and ignores a late response from the prior row", async () => {
+  const client = makeClient();
+  const created = {
+    ...entry,
+    id: "create",
+    action: "personal_api_key.create",
+    targetId: "key-1",
+  };
+  const revoked = {
+    ...entry,
+    id: "revoke",
+    action: "personal_api_key.revoke",
+    targetId: "key-2",
+  };
+  client.listAudit.mockResolvedValue({
+    data: [created, revoked],
+    nextCursor: null,
+  });
+  mount(client);
+  const calls = await screen.findAllByRole("button", {
+    name: /View changes to/,
+  });
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  client.getAudit.mockReturnValueOnce(pending).mockResolvedValueOnce({
+    ...created,
+    before: null,
+    after: {
+      principalId: entry.actor.id,
+      name: "Read reports",
+      scopes: ["read"],
+    },
+  });
+  fireEvent.click(calls[1]);
+  expect(
+    await screen.findByRole("dialog", { name: "Change details" }),
+  ).toHaveTextContent("API key revoked");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(calls[0]);
+  await screen.findByText("Read reports");
+  await act(async () => finish({ ...revoked, after: { name: "Stale" } }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("Key name");
+  expect(dialog).not.toHaveTextContent(/Stale|Role name|principalId/);
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(calls[0]).toHaveFocus());
+});
+
+it("appends visible pages once, skips duplicate events and stops on repeated cursors", async () => {
+  let intersect!: () => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        intersect = () => callback([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const client = makeClient();
+    client.listAudit
+      .mockResolvedValueOnce({ data: [entry], nextCursor: "more" })
+      .mockResolvedValueOnce({
+        data: [
+          entry,
+          { ...entry, id: "older", actor: { id: "a2", displayName: "Lin" } },
+        ],
+        nextCursor: "more",
+      });
+    mount(client);
+    await screen.findByText("Ada");
+    await waitFor(() => expect(intersect).toBeDefined());
+    act(() => {
+      intersect();
+      intersect();
+    });
+    expect(await screen.findByText("Lin")).toBeVisible();
+    expect(screen.getAllByText("Ada")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(client.listAudit).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("discards unsubmitted drawer fields and can clear an applied filter", async () => {
+  const { client } = mount();
+  await screen.findByText("Ada");
+  openFilters();
+  fireEvent.change(screen.getByLabelText("Actor ID"), {
+    target: { value: "draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  openFilters();
+  expect(screen.getByLabelText("Actor ID")).toHaveValue("");
+  expect(client.listAudit).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Actor ID"), {
+    target: { value: "actor" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() =>
+    expect(client.listAudit).toHaveBeenLastCalledWith("tenant:101", {
+      limit: 25,
+    }),
+  );
 });

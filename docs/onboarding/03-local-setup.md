@@ -166,7 +166,11 @@ requests to `127.0.0.1:8787` in either case.
 Admin starts after the API can query local D1 and the Request and hook executor
 Workers answer their loopback probes. A maintenance response from the API keeps
 Admin waiting. The private Workers retain their access rules during these checks.
-If a local service exits on its own, the launcher reports the service and
+If Wrangler exits with status 1, the API launcher retries just that runtime
+up to three times in five minutes, waiting 2, 4 and 8 seconds. The web app
+and Companion scheduler stay up. API requests may fail briefly during recovery.
+A shutdown signal cancels any pending retry.
+If retries run out or another local service exits on its own, the launcher reports the service and
 its exit status and stops the rest of the stack, including children of exited
 wrappers that can still hold ports. The supervisor keeps the startup lock while
 the local processes shut down and forces unresponsive processes to stop after

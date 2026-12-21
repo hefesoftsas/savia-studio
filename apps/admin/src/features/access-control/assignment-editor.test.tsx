@@ -76,8 +76,8 @@ it.each(["member list", "assignments"] as const)(
     await screen.findByRole("option", { name: "Ada — ada@example.test" });
     const selector = screen.getByLabelText("User");
     fireEvent.change(selector, { target: { value: "first" } });
-    const reader = await screen.findByRole("checkbox", { name: "Reader" });
-    await vi.waitFor(() => expect(reader).toBeChecked());
+    const reader = () => screen.getByRole("checkbox", { name: "Reader" });
+    await vi.waitFor(() => expect(reader()).toBeChecked());
 
     const denied = new ApiClientError(403, "ACCESS_DENIED", "Access denied");
     let finishEarlierRead!: () => void;
@@ -156,13 +156,13 @@ it("keeps the selected member until refreshed assignments confirm removal", asyn
   await screen.findByRole("option", { name: "Ada — ada@example.test" });
   const selector = screen.getByLabelText("User");
   fireEvent.change(selector, { target: { value: "first" } });
-  const reader = await screen.findByRole("checkbox", { name: "Reader" });
-  await vi.waitFor(() => expect(reader).toBeChecked());
+  const reader = () => screen.getByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader()).toBeChecked());
 
   // Absence from a capped roster does not confirm loss of membership.
   await refreshMemberships();
   expect(selector).toHaveValue("first");
-  expect(reader).toBeChecked();
+  expect(reader()).toBeChecked();
 
   getAssignments.mockRejectedValueOnce(
     new ApiClientError(404, "PRINCIPAL_NOT_FOUND", "User not found."),
@@ -178,8 +178,8 @@ it("keeps the selected member until refreshed assignments confirm removal", asyn
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Save assignments" })).toBeNull();
   fireEvent.change(selector, { target: { value: "second" } });
-  const nextReader = await screen.findByRole("checkbox", { name: "Reader" });
-  await vi.waitFor(() => expect(nextReader).toBeChecked());
+  const nextReader = () => screen.getByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(nextReader()).toBeChecked());
   expect(getAssignments).toHaveBeenLastCalledWith("tenant:101", "second");
 });
 
@@ -219,8 +219,8 @@ it("finds members outside the opening list through workspace search", async () =
   await screen.findByRole("option", { name: "Ada — ada@example.test" });
   const selector = screen.getByLabelText("User");
   fireEvent.change(selector, { target: { value: "first" } });
-  const reader = await screen.findByRole("checkbox", { name: "Reader" });
-  await vi.waitFor(() => expect(reader).toBeChecked());
+  const reader = () => screen.getByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader()).toBeChecked());
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Search members" }), {
     target: { value: ` ${second.email} ` },
@@ -232,7 +232,7 @@ it("finds members outside the opening list through workspace search", async () =
   await screen.findByRole("option", { name: "Sam — sam@example.test" });
   expect(getMembers).toHaveBeenLastCalledWith("tenant:101", second.email);
   expect(selector).toHaveValue("first");
-  expect(reader).toBeChecked();
+  expect(reader()).toBeChecked();
   expect(getAssignments).toHaveBeenCalledOnce();
 
   fireEvent.change(selector, { target: { value: "second" } });
@@ -352,9 +352,9 @@ it.each(["members", "assignments"] as const)(
     fireEvent.click(retry);
 
     if (failedRead === "members") await selectMember();
-    const reader = await screen.findByRole("checkbox", { name: "Reader" });
-    await vi.waitFor(() => expect(reader).toBeChecked());
-    expect(reader).toBeEnabled();
+    const reader = () => screen.getByRole("checkbox", { name: "Reader" });
+    await vi.waitFor(() => expect(reader()).toBeChecked());
+    expect(reader()).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(getMembers).toHaveBeenCalledTimes(failedRead === "members" ? 2 : 1);
     expect(getAssignments).toHaveBeenCalledTimes(
@@ -390,9 +390,9 @@ it("saves multiple custom roles without editing the protected role", async () =>
   );
   await screen.findByRole("option", { name: "Ada — ada@example.test" });
   fireEvent.change(screen.getByLabelText("User"), { target: { value: "u" } });
-  const reader = await screen.findByLabelText("Reader");
-  await vi.waitFor(() => expect(reader).not.toBeDisabled());
-  fireEvent.click(reader);
+  const reader = () => screen.getByLabelText("Reader");
+  await vi.waitFor(() => expect(reader()).not.toBeDisabled());
+  fireEvent.click(reader());
   fireEvent.click(screen.getByLabelText("Editor"));
   fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
   await screen.findByText("Roles saved.");
@@ -459,8 +459,8 @@ it.each(["success", "failure"] as const)(
     fireEvent.change(screen.getByLabelText("User"), {
       target: { value: "first" },
     });
-    const reader = await screen.findByLabelText("Reader");
-    await vi.waitFor(() => expect(reader).toBeChecked());
+    const reader = () => screen.getByLabelText("Reader");
+    await vi.waitFor(() => expect(reader()).toBeChecked());
     fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
     expect(replaceAssignments).toHaveBeenCalledOnce();
     fireEvent.change(screen.getByLabelText("User"), {
@@ -475,15 +475,15 @@ it.each(["success", "failure"] as const)(
 
     await act(async () => finishFirstSave());
 
-    expect(reader).toBeDisabled();
+    expect(reader()).toBeDisabled();
     expect(screen.queryByText("Roles saved.")).toBeNull();
     expect(screen.queryByText("First member save failed")).toBeNull();
     expect(onSaved).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
 
     await act(async () => finishSecondRead());
-    expect(reader).toBeEnabled();
+    expect(reader()).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "Editor" })).toBeChecked();
-    fireEvent.click(reader);
+    fireEvent.click(reader());
     fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
     await screen.findByText("Roles saved.");
     expect(replaceAssignments).toHaveBeenLastCalledWith({
@@ -544,9 +544,9 @@ it.each([
   fireEvent.change(screen.getByLabelText("User"), {
     target: { value: "member" },
   });
-  const readerChoice = await screen.findByRole("checkbox", { name: "Reader" });
-  await vi.waitFor(() => expect(readerChoice).toBeEnabled());
-  fireEvent.click(readerChoice);
+  const readerChoice = () => screen.getByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(readerChoice()).toBeEnabled());
+  fireEvent.click(readerChoice());
   rerender(
     editor(
       scenario.change === "disabled role"
@@ -564,7 +564,7 @@ it.each([
     screen.getByRole("button", { name: "Remove unavailable roles" }),
   );
   await vi.waitFor(() => expect(getAssignments).toHaveBeenCalledTimes(2));
-  expect(readerChoice).toBeChecked();
+  expect(readerChoice()).toBeChecked();
   expect(replaceAssignments).not.toHaveBeenCalled();
 
   if (scenario.canKeepDraft) {
@@ -582,14 +582,14 @@ it.each([
       name: "Reload and discard draft",
     });
     expect(save).toBeDisabled();
-    expect(readerChoice).toBeChecked();
+    expect(readerChoice()).toBeChecked();
     rerender(
       editor([reader, { ...reader, id: "external", label: "External" }]),
     );
     fireEvent.click(reload);
-    const external = await screen.findByRole("checkbox", { name: "External" });
-    await vi.waitFor(() => expect(external).toBeChecked());
-    expect(readerChoice).not.toBeChecked();
+    const external = () => screen.getByRole("checkbox", { name: "External" });
+    await vi.waitFor(() => expect(external()).toBeChecked());
+    expect(readerChoice()).not.toBeChecked();
     expect(replaceAssignments).not.toHaveBeenCalled();
   }
 });
@@ -629,23 +629,23 @@ it("keeps the draft until an assignment conflict is explicitly reloaded", async 
   fireEvent.change(screen.getByLabelText("User"), {
     target: { value: "member" },
   });
-  const reader = await screen.findByRole("checkbox", { name: "Reader" });
-  await vi.waitFor(() => expect(reader).toBeChecked());
-  const editor = screen.getByRole("checkbox", { name: "Editor" });
-  fireEvent.click(editor);
+  const reader = () => screen.getByRole("checkbox", { name: "Reader" });
+  await vi.waitFor(() => expect(reader()).toBeChecked());
+  const editor = () => screen.getByRole("checkbox", { name: "Editor" });
+  fireEvent.click(editor());
   const save = screen.getByRole("button", { name: "Save assignments" });
   fireEvent.click(save);
 
   const reload = await screen.findByRole("button", {
     name: "Reload and discard draft",
   });
-  expect(reader).toBeChecked();
-  expect(editor).toBeChecked();
+  expect(reader()).toBeChecked();
+  expect(editor()).toBeChecked();
   expect(save).toBeDisabled();
   fireEvent.click(reload);
   await vi.waitFor(() => expect(save).toBeEnabled());
-  expect(reader).not.toBeChecked();
-  expect(editor).toBeChecked();
+  expect(reader()).not.toBeChecked();
+  expect(editor()).toBeChecked();
   expect(replaceAssignments).toHaveBeenCalledOnce();
 });
 
@@ -678,12 +678,12 @@ it("allows changing a full role selection without sending more than 100 roles", 
   );
   await screen.findByRole("option", { name: "Ada — ada@example.test" });
   fireEvent.change(screen.getByLabelText("User"), { target: { value: "u" } });
-  const previous = await screen.findByRole("checkbox", { name: "Role 99" });
-  await vi.waitFor(() => expect(previous).toBeChecked());
+  const previous = () => screen.getByRole("checkbox", { name: "Role 99" });
+  await vi.waitFor(() => expect(previous()).toBeChecked());
   const extra = screen.getByRole("checkbox", { name: "Role 100" });
   expect(extra).toBeDisabled();
   expect(screen.getByText(/up to 100 custom roles/)).toBeVisible();
-  fireEvent.click(previous);
+  fireEvent.click(previous());
   expect(extra).not.toBeDisabled();
   fireEvent.click(extra);
   fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
@@ -694,4 +694,172 @@ it("allows changing a full role selection without sending more than 100 roles", 
     roleIds: [...roleIds.slice(0, 99), "role-100"],
     expectedRevision: 2,
   });
+});
+
+it("stages a dragged page permission and saves a new role only for the selected user", async () => {
+  const saveRole = vi.fn().mockResolvedValue({ id: "new", revision: 4 });
+  const replaceAssignments = vi.fn().mockResolvedValue({ revision: 5 });
+  const client = {
+    getMembers: async () => [
+      { id: "u", displayName: "Ada", email: "ada@example.test" },
+    ],
+    getAssignments: async () => ({ revision: 3, roleIds: ["base"] }),
+    getEffective: async () => ({ grants: [] }),
+    saveRole,
+    replaceAssignments,
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        client={client}
+        scope="tenant:101"
+        roles={
+          [
+            { id: "base", label: "Reader", protected: false, enabled: true },
+          ] as AccessRole[]
+        }
+        catalog={[
+          {
+            resource: "page:orders",
+            label: "Orders",
+            restricted: false,
+            actions: ["read"],
+            fields: [],
+            creatorSupported: false,
+            fieldTypes: {},
+          },
+        ]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "Ada — ada@example.test" });
+  fireEvent.change(screen.getByLabelText("User"), { target: { value: "u" } });
+  await screen.findByRole("checkbox", { name: "Reader", checked: true });
+  const source = screen
+    .getByLabelText("Page access · Orders · Read")
+    .closest("label")!;
+  const target = screen.getByRole("region", { name: "Selected access" });
+  const dataTransfer = {
+    setData: vi.fn(),
+    getData: (): string => dataTransfer.setData.mock.calls[0][1],
+  };
+  fireEvent.dragStart(source, { dataTransfer });
+  fireEvent.dragOver(target, { dataTransfer });
+  fireEvent.drop(target, { dataTransfer });
+  expect(screen.getByLabelText("Page access · Orders · Read")).toBeChecked();
+  expect(saveRole).not.toHaveBeenCalled();
+  expect(replaceAssignments).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(
+    screen.getByLabelText("Page access · Orders · Read"),
+  ).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText("Page access · Orders · Read"));
+  fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
+  await screen.findByText("Roles saved.");
+  expect(saveRole).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedRevision: 3,
+      grants: [
+        {
+          resource: "page:orders",
+          action: "read",
+          fields: [],
+          predicate: { all: true },
+        },
+      ],
+    }),
+  );
+  expect(replaceAssignments).toHaveBeenCalledWith({
+    scope: "tenant:101",
+    principalId: "u",
+    roleIds: ["base", "new"],
+    expectedRevision: 4,
+  });
+});
+
+it("keeps read and update fields independent and excludes protected fields from bulk edits", async () => {
+  const client = {
+    getMembers: async () => [
+      { id: "u", displayName: "Ada", email: "ada@example.test" },
+    ],
+    getAssignments: async () => ({ revision: 2, roleIds: [] }),
+    getEffective: async () => ({ grants: [] }),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        client={client}
+        scope="tenant:101"
+        roles={[]}
+        catalog={[
+          {
+            resource: "collection:orders",
+            label: "Orders",
+            restricted: false,
+            actions: ["read", "update"],
+            fields: ["id", "total", "name"],
+            creatorSupported: false,
+            fieldTypes: {},
+          },
+        ]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Ada/ }));
+  fireEvent.click(await screen.findByText("Record access · Orders"));
+  await vi.waitFor(() =>
+    expect(
+      screen.getByLabelText("Record access · Orders · Read"),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByLabelText("Record access · Orders · Read"));
+  fireEvent.click(screen.getByLabelText("Record access · Orders · Update"));
+  expect(screen.getAllByRole("table", { name: /Orders/ })).toHaveLength(1);
+  fireEvent.click(screen.getByLabelText("Orders · Read · All fields"));
+  expect(screen.getByLabelText("Orders · Read · id")).toBeChecked();
+  expect(screen.queryByLabelText("Orders · Update · id")).toBeNull();
+  expect(screen.getByLabelText("Orders · Update · total")).not.toBeChecked();
+  const save = screen.getByRole("button", { name: "Save assignments" });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("Orders · Update · name"));
+  expect(save).toBeEnabled();
+  expect(
+    screen.getByLabelText("Orders · Update · All fields"),
+  ).toBePartiallyChecked();
+  fireEvent.click(screen.getByLabelText("Orders · Read · All fields"));
+  expect(save).toBeDisabled();
+  expect(screen.getByLabelText("Orders · Update · name")).toBeChecked();
+});
+
+it("loads effective permissions only when the user opens the details", async () => {
+  const getEffective = vi.fn().mockResolvedValue({ grants: [] });
+  const client = {
+    getMembers: async () => [
+      { id: "u", displayName: "Ada", email: "ada@example.test" },
+    ],
+    getAssignments: async () => ({ revision: 2, roleIds: [] }),
+    getEffective,
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        client={client}
+        scope="tenant:101"
+        roles={[]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Ada/ }));
+  const summary = await screen.findByText("Effective permissions");
+  expect(getEffective).not.toHaveBeenCalled();
+  fireEvent.click(summary);
+  await screen.findByRole("table");
+  expect(getEffective).toHaveBeenCalledWith("tenant:101", "u");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("table", { hidden: true })).toBeNull(),
+  );
 });

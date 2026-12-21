@@ -132,7 +132,7 @@ export const navigationDefinitions: Record<
   "domain-operations": {
     id: "domain-operations",
     labelKey: "savia.sidebar.items.domain-operations",
-    route: "/studio?view=operations",
+    route: "/studio?view=automations",
     section: "productivity",
     icon: Workflow,
   },

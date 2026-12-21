@@ -125,6 +125,30 @@ function mountPluginStudio(services: AppServices, route = "/plugin-studio") {
   );
 }
 describe("Studio tenant integration", () => {
+  it.each([
+    ["reports", "dashboards"],
+    ["workflows", "automations"],
+    ["automations", "automations"],
+    ["tasks", "day-tasks"],
+  ])("moves legacy %s links without losing the tenant", async (tab, view) => {
+    mount(
+      servicesFor([tenant]),
+      "/studio?tenantId=101&view=operations&tab=" + tab,
+    );
+    await waitFor(() => {
+      const query = new URLSearchParams(
+        workspaceRendered.mock.calls.at(-1)?.[0],
+      );
+      expect(query.get("tenantId")).toBe("101");
+      expect(query.get("view")).toBe(view);
+      expect(query.get("tab")).toBe(tab === "tasks" ? null : tab);
+    });
+    if (tab === "reports")
+      expect(screen.getByRole("link", { name: "Reportes" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+  });
   it("maps a tenant-scoped plugin URL into the native Studio screen route", async () => {
     mount(
       servicesFor([tenant]),

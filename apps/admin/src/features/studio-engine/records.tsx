@@ -1363,6 +1363,11 @@ function Records({
             }))}
             filters={s.filters}
             onFiltersChange={(filters) => patch({ filters })}
+            canImportCsv={
+              !requestSource &&
+              capabilities.create &&
+              supportsLocalRecordTools(object)
+            }
             canExportCsv={canExportCsv}
             csvExportBlocked={csvSearchPending || exportRetry.blocked}
             exportingCsv={exportingCsv}

@@ -41,3 +41,19 @@ it("checks identity and imports before loading code and permits a fresh retry", 
     { redirect: "error", credentials: "same-origin" },
   );
 });
+
+it("recovers a failed Office helper import without retrying the manifest", async () => {
+  const { dependencies } = await import("virtual:savia-workspace-modules");
+  const name = "@/features/office/office-api";
+  const first = vi
+    .spyOn(dependencies, name)
+    .mockRejectedValueOnce(new TypeError("Network failure"));
+  const office = { id: "custom.personal-office-suite", version: "2.0.0" };
+  try {
+    const module = await loadWorkspaceModule(office);
+    expect(first).toHaveBeenCalledOnce();
+    expect(module.OfficeSuitePage).toBeTypeOf("function");
+  } finally {
+    first.mockRestore();
+  }
+});

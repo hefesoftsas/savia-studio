@@ -1,3 +1,4 @@
+import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import {
   SAVIA_LOADING_MESSAGE,
   SAVIA_LOADING_LOGO,
@@ -71,6 +72,8 @@ export function PwaSplash({
     `${message}:${contained}`,
     recoverOnTimeout,
   );
+  const visible = useLoadingDelay(contained);
+  if (!visible) return null;
   return (
     <Container
       role="status"
