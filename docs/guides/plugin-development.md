@@ -663,3 +663,15 @@ function SupportChat({
 Mount the panel with `key={id}` when switching conversations to isolate drafts. Use the message `actions` prop for citations or document actions. Update the last message to stream text. The log follows new content until the reader scrolls up. Enter submits and Shift+Enter adds a line. Use `sendDisabled` to allow typing while sending is unavailable.
 
 The picker returns local files only. Validate contents and permissions on the server and obtain consent before sharing data with a model. Use the plugin's authorized backend action in `send`. Never pass provider keys to the component.
+
+### Chat without React
+
+Import `createChatDOM` from `@savia/plugin-ui/chat-dom` and the styles from
+`@savia/plugin-ui/chat.css`. Call `createChatDOM(container.ownerDocument)` to
+get the same panel, log, message and composer elements in an embedded frame.
+Append the log and composer root to the panel. Append safe content to
+`message("user")` or `message("assistant")` using DOM nodes and textContent.
+Pass a tools element to the composer for document selection. Use its returned
+input and button to restore focus and update disabled state when permissions
+or source selections change. The plugin supplies onChange and onSend and owns
+its draft, asynchronous errors, live updates and scroll restoration.

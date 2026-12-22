@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./button": "./src/button.tsx",
     "./chat": "./src/chat.tsx",
+    "./chat-dom": "./src/chat-dom.mjs",
+    "./chat.css": "./src/chat.css",
     "./workbench": "./src/workbench.tsx",
     "./editor": "./src/editor.tsx",
     "./hosted-editor": "./src/hosted-record-editor.tsx",
