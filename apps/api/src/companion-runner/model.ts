@@ -18,7 +18,46 @@ const requestSchema = z.object({
   response_format: z.record(z.string(), z.unknown()).optional(),
 });
 
+const laborTopic = z.enum([
+  "despido",
+  "contrato",
+  "salario",
+  "acoso",
+  "maternidad",
+  "jornada",
+  "estabilidad",
+]);
+const source = z.object({
+  title: z.string().max(240),
+  excerpt: z.string().max(2000),
+});
+const evidence = z.object({
+  statute: source
+    .extend({
+      url: z
+        .string()
+        .regex(
+          /^https:\/\/www\.funcionpublica\.gov\.co\/eva\/gestornormativo\/norma\.php\?i=\d+$/,
+        ),
+    })
+    .nullable(),
+  court: z
+    .array(
+      source.extend({
+        date: z.string().max(40),
+        url: z
+          .string()
+          .max(450)
+          .regex(/^https:\/\/cortesuprema\.gov\.co\/[a-zA-Z0-9_/-]+$/),
+      }),
+    )
+    .max(3)
+    .nullable(),
+});
+export type LaborEvidence = z.infer<typeof evidence>;
+
 export const companionInferenceCompletionSchema = z.object({
+  laborEvidence: evidence.optional(),
   id: z.string().optional(),
   created: z.number().optional(),
   choices: z
@@ -53,6 +92,7 @@ export const companionInferenceCompletionSchema = z.object({
 });
 
 export const companionInferenceRequestSchema = requestSchema.extend({
+  laborTopic: laborTopic.optional(),
   model: z.literal(companionRunnerModelId),
   stream: z.literal(false),
 });
@@ -97,6 +137,10 @@ export type CompanionInferenceRequest = z.infer<
 export type CompanionModelOptions = {
   structuredOutputs?: { strict: boolean };
   reasoningEffort?: "low";
+  labor?: {
+    topic: z.infer<typeof laborTopic>;
+    received: (value: LaborEvidence) => void;
+  };
 };
 
 export function createCompanionRunnerModel(
@@ -126,6 +170,7 @@ export function createCompanionRunnerModel(
         await execute(
           {
             ...requestSchema.parse(body),
+            ...(options.labor && { laborTopic: options.labor.topic }),
             model: companionRunnerModelId,
             stream: false,
             ...(options.reasoningEffort && {
@@ -135,13 +180,15 @@ export function createCompanionRunnerModel(
           request.signal,
         ),
       );
+      const { laborEvidence, ...completion } = result;
+      if (laborEvidence) options.labor?.received(laborEvidence);
       const metadata = {
         id: result.id,
         created: result.created,
         model: companionRunnerModelId,
       };
       if (body.stream !== true)
-        return Response.json({ ...result, ...metadata });
+        return Response.json({ ...completion, ...metadata });
 
       const [{ index, message, finish_reason }] = result.choices;
       const { tool_calls, ...delta } = message;

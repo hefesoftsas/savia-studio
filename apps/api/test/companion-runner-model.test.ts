@@ -136,3 +136,19 @@ it("preserves branch-specific optional fields in a Flows output schema", async (
     json_schema: { schema, strict: false },
   });
 });
+
+it("keeps labor research separate from model output and rejects foreign URLs", async () => {
+  const received = vi.fn();
+  const laborEvidence = { statute: null, court: [] };
+  const result = { ...completion({ content: "Respuesta" }), laborEvidence };
+  const run = vi.fn().mockResolvedValue(result);
+  const model = createCompanionRunnerModel(run, { labor: { topic: "despido", received } });
+  expect((await generateText({ model, prompt: "caso" })).text).toBe("Respuesta");
+  expect(run.mock.calls[0][0].laborTopic).toBe("despido");
+  expect(received).toHaveBeenCalledWith(laborEvidence);
+  run.mockResolvedValue({ ...result, laborEvidence: {
+    statute: { title: "Ley", excerpt: "texto", url: "https://example.org/" }, court: [],
+  } });
+  await expect(generateText({ model, prompt: "caso", maxRetries: 0 })).rejects.toThrow();
+  expect(received).toHaveBeenCalledTimes(1);
+});
