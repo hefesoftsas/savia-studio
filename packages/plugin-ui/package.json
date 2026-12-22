@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./button": "./src/button.tsx",
+    "./chat": "./src/chat.tsx",
     "./workbench": "./src/workbench.tsx",
     "./editor": "./src/editor.tsx",
     "./hosted-editor": "./src/hosted-record-editor.tsx",
