@@ -146,6 +146,12 @@ const technicalIdentifiers = new Set(["AES128", "SHA256"]);
 // The exact generated native lockfile also contains a public numeric crate name
 // resembling a restricted identifier; changed lockfiles are scanned normally.
 const approvedVendorHashes = new Map([
+  // Unmodified @hyzyla/pdfium 3.0.1 browser build. Emscripten HEAP views
+  // and graphics transformation names match two unrelated identifier rules.
+  [
+    "apps/admin/public/office/runtime/pdfium-3.0.1/index.esm.browser.js",
+    "31398af554c570f7d1b824e7711fa98ccd7dec0a15278878828b79455dd73adc",
+  ],
   [
     "apps/companion/src-tauri/Cargo.lock",
     "8e4b8a19f318759ddde233669b497c362fac370dad8e6ec8201f7793e9219f8a",

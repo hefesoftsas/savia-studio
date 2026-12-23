@@ -25,9 +25,9 @@ import { requestSelectionAI } from "./selection-ai-request";
 import { translationLabels, translationVariants } from "./translation-variants";
 import { translationEmployeeTemplate } from "../assistant/translation-employee-template";
 
-const companionModel = "muse-spark-1.3-contributor";
+const companionModel = "muse-ember-1.1";
 const companionModelLabel =
-  "Muse Spark 1.3 Contributor · Savia Companion Runner";
+  "Muse Ember 1.1 · Savia Companion Runner";
 
 export function SelectionAIPanel({
   api,

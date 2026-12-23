@@ -30,7 +30,7 @@ describe("Companion Runner status", () => {
 
     expect(await screen.findByText("Conectado")).toBeVisible();
     expect(
-      screen.getByText(/Modelo de IA: Muse Spark 1\.3 Contributor/),
+      screen.getByText(/Modelo de IA: Muse Ember 1\.1/),
     ).toBeVisible();
     expect(screen.getByText("Análisis de PDF disponible")).toBeVisible();
     expect(screen.getByText("Análisis de PDF de WhatsApp disponible")).toBeVisible();
@@ -54,7 +54,7 @@ describe("Companion Runner status", () => {
 
     expect(await screen.findByText("Conectado")).toBeVisible();
     expect(
-      screen.queryByText("Muse Spark 1.3 Contributor"),
+      screen.queryByText("Muse Ember 1.1"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText("Análisis de PDF disponible"),
@@ -75,7 +75,7 @@ describe("Companion Runner status", () => {
     expect(await screen.findByText("Desconectado")).toBeVisible();
     expect(screen.getByText(/Última conexión/)).toBeVisible();
     expect(
-      screen.queryByText("Muse Spark 1.3 Contributor"),
+      screen.queryByText("Muse Ember 1.1"),
     ).not.toBeInTheDocument();
   });
 

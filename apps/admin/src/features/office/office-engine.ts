@@ -9,6 +9,7 @@ export type OfficeEngine = {
     name: string,
     options?: { readOnly?: boolean },
   ): Promise<void>;
+  previewPdf?(): Promise<Uint8Array>;
   save(): Promise<Uint8Array>;
   dispose(): void;
 };
@@ -213,6 +214,11 @@ export async function loadOfficeEngine(
       window.FS!.writeFile("/tmp/savia-office/" + filename, bytes);
       await send("open", { filename, readOnly: Boolean(options?.readOnly) });
       window.dispatchEvent(new Event("resize"));
+    },
+    async previewPdf() {
+      if (!optionsReadOnly || filename !== "document.docx") throw Error();
+      await send("previewPdf");
+      return window.FS!.readFile("/tmp/savia-office/preview.pdf").slice();
     },
     async save() {
       if (optionsReadOnly) throw new Error("Este archivo es de solo lectura.");

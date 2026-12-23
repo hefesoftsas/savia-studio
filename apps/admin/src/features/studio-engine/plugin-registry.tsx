@@ -106,12 +106,14 @@ export function PluginInventoryRefreshNotice({
 
 /** Server-authorized catalog; credentials never enter browser state. */
 export function PluginRegistry({
+  configureInstall,
   onImported,
   workspaceVersions = noWorkspaceVersions,
   getLatestWorkspaceVersions,
   mutationPending = false,
   runMutation = (operation) => operation(),
 }: {
+  configureInstall?: (release: Release) => boolean;
   onImported: () => void | Promise<unknown>;
   workspaceVersions?: readonly WorkspaceVersion[];
   getLatestWorkspaceVersions?: () => readonly WorkspaceVersion[];
@@ -252,6 +254,7 @@ export function PluginRegistry({
     }
   }
   async function install(release: Release) {
+    if (configureInstall?.(release)) return;
     const key = pinnedReleaseKey(release.id, release.version, release.sha256);
     setBusy(key);
     setError("");

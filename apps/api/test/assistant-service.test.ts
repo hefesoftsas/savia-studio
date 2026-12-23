@@ -1472,7 +1472,7 @@ it.each([undefined, "companion-runner"] as const)(
       ...textOnlyEmployee([]),
       inferenceProvider: "companion-runner" as const,
     };
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
     const service = new SaviaAssistantService(
       {
@@ -1545,7 +1545,7 @@ it.each([
 ] as const)(
   "only routes supported inline Runner images (%s)",
   async (url, mediaType, status) => {
-    const runnerModel = { modelId: "muse-spark-1.3-contributor" };
+    const runnerModel = { modelId: "muse-ember-1.1" };
     const resolveCompanionModel = vi.fn().mockResolvedValue(runnerModel);
     const service = new SaviaAssistantService(
       {

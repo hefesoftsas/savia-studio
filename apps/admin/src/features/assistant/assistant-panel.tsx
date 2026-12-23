@@ -122,7 +122,7 @@ export default function AssistantPanel({
                 {externalProvider.title}
               </SheetTitle>
               <p className="text-[11px] text-muted-foreground">
-                {txExternal("Connected assistant")}
+                {txExternal("Plugin assistant")}
               </p>
             </div>
           ) : viewMode === "history" ? (

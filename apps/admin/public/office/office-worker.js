@@ -101,6 +101,11 @@ Module.zetajs
             .getFrame()
             .registerDispatchProviderInterceptor(interceptor);
           port.postMessage({ cmd: "opened", id: data.id });
+        } else if (data.cmd === "previewPdf" && readOnly && model && path.endsWith(".docx")) {
+          model.storeToURL("file:///tmp/savia-office/preview.pdf", [
+            property("FilterName", "writer_pdf_Export"),
+          ]);
+          port.postMessage({ cmd: "previewPdf", id: data.id });
         } else if (data.cmd === "save") {
           if (!model) throw new Error("El documento no está abierto.");
           if (readOnly) throw new Error("El documento es de solo lectura.");

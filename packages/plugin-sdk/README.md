@@ -94,3 +94,54 @@ Reopen the guide after switching views. If no steps are marked, Savia looks
 for headings, tabs, search boxes, selectors and summaries. No control is
 activated. The host renders the help and clips highlights to the plugin frame.
 Previously cached offline packages need a refresh to use the new runtime.
+
+## Voice notes in Studio screens
+
+Call `recordVoiceNote(signal)` from a button click. Savia handles microphone
+permission, pause, resume, the two-minute limit and cleanup in the host window.
+Other plugins must wait for the user to confirm in the host dialog before
+recording begins. The plugin receives a File only after the user selects Listo.
+Cancellation returns null. Handle unsupported browsers, denied permission and
+older hosts as errors. Offer a separate file picker as a fallback.
+
+```tsx
+import { recordVoiceNote } from "@savia/plugin-sdk";
+import { ChatVoiceButton } from "@savia/plugin-ui/chat";
+
+<ChatVoiceButton
+  record={recordVoiceNote}
+  onVoice={file => setDraftAudio(file)}
+  onError={error => setError(error.message)}
+/>
+```
+
+The button cancels an in-progress recording when unmounted. Files may be
+WebM, Ogg or MP4 audio depending on the browser. Recording does not upload,
+transcribe, save or send anything. Request consent before sharing a note
+with an inference provider. Use HTTPS or a loopback development origin.
+
+## Documentos y vista previa en plugins
+
+Importa la función desde el submódulo para que los plugins que no generan documentos eviten cargar las bibliotecas de Word y PDF.
+
+```ts
+import { createDocument, openDocumentPreview } from "@savia/plugin-sdk/documents"
+
+const informe = () => createDocument({
+  name: "Informe de compras",
+  format: "docx",
+  brand: "Compras",
+  section: "Seguimiento",
+  footer: "Borrador para revisión",
+  body: "## Entregas\n\n- Revisar cantidades\n- Confirmar fecha",
+})
+
+async function ver() {
+  const abierto = await openDocumentPreview(informe)
+  if (!abierto) return "Usa Descargar para abrir el informe."
+}
+```
+
+Llama a ver directamente desde el clic. También puedes pasar un File o una función que lea un archivo autorizado. El visor de Savia requiere HTTPS o localhost, admite DOCX y PDF de hasta 4 MiB y usa WebAssembly en una pestaña de solo lectura. El resultado indica si se abrió la pestaña y se entregó el archivo al canal. El visor informa de los errores de lectura. Captura errores de generación o carga y conserva una acción de descarga.
+
+createDocument devuelve un File (docx, pdf o txt). Admite títulos, párrafos y listas en los formatos enriquecidos. Usa useFirstHeading para tomar el título del contenido. El plugin decide cómo guardar el archivo y conserva sus permisos habituales. La vista previa no concede acceso al almacenamiento ni envía contenido al proveedor de IA.

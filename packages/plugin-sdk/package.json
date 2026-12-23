@@ -6,14 +6,17 @@
   "exports": {
     ".": "./src/index.ts",
     "./react": "./src/react.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./documents": "./src/documents.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@savia/studio-shared": "workspace:*"
+    "@savia/studio-shared": "workspace:*",
+    "fflate": "0.8.3",
+    "pdf-lib": "1.17.1"
   },
   "peerDependencies": {
     "react": "^19.2.8",

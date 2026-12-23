@@ -579,3 +579,111 @@ Use the [native VS Code extension](vscode-plugin-development.md) to check out pu
 ### Workbench metric accessibility
 
 Keep the metric label in a definition term and its value and supporting text together in the following definition description. This preserves the association in the accessibility tree. Provide a written status alongside the badge color and check contrast on both host themes.
+
+## Chat in React plugins
+
+Use `@savia/plugin-ui/chat` inside a panel with a bounded height. The module includes its own CSS. The plugin owns the conversation ID, draft, message history, request lifecycle, and provider authorization. Pass translated labels and stable message IDs. Render plain text by default. For rich content use a safe renderer that validates links.
+
+```tsx
+import { useState } from "react";
+import {
+  Chat,
+  ChatLog,
+  ChatMessage,
+  ChatComposer,
+  ChatAttachment,
+} from "@savia/plugin-ui/chat";
+
+type Message = { id: string; role: "user" | "assistant"; text: string };
+
+function SupportChat({
+  id,
+  messages,
+  send,
+  review,
+}: {
+  id: string;
+  messages: Message[];
+  send: (text: string) => Promise<void>;
+  review: (files: File[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <Chat label="Support">
+      <ChatLog
+        label="Messages"
+        conversationId={id}
+        status={busy ? "Working…" : null}
+      >
+        {messages.map((m) => (
+          <ChatMessage
+            key={m.id}
+            role={m.role}
+            label={m.role === "user" ? "You" : "Support"}
+          >
+            {m.text}
+          </ChatMessage>
+        ))}
+      </ChatLog>
+      {failed && <p role="alert">Could not send. Try again.</p>}
+      <ChatComposer
+        label="Message"
+        sendLabel="Send"
+        value={draft}
+        onChange={setDraft}
+        disabled={busy}
+        maxLength={2000}
+        onSend={async (text) => {
+          setBusy(true);
+          setFailed(false);
+          try {
+            await send(text);
+            setDraft("");
+          } catch {
+            setFailed(true);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <ChatAttachment
+          label="Attach"
+          accept=".pdf,.png"
+          disabled={busy}
+          onFiles={review}
+        />
+      </ChatComposer>
+    </Chat>
+  );
+}
+```
+
+Mount the panel with `key={id}` when switching conversations to isolate drafts. Use the message `actions` prop for citations or document actions. Update the last message to stream text. The log follows new content until the reader scrolls up. Enter submits and Shift+Enter adds a line. Use `sendDisabled` to allow typing while sending is unavailable.
+
+The picker returns local files only. Validate contents and permissions on the server and obtain consent before sharing data with a model. Use the plugin's authorized backend action in `send`. Never pass provider keys to the component.
+
+### Chat without React
+
+Import `createChatDOM` from `@savia/plugin-ui/chat-dom` and the styles from
+`@savia/plugin-ui/chat.css`. Call `createChatDOM(container.ownerDocument)` to
+get the same panel, log, message and composer elements in an embedded frame.
+Append the log and composer root to the panel. Append safe content to
+`message("user")` or `message("assistant")` using DOM nodes and textContent.
+Pass a tools element to the composer for document selection. Use its returned
+input and button to restore focus and update disabled state when permissions
+or source selections change. The plugin supplies onChange and onSend and owns
+its draft, asynchronous errors, live updates and scroll restoration.
+
+### Chat forms and local workspaces
+
+Use the shared question form to collect editable replies. Its optional
+`draftLabel` describes what the host will do with the draft. The host controls
+delivery, cancellation and consent. See the plugin SDK guide for document
+previews and voice recording.
+
+Self-hosted admin builds can enable the local Studio workspace by setting
+`VITE_SAVIA_LOCAL_STUDIO_WORKSPACE=1` and listing exact HTTPS origins in
+`VITE_SAVIA_LOCAL_STUDIO_ORIGINS` (comma separated, including nonstandard ports).
+Loopback HTTP access remains limited to development builds.

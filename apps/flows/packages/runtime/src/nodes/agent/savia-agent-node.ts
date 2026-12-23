@@ -13,7 +13,7 @@ export class SaviaAgentNode extends BaseAgentNode {
     name: "Savia Agent",
     description: "Run a tool-using agent through workspace OpenRouter or a connected Savia Companion Runner.",
     tags: ["AI", "Agent", "Savia", "OpenRouter", "Companion"],
-    documentation: "OpenRouter uses the workspace's configured model and credentials. Companion uses Muse Spark through the authorized principal's connected Runner. Tools are resolved and executed by Flows.",
+    documentation: "OpenRouter uses the workspace's configured model and credentials. Companion uses Muse Ember 1.1 through the authorized principal's connected Runner. Tools are resolved and executed by Flows.",
     extraInputs: [{
       name: "inference_provider",
       type: "string",

@@ -108,3 +108,5 @@ function manageMounts<
     return dispose;
   }) as T;
 }
+
+export {recordVoiceNote} from "./voice-recorder";

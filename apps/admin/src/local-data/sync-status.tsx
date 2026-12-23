@@ -1,5 +1,8 @@
+import { createPortal } from "react-dom";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  Ellipsis,
   CheckCircle2,
   CircleAlert,
   Cloud,
@@ -19,14 +22,16 @@ type SyncTone = "ok" | "error" | "warn" | "sync" | "neutral";
 
 export function LocalSyncStatus({
   workspace,
+  actions,
   children,
 }: {
   workspace?: LocalWorkspace;
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
-  if (!workspace) return children;
+  if (!workspace) return <>{actions}{children}</>;
   return (
-    <WorkspaceSyncStatus workspace={workspace} key={workspace.scope}>
+    <WorkspaceSyncStatus actions={actions} workspace={workspace} key={workspace.scope}>
       {children}
     </WorkspaceSyncStatus>
   );
@@ -34,9 +39,11 @@ export function LocalSyncStatus({
 
 function WorkspaceSyncStatus({
   workspace,
+  actions,
   children,
 }: {
   workspace: LocalWorkspace;
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const [status, setStatus] = useState<LocalStatus>({
@@ -206,10 +213,14 @@ function WorkspaceSyncStatus({
     ...(syncLabel === statusLabel ? [syncLabel] : [syncLabel, statusTooltip]),
     ...(lastSyncedLabel ? [lastSyncedLabel] : []),
   ].join(". ");
+  const header = actions && typeof document !== "undefined"
+    ? document.getElementById("header-actions")
+    : null;
+  const compact = !!header && !statusDetail && !attention && !status.authorizationError && !status.pending && online;
   const controls = (
     <section
       aria-label="Sincronización local"
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-muted/20 px-3 py-1.5"
+      className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-muted/20", compact ? "border-0 bg-transparent" : actions ? "py-1" : "px-3 py-1.5")}
     >
       <span
         role="status"
@@ -263,6 +274,7 @@ function WorkspaceSyncStatus({
           />
         )}
       </Button>
+      {actions && <div className="ml-auto min-w-0">{actions}</div>}
       {attention > 0 && (
         <details className="w-full">
           <summary
@@ -411,7 +423,20 @@ function WorkspaceSyncStatus({
   );
   return (
     <>
-      {controls}
+      {compact && header ? createPortal(
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button data-mobile-tools="" variant="ghost" size="icon" className="size-10"
+              aria-label="Más opciones del espacio">
+              <Ellipsis aria-hidden className="size-5" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" collisionPadding={8} className="max-w-[calc(100vw-1rem)] p-3">
+            <p className="mb-2 text-sm text-muted-foreground">{statusLabel}</p>
+            {controls}
+          </PopoverContent>
+        </Popover>, header
+      ) : controls}
       <RecordRecovery.Provider
         value={
           problems.length && !status.authorizationError && !readError

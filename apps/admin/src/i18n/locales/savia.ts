@@ -469,7 +469,7 @@ const saviaSpanish = {
     consent: {
       title: "Usamos cookies",
       message:
-        "Usamos cookies esenciales para que la plataforma funcione y, si lo autorizas, cookies analíticas y de marketing para mejorar tu experiencia.",
+        "Las esenciales permiten usar Savia. Las de análisis y marketing son opcionales.",
       acceptAll: "Aceptar todas",
       rejectNonEssential: "Solo esenciales",
       preferences: "Preferencias",

@@ -762,7 +762,10 @@ export async function storeWorkflowBundles(
 }
 
 /** Resumen declarativo para la UI (conectores, acciones, ajustes). */
-function storeDeclarations(storeJson: string | null | undefined) {
+function storeDeclarations(
+  storeJson: string | null | undefined,
+  manager = false,
+) {
   const empty = {
     actions: [],
     connectors: [],
@@ -775,6 +778,14 @@ function storeDeclarations(storeJson: string | null | undefined) {
     if (!storeJson) return empty;
     const config = storeJsonSchema.parse(JSON.parse(storeJson));
     return {
+      ...(manager && config.settings?.adminOptions
+        ? {
+            adminOptions: config.settings.adminOptions.map((field) => ({
+              ...field,
+              initial: config.settings!.defaults[field.key],
+            })),
+          }
+        : {}),
       personalScreen: config.personalScreen,
       actions: config.actions.map((action) => ({
         id: action.id,
@@ -1404,6 +1415,40 @@ export async function storeConfigFor(
   }
 }
 
+export function validAdminOptions(
+  settings: NonNullable<StoreJson["settings"]>,
+  value: Record<string, unknown>,
+) {
+  return (
+    settings.adminOptions?.every((field) =>
+      field.choices.some((c) => c.value === value[field.key]),
+    ) ?? true
+  );
+}
+
+export async function pluginAiProvider(
+  db: D1Database,
+  tenant: string,
+  id: string,
+  config: StoreJson | null,
+) {
+  const settings = config?.settings;
+  if (!settings?.adminOptions?.some((f) => f.key === "aiProvider"))
+    return undefined;
+  const row = await db
+    .prepare(
+      "SELECT value FROM extension_settings WHERE tenant_id=? AND extension_id=?",
+    )
+    .bind(tenant, id)
+    .first<{ value: string }>();
+  const value = row
+    ? JSON.parse(row.value).aiProvider
+    : settings.defaults.aiProvider;
+  if (value !== "companion-runner" && value !== "workspace")
+    throw Error("Invalid plugin AI provider");
+  return value as "companion-runner" | "workspace";
+}
+
 function zodFieldFromJson(
   field: StoreConnector["configSchema"]["properties"][string],
 ): z.ZodTypeAny {
@@ -1822,6 +1867,10 @@ function requestHost(path, method, body, panelId, consistency, responseType, ide
 addEventListener("message", (event) => {
   if (event.source !== parent) return;
   const message = event.data;
+  if (message?.ns === "savia-plugin" && message.type === "viewport" && Number.isFinite(message.height)) {
+    root.style.setProperty("--savia-screen-height", message.height + "px");
+    return;
+  }
   if (message?.ns === "savia-plugin" && message.type === "route-changed" && !standby) {
     for (const listener of routeListeners) listener(message.state);
     return;
@@ -2263,21 +2312,30 @@ export function registerPluginStore(
     const state = new Map(installed.results.map((row) => [row.id, row]));
     return c.json({
       canDeleteFromRegistry,
-      data: rows.map((row) => ({
-        manifest: JSON.parse(row.manifest),
-        version: row.version,
-        sha256: row.sha256,
-        sizeBytes: row.size_bytes,
-        createdBy: row.created_by,
-        createdAt: row.created_at,
-        declarations: storeDeclarations(row.store_json),
-        installed: state.get(row.id)
-          ? {
-              version: state.get(row.id)!.version,
-              enabled: state.get(row.id)!.enabled === 1,
-            }
-          : null,
-      })),
+      data: await Promise.all(
+        rows.map(async (row) => ({
+          manifest: JSON.parse(row.manifest),
+          version: row.version,
+          sha256: row.sha256,
+          sizeBytes: row.size_bytes,
+          createdBy: row.created_by,
+          createdAt: row.created_at,
+          declarations: storeDeclarations(
+            row.store_json,
+            !!(await options.canManageExtension?.({
+              tenantId: tenant,
+              principalId: c.get("principalId"),
+              extensionId: row.id,
+            })),
+          ),
+          installed: state.get(row.id)
+            ? {
+                version: state.get(row.id)!.version,
+                enabled: state.get(row.id)!.enabled === 1,
+              }
+            : null,
+        })),
+      ),
     });
   });
 

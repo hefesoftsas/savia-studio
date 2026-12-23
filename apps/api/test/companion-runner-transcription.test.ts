@@ -192,7 +192,7 @@ it("serves only authorized audio slices and removes the source after transcripti
       provider: "openrouter",
       transcripts: {
         "microphone:0": {
-          model: "muse-spark-1.3-contributor",
+          model: "muse-ember-1.1",
           text: "The recorded words are saved.",
         },
       },

@@ -13,7 +13,7 @@ import {
   createCompanionRunnerModel,
 } from "../src/companion-runner/model";
 
-const modelId = "muse-spark-1.3-contributor";
+const modelId = "muse-ember-1.1";
 
 function completion(message: Record<string, unknown>, finishReason = "stop") {
   return {
@@ -135,4 +135,20 @@ it("preserves branch-specific optional fields in a Flows output schema", async (
     type: "json_schema",
     json_schema: { schema, strict: false },
   });
+});
+
+it("keeps labor research separate from model output and rejects foreign URLs", async () => {
+  const received = vi.fn();
+  const laborEvidence = { statute: null, court: [] };
+  const result = { ...completion({ content: "Respuesta" }), laborEvidence };
+  const run = vi.fn().mockResolvedValue(result);
+  const model = createCompanionRunnerModel(run, { labor: { topic: "despido", received } });
+  expect((await generateText({ model, prompt: "caso" })).text).toBe("Respuesta");
+  expect(run.mock.calls[0][0].laborTopic).toBe("despido");
+  expect(received).toHaveBeenCalledWith(laborEvidence);
+  run.mockResolvedValue({ ...result, laborEvidence: {
+    statute: { title: "Ley", excerpt: "texto", url: "https://example.org/" }, court: [],
+  } });
+  await expect(generateText({ model, prompt: "caso", maxRetries: 0 })).rejects.toThrow();
+  expect(received).toHaveBeenCalledTimes(1);
 });

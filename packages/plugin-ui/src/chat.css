@@ -1,0 +1,275 @@
+.sv-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  gap: 0.75rem;
+}
+.sv-chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem 0.25rem;
+}
+.sv-chat-message {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-width: 90%;
+  width: fit-content;
+  line-height: 1.55;
+  margin: 0 0 0.65rem;
+  padding: 0.75rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  background: var(--muted, #f1f5f4);
+}
+.sv-chat-message > strong {
+  display: block;
+  font-size: 0.78rem;
+  margin-bottom: 0.3rem;
+}
+.sv-chat-user {
+  margin-left: auto;
+  background: var(--primary, #007859);
+  color: var(--primary-foreground, white);
+  border-radius: 1rem 1rem 0.25rem 1rem;
+}
+.sv-chat-composer {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  border: 1px solid var(--input, #d6deda);
+  border-radius: 1.25rem;
+  padding: 0.75rem;
+  background: var(--background, white);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+  container-type: inline-size;
+}
+.sv-chat-composer:focus-within {
+  border-color: var(--primary, #007859);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--primary, #007859) 16%, transparent);
+}
+.sv-chat-composer > textarea {
+  box-sizing: border-box;
+  grid-column: 1/-1;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  min-height: 2em;
+  max-height: min(8em, 18dvh);
+  border: 0;
+  outline: 0;
+  resize: none;
+  field-sizing: content;
+  padding: 0.2rem;
+}
+.sv-chat-send,
+.sv-chat-attach {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.sv-chat-send {
+  grid-area: 2/2;
+  justify-content: flex-end;
+}
+.sv-chat-send button {
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--primary, #007859);
+  color: var(--primary-foreground, white);
+  border: 0;
+  cursor: pointer;
+}
+.sv-chat-send button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sv-chat-send button span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@container (max-width:410px) {
+  .sv-chat-send {
+    flex-direction: column-reverse;
+    gap: 0.2rem;
+  }
+}
+dialog.sv-questions {
+  box-sizing: border-box;
+  margin: auto;
+  padding: 0;
+  width: min(34rem, 94vw);
+  max-width: 100%;
+  max-height: 92dvh;
+  border: 1px solid var(--border, #dae4e0);
+  border-radius: 1rem;
+  color: var(--foreground, #142721);
+  background: var(--background, white);
+  white-space: normal;
+  overflow: hidden;
+}
+dialog.sv-questions[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.sv-questions::backdrop {
+  background: rgb(9 28 24 / 42%);
+}
+.sv-questions > header,
+.sv-questions > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--border, #dae4e0);
+}
+.sv-questions > header span {
+  font-size: 0.8rem;
+  color: var(--primary, #007859);
+}
+.sv-questions .sv-questions-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+.sv-questions .sv-questions-body p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+.sv-questions .sv-questions-body label {
+  display: grid;
+  gap: 0.45rem;
+  line-height: 1.45;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sv-questions .sv-questions-body textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 0.65rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border, #dae4e0);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.sv-questions > footer {
+  border-bottom: 0;
+  border-top: 1px solid var(--border, #dae4e0);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.sv-questions > footer small {
+  flex-basis: 100%;
+  color: var(--destructive, #af2323);
+}
+.sv-questions-open,
+.sv-questions > footer button {
+  background: var(--primary, #007859);
+  color: var(--primary-foreground, white);
+  padding: 0.55rem 0.8rem;
+  border: 0;
+  border-radius: 0.6rem;
+  cursor: pointer;
+}
+.sv-questions > footer button.sv-questions-close {
+  background: transparent;
+  color: inherit;
+}
+.sv-questions > footer button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sv-questions .sv-answer-field {
+  position: relative;
+}
+.sv-questions .sv-answer-field:has(.sv-answer-mic) textarea {
+  padding-right: 3.25rem;
+}
+.sv-questions .sv-answer-field button.sv-answer-mic {
+  position: absolute;
+  right: 0.35rem;
+  bottom: 0.8rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 2.5rem;
+  height: 2.5rem;
+  background: color-mix(
+    in srgb,
+    var(--primary, #007859) 10%,
+    var(--background, white)
+  );
+  color: var(--primary, #007859);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.sv-answer-mic:disabled {
+  opacity: 0.45;
+}
+.sv-answer-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.sv-answer-status span {
+  flex: 1 1 100%;
+}
+.sv-answer-status button:last-child {
+  background: transparent;
+  color: inherit;
+  border: none;
+}
+
+.sv-questions .sv-questions-body {
+  min-height: 0;
+  overflow-anchor: none;
+  scroll-padding-block: .5rem;
+}
+@media (max-width: 640px) and (max-height: 520px) {
+  dialog.sv-questions {
+    width: 100%;
+    max-width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    border-radius: .6rem;
+  }
+  .sv-questions > header, .sv-questions > footer {
+    flex: none;
+    padding: .35rem .65rem;
+  }
+  .sv-questions .sv-questions-body {
+    flex: 1;
+    padding: .65rem;
+    gap: .8rem;
+  }
+  .sv-questions > footer button { min-height: 2.5rem; }
+}

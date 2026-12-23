@@ -11,6 +11,10 @@ Connections. An existing Savia OAuth access token with `savia.api.read` and
 connection. Personal **Connections** shows the last authenticated heartbeat
 and the active AI capability for your account.
 
+On macOS, the Runner keeps polling while the Companion window is hidden or
+minimized. Keep the Mac awake and connected. Quitting Companion or putting
+the Mac to sleep interrupts polling.
+
 ### Remembering a Runner connection
 
 Keys stay in memory by default. Select **Save in the keychain and reconnect

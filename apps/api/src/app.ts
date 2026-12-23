@@ -211,9 +211,11 @@ export function createApp(
       )
     : companionRunner;
   const audioStorage = companion?.storage ?? documents;
-  const runnerOptions = audioStorage && companion?.enabled
-    ? runnerTranscriptionOptions(audioStorage, documentRunnerOptions)
-    : documentRunnerOptions;
+  // Allow plugin voice notes on hosted runners without enabling meeting recording routes.
+  const runnerOptions =
+    audioStorage && (companion?.enabled || companionRunner)
+      ? runnerTranscriptionOptions(audioStorage, documentRunnerOptions)
+      : documentRunnerOptions;
   const workspaceConfiguration = companion?.configuration ?? assistantConfiguration;
   registerCompanionRunnerRoutes(app, db, runnerOptions, {
     recordingsEnabled: Boolean(companion?.enabled && companion.configuration),

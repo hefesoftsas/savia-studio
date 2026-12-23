@@ -1,3 +1,5 @@
+import { openPluginDocument } from "./plugin-document-preview";
+import { VoiceRecorder } from "./voice-recorder";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import { readPluginRoute, writePluginRoute } from "./plugin-route";
 import type {
@@ -430,6 +432,40 @@ export function CustomPluginFrame({
     setFrame({ source: frameSource, revision: frame.revision + 1 });
   }
   const frameKey = `${frameSource}:${frame.revision}`;
+  useEffect(() => {
+    const iframe = frameRef.current;
+    if (!iframe || !fitContent || loadedUrl !== frameKey) return;
+    // Report available space independently of the plugin's intrinsic height.
+    function measure() {
+      if (!iframe) return;
+      const viewport = window.visualViewport;
+      const top = iframe.getBoundingClientRect().top;
+      const height = Math.floor(
+        (viewport?.height ?? window.innerHeight) -
+          Math.max(0, top - (viewport?.offsetTop ?? 0)) -
+          16,
+      );
+      iframe.contentWindow?.postMessage(
+        { ns: "savia-plugin", type: "viewport", height: Math.max(280, height) },
+        "*",
+      );
+    }
+    // The toolbar may wrap after React responds to a breakpoint change.
+    let timer: number;
+    function schedule() {
+      measure();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 250);
+    }
+    schedule();
+    window.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("resize", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("resize", schedule);
+    };
+  }, [fitContent, loadedUrl, frameKey]);
   const settingsPath = `/extensions/${encodeURIComponent(pluginId)}/settings`;
 
   useEffect(() => {
@@ -557,10 +593,22 @@ export function CustomPluginFrame({
         "*",
       );
     }
+    let stopPreview: (() => void) | undefined;
     async function onMessage(event: MessageEvent) {
       if (revoked.current || event.source !== frameRef.current?.contentWindow)
         return;
       const ui = event.data;
+      if (ui?.ns === "savia-office-read-v1" && event.origin === "null" && event.ports[0]) {
+        const source = event.source;
+        const cancel = openPluginDocument(event.ports[0], () =>
+          !revoked.current && !!source && source === frameRef.current?.contentWindow
+        );
+        if (cancel) {
+          stopPreview?.();
+          stopPreview = cancel;
+        }
+        return;
+      }
       if (
         pluginId === "procurement.licitaciones" &&
         ui?.ns === "savia-secop-portal-v1" &&
@@ -1289,6 +1337,7 @@ export function CustomPluginFrame({
       setConfirming(false);
       setPanel(null);
       setPrepared(false);
+      stopPreview?.();
       window.removeEventListener("message", onMessage);
       window.removeEventListener("popstate", sendRoute);
       window.removeEventListener("hashchange", sendRoute);
@@ -1438,6 +1487,10 @@ export function CustomPluginFrame({
               />
             </div>
           ) : null}
+          {screen && !panelBinding && !checkingAccess && readyFrame === frameKey && failedFrame !== frameKey && (
+            <VoiceRecorder key={"voice:" + frameKey} frame={frameRef} title={title}
+              direct={pluginId === "custom.laborapp-contact" && screen.object === "laborapp_contacts"} />
+          )}
           <iframe
             data-savia-plugin=""
             key={frameKey}

@@ -98,6 +98,7 @@ const instructions = [
 ].join(" ");
 
 type Params = {
+  requiredProvider?: "workspace" | "companion-runner";
   db: D1Database;
   tenantId: number;
   principalId: string;
@@ -151,6 +152,12 @@ export async function recordAssistant(args: Params) {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return invalid();
   const { context, request: operation, history } = parsed.data.input;
+  if (args.requiredProvider && args.requiredProvider !== context.provider)
+    return fail(
+      "PROVIDER_CHANGED",
+      "El administrador cambió el proveedor. Vuelve a abrir el expediente.",
+      409,
+    );
   const data = await read(context.recordId);
   if (!data || Object.keys(data).length === 0) return denied();
   const snapshot = JSON.stringify(data);
@@ -193,13 +200,15 @@ export async function recordAssistant(args: Params) {
     fail(
       "CHAT_UNAVAILABLE",
       runner
-        ? "Conecta tu Companion Runner en Mis integraciones para hacer preguntas."
+        ? "Companion no está disponible para responder. Abre Savia Companion y comprueba la conexión de IA en Mis integraciones."
         : "OpenRouter no está disponible. Pide al administrador que revise la clave y el modelo en Claves y servicios.",
       503,
     );
   if (operation.method === "load") {
-    if (!runner && !(await workspaceModel(args).catch(() => null)))
-      return unavailable();
+    const available = runner
+      ? await companionInferenceAvailable(db, principalId).catch(() => false)
+      : await workspaceModel(args).catch(() => null);
+    if (!available) return unavailable();
     return result(0, []);
   }
   if (

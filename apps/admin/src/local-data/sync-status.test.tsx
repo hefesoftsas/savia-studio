@@ -390,3 +390,21 @@ it("keeps a failed local retry actionable without sending another request", asyn
   expect(retry).toBeEnabled();
   expect(workspace.requestSync).not.toHaveBeenCalled();
 });
+
+it("keeps mobile workspace tools accessible without a second toolbar", async () => {
+  const header = document.body.appendChild(document.createElement("div"));
+  header.id = "header-actions";
+  try {
+    const workspace = statusWorkspace({});
+    render(<LocalSyncStatus workspace={workspace} actions={<a href="#boards">Tableros</a>} />);
+    const trigger = await screen.findByRole("button", { name: "Más opciones del espacio" });
+    expect(header.contains(trigger)).toBe(true);
+    expect(screen.queryByText("Tableros")).toBeNull();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Tableros")).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: /Sincronizar/ }));
+    await waitFor(() => expect(workspace.syncNow).toHaveBeenCalledOnce());
+  } finally {
+    header.remove();
+  }
+});

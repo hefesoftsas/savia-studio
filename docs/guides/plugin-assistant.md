@@ -108,3 +108,55 @@ during render to hide the floating assistant button. Pass `true` to restore it.
 The preference lasts only for the mounted screen. Other screens show the button
 by default. Embedded panels cannot change it. This leaves assistant sessions
 and explicit calls to `open` available.
+
+## Record chat availability
+
+The panel identifies the plugin without claiming that a provider is online.
+Record chats check the selected provider when opening and again before sending.
+When Companion is unavailable, reconnect it in My integrations and retry loading
+the chat. Retrying the initial load does not send a question or switch providers.
+
+## Administrator-managed options
+
+Declare choices in the package's `store.json`. The workspace administrator
+selects them during installation in My plugins and can edit them later from the
+plugin settings button. The same package can have different values in each
+workspace. Example configuration for a plugin using the record assistant
+
+```json
+{
+  "settings": {
+    "defaults": { "aiProvider": "companion-runner", "review": "manual" },
+    "adminOptions": [
+      {
+        "key": "aiProvider",
+        "label": "AI provider",
+        "choices": [
+          { "value": "companion-runner", "label": "User's Companion Runner" },
+          { "value": "workspace", "label": "Workspace OpenRouter" }
+        ]
+      },
+      {
+        "key": "review",
+        "label": "Review mode",
+        "choices": [
+          { "value": "manual", "label": "Manual" },
+          { "value": "guided", "label": "Guided" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Each key needs a matching default. Declare up to 20 options with 2–24
+distinct choices each. Package declarations are public, so keep secrets in
+the existing credentials service. Only administrators can read and update
+the complete settings snapshot. Writes include its version.
+
+Use `savia.actions.execute("savia-ai-provider", { input: {} })` to obtain
+`output.provider` for the consent notice. The record assistant validates
+the provider against the installed plugin's settings before reading data.
+Custom inference handlers must also check the workspace policy on every
+request. When a policy changes, request fresh consent and start a separate
+conversation before sending anything to the new provider.

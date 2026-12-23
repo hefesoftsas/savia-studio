@@ -3889,3 +3889,123 @@ describe("read-only MCP store execution", () => {
     expect(await runs.text()).not.toContain("Public opportunity");
   });
 });
+
+it("keeps admin options tenant scoped at install and exposes only the active provider", async () => {
+  const store = {
+    format: "savia.store",
+    formatVersion: 1,
+    settings: {
+      defaults: { aiProvider: "companion-runner", mode: "basic" },
+      adminOptions: [
+        {
+          key: "aiProvider",
+          label: "Provider",
+          choices: [
+            { value: "workspace", label: "Workspace" },
+            { value: "companion-runner", label: "Runner" },
+          ],
+        },
+        {
+          key: "mode",
+          label: "Admin mode",
+          choices: [
+            { value: "basic", label: "Basic" },
+            { value: "advanced", label: "Advanced" },
+          ],
+        },
+      ],
+    },
+  };
+  for (const [tenant, provider] of [
+    ["ao-one", "workspace"],
+    ["ao-two", "companion-runner"],
+  ] as const) {
+    const uploaded = await uploadZip(tenant, pluginZip({ store }));
+    expect(uploaded.ok).toBe(true);
+    const request = async (
+      manager: boolean,
+      path: string,
+      method = "GET",
+      body?: unknown,
+    ) =>
+      createStudioApp(tenant, {
+        seedObjects: [],
+        principalId: "u",
+        canManageExtension: () => manager,
+        settingsRepository: new ExtensionSettingsRepository(platform.env.DB, {
+          isExtensionActive: async () => true,
+        }),
+      }).request(
+        "http://localhost/api/" + path,
+        {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        platform.env,
+      );
+    const root = "extensions/custom.demo/";
+    expect(await (await request(false, "plugin-store")).text()).not.toContain(
+      "Admin mode",
+    );
+    expect(await (await request(true, "plugin-store")).text()).toContain(
+      "Admin mode",
+    );
+    expect(
+      (
+        await request(false, root + "install", "POST", {
+          adminOptions: { aiProvider: provider },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(true, root + "install", "POST", {
+          adminOptions: { aiProvider: "invalid" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await request(true, root + "install", "POST", {
+          adminOptions: { aiProvider: provider },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await request(false, root + "settings")).status).toBe(403);
+    expect(
+      (
+        await request(false, root + "settings", "PUT", {
+          version: 1,
+          value: store.settings.defaults,
+        })
+      ).status,
+    ).toBe(403);
+    expect(await (await request(true, root + "settings")).json()).toMatchObject(
+      { data: { value: { aiProvider: provider, mode: "basic" }, version: 1 } },
+    );
+    expect(
+      await (
+        await request(false, root + "actions/savia-ai-provider", "POST", {
+          input: {},
+        })
+      ).json(),
+    ).toEqual({ data: { output: { provider } } });
+    expect(
+      (
+        await request(true, root + "settings", "PUT", {
+          version: 1,
+          value: { ...store.settings.defaults, mode: "invalid" },
+        })
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await request(true, root + "settings", "PUT", {
+          version: 1,
+          value: { ...store.settings.defaults, mode: "advanced" },
+        })
+      ).ok,
+    ).toBe(true);
+  }
+});

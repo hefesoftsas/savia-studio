@@ -828,3 +828,50 @@ it("opens the analytics category from Connections and keeps unrelated plugins ou
   expect(trigger).toHaveAccessibleName("Filtros");
   expect(await screen.findByText("Demo")).toBeVisible();
 });
+
+it("asks for the workspace provider before installing and saves it with the pinned package", async () => {
+  const declarations = {
+    actions: [],
+    connectors: [],
+    hasSettings: true,
+    adminOptions: [
+      {
+        key: "aiProvider",
+        initial: "companion-runner",
+        label: "Proveedor de IA",
+        choices: [
+          { value: "companion-runner", label: "Companion" },
+          { value: "workspace", label: "OpenRouter" },
+        ],
+      },
+    ],
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/plugin-store"
+      ? { data: [{ ...item, declarations }] }
+      : { data: [] },
+  );
+  renderStore({ onChanged: vi.fn() });
+  fireEvent.click(await screen.findByRole("button", { name: "Instalar Demo" }));
+  const select = await screen.findByRole("combobox", {
+    name: /Proveedor de IA/,
+  });
+  expect(api).not.toHaveBeenCalledWith(
+    "/extensions/custom.demo/install",
+    "POST",
+    expect.anything(),
+  );
+  fireEvent.change(select, { target: { value: "workspace" } });
+  fireEvent.click(screen.getByRole("button", { name: "Instalar" }));
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      "/extensions/custom.demo/install",
+      "POST",
+      {
+        adminOptions: { aiProvider: "workspace" },
+        version: item.version,
+        sha256: item.sha256,
+      },
+    ),
+  );
+});

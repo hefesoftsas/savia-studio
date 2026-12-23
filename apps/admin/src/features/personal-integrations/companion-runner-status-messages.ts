@@ -57,10 +57,10 @@ export const companionRunnerStatusMessages = {
     "Image analysis available",
     "Análise de imagens disponível",
   ],
-  "Muse Spark 1.3 Contributor": [
-    "Muse Spark 1.3 Contributor",
-    "Muse Spark 1.3 Contributor",
-    "Muse Spark 1.3 Contributor",
+  "Muse Ember 1.1": [
+    "Muse Ember 1.1",
+    "Muse Ember 1.1",
+    "Muse Ember 1.1",
   ],
   Reintentar: ["Reintentar", "Retry", "Tentar novamente"],
   "Clave del Runner": [

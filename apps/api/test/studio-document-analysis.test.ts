@@ -106,7 +106,7 @@ describe("Studio extension document analysis", () => {
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(await response.json()).toMatchObject({
         data: {
-          model: "muse-spark-1.3-contributor",
+          model: "muse-ember-1.1",
           analysis: "Resumen generado.",
         },
       });

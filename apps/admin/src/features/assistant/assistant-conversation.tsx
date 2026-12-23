@@ -2255,7 +2255,7 @@ function ComposerSection({
     (provider === "default" ? activeEmployee?.inferenceProvider : provider) ===
     "companion-runner";
   const activeModelId = useRunner
-    ? "Muse Spark 1.3 Contributor"
+    ? "Muse Ember 1.1"
     : activeEmployee?.model || fallbackModelId;
   const resolvedModel = models.find((m) => m.id === activeModelId) ?? null;
 

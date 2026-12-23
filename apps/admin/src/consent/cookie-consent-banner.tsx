@@ -68,7 +68,7 @@ export function CookieConsentBanner({
     _: "Usamos cookies",
   });
   const message = translate("savia.consent.message", {
-    _: "Usamos cookies esenciales para que la plataforma funcione y, si lo autorizas, cookies analíticas y de marketing para mejorar tu experiencia.",
+    _: "Las esenciales permiten usar Savia. Las de análisis y marketing son opcionales.",
   });
   const acceptLabel = translate("savia.consent.acceptAll", {
     _: "Aceptar todas",
@@ -88,22 +88,25 @@ export function CookieConsentBanner({
         data-slot="workspace-notice"
         className="max-h-[45svh] shrink-0 overflow-y-auto border-t bg-popover px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 print:hidden"
       >
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-6 sm:gap-y-3">
+          <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:basis-72 sm:items-start sm:gap-3">
+            <div className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Cookie className="size-5" aria-hidden="true" />
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-foreground">{title}</p>
-              <p className="mt-1 max-w-[68ch] text-sm leading-normal text-muted-foreground">
+            <div className="contents sm:block sm:min-w-0 sm:flex-1">
+              <p className="self-center text-sm font-semibold text-foreground">
+                {title}
+              </p>
+              <p className="col-span-2 row-start-2 max-w-[68ch] text-sm leading-normal sm:mt-1 text-muted-foreground">
                 {message}
               </p>
             </div>
           </div>
-          <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="contents sm:flex sm:max-w-full sm:flex-wrap sm:items-center sm:gap-2">
             <Button
               type="button"
               variant="ghost"
+              className="col-start-2 row-start-1 max-sm:h-auto max-sm:min-h-10 max-sm:justify-self-end max-sm:whitespace-normal max-sm:has-[>svg]:px-1 max-sm:text-primary"
               size="sm"
               onPointerEnter={preparePreferences}
               onFocus={preparePreferences}
@@ -115,12 +118,12 @@ export function CookieConsentBanner({
               {preferencesLabel}
             </Button>
             {loadState === "loading" && (
-              <span role="status">
+              <span className="col-span-2" role="status">
                 {translate("ra.message.loading", { _: "Cargando…" })}
               </span>
             )}
             {loadState === "failed" && (
-              <span role="alert">
+              <span className="col-span-2" role="alert">
                 {translate("ra.notification.http_error", {
                   _: "Error de conexión",
                 })}
@@ -130,14 +133,19 @@ export function CookieConsentBanner({
               type="button"
               variant="outline"
               size="sm"
+              className="max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal max-sm:px-2"
               onClick={() => record({ analytics: false, marketing: false })}
             >
-              <ShieldCheck className="size-4" aria-hidden="true" />
+              <ShieldCheck
+                className="hidden size-4 sm:block"
+                aria-hidden="true"
+              />
               {rejectLabel}
             </Button>
             <Button
               type="button"
               size="sm"
+              className="max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal max-sm:px-2"
               onClick={() => record({ analytics: true, marketing: true })}
             >
               {acceptLabel}

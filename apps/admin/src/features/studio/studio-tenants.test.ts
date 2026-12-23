@@ -46,6 +46,29 @@ describe("Studio tenant selection", () => {
     }
   });
 
+  it("only enables configured HTTPS origins in a self-hosted build", () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("VITE_SAVIA_LOCAL_STUDIO_WORKSPACE", "1");
+    vi.stubEnv("VITE_SAVIA_LOCAL_STUDIO_ORIGINS", "https://nas.local:15443");
+    try {
+      for (const origin of [
+        "https://nas.local",
+        "https://nas.local.example:15443",
+        "http://nas.local:15443",
+      ]) {
+        vi.stubGlobal("location", new URL(origin));
+        expect(operationalStudioTenants(tenants)).toEqual([tenants[1]]);
+      }
+      vi.stubGlobal("location", new URL("https://nas.local:15443"));
+      expect(operationalStudioTenants(tenants)).toEqual(tenants);
+      vi.stubEnv("VITE_SAVIA_LOCAL_STUDIO_WORKSPACE", "0");
+      expect(operationalStudioTenants(tenants)).toEqual([tenants[1]]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("omits the reserved platform workspace from operational Studio catalogs", () => {
     expect(operationalStudioTenants(tenants)).toEqual([tenants[1]]);
   });

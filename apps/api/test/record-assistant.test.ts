@@ -128,7 +128,12 @@ it("withholds answers when access is revoked or the record changes during infere
 });
 it("does not fall back between providers when a connection is unavailable", async () => {
   stubs.available.mockResolvedValue(false);
-  expect((await call(ask(await load()))).status).toBe(503);
+  const offline = await call({ method: "load" });
+  expect(offline.status).toBe(503);
+  expect(await offline.text()).toContain("Mis integraciones");
+  stubs.available.mockResolvedValueOnce(true);
+  const id = await load();
+  expect((await call(ask(id))).status).toBe(503);
   expect(config).not.toHaveBeenCalled();
   const scope = { ...context, provider: "workspace" };
   config.mockResolvedValue({ model: "configured" });
@@ -136,7 +141,7 @@ it("does not fall back between providers when a connection is unavailable", asyn
   expect(response.status).toBe(503);
   expect(await response.text()).toContain("OpenRouter");
   expect(config).toHaveBeenCalledWith("worker", 3);
-  expect(stubs.available).toHaveBeenCalledTimes(1);
+  expect(stubs.available).toHaveBeenCalledTimes(3);
   expect(stubs.generate).not.toHaveBeenCalled();
 });
 it("does not pass truncated output or provider errors to a customer", async () => {
@@ -208,4 +213,20 @@ it("uses only the configured OpenRouter model and rechecks permissions on send",
   expect(stubs.generate).toHaveBeenCalledTimes(1);
   expect(stubs.available).not.toHaveBeenCalled();
   expect(stubs.model).not.toHaveBeenCalled();
+});
+
+it("rejects a client provider override before reading a record", async () => {
+  const result = await recordAssistant({
+    ...base,
+    requiredProvider: "workspace",
+    request: new Request("https://savia.test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        input: { context, request: { method: "load" }, history: [] },
+      }),
+    }),
+  });
+  expect(result.status).toBe(409);
+  expect(read).not.toHaveBeenCalled();
 });

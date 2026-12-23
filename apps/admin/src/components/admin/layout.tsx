@@ -115,7 +115,7 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
   }
 
   return (
-    <div className="flex items-center gap-0.5">
+    <div className="flex items-center gap-0.5 max-sm:[header:has([data-mobile-tools])_&>button:disabled]:hidden max-[360px]:[header:has([data-mobile-tools])_&>button]:size-9">
       <Button
         type="button"
         variant="ghost"
@@ -362,7 +362,7 @@ export const Layout = (props: CoreLayoutProps) => {
             )}
           >
             <div id="deployment-notice" className="shrink-0" />
-            <header className="relative flex h-16 md:h-12 shrink-0 items-center gap-2 px-3 sm:px-4">
+            <header className="relative flex h-16 md:h-12 shrink-0 items-center gap-2 px-3 sm:px-4 max-sm:has-[[data-mobile-tools]]:h-12 max-sm:has-[[data-mobile-tools]]:gap-0 max-sm:has-[[data-mobile-tools]]:px-1">
               {!hasModuleNavigation && <LayoutSidebarTrigger />}
               <GlobalHistoryNav moduleNavigation={hasModuleNavigation} />
               <div
@@ -371,7 +371,7 @@ export const Layout = (props: CoreLayoutProps) => {
               />
               <div
                 id="header-actions"
-                className="flex min-w-0 shrink-0 items-center gap-1"
+                className="flex min-w-0 shrink-0 items-center gap-1 max-[360px]:has-[[data-mobile-tools]]:gap-0"
               >
                 {pathname !== "/roles" && (
                   <ScreenGuide

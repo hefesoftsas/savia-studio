@@ -277,6 +277,7 @@ export function StudioPage({
       </label>
     ) : null;
 
+  const inlineActions = isMobile && selected && headerActions && !loading && !dashboards && !pluginStudio && params.get("view") !== "audit";
   const tenantContext = (
     <div className="flex flex-wrap items-center gap-2">
       {tenantSelector}
@@ -312,7 +313,7 @@ export function StudioPage({
           : "@container min-w-0 w-full"
       }
     >
-      {selected && headerActions && params.get("view") !== "audit" ? (
+      {!inlineActions && selected && headerActions && params.get("view") !== "audit" ? (
         isMobile ? (
           <div className="mb-3 flex min-w-0 justify-end">{tenantContext}</div>
         ) : (
@@ -415,6 +416,7 @@ export function StudioPage({
         </Suspense>
       ) : selected ? (
         <StudioWorkspace
+          mobileActions={inlineActions ? tenantContext : null}
           key={`${sessionGeneration}:${selected.id}`}
           services={services}
           tenant={selected}
@@ -516,6 +518,7 @@ function StudioRoom({ tenantId }: { tenantId: number }) {
 }
 
 function StudioWorkspace({
+  mobileActions,
   services,
   tenant,
   sessionGeneration,
@@ -530,6 +533,7 @@ function StudioWorkspace({
   tenant: StudioTenant;
   sessionGeneration: number;
   query: string;
+  mobileActions?: import("react").ReactNode;
   pluginStudio?: boolean;
   pluginSource?: { id: string; version: string };
   onExitPluginStudio?: () => void;
@@ -660,7 +664,7 @@ function StudioWorkspace({
           }
           title={pluginStudio ? undefined : t("Studio")}
         >
-          <LocalSyncStatus workspace={workspace}>
+          <LocalSyncStatus workspace={workspace} actions={mobileActions}>
             {pluginsPage ? (
               <Suspense fallback={<RouteLoading variant="screens" />}>
                 <PluginStoreManager

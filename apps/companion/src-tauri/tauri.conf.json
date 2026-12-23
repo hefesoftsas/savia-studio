@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "backgroundThrottling": "disabled",
         "title": "Savia Companion",
         "width": 380,
         "height": 540,

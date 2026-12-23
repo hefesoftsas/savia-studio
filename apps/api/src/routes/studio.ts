@@ -32,7 +32,10 @@ import type { RealtimeHubClient } from "../realtime/hub-client";
 import { publishRealtime } from "../realtime/hub-client";
 import { tenantRoom } from "../realtime/protocol";
 import { isExtensionAvailable } from "@savia/studio-server/extensions";
-import { storeConfigFor } from "@savia/studio-server/plugin-store";
+import {
+  pluginAiProvider,
+  storeConfigFor,
+} from "@savia/studio-server/plugin-store";
 import {
   filterPluginSidebarNavigation,
   type PluginSidebarNavigation,
@@ -418,6 +421,12 @@ export function registerStudioRoutes(
           return c.json({ error: { code: "CHAT_ACCESS_DENIED" } }, 403);
         }
         return recordAssistant({
+          requiredProvider: await pluginAiProvider(
+            db,
+            tenantKey,
+            extensionId,
+            config,
+          ),
           db,
           tenantId,
           principalId: actor.principal.id,
