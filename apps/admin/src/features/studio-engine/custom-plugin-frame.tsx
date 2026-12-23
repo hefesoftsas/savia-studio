@@ -1,3 +1,5 @@
+import { openPluginDocument } from "./plugin-document-preview";
+import { VoiceRecorder } from "./voice-recorder";
 import { PwaSplash } from "@/pwa/pwa-splash";
 import { readPluginRoute, writePluginRoute } from "./plugin-route";
 import type {
@@ -591,10 +593,22 @@ export function CustomPluginFrame({
         "*",
       );
     }
+    let stopPreview: (() => void) | undefined;
     async function onMessage(event: MessageEvent) {
       if (revoked.current || event.source !== frameRef.current?.contentWindow)
         return;
       const ui = event.data;
+      if (ui?.ns === "savia-office-read-v1" && event.origin === "null" && event.ports[0]) {
+        const source = event.source;
+        const cancel = openPluginDocument(event.ports[0], () =>
+          !revoked.current && !!source && source === frameRef.current?.contentWindow
+        );
+        if (cancel) {
+          stopPreview?.();
+          stopPreview = cancel;
+        }
+        return;
+      }
       if (
         pluginId === "procurement.licitaciones" &&
         ui?.ns === "savia-secop-portal-v1" &&
@@ -1323,6 +1337,7 @@ export function CustomPluginFrame({
       setConfirming(false);
       setPanel(null);
       setPrepared(false);
+      stopPreview?.();
       window.removeEventListener("message", onMessage);
       window.removeEventListener("popstate", sendRoute);
       window.removeEventListener("hashchange", sendRoute);
@@ -1472,6 +1487,10 @@ export function CustomPluginFrame({
               />
             </div>
           ) : null}
+          {screen && !panelBinding && !checkingAccess && readyFrame === frameKey && failedFrame !== frameKey && (
+            <VoiceRecorder key={"voice:" + frameKey} frame={frameRef} title={title}
+              direct={pluginId === "custom.laborapp-contact" && screen.object === "laborapp_contacts"} />
+          )}
           <iframe
             data-savia-plugin=""
             key={frameKey}

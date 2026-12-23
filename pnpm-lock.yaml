@@ -1492,6 +1492,12 @@ importers:
       '@savia/studio-shared':
         specifier: workspace:*
         version: link:../studio-shared
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
+      pdf-lib:
+        specifier: 1.17.1
+        version: 1.17.1
       react:
         specifier: ^19.2.8
         version: 19.2.8

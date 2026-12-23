@@ -12,6 +12,8 @@ export function officePlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = new URL(req.url ?? "/", "http://localhost").pathname;
+        // PDFium ships alongside its notices in public. ZetaOffice uses the runtime cache.
+        if (/^\/office\/runtime\/pdfium-3\.0\.1\/(index\.esm\.browser\.js|pdfium\.wasm|LICENSE\.md|THIRD_PARTY_NOTICES\.md)$/.test(path)) return next();
         if (path.startsWith("/office/runtime/")) {
           const asset = officeRuntimeAsset(path);
           const file = asset

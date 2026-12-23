@@ -675,3 +675,15 @@ Pass a tools element to the composer for document selection. Use its returned
 input and button to restore focus and update disabled state when permissions
 or source selections change. The plugin supplies onChange and onSend and owns
 its draft, asynchronous errors, live updates and scroll restoration.
+
+### Chat forms and local workspaces
+
+Use the shared question form to collect editable replies. Its optional
+`draftLabel` describes what the host will do with the draft. The host controls
+delivery, cancellation and consent. See the plugin SDK guide for document
+previews and voice recording.
+
+Self-hosted admin builds can enable the local Studio workspace by setting
+`VITE_SAVIA_LOCAL_STUDIO_WORKSPACE=1` and listing exact HTTPS origins in
+`VITE_SAVIA_LOCAL_STUDIO_ORIGINS` (comma separated, including nonstandard ports).
+Loopback HTTP access remains limited to development builds.

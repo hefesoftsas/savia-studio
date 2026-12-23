@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   Chat,
   ChatAttachment,
+  ChatVoiceButton,
   ChatComposer,
   ChatLog,
   ChatMessage,
@@ -96,4 +97,30 @@ it("leaves older messages in view during updates and follows a new conversation"
   expect(el.scrollTop).toBe(20);
   rerender(log("2", "new"));
   expect(el.scrollTop).toBe(800);
+});
+
+it("records once per session and discards an unfinished note on unmount", async () => {
+  let signal: AbortSignal | undefined;
+  let finish!: (file: File) => void;
+  const record = vi.fn((s: AbortSignal) => {
+    signal = s;
+    return new Promise<File>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const onVoice = vi.fn(),
+    onError = vi.fn();
+  const view = render(
+    <ChatVoiceButton record={record} onVoice={onVoice} onError={onError} />,
+  );
+  const button = screen.getByRole("button", { name: "Grabar audio" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(record).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  finish(new File(["voice"], "note.webm"));
+  await Promise.resolve();
+  expect(onVoice).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
 });
