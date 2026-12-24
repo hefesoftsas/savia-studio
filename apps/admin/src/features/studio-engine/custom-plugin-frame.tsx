@@ -515,13 +515,15 @@ export function CustomPluginFrame({
     };
   }, []);
 
-  // Screen plugins may read their standard settings endpoint during startup.
-  // Start that authenticated tenant request alongside the shell/entry fetch;
-  // widgets do not need package settings and therefore skip this prefetch.
+  // Named routes can mount before the installation catalog arrives. Only
+  // prefetch once their owner declares settings. Explicit reads still work.
+  // Widgets never prefetch package settings.
   useEffect(() => {
     if (
       !screen ||
-      screen.hasSettings === false ||
+      ("kind" in screen
+        ? screen.hasSettings !== true
+        : screen.hasSettings === false) ||
       panelBinding?.reusable ||
       offline.offline
     ) {

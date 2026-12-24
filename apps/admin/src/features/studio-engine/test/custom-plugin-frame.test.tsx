@@ -1126,6 +1126,28 @@ it("loads the plugin shell through the selected tenant", () => {
   );
 });
 
+it("waits for a settings declaration before prefetching a named screen", async () => {
+  const transport = vi.fn(async () => Response.json({ data: {} }));
+  setStudioRuntime({ apiBasePath: "/v1/studio/42", transport });
+  const named = (hasSettings?: boolean) => (
+    <CustomPluginFrame
+      pluginId="custom.summary"
+      title="Summary"
+      screen={{ kind: "screen", id: "summary", path: "summary", hasSettings }}
+    />
+  );
+  const view = render(named());
+  expect(transport).not.toHaveBeenCalled();
+  view.rerender(named(false));
+  expect(transport).not.toHaveBeenCalled();
+  view.rerender(named(true));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  expect(transport).toHaveBeenCalledWith(
+    "/api/extensions/custom.summary/settings",
+    expect.objectContaining({ method: "GET" }),
+  );
+});
+
 it("skips speculative reads for screens without settings and honors a new declaration", async () => {
   const transport = vi.fn(async () => Response.json({ data: {} }));
   setStudioRuntime({
