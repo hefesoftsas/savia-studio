@@ -41,6 +41,11 @@ export {
   resolveLocalizedContent,
   translatePluginMessage,
 } from "@savia/studio-shared/plugin-localization";
+export type {
+  StoreMcpServer,
+  StoreMcpTool,
+  StoreMcpInputSchema,
+} from "@savia/studio-shared/plugin-mcp";
 export type { PluginLookup } from "@savia/studio-shared/plugin-field-lookups";
 export type { PluginScreenContext } from "@savia/studio-shared/plugin-screens";
 export type {
@@ -109,4 +114,4 @@ function manageMounts<
   }) as T;
 }
 
-export {recordVoiceNote} from "./voice-recorder";
+export { recordVoiceNote } from "./voice-recorder";

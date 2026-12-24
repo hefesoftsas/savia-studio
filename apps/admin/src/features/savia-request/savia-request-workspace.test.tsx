@@ -1,3 +1,4 @@
+import { LOADING_DELAY_MS } from "@/components/admin/use-loading-delay";
 import {
   act,
   cleanup,
@@ -1363,7 +1364,13 @@ describe("SaviaRequestWorkspace", () => {
       if (path.endsWith("/flows")) return pending.promise;
     });
 
-    expect(await screen.findByText("Cargando flows…")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "Cargando flows…",
+        {},
+        { timeout: LOADING_DELAY_MS + 2000 },
+      ),
+    ).toBeVisible();
     expect(
       screen.queryByRole("heading", { name: "No hay flows todavía" }),
     ).not.toBeInTheDocument();
@@ -1399,7 +1406,13 @@ describe("SaviaRequestWorkspace", () => {
         screen.queryByRole("button", { name: "Crear flow" }),
       ).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Reintentar" }));
-      expect(await screen.findByText("Cargando flows…")).toBeVisible();
+      expect(
+        await screen.findByText(
+          "Cargando flows…",
+          {},
+          { timeout: LOADING_DELAY_MS + 2000 },
+        ),
+      ).toBeVisible();
       await act(async () => pending.resolve());
 
       expect(

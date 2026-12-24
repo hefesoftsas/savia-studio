@@ -107,7 +107,28 @@ test(
       const { nodeTypes } = await json("/types");
       assert.ok(nodeTypes.length > 300);
       const { templates } = await json("/templates");
-      assert.ok(templates.length >= 20);
+      // The local-only catalog omits templates that require unavailable nodes.
+      // Verify the actual offline workflows and every node they depend on.
+      const templateIds = new Set(templates.map((template) => template.id));
+      for (const id of [
+        "text-formatter",
+        "3d-shape",
+        "image-processing",
+        "conditional-branching",
+        "http-echo",
+      ])
+        assert.ok(templateIds.has(id), `Missing local template ${id}`);
+      const availableTypes = new Set(nodeTypes.map((type) => type.type));
+      for (const template of templates) {
+        assert.ok(template.nodes.length > 0, `Empty template ${template.id}`);
+        for (const node of template.nodes)
+          assert.ok(
+            availableTypes.has(node.type),
+            `Unavailable node ${node.type} in local template ${template.id}`,
+          );
+      }
+      assert.equal(templateIds.has("image-generation"), false);
+      await json("/templates/image-generation", {}, 404);
       const addition = nodeTypes.find((type) => type.type === "addition");
       const multiplication = nodeTypes.find(
         (type) => type.type === "multiplication",

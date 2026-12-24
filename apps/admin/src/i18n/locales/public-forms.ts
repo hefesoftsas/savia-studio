@@ -2,6 +2,55 @@ import { bootstrapMessages } from "./bootstrap";
 
 export const publicFormsMessages = {
   ...bootstrapMessages,
+  "Comparar con tu asistente de chat": [
+    "Comparar con tu asistente de chat",
+    "Compare with your chat assistant",
+    "Comparar com seu assistente de chat",
+  ],
+  "Al generar un código, autorizas a tu asistente a consultar solo el proveedor, el producto, la moneda y el precio de estas cotizaciones cuando pegues el código en el chat.":
+    [
+      "Al generar un código, autorizas a tu asistente a consultar solo el proveedor, el producto, la moneda y el precio de estas cotizaciones cuando pegues el código en el chat.",
+      "By generating a code, you allow your assistant to access only the provider, product, currency, and price of these quotes when you paste the code into the chat.",
+      "Ao gerar um código, você autoriza seu assistente a consultar apenas o provedor, o produto, a moeda e o preço destas cotações quando colar o código no chat.",
+    ],
+  "El código es temporal. Cópialo y pégalo en el chat para comparar las cotizaciones.":
+    [
+      "El código es temporal. Cópialo y pégalo en el chat para comparar las cotizaciones.",
+      "The code is temporary. Copy and paste it into the chat to compare the quotes.",
+      "O código é temporário. Copie e cole no chat para comparar as cotações.",
+    ],
+  "Código de comparación": [
+    "Código de comparación",
+    "Comparison code",
+    "Código de comparação",
+  ],
+  "Generar código de comparación": [
+    "Generar código de comparación",
+    "Generate comparison code",
+    "Gerar código de comparação",
+  ],
+  "Generando código…": [
+    "Generando código…",
+    "Generating code…",
+    "Gerando código…",
+  ],
+  "Copiar código": ["Copiar código", "Copy code", "Copiar código"],
+  "Código copiado.": ["Código copiado.", "Code copied.", "Código copiado."],
+  "No se pudo copiar. Selecciona el código y cópialo manualmente.": [
+    "No se pudo copiar. Selecciona el código y cópialo manualmente.",
+    "Unable to copy. Select the code and copy it manually.",
+    "Não foi possível copiar. Selecione o código e copie manualmente.",
+  ],
+  "No se pudo generar el código. Inténtalo de nuevo.": [
+    "No se pudo generar el código. Inténtalo de nuevo.",
+    "Unable to generate the code. Try again.",
+    "Não foi possível gerar o código. Tente novamente.",
+  ],
+  "El código venció. Genera uno nuevo para continuar.": [
+    "El código venció. Genera uno nuevo para continuar.",
+    "The code has expired. Generate a new one to continue.",
+    "O código expirou. Gere um novo para continuar.",
+  ],
   "Este formulario no está disponible temporalmente. Inténtalo más tarde o contacta a quien compartió el enlace.":
     [
       "Este formulario no está disponible temporalmente. Inténtalo más tarde o contacta a quien compartió el enlace.",

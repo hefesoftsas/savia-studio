@@ -1,0 +1,436 @@
+import { StoreContextProvider, memoryStore } from "ra-core";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { ApiClient } from "@/api/api-client";
+import { TenantMcpServersPanel } from "./tenant-mcp-servers";
+import type { TenantMcpServer } from "./tenant-mcp-servers-client";
+
+const operations = [
+  {
+    id: "records.list",
+    name: "List records",
+    description: "Search records",
+    group: "Records",
+    write: false,
+  },
+  {
+    id: "records.create",
+    name: "Create records",
+    description: "Add a record",
+    group: "Records",
+    write: true,
+  },
+  {
+    id: "plugin.inspect",
+    name: "Inspect plugin",
+    description: "Read plugin metadata",
+    group: "Plugins",
+    write: false,
+    plugin: "catalog",
+  },
+];
+
+function panel(api: ApiClient, tenantId: number) {
+  return (
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <TenantMcpServersPanel api={api} tenantId={tenantId} />
+    </StoreContextProvider>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it("creates from a preset, edits tools, copies the URL, disables and deletes", async () => {
+  const user = userEvent.setup();
+  let servers: TenantMcpServer[] = [];
+  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path, body });
+      if (method === "POST") {
+        servers = [
+          {
+            id: "server-1",
+            revision: 1,
+            ...body,
+            url: "https://mcp.test/tenant/12/server-1",
+          },
+        ];
+        return Response.json({ data: { id: "server-1" } }, { status: 201 });
+      }
+      if (method === "PUT") {
+        servers = servers.map((server) => ({ ...server, ...body }));
+        return Response.json({ data: { id: "server-1" } });
+      }
+      if (method === "DELETE") {
+        servers = [];
+        return Response.json({ data: { id: "server-1" } });
+      }
+      return Response.json({
+        data: {
+          servers,
+          operations,
+          presets: [
+            {
+              name: "Plugin tools",
+              operations: ["plugin.inspect"],
+              plugin: "catalog",
+            },
+          ],
+        },
+      });
+    },
+  });
+
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Start from"), "0");
+  expect(screen.getByLabelText("Server name")).toHaveValue("Plugin tools");
+  expect(
+    screen.queryByRole("checkbox", { name: /Read plugin metadata/ }),
+  ).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: /Plugins.*1 of 1 selected/ }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Show technical details" }),
+  );
+  expect(
+    screen.getByRole("checkbox", { name: /Inspect plugin/ }),
+  ).toBeChecked();
+  await user.clear(screen.getByLabelText("Server name"));
+  await user.type(screen.getByLabelText("Server name"), "Research");
+  await user.type(screen.getByLabelText("Search tools"), "create");
+  expect(screen.queryByRole("checkbox", { name: /List records/ })).toBeNull();
+  const write = screen.getByRole("checkbox", { name: /Create records/ });
+  expect(
+    within(write.closest("label")!).getByText("Write access"),
+  ).toBeTruthy();
+  await user.click(write);
+  await user.clear(screen.getByLabelText("Search tools"));
+  await user.click(
+    screen.getByRole("button", { name: /Records.*1 of 2 selected/ }),
+  );
+  expect(screen.queryByRole("checkbox", { name: /Inspect plugin/ })).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: /List records/ }));
+  await user.click(screen.getByRole("button", { name: "Create server" }));
+  await screen.findByRole("heading", { name: "Research" });
+  expect(requests.find((request) => request.method === "POST")).toEqual({
+    method: "POST",
+    path: "/v1/tenants/12/mcp-servers",
+    body: {
+      name: "Research",
+      access: "oauth",
+      handle: "",
+      enabled: true,
+      operations: ["plugin.inspect", "records.create", "records.list"],
+    },
+  });
+  await user.click(screen.getByRole("button", { name: "Copy Research" }));
+  expect(await navigator.clipboard.readText()).toBe(
+    "https://mcp.test/tenant/12/server-1",
+  );
+  await user.click(screen.getByRole("button", { name: "Edit Research" }));
+  await user.clear(screen.getByLabelText("Server name"));
+  await user.type(screen.getByLabelText("Server name"), "Research 2");
+  await user.click(
+    screen.getByRole("button", { name: /Records.*2 of 2 selected/ }),
+  );
+  await user.click(screen.getByRole("checkbox", { name: /Add a record/ }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("heading", { name: "Research 2" });
+  expect(
+    requests.filter((request) => request.method === "PUT")[0]?.body,
+  ).toEqual({
+    name: "Research 2",
+    revision: 1,
+    enabled: true,
+    operations: ["plugin.inspect", "records.list"],
+  });
+  await user.click(screen.getByRole("button", { name: "Disable Research 2" }));
+  await screen.findByRole("button", { name: "Enable Research 2" });
+  expect(screen.getByText("Disabled")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Enable Research 2" }));
+  await screen.findByRole("button", { name: "Disable Research 2" });
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  await user.click(screen.getByRole("button", { name: "Delete Research 2" }));
+  expect(requests.some((request) => request.method === "DELETE")).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Delete Research 2" }));
+  await screen.findByText("No servers yet.");
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(requests.find((request) => request.method === "DELETE")?.path).toBe(
+    "/v1/tenants/12/mcp-servers/server-1",
+  );
+  expect(
+    requests.every((request) =>
+      request.path.startsWith("/v1/tenants/12/mcp-servers"),
+    ),
+  ).toBe(true);
+});
+
+it("never displays a previous tenant's servers or late mutation results after switching", async () => {
+  const user = userEvent.setup();
+  let finishUpdate: ((response: Response) => void) | undefined;
+  let finishSecondList: ((response: Response) => void) | undefined;
+  const requests: string[] = [];
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      requests.push(`${init?.method} ${path}`);
+      if (init?.method === "PUT")
+        return new Promise<Response>((resolve) => {
+          finishUpdate = resolve;
+        });
+      if (path.includes("/13/"))
+        return new Promise<Response>((resolve) => {
+          finishSecondList = resolve;
+        });
+      return Response.json({
+        data: {
+          servers: [
+            {
+              id: "a",
+              name: "Tenant 12 private",
+              enabled: true,
+              operations: ["records.list"],
+              url: "https://mcp.test/12",
+            },
+          ],
+          operations,
+          presets: [],
+        },
+      });
+    },
+  });
+  const view = render(panel(api, 12));
+  await user.click(
+    await screen.findByRole("button", { name: "Disable Tenant 12 private" }),
+  );
+  await waitFor(() => expect(finishUpdate).toBeDefined());
+  view.rerender(panel(api, 13));
+  expect(screen.queryByText("Tenant 12 private")).toBeNull();
+  expect(screen.queryByDisplayValue("https://mcp.test/12")).toBeNull();
+  await waitFor(() => expect(finishSecondList).toBeDefined());
+  finishUpdate!(Response.json({ data: { id: "a" } }));
+  finishSecondList!(
+    Response.json({
+      data: {
+        servers: [
+          {
+            id: "b",
+            name: "Tenant 13 private",
+            enabled: false,
+            operations: ["records.list"],
+            url: "https://mcp.test/13",
+          },
+        ],
+        operations,
+        presets: [],
+      },
+    }),
+  );
+  await screen.findByRole("heading", { name: "Tenant 13 private" });
+  expect(screen.queryByText("Tenant 12 private")).toBeNull();
+  expect(requests).toEqual([
+    "GET /v1/tenants/12/mcp-servers",
+    "PUT /v1/tenants/12/mcp-servers/a",
+    "GET /v1/tenants/13/mcp-servers",
+  ]);
+});
+
+it("requires a tool when enabled and allows saving a disabled server", async () => {
+  const user = userEvent.setup();
+  let posted: unknown;
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (_url, init) => {
+      if (init?.method === "POST") {
+        posted = JSON.parse(String(init.body));
+        return Response.json({ data: { id: "x" } });
+      }
+      return Response.json({ data: { servers: [], operations, presets: [] } });
+    },
+  });
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  await user.type(screen.getByLabelText("Server name"), "Draft");
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: "Enabled" }));
+  await user.click(screen.getByRole("button", { name: "Create server" }));
+  await waitFor(() =>
+    expect(posted).toEqual({
+      name: "Draft",
+      enabled: false,
+      operations: [],
+      access: "oauth",
+      handle: "",
+    }),
+  );
+});
+
+it("clears private selections, validates a stable address and copies per-server Antigravity settings", async () => {
+  const user = userEvent.setup();
+  const url =
+    "https://example.test/mcp/customer-help/2686af44-b77f-442e-a2c2-1c4c2051dfae";
+  const serverId = url.split("/").at(-1);
+  let posted: any;
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (_url, init) => {
+      if (init?.method === "POST") {
+        posted = JSON.parse(String(init.body));
+        return Response.json({ data: { id: serverId } });
+      }
+      return Response.json({
+        data: {
+          servers: posted
+            ? [{ ...posted, url, id: serverId, revision: 1 }]
+            : [],
+          operations: [
+            ...operations,
+            {
+              id: "visitor",
+              name: "Visit",
+              description: "Visit catalog",
+              group: "Website",
+              write: false,
+              public: true,
+            },
+          ],
+          presets: [
+            {
+              name: "Internal",
+              operations: ["records.create", "visitor"],
+              plugin: "demo",
+            },
+            { name: "Visitor guide", operations: ["visitor"], plugin: "demo" },
+          ],
+        },
+      });
+    },
+  });
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  expect(screen.getByLabelText("Access")).toHaveValue("oauth");
+  await user.selectOptions(screen.getByLabelText("Start from"), "0");
+  await user.selectOptions(screen.getByLabelText("Access"), "public");
+  expect(screen.getByRole("note")).toHaveTextContent("Anyone with the URL");
+  expect(screen.queryByRole("option", { name: "Internal" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Records/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Start from"), "0");
+  const alias = screen.getByLabelText("URL alias (optional)");
+  await user.type(alias, "Bad/path");
+  expect(screen.getByRole("alert")).toHaveTextContent("lowercase");
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.clear(alias);
+  await user.type(alias, "customer-help");
+  await user.click(screen.getByRole("button", { name: "Create server" }));
+  await user.click(await screen.findByText("Connect a client"));
+  expect(posted).toEqual({
+    name: "Visitor guide",
+    access: "public",
+    enabled: true,
+    handle: "customer-help",
+    operations: ["visitor"],
+  });
+  expect(screen.getByText(/Leave tokens/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Copy JSON" }));
+  expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
+    mcpServers: { "customer-help-2686af44": { serverUrl: url } },
+  });
+  await user.click(screen.getByRole("button", { name: "Edit Visitor guide" }));
+  expect(screen.getByLabelText("Access")).toBeDisabled();
+  expect(screen.getByLabelText("URL alias (optional)")).toBeDisabled();
+});
+
+it("lets administrators review the latest server after a concurrent edit or delete", async () => {
+  const user = userEvent.setup();
+  let revision = 1;
+  let deletedWith: string | null = null;
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (_url, init) => {
+      if (init?.method === "DELETE") {
+        deletedWith = new Headers(init.headers).get("if-match");
+        revision++;
+        return Response.json({ error: "Changed" }, { status: 412 });
+      }
+      return Response.json({
+        data: {
+          operations,
+          presets: [],
+          servers: [
+            {
+              id: "x",
+              url: "https://preview.test/mcp/x",
+              name: "Team " + revision,
+              enabled: false,
+              access: "oauth",
+              handle: "",
+              operations: [],
+              revision,
+            },
+          ],
+        },
+      });
+    },
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(panel(api, 12));
+  await user.click(
+    await screen.findByRole("button", { name: "Delete Team 1" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Someone changed this server",
+  );
+  expect(deletedWith).toBe('"1"');
+  await user.click(screen.getByRole("button", { name: "Reload servers" }));
+  expect(
+    await screen.findByRole("button", { name: "Delete Team 2" }),
+  ).toBeVisible();
+});

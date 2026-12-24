@@ -1,3 +1,4 @@
+import { configureMcpResource, linkMcpResource } from "./tenant-mcp-resources";
 import { guardStorageEnvironment } from "../../../packages/backup-gate/index.mjs";
 import {
   backupCapability,
@@ -1350,6 +1351,22 @@ export function createAuthHandler(
         pathname === "/_internal/oauth/mcp-exchange"
       )
         return exchangeMcpToken(request, oauthRuntime(environment), auth);
+      if (
+        pathname.startsWith("/_internal/oauth/mcp-resources/") &&
+        ["PUT", "DELETE"].includes(request.method)
+      )
+        return configureMcpResource(
+          environment.AUTH_DB,
+          oauthRuntime(environment),
+          pathname.slice("/_internal/oauth/mcp-resources/".length),
+          request.method === "DELETE",
+        );
+      if (pathname === "/api/auth/oauth2/authorize" && request.method === "GET")
+        await linkMcpResource(
+          environment.AUTH_DB,
+          oauthRuntime(environment),
+          new URL(request.url),
+        );
       const adapter = (await auth.$context).adapter;
       const registrationSettings = await tenantRegistrationSettingsResponse(
         request,

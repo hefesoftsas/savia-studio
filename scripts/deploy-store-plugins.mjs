@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -57,6 +58,39 @@ function normalizePortList(value, field) {
   return value;
 }
 
+// Trusted builds can place precompiled plugins in a catalog-only directory.
+// A missing or modified inventory must never turn these into required installs.
+function catalogArchives(directory) {
+  const catalog = join(directory, "catalog-only");
+  if (!existsSync(catalog)) return [];
+  if (!lstatSync(catalog).isDirectory())
+    throw new Error("Invalid catalog directory.");
+  const inventory = join(catalog, "manifest.json");
+  if (!existsSync(inventory) || !lstatSync(inventory).isFile())
+    throw new Error("Missing optional plugin inventory.");
+  const entries = JSON.parse(readFileSync(inventory, "utf8"));
+  const names = new Set(readdirSync(catalog));
+  names.delete("manifest.json");
+  if (!Array.isArray(entries) || entries.length !== names.size)
+    throw new Error("Incomplete optional plugin inventory.");
+  return entries.map((entry) => {
+    if (
+      typeof entry?.file !== "string" ||
+      !/^[a-z][a-z0-9.-]*\.zip$/.test(entry.file) ||
+      !names.delete(entry.file)
+    )
+      throw new Error("Invalid optional plugin path.");
+    const path = join(catalog, entry.file);
+    if (
+      !lstatSync(path).isFile() ||
+      createHash("sha256").update(readFileSync(path)).digest("hex") !==
+        entry.sha256
+    )
+      throw new Error("Optional plugin checksum mismatch.");
+    return { name: entry.file, path, pin: entry };
+  });
+}
+
 export function releaseArtifacts(directory = join(root, "deployment/plugins")) {
   mkdirSync(directory, { recursive: true });
   const sourcePath = join(directory, "sources.json");
@@ -83,8 +117,10 @@ export function releaseArtifacts(directory = join(root, "deployment/plugins")) {
   }
   const artifacts = readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".zip"))
+    .map(({ name }) => ({ name, path: join(directory, name) }))
+    .concat(catalogArchives(directory))
     .map((entry) => {
-      const path = join(directory, entry.name);
+      const { path, pin } = entry;
       const manifest = JSON.parse(
         execFileSync("unzip", ["-p", path, "savia-extension.json"], {
           encoding: "utf8",
@@ -93,16 +129,17 @@ export function releaseArtifacts(directory = join(root, "deployment/plugins")) {
       );
       if (typeof manifest.id !== "string" || !Array.isArray(manifest.requires))
         throw new Error(`Invalid plugin manifest in ${entry.name}.`);
-      // Only ports generated from sources.json carry the `.store.zip`
-      // suffix with their directory name; hand-placed ZIPs keep the
-      // historical behavior and are always auto-installed.
+      if (pin && (manifest.id !== pin.id || manifest.version !== pin.version))
+        throw new Error("Unexpected optional plugin identity.");
+      // Manually placed root archives retain their historical install policy.
       const portName = entry.name.endsWith(".store.zip")
         ? entry.name.slice(0, -".store.zip".length)
         : null;
       return {
         path,
         manifest,
-        optional: portName !== null && optionalPorts.has(portName),
+        optional:
+          Boolean(pin) || (portName !== null && optionalPorts.has(portName)),
       };
     });
   const byId = new Map();

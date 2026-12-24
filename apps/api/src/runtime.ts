@@ -521,8 +521,18 @@ const runtime = {
           { status: 503, headers: { "retry-after": "60" } },
         );
     }
-    const mcp = await remoteMcpResponse(request, environment);
-    if (mcp) return mcp;
+    return (
+      (await remoteMcpResponse(request, environment, (delegated) =>
+        runtime.application(delegated, environment, overrides, context),
+      )) ?? runtime.application(request, environment, overrides, context)
+    );
+  },
+  async application(
+    request: Request,
+    environment: RuntimeEnvironment,
+    overrides: RuntimeOverrides,
+    context?: ExecutionContext,
+  ): Promise<Response> {
     const assistant = assistantRuntimeFromEnvironment(environment);
     const identityBridgeKey = await identityAdministrationBridgeKey(
       environment.SAVIA_INTERNAL_BRIDGE_KEY,

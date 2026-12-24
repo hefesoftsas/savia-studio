@@ -28,11 +28,16 @@ async function token(overrides: Record<string, unknown> = {}) {
     })
   ).token;
 }
-async function exchange(accessToken?: string) {
+async function exchange(accessToken?: string, serverId?: string) {
   return worker.fetch(
     new Request("https://savia-auth.internal/_internal/oauth/mcp-exchange", {
       method: "POST",
-      headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+      headers: accessToken
+        ? {
+            ...(serverId ? { "x-savia-mcp-server": serverId } : {}),
+            authorization: `Bearer ${accessToken}`,
+          }
+        : {},
     }),
     env,
   );
@@ -160,152 +165,268 @@ describe("MCP token exchange", () => {
   });
 });
 
-it("completes PKCE, consent after reauthentication, and refresh for a dynamically registered MCP client", async () => {
-  const auth = createBetterAuth(env);
-  const email = `mcp-flow-${crypto.randomUUID()}@example.test`;
-  const password = "TestPassword321!";
-  await auth.api.createUser({
-    body: {
-      email,
-      name: "MCP Flow User",
-      password,
-      role: "user",
-      data: { emailVerified: true },
-    },
-  });
-  const signIn = (oauthQuery?: string) =>
-    worker.fetch(
-      new Request(`${runtime.apiResource}/api/auth/sign-in/email`, {
+// These are redirect URI contract fixtures. All requests go to the local
+// Auth worker. The tests inspect the location and never contact a vendor.
+it.each([
+  ["general", "https://client.example/callback"],
+  ["uuid", "https://client.example/callback"],
+  ["custom-handle", "https://chatgpt.com/connector_platform_oauth_redirect"],
+  ["custom-handle", "https://chatgpt.com/connector/oauth/example-callback-id"],
+  ["custom-handle", "https://claude.ai/api/mcp/auth_callback"],
+  ["custom-handle", "https://antigravity.google/oauth-callback"],
+  ["custom-handle", "https://antigravity.google.com/oauth/callback"],
+])(
+  "completes PKCE, reauthentication, consent and refresh for the %s resource with %s",
+  async (variant, redirectUri) => {
+    const id =
+      variant === "general"
+        ? undefined
+        : (variant === "uuid" ? "" : "my-service/") + crypto.randomUUID();
+    const resource = runtime.apiResource + "/mcp" + (id ? "/" + id : "");
+    if (id)
+      expect(
+        (
+          await worker.fetch(
+            new Request(
+              runtime.apiResource + "/_internal/oauth/mcp-resources/" + id,
+              { method: "PUT" },
+            ),
+            env,
+          )
+        ).status,
+      ).toBe(204);
+    const auth = createBetterAuth(env);
+    const email = `mcp-flow-${crypto.randomUUID()}@example.test`;
+    const password = "TestPassword321!";
+    await auth.api.createUser({
+      body: {
+        email,
+        name: "MCP Flow User",
+        password,
+        role: "user",
+        data: { emailVerified: true },
+      },
+    });
+    const signIn = (oauthQuery?: string) =>
+      worker.fetch(
+        new Request(`${runtime.apiResource}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: runtime.apiResource,
+          },
+          body: JSON.stringify({ email, password, oauth_query: oauthQuery }),
+        }),
+        env,
+      );
+    const initialSession = await signIn();
+    expect(initialSession.status).toBe(200);
+    const cookie = initialSession.headers.get("set-cookie")!;
+    const registration = await worker.fetch(
+      new Request(`${runtime.issuer}/oauth2/register`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: runtime.apiResource,
-        },
-        body: JSON.stringify({ email, password, oauth_query: oauthQuery }),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Full flow",
+          redirect_uris: [redirectUri],
+          token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          scope: "openid savia.api.read offline_access",
+        }),
       }),
       env,
     );
-  const initialSession = await signIn();
-  expect(initialSession.status).toBe(200);
-  const cookie = initialSession.headers.get("set-cookie")!;
+    expect(registration.status).toBe(201);
+    const { client_id } = (await registration.json()) as { client_id: string };
+    const verifier = "v".repeat(64);
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(verifier),
+    );
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replace(/=/g, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+    const query = new URLSearchParams({
+      client_id,
+      response_type: "code",
+      redirect_uri: redirectUri,
+      scope: "openid savia.api.read offline_access",
+      resource,
+      state: "test-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    const authorize = await worker.fetch(
+      new Request(`${runtime.issuer}/oauth2/authorize?${query}`, {
+        headers: { cookie },
+      }),
+      env,
+    );
+    expect(authorize.status).toBe(302);
+    const consentUrl = new URL(
+      authorize.headers.get("location")!,
+      runtime.apiResource,
+    );
+    expect(consentUrl.pathname).toBe("/api/auth/consent");
+    const submitConsent = (authorization: URL, session?: string) =>
+      worker.fetch(
+        new Request(`${runtime.issuer}/oauth2/consent`, {
+          method: "POST",
+          headers: {
+            ...(session ? { cookie: session } : {}),
+            "content-type": "application/json",
+            origin: runtime.apiResource,
+          },
+          body: JSON.stringify({
+            accept: true,
+            oauth_query: authorization.search.slice(1),
+          }),
+        }),
+        env,
+      );
+    expect((await submitConsent(consentUrl)).status).toBe(401);
+    const recovered = await signIn(consentUrl.search.slice(1));
+    expect(recovered.status).toBe(200);
+    const recoveredCookie = recovered.headers.get("set-cookie")!;
+    expect(recoveredCookie).toBeTruthy();
+    expect(recoveredCookie).not.toBe(cookie);
+    const { url } = (await recovered.json()) as { url: string };
+    expect(url).toBeTruthy();
+    const recoveredConsent = new URL(url, runtime.apiResource);
+    expect(recoveredConsent.pathname).toBe("/api/auth/consent");
+    expect(recoveredConsent.searchParams.get("client_id")).toBe(client_id);
+    expect(recoveredConsent.searchParams.get("state")).toBe("test-state");
+    const consent = await submitConsent(recoveredConsent, recoveredCookie);
+    expect(consent.status).toBe(200);
+    const approved = (await consent.json()) as { url: string };
+    const callback = new URL(approved.url);
+    expect(callback.origin + callback.pathname).toBe(redirectUri);
+    expect(callback.searchParams.get("state")).toBe("test-state");
+    const code = callback.searchParams.get("code");
+    expect(code).toBeTruthy();
+    const tokenRequest = (body: URLSearchParams) =>
+      worker.fetch(
+        new Request(`${runtime.issuer}/oauth2/token`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body,
+        }),
+        env,
+      );
+    const issued = await tokenRequest(
+      new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id,
+        code: code!,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+        resource,
+      }),
+    );
+    expect(issued.status).toBe(200);
+    const credentials = (await issued.json()) as {
+      access_token: string;
+      refresh_token: string;
+    };
+    expect(credentials.refresh_token).toBeTruthy();
+    expect((await exchange(credentials.access_token, id)).status).toBe(200);
+    if (variant === "custom-handle") {
+      expect(
+        (
+          await exchange(
+            credentials.access_token,
+            id!.slice("my-service/".length),
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await exchange(
+            credentials.access_token,
+            id!.replace("my-service", "unrelated"),
+          )
+        ).status,
+      ).toBe(401);
+    }
+    const refreshed = await tokenRequest(
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id,
+        refresh_token: credentials.refresh_token,
+        resource,
+      }),
+    );
+    expect(refreshed.status).toBe(200);
+    const renewed = (await refreshed.json()) as { access_token: string };
+    expect((await exchange(renewed.access_token, id)).status).toBe(200);
+  },
+);
+
+it("provisions a distinct audience, links only approved MCP clients and rejects replay", async () => {
+  const id = crypto.randomUUID();
+  const endpoint =
+    "https://savia-auth.internal/_internal/oauth/mcp-resources/" + id;
+  const audience = resource + "/" + id;
+  const create = await worker.fetch(
+    new Request(endpoint, { method: "PUT" }),
+    env,
+  );
+  expect(create.status).toBe(204);
   const registration = await worker.fetch(
-    new Request(`${runtime.issuer}/oauth2/register`, {
+    new Request(runtime.issuer + "/oauth2/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        client_name: "Full flow",
-        redirect_uris: ["https://client.example/callback"],
+        client_name: "MCP integration",
+        redirect_uris: ["https://example.test/callback"],
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        scope: "openid savia.api.read offline_access",
+        scope: "savia.api.read offline_access",
       }),
     }),
     env,
   );
   expect(registration.status).toBe(201);
   const { client_id } = (await registration.json()) as { client_id: string };
-  const verifier = "v".repeat(64);
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(verifier),
-  );
-  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
-  const query = new URLSearchParams({
+  const params = new URLSearchParams({
     client_id,
+    resource: audience,
     response_type: "code",
-    redirect_uri: "https://client.example/callback",
-    scope: "openid savia.api.read offline_access",
-    resource,
-    state: "test-state",
-    code_challenge: challenge,
+    redirect_uri: "https://example.test/callback",
+    scope: "savia.api.read",
+    code_challenge: "a".repeat(43),
     code_challenge_method: "S256",
+    state: "test",
   });
-  const authorize = await worker.fetch(
-    new Request(`${runtime.issuer}/oauth2/authorize?${query}`, {
-      headers: { cookie },
-    }),
+  await worker.fetch(
+    new Request(runtime.issuer + "/oauth2/authorize?" + params),
     env,
   );
-  expect(authorize.status).toBe(302);
-  const consentUrl = new URL(
-    authorize.headers.get("location")!,
-    runtime.apiResource,
-  );
-  expect(consentUrl.pathname).toBe("/api/auth/consent");
-  const submitConsent = (authorization: URL, session?: string) =>
+  expect(
+    await env.AUTH_DB.prepare(
+      'SELECT 1 FROM "oauthClientResource" WHERE "clientId"=? AND "resourceId"=?',
+    )
+      .bind(client_id, audience)
+      .first(),
+  ).toBeTruthy();
+  const external = await token({ aud: audience });
+  const custom = (id: string, t = external) =>
     worker.fetch(
-      new Request(`${runtime.issuer}/oauth2/consent`, {
+      new Request("https://savia-auth.internal/_internal/oauth/mcp-exchange", {
         method: "POST",
-        headers: {
-          ...(session ? { cookie: session } : {}),
-          "content-type": "application/json",
-          origin: runtime.apiResource,
-        },
-        body: JSON.stringify({
-          accept: true,
-          oauth_query: authorization.search.slice(1),
-        }),
+        headers: { "x-savia-mcp-server": id, authorization: "Bearer " + t },
       }),
       env,
     );
-  expect((await submitConsent(consentUrl)).status).toBe(401);
-  const recovered = await signIn(consentUrl.search.slice(1));
-  expect(recovered.status).toBe(200);
-  const recoveredCookie = recovered.headers.get("set-cookie")!;
-  expect(recoveredCookie).toBeTruthy();
-  expect(recoveredCookie).not.toBe(cookie);
-  const { url } = (await recovered.json()) as { url: string };
-  expect(url).toBeTruthy();
-  const recoveredConsent = new URL(url, runtime.apiResource);
-  expect(recoveredConsent.pathname).toBe("/api/auth/consent");
-  expect(recoveredConsent.searchParams.get("client_id")).toBe(client_id);
-  expect(recoveredConsent.searchParams.get("state")).toBe("test-state");
-  const consent = await submitConsent(recoveredConsent, recoveredCookie);
-  expect(consent.status).toBe(200);
-  const approved = (await consent.json()) as { url: string };
-  const callback = new URL(approved.url);
-  expect(callback.searchParams.get("state")).toBe("test-state");
-  const code = callback.searchParams.get("code");
-  expect(code).toBeTruthy();
-  const tokenRequest = (body: URLSearchParams) =>
-    worker.fetch(
-      new Request(`${runtime.issuer}/oauth2/token`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
-      }),
-      env,
-    );
-  const issued = await tokenRequest(
-    new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id,
-      code: code!,
-      redirect_uri: "https://client.example/callback",
-      code_verifier: verifier,
-      resource,
-    }),
-  );
-  expect(issued.status).toBe(200);
-  const credentials = (await issued.json()) as {
-    access_token: string;
-    refresh_token: string;
-  };
-  expect(credentials.refresh_token).toBeTruthy();
-  expect((await exchange(credentials.access_token)).status).toBe(200);
-  const refreshed = await tokenRequest(
-    new URLSearchParams({
-      grant_type: "refresh_token",
-      client_id,
-      refresh_token: credentials.refresh_token,
-      resource,
-    }),
-  );
-  expect(refreshed.status).toBe(200);
-  const renewed = (await refreshed.json()) as { access_token: string };
-  expect((await exchange(renewed.access_token)).status).toBe(200);
+  expect((await custom(id)).status).toBe(200);
+  expect((await custom(crypto.randomUUID())).status).toBe(401);
+  expect((await custom(id, await token())).status).toBe(401);
+  expect((await exchange(external)).status).toBe(401);
+  expect(
+    (await worker.fetch(new Request(endpoint, { method: "DELETE" }), env))
+      .status,
+  ).toBe(204);
 });

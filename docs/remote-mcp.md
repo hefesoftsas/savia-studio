@@ -1,8 +1,167 @@
-# Remote MCP for Claude and ChatGPT
+# Remote MCP for ChatGPT, Claude and Antigravity
 
-Savia exposes a Streamable HTTP MCP endpoint at `<SAVIA_API_RESOURCE>/mcp`.
-For the production origin configured in this repository, the connection URL is
-`https://savia.hefesoft.com/mcp` after deploying this change.
+## Tenant servers
+
+Open **Tenant settings → MCP servers** in the intended workspace. On the
+Admin site the shortcut is `/#/tenant-branding?tab=mcp`. A tenant manager or
+platform administrator can create several independent servers for one tenant.
+A connection to the general `/mcp` endpoint has its own tool set and audience.
+
+1. Install and enable the desired plugin in the tenant. To try a self-contained
+   example, package [Example Tasks](../packages/plugin-example-tasks/README.md).
+   Choose **New server** and enter a name. Set an optional URL alias using up
+   to 48 lowercase ASCII letters, digits and internal hyphens.
+2. Choose **Savia sign-in (OAuth)** for personal data, tenant records, employee
+   invocations or writes. Choose **Public (no sign-in)** for an anonymous
+   service in a commercial tenant. Changing the mode clears the selection.
+   A public link can be used by anyone. Never use the URL as a password.
+3. Start with a [plugin preset](plugin-store.md#tenant-mcp-server-presets) or
+   an empty selection. Add individual tools from Core and installed plugins.
+   Search by collection, operation or plugin. Check the write badges and
+   **Show technical details** before enabling. Each public tool must be
+   explicitly selected. Adding a plugin never expands a live server.
+4. Save and copy the complete URL. It ends in `/mcp/<alias>/<uuid>` or
+   `/mcp/<uuid>`. The unique ID, tenant, access mode and address are fixed.
+   For a different mode or a new URL, create a replacement and retire the
+   old one. Use one connection per URL.
+5. Edit individual grants or select **Disable** to suspend the server. Use
+   **Delete** to retire it. A stale edit prompts you to reload. The next
+   request checks the current configuration. Refresh the client's tool list
+   after any change. Review configuration changes in the tenant access audit.
+
+The catalog includes supported tenant-bound JSON operations from the
+generated Studio and Core schemas. Examples include per-collection records,
+workflows, customer records, form management, quote links, tenant settings,
+Pages, Office and booking features. Availability follows each tenant's
+enabled features. An active AI employee may expose a text-only operation
+using Savia's existing employee settings. That operation cannot delegate
+tools. A tenant tool that relies on the connecting model can instead accept
+draft text through a trusted solution operation.
+
+For OAuth the full URL is the resource, including the alias and ID. The
+protected-resource document lives at
+`/.well-known/oauth-protected-resource/mcp/<alias>/<uuid>` for a named URL.
+Use the canonical origin supplied in the panel. During an OAuth request for
+an MCP resource on that origin, Savia keeps the sign-in and consent flow on
+the issuer's host. Entering an email address does not redirect this flow to
+the user's workspace subdomain. A tenant subdomain, a query
+parameter or a client-supplied workspace header cannot change the workspace.
+Savia verifies the exact audience, current account, membership or platform
+authority, OAuth scopes, server grants and target operation permissions.
+A read-only token omits mutations. Versioned plugin grants require review
+after an upgrade. Disabled plugins, inactive employees and revoked or
+expired links drop out of discovery. Personal and platform-wide APIs, secret
+management, arbitrary routing and binary transfers are excluded.
+
+### Public tools and quote comparisons
+
+A public server can expose an opted-in stateless Store template, a reviewed
+public solution operation, a selected published form, or a price comparison.
+Anonymous requests receive no Savia identity, general API dispatcher, model
+credentials or write operations. The public gateway requires the existing
+rate limiter. It limits requests per server and IP and accepts JSON-RPC bodies
+up to 64 KiB. The tenant OAuth limit is 1 MiB.
+
+To let a visitor obtain a quote privately, configure the tenant's quote
+integration, verification challenge and products. Publish a quote form with
+**Return result** enabled. Add the form-opening tool and the price-comparison
+tool for that same form to the visitor server. Give the visitor its URL.
+
+1. Ask the assistant for the quote form link. Enter the application details
+   and complete verification on the Savia form. Keep personal information
+   out of chat. The form's normal data processing and retention rules apply.
+2. On a successful receipt, the visitor may generate a comparison code if
+   the form returned a priced offer. Paste only this code into the connected
+   assistant and explicitly request a comparison. The code grants access to
+   provider, product, currency and premium for that receipt. It cannot open
+   the application, authorize a purchase or change any record.
+3. The code expires in at most 15 minutes, or earlier if the form expires.
+   Generating a replacement invalidates the previous code. The database
+   retains a hash. Revoking the form or disabling the selected server stops
+   access through that URL. The assistant sorts positive COP premiums and
+   reports unavailable offers. Check coverage and exclusions in the original
+   quote before choosing.
+
+The separate published-report tool accepts an existing, active share URL
+from the same origin and tenant with explicit consent. That URL grants more
+access than a comparison code. Share it only with an assistant authorized to
+see the report. A form submission never creates a public report automatically.
+
+### Client setup for a tenant server
+
+Use an externally reachable HTTPS address for cloud clients. Localhost in a
+desktop client refers to that machine. A remote service cannot reach a private
+LAN through a localhost URL. Account plans and workspace policy can restrict
+custom connectors.
+
+- In [ChatGPT](https://developers.openai.com/api/docs/guides/custom-mcp-server),
+  add a custom MCP server under **Plugins**. Paste the full URL. Choose
+  **OAuth** with dynamic registration for a protected server or **No Auth**
+  for a public one. Authorize the requested scopes, then enable the plugin in
+  the conversation. See [OAuth setup](https://developers.openai.com/plugins/build/auth/).
+- In [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp),
+  add a custom connector in **Connectors** and enter the full URL. Select
+  **OAuth → Automatic registration (DCR)** and sign in to Savia when prompted.
+  A public URL needs no credentials.
+- In [Antigravity](https://antigravity.google/docs/mcp/), open the MCP server
+  settings and edit `mcp_config.json`. Use **Connect a client → Copy JSON**
+  in Savia. Merge the entry into your existing `mcpServers`, refresh and
+  complete the [remote OAuth flow](https://antigravity.google/docs/build-mcp-servers/)
+  when prompted. Each configuration entry needs its own name. If the desktop
+  app still shows an old server list after a refresh, save any active work and
+  restart it. In the CLI, use `/mcp` to inspect the connection, authenticate or
+  restart the server after a tenant administrator changes published tools.
+
+```json
+{
+  "mcpServers": {
+    "savia-team": {
+      "serverUrl": "https://savia.example/mcp/team/00000000-0000-4000-8000-000000000001"
+    }
+  }
+}
+```
+
+Replace the example with the address copied from Savia. Keep credentials
+out of configuration files. A protected client registers its exact redirect
+URI and sends the server URL as `resource`. Use authorization code with PKCE
+and `savia.api.read`. Add `savia.api.write` only for selected writes and
+`offline_access` for refresh. Reconnect if a new write tool requires consent.
+For [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), run
+`gemini mcp add --transport http savia "<server-url>"` and use
+`/mcp auth savia` for a protected server if prompted.
+
+### Rollout and acceptance
+
+1. Back up the target database. Apply the paired database migrations
+   `0128_tenant_mcp_servers`, `0129_tenant_mcp_access` and
+   `0130_tenant_mcp_comparisons` in order. Apply any private solution
+   migrations in the same release. Keep the additive schema on rollback.
+2. Build any trusted solution handlers into the API first. Release Auth,
+   API and Admin together. The Auth database needs the existing base MCP
+   resource. Keep the internal Auth endpoints private. Configure the
+   canonical API resource, issuer, public origin and anonymous rate limiter.
+   Route `/mcp`, `/mcp/*` and `/.well-known/*` through the Admin gateway.
+   Check the deployed routes, TLS and browser origin policy.
+3. Run `pnpm run test:e2e:mcp` with local Docker and Playwright Chromium.
+   Use `pnpm run test:e2e:mcp --postgres` for a separate PostgreSQL run.
+   The disposable test includes dynamic registration, MFA, audience isolation,
+   tenant-specific Store installation, a public template and a private read.
+   The MCP SDK verifies automatic discovery and PKCE. The Auth test suite checks
+   the documented HTTPS callback formats for all three clients locally. It
+   inspects redirects without contacting the vendor services.
+4. On the deployed HTTPS origin, verify discovery and run a safe read using
+   each intended client and a non-platform account. Deny a second tenant,
+   test each explicitly approved write, revoke a grant and refresh discovery.
+   Disable the server first if rollback is necessary. Verify that a cached
+   tool call fails. Never log bearer tokens, form tokens or comparison codes.
+
+## General MCP endpoint
+
+Savia also exposes the general Streamable HTTP endpoint at
+`<SAVIA_API_RESOURCE>/mcp`. The following sections describe that endpoint
+and its independent tools. Use the exact tenant URL above for a curated
+connection.
 
 ## Connect from another machine
 
@@ -249,6 +408,21 @@ uses Playwright for actual login, MFA enrollment and OAuth consent, then verifie
 PKCE token exchange, modern tool discovery, collection reads, write-scope denial
 and token refresh. It does not require a ChatGPT account or access to preview.
 
+To include the installed Codex client in the same disposable environment, set
+the absolute path to a binary that supports the app-server MCP APIs.
+
+```sh
+SAVIA_E2E_CODEX_BIN="$(command -v codex)" pnpm run test:e2e:mcp --postgres
+```
+
+The client uses its own dynamic registration, PKCE verifier, loopback callback
+and token storage in a temporary home. The test checks the exact resource and
+scopes, reads a record, suspends the server under an active token, exercises
+the independent public server, then restores and checks the protected server.
+The test removes the temporary home and never starts a model turn. This covers
+the native client transport. ChatGPT web requires a reachable HTTPS endpoint
+or the supported [Secure MCP Tunnel](https://developers.openai.com/plugins/deploy/connect-chatgpt/).
+
 ### Connected account but no actions in ChatGPT
 
 OAuth consent alone does not verify MCP tool discovery. After connecting, use
@@ -294,3 +468,35 @@ The tests cover real signed token exchange, DCR, authorization-code PKCE, consen
 refresh, transport identity isolation and employee authorization. Actual connection
 approval inside a user's Claude or ChatGPT account is a separate deployment smoke
 test and is not established by the automated tests.
+
+## Trusted solution operations
+
+A private release may bundle a server-owned module under
+`apps/api/src/solutions/mcp/<plugin-id>.handler.js` before building the API.
+Its default export implements `SolutionMcp` from that directory's `types.ts`.
+The release build supplies the code. Uploaded Store archives cannot provide
+executable server modules. The host matches the declared plugin ID and
+version to the enabled tenant installation and validates its artifact.
+
+Each operation has a distinct versioned grant, schema and read/write scope.
+A record projection declares the collection, input key and required fields.
+Discovery checks the available grants. Execution checks the actual row and
+every required field before passing the projection to the handler. Service
+handlers must also enforce their own ownership, state, concurrency and
+authorization checks. Never select an action from a caller-provided argument.
+Generated handler files are ignored by Git. Rebuild them in the private
+release environment before bundling or testing the API.
+
+Trusted operations can declare a separate display group with `group`.
+Operations using `clientDraft: true` require write scope, a separate grant,
+an enabled plugin AI channel and explicit `consent: true`. The connected
+assistant drafts in its own conversation using ordinary tool calls. Savia
+does not receive the client's model credentials or invoke an inference
+provider for these operations. The client submits the proposed body to the
+same operation for validation. Each call checks the current grants.
+
+A release can also supply `publicOperations`. These functions receive only
+the selected tenant, database and public origin. They must enforce tenant
+filters on every query, project safe fields, avoid side effects and never
+accept an identity or routing destination from the client. Selecting an
+authenticated operation never makes it anonymous.

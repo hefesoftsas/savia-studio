@@ -1,6 +1,7 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const tenantSettingsMessages = {
+  "MCP servers": ["Servidores MCP", "MCP servers", "Servidores MCP"],
   "The temporary password must contain 12 to 128 characters.": [
     "La contraseña temporal debe tener entre 12 y 128 caracteres.",
     "The temporary password must contain 12 to 128 characters.",

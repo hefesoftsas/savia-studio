@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadMonaco, resolveMonacoTheme } from "../monaco";
 
 // Monaco's full editor contribution set checks a deprecated browser API that
@@ -15,6 +15,32 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 });
 
 describe("monaco loader", () => {
+  const textMate = { name: "TextMateWorker" };
+  const host = {
+    getWorkerUrl: () => "/extension-host.js",
+    getWorkerOptions: () => ({ type: "module" }),
+    getWorker: vi.fn((_id: string, label: string) =>
+      label === "TextMateWorker" ? textMate : { name: "editor" },
+    ),
+  };
+  const getHostWorker = host.getWorker;
+  beforeAll(() => {
+    vi.stubGlobal("MonacoEnvironment", host);
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("keeps the iframe's extension host and TextMate routes after loading completions", async () => {
+    await loadMonaco();
+    const environment = window.MonacoEnvironment as typeof host;
+    expect(environment.getWorkerUrl()).toBe("/extension-host.js");
+    expect(environment.getWorkerOptions()).toEqual({ type: "module" });
+    expect(environment.getWorker("vs", "TextMateWorker")).toBe(textMate);
+    expect(getHostWorker).toHaveBeenCalledWith("vs", "TextMateWorker");
+    expect(environment.getWorker("vs", "editorWorkerService")).toEqual({
+      name: "editor",
+    });
+  }, 60000);
+
   it("loads the language services used by the plugin editor", async () => {
     const monaco = await loadMonaco();
 

@@ -47,6 +47,7 @@ runs:
         fi
 
     - name: Assemble first-party plugins
+      id: compose
       shell: bash
       run: |
         set -euo pipefail
@@ -64,8 +65,12 @@ runs:
           cp -R .hosted-plugins/scripts/bi-shared/. scripts/bi-shared/
         fi
         cp -R .hosted-plugins/deployment/. deployment/
-        mkdir -p solutions
-        cp -R .hosted-plugins/solutions/. solutions/
+        # Only the runtime manifests are imported by the hosted catalog.
+        for manifest in .hosted-plugins/solutions/*/manifest.json; do
+          folder="$(basename "$(dirname "$manifest")")"
+          mkdir -p "solutions/$folder"
+          cp "$manifest" "solutions/$folder/manifest.json"
+        done
 
     - name: Prepare hosted Request actions and Store validation
       id: request_actions

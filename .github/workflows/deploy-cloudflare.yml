@@ -110,6 +110,10 @@ jobs:
         if: ${{ success() && !cancelled() }}
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare first-party MCP services and optional Store archives
+        if: ${{ success() && !cancelled() }}
+        run: node .hosted-plugins/scripts/assemble-hosted-mcp.mjs "$GITHUB_WORKSPACE"
+
       - name: Install infrastructure toolchain for first installation
         if: ${{ success() && !cancelled() && inputs.initialize_environment }}
         uses: ./.github/actions/install-pulumi

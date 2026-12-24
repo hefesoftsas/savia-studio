@@ -198,6 +198,7 @@ function gatewayConfig(_, stage) {
         "/v1/*",
         "/.well-known/*",
         "/mcp",
+        "/mcp/*",
         "/docs",
         "/openapi.json",
       ],

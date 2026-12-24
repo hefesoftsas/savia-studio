@@ -57,7 +57,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [Self-hosted Docker](guides/self-hosted-docker.md) — optional native deployment alongside Cloudflare, setup, persistence and operational limits.
 
 - [MCP collection sources](mcp-collection-sources.md): consume external read-only MCP tools as connected collections, with OAuth.
-- [Remote MCP](remote-mcp.md): connect Claude and ChatGPT to authorized collections and AI employees using OAuth.
+- [Remote MCP](remote-mcp.md) covers per-tenant public and OAuth connections for ChatGPT, Claude and Antigravity.
 - [Virtual AI employees](guides/virtual-employees.md) — tenant ownership, employee access, files and collection scope.
 - [low-code-fields.md](low-code-fields.md) — field types, temporal values and consistent record display.
 

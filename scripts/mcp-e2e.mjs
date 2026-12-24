@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 import { isolateCompose } from "./mcp-e2e-fixture.mjs";
 
+const flags = process.argv.slice(2);
+if (flags.length && (flags.length !== 1 || flags[0] !== "--postgres"))
+  throw new Error("Usage: node scripts/mcp-e2e.mjs [--postgres]");
+const postgres = flags[0] === "--postgres";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const project = `savia-mcp-e2e-${randomBytes(6).toString("hex")}`;
 const directory = await mkdtemp(join(tmpdir(), `${project}-`));
@@ -64,6 +68,8 @@ try {
   const origin = `http://localhost:${appPort}`;
   await run(process.execPath, [
     "scripts/configure-self-hosted.mjs",
+    "--database",
+    postgres ? "postgres" : "sqlite",
     "--email",
     "mcp-e2e@example.test",
     "--origin",
@@ -81,11 +87,25 @@ try {
         "compose",
         "-f",
         "docker-compose.self-hosted.yml",
+        ...(postgres
+          ? [
+              "-f",
+              "docker-compose.self-hosted.postgres.yml",
+              "--env-file",
+              envPath,
+            ]
+          : []),
         "config",
         "--format",
         "json",
       ],
-      { SAVIA_ENV_FILE: envPath },
+      // Shell variables take precedence over Compose's --env-file. Never
+      // inherit a database password or URL from the developer's terminal.
+      {
+        SAVIA_ENV_FILE: envPath,
+        POSTGRES_PASSWORD: undefined,
+        SAVIA_POSTGRES_URL: undefined,
+      },
       true,
     ),
   );

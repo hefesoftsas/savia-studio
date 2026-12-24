@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Mic, Pause, Play, Trash2, Check } from "lucide-react";
+import { useMessages } from "@/i18n/core";
+import { voiceRecorderMessages } from "./voice-recorder-messages";
 
 export function VoiceRecorder({
   frame,
@@ -10,6 +12,11 @@ export function VoiceRecorder({
   title: string;
   frame: RefObject<HTMLIFrameElement | null>;
 }) {
+  const t = useMessages(voiceRecorderMessages);
+  const currentT = useRef(t);
+  useEffect(() => {
+    currentT.current = t;
+  }, [t]);
   const dialog = useRef<HTMLDialogElement>(null);
   const controls = useRef<{
     begin: () => void;
@@ -40,15 +47,18 @@ export function VoiceRecorder({
         document.visibilityState !== "visible"
       ) {
         port.postMessage({
-          error: "Pulsa Grabar audio para iniciar la grabación.",
+          error: currentT.current(
+            "Pulsa Grabar audio para iniciar la grabación.",
+          ),
         });
         port.close();
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
         port.postMessage({
-          error:
+          error: currentT.current(
             "El micrófono requiere una conexión segura y un navegador compatible. También puedes elegir un audio.",
+          ),
         });
         port.close();
         return;
@@ -140,13 +150,16 @@ export function VoiceRecorder({
             };
             recorder.onerror = () =>
               done({
-                error:
+                error: currentT.current(
                   "No se pudo grabar. Revisa el micrófono e inténtalo de nuevo.",
+                ),
               });
             input
               .getAudioTracks()[0]
               ?.addEventListener("ended", () =>
-                done({ error: "Se desconectó el micrófono." }),
+                done({
+                  error: currentT.current("Se desconectó el micrófono."),
+                }),
               );
             recorder.onstop = () => {
               if (closed) return;
@@ -161,12 +174,16 @@ export function VoiceRecorder({
                   ? "ogg"
                   : "webm";
               if (!parts.length || !dialog.current?.open) {
-                done({ error: "No se capturó audio." });
+                done({ error: currentT.current("No se capturó audio.") });
                 return;
               }
               stopTracks();
               window.clearInterval(timer);
-              saved = new File(parts, "Nota de voz." + ext, { type });
+              saved = new File(
+                parts,
+                currentT.current("Nota de voz") + "." + ext,
+                { type },
+              );
               if (approved) done({ file: saved });
               else setState("limit");
             };
@@ -187,8 +204,12 @@ export function VoiceRecorder({
             done({
               error:
                 err.name === "NotAllowedError"
-                  ? "Permite el uso del micrófono en el navegador para grabar."
-                  : "No se pudo abrir el micrófono. Comprueba que esté disponible.",
+                  ? currentT.current(
+                      "Permite el uso del micrófono en el navegador para grabar.",
+                    )
+                  : currentT.current(
+                      "No se pudo abrir el micrófono. Comprueba que esté disponible.",
+                    ),
             }),
           );
       }
@@ -203,7 +224,7 @@ export function VoiceRecorder({
   return (
     <dialog
       ref={dialog}
-      aria-label="Nota de voz"
+      aria-label={t("Nota de voz")}
       onCancel={() => controls.current?.discard()}
       className="fixed inset-0 m-auto w-[min(92vw,25rem)] rounded-2xl border bg-background p-4 text-foreground shadow-xl backdrop:bg-black/25"
     >
@@ -214,16 +235,16 @@ export function VoiceRecorder({
         />
         <strong role="status">
           {state === "confirm"
-            ? "Nota de voz"
+            ? t("Nota de voz")
             : state === "limit"
-              ? "Grabación finalizada"
+              ? t("Grabación finalizada")
               : state === "waiting"
-                ? "Esperando permiso…"
+                ? t("Esperando permiso…")
                 : paused
-                  ? "En pausa"
+                  ? t("En pausa")
                   : state === "saving"
-                    ? "Preparando audio…"
-                    : "Grabando"}
+                    ? t("Preparando audio…")
+                    : t("Grabando")}
         </strong>
         <span className="ml-auto tabular-nums">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} /
@@ -232,14 +253,17 @@ export function VoiceRecorder({
       </div>
       {state === "confirm" && (
         <p className="mt-3 text-sm">
-          ¿Grabar una nota para {title}? Solo se compartirá al pulsar Listo.
+          {t(
+            "¿Grabar una nota para %{title}? Solo se compartirá al pulsar Listo.",
+            { title },
+          )}
         </p>
       )}
       <div className="mt-4 flex items-center justify-between gap-2 text-sm">
         <button
           type="button"
-          aria-label="Descartar grabación"
-          title="Descartar grabación"
+          aria-label={t("Descartar grabación")}
+          title={t("Descartar grabación")}
           className="flex size-11 items-center justify-center rounded-full text-red-600"
           onClick={() => controls.current?.discard()}
         >
@@ -251,7 +275,7 @@ export function VoiceRecorder({
             className="h-11 rounded-full bg-primary px-4 text-primary-foreground"
             onClick={() => controls.current?.begin()}
           >
-            Iniciar grabación
+            {t("Iniciar grabación")}
           </button>
         )}
         {state === "limit" && (
@@ -260,7 +284,7 @@ export function VoiceRecorder({
             className="h-11 rounded-full bg-primary px-4 text-primary-foreground"
             onClick={() => controls.current?.finish()}
           >
-            Listo
+            {t("Listo")}
           </button>
         )}
         {(state === "recording" || paused) && (
@@ -271,7 +295,7 @@ export function VoiceRecorder({
               onClick={() => controls.current?.pause()}
             >
               {paused ? <Play size={16} /> : <Pause size={16} />}
-              {paused ? "Seguir" : "Pausar"}
+              {paused ? t("Seguir") : t("Pausar")}
             </button>
             <button
               type="button"
@@ -279,7 +303,7 @@ export function VoiceRecorder({
               onClick={() => controls.current?.finish()}
             >
               <Check size={16} />
-              Listo
+              {t("Listo")}
             </button>
           </>
         )}

@@ -19,10 +19,12 @@ import {
 import {
   PublicComparison,
   PublicReceiptResult,
+  hasShareablePublicQuote,
   parseStatusItems,
   type PublicComparisonItem,
 } from "./public-comparison";
 import type { PublicFormDefinition } from "./public-form-page";
+import { PublicMcpComparison } from "./public-mcp-comparison";
 import "./public-quote-wizard.css";
 
 export type PublicQuoteFormProps = {
@@ -974,7 +976,6 @@ export function PublicQuoteForm({
       <section
         aria-labelledby="public-quote-success"
         className="public-quote-notice"
-        role="status"
       >
         <QuoteLogo src={definition.logoImage} alt={definition.title} />
         <p className="public-quote-eyebrow">{eyebrow}</p>
@@ -990,6 +991,15 @@ export function PublicQuoteForm({
         ) : finishedProgress?.length ? (
           <PublicComparison items={finishedProgress} />
         ) : null}
+        {definition.mcpComparison === true &&
+          controller.submissionId &&
+          hasShareablePublicQuote(receipt.result) && (
+            <PublicMcpComparison
+              key={controller.submissionId}
+              endpoint={endpoint}
+              submissionId={controller.submissionId}
+            />
+          )}
         <div className="public-quote-notice-actions">
           <Button
             type="button"

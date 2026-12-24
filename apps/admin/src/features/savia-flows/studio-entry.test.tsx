@@ -1,3 +1,4 @@
+import { LOADING_DELAY_MS } from "@/components/admin/use-loading-delay";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -64,7 +65,7 @@ describe("retired Studio workflow entry", () => {
     expect(services.apiClient.requestResponse).not.toHaveBeenCalled();
   });
 
-  it("keeps the tenant catalog and frame closed while access is pending or denied", () => {
+  it("keeps the tenant catalog and frame closed while access is pending or denied", async () => {
     const get = vi.fn();
     const services = {
       apiClient: { get, requestResponse: vi.fn() },
@@ -77,7 +78,13 @@ describe("retired Studio workflow entry", () => {
       </MemoryRouter>
     );
     const { rerender } = render(view());
-    expect(screen.getByText("Loading Savia Flows…")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "Loading Savia Flows…",
+        {},
+        { timeout: LOADING_DELAY_MS + 2000 },
+      ),
+    ).toBeVisible();
     expect(get).not.toHaveBeenCalled();
     expect(services.apiClient.requestResponse).not.toHaveBeenCalled();
     expect(screen.queryByTitle("Savia Flows editor")).not.toBeInTheDocument();

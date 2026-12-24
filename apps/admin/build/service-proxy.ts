@@ -12,6 +12,7 @@ export function adminServiceProxy(
     "/api": websocket,
     "/v1": websocket,
     "^/s/": http,
+    "^/mcp/": http,
     "/.well-known": websocket,
     [SERVICE_ROUTE_EXACT.source]: http,
   };

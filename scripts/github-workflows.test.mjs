@@ -1430,3 +1430,90 @@ test("Preview promotion rejects required components skipped after a dependency f
     true,
   );
 });
+
+test("hosted composition stages solution manifests without development fixtures", async (t) => {
+  const { cwd, run } = await hostedActionStep(t, "compose");
+  const stage = async (file, text = "") => {
+    const target = join(cwd, file);
+    await mkdir(join(target, ".."), { recursive: true });
+    await writeFile(target, text);
+  };
+  await stage(
+    "scripts/compose-hosted-plugins.rb",
+    'abort unless ARGV == [".hosted-plugins"]\n',
+  );
+  await stage(
+    ".hosted-plugins/hosted/studio-compatibility.patch",
+    [
+      "diff --git a/fixture.txt b/fixture.txt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/fixture.txt",
+      "@@ -0,0 +1 @@",
+      "+fixture",
+      "",
+    ].join("\n"),
+  );
+  for (const folder of [
+    "packages",
+    "store-ports",
+    "hosted/packages/release-catalog/src",
+    "deployment",
+  ])
+    await stage(".hosted-plugins/" + folder + "/fixture.txt");
+  await stage("packages/release-catalog/src/index.ts");
+  const service = "apps/savia-request/src/server";
+  await mkdir(join(cwd, service), { recursive: true });
+  for (const file of [
+    "catalog.json",
+    "seed.json",
+    "provider-profile.ts",
+    "input-hints.ts",
+    "mock.ts",
+  ])
+    await stage(".hosted-plugins/hosted/" + service + "/" + file);
+  await stage(
+    ".hosted-plugins/solutions/active/manifest.json",
+    '{"id":"example"}',
+  );
+  await stage(".hosted-plugins/solutions/active/development.ts");
+  await stage(".hosted-plugins/solutions/fixture/example.ts");
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    await readFile(join(cwd, "solutions/active/manifest.json"), "utf8"),
+    '{"id":"example"}',
+  );
+  for (const path of ["active/development.ts", "fixture/example.ts"])
+    await assert.rejects(readFile(join(cwd, "solutions", path)), {
+      code: "ENOENT",
+    });
+});
+
+test("each hosted release prepares trusted MCP services after installing dependencies and before cloud operations", async () => {
+  for (const [file, count] of [
+    ["deploy-preview.yml", 2],
+    ["deploy-cloudflare.yml", 1],
+  ]) {
+    const workflow = await readFile(
+      new URL("../.github/workflows/" + file, import.meta.url),
+      "utf8",
+    );
+    const jobs = workflow
+      .split(/^  [a-z_]+:\s*$/m)
+      .filter((part) =>
+        part.includes("uses: ./.github/actions/prepare-hosted-plugins"),
+      );
+    assert.equal(jobs.length, count);
+    for (const job of jobs) {
+      const install = job.indexOf("run: pnpm install --frozen-lockfile");
+      const prepare = job.indexOf(
+        'run: node .hosted-plugins/scripts/assemble-hosted-mcp.mjs "$GITHUB_WORKSPACE"',
+      );
+      assert.ok(install > 0 && prepare > install);
+      assert.ok(
+        prepare < job.indexOf("uses: ./.github/actions/pulumi-infrastructure"),
+      );
+    }
+  }
+});

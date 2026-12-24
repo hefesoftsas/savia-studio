@@ -30,11 +30,32 @@ test("all admin distribution builds prepare the VSIX through the common asset bu
     new URL("../apps/self-hosted/Dockerfile", import.meta.url),
     "utf8",
   );
-  assert.match(docker, /COPY apps\/vscode\/package\.json apps\/vscode\//);
+  assert.ok(docker.includes("cp --parents apps/*/package.json"));
+  assert.ok(docker.includes("apps/flows/packages/*/package.json"));
+  assert.ok(
+    docker.includes("COPY --from=workspace-manifests /manifests/apps/ apps/"),
+  );
+  assert.ok(
+    docker.includes(
+      "USER node\nRUN test -r apps/self-hosted/node_modules/tsx/dist/loader.mjs",
+    ),
+  );
   assert.match(
     docker,
-    /COPY packages\/plugin-authoring\/package\.json packages\/plugin-authoring\//,
+    /cp --parents packages\/\*\/package\.json \/manifests\//,
   );
+  const manifests = docker.indexOf(
+    "COPY --from=workspace-manifests /manifests/packages/ packages/",
+  );
+  assert.ok(
+    manifests >= 0 &&
+      manifests < docker.indexOf("pnpm install --frozen-lockfile"),
+  );
+  assert.match(docker, /solutions\/\*\/manifest\.json/);
+  assert.ok(
+    docker.includes("COPY --from=build /runtime/solutions ./solutions"),
+  );
+  assert.ok(!docker.includes("COPY --from=build /srv/solutions"));
   assert.match(docker, /RUN pnpm --filter @savia\/admin run build:assets/);
   assert.doesNotMatch(
     docker,

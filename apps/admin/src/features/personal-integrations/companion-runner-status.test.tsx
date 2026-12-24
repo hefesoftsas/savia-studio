@@ -4,9 +4,11 @@ import { ApiClientError } from "@/api/api-client";
 import { render } from "../studio-engine/test/locale-test-render";
 import { CompanionRunnerStatus } from "./companion-runner-status";
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  // Let Radix restore focus before jsdom disposes this document.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
 const connected = {

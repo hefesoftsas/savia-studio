@@ -2,6 +2,51 @@ import { describe, expect, it, vi } from "vitest";
 import { oauthPageResponse } from "../src/oauth-pages";
 
 describe("tenant-home login redirect", () => {
+  it.each([
+    ["https://savia.test/mcp", true, false],
+    [
+      "https://savia.test/mcp/solar/5332396c-5895-44cc-86fb-89b735b9c3f8",
+      true,
+      false,
+    ],
+    [
+      "https://savia.test/mcp/5332396c-5895-44cc-86fb-89b735b9c3f8",
+      true,
+      false,
+    ],
+    ["https://savia.test/mcp/solar", false, true],
+    ["https://other.test/mcp/solar", true, true],
+    ["https://savia.test/mcp-other", true, true],
+    ["https://savia.test/api", true, true],
+  ] as const)(
+    "binds email discovery for %s (signed resource %s) = %s",
+    async (resource, signed, discover) => {
+      const script = await oauthPageResponse(
+        new Request("https://savia.test/api/auth/oauth-ui.js"),
+      )!.text();
+      const params = new URLSearchParams({
+        client_id: "example",
+        resource,
+        sig: "test",
+      });
+      params.append("ba_param", "client_id");
+      if (signed) params.append("ba_param", "resource");
+      const email = { value: "", addEventListener: vi.fn() };
+      const location = new URL("https://savia.test/api/auth/login?" + params);
+      new Function("window", "document", script)(
+        { location },
+        {
+          querySelector: (selector: string) =>
+            selector === "#email" ? email : null,
+          querySelectorAll: () => [],
+        },
+      );
+      expect(
+        email.addEventListener.mock.calls.some(([event]) => event === "blur"),
+      ).toBe(discover);
+    },
+  );
+
   it.each(["http error", "no tenant returned"])(
     "retries discovery for the same unconfirmed email after %s",
     async (outcome) => {

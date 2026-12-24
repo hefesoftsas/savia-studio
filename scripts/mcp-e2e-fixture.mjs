@@ -36,6 +36,7 @@ export function fixtureConfig(project, appPort, storagePort) {
       "storage-init": { image },
       "storage-config": { image },
       "db-bridge": { image },
+      postgres: { ports: [], restart: "no" },
     },
   };
 }

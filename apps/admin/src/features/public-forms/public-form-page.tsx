@@ -61,6 +61,7 @@ const publicDefinition = z
       .enum(["turnstile", "altcha", "disabled"])
       .default("turnstile"),
     siteKey: z.string().min(1).optional(),
+    mcpComparison: z.boolean().optional(),
     presentation: publicQuotePresentation.optional(),
     fields: z
       .array(

@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -532,4 +538,44 @@ test("Preview opt-in is rejected outside Preview", async () => {
     }),
     /only allowed in Preview/,
   );
+});
+
+test("pinned prebuilt archives stay optional and fail closed on drift", () => {
+  const directory = mkdtempSync(join(tmpdir(), "savia-catalog-test-"));
+  try {
+    const sources = join(directory, "sources.json");
+    writeFileSync(sources, JSON.stringify({ ports: ["http-echo"] }));
+    const [example] = releaseArtifacts(directory);
+    const bytes = readFileSync(example.path);
+    rmSync(example.path);
+    rmSync(sources);
+    const catalog = join(directory, "catalog-only");
+    mkdirSync(catalog);
+    const entry = {
+      file: "example.zip",
+      id: example.manifest.id,
+      version: example.manifest.version,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+    const archive = join(catalog, entry.file);
+    writeFileSync(archive, bytes);
+    const save = (items) =>
+      writeFileSync(join(catalog, "manifest.json"), JSON.stringify(items));
+    assert.throws(() => releaseArtifacts(directory), /Missing optional/);
+    save([entry]);
+    const [item] = releaseArtifacts(directory);
+    assert.equal(item.path, archive);
+    assert.equal(item.optional, true);
+    save([{ ...entry, file: "../example.zip" }]);
+    assert.throws(() => releaseArtifacts(directory), /Invalid optional/);
+    save([{ ...entry, version: "9.0.0" }]);
+    assert.throws(() => releaseArtifacts(directory), /identity/);
+    save([entry]);
+    writeFileSync(archive, "truncated");
+    assert.throws(() => releaseArtifacts(directory), /checksum/);
+    rmSync(archive);
+    assert.throws(() => releaseArtifacts(directory), /Incomplete optional/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

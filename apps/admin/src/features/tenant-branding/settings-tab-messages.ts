@@ -1,4 +1,5 @@
 export const settingsTabMessages = {
+  "MCP servers": ["Servidores MCP", "MCP servers", "Servidores MCP"],
   "Secciones de configuración": [
     "Secciones de configuración",
     "Settings sections",

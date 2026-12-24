@@ -111,3 +111,45 @@ describe("public MCP boundary", () => {
     expect(env.AUTH.fetch).toHaveBeenCalledOnce();
   });
 });
+
+it("uses the exact server resource and ignores forged server selection", async () => {
+  const id = crypto.randomUUID();
+  const DB = {
+    prepare: () => ({
+      bind: () => ({
+        first: async () => ({ id, tenant_id: 13, access_mode: "oauth" }),
+      }),
+    }),
+  } as unknown as D1Database;
+  const env = { ...environment(), DB };
+  const endpoint = origin + "/mcp/" + id;
+  const metadata = origin + "/.well-known/oauth-protected-resource/mcp/" + id;
+  expect(
+    (await remoteMcpResponse(new Request(endpoint), environment()))?.status,
+  ).toBe(503);
+  const info = await remoteMcpResponse(new Request(metadata), env);
+  expect(await info?.json()).toMatchObject({ resource: endpoint });
+  const unauthenticated = await remoteMcpResponse(new Request(endpoint), env);
+  expect(unauthenticated?.headers.get("www-authenticate")).toContain(metadata);
+  const custom = vi.fn(async (request: Request) =>
+    Response.json({ ok: request.url === endpoint }),
+  );
+  const response = await remoteMcpResponse(
+    new Request(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer user",
+        "x-savia-mcp-server": crypto.randomUUID(),
+        cookie: "bad=1",
+      },
+    }),
+    env,
+    custom,
+  );
+  expect(response?.status).toBe(200);
+  expect(
+    env.AUTH.fetch.mock.calls[0][0].headers.get("x-savia-mcp-server"),
+  ).toBe(id);
+  expect(custom.mock.calls[0][0].headers.get("cookie")).toBeNull();
+  expect(env.MCP.fetch).not.toHaveBeenCalled();
+});

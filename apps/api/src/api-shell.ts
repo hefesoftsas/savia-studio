@@ -1,3 +1,5 @@
+import { scopeMcpActor } from "./tenant-mcp/scope";
+import { registerTenantMcpRoutes } from "./tenant-mcp/routes";
 import { registerPersonalApiKeyRoutes } from "./auth/personal-api-key-routes";
 import { PersonalApiKeys } from "./auth/personal-api-keys";
 import {
@@ -725,12 +727,12 @@ export function createApiShell(
     );
   const baseAuthenticator =
     authenticator ??
-      betterAuthAuthenticator(
-        resolvedAuthService,
-        oauthResource,
-        new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
-        identityBridgeKey,
-      );
+    betterAuthAuthenticator(
+      resolvedAuthService,
+      oauthResource,
+      new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
+      identityBridgeKey,
+    );
   const runnerAwareAuthenticator: Authenticator = {
     async recordSuccessfulUse(actor) {
       if (actor.credential?.kind !== "companion-runner")
@@ -739,7 +741,10 @@ export function createApiShell(
     async authenticate(request, database) {
       const runnerActor = await authenticateRunnerCredential(request, database);
       if (runnerActor) return runnerActor;
-      return baseAuthenticator.authenticate(request, database);
+      return scopeMcpActor(
+        request,
+        await baseAuthenticator.authenticate(request, database),
+      );
     },
   };
   const authenticate = authenticationMiddleware(db, runnerAwareAuthenticator);
@@ -758,6 +763,14 @@ export function createApiShell(
     app.use("/api/assistant/*", guard);
     app.use("/api/lookups/*", guard);
   }
+  registerTenantMcpRoutes(
+    app,
+    db,
+    runnerAwareAuthenticator,
+    resolvedAuthService,
+    new URL(oauthUrls.authorizationUrl).origin,
+    oauthResource?.configuration.resource,
+  );
   registerPersonalApiKeyRoutes(
     app,
     new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),

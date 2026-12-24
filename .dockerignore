@@ -1,4 +1,5 @@
 .git
+.hosted-plugins
 .worktrees
 .superpowers
 node_modules

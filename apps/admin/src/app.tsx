@@ -242,11 +242,13 @@ function AccountRoute({
 
 function TenantBrandingRoute({ services }: { services: AppServices }) {
   const t = useMessages(shellUiMessages);
+  const { search } = useLocation();
+  const openMcp = new URLSearchParams(search).get("tab") === "mcp";
   return (
     <Suspense
       fallback={<RouteLoading label={t("Cargando identidad del tenant…")} />}
     >
-      <TenantBrandingPage services={services} />
+      <TenantBrandingPage services={services} openMcp={openMcp} />
     </Suspense>
   );
 }

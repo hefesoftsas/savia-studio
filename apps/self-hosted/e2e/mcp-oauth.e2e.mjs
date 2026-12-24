@@ -1,3 +1,4 @@
+import { verifyTenantPlugin } from "./tenant-plugin.mjs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test, expect } from "@playwright/test";
 
@@ -32,8 +33,14 @@ function totp(uri) {
     .padStart(6, "0");
 }
 
-async function rpc(request, token, method = "tools/list", args = {}) {
-  return request.post("/mcp", {
+async function rpc(
+  request,
+  token,
+  method = "tools/list",
+  args = {},
+  endpoint = "/mcp",
+) {
+  return request.post(endpoint, {
     headers: {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       accept: "application/json, text/event-stream",
@@ -271,4 +278,104 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
   expect(refreshedTools.tools.map((tool) => tool.name)).toContain(
     "savia_list_crm_collections",
   );
+
+  // Create a second, narrowly scoped resource and authorize the same DCR
+  // client for its exact audience. The original token must never work here.
+  const path = "/v1/tenants/0/mcp-servers";
+  const catalog = await page.request.get(path);
+  expect(catalog.status()).toBe(200);
+  const definition = (await catalog.json()).data.operations.find(
+    (op) => op.id === "GET " + base + "/records/" + collection,
+  );
+  expect(definition).toBeTruthy();
+  const config = {
+    name: "Browser integration",
+    handle: "browser-check",
+    enabled: true,
+    operations: [definition.id],
+  };
+  const configured = await page.request.post(path, {
+    headers: { origin },
+    data: config,
+  });
+  expect(configured.status(), await configured.text()).toBe(200);
+  const serverId = (await configured.json()).data.id;
+  const endpoint = "/mcp/browser-check/" + serverId;
+  const audience = origin + endpoint;
+  const advertised = await request.get(
+    "/.well-known/oauth-protected-resource" + endpoint,
+  );
+  expect(advertised.status()).toBe(200);
+  expect((await advertised.json()).resource).toBe(audience);
+  expect(
+    (
+      await rpc(request, tokens.access_token, "tools/list", {}, endpoint)
+    ).status(),
+  ).toBe(401);
+  const customVerifier = randomBytes(48).toString("base64url");
+  const customState = randomBytes(24).toString("hex");
+  query.set(
+    "code_challenge",
+    createHash("sha256").update(customVerifier).digest("base64url"),
+  );
+  query.set("state", customState);
+  query.set("resource", audience);
+  await page.goto(discovery.authorization_endpoint + "?" + query);
+  await page.waitForURL((url) =>
+    ["/docs", "/api/auth/consent"].includes(url.pathname),
+  );
+  if (new URL(page.url()).pathname === "/api/auth/consent")
+    await page.getByRole("button", { name: "Autorizar acceso" }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/docs" && url.searchParams.has("code"),
+  );
+  const customRedirect = new URL(page.url());
+  expect(customRedirect.searchParams.get("state")).toBe(customState);
+  const issued = await request.post(discovery.token_endpoint, {
+    form: {
+      grant_type: "authorization_code",
+      client_id,
+      code: customRedirect.searchParams.get("code"),
+      redirect_uri: callback,
+      code_verifier: customVerifier,
+      resource: audience,
+    },
+  });
+  expect(issued.status()).toBe(200);
+  const customToken = (await issued.json()).access_token;
+  expect((await rpc(request, customToken)).status()).toBe(401);
+  const customTools = await rpcBody(
+    await rpc(request, customToken, "tools/list", {}, endpoint),
+  );
+  expect(customTools.tools.map((op) => op.name)).toEqual([definition.name]);
+  const recordsViaTenant = await rpcBody(
+    await rpc(
+      request,
+      customToken,
+      "tools/call",
+      { name: definition.name, arguments: {} },
+      endpoint,
+    ),
+  );
+  expect(recordsViaTenant.isError).not.toBe(true);
+  expect(JSON.stringify(recordsViaTenant)).toContain("Disposable fixture");
+  const disabled = await page.request.put(path + "/" + serverId, {
+    headers: { origin },
+    data: { ...config, enabled: false },
+  });
+  expect(disabled.status()).toBe(200);
+  expect(
+    (await rpc(request, customToken, "tools/list", {}, endpoint)).status(),
+  ).toBe(404);
+  await verifyTenantPlugin({
+    page,
+    request,
+    origin,
+    discovery,
+    callback,
+    clientId: client_id,
+    rpc,
+    rpcBody,
+    totp,
+  });
 });

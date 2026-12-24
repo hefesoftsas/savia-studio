@@ -1,3 +1,4 @@
+import { LOADING_DELAY_MS } from "@/components/admin/use-loading-delay";
 import { AppLocaleProvider } from "@/i18n/app-locale-provider";
 import { StoreContextProvider, memoryStore, useSetLocale } from "ra-core";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -2748,14 +2749,15 @@ it("ignores an invalid appointment date without sending an invalid range", async
   expect(query.get("from")).not.toBe("2025-03-02T00:00:00.000Z");
 });
 
-it("uses the shared route loading layout while booking settings are fetched", () => {
+it("uses the shared route loading layout while booking settings are fetched", async () => {
   mount({ get: vi.fn(() => new Promise(() => {})), put: vi.fn() });
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "Loading booking settings…",
+  const loading = await screen.findByRole(
+    "status",
+    {},
+    { timeout: LOADING_DELAY_MS + 2000 },
   );
-  expect(
-    screen.getByRole("status").querySelector('[data-slot="skeleton"]'),
-  ).toBeInTheDocument();
+  expect(loading).toHaveTextContent("Loading booking settings…");
+  expect(loading.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
 });
 
 it("selects Zoom for an eligible reservation without using the calendar provider as the meeting provider", async () => {

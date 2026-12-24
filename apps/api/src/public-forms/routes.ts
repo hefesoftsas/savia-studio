@@ -2,6 +2,10 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { daneLookupRequest } from "@savia/studio-server/dane-lookup";
+import {
+  comparisonEnabled,
+  issueComparison,
+} from "../tenant-mcp/quote-comparison";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
 import { assertWorkspaceTenant } from "../auth/workspace-scope";
@@ -386,6 +390,9 @@ export function registerPublicFormRoutes(
           ...(row.description ? { description: row.description } : {}),
           kind: row.kind,
           fields: JSON.parse(row.fields),
+          ...((await comparisonEnabled(db, row))
+            ? { mcpComparison: true }
+            : {}),
           ...(row.logo_image ? { logoImage: row.logo_image } : {}),
           ...(presentation !== undefined ? { presentation } : {}),
           captchaProvider: config.provider,
@@ -395,6 +402,65 @@ export function registerPublicFormRoutes(
         },
         200,
       );
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/api/public/forms/{token}/mcp-comparison",
+      summary: "Share only prices from a completed quote for up to 15 minutes",
+      security: [],
+      tags: ["Public forms"],
+      request: {
+        params: z.object({ token: z.string() }),
+        body: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  submissionId: z.string().uuid(),
+                  consent: z.literal(true),
+                })
+                .strict(),
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: "Temporary code for the price comparison tool",
+          content: {
+            "application/json": {
+              schema: z.object({
+                code: z.string().regex(/^[a-f0-9]{64}$/),
+                expiresAt: z.string().datetime(),
+              }),
+            },
+          },
+        },
+        404: jsonResponse,
+      },
+    }),
+    async (c) => {
+      const row = await activePublicForm(db, c.req.valid("param").token);
+      if (row.kind !== "quote" || !row.return_result || !options.quote)
+        throw new HTTPException(404, { message: "Comparison unavailable." });
+      await options.quote.assertAvailable?.({
+        db,
+        tenant: row.tenant_id,
+        tenantId: Number(row.tenant_id.slice("tenant:".length)),
+        objectName: row.object_name,
+        snapshot: JSON.parse(row.snapshot),
+      });
+      const result = await issueComparison(
+        db,
+        row,
+        c.req.valid("json").submissionId,
+      );
+      if (!result)
+        throw new HTTPException(404, { message: "Comparison unavailable." });
+      return c.json(result, 200);
     },
   );
   app.openapi(

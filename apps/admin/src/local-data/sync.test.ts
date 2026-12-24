@@ -425,11 +425,16 @@ it("exposes background failures and activity, retains queued edits, and persists
     expect((await store.status()).syncError).toBeTruthy();
     expect((await store.status()).lastSyncedAt).toBeUndefined();
     await coordinator.syncNow();
+    // A queued outbox notification can start a background pass just after
+    // the foreground promise resolves. Check the final idle state.
+    await vi.waitFor(async () => {
+      const status = await store.status();
+      expect(status.syncing).toBe(false);
+      expect(status.syncError).toBeUndefined();
+      expect(status.pending).toBe(0);
+      expect(status.lastSyncedAt).toEqual(expect.any(Number));
+    });
     const status = await store.status();
-    expect(status.syncing).toBe(false);
-    expect(status.syncError).toBeUndefined();
-    expect(status.pending).toBe(0);
-    expect(status.lastSyncedAt).toEqual(expect.any(Number));
     const reopened = await openLocalStore(store.scope);
     try {
       expect((await reopened.status()).lastSyncedAt).toBe(status.lastSyncedAt);

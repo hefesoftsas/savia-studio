@@ -26,23 +26,29 @@ const structuredOutputs = { strict: false };
 const inferenceBodyLimitBytes = 256 * 1024;
 const inferenceSchemaLimitBytes = 48 * 1024;
 
-function modelMessage(message: SaviaInferenceRequest["messages"][number]): ModelMessage {
+function modelMessage(
+  message: SaviaInferenceRequest["messages"][number],
+): ModelMessage {
   if (message.role === "tool") {
     return {
       role: "tool",
-      content: [{
-        type: "tool-result",
-        toolCallId: message.toolCallId,
-        toolName: message.toolName,
-        output: { type: "text", value: message.content },
-      }],
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          output: { type: "text", value: message.content },
+        },
+      ],
     };
   }
   if (message.role === "assistant" && message.toolCalls) {
     return {
       role: "assistant",
       content: [
-        ...(message.content ? [{ type: "text" as const, text: message.content }] : []),
+        ...(message.content
+          ? [{ type: "text" as const, text: message.content }]
+          : []),
         ...message.toolCalls.map((call) => ({
           type: "tool-call" as const,
           toolCallId: call.id,
@@ -313,10 +319,12 @@ export function registerSaviaFlowsInferenceHostRoutes(
         messages: request.messages.map(modelMessage),
         ...(request.tools?.length
           ? {
-              tools: Object.fromEntries(request.tools.map(({ name, description, parameters }) => [
-                name,
-                tool({ description, inputSchema: jsonSchema(parameters) }),
-              ])),
+              tools: Object.fromEntries(
+                request.tools.map(({ name, description, parameters }) => [
+                  name,
+                  tool({ description, inputSchema: jsonSchema(parameters) }),
+                ]),
+              ),
               stopWhen: stepCountIs(1),
             }
           : {}),
@@ -335,7 +343,11 @@ export function registerSaviaFlowsInferenceHostRoutes(
         name: call.toolName,
         arguments: call.input,
       }));
-      if (toolCalls?.some((call) => !request.tools?.some(({ name }) => name === call.name))) {
+      if (
+        toolCalls?.some(
+          (call) => !request.tools?.some(({ name }) => name === call.name),
+        )
+      ) {
         throw new Error("The model selected an undeclared Flows tool");
       }
       const response = saviaInferenceResponseSchema.parse({
@@ -346,11 +358,7 @@ export function registerSaviaFlowsInferenceHostRoutes(
           ...(toolCalls?.length ? { toolCalls } : {}),
         },
       });
-      return c.json(
-        response,
-        200,
-        { "Cache-Control": "private, no-store" },
-      );
+      return c.json(response, 200, { "Cache-Control": "private, no-store" });
     } catch {
       if (signal.aborted)
         return errorResponse(

@@ -42,6 +42,9 @@ describe("edge gateway", () => {
     expect(isServicePath("/.well-known/oauth-protected-resource")).toBe(true);
     expect(isServicePath("/health")).toBe(true);
     expect(isServicePath("/mcp")).toBe(true);
+    expect(isServicePath("/mcp/8be778b2-ed67-4433-a252-24af3218478b")).toBe(
+      true,
+    );
     expect(isServicePath("/docs")).toBe(true);
     expect(isServicePath("/openapi.json")).toBe(true);
     expect(isServicePath("/s/0123456789abcdef")).toBe(true);

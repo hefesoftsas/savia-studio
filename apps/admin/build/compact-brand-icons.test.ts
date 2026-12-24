@@ -1,3 +1,7 @@
+import {
+  packBrandIcon,
+  unpackBrandIcon,
+} from "../src/features/studio-engine/compact-brand-icon-data";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -28,9 +32,15 @@ it("round-trips every installed icon variant without changing SVG data", () => {
     const source = readFileSync(join(catalogDirectory, file), "utf8");
     sourceBytes += Buffer.byteLength(source);
     const variants = extractBrandIconVariants(source);
-    expect(expandBrandIconVariants(compactBrandIconVariants(variants))).toEqual(
-      variants,
+    const config = {
+      ...compactBrandIconVariants(variants),
+      namespaceIds: source.includes("function _ns(props, p)"),
+    };
+    const restored = unpackBrandIcon(
+      JSON.parse(JSON.stringify(packBrandIcon(config))),
     );
+    expect(restored.namespaceIds).toBe(config.namespaceIds);
+    expect(expandBrandIconVariants(restored)).toEqual(variants);
     const transformed = plugin.transform?.call(
       {} as never,
       source,
@@ -42,6 +52,27 @@ it("round-trips every installed icon variant without changing SVG data", () => {
     compactBytes += Buffer.byteLength(code ?? "");
   }
   expect(compactBytes).toBeLessThan(sourceBytes);
+});
+
+it("omits empty child lists and only trailing optional variant values", () => {
+  const config = {
+    ...compactBrandIconVariants({
+      default: {
+        childNodes: [{ type: "path", props: { d: "M0 0" }, children: [] }],
+      },
+      mono: { childNodes: [], stroke: "currentColor" },
+      outline: { childNodes: [], fill: "" },
+    }),
+    namespaceIds: false,
+  };
+  const packed = packBrandIcon(config);
+  expect(packed[0]).toEqual([["path", { d: "M0 0" }]]);
+  expect(packed[4]).toEqual([
+    ["default", [0]],
+    ["mono", [], null, null, "currentColor"],
+    ["outline", [], null, ""],
+  ]);
+  expect(unpackBrandIcon(JSON.parse(JSON.stringify(packed)))).toEqual(config);
 });
 
 it("extracts JSON config without evaluating module source", () => {

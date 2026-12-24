@@ -15,6 +15,23 @@ const publicQuote = z.object({
   currency: z.literal("COP"),
 });
 
+/** Only completed, publicly projected prices can be shared for comparison. */
+export function hasShareablePublicQuote(result: unknown): boolean {
+  const projection = quoteProjection.safeParse(result);
+  return (
+    projection.success &&
+    projection.data.quotes.some((entry) => {
+      const quote = publicQuote.safeParse(entry);
+      return (
+        quote.success &&
+        Boolean(quote.data.provider?.trim()) &&
+        Boolean(quote.data.product.trim()) &&
+        quote.data.premiumTotal !== null
+      );
+    })
+  );
+}
+
 export type PublicComparisonItem = {
   flowId: string;
   provider: string;
