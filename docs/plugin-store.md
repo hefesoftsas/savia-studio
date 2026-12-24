@@ -58,6 +58,8 @@ offline frames. Studio uses the same styles in plugin previews. They improve
 native form controls, media sizing and labeled rows in earlier Savia Workbench
 bundles. Long options in single-line selectors stay within the control on
 touch screens. Opening the native picker shows the available choices.
+Button widths respect narrow grid cells so adjacent dates have separate tap
+areas even when seven 44-pixel columns would exceed the available space.
 Older Workbench tables with field labels use one column below 34 rem,
 two columns from 34 to below 64 rem and a table from 64 rem. These sizes refer
 to the record area. The host leaves tables without field labels alone.

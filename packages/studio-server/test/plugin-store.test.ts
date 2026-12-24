@@ -506,6 +506,7 @@ describe("plugin store por tenant", () => {
     // rewriting their entry module or granting the host access to the DOM.
     expect(wizardHtml).toContain("@media (max-width: 767px)");
     expect(wizardHtml).toContain("min-height: 44px");
+    expect(wizardHtml).toContain("min-width: min(44px, 100%)");
     expect(wizardHtml).toMatch(
       /#root select:not\(\[multiple\], \[size\][^{]+\{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
     );

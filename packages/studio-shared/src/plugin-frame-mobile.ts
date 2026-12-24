@@ -20,7 +20,8 @@ export const pluginFrameMobileCss = `
     input[type="submit"], input[type="button"]):where(:not([hidden], .sr-only)) {
     box-sizing: border-box;
     min-height: 44px;
-    min-width: 44px;
+    /* Keep seven-column calendars within their cells on small phones. */
+    min-width: min(44px, 100%);
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
