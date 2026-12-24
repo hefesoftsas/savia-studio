@@ -16,8 +16,18 @@ export const pluginFrameMobileCss = `
     font-size: max(16px, 1rem);
     scroll-margin-block: 1rem;
   }
-  #root :where(details > summary,
-    button:not([role="switch"], [role="radio"], [role="checkbox"]),
+  /* A disclosure can determine its own parent's intrinsic width. A
+     percentage minimum would collapse compact icon menus below 44px. */
+  #root :where(details > summary:not([hidden], .sr-only)) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    touch-action: manipulation;
+  }
+  #root :where(button:not([role="switch"], [role="radio"], [role="checkbox"]),
     input[type="submit"], input[type="button"]):where(:not([hidden], .sr-only)) {
     box-sizing: border-box;
     min-height: 44px;

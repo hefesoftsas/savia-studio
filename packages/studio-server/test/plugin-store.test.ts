@@ -508,7 +508,7 @@ describe("plugin store por tenant", () => {
     expect(wizardHtml).toContain("min-height: 44px");
     expect(wizardHtml).toContain("min-width: min(44px, 100%)");
     expect(wizardHtml).toMatch(
-      /details > summary,[^{]+\{[^}]*min-height: 44px;/,
+      /details > summary:not[^{]+\{[^}]*min-height: 44px;[^}]*min-width: 44px;/,
     );
     expect(wizardHtml).toMatch(
       /\.bi-root > a\[href\][^{]+\{[^}]*display: inline-flex;[^}]*min-height: 44px;/,
