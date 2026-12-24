@@ -1,3 +1,4 @@
+import { assertPreviewTrial, quoteForForm } from "./preview-trial";
 import { purgeExpiredQuoteAuthorizations } from "./agent-cleanup";
 import { dialectFor, serializeBatchOn } from "@savia/db/dialect";
 import { quoteAgentLinks, quoterDirectoryPath } from "./agent-links";
@@ -613,7 +614,11 @@ export async function publishPublicForm(
   }
   return result;
 }
-export async function activePublicForm(db: D1Database, token: string) {
+export async function activePublicForm(
+  db: D1Database,
+  token: string,
+  options: PublicFormOptions = {},
+) {
   if (!isPublicLinkToken(token)) reject("Public form unavailable.", 404);
   const row = await db
     .prepare(
@@ -630,6 +635,7 @@ export async function activePublicForm(db: D1Database, token: string) {
     row.object_name,
     row.kind === "quote",
   );
+  await assertPreviewTrial(db, row, options);
   return row;
 }
 export async function digest(value: string) {
@@ -741,15 +747,16 @@ export async function submitPublicForm(
       reject("Values do not match the published form.");
     values = validation.data;
   } else {
-    if (!options.quote) reject("Public quotations are unavailable.", 503);
-    await options.quote.assertAvailable?.({
+    const quote = quoteForForm(options, link);
+    if (!quote) reject("Public quotations are unavailable.", 503);
+    await quote.assertAvailable?.({
       db,
       tenant: link.tenant_id,
       tenantId: tenantIdFromKey(link.tenant_id),
       objectName: link.object_name,
       snapshot,
     });
-    values = await options.quote.validate({ snapshot, values: input.values });
+    values = await quote.validate({ snapshot, values: input.values });
   }
   const identity = captchaIdentity(options, input.token);
   const sortedValues = Object.keys(input.values)
@@ -879,7 +886,7 @@ export async function submitPublicForm(
         legacyLocalHash,
         agent,
       );
-    await activePublicForm(db, link.token);
+    await activePublicForm(db, link.token, options);
     if (
       configuration.provider !== "disabled" &&
       (await db
@@ -924,7 +931,8 @@ export async function executeReservedSubmission(
 ) {
   const snapshot = JSON.parse(link.snapshot);
   try {
-    await activePublicForm(db, link.token);
+    await activePublicForm(db, link.token, options);
+    const quote = quoteForForm(options, link);
     let result: unknown;
     if (link.kind === "record") {
       const current = await availableObject(
@@ -951,13 +959,13 @@ export async function executeReservedSubmission(
         },
       );
     } else
-      result = await options.quote!.execute({
+      result = await quote!.execute({
         db,
         tenant: link.tenant_id,
         tenantId: tenantIdFromKey(link.tenant_id),
         objectName: link.object_name,
         submissionId,
-        reference: options.quote!.reference?.(submissionId, now),
+        reference: quote!.reference?.(submissionId, now),
         snapshot,
         values,
         returnResult: Boolean(link.return_result),
@@ -966,7 +974,7 @@ export async function executeReservedSubmission(
       ok: true as const,
       reference:
         link.kind === "quote"
-          ? (options.quote?.reference?.(submissionId, now) ?? submissionId)
+          ? (quote?.reference?.(submissionId, now) ?? submissionId)
           : submissionId,
       ...(link.return_result && result !== undefined ? { result } : {}),
     };

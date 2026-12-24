@@ -31,6 +31,7 @@ const error = json(
 const status = json(
   z.object({
     state: z.enum(["ready", "processing", "complete", "cancelled", "failed"]),
+    simulated: z.literal(true).optional(),
     prices: z
       .array(
         z.object({

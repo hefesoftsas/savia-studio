@@ -1,3 +1,4 @@
+import { isPreviewTrial, quoteForForm } from "./preview-trial";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { MiddlewareHandler } from "hono";
@@ -343,7 +344,11 @@ export function registerPublicFormRoutes(
       responses: { 200: jsonResponse },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
       return c.json(await publicFormChallenge(options, row.id), 200);
     },
   );
@@ -358,14 +363,20 @@ export function registerPublicFormRoutes(
     }),
     async (c) => {
       const config = captchaConfiguration(options);
-      const row = await activePublicForm(db, c.req.valid("param").token);
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
+      const previewTrial = isPreviewTrial(row);
       let presentation: unknown;
       let vehicleLookupEnabled: boolean | undefined;
       if (row.kind === "quote") {
-        if (!options.quote)
+        const quote = quoteForForm(options, row);
+        if (!quote)
           throw new HTTPException(503, { message: "Public form unavailable." });
         const snapshot = JSON.parse(row.snapshot);
-        const capabilities = await options.quote.assertAvailable?.({
+        const capabilities = await quote.assertAvailable?.({
           db,
           tenant: row.tenant_id,
           tenantId: Number(row.tenant_id.slice("tenant:".length)),
@@ -373,8 +384,8 @@ export function registerPublicFormRoutes(
           snapshot,
         });
         vehicleLookupEnabled = capabilities?.vehicleLookupEnabled;
-        if (options.quote.presentation) {
-          presentation = await options.quote.presentation({
+        if (quote.presentation) {
+          presentation = await quote.presentation({
             objectName: row.object_name,
             snapshot,
           });
@@ -409,7 +420,8 @@ export function registerPublicFormRoutes(
             ? { vehicleLookupEnabled }
             : {}),
           ...(agentLinks ? { agentEnabled: true, ...agentLinks } : {}),
-          ...((await comparisonEnabled(db, row))
+          ...(previewTrial ? { previewTrial: true } : {}),
+          ...(!previewTrial && (await comparisonEnabled(db, row))
             ? { mcpComparison: true }
             : {}),
           ...(row.logo_image ? { logoImage: row.logo_image } : {}),
@@ -462,8 +474,17 @@ export function registerPublicFormRoutes(
       },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
-      if (row.kind !== "quote" || !row.return_result || !options.quote)
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
+      if (
+        row.kind !== "quote" ||
+        isPreviewTrial(row) ||
+        !row.return_result ||
+        !options.quote
+      )
         throw new HTTPException(404, { message: "Comparison unavailable." });
       await options.quote.assertAvailable?.({
         db,
@@ -495,8 +516,12 @@ export function registerPublicFormRoutes(
       responses: { 200: jsonResponse },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
-      if (row.kind !== "quote")
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
+      if (row.kind !== "quote" || isPreviewTrial(row))
         throw new HTTPException(404, { message: "Public form unavailable." });
       if (!options.saviaRequest)
         throw new HTTPException(503, { message: "Public form unavailable." });
@@ -552,8 +577,13 @@ export function registerPublicFormRoutes(
       responses: { 200: jsonResponse },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
-      if (row.kind !== "quote" || !options.quote?.quoteStatus)
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
+      const quote = quoteForForm(options, row);
+      if (row.kind !== "quote" || !quote?.quoteStatus)
         throw new HTTPException(404, { message: "Public form unavailable." });
       // The submission id is an unguessable capability: unknown ids 404
       // without revealing whether the link itself exists beyond the token.
@@ -589,7 +619,7 @@ export function registerPublicFormRoutes(
           ? { state: "complete", receipt: JSON.parse(submission.response) }
           : undefined;
       try {
-        const { items } = await options.quote.quoteStatus({
+        const { items } = await quote.quoteStatus({
           db,
           tenant: row.tenant_id,
           tenantId: Number(row.tenant_id.slice("tenant:".length)),
@@ -637,8 +667,12 @@ export function registerPublicFormRoutes(
       responses: { 200: jsonResponse },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
-      if (row.kind !== "quote")
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
+      if (row.kind !== "quote" || isPreviewTrial(row))
         throw new HTTPException(404, { message: "Public form unavailable." });
       if (!options.quote?.lookupVehicle)
         throw new HTTPException(503, { message: "Public form unavailable." });
@@ -678,7 +712,11 @@ export function registerPublicFormRoutes(
       responses: { 200: jsonResponse, 409: jsonResponse, 429: jsonResponse },
     }),
     async (c) => {
-      const row = await activePublicForm(db, c.req.valid("param").token);
+      const row = await activePublicForm(
+        db,
+        c.req.valid("param").token,
+        options,
+      );
       try {
         return c.json(
           await submitPublicForm(
