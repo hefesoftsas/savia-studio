@@ -1,4 +1,5 @@
 import "./recording-capture.css";
+import { meetingMessages } from "@/i18n/locales/meeting";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   AppWindow,
@@ -44,7 +45,7 @@ const formatElapsed = (seconds: number) =>
 const wavFileName = (name: string) =>
   `${recordingBaseName(name.trim().replace(/\.wav$/i, ""), 200)}.wav`;
 
-const audioSources = [
+export const audioSources = [
   { source: "microphone", label: "Microphone only", icon: Mic, hint: null },
   {
     source: "tab",
@@ -60,7 +61,7 @@ const audioSources = [
   },
 ] as const;
 
-const captureErrors = {
+export const captureErrors = {
   denied:
     "Microphone access was denied. Allow it in your browser and try again.",
   unavailable:
@@ -84,7 +85,7 @@ const captureErrors = {
 
 const quiet: InputLevels = { microphone: 0, shared: 0, warning: null };
 
-function LevelMeter({
+export function LevelMeter({
   label,
   value,
   testing,
@@ -133,7 +134,7 @@ function LevelMeter({
   );
 }
 
-function CheckInstructions({ shared }: { shared: boolean }) {
+export function CheckInstructions({ shared }: { shared: boolean }) {
   const t = useMessages(companionMessages);
   const heading = useRef<HTMLHeadingElement>(null);
   const [remaining, setRemaining] = useState(AUDIO_CHECK_SECONDS);
@@ -211,9 +212,7 @@ export function RecordingCapture({
   const paused = phase === "paused";
   const stopping = phase === "stopping";
   const [source, setSource] = useState<CaptureSource>("microphone");
-  const canShare =
-    typeof navigator.mediaDevices?.getDisplayMedia === "function";
-  const hintId = useId();
+  const [microphoneId, setMicrophoneId] = useState("");
   const [levels, setLevels] = useState(quiet);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [reason, setReason] = useState<"limit" | "interrupted">();
@@ -313,6 +312,7 @@ export function RecordingCapture({
     const options: CaptureOptions = {
       maxSeconds: MAX_CAPTURE_SECONDS,
       source,
+      ...(microphoneId ? { microphoneId } : {}),
       signal: controller.signal,
       onLevels: (next) => {
         if (current()) setLevels(next);
@@ -469,61 +469,26 @@ export function RecordingCapture({
               { minutes: MAX_CAPTURE_SECONDS / 60 },
             )}
           </p>
-          <fieldset className="min-w-0" disabled={starting}>
-            <legend className="mb-2 text-sm font-semibold">
-              {t("Audio sources")}
-            </legend>
-            {audioSources.map((choice) => {
-              if (choice.source !== "microphone" && !canShare) return null;
-              const selected = source === choice.source;
-              return (
-                <div
-                  key={choice.source}
-                  className="recording-source"
-                  data-selected={selected}
-                >
-                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
-                    <choice.icon
-                      className="size-4 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">{t(choice.label)}</span>
-                    <input
-                      type="radio"
-                      name="recording-source"
-                      value={choice.source}
-                      className="size-4 shrink-0 accent-primary"
-                      checked={selected}
-                      aria-describedby={
-                        selected && choice.hint ? hintId : undefined
-                      }
-                      onChange={() => {
-                        setSource(choice.source);
-                        setConsent(false);
-                        setCheckExpired(false);
-                        setError(null);
-                      }}
-                    />
-                  </label>
-                  {selected && choice.hint && (
-                    <p
-                      id={hintId}
-                      className="recording-source-hint max-w-prose text-sm text-muted-foreground"
-                    >
-                      {t(choice.hint)}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-            {!canShare && (
-              <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-                {t(
-                  "This browser cannot share tab or system audio. You can still record your microphone.",
-                )}
-              </p>
-            )}
-          </fieldset>
+          <AudioSourcePicker
+            source={source}
+            disabled={starting}
+            onChange={(next) => {
+              setSource(next);
+              setConsent(false);
+              setCheckExpired(false);
+              setError(null);
+            }}
+          />
+          <MicrophonePicker
+            value={microphoneId}
+            disabled={starting}
+            onChange={(id) => {
+              setMicrophoneId(id);
+              setConsent(false);
+              setCheckExpired(false);
+              setError(null);
+            }}
+          />
           <label className="flex items-start gap-3 text-sm">
             <input
               type="checkbox"
@@ -753,5 +718,141 @@ export function RecordingCapture({
         </div>
       )}
     </section>
+  );
+}
+
+export function AudioSourcePicker({
+  source,
+  onChange,
+  disabled,
+}: {
+  source: CaptureSource;
+  onChange: (value: CaptureSource) => void;
+  disabled: boolean;
+}) {
+  const t = useMessages(companionMessages);
+  const canShare =
+    typeof navigator.mediaDevices?.getDisplayMedia === "function";
+  const hintId = useId();
+  return (
+    <fieldset className="min-w-0" disabled={disabled}>
+      <legend className="mb-2 text-sm font-semibold">
+        {t("Audio sources")}
+      </legend>
+      {audioSources.map((choice) => {
+        if (choice.source !== "microphone" && !canShare) return null;
+        const selected = source === choice.source;
+        return (
+          <div
+            key={choice.source}
+            className="recording-source"
+            data-selected={selected}
+          >
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+              <choice.icon
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span className="flex-1">{t(choice.label)}</span>
+              <input
+                type="radio"
+                name="recording-source"
+                value={choice.source}
+                className="size-4 shrink-0 accent-primary"
+                checked={selected}
+                aria-describedby={selected && choice.hint ? hintId : undefined}
+                onChange={() => {
+                  onChange(choice.source);
+                }}
+              />
+            </label>
+            {selected && choice.hint && (
+              <p
+                id={hintId}
+                className="recording-source-hint max-w-prose text-sm text-muted-foreground"
+              >
+                {t(choice.hint)}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      {!canShare && (
+        <p className="mt-2 max-w-prose text-sm text-muted-foreground">
+          {t(
+            "This browser cannot share tab or system audio. You can still record your microphone.",
+          )}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+export function MicrophonePicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  disabled: boolean;
+}) {
+  const t = useMessages(meetingMessages);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    let serial = 0;
+    const refresh = async () => {
+      const current = ++serial;
+      try {
+        const list = await media.enumerateDevices();
+        if (current === serial)
+          setDevices(
+            list.filter(
+              (device) =>
+                device.kind === "audioinput" &&
+                device.deviceId &&
+                device.deviceId !== "default",
+            ),
+          );
+      } catch {
+        // Device names are optional. Users can still grant access on start.
+      }
+    };
+    void refresh();
+    media.addEventListener?.("devicechange", refresh);
+    return () => {
+      serial++;
+      media.removeEventListener?.("devicechange", refresh);
+    };
+  }, []);
+  const missing = value && !devices.some((device) => device.deviceId === value);
+  return (
+    <label className="block min-w-0 text-sm font-medium">
+      {t("micInput")}
+      <select
+        className="mt-2 block min-h-10 w-full min-w-0 truncate rounded-md border bg-background px-3 text-sm font-normal"
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        disabled={disabled}
+      >
+        <option value="">{t("defaultMic")}</option>
+        {missing && (
+          <option value={value} disabled>
+            {t("missingMic")}
+          </option>
+        )}
+        {devices.map((device, index) => (
+          <option key={device.deviceId} value={device.deviceId}>
+            {device.label || t("device", { number: index + 1 })}
+          </option>
+        ))}
+      </select>
+      {(!devices.length || missing) && (
+        <span className="mt-1 block text-xs font-normal text-muted-foreground">
+          {t(missing ? "changeMic" : "deviceHint")}
+        </span>
+      )}
+    </label>
   );
 }

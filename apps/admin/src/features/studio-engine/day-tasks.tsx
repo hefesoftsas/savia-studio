@@ -14,6 +14,7 @@ import { collectionCapabilities } from "./collection-capabilities";
 import { getStudioRuntime } from "./runtime";
 import { OperationError, OperationPager, TaskPanel } from "./operations";
 import { writePluginRoute } from "./plugin-route";
+import { DayMeetingTasks } from "./day-meeting-tasks";
 
 const messages = {
   complete: [
@@ -63,6 +64,7 @@ export function DayTasks({ objects }: { objects: TaskSource[] }) {
   return (
     <>
       <TaskPanel status={status} onStatusChange={setStatus} />
+      <DayMeetingTasks status={status} />
       {sources.map((source) => (
         <PluginTasks
           key={source.name + ":" + status}

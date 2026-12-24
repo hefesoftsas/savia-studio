@@ -1092,7 +1092,10 @@ it("downloads original chunks as a ZIP without loading inline audio", async () =
   );
   expect(requested.some((path) => path.includes("/audio?"))).toBe(false);
   expect(screen.queryByText("Full audio")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Play full audio" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Play meeting" })).toBeVisible();
+  expect(
+    screen.getByRole("slider", { name: "Playback position" }),
+  ).toBeVisible();
   expect(document.querySelector("audio")).toBeNull();
 });
 
@@ -1652,7 +1655,7 @@ it("renames a session from its detail header", async () => {
         const body = (await request.json()) as { name: string };
         name = body.name;
         patched.push({ path, method: "PATCH", body });
-        return Response.json({ ...session("one"), name });
+        return Response.json({ id: "one", name });
       }
       return Response.json({ ...session("one"), name });
     },

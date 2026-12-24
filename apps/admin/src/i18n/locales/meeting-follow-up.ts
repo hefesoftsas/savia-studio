@@ -1,0 +1,96 @@
+export const meetingFollowUpMessages = {
+  "Meeting follow-up": [
+    "Seguimiento de la reunión",
+    "Meeting follow-up",
+    "Acompanhamento da reunião",
+  ],
+  "Meeting markers": [
+    "Marcas de la reunión",
+    "Meeting markers",
+    "Marcações da reunião",
+  ],
+  Note: ["Nota", "Note", "Nota"],
+  "Task marker": ["Marca de tarea", "Task marker", "Marcação de tarefa"],
+  Decision: ["Decisión", "Decision", "Decisão"],
+  "Play from %{time}": [
+    "Reproducir desde %{time}",
+    "Play from %{time}",
+    "Reproduzir a partir de %{time}",
+  ],
+  "Suggested actions": [
+    "Acciones sugeridas",
+    "Suggested actions",
+    "Ações sugeridas",
+  ],
+  "Review as task": [
+    "Revisar como tarea",
+    "Review as task",
+    "Revisar como tarefa",
+  ],
+  "Review private task": [
+    "Revisar tarea privada",
+    "Review private task",
+    "Revisar tarefa privada",
+  ],
+  "Only you can see this task in My Day.": [
+    "Solo tú puedes ver esta tarea en Mi día.",
+    "Only you can see this task in My Day.",
+    "Só você pode ver esta tarefa no Meu dia.",
+  ],
+  "Task title": ["Título de la tarea", "Task title", "Título da tarefa"],
+  "Due date (optional)": [
+    "Fecha límite (opcional)",
+    "Due date (optional)",
+    "Prazo (opcional)",
+  ],
+  "Create task": ["Crear tarea", "Create task", "Criar tarefa"],
+  Cancel: ["Cancelar", "Cancel", "Cancelar"],
+  "Creating task…": ["Creando tarea…", "Creating task…", "Criando tarefa…"],
+  "Private meeting tasks": [
+    "Tareas privadas de reuniones",
+    "Private meeting tasks",
+    "Tarefas privadas de reuniões",
+  ],
+  "Meeting tasks": [
+    "Tareas de reuniones",
+    "Meeting tasks",
+    "Tarefas de reuniões",
+  ],
+  "Task created": ["Tarea creada", "Task created", "Tarefa criada"],
+  "Mark as complete": [
+    "Marcar como completada",
+    "Mark as complete",
+    "Marcar como concluída",
+  ],
+  "Reopen task": ["Reabrir tarea", "Reopen task", "Reabrir tarefa"],
+  Completed: ["Completada", "Completed", "Concluída"],
+  Pending: ["Pendiente", "Pending", "Pendente"],
+  Overdue: ["Vencida", "Overdue", "Atrasada"],
+  "Open meeting": ["Abrir reunión", "Open meeting", "Abrir reunião"],
+  "Loading meeting tasks…": [
+    "Cargando tareas de reuniones…",
+    "Loading meeting tasks…",
+    "Carregando tarefas de reuniões…",
+  ],
+  "No meeting tasks match this filter.": [
+    "No hay tareas de reuniones para este filtro.",
+    "No meeting tasks match this filter.",
+    "Nenhuma tarefa de reunião corresponde a este filtro.",
+  ],
+  "Load more meeting tasks": [
+    "Cargar más tareas de reuniones",
+    "Load more meeting tasks",
+    "Carregar mais tarefas de reuniões",
+  ],
+  "Could not load meeting tasks.": [
+    "No se pudieron cargar las tareas de reuniones.",
+    "Could not load meeting tasks.",
+    "Não foi possível carregar as tarefas de reuniões.",
+  ],
+  Retry: ["Reintentar", "Retry", "Tentar novamente"],
+  "Could not save the task. Try again.": [
+    "No se pudo guardar la tarea. Inténtalo de nuevo.",
+    "Could not save the task. Try again.",
+    "Não foi possível salvar a tarefa. Tente novamente.",
+  ],
+} as const;

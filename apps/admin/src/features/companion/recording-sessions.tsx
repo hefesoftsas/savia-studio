@@ -15,10 +15,15 @@ import type {
   RecordingTextProvider,
   RecordingTranscriptionProvider,
 } from "./client";
+import { MeetingFollowUp } from "./meeting-follow-up";
+import { MeetingPlayer } from "./meeting-player";
+import { MeetingRecovery } from "./meeting-recovery";
+import { audioEnd } from "./meeting-save";
+import { meetingMessages } from "@/i18n/locales/meeting";
 import { RecordingSummaryProvider } from "./recording-summary-provider";
 import { sessionTime, TranscriptReview } from "./transcript-review";
 import { downloadRecordingFile } from "./recording-files";
-import { isReadAccessDenied } from "@/queries/read-state";
+import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import {
   getSessionGeneration,
   useSessionGeneration,
@@ -58,7 +63,20 @@ export const TRANSCRIPT_LANGUAGES = [
 ] as const;
 const languageName = (code: string) =>
   TRANSCRIPT_LANGUAGES.find((item) => item.code === code)?.name ?? code;
-export function RecordingSessions({ api }: { api: ApiClient }) {
+export function RecordingSessions({
+  api,
+  requestId,
+  activeId,
+  onReturnToMeeting,
+  onSessionChange,
+}: {
+  api: ApiClient;
+  requestId?: string;
+  activeId?: string;
+  onReturnToMeeting?: () => void;
+  onSessionChange?: (id?: string) => void;
+}) {
+  const m = useMessages(meetingMessages);
   const sessionGeneration = useSessionGeneration();
   const client = useMemo(
     () => new CompanionSessionsClient(api),
@@ -160,6 +178,21 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
     try {
       const result = await client.list(next);
       if (!isCurrent()) return;
+      if (
+        !next &&
+        requestId &&
+        !result.sessions.some((row) => row.id === requestId)
+      ) {
+        try {
+          const linked = await client.get(requestId);
+          if (!isCurrent()) return;
+          result.sessions.unshift(linked);
+        } catch (error) {
+          if (!isCurrent()) return;
+          if (!isReadMissing(error)) throw error;
+          setError(true);
+        }
+      }
       // Keep changes that completed after this request started.
       const currentRows = result.sessions.flatMap((item) => {
         const change = requestScope.changes.get(item.id);
@@ -183,11 +216,12 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
             }
           : {
               sessions: currentRows,
-              selected: currentRows.some(
-                (item) => item.id === previous.selected,
-              )
-                ? previous.selected
-                : (currentRows[0]?.id ?? null),
+              selected:
+                requestId && currentRows.some((row) => row.id === requestId)
+                  ? requestId
+                  : currentRows.some((item) => item.id === previous.selected)
+                    ? previous.selected
+                    : (currentRows[0]?.id ?? null),
             },
       );
       requestScope.changes.clear();
@@ -214,10 +248,21 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
       generation.current++;
     };
   }, [client]);
+  useEffect(() => {
+    if (!requestId || !hasCurrentScope || requestId === selected) return;
+    if (sessions.some((item) => item.id === requestId))
+      setList((current) => ({ ...current, selected: requestId }));
+    else void load();
+  }, [requestId]);
+  const chooseSession = (id: string) => {
+    setError(false);
+    setList((previous) => ({ ...previous, selected: id }));
+    onSessionChange?.(id);
+  };
   const session = sessions.find((item) => item.id === selected);
   return (
     <div className="recording-session-container mx-auto max-w-6xl px-4 py-6 md:px-8">
-      <header className="mb-6 flex items-start justify-between gap-4">
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
             {t("Recording sessions")}
@@ -254,27 +299,51 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
             {t("No recording sessions yet")}
           </h2>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {t(
-              "Record in Companion desktop and choose Upload to Savia. Your session will appear here.",
+            {onReturnToMeeting ? (
+              <Button variant="outline" onClick={onReturnToMeeting}>
+                {m("title")}
+              </Button>
+            ) : (
+              t(
+                "Record in Companion desktop and choose Upload to Savia. Your session will appear here.",
+              )
             )}
           </p>
         </div>
       ) : (
         <div className="recording-session-layout border-t pt-6">
-          <nav aria-label={t("Recording sessions")}>
-            <ul className="space-y-1">
+          <nav className="min-w-0" aria-label={t("Recording sessions")}>
+            {sessions.length > 0 && (
+              <select
+                className="recording-session-select w-full min-w-0 truncate rounded-md border bg-background p-2 text-sm"
+                value={selected ?? ""}
+                aria-label={m("chooseSession")}
+                onChange={(event) => chooseSession(event.currentTarget.value)}
+              >
+                {!selected && (
+                  <option value="" disabled>
+                    {m("chooseSession")}
+                  </option>
+                )}
+                {sessions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {formatDate(item.createdAt)} ·{" "}
+                    {t(
+                      item.state === "uploading"
+                        ? "Upload incomplete"
+                        : "Ready to review",
+                    )}
+                  </option>
+                ))}
+              </select>
+            )}
+            <ul className="recording-session-rows space-y-1">
               {sessions.map((item) => (
                 <li key={item.id}>
                   <button
                     className={`w-full rounded-md px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-ring ${selected === item.id ? "bg-muted" : "hover:bg-muted/50"}`}
                     aria-current={selected === item.id ? "true" : undefined}
-                    onClick={() => {
-                      setError(false);
-                      setList((previous) => ({
-                        ...previous,
-                        selected: item.id,
-                      }));
-                    }}
+                    onClick={() => chooseSession(item.id)}
                   >
                     <span className="block break-words font-medium">
                       {item.name}
@@ -286,7 +355,10 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
                       {formatDate(item.createdAt)}
                     </time>
                     <span className="mt-1 block text-sm text-muted-foreground">
-                      {sessionTime(item.durationSeconds ?? 0)} ·{" "}
+                      {sessionTime(
+                        item.durationSeconds ?? audioEnd(item.chunks),
+                      )}{" "}
+                      ·{" "}
                       {t(
                         item.state === "uploading"
                           ? "Upload incomplete"
@@ -312,9 +384,21 @@ export function RecordingSessions({ api }: { api: ApiClient }) {
               key={session.id}
               initial={session}
               client={client}
+              onReturn={activeId === session.id ? onReturnToMeeting : undefined}
+              onRecovered={(updated) =>
+                setList((previous) => ({
+                  ...previous,
+                  sessions: previous.sessions.map((row) =>
+                    row.id === updated.id ? updated : row,
+                  ),
+                }))
+              }
               onReadDenied={handleDetailDenied}
               onRenamed={publishChange}
-              onDeleted={(id) => publishChange(id, null)}
+              onDeleted={(id) => {
+                publishChange(id, null);
+                if (requestId === id) onSessionChange?.();
+              }}
             />
           )}
         </div>
@@ -328,7 +412,11 @@ function SessionDetail({
   onReadDenied,
   onRenamed,
   onDeleted,
+  onReturn,
+  onRecovered,
 }: {
+  onReturn?: () => void;
+  onRecovered: (updated: RecordingSession) => void;
   initial: RecordingSession;
   client: CompanionSessionsClient;
   onReadDenied: () => void;
@@ -338,6 +426,8 @@ function SessionDetail({
   const t = useMessages(companionMessages);
   const locale = useAppLocale();
   const [session, setSession] = useState(initial);
+  const m = useMessages(meetingMessages);
+  const [seek, setSeek] = useState<{ seconds: number; request: number }>();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false),
     [retry, setRetry] = useState(false);
@@ -382,6 +472,68 @@ function SessionDetail({
     setTranscriptionProviderExplicit(savedProvider === "companion-runner");
   }, [session.job.transcriptionProvider]);
   const running = active(session);
+  const [requestedRun, setRequestedRun] = useState<string | null>(null);
+  const advancing =
+    session.webSource && running && requestedRun === session.job.runId
+      ? requestedRun
+      : null;
+  // Progress is opt-in, including after navigating back to an interrupted job.
+  // Only request another step once the previous response has been confirmed.
+  useEffect(() => {
+    if (!advancing) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    const advance = async () => {
+      try {
+        const progress = await client.advanceMeeting(
+          session.id,
+          advancing,
+          signal,
+        );
+        if (signal.aborted) return;
+        if (progress.runId !== advancing)
+          throw new Error("Unexpected meeting run");
+        if (
+          ["queued", "transcribing", "summarizing"].includes(progress.status)
+        ) {
+          detailRevision.current++;
+          setSession((current) =>
+            current.job.runId === advancing && active(current)
+              ? {
+                  ...current,
+                  job: {
+                    ...current.job,
+                    status: progress.status,
+                    completedChunks: progress.completedChunks,
+                    totalChunks: progress.totalChunks,
+                  },
+                }
+              : current,
+          );
+          timer = setTimeout(() => void advance(), progress.busy ? 5000 : 300);
+          return;
+        }
+        // The progress response never carries transcript text. Read it once
+        // through the private detail permission when processing finishes.
+        const latest = await client.get(session.id, signal);
+        if (signal.aborted) return;
+        detailRevision.current++;
+        setSession(latest);
+        setRequestedRun(null);
+      } catch (error) {
+        if (signal.aborted) return;
+        setRequestedRun(null);
+        if (isReadAccessDenied(error)) onReadDenied();
+        else setError(true);
+      }
+    };
+    timer = setTimeout(() => void advance(), 0);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [advancing, client, session.id, onReadDenied]);
   const hasTranscript = Object.values(session.job.transcripts).some((item) =>
     item.text.trim(),
   );
@@ -440,6 +592,7 @@ function SessionDetail({
   async function run(cancel: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
+    if (cancel) setRequestedRun(null);
     setBusy(true);
     setError(false);
     try {
@@ -458,6 +611,8 @@ function SessionDetail({
       if (mounted.current) {
         detailRevision.current++;
         setSession(next);
+        if (!cancel && next.webSource && next.job.runId && active(next))
+          setRequestedRun(next.job.runId);
       }
     } catch {
       if (mounted.current) setError(true);
@@ -499,7 +654,10 @@ function SessionDetail({
       onRenamed(next.id, next.name);
       if (mounted.current) {
         detailRevision.current++;
-        setSession(next);
+        // Upload-scoped responses deliberately omit private review data.
+        setSession((current) =>
+          current?.id === next.id ? { ...current, name: next.name } : current,
+        );
         setDraftName(next.name);
         setEditing(false);
       }
@@ -619,7 +777,7 @@ function SessionDetail({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy || savingName || deleting}
+                disabled={busy || savingName || deleting || Boolean(onReturn)}
                 onClick={() => {
                   setDeleteError(false);
                   setDeleteOpen(true);
@@ -674,12 +832,44 @@ function SessionDetail({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {session.webSource && session.state === "uploading" && (
+        <MeetingRecovery
+          session={session}
+          client={client}
+          onReturn={onReturn}
+          onRecovered={(next) => {
+            detailRevision.current++;
+            setSession(next);
+            onRecovered(next);
+          }}
+        />
+      )}
+      {session.recovered && (
+        <p className="mt-4 text-sm text-muted-foreground">{m("partial")}</p>
+      )}
       <SessionPlayer
         key={session.id}
+        seek={seek}
         session={session}
         client={client}
         previewing={Boolean(preview)}
       />
+      {session.webSource && session.state === "ready" && (
+        <MeetingFollowUp
+          session={session}
+          client={client}
+          onTasksChange={(tasks) => {
+            detailRevision.current++;
+            setSession((current) => ({ ...current, tasks }));
+          }}
+          onSeek={(seconds) =>
+            setSeek((previous) => ({
+              seconds,
+              request: (previous?.request ?? 0) + 1,
+            }))
+          }
+        />
+      )}
       <Dialog
         open={Boolean(preview)}
         onOpenChange={(open) => {
@@ -735,8 +925,22 @@ function SessionDetail({
               value={session.job.completedChunks}
             />
             <p className="mt-2 text-sm text-muted-foreground">
-              {t("You can close this page. Processing continues in Savia.")}
+              {session.webSource
+                ? m(advancing ? "processing" : "resumeHint")
+                : t("You can close this page. Processing continues in Savia.")}
             </p>
+            {session.webSource && !advancing && session.job.runId && (
+              <Button
+                className="me-2 mt-4"
+                disabled={busy}
+                onClick={() => {
+                  setError(false);
+                  setRequestedRun(session.job.runId ?? null);
+                }}
+              >
+                {m("resume")}
+              </Button>
+            )}
             <Button
               className="mt-4"
               variant="outline"
@@ -788,7 +992,12 @@ function SessionDetail({
                   ))}
                 </select>
               </label>
-              {needsTranscription && (
+              {session.webSource && (
+                <p className="max-w-prose text-sm text-muted-foreground">
+                  {m("provider")}
+                </p>
+              )}
+              {needsTranscription && !session.webSource && (
                 <RecordingSummaryProvider
                   label="Transcription provider"
                   value={transcriptionProvider}
@@ -800,11 +1009,13 @@ function SessionDetail({
                   disabled={busy}
                 />
               )}
-              <RecordingSummaryProvider
-                value={provider}
-                onChange={setProvider}
-                disabled={busy}
-              />
+              {!session.webSource && (
+                <RecordingSummaryProvider
+                  value={provider}
+                  onChange={setProvider}
+                  disabled={busy}
+                />
+              )}
               {switchLanguage && (
                 <>
                   <p className="text-sm text-muted-foreground">
@@ -844,7 +1055,7 @@ function SessionDetail({
               </Button>
             </div>
           )}
-        {session.state === "uploading" && (
+        {session.state === "uploading" && !session.webSource && (
           <p className="mt-3 text-sm text-muted-foreground">
             {t(
               "Finish uploading this session from Companion before processing.",
@@ -879,20 +1090,21 @@ function SessionDetail({
                       </div>
                     ),
                 )}
-                {session.job.summary.actions.length > 0 && (
-                  <div>
-                    <h4 className="font-medium">{t("Action items")}</h4>
-                    <ul className="mt-2 list-disc space-y-2 pl-5">
-                      {session.job.summary.actions.map((item, index) => (
-                        <li key={index}>
-                          {item.description}
-                          {item.owner && ` — ${item.owner}`}
-                          {item.dueDate && ` · ${item.dueDate}`}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                {!session.webSource &&
+                  session.job.summary.actions.length > 0 && (
+                    <div>
+                      <h4 className="font-medium">{t("Action items")}</h4>
+                      <ul className="mt-2 list-disc space-y-2 pl-5">
+                        {session.job.summary.actions.map((item, index) => (
+                          <li key={index}>
+                            {item.description}
+                            {item.owner && ` — ${item.owner}`}
+                            {item.dueDate && ` · ${item.dueDate}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
               </div>
             )}
             {savedTranscripts > 0 && (
@@ -949,7 +1161,9 @@ function SessionPlayer({
   session,
   client,
   previewing,
+  seek,
 }: {
+  seek?: { seconds: number; request: number };
   session: RecordingSession;
   client: CompanionSessionsClient;
   previewing: boolean;
@@ -1134,16 +1348,31 @@ function SessionPlayer({
   const pauseSlaves = () => {
     for (const slave of slavesRef.current) slave?.pause();
   };
+  // Native HTML audio cannot reliably seek across chained Ogg links.
+  const useTimeline =
+    session.state === "ready" &&
+    session.chunks.every((chunk) => chunk.format === "ogg") &&
+    (session.webSource || session.chunks.length > sources.length);
   const combinedReady =
+    !useTimeline &&
     session.state === "ready" &&
     sources.length > 1 &&
     sources.every(fullEligible);
   const playableSources =
-    session.state === "ready" && !combinedReady
+    session.state === "ready" && !combinedReady && !useTimeline
       ? sources.map((source) => ({ source, segmented: !fullEligible(source) }))
       : [];
   return (
     <div className="mt-5 space-y-3">
+      {useTimeline && (
+        <MeetingPlayer
+          key={session.id}
+          client={client}
+          session={session}
+          seek={seek}
+          previewing={previewing}
+        />
+      )}
       {combinedReady && (
         <div className="space-y-2">
           <p className="text-sm font-medium">{t("Combined call")}</p>
