@@ -101,6 +101,51 @@ test("public MCP rejects missing and invalid bearer credentials with OAuth disco
   }
 });
 
+test("a slow OAuth script prevents early form submission without waiting for artwork", async ({
+  page,
+}) => {
+  const ui = Promise.withResolvers();
+  const animation = Promise.withResolvers();
+  const posts = [];
+  const delay = (gate) => async (route) => {
+    await gate.promise;
+    await route.continue();
+  };
+  await page.route("**/api/auth/oauth-ui.js", delay(ui));
+  await page.route("**/login/lottie-light.min.js", delay(animation));
+  await page.route("**/api/auth/sign-in**", async (route) => {
+    posts.push(new URL(route.request().url()).pathname);
+    await route.fulfill({
+      status: 401,
+      json: { message: "Check your credentials" },
+    });
+  });
+  try {
+    await page.goto("/api/auth/login", { waitUntil: "commit" });
+    const login = page.locator('[data-oauth-form="sign-in"]');
+    const submit = login.getByRole("button", {
+      name: "Continuar",
+      exact: true,
+    });
+    const password = login.getByLabel("Contraseña", { exact: true });
+    await expect(submit).toBeDisabled();
+    await login
+      .getByLabel("Correo electrónico", { exact: true })
+      .fill("demo@example.test");
+    await password.fill("synthetic-login-input");
+    await password.press("Enter");
+    expect(posts).toEqual([]);
+    ui.resolve();
+    await expect(submit).toBeEnabled();
+    await password.press("Enter");
+    await expect.poll(() => posts).toEqual(["/api/auth/sign-in/email"]);
+    await expect(submit).toBeEnabled();
+  } finally {
+    ui.resolve();
+    animation.resolve();
+  }
+});
+
 test("browser login, MFA and consent produce tools, collection reads and scoped refresh tokens", async ({
   page,
   request,
