@@ -18,7 +18,10 @@ import {
   createPluginAuthoringService,
   type AuthoringStreamEvent,
 } from "../src/assistant/plugin-authoring";
-import { applyRunnerEdits } from "../src/assistant/plugin-runner-edits";
+import {
+  applyRunnerChecks,
+  applyRunnerEdits,
+} from "../src/assistant/plugin-runner-edits";
 
 const files = {
   "entry.tsx":
@@ -415,6 +418,256 @@ describe("Companion Runner plugin authoring", () => {
         "preview.json": fixture,
       },
     });
+  });
+
+  it("rejects malformed values before constructing a preview plan", () => {
+    const target = {
+      path: "entry.tsx",
+      generateChecks: true as const,
+      testTargets: [
+        { testId: "open", tag: "button" },
+        { testId: "list", tag: "table" },
+      ],
+    };
+    for (const value of ["-1", "2.5", "1e2", "1001", " 2", "", "00"]) {
+      expect(() =>
+        applyRunnerChecks(files, target, {
+          message: "Bad",
+          checks: [
+            {
+              name: "Rows",
+              steps: [
+                { action: "click", testId: "open", value: "" },
+                { action: "expectRowCount", testId: "list", value },
+              ],
+            },
+          ],
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("generates bounded filter checks through the real Runner adapter", async () => {
+    const source =
+      'export function Tasks() { return <><button data-testid="open">Open</button><button data-testid="all">All</button><table data-testid="tasks-table" /></>; }';
+    const original = {
+      ...files,
+      "entry.tsx": source,
+      "preview.json": JSON.stringify({
+        collections: {
+          example_tasks: [
+            { title: "Oak", status: "Open" },
+            { title: "Elm", status: "Done" },
+          ],
+        },
+        settings: {},
+        checks: [
+          {
+            name: "Original",
+            steps: [{ action: "expectText", testId: "open", text: "Open" }],
+          },
+        ],
+      }),
+    };
+    const checks = [
+      {
+        name: "Open tasks",
+        steps: [
+          { action: "click", testId: "open" },
+          { action: "expectRowCount", testId: "tasks-table", count: 1 },
+        ],
+      },
+      {
+        name: "All tasks",
+        steps: [
+          { action: "click", testId: "all" },
+          { action: "expectRowCount", testId: "tasks-table", count: 2 },
+        ],
+      },
+    ];
+    const { events, execute } = await runRunner(
+      [
+        {
+          message: "Invalid target",
+          checks: [
+            {
+              name: "Bad",
+              steps: [
+                { action: "click", testId: "missing", value: "" },
+                { action: "expectRowCount", testId: "tasks-table", value: "1" },
+              ],
+            },
+          ],
+        },
+        {
+          message: "Added filter checks",
+          checks: checks.map((check) => ({
+            ...check,
+            steps: check.steps.map(({ action, testId, count }) => ({
+              action,
+              testId,
+              value: String(count ?? ""),
+            })),
+          })),
+        },
+      ],
+      {
+        files: original,
+        runnerEdit: {
+          path: "src/Tasks.tsx",
+          generateChecks: true,
+          testTargets: [
+            { testId: "open", tag: "button" },
+            { testId: "all", tag: "button" },
+            { testId: "tasks-table", tag: "table" },
+          ],
+        },
+      },
+    );
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(execute.mock.calls[0]?.[0])).toContain("tasks-table");
+    const result = events.at(-1);
+    expect(result).toMatchObject({
+      type: "result",
+      message: "Added filter checks",
+    });
+    if (result?.type !== "result") throw new Error("Expected a result");
+    expect(result.files["entry.tsx"]).toBe(original["entry.tsx"]);
+    expect(result.files["store.json"]).toBe(original["store.json"]);
+    expect(result.files["savia-extension.json"]).toBe(
+      original["savia-extension.json"],
+    );
+    expect(JSON.parse(result.files["preview.json"])).toEqual({
+      ...JSON.parse(original["preview.json"]),
+      checks: [...JSON.parse(original["preview.json"]).checks, ...checks],
+    });
+  });
+
+  it("repairs retained Tasks source while locking generated checks and fixtures", async () => {
+    const source =
+      'import { Button } from "@savia/plugin-ui"; export const Tasks = () => <><button data-testid="open">Open</button><table data-testid="tasks-table">broken</table></>;';
+    const preview = JSON.stringify({
+      collections: { example_tasks: [{ title: "Oak", status: "Open" }] },
+      settings: {},
+      checks: [
+        {
+          name: "Filter open",
+          steps: [
+            { action: "click", testId: "open" },
+            { action: "expectRowCount", testId: "tasks-table", count: 1 },
+          ],
+        },
+      ],
+    });
+    const { events, execute } = await runRunner(
+      [
+        {
+          message: "Weaken check",
+          edits: [
+            { file: "preview.json", find: '"count":1', replace: '"count":0' },
+          ],
+        },
+        {
+          message: "Fix table",
+          edits: [{ file: "entry.tsx", find: "broken", replace: "fixed" }],
+        },
+      ],
+      {
+        files: { ...files, "entry.tsx": source, "preview.json": preview },
+        runnerEdit: { path: "src/Tasks.tsx", repairPreview: true },
+      },
+    );
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)).toMatchObject({
+      type: "result",
+      files: {
+        ...files,
+        "entry.tsx": source.replace("broken", "fixed"),
+        "preview.json": preview,
+      },
+    });
+  });
+
+  it("rejects changes outside generated checks and protects repair source IDs", () => {
+    const target = {
+      path: "entry.tsx",
+      generateChecks: true,
+      testTargets: [{ testId: "open", tag: "button" }],
+    } as PluginRunnerEdit;
+    expect(() =>
+      applyRunnerChecks(files, target, { message: "Bad", checks: [], files }),
+    ).toThrow();
+    expect(() =>
+      applyRunnerChecks(files, target, {
+        message: "Bad",
+        checks: [
+          {
+            name: "No assertion",
+            steps: [{ action: "click", testId: "open", value: "" }],
+          },
+        ],
+      }),
+    ).toThrow(/assertion/);
+    const original = {
+      ...files,
+      "entry.tsx": 'export const item = <button data-testid="open" />;',
+      "preview.json": JSON.stringify({
+        collections: {},
+        settings: {},
+        checks: [
+          {
+            name: "Open",
+            steps: [
+              { action: "click", testId: "open" },
+              { action: "expectText", testId: "status", text: "Open" },
+            ],
+          },
+        ],
+      }),
+    };
+    for (const file of ["entry.tsx", "src/Tasks.tsx"]) {
+      const path = file === "entry.tsx" ? file : "src/Tasks.tsx";
+      expect(() =>
+        applyRunnerEdits(
+          original,
+          { path, repairPreview: true },
+          {
+            message: "Bad",
+            edits: [
+              { file: "entry.tsx", find: '"open"', replace: '"removed"' },
+            ],
+          },
+        ),
+      ).toThrow(/test IDs/);
+      expect(() =>
+        applyRunnerEdits(
+          original,
+          { path, repairPreview: true },
+          {
+            message: "Bad",
+            edits: [
+              { file: "store.json", find: "savia.store", replace: "other" },
+            ],
+          },
+        ),
+      ).toThrow();
+    }
+    expect(() =>
+      applyRunnerEdits(
+        original,
+        { path: "entry.tsx" },
+        {
+          message: "Bad",
+          edits: [
+            {
+              file: "preview.json",
+              find: '"text":"Open"',
+              replace: '"text":"Closed"',
+            },
+          ],
+        },
+      ),
+    ).toThrow(/weakened/);
   });
 
   it("repairs a rejected edit without applying the rejected round", async () => {

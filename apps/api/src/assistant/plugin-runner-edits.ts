@@ -3,6 +3,10 @@ import type {
   PluginAuthoringFiles,
   PluginRunnerEdit,
 } from "@savia/studio-shared/plugin-authoring";
+import {
+  appendPluginPreviewChecks,
+  pluginPreviewChecksSchema,
+} from "@savia/studio-shared/plugin-authoring";
 
 const fileSchema = z.enum([
   "entry.tsx",
@@ -28,6 +32,63 @@ export const runnerEditResultSchema = z
   })
   .strict();
 
+// Companion's configured structured-output endpoint does not accept nested
+// discriminated unions. Keep one strict wire shape and validate its decoded
+// form against the same preview schema used by the editor and runtime.
+export const runnerChecksResultSchema = z
+  .object({
+    message: z.string().min(1).max(2000),
+    checks: z
+      .array(
+        z
+          .object({
+            name: z.string().min(1).max(80),
+            steps: z
+              .array(
+                z
+                  .object({
+                    action: z.enum([
+                      "click",
+                      "fill",
+                      "expectText",
+                      "expectRowCount",
+                    ]),
+                    testId: z.string().min(1).max(64),
+                    value: z.string().max(160),
+                  })
+                  .strict(),
+              )
+              .min(1)
+              .max(8),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(8),
+  })
+  .strict();
+
+function decodeRunnerChecks(
+  input: z.infer<typeof runnerChecksResultSchema>["checks"],
+) {
+  const decoded = input.map((check) => ({
+    name: check.name,
+    steps: check.steps.map(({ action, testId, value }) => {
+      if (action === "click" && value === "") return { action, testId };
+      if (action === "fill") return { action, testId, value };
+      if (action === "expectText") return { action, testId, text: value };
+      if (action === "expectRowCount" && /^(0|[1-9][0-9]{0,3})$/.test(value))
+        return { action, testId, count: Number(value) };
+      throw new Error(
+        "Use an empty value for clicks and a decimal row count for table checks.",
+      );
+    }),
+  }));
+  const parsed = pluginPreviewChecksSchema.safeParse(decoded);
+  if (!parsed.success) throw new Error("Return valid, bounded preview steps.");
+  return parsed.data;
+}
+
 const bytes = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length;
 
@@ -43,6 +104,67 @@ export function oversizedRunnerFile(value: unknown): boolean {
 export const runnerFileLimitMessage =
   "A Companion Runner source file exceeds the 100 KiB authoring limit. Select a smaller source module.";
 
+export function applyRunnerChecks(
+  input: PluginAuthoringFiles,
+  target: PluginRunnerEdit,
+  value: unknown,
+): { message: string; files: PluginAuthoringFiles } {
+  const parsed = runnerChecksResultSchema.safeParse(value);
+  if (!target.generateChecks || !parsed.success || bytes(value) > 30 * 1024)
+    throw new Error("Return only a message and bounded declarative checks.");
+  const checks = decodeRunnerChecks(parsed.data.checks);
+  if (!target.testTargets) {
+    for (const check of checks)
+      for (const step of check.steps)
+        if (
+          !quotedTestId(step.testId).some((literal) =>
+            input["entry.tsx"].includes(literal),
+          )
+        )
+          throw new Error(
+            "Use test IDs present in the supplied source or provide preview test targets.",
+          );
+  }
+  return {
+    message: parsed.data.message,
+    files: {
+      ...input,
+      "preview.json": appendPluginPreviewChecks(
+        input["preview.json"],
+        checks,
+        target.testTargets,
+      ),
+    },
+  };
+}
+
+function quotedTestId(id: string) {
+  return [JSON.stringify(id), `'${id}'`, "`" + id + "`"];
+}
+
+function readChecks(preview: string) {
+  try {
+    const fixture: unknown = JSON.parse(preview);
+    if (fixture && typeof fixture === "object" && "checks" in fixture) {
+      const parsed = pluginPreviewChecksSchema.safeParse(fixture.checks);
+      if (parsed.success) return parsed.data;
+    }
+  } catch {
+    // An incomplete draft can still be repaired by a focused edit.
+  }
+  return [];
+}
+
+function preserveChecks(before: string, after: string) {
+  const original = readChecks(before);
+  const updated = readChecks(after);
+  if (
+    JSON.stringify(original) !==
+    JSON.stringify(updated.slice(0, original.length))
+  )
+    throw new Error("Existing preview checks cannot be removed or weakened.");
+}
+
 // Leave space for the completion envelope and JSON escaping in the Runner's
 // 64 KiB result. The full reconstructed files never travel in the job result.
 export function applyRunnerEdits(
@@ -50,6 +172,8 @@ export function applyRunnerEdits(
   target: PluginRunnerEdit,
   value: unknown,
 ): { message: string; files: PluginAuthoringFiles } {
+  if (target.generateChecks)
+    throw new Error("Check generation cannot edit source or fixture files.");
   const parsed = runnerEditResultSchema.safeParse(value);
   if (!parsed.success || bytes(value) > 30 * 1024)
     throw new Error(
@@ -60,9 +184,9 @@ export function applyRunnerEdits(
     Array<{ start: number; end: number; replace: string }>
   >();
   for (const edit of parsed.data.edits) {
-    if (target.repairPreview && edit.file === "preview.json")
+    if (target.repairPreview && edit.file !== "entry.tsx")
       throw new Error(
-        "Keep the original preview.json and its checks unchanged during repair.",
+        "Keep the original preview.json and other files unchanged during repair.",
       );
     if (target.path.startsWith("src/") && edit.file !== "entry.tsx")
       throw new Error(
@@ -92,6 +216,26 @@ export function applyRunnerEdits(
         range.replace +
         content.slice(range.end);
     files[file] = content;
+  }
+  if (changes.has("preview.json"))
+    preserveChecks(input["preview.json"], files["preview.json"]);
+  if (changes.has("entry.tsx")) {
+    const checks = readChecks(input["preview.json"]);
+    const ids = new Set(
+      checks.flatMap((check) => check.steps.map((step) => step.testId)),
+    );
+    for (const id of ids) {
+      // Preserve identifiers present in the selected module, including quoted
+      // IDs in retained modules. Runtime verification checks behavior itself.
+      const quoted = quotedTestId(id);
+      if (
+        quoted.some((literal) => input["entry.tsx"].includes(literal)) &&
+        !quoted.some((literal) => files["entry.tsx"].includes(literal))
+      )
+        throw new Error(
+          "Source edits must preserve the original preview test IDs.",
+        );
+    }
   }
   if (target.path.startsWith("src/"))
     validateRetainedModule(target.path, files["entry.tsx"]);

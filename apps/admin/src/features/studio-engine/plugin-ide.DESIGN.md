@@ -23,17 +23,25 @@ center pane. The author chooses whether to apply it. A status strip identifies
 an unaccepted proposal or a historical preview and offers a way back to the
 draft. On narrow screens it also links back to the relevant panel.
 
-**Visual** opens the preview with a text inspector. Keep one primary editor
+**Visual** opens the preview with a source-backed element inspector. Keep one primary editor
 selected in the navigation. At wide sizes, the inspector sits next to the
 plugin. On narrow screens it moves below the preview with a scrollable field
 area and the actions in view. A native selector provides keyboard access to
 the same static fields that can be picked in the frame. Indicate the owning
 source location, the renderer when different, and the combined draft diff.
 Invalid or missing selections must leave unrelated labels untouched.
+Expose text, style and structure controls only when the selected source
+supports them. The sidebar order follows the rendered siblings. Pair drag
+and drop with keyboard buttons, and keep test and discard actions visible.
+Offer responsive, desktop, tablet and mobile widths in the preview toolbar.
+The logical width is independent of the available pane width.
 
 Use a disposable worker for syntax analysis and a disposable annotated copy
 for selection. Keep the unmarked source and its exact ranges in Studio. The
-iframe exchanges opaque IDs, never editable paths or replacement code.
+iframe exchanges opaque selection IDs. The parent retains file paths and
+source ranges. Re-inspect after structural changes. A clean preview can
+report a bounded set of unique test IDs and tag names to generate checks.
+Require the author's explicit send, then verify proposed checks in isolation.
 Direct edits do not invoke a model. **Ask Runner** prepares the location in
 the composer and waits for an explicit send. **Try changes** leaves selection
 mode and compiles the clean proposal. The same proposal can be reviewed,
@@ -48,6 +56,10 @@ the failing step and preserves the original fixtures and checks.
 
 History loads summaries, then a single revision on demand. Each historical
 file opens the same inline comparison with the current draft on the left.
+The larger visual comparison puts the selected revision first and the chosen
+comparison target second. Both frames share a width control. The code tab
+in that comparison shows the same pair in the same order. Stack the frames
+when space is limited.
 Trying a version runs it in isolation. Restoration requires confirmation
 and keeps subsequent versions. The preview gate only accepts the current
 saved source. A tried proposal retains its preview when applied unchanged.

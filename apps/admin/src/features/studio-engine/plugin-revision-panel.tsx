@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
+  Columns2,
   Download,
   FileCode2,
   Play,
@@ -10,6 +11,8 @@ import {
 import type { PluginProjectRevision } from "@savia/studio-shared/plugin-projects";
 import { Button } from "@/components/ui/button";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
+import { PluginRevisionComparison } from "./plugin-revision-comparison";
+import { visualMessages } from "./plugin-visual-messages";
 import { pluginIdeMessages } from "./plugin-ide-messages";
 import { serializePluginProject, type IdeFiles } from "./plugin-ide-project";
 import {
@@ -43,6 +46,8 @@ export function PluginRevisionPanel({
   onRestore: (revision: HistoricalDraft) => Promise<void>;
 }) {
   const t = useMessages(pluginIdeMessages);
+  const visual = useMessages(visualMessages);
+  const [comparing, setComparing] = useState(false);
   const locale = intlLocale(useAppLocale());
   const [rows, setRows] = useState<PluginProjectRevision[]>([]);
   const [nextBefore, setNext] = useState<number | null>(null);
@@ -232,6 +237,16 @@ export function PluginRevisionPanel({
       {loading && (!rows.length || reading) && (
         <p role="status">{t("loadingRevision")}</p>
       )}
+      {selected && comparing && (
+        <PluginRevisionComparison
+          selected={selected}
+          files={files}
+          rows={rows}
+          service={service}
+          onClose={() => setComparing(false)}
+          loadMore={nextBefore !== null ? () => list(nextBefore) : undefined}
+        />
+      )}
       {selected ? (
         <div className="plugin-revision-details">
           <h4>{t("revisionNumber", { version: selected.version })}</h4>
@@ -248,6 +263,16 @@ export function PluginRevisionPanel({
           >
             <Play />
             {t("previewRevision")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={locked || loading}
+            onClick={() => setComparing(true)}
+          >
+            <Columns2 />
+            {visual("compareViews")}
           </Button>
           {!differs ? (
             <p>{t("sameRevision")}</p>

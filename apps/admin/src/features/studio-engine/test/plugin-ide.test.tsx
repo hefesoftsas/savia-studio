@@ -325,7 +325,9 @@ it.each(["saving", "activating"] as const)(
       />,
       { locale: "en" },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    });
     fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
     fireEvent.click(await screen.findByRole("button", { name: "Enable" }));
     expect(persist).toHaveBeenCalledExactlyOnceWith(
@@ -2337,5 +2339,120 @@ it("repairs a retained plugin from its source when the fixtures tab was active",
       }),
     }),
   );
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it("accepts test selectors only from the active preview and waits for an explicit Runner request", async () => {
+  const revisions = await setupVisualTests();
+  mocks.compile.mockResolvedValue({
+    entryJs: "compiled",
+    fixtures: { collections: {}, settings: {} },
+    store: {},
+  });
+  mocks.requestResponse.mockReturnValue(new Promise(() => {}));
+  render(
+    <PluginIde
+      tenantId={2}
+      initialFiles={{
+        ...visualFiles,
+        "preview.json": '{"collections":{},"settings":{}}',
+      }}
+      revisions={revisions}
+      onClose={vi.fn()}
+      onPublished={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Ejecutar vista previa" }),
+  );
+  const frame = (await screen.findByTitle(
+    "Vista previa del plugin",
+  )) as HTMLIFrameElement;
+  previewReady();
+  fireEvent.click(screen.getByRole("button", { name: /Pruebas.*1\/1/ }));
+  const selectors = [
+    { testId: "create", tag: "button" },
+    { testId: "tasks-table", tag: "table" },
+  ];
+  frameEvent(
+    frame,
+    { kind: "targets", targets: selectors },
+    "https://other.invalid",
+  );
+  frameEvent(frame, {
+    kind: "targets",
+    targets: selectors,
+    session: "previous",
+  });
+  frameEvent(frame, {
+    kind: "targets",
+    targets: [{ ...selectors[0], text: "untrusted value" }],
+  });
+  frameEvent(frame, { kind: "targets", targets: [selectors[0], selectors[0]] });
+  expect(
+    screen.queryByRole("button", { name: "Generar pruebas con Runner" }),
+  ).toBeNull();
+  frameEvent(frame, { kind: "targets", targets: selectors });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Generar pruebas con Runner" }),
+  );
+  expect(mocks.requestResponse).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Enviar a la IA" }));
+  await waitFor(() => expect(mocks.requestResponse).toHaveBeenCalledTimes(1));
+  expect(streamPayload()).toMatchObject({
+    provider: "companion-runner",
+    runnerEdit: {
+      path: "entry.tsx",
+      generateChecks: true,
+      testTargets: selectors,
+    },
+  });
+  expect(JSON.stringify(streamPayload())).not.toContain("untrusted value");
+  expect(revisions.commit).not.toHaveBeenCalled();
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it("revalidates each fixed viewport and ignores a check result from the old width", async () => {
+  await setupVisualTests();
+  render(
+    <PluginIde
+      tenantId={2}
+      initialFiles={visualFiles}
+      onClose={vi.fn()}
+      onPublished={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Ejecutar vista previa" }),
+  );
+  const previous = (await screen.findByTitle(
+    "Pruebas automáticas del plugin",
+  )) as HTMLIFrameElement;
+  const oldSession = previous.getAttribute("srcdoc");
+  previewReady();
+  fireEvent.click(screen.getByRole("button", { name: "Móvil · 390 px" }));
+  const next = (await screen.findByTitle(
+    "Pruebas automáticas del plugin",
+  )) as HTMLIFrameElement;
+  expect(next.getAttribute("srcdoc")).not.toBe(oldSession);
+  expect(next.style.width).toBe("390px");
+  previewReady();
+  frameEvent(next, {
+    kind: "check",
+    index: 0,
+    passed: true,
+    session: oldSession,
+  });
+  frameEvent(next, { kind: "check", index: 1, passed: true });
+  frameEvent(next, { kind: "ready" });
+  expect(
+    screen.getByRole("button", { name: "Publicar y activar en este espacio" }),
+  ).toBeDisabled();
+  frameEvent(next, { kind: "check", index: 0, passed: true });
+  frameEvent(next, { kind: "check", index: 1, passed: true });
+  frameEvent(next, { kind: "ready" });
+  expect(
+    screen.getByRole("button", { name: /Pruebas.*2\/2/ }),
+  ).toBeInTheDocument();
   expect(mocks.publish).not.toHaveBeenCalled();
 });
