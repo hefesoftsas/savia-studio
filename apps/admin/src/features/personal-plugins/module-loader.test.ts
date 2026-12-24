@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { loadWorkspaceModule } from "./module-loader";
 
-const release = { id: "custom.personal-pages", version: "2.1.0" };
+const release = { id: "custom.personal-pages", version: "2.5.0" };
 const manifest = {
   ...release,
   apiVersion: 1,
@@ -37,7 +37,7 @@ it("checks identity and imports before loading code and permits a fresh retry", 
   );
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenCalledWith(
-    "/workspace-modules/custom.personal-pages/2.1.0/manifest.json",
+    "/workspace-modules/custom.personal-pages/2.5.0/manifest.json",
     { redirect: "error", credentials: "same-origin" },
   );
 });
@@ -48,7 +48,7 @@ it("recovers a failed Office helper import without retrying the manifest", async
   const first = vi
     .spyOn(dependencies, name)
     .mockRejectedValueOnce(new TypeError("Network failure"));
-  const office = { id: "custom.personal-office-suite", version: "2.0.0" };
+  const office = { id: "custom.personal-office-suite", version: "2.1.0" };
   try {
     const module = await loadWorkspaceModule(office);
     expect(first).toHaveBeenCalledOnce();

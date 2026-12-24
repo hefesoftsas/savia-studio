@@ -1478,6 +1478,7 @@ export function PublicQuoteForm({
           <fieldset hidden={!lastStep} disabled={!lastStep}>
             <div
               ref={captchaElementRef}
+              role="group"
               aria-label={t("Verificación de seguridad")}
             />
           </fieldset>

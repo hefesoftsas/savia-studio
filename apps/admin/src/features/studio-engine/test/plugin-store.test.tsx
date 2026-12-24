@@ -463,9 +463,15 @@ it("updates an installed plugin when a newer ZIP is available", async () => {
   });
   renderStore({ onChanged: () => undefined });
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Actualizar Demo" }),
-  );
+  const updates = await screen.findByRole("button", {
+    name: "Actualizaciones (1)",
+  });
+  expect(updates).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(updates);
+  expect(updates).toHaveAttribute("aria-pressed", "true");
+  const action = screen.getByRole("button", { name: "Actualizar Demo" });
+  expect(action).toHaveTextContent("Actualizar");
+  fireEvent.click(action);
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith("/extensions/custom.demo/install", "POST"),
   );

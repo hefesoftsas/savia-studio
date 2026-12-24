@@ -344,7 +344,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
   for (const screen of screens) {
     const id = `custom.personal-${screen}`;
     const current = await env.DB.prepare(
-      "SELECT version,manifest,store_json,entry_js,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version='2.0.0'",
+      "SELECT version,manifest,store_json,entry_js,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version='2.1.0'",
     )
       .bind(tenant, id)
       .first<{
@@ -389,13 +389,13 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
     // provisioning writes have run. The D1 batch must restore the old install.
     await env.DB.prepare(
       `CREATE TRIGGER fail_personal_plugin_upgrade BEFORE UPDATE ON studio_extension_installations
-       WHEN OLD.version='1.0.0' AND NEW.version='2.0.0'
+       WHEN OLD.version='1.0.0' AND NEW.version='2.1.0'
        BEGIN SELECT RAISE(ABORT,'synthetic upgrade failure'); END`,
     ).run();
     const failedUpgrade = await request(`/extensions/${id}/install`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version: "2.0.0" }),
+      body: JSON.stringify({ version: "2.1.0" }),
     });
     expect(failedUpgrade.status).toBeGreaterThanOrEqual(400);
     expect(
@@ -411,7 +411,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
     const upgraded = await request(`/extensions/${id}/install`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version: "2.0.0" }),
+      body: JSON.stringify({ version: "2.1.0" }),
     });
     expect(upgraded.status, await upgraded.text()).toBe(200);
     expect(
@@ -420,7 +420,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
       )
         .bind(tenant, id)
         .first(),
-    ).toEqual({ version: "2.0.0", enabled: 1 });
+    ).toEqual({ version: "2.1.0", enabled: 1 });
 
     const disabled = await request(`/extensions/${id}`, {
       method: "PATCH",
@@ -444,7 +444,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
       format: "savia.extension",
       formatVersion: 1,
       id,
-      version: "2.0.0",
+      version: "2.1.0",
       label: screen,
       description: `Personal ${screen} screen`,
       labels: { en: screen },
@@ -471,7 +471,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
     const form = new FormData();
     form.set(
       "file",
-      new File([archive], `${id}-2.0.0.zip`, { type: "application/zip" }),
+      new File([archive], `${id}-2.1.0.zip`, { type: "application/zip" }),
     );
     const upload = await request("/plugin-store/upload", {
       method: "POST",
@@ -488,7 +488,7 @@ it("upgrades, disables, reinstalls and preserves personal data for each first-pa
       )
         .bind(tenant, id)
         .first(),
-    ).toEqual({ version: "2.0.0", enabled: 1 });
+    ).toEqual({ version: "2.1.0", enabled: 1 });
     expect(await persistedData()).toEqual(expectedData);
   }
 

@@ -212,6 +212,9 @@ test("counts the landing module, sidebar and dynamically shared libraries in the
       imports: ["react"],
     });
     files[directory + "screen.js"] = "export function createModule(){}";
+    const older = directory.replace("/2.0.0/", "/1.10.0/");
+    files[older + "manifest.json"] = files[directory + "manifest.json"];
+    files[older + "screen.js"] = "export function createLegacyModule(){}";
   }
   for (const [path, data] of Object.entries(files)) {
     await mkdir(join(root, path, ".."), { recursive: true });
@@ -220,6 +223,7 @@ test("counts the landing module, sidebar and dynamically shared libraries in the
   const report = await measureSpaBuild(root);
   const assets = report.authenticatedMyDay.assets.map((x) => x.name);
   assert.equal(assets.length, 7);
+  assert(!assets.some((name) => name.includes("/1.10.0/")));
   assert.equal(report.privateShell.requests, 2);
   assert.equal(report.officeHome.requests, 5);
   assert(

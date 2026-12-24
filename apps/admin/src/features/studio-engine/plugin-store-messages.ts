@@ -1,4 +1,10 @@
 export const pluginStoreMessages = {
+  Actualizaciones: ["Actualizaciones", "Updates", "Atualizações"],
+  "Actualizar y activar": [
+    "Actualizar y activar",
+    "Update and enable",
+    "Atualizar e ativar",
+  ],
   "No se pudieron cargar los ajustes.": [
     "No se pudieron cargar los ajustes.",
     "Unable to load settings.",

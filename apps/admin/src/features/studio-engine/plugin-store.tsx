@@ -823,6 +823,7 @@ function PluginCatalog({
       setSelectedIds([...validSelectedIds, ...unselectedFilteredIds]);
   }
 
+  const updateCount = grouped.filter(({ latest }) => hasUpdate(latest)).length;
   const filterCount = Number(analyticsOnly) + Number(statusFilter !== "all");
 
   function resetFilters() {
@@ -938,15 +939,15 @@ function PluginCatalog({
           </span>
         </header>
 
-        <div className="@container flex items-center gap-2 border-b px-4 py-3">
-          <div className="relative min-w-0 flex-1">
+        <div className="@container flex flex-wrap items-center gap-2 border-b px-4 py-3">
+          <div className="relative min-w-0 flex-1 basis-36">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
             />
             <Input
               type="search"
-              className="ps-9 pe-9"
+              className="min-h-11 ps-9 pe-11"
               aria-label={t("Buscar plugins")}
               placeholder={t("Buscar plugins")}
               title={t("Buscar por nombre, descripción o ID…")}
@@ -964,7 +965,7 @@ function PluginCatalog({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2 p-0"
+                className="absolute top-1/2 end-0 size-11 -translate-y-1/2 p-0"
                 aria-label={t("Limpiar búsqueda")}
                 onClick={() => setQuery("")}
               >
@@ -981,7 +982,7 @@ function PluginCatalog({
                     : filterT("title")
                 }
                 variant={filterCount ? "secondary" : "outline"}
-                className="shrink-0 gap-2"
+                className="min-h-11 min-w-11 shrink-0 gap-2"
               >
                 <SlidersHorizontal aria-hidden="true" />
                 <span className="@max-[24rem]:sr-only">{filterT("title")}</span>
@@ -1054,6 +1055,24 @@ function PluginCatalog({
               </SheetFooter>
             </SheetContent>
           </Sheet>
+          {!loading &&
+            (statusFilter === "updates" ||
+              (updateCount > 0 && !query.trim() && !analyticsOnly)) && (
+              <Button
+                type="button"
+                variant={statusFilter === "updates" ? "secondary" : "outline"}
+                className="min-h-11 gap-2 @max-[32rem]:w-full"
+                aria-pressed={statusFilter === "updates"}
+                onClick={() =>
+                  setStatusFilter(
+                    statusFilter === "updates" ? "all" : "updates",
+                  )
+                }
+              >
+                <ArrowUpCircle aria-hidden="true" />
+                {settingsT("Actualizaciones")} ({updateCount})
+              </Button>
+            )}
         </div>
 
         {!loading && grouped.length > 0 ? (
@@ -1265,6 +1284,9 @@ function PluginCatalog({
               );
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
+              const updateLabel = active
+                ? t("Actualizar")
+                : settingsT("Actualizar y activar");
               const installed = group.versions.find(
                 (version) => version.version === item.installed?.version,
               );
@@ -1284,11 +1306,7 @@ function PluginCatalog({
                 <article
                   key={group.id}
                   role="listitem"
-                  className={
-                    selected
-                      ? "relative flex items-start gap-2 bg-secondary/40 px-3"
-                      : "relative flex items-start gap-2 px-3"
-                  }
+                  className={`grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-3 @min-[48rem]:grid-cols-[auto_minmax(0,1fr)_auto] ${selected ? "bg-secondary/40" : ""}`}
                 >
                   <div className="flex h-16 items-center">
                     <Checkbox
@@ -1303,11 +1321,11 @@ function PluginCatalog({
                       }
                     />
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0">
                     <details className="group/row">
                       <summary
                         aria-label={moduleT("details", { label })}
-                        className={`${configurable ? (updateAvailable ? "pe-40" : "pe-28") : updateAvailable ? "pe-28" : active ? "pe-18" : "pe-10"} flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden`}
+                        className="flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
                       >
                         <ChevronDown
                           aria-hidden="true"
@@ -1531,34 +1549,26 @@ function PluginCatalog({
                         ) : null}
                       </div>
                     </details>
-                    {active && open ? (
-                      <div className="pt-3">
-                        <CustomPluginFrame
-                          pluginId={item.manifest.id}
-                          installationVersion={item.installed?.version}
-                          title={label}
-                        />
-                      </div>
-                    ) : null}
                   </div>
-                  <div className="absolute end-3 top-4 flex items-center gap-1">
+                  <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 pb-3 @min-[48rem]:col-span-1 @min-[48rem]:max-w-[30rem] @min-[48rem]:justify-end @min-[48rem]:pt-2.5">
                     {configurable && installed ? (
                       <Button
-                        size="icon"
+                        size="sm"
                         variant="ghost"
-                        className="size-8"
+                        className="min-h-11 max-w-full flex-auto whitespace-normal @min-[48rem]:flex-none"
                         title={settingsT("Ajustes del plugin")}
                         aria-label={settingsT("Configurar %{label}", { label })}
                         disabled={writesBlocked}
                         onClick={() => setOptionsItem(installed)}
                       >
                         <SlidersHorizontal aria-hidden="true" />
+                        {t("Configurar")}
                       </Button>
                     ) : null}
                     {!item.installed ? (
                       <Button
-                        size="icon"
-                        className="size-8 shrink-0"
+                        size="sm"
+                        className="min-h-11 max-w-full flex-auto whitespace-normal @min-[48rem]:flex-none"
                         disabled={writesBlocked}
                         onClick={() =>
                           item.declarations?.adminOptions?.length
@@ -1576,13 +1586,14 @@ function PluginCatalog({
                         })}
                       >
                         <Download aria-hidden="true" />
+                        {t("Instalar")}
                       </Button>
                     ) : (
                       <>
                         {updateAvailable ? (
                           <Button
-                            size="icon"
-                            className="size-8 shrink-0"
+                            size="sm"
+                            className="min-h-11 max-w-full flex-auto whitespace-normal @min-[48rem]:flex-none"
                             disabled={writesBlocked}
                             onClick={() =>
                               void run(() =>
@@ -1592,15 +1603,16 @@ function PluginCatalog({
                                 ),
                               )
                             }
-                            title={t("Actualizar")}
-                            aria-label={`${t("Actualizar")} ${label}`}
+                            title={updateLabel}
+                            aria-label={`${updateLabel} ${label}`}
                           >
                             <ArrowUpCircle aria-hidden="true" />
+                            {updateLabel}
                           </Button>
                         ) : null}
                         <Button
-                          size="icon"
-                          className="size-8 shrink-0"
+                          size="sm"
+                          className="min-h-11 max-w-full flex-auto whitespace-normal @min-[48rem]:flex-none"
                           variant="ghost"
                           disabled={writesBlocked}
                           onClick={() =>
@@ -1625,13 +1637,16 @@ function PluginCatalog({
                                 : "text-muted-foreground"
                             }
                           />
+                          {item.installed.enabled
+                            ? t("Desactivar")
+                            : t("Activar")}
                         </Button>
                       </>
                     )}
                     {active ? (
                       <Button
-                        size="icon"
-                        className="size-8 shrink-0"
+                        size="sm"
+                        className="min-h-11 max-w-full flex-auto whitespace-normal @min-[48rem]:flex-none"
                         variant="ghost"
                         onClick={() =>
                           hostPath
@@ -1650,9 +1665,19 @@ function PluginCatalog({
                         ) : (
                           <Eye aria-hidden="true" />
                         )}
+                        {open ? t("Ocultar") : t("Ver")}
                       </Button>
                     ) : null}
-                  </div>{" "}
+                  </div>
+                  {active && open ? (
+                    <div className="col-span-full min-w-0 pb-3">
+                      <CustomPluginFrame
+                        pluginId={item.manifest.id}
+                        installationVersion={item.installed?.version}
+                        title={label}
+                      />
+                    </div>
+                  ) : null}
                 </article>
               );
             })}

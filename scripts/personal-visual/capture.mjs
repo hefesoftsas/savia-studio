@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
+import { modules } from "../../apps/admin/scripts/personal-modules.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -393,14 +394,12 @@ async function installFixtures(
           "my-day": !certify || screen === "my-day",
           pages: !certify || screen === "pages",
           "companion-recordings": !certify || screen === "companion-recordings",
-          moduleVersions: certify
-            ? { [screen]: "2.0.0" }
-            : {
-                bookings: "2.0.0",
-                pages: "2.0.0",
-                "companion-recordings": "2.0.0",
-                "my-day": "2.0.0",
-              },
+          moduleVersions: Object.fromEntries(
+            (certify
+              ? [screen]
+              : ["bookings", "pages", "companion-recordings", "my-day"]
+            ).map((key) => [key, modules[key].version]),
+          ),
         },
       });
     } else if (path === "/v1/office-settings") {

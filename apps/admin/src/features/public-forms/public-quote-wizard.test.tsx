@@ -1469,11 +1469,16 @@ it("returns focus to the step indicator after navigation on a phone", async () =
     "Vehículo",
   );
   fireEvent.click(screen.getByRole("button", { name: "Siguiente paso" }));
-  await waitFor(() => expect(steps).toHaveFocus());
+  await waitFor(() =>
+    expect(steps.querySelector('[aria-current="step"]')).toHaveFocus(),
+  );
   expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
     "Solicitante y conductor",
   );
   fireEvent.click(screen.getByRole("button", { name: "Anterior" }));
+  await waitFor(() =>
+    expect(steps.querySelector('[aria-current="step"]')).toHaveFocus(),
+  );
   await waitFor(() =>
     expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
       "Vehículo",
