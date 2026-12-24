@@ -1743,8 +1743,8 @@
     font-size: 12px;
   }
   .records-table th {
-    font-size: 11px;
-    color: var(--muted-foreground);
+    font-size: 13px;
+    color: color-mix(in srgb, var(--foreground) 28%, var(--muted-foreground));
   }
   .stage-badge {
     font-size: 10px;

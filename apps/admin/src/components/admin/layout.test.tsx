@@ -21,6 +21,7 @@ import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import { STUDIO_TENANTS_CHANGED } from "@/features/studio/studio-tenants";
 import type { RealtimeChangeEvent } from "@/realtime/use-realtime";
 import { Layout } from "./layout";
+import * as workspace from "@/features/workspace-options/workspace-option-availability";
 
 vi.mock("ra-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ra-core")>();
@@ -515,6 +516,62 @@ describe("admin layout", () => {
       expect(
         screen.queryByRole("link", { name: "Volver a Savia" }),
       ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    [true, "/my-day"],
+    [false, "/account"],
+  ] as const)(
+    "uses an available phone destination when My Day is %s",
+    (enabled, destination) => {
+      const media = Object.assign(new EventTarget(), { matches: true });
+      const query = vi
+        .spyOn(window, "matchMedia")
+        .mockReturnValue(media as unknown as MediaQueryList);
+      const options = vi
+        .spyOn(workspace, "useWorkspaceOptionAvailability")
+        .mockReturnValue({
+          data: { "my-day": enabled } as NonNullable<
+            ReturnType<typeof workspace.useWorkspaceOptionAvailability>
+          >["data"],
+          requiresSignIn: false,
+          loading: false,
+        });
+      try {
+        render(
+          <MemoryRouter initialEntries={["/notifications"]}>
+            <Layout>
+              <RouteControls />
+            </Layout>
+          </MemoryRouter>,
+        );
+        const nav = screen.getByRole("navigation");
+        expect(nav).toHaveAccessibleName();
+        const link = nav.querySelector("a")!;
+        expect(link).toHaveAttribute("href", destination);
+        expect(link).toHaveAccessibleName();
+        expect(nav.querySelector("button")).toHaveAccessibleName();
+        const scroller = document.querySelector<HTMLElement>(
+          "[data-tour-content]",
+        )!;
+        scroller.scrollTop = 820;
+        fireEvent.click(link);
+        expect(screen.getByRole("status")).toHaveTextContent(destination);
+        expect(link).toHaveAttribute("aria-current", "page");
+        expect(scroller.scrollTop).toBe(0);
+        act(() => {
+          media.matches = false;
+          media.dispatchEvent(new Event("change"));
+        });
+        expect(screen.queryByRole("navigation")).toBeNull();
+        expect(
+          screen.getByRole("button", { name: "Mostrar u ocultar menú" }),
+        ).toBeVisible();
+      } finally {
+        options.mockRestore();
+        query.mockRestore();
+      }
     },
   );
 

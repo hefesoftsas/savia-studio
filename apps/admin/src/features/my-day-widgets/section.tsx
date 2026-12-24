@@ -32,7 +32,6 @@ import {
   Boxes,
   CalendarDays,
   GripVertical,
-  LayoutGrid,
   Plus,
   PlusCircle,
   RefreshCw,
@@ -40,7 +39,7 @@ import {
 } from "lucide-react";
 import type { ApiClient } from "@/api/api-client";
 import type { UserPreferencesClient } from "@/api/user-preferences-client";
-import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
+import { useMessages } from "@/i18n/core";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { Button } from "@/components/ui/button";
@@ -120,6 +119,7 @@ function SortableWidgetItem({
   children,
   disabled,
   expanded,
+  paired,
 }: {
   widget: MyDayWidget;
   children: (handleProps: {
@@ -128,6 +128,7 @@ function SortableWidgetItem({
   }) => React.ReactNode;
   disabled: boolean;
   expanded?: boolean;
+  paired: boolean;
 }) {
   const {
     attributes,
@@ -141,7 +142,7 @@ function SortableWidgetItem({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`min-w-0 ${expanded ? "@2xl/widgets:col-span-2 @5xl/widgets:col-span-3" : widgetSpanClass(widget)} ${isDragging ? "opacity-40" : ""}`}
+      className={`min-w-0 only:col-span-full ${paired ? "" : expanded ? "col-span-full" : widgetSpanClass(widget)} ${isDragging ? "opacity-40" : ""}`}
     >
       {children({
         attributes: attributes as unknown as Record<string, unknown>,
@@ -152,18 +153,18 @@ function SortableWidgetItem({
 }
 
 export function MyDayWidgetsSection({
+  heading,
   apiClient,
   userPreferences,
   personalIntegrations,
   agenda: agendaProp,
 }: {
+  heading?: React.ReactNode;
   apiClient?: ApiClient;
   userPreferences?: UserPreferencesClient;
   personalIntegrations?: PersonalIntegrationsLike & Partial<PersonalMailLike>;
   agenda?: AgendaState;
 }) {
-  const locale = useAppLocale();
-  const uiLocale = intlLocale(locale);
   const t = useMessages(widgetMessages);
   const [dialogOpen, setDialogOpen] = useState<boolean>();
   const {
@@ -203,8 +204,7 @@ export function MyDayWidgetsSection({
     [widgets, mail.connections.length],
   );
   const labels = useCollectionLabels(apiClient, widgets, readRevision);
-  // La página ya posee una instancia (header): reutilizarla evita duplicar
-  // /connections y /events x2 en el mismo ms.
+  // Share the page calendar so the header and cards use a single read.
   const fallbackAgenda = useMyDayAgenda(
     agendaProp ? undefined : personalIntegrations,
   );
@@ -275,33 +275,37 @@ export function MyDayWidgetsSection({
     );
   }
 
+  // Keep the two most common panels beside each other only when both fit.
+  // Preserve the saved ordering, and give week/month views the entire row.
+  const agendaAndTask =
+    visibleWidgets.length === 2 &&
+    visibleWidgets.some((widget) => widget.kind === "agenda") &&
+    visibleWidgets.some((widget) => widget.kind === "quick_task");
+  const dayAndTask = agendaAndTask && agenda.view === "day";
+  const grid = dayAndTask
+    ? visibleWidgets[0].kind === "agenda"
+      ? "@min-[41rem]/widgets:grid-cols-[1.4fr_minmax(19.5rem,1fr)]"
+      : "@min-[41rem]/widgets:grid-cols-[minmax(19.5rem,1fr)_1.4fr]"
+    : "@2xl/widgets:grid-cols-2 @5xl/widgets:grid-cols-3";
+
   return (
-    <section aria-label={t("My widgets")} className="@container/widgets mt-8">
+    <section aria-label={t("My widgets")} className="@container/widgets pt-4">
       <RemoteChangesNotice
         {...remoteLayout}
         disabled={saving || loading || refreshing}
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 ring-1 ring-primary/20">
-            <LayoutGrid className="size-4 text-primary" aria-hidden="true" />
-          </span>
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3 md:mb-5">
+        {heading ?? (
           <h2 className="text-xl font-semibold tracking-tight">
             {t("My dashboard")}
           </h2>
-          {!loading && visibleWidgets.length > 0 ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
-              {new Intl.NumberFormat(uiLocale).format(visibleWidgets.length)}
-            </span>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+        )}
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:[&>button]:flex-[1_1_auto]">
           {layout && !hasSystemWidget("agenda") && !loading ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               title={t("Show agenda")}
               disabled={layoutActionsDisabled || full}
               onClick={() =>
@@ -309,16 +313,15 @@ export function MyDayWidgetsSection({
               }
             >
               <CalendarDays aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Show agenda")}</span>
+              <span>{t("Show agenda")}</span>
             </Button>
           ) : null}
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             title={t("Refresh")}
-            disabled={loading || refreshing || saving}
+            disabled={loading || refreshing || saving || agenda.loading}
             onClick={() => {
               void agenda.refresh();
               void mail.refresh();
@@ -326,24 +329,27 @@ export function MyDayWidgetsSection({
             }}
           >
             <RefreshCw
-              className={loading || refreshing ? "animate-spin" : undefined}
+              className={
+                loading || refreshing || agenda.loading
+                  ? "animate-spin"
+                  : undefined
+              }
               aria-hidden="true"
             />
-            <span className="sr-only sm:not-sr-only">{t("Refresh")}</span>
+            <span>{t("Refresh")}</span>
           </Button>
           <Button
             type="button"
             size="sm"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            title={t("Add widget")}
+            title={t("Add to my day")}
             disabled={layoutActionsDisabled || full}
             onClick={() => setDialogOpen(true)}
           >
             <Plus aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Add widget")}</span>
+            <span>{t("Add to my day")}</span>
           </Button>
         </div>
-      </div>
+      </header>
       <ReadRefreshStatus
         refreshing={refreshing}
         error={readError}
@@ -378,7 +384,6 @@ export function MyDayWidgetsSection({
             </a>
             {mail.errors.length ? (
               <Button
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -386,9 +391,7 @@ export function MyDayWidgetsSection({
                 onClick={() => void mail.refresh()}
               >
                 <RefreshCw aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
-                  {t("Retry mail")}
-                </span>
+                <span>{t("Retry mail")}</span>
               </Button>
             ) : null}
           </div>
@@ -488,7 +491,6 @@ export function MyDayWidgetsSection({
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Button
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               type="button"
               variant="secondary"
               size="sm"
@@ -496,12 +498,9 @@ export function MyDayWidgetsSection({
               onClick={() => setDialogOpen(true)}
             >
               <Plus aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">
-                {t("Add your first widget")}
-              </span>
+              <span>{t("Add your first widget")}</span>
             </Button>
             <Button
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               type="button"
               variant="outline"
               size="sm"
@@ -511,7 +510,7 @@ export function MyDayWidgetsSection({
               }
             >
               <CalendarDays aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Show agenda")}</span>
+              <span>{t("Show agenda")}</span>
             </Button>
           </div>
         </div>
@@ -524,20 +523,28 @@ export function MyDayWidgetsSection({
           onDragCancel={handleDragCancel}
         >
           <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
-            <div className="grid items-start gap-4 @2xl/widgets:grid-cols-2 @5xl/widgets:grid-cols-3">
+            <div className={`grid items-start gap-4 ${grid}`}>
               {visibleWidgets.map((widget, index) => (
                 <SortableWidgetItem
                   key={widget.id}
                   widget={widget}
                   disabled={layoutActionsDisabled}
-                  expanded={widget.kind === "agenda" && agenda.view !== "day"}
+                  paired={dayAndTask}
+                  expanded={
+                    agenda.view !== "day" &&
+                    (widget.kind === "agenda" || agendaAndTask)
+                  }
                 >
                   {({ attributes, listeners }) => (
                     <WidgetCard
                       apiClient={apiClient}
                       widget={widget}
                       collectionLabel={collectionLabelFor(widget)}
-                      agenda={widget.kind === "agenda" ? { agenda } : undefined}
+                      agenda={
+                        widget.kind === "agenda"
+                          ? { agenda, showRefresh: false }
+                          : undefined
+                      }
                       quickTask={
                         widget.kind === "quick_task"
                           ? {
@@ -563,7 +570,7 @@ export function MyDayWidgetsSection({
                           aria-label={t("Drag widget %{title}", {
                             title: collectionLabelFor(widget),
                           })}
-                          className="flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing max-sm:size-11"
+                          className="flex size-11 shrink-0 touch-none cursor-grab items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing"
                           {...attributes}
                           {...listeners}
                         >
@@ -596,7 +603,6 @@ export function MyDayWidgetsSection({
       !hasSystemWidget("quick_task") ? (
         <div className="mt-4 flex justify-center">
           <Button
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             type="button"
             variant="ghost"
             size="sm"
@@ -606,9 +612,7 @@ export function MyDayWidgetsSection({
             }
           >
             <PlusCircle aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Add quick task creation")}
-            </span>
+            <span>{t("Add quick task creation")}</span>
           </Button>
         </div>
       ) : null}

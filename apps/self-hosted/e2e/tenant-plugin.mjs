@@ -177,9 +177,7 @@ export async function verifyTenantPlugin({
       await member
         .getByLabel("Código de autenticación", { exact: true })
         .fill(totp(await member.locator("[data-oauth-totp-uri]").innerText()));
-      await member
-        .getByRole("button", { name: "Activar MFA y continuar" })
-        .click();
+      await member.getByRole("button", { name: "Activar y continuar" }).click();
     }
     await member.getByRole("button", { name: "Autorizar acceso" }).click();
     await member.waitForURL(

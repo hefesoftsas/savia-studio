@@ -67,19 +67,13 @@ export const BulkExportButton = <T extends RaRecord>({
       role="button"
       variant="outline"
       size="sm"
-      className={cn(
-        "flex items-center gap-2 h-9",
-        icon && "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
-        className,
-      )}
+      className={cn("flex items-center gap-2 h-9", className)}
       aria-label={typeof label === "string" ? label : undefined}
       title={typeof label === "string" ? label : undefined}
       {...sanitizeRestProps(props)}
     >
       {icon}
-      <span className={icon ? "sr-only sm:not-sr-only" : undefined}>
-        {label}
-      </span>
+      <span>{label}</span>
     </Button>
   );
 };

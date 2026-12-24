@@ -158,7 +158,7 @@ describe("MyDayWidgetsSection", () => {
       />,
     );
     const retry = await screen.findByRole("button", { name: "Reintentar" });
-    const add = screen.getByRole("button", { name: "Agregar widget" });
+    const add = screen.getByRole("button", { name: "Agregar a mi día" });
     expect(add).toBeDisabled();
     expect(screen.queryByTestId("my-day-widgets-empty")).toBeNull();
 
@@ -303,8 +303,8 @@ describe("MyDayWidgetsSection", () => {
     });
     fireEvent.keyDown(contactOption, { key: "Enter" });
 
-    const kind = screen.getByRole("combobox", { name: "Tipo de widget" });
-    const add = screen.getByRole("button", { name: "Agregar widget" });
+    const kind = screen.getByRole("combobox", { name: "Mostrar como" });
+    const add = screen.getByRole("button", { name: "Agregar a mi día" });
     for (const [name, reason] of [
       [
         "Gráfica: barras por estado",

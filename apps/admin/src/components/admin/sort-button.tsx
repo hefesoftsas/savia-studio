@@ -17,12 +17,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { useMessages } from "@/i18n/core";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 
 type ButtonProps = React.ComponentProps<typeof Button>;
 
@@ -52,6 +48,7 @@ type ButtonProps = React.ComponentProps<typeof Button>;
 const SortButtonComponent = (props: SortButtonProps) => {
   const {
     fields,
+    compactLabel = false,
     label = "ra.sort.sort_by",
     icon = defaultIcon,
     resource: _resource,
@@ -62,7 +59,8 @@ const SortButtonComponent = (props: SortButtonProps) => {
   const { sort, setSort } = useListSortContext();
   const translate = useTranslate();
   const translateLabel = useTranslateLabel();
-  const isMobile = useIsMobile();
+  const compact = useIsMobile() || compactLabel;
+  const t = useMessages(shellUiMessages);
   const [open, setOpen] = React.useState(false);
 
   const handleChangeSort = (field: string) => {
@@ -92,41 +90,21 @@ const SortButtonComponent = (props: SortButtonProps) => {
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      {isMobile ? (
-        <TooltipProvider>
-          <Tooltip>
-            <DropdownMenuTrigger asChild>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className={cn("size-11", className)}
-                  aria-label={buttonLabel}
-                  {...rest}
-                >
-                  {icon}
-                </Button>
-              </TooltipTrigger>
-            </DropdownMenuTrigger>
-            <TooltipContent>
-              <p>{buttonLabel}</p>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      ) : (
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn("h-9", className)}
-            {...rest}
-          >
-            {icon}
-            <span className="ml-2">{buttonLabel}</span>
-            <ChevronDown className="ml-2 h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-      )}
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn("h-9", className)}
+          aria-label={compact ? buttonLabel : undefined}
+          {...rest}
+        >
+          {icon}
+          <span className={compact ? undefined : "md:ml-2"}>
+            {compact ? t("Sort") : buttonLabel}
+          </span>
+          {!compact && <ChevronDown className="ml-2 h-4 w-4" />}
+        </Button>
+      </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {fields.map((field) => (
           <DropdownMenuItem key={field} onClick={() => handleChangeSort(field)}>
@@ -152,10 +130,12 @@ const inverseOrder = (sort: string) => (sort === "ASC" ? "DESC" : "ASC");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const arePropsEqual = (prevProps: any, nextProps: any) =>
+  prevProps.compactLabel === nextProps.compactLabel &&
   shallowEqual(prevProps.fields, nextProps.fields);
 
 export interface SortButtonProps extends ButtonProps {
   fields: string[];
+  compactLabel?: boolean;
   icon?: React.ReactNode;
   label?: string;
   resource?: string;

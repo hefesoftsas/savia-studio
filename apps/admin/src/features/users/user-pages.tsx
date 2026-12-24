@@ -1,3 +1,6 @@
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
+import { useIsMobile } from "@/hooks/use-mobile";
+import "./user-directory.css";
 import "@/i18n/locales/administration";
 import {
   EmailVerificationField,
@@ -10,7 +13,13 @@ import {
 import { UserAccessRoles } from "./user-access-roles";
 import { useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   Ban,
   CircleAlert,
@@ -116,13 +125,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { IconButtonWithTooltip } from "@/components/admin/icon-button-with-tooltip";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const requiredField = required("ra.validation.required");
@@ -234,18 +236,15 @@ export function deleteUserErrorMessage(
  * in Spanish, matching the pessimistic pattern used elsewhere (tenants).
  */
 function UserDeleteButton({
-  iconOnly = false,
   label,
   redirectTo = "list",
 }: {
-  iconOnly?: boolean;
   label?: string;
   redirectTo?: "list" | false;
 }) {
   const translate = useTranslate();
   const t = useMessages(settingsMessages);
   const record = useRecordContext<UserRecord>();
-  const showLabelOnMobile = Boolean(record?.deletionPending && !iconOnly);
   const displayLabel = record?.deletionPending
     ? t("Reintentar eliminación")
     : (label ??
@@ -303,24 +302,16 @@ function UserDeleteButton({
       <Button
         type="button"
         variant="outline"
-        size={iconOnly ? "icon" : "default"}
         aria-label={displayLabel}
-        title={iconOnly ? displayLabel : undefined}
         disabled={isPending}
         onClick={(event) => {
           event.stopPropagation();
           setConfirmOpen(true);
         }}
-        className={`${showLabelOnMobile ? "max-sm:min-h-11" : "max-sm:size-11"} cursor-pointer hover:bg-destructive/10! text-destructive! border-destructive! focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40`}
+        className="cursor-pointer text-destructive hover:border-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:ring-destructive/40"
       >
         <Trash2 className="size-4" />
-        {iconOnly ? null : (
-          <span
-            className={showLabelOnMobile ? undefined : "sr-only sm:not-sr-only"}
-          >
-            {displayLabel}
-          </span>
-        )}
+        <span>{displayLabel}</span>
       </Button>
       <Confirm
         isOpen={confirmOpen}
@@ -349,25 +340,38 @@ function UserDeleteButton({
 }
 
 export function UserList() {
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const mobile = useIsMobile();
   const t = useMessages(settingsMessages);
   const translate = useTranslate();
   return (
-    <List
-      title={translate("savia.users.title", { _: "Usuarios" })}
-      sort={{ field: "displayName", order: "ASC" }}
-      filterDefaultValues={{ isActive: true }}
-      filters={userFilters(t)}
-      perPage={20}
-      queryOptions={{ retry: false }}
-      pagination={<ListPagination rowsPerPageOptions={[10, 20, 50, 100]} />}
-      actions={<UserListActions />}
-    >
-      <UserListContent />
-    </List>
+    <div className="user-directory" data-phone={mobile || undefined}>
+      <List
+        title={translate("savia.users.title", { _: "Usuarios" })}
+        sort={{ field: "displayName", order: "ASC" }}
+        filterDefaultValues={{ isActive: true }}
+        filters={userFilters(t)}
+        perPage={20}
+        queryOptions={{ retry: false }}
+        pagination={
+          <ListPagination
+            resultsRef={resultsRef}
+            rowsPerPageOptions={[10, 20, 50, 100]}
+          />
+        }
+        actions={<UserListActions />}
+      >
+        <UserListContent resultsRef={resultsRef} />
+      </List>
+    </div>
   );
 }
 
-function UserListContent() {
+function UserListContent({
+  resultsRef,
+}: {
+  resultsRef: RefObject<HTMLDivElement | null>;
+}) {
   const t = useMessages(settingsMessages);
   const { data, error, isPending, refetch } = useListContext<UserRecord>();
   const hasUsers = Array.isArray(data) && data.length > 0;
@@ -393,7 +397,7 @@ function UserListContent() {
   return (
     <>
       <TenantUserScope />
-      <UserTabbedTable />
+      <UserTabbedTable resultsRef={resultsRef} />
     </>
   );
 }
@@ -424,7 +428,7 @@ function TenantUserScope() {
   };
 
   return (
-    <>
+    <div className={platformCanEdit ? undefined : "user-directory-scope"}>
       <TenantUserCapacity
         tenantId={tenantId}
         platformCanEdit={platformCanEdit}
@@ -434,12 +438,12 @@ function TenantUserScope() {
           <p className="flex flex-wrap items-center gap-2 font-medium">
             {tenantName
               ? t("Users in %{name}", { name: tenantName })
-              : t("Tenant users")}
+              : t("Workspace users")}
             <IconButtonWithTooltip
               label={t(
-                "Este listado muestra únicamente las personas asignadas a este tenant.",
+                "Aquí solo aparecen las personas asignadas a este espacio de trabajo.",
               )}
-              className="size-11 p-0 sm:size-5"
+              className="size-11 p-0"
             >
               <Info className="size-3.5" aria-hidden="true" />
             </IconButtonWithTooltip>
@@ -448,14 +452,9 @@ function TenantUserScope() {
         <div className="flex flex-wrap gap-2">
           {tenantId > 0 && <TenantSignInSettingsLink tenantId={tenantId} />}
           {platformCanEdit && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={clearTenantScope}
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            >
+            <Button type="button" variant="outline" onClick={clearTenantScope}>
               <UsersRound aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">
+              <span>
                 {translate("savia.users.viewAllUsers", {
                   _: "Ver todos los usuarios",
                 })}
@@ -464,7 +463,7 @@ function TenantUserScope() {
           )}
         </div>
       </section>
-    </>
+    </div>
   );
 }
 
@@ -485,6 +484,8 @@ function useUserRealtimeScope() {
 }
 
 function UserListActions() {
+  const mobile = useIsMobile();
+  const t = useMessages(shellUiMessages);
   const translate = useTranslate();
   const queryClient = useQueryClient();
   const { platformCanEdit, subscription } = useUserRealtimeScope();
@@ -511,9 +512,10 @@ function UserListActions() {
     },
   });
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 [&_button]:max-sm:size-11 [&_a]:max-sm:min-h-11 [&_a]:max-sm:min-w-11">
+    <div className="flex flex-wrap items-center justify-end gap-2 max-md:grid max-md:w-full max-md:grid-cols-2 max-md:[&>a]:col-span-2">
       <SortButton
-        className="md:hidden"
+        compactLabel
+        className="user-directory-sort"
         fields={[
           "displayName",
           "email",
@@ -523,14 +525,16 @@ function UserListActions() {
         ]}
       />
       <ExportButton
-        iconOnly
-        label={translate("savia.users.exportExcel", {
-          _: "Exportar a Excel",
-        })}
+        label={
+          mobile
+            ? t("Export")
+            : translate("savia.users.exportExcel", {
+                _: "Exportar a Excel",
+              })
+        }
         icon={<MicrosoftExcel aria-hidden className="size-4" />}
       />
       <CreateButton
-        iconOnly
         variant="default"
         label={translate("savia.users.newUser", { _: "Nuevo usuario" })}
       />
@@ -538,8 +542,14 @@ function UserListActions() {
   );
 }
 
-function UserTabbedTable() {
+function UserTabbedTable({
+  resultsRef,
+}: {
+  resultsRef: RefObject<HTMLDivElement | null>;
+}) {
   const translate = useTranslate();
+  const mobile = useIsMobile();
+  const t = useMessages(settingsMessages);
   const { filterValues, setFilters, displayedFilters } =
     useListContext<UserRecord>();
   const statusView = getUserStatusView(filterValues.isActive);
@@ -555,19 +565,28 @@ function UserTabbedTable() {
 
   return (
     <Tabs
+      ref={resultsRef}
+      tabIndex={-1}
       value={statusView}
       onValueChange={(value) => setStatus(value as UserStatusView)}
       className="mb-4 gap-2"
     >
-      <TabsList className="group-data-[orientation=horizontal]/tabs:h-auto min-h-11 w-full flex-wrap justify-start overflow-visible [&>[role=tab]]:min-h-11">
+      <TabsList
+        data-mobile-grid=""
+        className="group-data-[orientation=horizontal]/tabs:h-auto min-h-11 w-full flex-wrap justify-start overflow-visible max-md:grid max-md:grid-cols-3 [&>[role=tab]]:min-h-11"
+      >
         <TabsTrigger value="active">
-          {translate("savia.users.tabs.active", { _: "Activos" })}
+          {mobile
+            ? t("Activos")
+            : translate("savia.users.tabs.active", { _: "Activos" })}
           <Badge variant="outline" className="hidden md:inline-flex">
             <Count filter={{ ...filtersWithoutStatus, isActive: true }} />
           </Badge>
         </TabsTrigger>
         <TabsTrigger value="inactive">
-          {translate("savia.users.tabs.inactive", { _: "Suspendidos" })}
+          {mobile
+            ? t("Inactivos")
+            : translate("savia.users.tabs.inactive", { _: "Suspendidos" })}
           <Badge variant="outline" className="hidden md:inline-flex">
             <Count filter={{ ...filtersWithoutStatus, isActive: false }} />
           </Badge>
@@ -598,6 +617,7 @@ function UserTable({ storeKey }: { storeKey: string }) {
   return (
     <DataTable<UserRecord>
       stackOnMobile
+      className="user-directory-table"
       storeKey={storeKey}
       bulkActionButtons={false}
       rowClick="show"
@@ -605,24 +625,36 @@ function UserTable({ storeKey }: { storeKey: string }) {
       <DataTable.Col
         source="displayName"
         label={translate("savia.users.fields.name", { _: "Usuario" })}
-        className="font-medium"
+        className="user-name font-medium"
       />
       <DataTable.Col
         source="email"
+        className="user-email stacked-table-subtitle"
         label={translate("savia.users.fields.email", { _: "Correo" })}
+        render={({ email }) => {
+          if (!email) return null;
+          const domain = email.lastIndexOf("@");
+          return domain < 0 ? (
+            email
+          ) : (
+            <>
+              {email.slice(0, domain)}
+              <wbr />
+              {email.slice(domain)}
+            </>
+          );
+        }}
       />
       <DataTable.Col
         source="platformAdmin"
         label={t("Acceso")}
-        className="md:max-lg:hidden"
-        headerClassName="md:max-lg:hidden"
+        className="user-access"
         render={(record) => <UserAccessSummary record={record as UserRecord} />}
       />
       <DataTable.Col
         source="twoFactorEnabled"
-        label="MFA"
-        className="md:max-xl:hidden"
-        headerClassName="md:max-xl:hidden"
+        label={t("Verificación en dos pasos")}
+        className="user-verification"
         render={(record) =>
           record.deletionPending ? (
             "—"
@@ -633,6 +665,7 @@ function UserTable({ storeKey }: { storeKey: string }) {
       />
       <DataTable.Col
         source="isActive"
+        className="user-status"
         label={translate("savia.users.fields.status", { _: "Estado" })}
         render={(record) => (
           <UserStatus
@@ -644,16 +677,19 @@ function UserTable({ storeKey }: { storeKey: string }) {
       <DataTable.Col
         label={translate("savia.tenants.table.actions", { _: "Acciones" })}
         disableSort
-        className="w-px whitespace-nowrap"
-        headerClassName="w-px text-right"
+        className="user-actions w-px"
+        headerClassName="text-right"
         render={(record) => (
           <div
-            className="flex flex-wrap justify-end gap-2 py-1 [&_button]:max-md:size-11 [&_a]:max-md:size-11"
+            className="flex justify-end gap-2 py-1 max-md:flex-wrap max-md:[&>*]:flex-1 max-md:[&>*]:px-2 max-[430px]:[&_svg]:hidden"
             onClick={(event) => event.stopPropagation()}
           >
-            <ShowButton iconOnly />
-            {!record.deletionPending && <EditButton iconOnly />}
-            <UserDeleteButton iconOnly redirectTo={false} />
+            <ShowButton />
+            {!record.deletionPending && <EditButton />}
+            <UserDeleteButton
+              label={translate("ra.action.delete")}
+              redirectTo={false}
+            />
           </div>
         )}
       />
@@ -786,13 +822,13 @@ const userSaveUnconfirmed =
 function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
   const { code, status } = asApiErrorLike(error);
   if (code === "TENANT_ACTIVE_USER_LIMIT_REACHED")
-    return "El tenant seleccionado alcanzó su límite de usuarios activos.";
+    return "El espacio de trabajo alcanzó su límite de usuarios activos.";
   if (
     code === "COMMERCIAL_MEMBERSHIP_REQUIRED" ||
     code === "COMMERCIAL_TENANT_REQUIRED" ||
     code === "TENANT_NOT_FOUND"
   )
-    return "Selecciona un tenant comercial activo y un rol.";
+    return "Selecciona un espacio de trabajo activo y un rol.";
   if (code === "PLATFORM_ADMIN_REQUIRES_REVOCATION")
     return "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.";
   if (
@@ -808,6 +844,7 @@ function userUpdateErrorMessage(error: unknown): keyof typeof settingsMessages {
 
 export function UserEdit() {
   const translate = useTranslate();
+  const [tab, setTab] = useState("identity");
   const { platformCanEdit, subscription } = useUserRealtimeScope();
   const [submissionError, setSubmissionError] = useState<UserSubmissionError>();
   return (
@@ -824,16 +861,24 @@ export function UserEdit() {
           }),
       }}
     >
-      <UserEditForm platformCanEdit={platformCanEdit}>
+      <UserEditForm
+        platformCanEdit={platformCanEdit}
+        editingAssignment={platformCanEdit && tab === "tenant"}
+      >
         <ResourceEditSync resource="users" subscription={subscription} />
         <UserSubmissionAlert error={submissionError} />
-        <Tabs defaultValue="identity" className="w-full gap-6">
+        <Tabs
+          value={platformCanEdit ? tab : "identity"}
+          onValueChange={setTab}
+          className="w-full gap-6"
+        >
           <div className="max-w-full overflow-x-auto">
             <TabsList
               aria-label={translate("savia.users.tabs.ariaLabel", {
                 _: "Configuración del usuario",
               })}
-              className="[&>[role=tab]]:min-h-11"
+              data-mobile-grid=""
+              className="group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:min-h-11 max-md:grid max-md:w-full max-md:grid-flow-col max-md:auto-cols-fr"
             >
               <TabsTrigger value="identity">
                 {translate("savia.users.tabs.identity", { _: "Identidad" })}
@@ -847,7 +892,7 @@ export function UserEdit() {
                   </TabsTrigger>
                   <TabsTrigger value="tenant">
                     {translate("savia.users.tabs.tenant", {
-                      _: "Tenant asignado",
+                      _: "Espacio asignado",
                     })}
                   </TabsTrigger>
                 </>
@@ -887,9 +932,11 @@ export function UserEdit() {
 
 function UserEditForm({
   platformCanEdit,
+  editingAssignment,
   children,
 }: {
   platformCanEdit: boolean;
+  editingAssignment: boolean;
   children: ReactNode;
 }) {
   const record = useRecordContext<UserRecord>();
@@ -905,7 +952,12 @@ function UserEditForm({
     <SimpleForm
       className="max-w-5xl gap-6"
       resetOptions={userEditResetOptions}
-      toolbar={<UserEditToolbar getChanges={getChanges} />}
+      toolbar={
+        <UserEditToolbar
+          getChanges={getChanges}
+          editingAssignment={editingAssignment}
+        />
+      }
       onSubmit={async (values: UserFormData) => {
         const changes = getChanges(values);
         if (Object.keys(changes).length > 0) return save?.(changes);
@@ -918,15 +970,30 @@ function UserEditForm({
 
 function UserEditToolbar({
   getChanges,
+  editingAssignment,
 }: {
   getChanges: (values: UserFormData) => UserFormData;
+  editingAssignment: boolean;
 }) {
   const values = useWatch<UserFormData>();
+  const t = useMessages(settingsMessages);
+  const hasChanges = Object.keys(getChanges(values)).length > 0;
+  // A transfer has its own action. Only offer to save unrelated profile edits.
+  if (editingAssignment && !hasChanges) {
+    return (
+      <div className="flex justify-end">
+        <CancelButton />
+      </div>
+    );
+  }
   return (
     <FormToolbar>
-      <div className="flex flex-row justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <CancelButton />
-        <SaveButton disabled={Object.keys(getChanges(values)).length === 0} />
+        <SaveButton
+          disabled={!hasChanges}
+          label={editingAssignment ? t("Save profile changes") : undefined}
+        />
       </div>
     </FormToolbar>
   );
@@ -968,13 +1035,11 @@ function UserEditActions() {
   const { record } = useEditContext<UserRecord>();
   if (record?.deletionPending) return null;
   return (
-    <div className="flex flex-wrap justify-end gap-2 [&_button]:max-sm:size-11 [&_a]:max-sm:min-h-11 [&_a]:max-sm:min-w-11">
+    <div className="flex flex-wrap justify-end gap-2">
       <ShowButton
-        iconOnly
         label={translate("savia.users.actions.showCard", { _: "Ver ficha" })}
       />
       <UserDeleteButton
-        iconOnly
         label={translate("savia.users.actions.delete", {
           _: "Eliminar usuario",
         })}
@@ -1011,13 +1076,11 @@ function UserShowActions() {
   const { record } = useShowContext<UserRecord>();
   if (record?.deletionPending) return null;
   return (
-    <div className="flex flex-wrap justify-end gap-2 [&_button]:max-sm:size-11 [&_a]:max-sm:min-h-11 [&_a]:max-sm:min-w-11">
+    <div className="flex flex-wrap justify-end gap-2">
       <EditButton
-        iconOnly
         label={translate("savia.users.editUser", { _: "Editar usuario" })}
       />
       <UserDeleteButton
-        iconOnly
         label={translate("savia.users.actions.delete", {
           _: "Eliminar usuario",
         })}
@@ -1051,6 +1114,11 @@ function UserShowContent() {
   const t = useMessages(settingsMessages);
   const { record } = useShowContext<UserRecord>();
   const translate = useTranslate();
+  const assignedName = useTenantName(
+    record?.deletionPending || record?.platformAdmin
+      ? undefined
+      : record?.memberships[0]?.tenantId,
+  );
   if (!record) return null;
   if (record.deletionPending)
     return <UserDeletionPending email={record.email} />;
@@ -1099,16 +1167,16 @@ function UserShowContent() {
       </UserSection>
       <UserSection
         title={translate("savia.users.sections.assignedTenant", {
-          _: "Tenant asignado",
+          _: "Espacio de trabajo asignado",
         })}
         description={translate("savia.users.sections.assignedRoleDesc", {
-          _: "El rol se aplica dentro del tenant asignado.",
+          _: "El rol se aplica dentro del espacio asignado.",
         })}
       >
         {record.memberships.length === 0 ? (
           <p className="text-sm text-muted-foreground md:col-span-2">
             {translate("savia.users.noTenantAssigned", {
-              _: "No tiene tenant asignado.",
+              _: "No tiene un espacio de trabajo asignado.",
             })}
           </p>
         ) : (
@@ -1117,7 +1185,10 @@ function UserShowContent() {
             .map((membership) => (
               <UserReadOnlyField
                 key={membership.id}
-                label={t("Tenant #%{value}", { value: membership.tenantId })}
+                label={
+                  assignedName ??
+                  t("Tenant #%{value}", { value: membership.tenantId })
+                }
                 value={tenantRoleName(membership.role, translate)}
               />
             ))
@@ -1126,7 +1197,7 @@ function UserShowContent() {
       <UserSection
         title={translate("savia.users.sections.security", { _: "Seguridad" })}
         description={translate("savia.users.sections.securityDesc", {
-          _: "La MFA se gestiona desde la cuenta del usuario; el administrador puede ver su estado.",
+          _: "Cada persona gestiona la verificación en dos pasos desde su cuenta. Los administradores pueden consultar su estado.",
         })}
       >
         <UserReadOnlyField
@@ -1196,6 +1267,7 @@ function UserInitialAccessFields({
   passwordError?: { message: string };
 }) {
   const translate = useTranslate();
+  const workspaceName = useTenantName(ownTenantId);
   const platformAdmin = useWatch({ name: "platformAdmin" });
   const { setError } = useFormContext<UserFormData>();
   useEffect(() => {
@@ -1214,11 +1286,16 @@ function UserInitialAccessFields({
       description={
         platformCanEdit
           ? translate("savia.users.sections.initialAccessDesc", {
-              _: "Asigna el tenant comercial del usuario o conviértelo en administrador de plataforma.",
+              _: "Selecciona un espacio de trabajo o concede acceso de administrador de plataforma.",
             })
-          : translate("savia.users.sections.tenantInitialAccessDesc", {
-              _: "El usuario se creará en tu tenant. Puedes elegir su rol dentro del tenant.",
-            })
+          : workspaceName
+            ? translate("savia.users.fields.fixedTenantHelper", {
+                name: workspaceName,
+                _: "Elige qué podrá hacer esta persona en %{name}.",
+              })
+            : translate("savia.users.sections.tenantInitialAccessDesc", {
+                _: "Elige qué podrá hacer esta persona en tu espacio de trabajo.",
+              })
       }
     >
       <TextInput
@@ -1234,7 +1311,7 @@ function UserInitialAccessFields({
         })}
         className="md:col-span-2"
       />
-      {platformCanEdit ? (
+      {platformCanEdit && (
         <>
           <BooleanInput
             source="platformAdmin"
@@ -1249,29 +1326,20 @@ function UserInitialAccessFields({
           {!platformAdmin && (
             <CommercialTenantInput
               label={translate("savia.users.fields.commercialTenant", {
-                _: "Tenant comercial",
+                _: "Espacio de trabajo",
               })}
             />
           )}
         </>
-      ) : (
-        <TextInput
-          source="tenantId"
-          type="number"
-          readOnly
-          label={translate("savia.users.fields.tenant", { _: "Tenant" })}
-          helperText={translate("savia.users.fields.fixedTenantHelper", {
-            id: ownTenantId,
-            _: `This user will be assigned to tenant #${ownTenantId}.`,
-          })}
-        />
       )}
       {(!platformCanEdit || !platformAdmin) && (
         <SelectInput
           source="agencyRole"
           label={translate("savia.users.fields.tenantRole", {
-            _: "Rol en el tenant",
+            _: "Rol principal",
           })}
+          className={platformCanEdit ? undefined : "md:col-span-2"}
+          validate={requiredField}
           choices={getTenantRoleChoices(translate)}
         />
       )}
@@ -1314,7 +1382,7 @@ function UserPlatformAccessFields() {
           >
             <AutocompleteInput
               label={translate("savia.users.fields.commercialTenantRemove", {
-                _: "Tenant comercial al retirar acceso global",
+                _: "Espacio de trabajo al retirar el acceso global",
               })}
               validate={requiredField}
             />
@@ -1410,12 +1478,12 @@ function TenantTransferPicker({
           aria-label={label}
           aria-expanded={open}
           disabled={disabled}
-          className="w-full min-w-0 justify-between gap-2 font-normal"
+          className="h-auto min-h-11 w-full min-w-0 justify-between gap-2 text-left font-normal whitespace-normal"
         >
-          <span className="truncate">
+          <span className="min-w-0 wrap-anywhere">
             {selected?.name ??
               translate("savia.users.fields.selectTenantPlaceholder", {
-                _: "Selecciona un tenant",
+                _: "Elige un espacio de trabajo",
               })}
           </span>
           <ChevronsUpDown className="size-4 opacity-50" aria-hidden="true" />
@@ -1426,6 +1494,7 @@ function TenantTransferPicker({
         className="w-(--radix-popover-trigger-width) p-0"
       >
         <Command
+          label={t("Search workspaces")}
           filter={(_id, search, keywords = []) => {
             const term = tenantSearchText(search);
             return keywords.some((value) => value.includes(term)) ? 1 : 0;
@@ -1491,6 +1560,9 @@ function UserMembershipEditor() {
   );
   const membership = record?.memberships[0];
   const assignedTenantId = membership ? String(membership.tenantId) : "";
+  const currentName = tenants.find(
+    (tenant) => String(tenant.id) === assignedTenantId,
+  )?.name;
   const savedRole =
     membership?.role === "agency_admin"
       ? "tenant_admin"
@@ -1576,7 +1648,7 @@ function UserMembershipEditor() {
     setAssignmentChanged(false);
     notify(
       translate("savia.users.notifications.tenantUpdated", {
-        _: "Asignación de tenant actualizada.",
+        _: "Se actualizó el espacio de trabajo asignado.",
       }),
       { type: "success" },
     );
@@ -1652,7 +1724,9 @@ function UserMembershipEditor() {
   };
 
   const roleChoices = getTenantRoleChoices(translate);
-  const tenantLabel = translate("savia.users.fields.tenant", { _: "Tenant" });
+  const tenantLabel = translate("savia.users.fields.tenant", {
+    _: "Espacio de trabajo",
+  });
   const resetAssignmentDraft = () => {
     setTenantId(assignedTenantId);
     setRole(savedRole);
@@ -1662,13 +1736,13 @@ function UserMembershipEditor() {
   return (
     <UserSection
       title={translate("savia.users.sections.assignedTenant", {
-        _: "Tenant asignado",
+        _: "Espacio de trabajo asignado",
       })}
       description={
         record.platformAdmin
           ? undefined
           : translate("savia.users.sections.assignedTenantDesc", {
-              _: "Cada usuario pertenece a un tenant. Usa la transferencia para cambiarlo sin dejarlo sin acceso.",
+              _: "Elige el espacio de destino y el rol que tendrá la persona. La transferencia reemplaza su acceso actual.",
             })
       }
     >
@@ -1678,13 +1752,14 @@ function UserMembershipEditor() {
             key={membership.id}
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2"
           >
-            <div className="text-sm">
-              <span className="font-medium">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-sm wrap-anywhere">
+              {currentName && (
+                <span className="font-medium">{currentName}</span>
+              )}
+              <span className="text-muted-foreground">
                 {t("Tenant #%{value}", { value: membership.tenantId })}
               </span>
-              <span className="ml-2 text-muted-foreground">
-                {tenantRoleName(membership.role, translate)}
-              </span>
+              <span>{tenantRoleName(membership.role, translate)}</span>
             </div>
           </div>
         ))}
@@ -1719,64 +1794,64 @@ function UserMembershipEditor() {
               </Button>
             </div>
           )}
-          <div className="grid gap-3 rounded-lg border p-3 md:col-span-2 md:grid-cols-[1fr_220px_auto] md:items-end">
-            <label className="grid gap-2 text-sm font-medium">
-              {tenantLabel}
-              {fixedTenant ? (
-                <span className="rounded-md border px-3 py-2 font-normal">
-                  {fixedTenant.name}
-                </span>
-              ) : (
-                <TenantTransferPicker
-                  label={tenantLabel}
-                  tenants={tenants}
-                  selected={selectedTenant}
-                  onSelect={setTenantId}
+          <div className="@container/assignment min-w-0 rounded-lg border p-3 md:col-span-2">
+            <div className="grid items-end gap-4 @min-[31rem]/assignment:grid-cols-2 @min-[48rem]/assignment:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                {tenantLabel}
+                {fixedTenant ? (
+                  <span className="rounded-md border px-3 py-2 font-normal">
+                    {fixedTenant.name}
+                  </span>
+                ) : (
+                  <TenantTransferPicker
+                    label={tenantLabel}
+                    tenants={tenants}
+                    selected={selectedTenant}
+                    onSelect={setTenantId}
+                    disabled={pending}
+                  />
+                )}
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                {translate("savia.users.fields.role", { _: "Rol" })}
+                <select
+                  className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base font-normal focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50 sm:text-sm"
+                  value={role}
                   disabled={pending}
-                />
-              )}
-            </label>
-            <label className="grid gap-2 text-sm font-medium">
-              {translate("savia.users.fields.role", { _: "Rol" })}
-              <Select
-                value={role}
-                disabled={pending}
-                onValueChange={(value) => {
-                  const choice = roleChoices.find(
-                    (candidate) => candidate.id === value,
-                  );
-                  if (choice) setRole(choice.id);
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
+                  onChange={(event) => {
+                    const choice = roleChoices.find(
+                      (candidate) => candidate.id === event.currentTarget.value,
+                    );
+                    if (choice) setRole(choice.id);
+                  }}
+                >
                   {roleChoices.map((choice) => (
-                    <SelectItem key={choice.id} value={choice.id}>
-                      {choice.name}
-                    </SelectItem>
+                    <option key={choice.id} value={choice.id}>
+                      {choice.id === "tenant_admin"
+                        ? t("Administrator")
+                        : choice.name}
+                    </option>
                   ))}
-                </SelectContent>
-              </Select>
-            </label>
-            <Button
-              type="button"
-              disabled={!canTransfer}
-              onClick={() => void transferMembership()}
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-            >
-              <Plus className="size-4" />
-              <span className="sr-only sm:not-sr-only">
-                {record.memberships.length
-                  ? translate("savia.users.actions.transfer", {
-                      _: "Transferir usuario",
-                    })
-                  : translate("savia.users.actions.assignTenant", {
-                      _: "Asignar tenant",
-                    })}
-              </span>
-            </Button>
+                </select>
+              </label>
+              <Button
+                type="button"
+                disabled={!canTransfer}
+                className="min-h-11 @min-[31rem]/assignment:col-span-2 @min-[48rem]/assignment:col-auto"
+                onClick={() => void transferMembership()}
+              >
+                <Plus className="size-4" />
+                <span>
+                  {record.memberships.length
+                    ? translate("savia.users.actions.transfer", {
+                        _: "Transferir usuario",
+                      })
+                    : translate("savia.users.actions.assignTenant", {
+                        _: "Asignar espacio",
+                      })}
+                </span>
+              </Button>
+            </div>
           </div>
         </>
       )}
@@ -1833,14 +1908,13 @@ function UserAccountActions({ record }: { record: UserRecord }) {
         _: "Acciones de cuenta",
       })}
       description={translate("savia.users.sections.accountActionsDesc", {
-        _: "Estas acciones no modifican la contraseña ni desactivan MFA de otra persona.",
+        _: "Estas acciones conservan la contraseña y la verificación en dos pasos.",
       })}
     >
       <div className="flex flex-wrap gap-2 md:col-span-2">
         <Button
           type="button"
           variant="outline"
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           disabled={pending !== null}
           onClick={() =>
             void run(
@@ -1853,7 +1927,7 @@ function UserAccountActions({ record }: { record: UserRecord }) {
           }
         >
           <KeyRound className="size-4" />
-          <span className="sr-only sm:not-sr-only">
+          <span>
             {translate("savia.users.actions.resendPassword", {
               _: "Reenviar contraseña",
             })}
@@ -1862,7 +1936,6 @@ function UserAccountActions({ record }: { record: UserRecord }) {
         <Button
           type="button"
           variant="outline"
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           disabled={pending !== null}
           onClick={() =>
             void run(
@@ -1875,7 +1948,7 @@ function UserAccountActions({ record }: { record: UserRecord }) {
           }
         >
           <LogOut className="size-4" />
-          <span className="sr-only sm:not-sr-only">
+          <span>
             {translate("savia.users.actions.revokeSessions", {
               _: "Cerrar sesiones",
             })}
@@ -1884,7 +1957,6 @@ function UserAccountActions({ record }: { record: UserRecord }) {
         <Button
           type="button"
           variant={suspended ? "outline" : "destructive"}
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           disabled={pending !== null}
           onClick={() =>
             void run(
@@ -1908,7 +1980,7 @@ function UserAccountActions({ record }: { record: UserRecord }) {
           ) : (
             <Ban className="size-4" />
           )}
-          <span className="sr-only sm:not-sr-only">
+          <span>
             {suspended
               ? translate("savia.users.actions.reactivate", {
                   _: "Reactivar usuario",
@@ -1951,7 +2023,7 @@ function UserReadOnlyField({
   value: ReactNode;
 }) {
   return (
-    <div>
+    <div className="min-w-0 wrap-anywhere">
       <dt className="text-sm text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-sm font-medium">{value ?? "—"}</dd>
     </div>
@@ -2029,7 +2101,7 @@ function getTenantRoleChoices(
     {
       id: "tenant_admin",
       name: translate("savia.users.roles.tenant_admin", {
-        _: "Administrador de tenant",
+        _: "Administrador del espacio de trabajo",
       }),
     },
     {

@@ -60,3 +60,13 @@
   min-block-size: 0;
   padding: 0;
 }
+
+@media (max-width: 767px), (pointer: coarse) {
+  :root
+    button.savia-plugin-button[data-savia-plugin-button][data-savia-plugin-button-inline] {
+    block-size: 44px;
+    min-block-size: 44px;
+    inline-size: 44px;
+    min-inline-size: 44px;
+  }
+}

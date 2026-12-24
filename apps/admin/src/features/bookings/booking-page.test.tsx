@@ -2420,7 +2420,8 @@ it("uses the saved time zone for reservations when settings have an unsaved time
     })),
   };
   mount(apiClient, 42, "/bookings?date=2025-03-09");
-  const timeZone = await screen.findByLabelText("IANA time zone");
+  const timeZone = await screen.findByLabelText("Time zone");
+  expect(timeZone).toHaveDisplayValue("New York");
   fireEvent.change(timeZone, { target: { value: "UTC" } });
   expect(timeZone).toHaveValue("UTC");
   fireEvent.click(screen.getByRole("button", { name: "Reservations" }));

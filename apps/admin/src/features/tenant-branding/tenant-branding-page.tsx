@@ -38,7 +38,6 @@ import {
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -92,19 +91,12 @@ function BrandingActionButton({
   spinning?: boolean;
 }) {
   return (
-    <Button
-      title={children}
-      className={cn(
-        "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
-        className,
-      )}
-      {...props}
-    >
+    <Button title={children} className={className} {...props}>
       <Icon
         aria-hidden="true"
         className={spinning ? "motion-safe:animate-spin" : undefined}
       />
-      <span className="sr-only sm:not-sr-only">{children}</span>
+      <span>{children}</span>
     </Button>
   );
 }
@@ -346,15 +338,10 @@ export function TenantBrandingPage({
                   )}
             </p>
             {canCreateOrganization && (
-              <Button
-                asChild
-                className="tenant-branding-empty-action max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-              >
+              <Button asChild className="tenant-branding-empty-action">
                 <Link to="/tenants/create" title={t("Crear organización")}>
                   <Plus aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("Crear organización")}
-                  </span>
+                  <span>{t("Crear organización")}</span>
                 </Link>
               </Button>
             )}

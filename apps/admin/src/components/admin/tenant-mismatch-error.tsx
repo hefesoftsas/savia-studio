@@ -24,8 +24,8 @@ export function TenantHostMismatchError({
 
   if (isMismatch) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
-        <div className="max-w-md space-y-4 rounded-xl border bg-card p-8 shadow-sm">
+      <div className="flex min-h-dvh flex-col items-center justify-center p-4 text-center">
+        <div className="w-full max-w-md space-y-4 rounded-xl border bg-card p-5 wrap-anywhere shadow-sm sm:p-8">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400">
             <svg
               className="h-6 w-6"
@@ -46,22 +46,23 @@ export function TenantHostMismatchError({
               _: "Espacio de trabajo incorrecto",
             })}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {error.message ||
-              translate("savia.errors.tenantMismatchBody", {
-                _: "Estás en el espacio de otro tenant. Abre tu URL dedicada para continuar.",
-              })}
+          <p className="text-base text-muted-foreground">
+            {translate("savia.errors.tenantMismatchBody", {
+              _: "Para continuar, abre el enlace del espacio de trabajo de tu organización.",
+            })}
           </p>
           {expectedHost && (
             <div className="pt-2">
               <a
                 href={`https://${expectedHost}/#/my-day`}
-                className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex min-h-11 w-full flex-col items-center justify-center gap-1 rounded-md bg-primary px-4 py-3 font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {translate("savia.errors.goToWorkspace", {
-                  host: expectedHost,
-                  _: `Ir a mi espacio (${expectedHost})`,
-                })}
+                  _: "Abrir mi espacio",
+                })}{" "}
+                <bdi dir="ltr" className="max-w-full text-sm font-normal">
+                  {expectedHost}
+                </bdi>
               </a>
             </div>
           )}
@@ -71,8 +72,8 @@ export function TenantHostMismatchError({
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
-      <div className="max-w-md space-y-4 rounded-xl border bg-card p-8 shadow-sm">
+    <div className="flex min-h-dvh flex-col items-center justify-center p-4 text-center">
+      <div className="w-full max-w-md space-y-4 rounded-xl border bg-card p-5 wrap-anywhere shadow-sm sm:p-8">
         <h1 className="text-xl font-semibold tracking-tight">
           {translate("savia.errors.unexpectedTitle", {
             _: "Ha ocurrido un error inesperado",

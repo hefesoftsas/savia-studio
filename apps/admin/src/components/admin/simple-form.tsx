@@ -71,7 +71,7 @@ export const FormToolbar = ({
     role="toolbar"
   >
     {Children.count(children) === 0 ? (
-      <div className="flex flex-row gap-2 justify-end">
+      <div className="flex flex-wrap gap-2 justify-end max-md:[&>button]:flex-1">
         <CancelButton />
         <SaveButton />
       </div>

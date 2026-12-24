@@ -24,7 +24,10 @@ the platform administrator raises or clears the limit.
 
 The API checks that the destination tenant is active and has capacity before
 account provisioning, including when a platform administrator creates the user.
-The provisioning form requires an active commercial tenant for regular users.
+The provisioning form requires an active workspace and a **Primary role**
+for regular users. A tenant administrator sees the workspace name when
+available. The assignment is fixed, so there is no numeric ID to enter.
+The default role is **Read-only**. Additional roles are optional.
 When creating a platform administrator, the form hides commercial membership
 fields and does not submit that membership. Switching back restores the tenant
 selection. When capacity changes before submission, the error stays visible in

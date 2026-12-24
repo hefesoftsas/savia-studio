@@ -42,7 +42,7 @@ describe("ActiveTenantSelector", () => {
     );
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByLabelText("Tenant activo")).toHaveValue("202");
+    expect(await screen.findByLabelText("Active workspace")).toHaveValue("202");
     expect(client.activeTenant).toHaveBeenCalledTimes(2);
   });
 
@@ -65,7 +65,7 @@ describe("ActiveTenantSelector", () => {
     });
     await waitFor(() => expect(client.activeTenant).toHaveBeenCalledTimes(2));
 
-    expect(screen.queryByLabelText("Tenant activo")).toBeNull();
+    expect(screen.queryByLabelText("Active workspace")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -98,7 +98,7 @@ describe("ActiveTenantSelector", () => {
 
     act(() => rotateSessionScope("principal-change"));
 
-    expect(await screen.findByLabelText("Tenant activo")).toHaveValue("404");
+    expect(await screen.findByLabelText("Active workspace")).toHaveValue("404");
     await act(async () => {
       resolveOld({
         activeTenantId: 101,
@@ -109,7 +109,7 @@ describe("ActiveTenantSelector", () => {
       });
     });
 
-    expect(screen.getByLabelText("Tenant activo")).toHaveValue("404");
+    expect(screen.getByLabelText("Active workspace")).toHaveValue("404");
     expect(
       screen.queryByRole("option", { name: "Organización Norte" }),
     ).toBeNull();
@@ -155,7 +155,7 @@ describe("ActiveTenantSelector", () => {
     const user = userEvent.setup();
 
     render(<ActiveTenantSelector client={client} />);
-    const selector = await screen.findByLabelText("Tenant activo");
+    const selector = await screen.findByLabelText("Active workspace");
     act(() => {
       void realtime.refresh?.();
     });
@@ -192,7 +192,7 @@ describe("ActiveTenantSelector", () => {
     render(<ActiveTenantSelector client={client} />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Tenant activo"),
+      await screen.findByLabelText("Active workspace"),
       "202",
     );
 
@@ -213,7 +213,7 @@ describe("ActiveTenantSelector", () => {
     const user = userEvent.setup();
 
     render(<ActiveTenantSelector client={client} />);
-    const selector = await screen.findByLabelText("Tenant activo");
+    const selector = await screen.findByLabelText("Active workspace");
     await user.selectOptions(selector, "202");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No disponible");

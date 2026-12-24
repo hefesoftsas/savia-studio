@@ -1,0 +1,1290 @@
+/* The embedded workspace scrolls in its own frame. Keep the graph surface and
+   its pointer handlers untouched when adapting surrounding controls. */
+.flows-workflows-mobile-actions,
+.flows-workflows-search-label,
+.flows-workflows-section-title,
+.flows-workflow-filter-select,
+.flows-card-open-label,
+.native-create-label,
+.native-catalog-expand,
+.flows-table-cards,
+.flows-execution-filter-panel > summary,
+.flows-filter-label {
+  display: none;
+}
+
+.flows-mobile-rating-label {
+  display: none;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-mobile-rating-label {
+    display: inline;
+  }
+
+  .flows-mobile-navigation {
+    padding: 0.5rem max(1rem, env(safe-area-inset-right)) 0.5rem
+      max(1rem, env(safe-area-inset-left));
+    background: var(--color-background);
+  }
+
+  .flows-page-scroll {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .flows-inset-layout {
+    padding: 1rem max(1rem, env(safe-area-inset-right)) 1.5rem
+      max(1rem, env(safe-area-inset-left));
+    min-width: 0;
+  }
+
+  .flows-inset-layout > div > h1 {
+    font-size: 1.5rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .flows-dialog-content {
+    width: calc(100% - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    border-radius: 0.875rem;
+    padding: 1rem;
+    overscroll-behavior: contain;
+  }
+
+  .flows-dialog-content :is(button, input, select, textarea) {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .flows-workflows-page {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+
+  .flows-workflows-page > .flows-workflows-title {
+    order: 0;
+  }
+
+  .flows-workflows-intro {
+    order: 1;
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .flows-workflows-desktop-actions,
+  .flows-workflow-filter-buttons {
+    display: none;
+  }
+
+  .flows-workflows-mobile-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.5rem;
+  }
+
+  .flows-workflows-mobile-actions > button,
+  .flows-workflows-mobile-actions summary {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .flows-workflows-mobile-actions details {
+    border: 1px solid var(--color-border);
+    border-radius: 0.6rem;
+    background: var(--color-background);
+  }
+
+  .flows-workflows-mobile-actions summary {
+    display: flex;
+    align-items: center;
+    padding: 0.5rem 0.75rem;
+    cursor: pointer;
+  }
+
+  .flows-workflows-mobile-actions details[open] {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .flows-workflows-mobile-actions details > div {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0 0.75rem 0.75rem;
+  }
+
+  .flows-workflows-mobile-actions details a {
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  .flows-workflows-content {
+    display: contents;
+  }
+
+  .flows-workflows-search {
+    order: 2;
+    margin-bottom: 1rem;
+  }
+
+  .flows-workflows-search-label,
+  .flows-workflows-section-title,
+  .native-create-label,
+  .flows-filter-label {
+    display: block;
+    font-weight: 600;
+  }
+
+  .flows-workflows-search-label,
+  .flows-filter-label,
+  .native-create-label {
+    margin-bottom: 0.35rem;
+    font-size: 0.9375rem;
+  }
+
+  .flows-workflows-search input,
+  .native-create-row input {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .flows-native-catalog {
+    order: 3;
+  }
+
+  .native-catalog {
+    max-height: none;
+    overflow: visible;
+    padding: 0.875rem;
+  }
+
+  .native-catalog-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .native-catalog-title {
+    flex-basis: calc(100% - 3rem);
+  }
+
+  .native-catalog-heading > button {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .native-create-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .native-create-row button,
+  .native-catalog-expand {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .native-catalog-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.35rem 0.65rem;
+    min-height: 56px;
+  }
+
+  .native-catalog-row-copy strong {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+  }
+
+  .native-catalog-row > .wf-badge {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .native-catalog-list[data-expanded="false"]
+    > .native-catalog-row:nth-child(n + 2) {
+    display: none;
+  }
+
+  .native-catalog-expand {
+    display: inline-flex;
+    margin-top: 0.75rem;
+    white-space: normal;
+  }
+
+  .flows-workflows-results {
+    order: 4;
+    flex-direction: column;
+    min-height: 0;
+    gap: 0.75rem;
+  }
+
+  .flows-workflows-results [role="region"] {
+    overflow: visible;
+    flex: none;
+  }
+
+  .flows-workflows-section-title {
+    margin: 0 0 0.75rem;
+    font-size: 1.125rem;
+  }
+
+  .flows-workflow-filters {
+    order: -1;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .flows-workflow-filter-select {
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  .flows-workflow-filter-select select {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-input);
+    border-radius: 0.6rem;
+    background: var(--color-background);
+    font-size: 1rem;
+  }
+
+  .flows-workflow-card {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .flows-workflow-card > :has(h3) h3 {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .flows-workflow-card > :has(h3) p {
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+  }
+
+  .flows-card-open {
+    position: static;
+    display: flex;
+    order: 2;
+    margin: 0 1rem 0.5rem;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-border);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+
+  .flows-card-open-label {
+    display: inline;
+  }
+
+  .flows-workflow-card a:not(.flows-card-open) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9375rem;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  .flows-workflow-card > :last-child button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .flows-execution-filter-panel {
+    margin-bottom: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+  }
+
+  .flows-execution-filter-panel > summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.65rem 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .flows-execution-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    padding: 0.75rem;
+    margin: 0;
+  }
+
+  .flows-execution-filters :is(button, [role="combobox"]) {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .flows-execution-filters input[type="date"] {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-input);
+    border-radius: 0.6rem;
+    background: var(--color-background);
+    font-size: 1rem;
+  }
+
+  .flows-touch-menu [role="menuitem"] {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .flows-table-desktop {
+    display: none;
+  }
+
+  .flows-table-cards {
+    display: grid;
+  }
+
+  .flows-table-card {
+    padding: 1rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .flows-table-card + .flows-table-card {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .flows-table-card-title {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .flows-table-card-title a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--color-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  .flows-table-card dl {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .flows-table-card dl > div {
+    display: grid;
+    grid-template-columns: minmax(5rem, 0.8fr) minmax(0, 1.2fr);
+    gap: 0.5rem;
+  }
+
+  .flows-table-card dt {
+    color: var(--color-muted-foreground);
+  }
+
+  .flows-table-card .truncate {
+    overflow: visible;
+    max-width: none;
+    white-space: normal;
+    text-overflow: clip;
+  }
+
+  .flows-table-card-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Keep navigation and actions legible at the frame's actual width. */
+.flows-mobile-navigation,
+.flows-filter-heading {
+  display: none;
+}
+.flows-workflows-results > .flows-workflow-filters {
+  order: 1;
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-mobile-navigation {
+    display: flex;
+  }
+  .flows-workflows-mobile-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flows-workflows-mobile-actions > button,
+  .flows-workflows-mobile-actions summary,
+  .flows-workflows-mobile-actions details a,
+  .flows-dashboard-actions > *,
+  .flows-dashboard-view,
+  .flows-dialog-content button,
+  .native-create-row button,
+  .native-catalog-expand {
+    height: auto;
+    min-height: 44px;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .flows-workflows-mobile-actions summary {
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .flows-workflows-mobile-actions details[open] summary svg,
+  .flows-execution-filter-panel[open] .flows-filter-chevron {
+    transform: rotate(180deg);
+  }
+  .flows-dashboard-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flows-dashboard-actions > *,
+  .flows-dashboard-view {
+    width: 100%;
+    font-size: 1rem;
+  }
+  .flows-filter-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+  }
+  .flows-workflow-filters {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+  }
+  .flows-workflows-results > .flows-workflow-filters {
+    order: -1;
+  }
+  .flows-execution-filter-panel > summary {
+    gap: 0.5rem;
+  }
+  .flows-filter-chevron {
+    margin-left: auto;
+  }
+  .flows-workflow-card > [data-slot="card-footer"],
+  .flows-workflow-card > :has(a[href]) {
+    min-width: 0;
+  }
+  .flows-workflow-card > :last-child button {
+    width: 44px;
+    height: 44px;
+  }
+  .flows-workflow-card > :has(a[href*="executions"]) {
+    flex-wrap: wrap;
+  }
+  .flows-execution-view {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-border);
+    border-radius: 0.5rem;
+    color: var(--color-primary);
+    font-weight: 600;
+    padding: 0.5rem;
+    text-align: center;
+  }
+  .flows-table-card-actions {
+    margin-top: 0.75rem;
+  }
+  .native-catalog,
+  .flows-workflow-card,
+  .flows-table-card {
+    overflow-wrap: anywhere;
+  }
+  .native-catalog-row {
+    min-width: 0;
+  }
+  .flows-inset-layout {
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Landscape phones have limited height even when their width exceeds the
+   desktop breakpoint. The sheet's contents remain independently scrollable. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .flows-mobile-navigation {
+    display: flex;
+  }
+}
+[data-sidebar="sidebar"][data-mobile="true"] {
+  max-height: 100dvh;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+[data-sidebar="sidebar"][data-mobile="true"] [data-sidebar="menu-button"] {
+  min-height: 44px;
+  font-size: 1rem;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-workflows-results nav button,
+  .flows-execution-filters button,
+  .flows-touch-menu [role="option"] {
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flows-dialog-content > button[aria-label],
+  .flows-dialog-content > button[data-slot="dialog-close"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.flows-create-dialog-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  text-align: left;
+}
+.flows-create-dialog-header h2 {
+  min-width: 0;
+  line-height: 1.3;
+}
+.flows-create-dialog-close {
+  flex: 0 0 auto;
+}
+@media (max-width: 767px), (max-height: 500px) {
+  .flows-create-dialog {
+    display: block;
+    overscroll-behavior: contain;
+  }
+  .flows-create-dialog-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 0.5rem;
+    margin-bottom: 0.75rem;
+    background: var(--color-background);
+  }
+  .flows-create-dialog-close {
+    min-height: 44px;
+  }
+  .flows-create-dialog :is(button, input, textarea) {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-workflows-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    justify-content: normal;
+  }
+  .flows-workflows-mobile-actions,
+  .flows-workflows-mobile-actions > button,
+  .flows-workflows-mobile-actions details,
+  .flows-workflows-mobile-actions summary {
+    width: 100%;
+    min-width: 0;
+  }
+}
+@media (max-height: 500px) {
+  .flows-create-dialog {
+    width: min(36rem, calc(100% - 2rem));
+    max-height: calc(100dvh - 1rem);
+    overflow-y: auto;
+    padding: 1rem;
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) and (min-width: 768px) {
+  .flows-mobile-navigation {
+    padding-inline: max(1rem, env(safe-area-inset-left))
+      max(1rem, env(safe-area-inset-right));
+  }
+  .flows-execution-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flows-workflows-mobile-actions {
+    grid-template-columns: repeat(2, minmax(0, 15rem));
+    justify-content: start;
+  }
+  .flows-dashboard-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .native-catalog-heading {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .native-catalog-heading > button {
+    width: auto;
+  }
+}
+
+/* Detail pages use the frame's scroll area on phones so filters, cards and
+   pagination remain reachable even when the browser's controls are visible. */
+.flows-execution-summary,
+.flows-template-back,
+.flows-axis-label {
+  display: none;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-inset-layout:has(.flows-template-results) {
+    height: auto;
+    min-height: 100%;
+  }
+  .flows-template-results {
+    flex-direction: column;
+    flex: none;
+    min-height: 0;
+  }
+  .flows-template-results > div {
+    min-height: 0;
+  }
+  .flows-template-results > div > .overflow-y-auto {
+    overflow: visible;
+    min-height: auto;
+  }
+  .flows-template-results .pr-4 {
+    padding-right: 0;
+  }
+  .flows-template-results .flows-execution-filter-panel {
+    margin-bottom: 0;
+  }
+  .flows-template-tags {
+    padding: 0.75rem;
+  }
+  .flows-template-tags button,
+  .flows-template-results nav button {
+    min-height: 44px;
+    font-size: 1rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flows-template-results a {
+    overflow-wrap: anywhere;
+  }
+  .flows-feedback-export button {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .flows-execution-detail {
+    height: auto;
+    min-height: 100%;
+  }
+  .flows-execution-summary {
+    display: grid;
+    gap: 0.6rem;
+    padding: 1rem max(1rem, env(safe-area-inset-right)) 1rem
+      max(1rem, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
+  }
+  .flows-execution-summary > a,
+  .flows-template-back {
+    min-height: 44px;
+    width: fit-content;
+    white-space: normal;
+  }
+  .flows-execution-summary h1 {
+    font-size: 1.35rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .flows-execution-summary dl {
+    display: grid;
+    gap: 0.4rem;
+    font-size: 0.95rem;
+  }
+  .flows-execution-summary dt {
+    font-weight: 600;
+  }
+  .flows-execution-canvas {
+    flex: none;
+    height: max(55dvh, 22rem);
+  }
+  .flows-template-detail-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding: 1rem max(1rem, env(safe-area-inset-right)) 1rem
+      max(1rem, env(safe-area-inset-left));
+    overflow-wrap: anywhere;
+  }
+  .flows-template-back {
+    display: inline-flex;
+    margin: 0 0 0.5rem -0.75rem;
+  }
+  .flows-template-detail-header > button {
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+    font-size: 1rem;
+  }
+  .flows-axis-disabled {
+    display: none;
+  }
+  .flows-axis-label {
+    display: inline;
+  }
+  .flows-axis-controls {
+    gap: 0.35rem;
+    max-width: 100%;
+  }
+  .flows-axis-button {
+    min-height: 44px;
+    height: auto;
+    padding: 0.4rem 0.65rem;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  .flows-axis-button > span > svg {
+    display: none;
+  }
+  .flows-canvas-top-slot {
+    top: 0.5rem;
+    max-width: calc(100% - 1rem);
+  }
+  .flows-canvas-actions {
+    top: 4rem;
+    right: 0.5rem;
+    gap: 0.3rem;
+  }
+  .flows-canvas-tools {
+    top: 4rem;
+    left: 0.5rem;
+    max-height: calc(100% - 5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-items: start;
+  }
+  :is(.flows-canvas-actions, .flows-canvas-tools) button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+.flows-template-open {
+  display: none;
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-template-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.6rem;
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+}
+
+.flows-action-mobile-label {
+  display: none;
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-canvas-actions .flows-action-mobile-label,
+  .flows-canvas-tools .flows-action-mobile-label {
+    display: inline;
+  }
+  :is(.flows-canvas-actions, .flows-canvas-tools)
+    button:has(.flows-action-mobile-label) {
+    height: auto;
+    max-width: 9rem;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  .flows-action-content:has(.flows-action-mobile-label) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+/* Keep the editor's tool rail out of the canvas until it is needed on touch
+   screens. Read-only views with a single tool retain the direct action. */
+.flows-canvas-tools > summary {
+  display: none;
+}
+.flows-canvas-tool-groups {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.flows-canvas-tools:not([open]) > .flows-canvas-tool-groups {
+  display: none;
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-canvas-tools[data-has-menu="true"] > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.6rem;
+    background: var(--color-card);
+    color: var(--color-foreground);
+    cursor: pointer;
+    font-weight: 600;
+    list-style: none;
+  }
+  .flows-canvas-tools[data-has-menu="true"][open] {
+    width: min(15rem, calc(100% - 1rem));
+    padding: 0.35rem;
+    background: var(--color-card);
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+  }
+  .flows-canvas-tools[data-has-menu="true"] .flows-canvas-tool-groups {
+    align-items: stretch;
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+  }
+  .flows-canvas-tools[data-has-menu="true"] .flows-canvas-tool-groups > div,
+  .flows-canvas-tools[data-has-menu="true"]
+    .flows-canvas-tool-groups
+    > div
+    > div,
+  .flows-canvas-tools[data-has-menu="true"] .flows-canvas-tool-groups button {
+    width: 100%;
+  }
+  .flows-canvas-tools[data-has-menu="true"] .flows-canvas-tool-groups button {
+    justify-content: flex-start;
+    height: auto;
+    padding: 0.55rem 0.7rem !important;
+  }
+}
+@media (max-width: 480px) {
+  .flows-canvas-tools[data-has-menu="true"] {
+    top: 7.5rem;
+    max-height: calc(100% - 8.5rem);
+  }
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-feedback-criterion-row {
+    flex-wrap: wrap;
+  }
+  .flows-feedback-criterion-row > span {
+    min-width: 0;
+    flex-basis: calc(100% - 2rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flows-feedback-criterion-row button,
+  [data-mobile="true"] [aria-label="Add evaluation question..."] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .flows-criterion-add {
+    flex-wrap: wrap;
+  }
+  .flows-criterion-add input,
+  .flows-criterion-add button {
+    min-height: 44px;
+    min-width: 0;
+    height: auto;
+  }
+  .flows-criterion-add button .flows-template-open {
+    margin: 0;
+    color: inherit;
+  }
+}
+
+/* The host also provides navigation on tablets and narrow desktop windows.
+   Keep the workspace menu available without spending a sidebar's width. */
+@media (min-width: 768px) and (max-width: 1199px),
+  (min-width: 1200px) and (max-width: 1366px) and (pointer: coarse) {
+  .flows-mobile-navigation {
+    display: flex;
+    padding: 0.5rem 1.25rem;
+    background: var(--color-background);
+  }
+  .flows-inset-layout {
+    padding: 1.5rem clamp(1.25rem, 3vw, 2.25rem);
+    min-width: 0;
+  }
+  .flows-workflows-page,
+  .flows-inset-layout:has(.flows-template-results) {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+  .flows-workflows-content,
+  .flows-workflows-results,
+  .flows-template-results {
+    flex: none;
+    min-height: 0;
+  }
+  .flows-workflows-results,
+  .flows-template-results {
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .flows-workflows-results [role="region"],
+  .flows-template-results > div > .overflow-y-auto {
+    overflow: visible;
+    min-height: auto;
+  }
+  .flows-workflows-desktop-actions {
+    display: flex;
+  }
+  .flows-workflows-desktop-actions > :is(a, button) {
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flows-workflows-mobile-actions {
+    display: none;
+  }
+  .flows-workflows-search-label,
+  .flows-workflows-section-title,
+  .flows-filter-label,
+  .flows-workflow-filter-select {
+    display: block;
+    font-weight: 600;
+  }
+  .flows-workflows-search-label,
+  .flows-filter-label {
+    margin-bottom: 0.4rem;
+  }
+  .flows-workflows-results > .flows-workflow-filters {
+    order: -1;
+    width: 100%;
+    max-height: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+  }
+  .flows-workflow-filters .flows-filter-heading,
+  .flows-workflow-filter-buttons {
+    display: none;
+  }
+  .flows-workflow-filter-select select {
+    display: block;
+    margin-top: 0.3rem;
+    min-height: 44px;
+    min-width: 12rem;
+    border: 1px solid var(--color-input);
+    border-radius: 0.5rem;
+    padding: 0.4rem 0.75rem;
+    background: var(--color-background);
+    font-weight: 400;
+  }
+  .flows-workflow-filters > :last-child {
+    padding-top: 0;
+    margin-left: auto;
+  }
+  .flows-workflows-section-title {
+    margin-bottom: 0.75rem;
+    font-size: 1.125rem;
+  }
+  .flows-workflow-grid,
+  .flows-template-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 0.75rem;
+    padding-right: 0;
+  }
+  .flows-workflow-grid > *,
+  .flows-template-grid > * {
+    margin-top: 0 !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .flows-workflow-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .flows-workflow-card > :has(h3) {
+    flex: 1;
+  }
+  .flows-workflow-card .flows-workflow-footer {
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+  }
+  .flows-workflow-card .flows-workflow-footer a {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .flows-native-catalog .native-catalog {
+    max-height: none;
+    overflow: visible;
+  }
+  .native-catalog-list[data-expanded="false"]
+    > .native-catalog-row:nth-child(n + 4) {
+    display: none;
+  }
+  .native-catalog-expand {
+    display: inline-flex;
+    margin-top: 0.75rem;
+  }
+  .flows-execution-filter-panel {
+    margin-bottom: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+  }
+  .flows-execution-filter-panel > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.65rem 0.85rem;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .flows-execution-filter-panel[open] .flows-filter-chevron {
+    transform: rotate(180deg);
+  }
+  .flows-execution-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem;
+    margin: 0;
+  }
+  .flows-execution-filters [role="combobox"],
+  .flows-execution-filters input[type="date"] {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    border: 1px solid var(--color-input);
+    border-radius: 0.5rem;
+    padding: 0.4rem 0.75rem;
+    background: var(--color-background);
+  }
+  .flows-table-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+  .flows-table-card {
+    min-width: 0;
+    padding: 0.85rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .flows-table-card-title {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .flows-table-card-title a,
+  .flows-table-card-actions a {
+    color: var(--color-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .flows-table-card dl {
+    display: grid;
+    gap: 0.45rem;
+    margin-top: 0.75rem;
+  }
+  .flows-table-card dt {
+    color: var(--color-muted-foreground);
+    font-size: 0.875rem;
+  }
+  .flows-table-card .truncate {
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+  }
+  .flows-template-tags {
+    padding: 0.75rem;
+  }
+  .flows-template-open,
+  .flows-card-open-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--color-primary);
+  }
+  .flows-template-open {
+    margin-top: 0.5rem;
+  }
+  .flows-template-results > div {
+    min-height: 0;
+  }
+  .flows-template-results .pr-4 {
+    padding-right: 0;
+  }
+  .flows-feedback-export {
+    margin-left: auto;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px),
+  (min-width: 1200px) and (max-width: 1366px) and (pointer: coarse) {
+  :is(.flows-inset-layout, .flows-mobile-navigation)
+    :is(
+      button,
+      [role="combobox"],
+      input:not([type="checkbox"], [type="radio"]),
+      summary
+    ) {
+    min-height: 44px;
+  }
+  .flows-workflow-card > :last-child button {
+    min-width: 44px;
+  }
+}
+
+@media (min-width: 960px) and (max-width: 1199px),
+  (min-width: 1200px) and (max-width: 1366px) and (pointer: coarse) {
+  .flows-execution-filter-panel > summary {
+    display: none;
+  }
+  .flows-execution-filter-panel {
+    border: 0;
+    background: transparent;
+  }
+  .flows-execution-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 0;
+  }
+  .flows-table-desktop :is(th, td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-inline: 0.65rem;
+  }
+  .flows-table-desktop .truncate {
+    max-width: none;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* Keep the canvas full-size while a tablet inspector occupies the right side. */
+.flows-tablet-inspector {
+  left: auto;
+  width: min(420px, 58%);
+  border-left: 1px solid var(--color-border);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 0.1);
+}
+
+@media (min-width: 1200px) and (max-width: 1440px) {
+  .flows-workflows-results,
+  .flows-template-results {
+    flex-direction: column;
+  }
+  .flows-workflows-results > .flows-workflow-filters,
+  .flows-template-filters {
+    order: -1;
+    width: 100%;
+    max-height: none;
+  }
+  .flows-workflows-results > .flows-workflow-filters {
+    margin-bottom: 0.5rem;
+  }
+  .flows-workflow-grid,
+  .flows-template-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding-right: 0;
+  }
+  .flows-workflow-grid > *,
+  .flows-template-grid > * {
+    margin-top: 0 !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .flows-table-desktop :is(th, td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-inline: 0.65rem;
+  }
+}
+
+/* A card's primary action needs its own space when cards share a row. */
+@media (min-width: 768px) and (max-width: 1440px) {
+  .flows-workflow-grid .flows-card-open {
+    position: static;
+    display: flex;
+    order: 2;
+    align-items: center;
+    justify-content: center;
+    margin: 0 1rem 0.5rem;
+    min-height: 44px;
+    border: 1px solid var(--color-border);
+    border-radius: 0.5rem;
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+  .flows-workflow-grid .flows-card-open-label {
+    display: inline;
+  }
+  .flows-workflow-grid .flows-workflow-card {
+    display: flex;
+    flex-direction: column;
+  }
+  .flows-workflow-grid .flows-workflow-card > :has(h3) {
+    flex: 1;
+  }
+  .flows-workflow-grid .flows-workflow-footer {
+    order: 3;
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: wrap;
+    gap: 0.125rem 0.75rem;
+    font-size: 0.875rem;
+  }
+  .flows-workflow-grid .flows-workflow-footer > div {
+    min-width: 0;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  .flows-workflow-grid .flows-workflow-footer .truncate {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .flows-workflow-grid .flows-workflow-footer a {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    color: var(--color-foreground);
+    pointer-events: auto;
+  }
+  .flows-workflow-card h3 {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+  .flows-workflow-card h3 + p {
+    font-size: 0.875rem;
+  }
+}

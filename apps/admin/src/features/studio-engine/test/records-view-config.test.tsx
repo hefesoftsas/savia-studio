@@ -16,6 +16,7 @@ import { render } from "./locale-test-render";
 import Root from "../app";
 import { getStudioRuntime, setStudioRuntime } from "../runtime";
 import { getSessionGeneration } from "@/auth/session-scope";
+import * as mobileHooks from "@/hooks/use-mobile";
 import { createStudioQueryClient } from "../studio-query-cache";
 import { getListObjectsQueryKey } from "../generated/studio";
 import { makeConfig } from "@savia/studio-shared/metadata";
@@ -30,7 +31,11 @@ const studioViewWait = { timeout: 5000 };
 
 async function findViewConfigPanel() {
   // The pending dialog can be dismissed before the drawer code arrives.
-  await screen.findByRole("button", { name: "Cerrar configuración" });
+  await screen.findByRole(
+    "button",
+    { name: "Cerrar configuración" },
+    studioViewWait,
+  );
   return screen.getByRole("dialog", { name: "Configurar vista" });
 }
 
@@ -3482,6 +3487,72 @@ it("opens a searchable table-column panel and restores the default selection", a
   expect(within(panel).getByText("4 de 4 columnas visibles")).toBeVisible();
 });
 
+it("selects saved views and reorders columns in both directions by touch", async () => {
+  const mobile = vi.spyOn(mobileHooks, "useIsMobile").mockReturnValue(true);
+  try {
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 0,
+      businessSetupEnabled: false,
+      transport: async (path) => {
+        if (path === "/api/objects")
+          return Response.json({ data: [agencyProfiles] });
+        if (path === "/api/views/agency_profiles")
+          return Response.json({
+            data: [{ id: "recent", name: "Recientes", config: { q: "Savia" } }],
+          });
+        return Response.json({ data: [], total: 0 });
+      },
+    });
+    render(<Root embedded search="object=agency_profiles&view=records" />);
+    const views = await screen.findByRole(
+      "combobox",
+      { name: "Mis vistas" },
+      studioViewWait,
+    );
+    fireEvent.change(views, { target: { value: "recent" } });
+    expect(screen.getByDisplayValue("Savia")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Todos los registros" }),
+    );
+    expect(screen.queryByDisplayValue("Savia")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Configurar vista" }));
+    const panel = await findViewConfigPanel();
+    expect(
+      within(panel).getAllByRole("button", { name: /^Cerrar/ }),
+    ).toHaveLength(1);
+    const fields = within(panel).getByRole("list", {
+      name: "Columnas de la tabla",
+    });
+    const order = () =>
+      within(fields)
+        .getAllByRole("textbox")
+        .map((input) => (input as HTMLInputElement).value);
+    const original = order();
+    const first = within(fields).getAllByRole("listitem")[0]!;
+    const up = within(first).getByRole("button", { name: /^Subir / });
+    expect(up).toBeDisabled();
+    fireEvent.click(within(first).getByRole("button", { name: /^Bajar / }));
+    expect(order()).toEqual([original[1], original[0], ...original.slice(2)]);
+    fireEvent.click(up);
+    expect(order()).toEqual(original);
+    fireEvent.click(within(first).getByText("Visible"));
+    expect(within(first).getByRole("switch")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    fireEvent.change(
+      within(panel).getByRole("searchbox", { name: "Buscar columna" }),
+      { target: { value: "email" } },
+    );
+    expect(
+      within(fields).getByRole("button", { name: /^Bajar / }),
+    ).toBeDisabled();
+  } finally {
+    mobile.mockRestore();
+  }
+});
+
 it("applies aliases, visibility and drag order to the current table only", async () => {
   const transport = vi.fn(async (path: string) => {
     if (path === "/api/objects")
@@ -4843,7 +4914,11 @@ it("opens source-form settings directly without mounting the table controls", as
   );
   const panel = await findViewConfigPanel();
   expect(
-    await within(panel).findByRole("radio", { name: "Una columna" }),
+    await within(panel).findByRole(
+      "radio",
+      { name: "Una columna" },
+      studioViewWait,
+    ),
   ).toBeChecked();
   expect(panel.querySelector(".view-column-item")).toBeNull();
   fireEvent.click(within(panel).getByRole("tab", { name: "Tabla" }));

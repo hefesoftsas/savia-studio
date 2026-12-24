@@ -346,19 +346,18 @@ export function PersonalIntegrationsPage({
   nangoFactory?: PersonalNangoConnectFactory;
 }) {
   const t = useMessages(personalIntegrationsMessages);
+  const sections = [
+    ["connections", t("Cuentas y Conexiones")],
+    ["crm", t("CRM")],
+    ["whatsapp", "WhatsApp"],
+    ["virtual-employees", t("Empleados Virtuales (IA)")],
+    ["ai-assistants", t("ChatGPT y Claude")],
+    ["apps", t("Aplicaciones")],
+  ] as const;
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab =
-    searchParams.get("tab") === "virtual-employees"
-      ? "virtual-employees"
-      : searchParams.get("tab") === "crm"
-        ? "crm"
-        : searchParams.get("tab") === "whatsapp"
-          ? "whatsapp"
-          : searchParams.get("tab") === "apps"
-            ? "apps"
-            : searchParams.get("tab") === "ai-assistants"
-              ? "ai-assistants"
-              : "connections";
+    sections.find(([id]) => id === searchParams.get("tab"))?.[0] ??
+    "connections";
   const selectTab = (tab: string) => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", tab);
@@ -534,7 +533,7 @@ export function PersonalIntegrationsPage({
           provider.id === "slack" || provider.id === "microsoft_teams",
       ),
     },
-  ];
+  ].filter((group) => group.providers.length > 0);
 
   return (
     <IntegrationsPageShell>
@@ -550,26 +549,26 @@ export function PersonalIntegrationsPage({
         onValueChange={selectTab}
         className="w-full space-y-6"
       >
-        <TabsList className="mb-2 w-full flex-wrap justify-start gap-1 group-data-[orientation=horizontal]/tabs:h-auto [&_[data-slot=tabs-trigger]]:h-auto [&_[data-slot=tabs-trigger]]:min-h-11 sm:[&_[data-slot=tabs-trigger]]:min-h-9">
-          <TabsTrigger value="connections">
-            {t("Cuentas y Conexiones")}
-          </TabsTrigger>
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="crm">
-            {t("CRM")}
-          </TabsTrigger>
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="whatsapp">
-            WhatsApp
-          </TabsTrigger>
-          <TabsTrigger
-            className="min-h-11 sm:min-h-0"
-            value="virtual-employees"
+        <label className="integrations-section-picker grid gap-2 text-sm font-medium md:hidden">
+          {t("Sección")}
+          <select
+            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+            value={activeTab}
+            onChange={(event) => selectTab(event.currentTarget.value)}
           >
-            {t("Empleados Virtuales (IA)")}
-          </TabsTrigger>
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="ai-assistants">
-            {t("ChatGPT y Claude")}
-          </TabsTrigger>
-          <TabsTrigger value="apps">{t("Aplicaciones")}</TabsTrigger>
+            {sections.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <TabsList className="integrations-tabs mb-2 hidden w-full flex-wrap justify-start gap-1 group-data-[orientation=horizontal]/tabs:h-auto md:flex">
+          {sections.map(([id, label]) => (
+            <TabsTrigger key={id} className="h-auto min-h-9" value={id}>
+              {label}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
         <TabsContent value="connections" className="space-y-6">
@@ -609,6 +608,11 @@ export function PersonalIntegrationsPage({
             <IntegrationGroupsSkeleton groups={3} />
           ) : accessDenied ? null : (
             <div className="integrations-groups">
+              {!groups.length && !read.isError && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("No hay cuentas disponibles para conectar.")}
+                </p>
+              )}
               {groups.map((group) => (
                 <IntegrationGroup
                   key={group.id}
@@ -667,11 +671,6 @@ export function PersonalIntegrationsPage({
                       />
                     );
                   })}
-                  {group.providers.length === 0 ? (
-                    <IntegrationGroupEmpty
-                      message={t("No hay integraciones disponibles.")}
-                    />
-                  ) : null}
                 </IntegrationGroup>
               ))}
             </div>

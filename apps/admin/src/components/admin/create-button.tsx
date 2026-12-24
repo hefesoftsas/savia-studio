@@ -66,7 +66,6 @@ export const CreateButton = (props: CreateButtonProps) => {
       className={buttonVariants({
         variant,
         size: iconOnly ? "icon" : "default",
-        className: "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
       })}
       to={href}
       onClick={stopPropagation}
@@ -74,9 +73,7 @@ export const CreateButton = (props: CreateButtonProps) => {
       title={typeof label === "string" ? label : undefined}
     >
       <Plus aria-hidden="true" />
-      {!iconOnly ? (
-        <span className="sr-only sm:not-sr-only">{label}</span>
-      ) : null}
+      {!iconOnly ? <span>{label}</span> : null}
     </LinkBase>
   );
 

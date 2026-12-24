@@ -84,7 +84,10 @@ export const BooleanInput = (props: BooleanInputProps) => {
           onCheckedChange={handleChange}
           disabled={disabled || readOnly}
         />
-        <FormLabel htmlFor={id}>
+        <FormLabel
+          className="min-h-11 flex-1 cursor-pointer leading-snug"
+          htmlFor={id}
+        >
           <FieldTitle
             label={label}
             source={source}

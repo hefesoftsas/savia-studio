@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslate } from "ra-core";
-import { useNavigate } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
+import { useMessages } from "@/i18n/core";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { Bell, RefreshCw } from "lucide-react";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { Button } from "@/components/ui/button";
@@ -10,11 +12,17 @@ import { useUnreadNotifications } from "./queries";
 
 export function NotificationBell({
   client = notificationClient,
+  mobileNavigation = false,
 }: {
   client?: NotificationClient;
+  mobileNavigation?: boolean;
 }) {
+  const label = useMessages(shellUiMessages);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (mobileNavigation) setOpen(false);
+  }, [mobileNavigation]);
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   // The bell lives in the fixed app header. Reuse the shell's non-modal
   // dialog for focus, dismissal and keyboard handling.
@@ -59,6 +67,29 @@ export function NotificationBell({
   const refreshCount = () => {
     if (!getSessionReadsPaused()) void unread.refetch({ cancelRefetch: false });
   };
+  const title = mobileNavigation ? label("Alerts") : t("title");
+  const accessibleName = count > 0 ? `${title} (${count})` : title;
+  const badge = count > 0 && (
+    <span
+      aria-hidden="true"
+      data-unread-count=""
+      className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white"
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+
+  if (mobileNavigation) {
+    return (
+      <NavLink to="/notifications" aria-label={accessibleName}>
+        <span className="relative">
+          <Bell aria-hidden="true" />
+          {badge}
+        </span>
+        {label("Alerts")}
+      </NavLink>
+    );
+  }
 
   return (
     <Dialog.Root
@@ -74,20 +105,13 @@ export function NotificationBell({
           ref={trigger}
           type="button"
           variant="ghost"
-          size="icon"
-          className="relative size-11 sm:size-8"
-          aria-label={count > 0 ? `${t("title")} (${count})` : t("title")}
+          className="workspace-bell relative h-10 gap-2 px-2.5"
+          aria-label={accessibleName}
           title={t("title")}
         >
           <Bell aria-hidden="true" size={17} />
-          {count > 0 && (
-            <span
-              aria-hidden="true"
-              className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground"
-            >
-              {count > 99 ? "99+" : count}
-            </span>
-          )}
+          <span className="workspace-bell-label">{title}</span>
+          {badge}
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>

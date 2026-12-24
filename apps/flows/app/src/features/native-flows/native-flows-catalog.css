@@ -115,3 +115,35 @@
     flex-basis: 100%;
   }
 }
+
+/* A phone scrolls the page, so the catalog must show its full contents. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .native-catalog {
+    max-height: none;
+    overflow: visible;
+  }
+  .native-catalog-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.35rem 0.65rem;
+    min-height: 56px;
+  }
+  .native-catalog-row-icon {
+    grid-row: 1 / span 2;
+  }
+  .native-catalog-row-copy strong {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+  }
+  .native-catalog-row-copy small {
+    text-transform: none;
+    overflow-wrap: anywhere;
+  }
+  .native-catalog-row > .wf-badge {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
 
 import { InsetLayout } from "@/components/layouts/inset-layout";
+import { useFlowsMessages } from "@/savia/messages";
 
 import { Button } from "./ui/button";
 
@@ -10,6 +11,7 @@ interface InsetErrorProps {
 }
 
 export function InsetError({ title, errorMessage }: InsetErrorProps) {
+  const t = useFlowsMessages();
   const navigate = useNavigate();
 
   const handleRetry = () => {
@@ -25,7 +27,7 @@ export function InsetError({ title, errorMessage }: InsetErrorProps) {
     >
       <p className="mb-2 max-w-md">{errorMessage}</p>
       <Button onClick={handleRetry} className="mt-2">
-        Retry
+        {t("Retry")}
       </Button>
     </InsetLayout>
   );

@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import { DeploymentBoundary } from "./pwa/deployment-recovery-ui";
 import { receiveSharedLink } from "./pwa/share-target";
 import { ApplicationRoot, prepareApplicationSession } from "./bootstrap";
+import { watchVisualViewport } from "./lib/visual-viewport";
 import "./styles/globals.css";
 
+const stopWatchingViewport = watchVisualViewport();
 receiveSharedLink();
 void prepareApplicationSession();
 
@@ -17,6 +19,7 @@ createRoot(document.getElementById("root")!).render(
 );
 
 if (import.meta.hot) {
+  import.meta.hot.dispose(() => stopWatchingViewport?.());
   import.meta.hot.on("savia:plugin-development-reload", (payload: unknown) => {
     if (
       !payload ||

@@ -95,7 +95,7 @@ export function PagesOptions({
         ref={trigger}
         variant="outline"
         size="icon"
-        className="max-sm:size-11"
+        className="max-md:w-full"
         aria-label={t("Pages options")}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -116,6 +116,7 @@ export function PagesOptions({
         }}
       >
         <MoreHorizontal size={16} />
+        <span className="md:hidden">{t("More")}</span>
       </Button>
       {open && (
         <div

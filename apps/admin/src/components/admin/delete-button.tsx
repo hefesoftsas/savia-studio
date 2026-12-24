@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Trash } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -116,15 +115,10 @@ export const DeleteButton = (props: DeleteButtonProps) => {
       aria-label={typeof label === "string" ? label : undefined}
       title={typeof label === "string" ? label : undefined}
       size={iconOnly ? "icon" : size}
-      className={cn(
-        "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
-        className,
-      )}
+      className={className}
     >
       <Trash aria-hidden="true" />
-      {!iconOnly ? (
-        <span className="sr-only sm:not-sr-only">{label}</span>
-      ) : null}
+      {!iconOnly ? <span>{label}</span> : null}
     </Button>
   );
 

@@ -110,7 +110,7 @@ export function PluginHostPanel({
           className={
             fullscreen
               ? "fixed inset-0 z-[151] flex h-dvh w-screen max-w-none flex-col overflow-hidden bg-background text-foreground outline-none"
-              : "fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col border-l border-border bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200"
+              : "fixed inset-y-0 right-0 z-[151] flex h-dvh w-full max-w-[640px] flex-col border-l border-border bg-background text-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200 max-md:max-w-none max-md:border-0"
           }
           onEscapeKeyDown={(event) => {
             event.preventDefault();
@@ -126,15 +126,15 @@ export function PluginHostPanel({
             closeRef.current?.focus();
           }}
         >
-          <header className="flex shrink-0 items-center justify-between gap-4 border-b bg-background px-6 py-3.5">
-            <Dialog.Title className="text-base font-semibold tracking-tight">
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b bg-background px-6 py-3.5 max-md:px-4 max-md:pt-[max(12px,env(safe-area-inset-top))]">
+            <Dialog.Title className="min-w-0 break-words text-base font-semibold tracking-tight">
               {title}
             </Dialog.Title>
             <Button
               ref={closeRef}
               variant="outline"
               size="sm"
-              className="h-8 px-3 text-xs"
+              className="h-8 shrink-0 px-3 text-xs max-md:h-11 max-md:text-sm"
               aria-disabled={busy}
               onClick={onClose}
               onKeyDown={(event) => {
@@ -149,7 +149,11 @@ export function PluginHostPanel({
               {t("Close")}
             </Button>
           </header>
-          <div className={fullscreen ? "relative min-h-0 flex-1 overflow-auto overscroll-contain" : "relative min-h-0 flex-1"}>{children}</div>
+          <div
+            className={`relative min-h-0 flex-1 max-md:pb-[env(safe-area-inset-bottom)] ${fullscreen ? "overflow-auto overscroll-contain" : ""}`}
+          >
+            {children}
+          </div>
           <Dialog.Root
             open={confirming}
             onOpenChange={(open) => {

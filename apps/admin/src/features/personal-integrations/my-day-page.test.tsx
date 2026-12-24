@@ -99,6 +99,35 @@ describe("MyDayPage", () => {
     externalEvent: null,
   };
 
+  it("refreshes the calendar once from the single action on the dashboard", async () => {
+    const services = createServices();
+    render(<MyDayPage services={services} />);
+    expect(await screen.findByText("Revisar renovación")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Agregar a mi día" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Sincronizar|Actualizar agenda/ }),
+    ).toBeNull();
+    const events = vi.mocked(services.personalIntegrations.listEvents);
+    events.mockClear();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Actualizar" }));
+    await waitFor(() => expect(events).toHaveBeenCalledOnce());
+  });
+
+  it("gives people without a calendar a direct next step before asking them to fill out a task", async () => {
+    render(<MyDayPage services={createServices([])} />);
+    expect(
+      await screen.findByRole("link", { name: "Conectar un calendario" }),
+    ).toHaveAttribute("href", "#/my-integrations?tab=connections");
+    expect(screen.queryByLabelText("Tarea")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Crear tarea" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows native bookings without OAuth and opens their customer details", async () => {
     const services = createServices([]);
     const client = services.personalIntegrations as unknown as {

@@ -261,7 +261,7 @@ export function RecordingSessions({
   };
   const session = sessions.find((item) => item.id === selected);
   return (
-    <div className="recording-session-container mx-auto max-w-6xl px-4 py-6 md:px-8">
+    <div className="recording-session-container mx-auto w-full max-w-6xl px-1 py-4 md:px-8 md:py-6">
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -963,10 +963,10 @@ function SessionDetail({
                 </p>
               )}
               {attention && (
-                <label className="flex items-start gap-2 text-sm">
+                <label className="flex items-start gap-2 text-sm max-md:min-h-11">
                   <input
                     type="checkbox"
-                    className="mt-1 size-4 accent-primary"
+                    className="mt-1 size-4 shrink-0 accent-primary max-md:size-5"
                     checked={retry}
                     onChange={(event) => setRetry(event.target.checked)}
                     disabled={busy}
@@ -1023,10 +1023,10 @@ function SessionDetail({
                       "Switching language replaces the saved transcript and summary. Provider usage may be billed again.",
                     )}
                   </p>
-                  <label className="flex items-start gap-2 text-sm">
+                  <label className="flex items-start gap-2 text-sm max-md:min-h-11">
                     <input
                       type="checkbox"
-                      className="mt-1 size-4 accent-primary"
+                      className="mt-1 size-4 shrink-0 accent-primary max-md:size-5"
                       checked={retranscribeAck}
                       onChange={(event) =>
                         setRetranscribeAck(event.target.checked)

@@ -331,9 +331,9 @@
 
 .iw-workbench th {
   background: var(--iw-soft);
-  color: var(--iw-muted);
-  font-size: 0.75rem;
-  font-weight: 500;
+  color: color-mix(in oklab, var(--iw-ink) 25%, var(--iw-muted));
+  font-size: 0.8125rem;
+  font-weight: 600;
   border-bottom: 1px solid var(--iw-line);
 }
 
@@ -903,7 +903,8 @@ details.iw-disclosure,
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
   .iw-workbench {
     padding: 1rem;
   }
@@ -1250,7 +1251,8 @@ details.iw-disclosure,
   width: 18px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
   .plugin-integration {
     padding: 1rem;
   }
@@ -1444,7 +1446,8 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
   nav.iw-finance.iw-controls {
     margin: 1rem 1rem 0;
     max-width: calc(100% - 2rem);
@@ -1588,5 +1591,553 @@ nav.iw-finance.iw-controls button[aria-pressed="true"] {
   .iw-embedded-editor fieldset {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 1.25rem;
+  }
+}
+
+/* Phone worklists keep search and the next action visible. Secondary controls
+   stay available in native disclosures, and records become readable lists. */
+.iw-record-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.iw-phone-summary > summary,
+.iw-phone-list-options summary,
+.iw-editor-extra > summary {
+  cursor: pointer;
+}
+
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .iw-workbench,
+  .iw-finance:not(nav):not(details),
+  .plugin-integration {
+    min-width: 0;
+    padding-inline: max(1rem, env(safe-area-inset-left))
+      max(1rem, env(safe-area-inset-right));
+  }
+
+  .iw-workbench {
+    font-size: 1rem;
+    padding: 1rem;
+  }
+
+  .iw-heading {
+    gap: 0.85rem;
+  }
+
+  .iw-heading h1,
+  .iw-finance h1,
+  .plugin-integration h1 {
+    font-size: 1.5rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .iw-heading p,
+  .iw-finance p,
+  .plugin-integration p {
+    font-size: 0.9375rem;
+  }
+
+  .iw-heading > .iw-primary {
+    width: 100%;
+  }
+
+  :is(.iw-workbench, .iw-finance, .iw-secondary-tools, .plugin-integration)
+    :is(
+      button,
+      input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+      select,
+      textarea
+    ) {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .iw-phone-summary,
+  .iw-phone-list-options details,
+  .iw-editor-extra {
+    border: 1px solid var(--iw-line);
+    border-radius: 0.75rem;
+    background: var(--iw-card);
+  }
+
+  .iw-phone-summary,
+  .iw-phone-list-options {
+    margin-bottom: 1rem;
+  }
+
+  .iw-phone-summary > summary,
+  .iw-phone-list-options summary,
+  .iw-editor-extra > summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.65rem 0.85rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    list-style: none;
+  }
+
+  .iw-phone-summary > summary::-webkit-details-marker,
+  .iw-phone-list-options summary::-webkit-details-marker,
+  .iw-editor-extra > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .iw-phone-summary > summary::after,
+  .iw-phone-list-options summary::after,
+  .iw-editor-extra > summary::after {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-inline-start: auto;
+    margin-inline-end: 0.25rem;
+    border-inline-end: 1.5px solid currentColor;
+    border-block-end: 1.5px solid currentColor;
+    transform: translateY(-0.15rem) rotate(45deg);
+  }
+
+  .iw-phone-summary[open] > summary::after,
+  .iw-phone-list-options details[open] > summary::after,
+  .iw-editor-extra[open] > summary::after {
+    transform: translateY(0.15rem) rotate(225deg);
+  }
+
+  .iw-workbench .iw-phone-summary > .iw-metrics {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 0 0.85rem 0.5rem;
+    margin: 0;
+  }
+
+  .iw-phone-summary .iw-metrics > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.6rem 0;
+    border: 0;
+    border-top: 1px solid var(--iw-line);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .iw-phone-summary .iw-metrics dt,
+  .iw-phone-summary .iw-metrics small {
+    display: block;
+    font-size: 0.875rem;
+  }
+
+  .iw-phone-summary .iw-metrics dd {
+    text-align: end;
+    font-size: 1.125rem;
+  }
+
+  .iw-phone-summary .iw-metrics small {
+    grid-column: 1 / -1;
+  }
+
+  .iw-list .iw-toolbar {
+    display: block;
+    margin-bottom: 0.65rem;
+  }
+
+  .iw-list .iw-search,
+  .iw-phone-filter-fields label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    gap: 0.35rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  .iw-phone-list-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 0.5rem;
+  }
+
+  .iw-phone-list-options details[open] {
+    grid-column: 1 / -1;
+  }
+
+  .iw-phone-list-options details:not([open]) > :not(summary) {
+    display: none;
+  }
+
+  .iw-phone-list-options summary {
+    gap: 0.25rem;
+    padding-inline: 0.7rem;
+    overflow-wrap: anywhere;
+  }
+
+  .iw-filter-active {
+    margin-inline-start: 0.5rem;
+    color: var(--iw-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  .iw-workbench .iw-phone-list-options details > :not(summary) {
+    padding: 0.25rem 0.85rem 0.85rem;
+    margin: 0;
+  }
+
+  .iw-phone-filter-fields,
+  .iw-phone-list-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  :is(.iw-workbench, .iw-finance, .iw-secondary-tools, .plugin-integration)
+    select:not([multiple], [size]) {
+    min-width: 0;
+    height: max(2.75rem, 44px);
+  }
+
+  .iw-record-cards {
+    container-type: inline-size;
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .iw-record-cards > li {
+    min-width: 0;
+    padding: 1rem;
+    background: var(--iw-card);
+    border: 1px solid var(--iw-line);
+    border-radius: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+
+  .iw-record-title {
+    font-size: 1.125rem;
+    font-weight: 650;
+    line-height: 1.35;
+  }
+
+  .iw-record-cards dl {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0.75rem 0;
+  }
+
+  .iw-record-cards dl > div {
+    display: grid;
+    grid-template-columns: minmax(5rem, 0.85fr) minmax(0, 1.15fr);
+    gap: 0.5rem;
+    align-items: baseline;
+  }
+
+  @container (max-width: 19rem) {
+    .iw-record-cards dl > div {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.125rem;
+    }
+  }
+
+  .iw-record-cards dt {
+    color: var(--iw-muted);
+    font-size: 0.875rem;
+  }
+
+  .iw-record-cards dd {
+    min-width: 0;
+    margin: 0;
+    font-size: 0.9375rem;
+  }
+
+  .iw-record-cards > li > button {
+    width: 100%;
+    margin-top: 0.5rem;
+  }
+
+  .iw-pagination {
+    font-size: 0.875rem;
+  }
+
+  .iw-pagination > div {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .iw-drawer {
+    width: 100%;
+    height: 100%;
+    max-height: 100dvh;
+    overflow: hidden;
+    border: 0;
+  }
+
+  .iw-hosted-workbench {
+    padding: 0;
+  }
+
+  .iw-editor-heading,
+  .iw-embedded-editor .iw-editor-heading {
+    flex-shrink: 0;
+    padding: 0.75rem 1rem;
+  }
+
+  .iw-drawer .iw-editor-body,
+  .iw-embedded-editor .iw-editor-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 1rem;
+    scroll-padding-block: 1rem;
+  }
+
+  .iw-drawer .iw-editor-body form,
+  .iw-embedded-editor .iw-editor-body form {
+    padding: 0;
+  }
+
+  .iw-drawer fieldset,
+  .iw-embedded-editor fieldset {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .iw-drawer form label,
+  .iw-embedded-editor fieldset label,
+  .iw-finance label,
+  .plugin-integration label {
+    font-size: 0.9375rem;
+  }
+
+  .iw-drawer small,
+  .iw-embedded-editor fieldset small {
+    font-size: 0.875rem;
+  }
+
+  .iw-record-lookup-control:has(.iw-record-lookup-clear) input {
+    padding-inline-end: 3.5rem;
+  }
+
+  .iw-record-lookup-control .iw-record-lookup-clear {
+    width: 44px;
+    height: 44px;
+  }
+
+  .iw-drawer > .iw-editor-footer,
+  .iw-embedded-editor .iw-editor-footer {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0.75rem 1rem max(0.75rem, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--iw-line);
+    background: var(--iw-bg);
+  }
+
+  .iw-editor-tabs,
+  .iw-embedded-editor .iw-editor-tabs {
+    flex-shrink: 0;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0.5rem 1rem;
+  }
+
+  .iw-editor-tabs button,
+  .iw-embedded-editor .iw-editor-tabs button {
+    white-space: normal;
+    font-size: 0.875rem;
+  }
+
+  .iw-editor-extra {
+    margin-top: 1rem;
+    overflow: hidden;
+  }
+
+  .iw-editor-extra .iw-attachments {
+    padding: 0.75rem;
+  }
+
+  .iw-finance > section {
+    min-width: 0;
+    padding: 1rem;
+  }
+
+  .iw-finance .iw-table,
+  .integration-table {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .iw-finance th,
+  .iw-finance td,
+  .plugin-integration th,
+  .plugin-integration td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  nav.iw-finance.iw-controls {
+    margin-inline: 1rem;
+    max-width: calc(100% - 2rem);
+  }
+}
+
+@media (pointer: coarse), (min-width: 768px) and (max-width: 1199px) {
+  :is(.iw-workbench, .iw-finance, .iw-secondary-tools, .plugin-integration)
+    :is(
+      button,
+      summary,
+      input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+      select,
+      textarea
+    ) {
+    min-height: 44px;
+  }
+  :is(.iw-workbench, .iw-finance, .iw-secondary-tools, .plugin-integration)
+    :is(input, textarea, select) {
+    font-size: max(1rem, 16px);
+  }
+  :is(.iw-workbench, .iw-finance, .iw-secondary-tools, .plugin-integration)
+    select:not([multiple], [size]) {
+    height: max(2.75rem, 44px);
+  }
+}
+
+/* Workbench density follows its own width, including in a host side pane. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .iw-workbench:not(.iw-hosted-workbench) {
+    padding: clamp(1rem, 2.4vw, 1.5rem);
+  }
+}
+.iw-workbench[data-density="compact"] .iw-heading {
+  align-items: start;
+}
+.iw-workbench[data-density="compact"] .iw-heading > div {
+  min-width: 0;
+}
+.iw-workbench[data-density="compact"] .iw-heading button {
+  flex-shrink: 0;
+}
+.iw-workbench[data-density="compact"]
+  :is(
+    button,
+    summary,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+    select,
+    textarea
+  ) {
+  min-height: 44px;
+}
+.iw-workbench[data-density="compact"] :is(input, select, textarea) {
+  font-size: max(1rem, 16px);
+}
+.iw-workbench .iw-metrics:empty {
+  display: none;
+}
+.iw-workbench .iw-metrics > :only-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding-block: 0.5rem;
+}
+.iw-workbench .iw-metrics > :only-child dt {
+  font-size: 0.875rem;
+}
+.iw-workbench .iw-metrics > :only-child dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  font-size: 1.125rem;
+}
+.iw-workbench[data-density="compact"] .iw-toolbar > label {
+  min-width: min(100%, 13rem);
+}
+.iw-workbench[data-density="compact"] table {
+  white-space: normal;
+}
+.iw-workbench[data-density="compact"] :is(th, td) {
+  padding: 0.65rem;
+  overflow-wrap: anywhere;
+}
+.iw-workbench[data-density="compact"] td:last-child {
+  width: 1%;
+}
+.iw-adaptive-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 0.75rem;
+}
+.iw-adaptive-cards > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--iw-line);
+  border-radius: calc(var(--iw-radius) + 4px);
+  background: var(--iw-card);
+  overflow-wrap: anywhere;
+}
+.iw-adaptive-cards .iw-record-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.iw-adaptive-cards dl {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.75rem 0;
+}
+.iw-adaptive-cards dl > div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 0.85fr) minmax(0, 1.15fr);
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.iw-adaptive-cards dt {
+  color: var(--iw-muted);
+}
+.iw-adaptive-cards dd {
+  min-width: 0;
+  margin: 0;
+}
+.iw-adaptive-cards > li > button {
+  margin-top: auto;
+  align-self: stretch;
+  width: 100%;
+  min-height: 44px;
+}
+.iw-adaptive-cards:focus-visible {
+  outline: 2px solid var(--iw-accent);
+  outline-offset: 3px;
+}
+
+/* Forms use two columns only when the editor itself has room for them. */
+.iw-drawer,
+.iw-embedded-editor {
+  container-type: inline-size;
+}
+.iw-drawer fieldset,
+.iw-embedded-editor fieldset {
+  grid-template-columns: minmax(0, 1fr);
+}
+.iw-drawer .iw-wide,
+.iw-embedded-editor .iw-wide {
+  grid-column: 1 / -1;
+}
+@media (min-width: 768px) and (min-height: 501px),
+  (min-width: 768px) and (pointer: fine) {
+  @container (min-width: 42rem) {
+    .iw-embedded-editor fieldset {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 1.25rem;
+    }
   }
 }

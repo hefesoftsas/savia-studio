@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
+  SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
@@ -28,7 +29,11 @@ function preparePanel() {
   void loadPanel().catch(() => undefined);
 }
 
-export function AssistantBar() {
+export function AssistantBar({
+  mobileNavigation = false,
+}: {
+  mobileNavigation?: boolean;
+}) {
   const t = useMessages(shellUiMessages);
   const bootstrap = useMessages(bootstrapMessages);
   // Keep thread state across close/reopen, without mounting it at startup.
@@ -39,7 +44,6 @@ export function AssistantBar() {
     getPluginAssistantProvider,
     () => null,
   );
-
 
   useEffect(() => {
     if (externalProvider) {
@@ -54,7 +58,6 @@ export function AssistantBar() {
     <Sheet
       open={open}
       onOpenChange={(next) => {
-
         if (next) setVisited(true);
         else externalProvider?.close();
 
@@ -63,34 +66,40 @@ export function AssistantBar() {
     >
       <SheetTrigger asChild>
         <Button
+          data-assistant-launcher={mobileNavigation ? undefined : ""}
+          variant={mobileNavigation ? "ghost" : "default"}
           className={cn(
             "group-has-[[data-hide-assistant-launcher]]/workspace:hidden!",
-            "size-11 shrink-0 gap-2.5 rounded-full border border-primary/20 bg-primary p-0 font-medium text-primary-foreground transition-all hover:bg-primary/90",
-            "sm:fixed sm:right-6 sm:bottom-6 sm:z-40 sm:h-12 sm:w-auto sm:px-4.5 sm:shadow-xl sm:hover:scale-[1.02] sm:active:scale-[0.98]",
-            "sm:group-has-[[data-slot=workspace-notice]]/workspace:static sm:group-has-[[data-slot=workspace-notice]]/workspace:h-8 sm:group-has-[[data-slot=workspace-notice]]/workspace:px-3 sm:group-has-[[data-slot=workspace-notice]]/workspace:shadow-none",
+            !mobileNavigation &&
+              "h-10 shrink-0 gap-2 rounded-lg px-3",
           )}
           onFocus={preparePanel}
           onPointerDown={preparePanel}
           aria-label={t("Abrir asistente")}
         >
           <Sparkles className="size-4" />
-          <span className="hidden sm:inline">{t("Asistente")}</span>
+          <span className={mobileNavigation ? undefined : "hidden sm:inline"}>
+            {t("Asistente")}
+          </span>
         </Button>
       </SheetTrigger>
 
       {visited && (
         <Suspense
           fallback={
-            <SheetContent className="w-full sm:max-w-xl">
-              <SheetTitle>
-                {externalProvider?.title ?? t("Savia assistant")}
-              </SheetTitle>
-              <p role="status">{bootstrap("Cargando…")}</p>
+            <SheetContent className="w-full gap-0 sm:max-w-xl">
+              <SheetHeader className="min-h-15 justify-center border-b px-4 py-3 pr-16">
+                <SheetTitle className="break-words">
+                  {externalProvider?.title ?? t("Savia assistant")}
+                </SheetTitle>
+              </SheetHeader>
+              <p className="p-4 text-sm text-muted-foreground" role="status">
+                {bootstrap("Cargando…")}
+              </p>
             </SheetContent>
           }
         >
           <AssistantPanel open={open} externalProvider={externalProvider} />
-
         </Suspense>
       )}
     </Sheet>

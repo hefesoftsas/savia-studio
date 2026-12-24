@@ -3,6 +3,6 @@
   "version": "2.0.0",
   "path": "/office-suite",
   "routes": { "/office-suite": "OfficeSuitePage" },
-  "icon": "FileText",
+  "icon": "FolderOpen",
   "access": "workspace"
 }

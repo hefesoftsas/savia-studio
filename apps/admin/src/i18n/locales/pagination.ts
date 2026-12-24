@@ -1,6 +1,7 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const paginationMessages = {
+  Page: ["Página", "Page", "Página"],
   pagination: ["Paginación", "pagination", "Paginação"],
   "Go to previous page": [
     "Ir a la página anterior",

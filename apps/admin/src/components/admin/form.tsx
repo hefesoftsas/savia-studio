@@ -94,19 +94,24 @@ function FormLabel({
   );
 }
 
-function FormControl({ ...props }: React.ComponentProps<typeof Slot>) {
+function FormControl({
+  hasDescription = true,
+  ...props
+}: React.ComponentProps<typeof Slot> & { hasDescription?: boolean }) {
   const { error, formItemId, formDescriptionId, formMessageId } =
     useFormField();
+  const describedBy = [
+    hasDescription && formDescriptionId,
+    error && formMessageId,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <Slot
       data-slot="form-control"
       id={formItemId}
-      aria-describedby={
-        !error
-          ? `${formDescriptionId}`
-          : `${formDescriptionId} ${formMessageId}`
-      }
+      aria-describedby={describedBy || undefined}
       aria-invalid={!!error}
       {...props}
     />
@@ -239,7 +244,6 @@ const SaveButton = <RecordType extends RaRecord = RaRecord>(
       onClick={handleClick}
       className={cn(
         disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
-        icon && "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
         className,
       )}
       title={displayedLabel || undefined}
@@ -250,9 +254,7 @@ const SaveButton = <RecordType extends RaRecord = RaRecord>(
       ) : (
         icon
       )}
-      <span className={icon ? "sr-only sm:not-sr-only" : undefined}>
-        {displayedLabel}
-      </span>
+      <span>{displayedLabel}</span>
     </Button>
   );
 };

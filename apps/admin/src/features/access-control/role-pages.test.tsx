@@ -333,6 +333,7 @@ it("shows a reloadable empty state when no workspaces are authorized", async () 
   expect(
     await screen.findByText("You don't have access to any workspaces yet."),
   ).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Reload permissions" }),
   ).toBeVisible();

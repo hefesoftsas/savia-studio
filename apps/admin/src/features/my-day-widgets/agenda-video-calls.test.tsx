@@ -120,7 +120,7 @@ describe("My Day video calls", () => {
     const user = userEvent.setup();
     const client = createClient();
     renderApp(client);
-    await user.type(screen.getByLabelText("Task"), "Planning");
+    await user.type(await screen.findByLabelText("Task"), "Planning");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.click(screen.getByRole("button", { name: "Create task" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent(
@@ -167,7 +167,7 @@ describe("My Day video calls", () => {
     });
     renderApp(client);
 
-    await user.type(screen.getByLabelText("Task"), "Zoom planning");
+    await user.type(await screen.findByLabelText("Task"), "Zoom planning");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.selectOptions(
       screen.getByLabelText("Video meeting provider"),
@@ -228,7 +228,7 @@ describe("My Day video calls", () => {
         },
       );
       renderApp(client);
-      await user.type(screen.getByLabelText("Task"), "Planning");
+      await user.type(await screen.findByLabelText("Task"), "Planning");
       await user.click(screen.getByRole("button", { name: "Create task" }));
       await user.click(
         screen.getByRole("button", { name: "Confirm creation" }),
@@ -272,13 +272,13 @@ describe("My Day video calls", () => {
         }),
     );
     renderApp(client);
-    await user.type(screen.getByLabelText("Task"), "Old session task");
+    await user.type(await screen.findByLabelText("Task"), "Old session task");
     await user.click(screen.getByRole("button", { name: "Create task" }));
     await user.click(screen.getByRole("button", { name: "Confirm creation" }));
     expect(client.createCalendarEvent).toHaveBeenCalledTimes(1);
 
     fireEvent(window, new Event("savia:principal-changed"));
-    await user.type(screen.getByLabelText("Task"), "New session task");
+    await user.type(await screen.findByLabelText("Task"), "New session task");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled(),
     );
@@ -316,7 +316,7 @@ describe("My Day video calls", () => {
       new Error("Unavailable"),
     );
     renderApp(client);
-    await user.type(screen.getByLabelText("Task"), "Zoom planning");
+    await user.type(await screen.findByLabelText("Task"), "Zoom planning");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.selectOptions(
       screen.getByLabelText("Video meeting provider"),
@@ -348,7 +348,7 @@ describe("My Day video calls", () => {
 
   it("requires a connected Zoom account before offering Zoom", async () => {
     renderApp(createClient());
-    await userEvent.click(screen.getByLabelText("Create a video call"));
+    await userEvent.click(await screen.findByLabelText("Create a video call"));
     expect(screen.getByRole("option", { name: "Zoom" })).toBeDisabled();
   });
 
@@ -396,7 +396,7 @@ describe("My Day video calls", () => {
     const user = userEvent.setup();
     const client = createClient();
     renderApp(client);
-    await user.type(screen.getByLabelText("Task"), "Client call");
+    await user.type(await screen.findByLabelText("Task"), "Client call");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.selectOptions(
       screen.getByLabelText("Video meeting provider"),
@@ -429,7 +429,7 @@ describe("My Day video calls", () => {
     const user = userEvent.setup();
     const client = createClient();
     renderApp(client);
-    await user.type(screen.getByLabelText("Task"), "Client call");
+    await user.type(await screen.findByLabelText("Task"), "Client call");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.type(screen.getByLabelText("Guest emails"), "invalid-address");
     await user.click(screen.getByRole("button", { name: "Create task" }));
@@ -442,7 +442,7 @@ describe("My Day video calls", () => {
     const client = createClient();
     renderApp(client);
 
-    await user.type(screen.getByLabelText("Task"), "Planning");
+    await user.type(await screen.findByLabelText("Task"), "Planning");
     await user.click(screen.getByLabelText("Create a video call"));
     await user.selectOptions(
       screen.getByLabelText("Calendar for the video call"),
@@ -473,7 +473,7 @@ describe("My Day video calls", () => {
     const client = createClient();
     renderApp(client);
 
-    await user.type(screen.getByLabelText("Task"), "Planning");
+    await user.type(await screen.findByLabelText("Task"), "Planning");
     await user.click(screen.getByLabelText("Create a video call"));
     fireEvent.change(screen.getByLabelText("Video call date"), {
       target: { value: "2026-10-06" },

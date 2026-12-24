@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { useMessages } from "@/i18n/core";
+import { useAppLocale, useMessages } from "@/i18n/core";
+import { BookingTimeZoneSelect } from "./booking-time-zone-select";
+import { timeZoneCity } from "./booking-time-zone";
 import { bookingMessages } from "./booking-messages";
 import { bookingSetupMessages } from "./booking-setup-messages";
 import { validWeeklyHours } from "./booking-schedule";
@@ -62,14 +64,17 @@ export function WeeklyHoursEditor({
   const t = useMessages(bookingMessages);
   const w = useMessages(bookingSetupMessages);
   return (
-    <div className="divide-y">
+    <div className="@container/periods divide-y">
       {days.map((day, dayIndex) => {
         const periods = value.filter((p) => p.day === day);
         const replace = (next: Period[]) =>
           onChange([...value.filter((p) => p.day !== day), ...next]);
         return (
-          <div key={day} className="grid gap-3 py-4 sm:grid-cols-[8rem_1fr]">
-            <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-start sm:justify-start">
+          <div
+            key={day}
+            className="grid gap-3 py-4 @min-[38rem]/periods:grid-cols-[10.5rem_minmax(0,1fr)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 @min-[38rem]/periods:flex-col @min-[38rem]/periods:items-start @min-[38rem]/periods:justify-start">
               <span className="text-sm font-medium">
                 {t(dayKeys[dayIndex])}
               </span>
@@ -170,6 +175,7 @@ export function BookingSetupWizard({
 }) {
   const t = useMessages(bookingMessages);
   const w = useMessages(bookingSetupMessages);
+  const locale = useAppLocale();
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [hoursId, setHoursId] = useState("");
@@ -204,7 +210,7 @@ export function BookingSetupWizard({
       try {
         new Intl.DateTimeFormat("en", { timeZone: settings.timeZone }).format();
       } catch {
-        return t("Use an IANA time zone.");
+        return t("Choose a valid time zone.");
       }
       if (
         ![
@@ -307,7 +313,10 @@ export function BookingSetupWizard({
   }
   return (
     <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
-      <nav aria-label={t("Booking settings")} className="min-w-0">
+      <nav
+        aria-label={t("Booking settings")}
+        className="@container/setup-steps min-w-0"
+      >
         <p className="mb-3 text-sm text-muted-foreground lg:mb-4">
           {w("Step %{current} of %{total}", { current: step + 1, total: 5 })}
         </p>
@@ -319,7 +328,7 @@ export function BookingSetupWizard({
                 disabled={saving}
                 variant={step === index ? "secondary" : "ghost"}
                 aria-current={step === index ? "step" : undefined}
-                className="min-h-11 max-w-full justify-center gap-2 px-2 lg:w-full lg:justify-start lg:px-3"
+                className="h-full min-h-11 w-full min-w-0 justify-center gap-2 whitespace-normal px-2 @min-[33rem]/setup-steps:flex-col @min-[33rem]/setup-steps:justify-start @min-[33rem]/setup-steps:py-3 lg:justify-start lg:px-3"
                 onClick={() => go(index)}
               >
                 <span
@@ -328,7 +337,7 @@ export function BookingSetupWizard({
                 >
                   {index + 1}
                 </span>
-                <span className="sr-only lg:not-sr-only">
+                <span className="sr-only @min-[33rem]/setup-steps:not-sr-only lg:not-sr-only">
                   {label === "Services" ? t("Services") : w(label)}
                 </span>
               </Button>
@@ -381,28 +390,15 @@ export function BookingSetupWizard({
                   onChange={(e) => change("description", e.target.value)}
                 />
               </label>
-              <label className="grid gap-2 text-sm font-medium">
-                {t("IANA time zone")}
-                <Input
-                  className={inputClass}
-                  list="booking-time-zones"
+              <div className="grid min-w-0 gap-2 text-sm font-medium">
+                <label htmlFor="booking-setup-zone">{t("Time zone")}</label>
+                <BookingTimeZoneSelect
+                  id="booking-setup-zone"
+                  className={selectClass}
                   value={settings.timeZone}
-                  onChange={(e) => change("timeZone", e.target.value)}
+                  onChange={(zone) => change("timeZone", zone)}
                 />
-                <datalist id="booking-time-zones">
-                  {[
-                    "America/Bogota",
-                    "America/Lima",
-                    "America/Mexico_City",
-                    "America/New_York",
-                    "Europe/London",
-                    "Europe/Lisbon",
-                    "UTC",
-                  ].map((zone) => (
-                    <option key={zone} value={zone} />
-                  ))}
-                </datalist>
-              </label>
+              </div>
               <div className="grid gap-2 text-sm font-medium">
                 <label htmlFor="booking-conference-provider">
                   {t("Video meeting provider")}
@@ -730,7 +726,7 @@ export function BookingSetupWizard({
                     </select>
                   </label>
                   <p className="text-sm text-muted-foreground">
-                    {settings.timeZone}
+                    {timeZoneCity(settings.timeZone, locale)}
                   </p>
                   <WeeklyHoursEditor
                     value={hours.weekly}
@@ -759,7 +755,7 @@ export function BookingSetupWizard({
                       </dt>
                       <dd className="mt-1 break-words text-sm font-medium">
                         {index === 0
-                          ? `${settings.title} · ${settings.timeZone}`
+                          ? `${settings.title} · ${timeZoneCity(settings.timeZone, locale)}`
                           : index === 1
                             ? settings.professionals.map(name).join(", ") ||
                               w("No professionals yet.")

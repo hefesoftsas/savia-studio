@@ -205,11 +205,11 @@ export function OfficeSharePanel({
         </div>
       ) : null}
       {!sharesLoading && version !== undefined ? (
-        <div className="max-h-72 space-y-3 overflow-y-auto">
+        <div className="max-h-72 space-y-3 overflow-y-auto max-md:max-h-none max-md:overflow-visible">
           {displayed.map((member) => (
             <label
               key={member.principalId}
-              className="flex min-w-0 items-center justify-between gap-3 text-sm"
+              className="flex min-w-0 items-center justify-between gap-3 text-sm max-md:flex-col max-md:items-stretch max-md:gap-2 max-md:rounded-lg max-md:border max-md:border-border max-md:p-3"
             >
               <span className="min-w-0 break-words">
                 <span className="block font-medium">
@@ -221,7 +221,7 @@ export function OfficeSharePanel({
               </span>
               <select
                 aria-label={`${t("Permission for")} ${member.displayName || member.email}`}
-                className="h-10 shrink-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-10 shrink-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:w-full max-md:text-base"
                 disabled={saving || conflict}
                 value={
                   shares.find(
@@ -263,7 +263,7 @@ export function OfficeSharePanel({
           {saveError}
         </p>
       ) : null}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2 max-md:[&>button]:flex-1">
         {conflict ? (
           <Button
             type="button"

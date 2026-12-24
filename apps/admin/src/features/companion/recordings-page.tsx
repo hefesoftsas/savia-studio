@@ -169,7 +169,7 @@ function ScopedTabs({
   return (
     <>
       <nav
-        className="recording-tabs mx-auto flex w-full max-w-6xl gap-1 border-b px-4 pt-5 md:px-8"
+        className="recording-tabs mx-auto flex w-full max-w-6xl shrink-0 gap-1 border-b px-1 pt-3 md:px-8 md:pt-6"
         aria-label={t("Recordings")}
       >
         {(["files", "meeting", "sessions"] as const).map((item) => (
@@ -569,7 +569,7 @@ function AudioFilesLibrary({
     );
   }
   return (
-    <div className="@container/audio mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
+    <div className="@container/audio mx-auto w-full max-w-6xl px-1 py-4 md:px-8 md:py-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -585,10 +585,10 @@ function AudioFilesLibrary({
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 max-md:w-full max-md:[&>button:not(:last-child)]:flex-1 max-md:[&>button]:py-2 max-[360px]:[&>button:not(:last-child)>svg]:hidden">
           <Button
             size="sm"
-            className="max-sm:h-11"
+            variant="outline"
             disabled={
               meetingActive ||
               uploadOpen ||
@@ -601,12 +601,10 @@ function AudioFilesLibrary({
             onClick={() => setCaptureOpen(true)}
           >
             <Mic className="size-4" aria-hidden="true" />
-            {t("Record audio")}
+            <span>{t("Record audio")}</span>
           </Button>
           <Button
             size="sm"
-            variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={
               !hasSuccessfulList ||
               loading ||
@@ -617,9 +615,7 @@ function AudioFilesLibrary({
             onClick={() => setUploadOpen(true)}
           >
             <Upload className="size-4" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Upload recording")}
-            </span>
+            <span>{t("Upload recording")}</span>
           </Button>
           <Button
             variant="ghost"
@@ -833,7 +829,7 @@ function AudioFilesLibrary({
                       download={
                         selected.name ?? `${selected.id}.${selected.format}`
                       }
-                      className="inline-flex min-h-9 items-center gap-1.5 max-sm:min-h-11 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+                      className="inline-flex min-h-11 items-center gap-1.5 text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <Download className="size-3.5" aria-hidden="true" />
                       {t("Download audio")}

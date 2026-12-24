@@ -25,6 +25,7 @@ import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
 import { useDashboard } from "@/services/dashboard-service";
 import { createWorkflow, useWorkflows } from "@/services/workflow-catalog";
+import { useFlowsMessages } from "@/savia/messages";
 
 import {
   getLoadedWorkflowsPage,
@@ -33,6 +34,7 @@ import {
 } from "./workflows-loader";
 
 export function DashboardPage() {
+  const t = useFlowsMessages();
   // Mount on first use and preserve the draft across close and reopen.
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState<boolean>();
   const navigate = useNavigate();
@@ -85,11 +87,11 @@ export function DashboardPage() {
   };
 
   if (isDashboardStatsLoading) {
-    return <InsetLoading title="Dashboard" />;
+    return <InsetLoading title={t("Dashboard")} />;
   } else if (dashboardStatsError) {
     return (
       <InsetError
-        title="Dashboard"
+        title={t("Dashboard")}
         errorMessage={dashboardStatsError?.message || "An error occurred"}
       />
     );
@@ -97,42 +99,42 @@ export function DashboardPage() {
 
   if (!dashboardStats) {
     return (
-      <InsetLayout title="Dashboard">
+      <InsetLayout title={t("Dashboard")}>
         <div className="flex flex-1 items-center justify-center">
-          No dashboard data available.
+          {t("No dashboard data available.")}
         </div>
       </InsetLayout>
     );
   }
 
   return (
-    <InsetLayout title="Dashboard">
+    <InsetLayout title={t("Dashboard")}>
       {/* Getting Started */}
       <Card className="mb-6">
         <CardHeader>
-          <CardTitle>Getting Started</CardTitle>
+          <CardTitle>{t("Getting Started")}</CardTitle>
           <CardDescription>
-            Create your first workflow or explore templates
+            {t("Create your first workflow or explore templates")}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={startTour}>
-            <MapIcon className="mr-2 size-4" />
-            Take a Tour
-          </Button>
+        <CardContent className="flows-dashboard-actions flex flex-wrap gap-2">
           {canManage ? (
             <Button
               variant="default"
               onClick={() => setIsCreateDialogOpen(true)}
             >
               <PlusCircle className="mr-2 size-4" />
-              Create Workflow
+              {t("Create Workflow")}
             </Button>
           ) : null}
+          <Button variant="outline" onClick={startTour}>
+            <MapIcon className="mr-2 size-4" />
+            {t("Take a Tour")}
+          </Button>
           <Button variant="outline" asChild>
             <Link to={getOrgUrl("templates")}>
               <FileDown className="mr-2 size-4" />
-              Browse Templates
+              {t("Browse Templates")}
             </Link>
           </Button>
         </CardContent>
@@ -144,18 +146,18 @@ export function DashboardPage() {
       <div className="grid gap-4 md:grid-cols-2 mb-6">
         <Card data-tour="workflows-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-            <CardTitle className="text-xl">Workflows</CardTitle>
+            <CardTitle className="text-xl">{t("Workflows")}</CardTitle>
             <Workflow className="size-8 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-4xl font-bold">{dashboardStats.workflows}</div>
             <p className="text-xs text-muted-foreground pt-1">
-              Number of workflows
+              {t("Number of workflows")}
             </p>
             <Button
               variant="outline"
               size="sm"
-              className="mt-4 text-xs h-8"
+              className="flows-dashboard-view mt-4 text-xs h-8"
               asChild
             >
               <Link
@@ -177,14 +179,14 @@ export function DashboardPage() {
                   void navigate(workflowsUrl, { flushSync: true });
                 }}
               >
-                View Workflows
+                {t("View Workflows")}
               </Link>
             </Button>
           </CardContent>
         </Card>
         <Card data-tour="executions-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-            <CardTitle className="text-xl">Executions</CardTitle>
+            <CardTitle className="text-xl">{t("Executions")}</CardTitle>
             <Logs className="size-8 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -192,15 +194,15 @@ export function DashboardPage() {
               {dashboardStats.executions.total}
             </div>
             <p className="text-xs text-muted-foreground pt-1">
-              Number of executions
+              {t("Number of executions")}
             </p>
             <Button
               variant="outline"
               size="sm"
-              className="mt-4 text-xs h-8"
+              className="flows-dashboard-view mt-4 text-xs h-8"
               asChild
             >
-              <Link to={getOrgUrl("executions")}>View Executions</Link>
+              <Link to={getOrgUrl("executions")}>{t("View Executions")}</Link>
             </Button>
           </CardContent>
         </Card>

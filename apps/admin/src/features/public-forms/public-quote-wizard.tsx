@@ -24,6 +24,7 @@ import {
   type PublicComparisonItem,
 } from "./public-comparison";
 import type { PublicFormDefinition } from "./public-form-page";
+import { PublicChoice } from "./public-choice";
 import { PublicMcpComparison } from "./public-mcp-comparison";
 import { isPublicAgentUrl } from "./public-agent-contract";
 import {
@@ -229,6 +230,7 @@ function normalizeCurrencyEdit(
 function CityAutocomplete({
   field,
   value,
+  selectedCity,
   endpoint,
   onChange,
   error,
@@ -236,8 +238,9 @@ function CityAutocomplete({
 }: {
   field: QuoteField;
   value: string;
+  selectedCity?: CityMatch;
   endpoint: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, match?: CityMatch) => void;
   error?: string;
   disabled?: boolean;
 }) {
@@ -284,8 +287,8 @@ function CityAutocomplete({
     setNoResults(false);
   }
 
-  function applyCityCode(code: string) {
-    onChange(code);
+  function selectCity(match?: CityMatch) {
+    onChange(match?.code ?? "", match);
     clearSearch();
     input.current?.focus();
   }
@@ -363,7 +366,13 @@ function CityAutocomplete({
         autoComplete="off"
         value={value}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `quote-${field.name}-error` : undefined}
+        aria-describedby={
+          error
+            ? `quote-${field.name}-error`
+            : selectedCity
+              ? `quote-${field.name}-selection`
+              : undefined
+        }
         onChange={(e) => search(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -384,15 +393,15 @@ function CityAutocomplete({
             );
           } else if (e.key === "Enter") {
             e.preventDefault();
-            applyCityCode(suggestions[Math.max(highlighted, 0)].code);
+            selectCity(suggestions[Math.max(highlighted, 0)]);
           }
         }}
         role="combobox"
         aria-activedescendant={highlightedId}
         aria-expanded={open}
-        aria-controls={listId}
+        aria-controls={open ? listId : undefined}
         aria-autocomplete="list"
-        placeholder={t("Buscar ciudad (ej. Bogotá, Medellín, Cali)...")}
+        placeholder={t("Escribe una ciudad")}
       />
       {value && (
         <button
@@ -400,10 +409,20 @@ function CityAutocomplete({
           className="public-quote-city-clear"
           aria-label={t("Limpiar ciudad seleccionada")}
           title={t("Limpiar")}
-          onClick={() => applyCityCode("")}
+          onClick={() => selectCity()}
         >
           <span aria-hidden="true">×</span>
         </button>
+      )}
+      {selectedCity && (
+        <p
+          id={`quote-${field.name}-selection`}
+          role="status"
+          className="public-form-help"
+        >
+          {selectedCity.city}
+          {selectedCity.department && ` · ${selectedCity.department}`}
+        </p>
       )}
       {error && (
         <p
@@ -427,19 +446,19 @@ function CityAutocomplete({
           className="public-quote-suggestions"
         >
           {suggestions.map((suggestion, index) => (
-            <li
-              key={suggestion.code}
-              id={`${listId}-${index}`}
-              role="option"
-              aria-selected={index === highlighted}
-            >
+            <li key={suggestion.code} role="presentation">
               <button
+                id={`${listId}-${index}`}
                 type="button"
+                role="option"
+                aria-selected={index === highlighted}
+                tabIndex={-1}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => applyCityCode(suggestion.code)}
+                onClick={() => selectCity(suggestion)}
               >
                 <span>
-                  {suggestion.city} ({suggestion.department})
+                  {suggestion.city}
+                  {suggestion.department && ` (${suggestion.department})`}
                 </span>
                 <span className="public-quote-suggestion-code">
                   {suggestion.code}
@@ -590,6 +609,10 @@ export function PublicQuoteForm({
   });
   const [step, setStep] = useState(0);
   const [values, setValues] = useState<Record<string, string | boolean>>({});
+  // Keep the city name across steps without adding it to the submitted data.
+  const [selectedCities, setSelectedCities] = useState<
+    Record<string, CityMatch | undefined>
+  >({});
   const [parseError, setParseError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [elapsed, setElapsed] = useState(0);
@@ -773,8 +796,10 @@ export function PublicQuoteForm({
   }
   const [lookupNotice, setLookupNotice] = useState("");
   const lastAttemptedPlate = useRef("");
+  const editedDuringLookup = useRef(new Set<string>());
 
   function update(name: string, value: string | boolean) {
+    if (lookingUp) editedDuringLookup.current.add(name);
     setValues((prev) => ({ ...prev, [name]: value }));
     clearFieldError(name);
     // A manually edited field is no longer considered autofilled.
@@ -818,6 +843,7 @@ export function PublicQuoteForm({
       return;
     }
     lastAttemptedPlate.current = rawPlate;
+    editedDuringLookup.current.clear();
     setLookingUp(true);
     setLookupNotice("");
     try {
@@ -865,6 +891,7 @@ export function PublicQuoteForm({
         const text = String(value ?? "").trim();
         if (
           text &&
+          !editedDuringLookup.current.has(name) &&
           (lookupFields.includes(name) || !String(values[name] ?? "").trim())
         )
           autofill[name] = text;
@@ -903,10 +930,6 @@ export function PublicQuoteForm({
 
   /** Example placeholders mirroring the embedded quote wizard. */
   function placeholderFor(field: QuoteField): string | undefined {
-    if (lookingUp && field.name === "vehicle_referenceCode")
-      return t("Consultando Reference…");
-    if (lookingUp && field.name === "vehicle_productionYear")
-      return t("Consultando…");
     switch (field.name) {
       case "vehicle_referenceCode":
         return t("Ej. 123456");
@@ -958,6 +981,7 @@ export function PublicQuoteForm({
     setAgentConsent(false);
     setStep(0);
     setValues({});
+    setSelectedCities({});
     setParseError("");
     setProgress(null);
     setFieldErrors({});
@@ -1173,7 +1197,13 @@ export function PublicQuoteForm({
               data-active={index === step}
               data-done={index < step}
             >
-              <span className="public-quote-step-index">{index + 1}</span>
+              <span
+                className="public-quote-step-index"
+                data-total={steps.length}
+                aria-label={`${index + 1} / ${steps.length}`}
+              >
+                {index + 1}
+              </span>
               <span>{s.title}</span>
             </li>
           ))}
@@ -1232,9 +1262,7 @@ export function PublicQuoteForm({
               )}
             </div>
           )}
-          <fieldset
-            disabled={pending || uncertain || lookingUp || agent.locked}
-          >
+          <fieldset disabled={pending || uncertain || agent.locked}>
             <div
               className="public-quote-grid"
               data-savia-tour-title={current.title}
@@ -1250,7 +1278,14 @@ export function PublicQuoteForm({
                   "aria-describedby": error ? errorId : undefined,
                 } as const;
                 return (
-                  <div className="public-form-field" key={field.name}>
+                  <div
+                    className={
+                      field.type === "boolean" && !field.required
+                        ? "public-form-field public-form-field--checkbox"
+                        : "public-form-field"
+                    }
+                    key={field.name}
+                  >
                     <label htmlFor={`quote-${field.name}`}>
                       {field.label}
                       {field.required ? " *" : ""}
@@ -1259,17 +1294,6 @@ export function PublicQuoteForm({
                           {t("✓ Autocompletado")}
                         </span>
                       )}
-                      {lookingUp &&
-                        [
-                          "vehicle_referenceCode",
-                          "vehicle_productionYear",
-                          "vehicle_declaredValue",
-                          "vehicle_accessoriesValue",
-                        ].includes(field.name) && (
-                          <span className="public-quote-syncing">
-                            {t("Consultando…")}
-                          </span>
-                        )}
                     </label>
                     {field.name === "vehicle_plate" &&
                     definition.vehicleLookupEnabled !== false ? (
@@ -1282,6 +1306,7 @@ export function PublicQuoteForm({
                           autoComplete="off"
                           value={String(values[field.name] ?? "")}
                           placeholder={t("Ej. TESTCAR")}
+                          disabled={lookingUp}
                           {...invalidProps}
                           onChange={(e) => updatePlate(e.target.value)}
                           onBlur={autoLookupPlate}
@@ -1290,8 +1315,7 @@ export function PublicQuoteForm({
                         <Button
                           type="button"
                           variant="outline"
-                          aria-label={t("Consultar placa")}
-                          title={t("Consultar placa")}
+                          aria-busy={lookingUp}
                           disabled={
                             lookingUp ||
                             !String(values[field.name] ?? "").trim()
@@ -1320,16 +1344,29 @@ export function PublicQuoteForm({
                               <line x1="21" x2="16.65" y1="21" y2="16.65" />
                             </svg>
                           )}
+                          <span aria-live="polite">
+                            {lookingUp
+                              ? t("Consultando…")
+                              : t("Consultar placa")}
+                          </span>
                         </Button>
                       </div>
                     ) : CITY_FIELDS.has(field.name) ? (
                       <CityAutocomplete
                         field={field}
                         value={String(values[field.name] ?? "")}
+                        selectedCity={selectedCities[field.name]}
                         endpoint={endpoint}
-                        onChange={(next) => update(field.name, next)}
+                        onChange={(next, match) => {
+                          setSelectedCities((current) =>
+                            current[field.name] === match
+                              ? current
+                              : { ...current, [field.name]: match },
+                          );
+                          update(field.name, next);
+                        }}
                         error={error}
-                        disabled={pending || uncertain || lookingUp}
+                        disabled={pending || uncertain}
                       />
                     ) : field.type === "number" &&
                       CURRENCY_FIELDS.has(field.name) ? (
@@ -1348,9 +1385,7 @@ export function PublicQuoteForm({
                           placeholder={
                             field.name === "vehicle_accessoriesValue"
                               ? "0"
-                              : lookingUp
-                                ? t("Consultando…")
-                                : t("Ej. 50000000")
+                              : t("Ej. 50000000")
                           }
                           {...invalidProps}
                           onChange={(e) =>
@@ -1388,21 +1423,16 @@ export function PublicQuoteForm({
                         onChange={(e) => update(field.name, e.target.checked)}
                       />
                     ) : field.type === "select" ? (
-                      <select
+                      <PublicChoice
                         id={`quote-${field.name}`}
                         name={field.name}
                         required={field.required}
                         value={String(values[field.name] ?? "")}
                         {...invalidProps}
-                        onChange={(e) => update(field.name, e.target.value)}
-                      >
-                        <option value="">{t("Selecciona una opción")}</option>
-                        {field.options?.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
+                        placeholder={t("Selecciona una opción")}
+                        options={field.options}
+                        onValueChange={(value) => update(field.name, value)}
+                      />
                     ) : (
                       <Input
                         id={`quote-${field.name}`}

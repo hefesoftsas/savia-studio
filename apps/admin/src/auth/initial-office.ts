@@ -6,6 +6,15 @@ import { getSessionGeneration } from "./session-generation";
 type WorkspaceOptions =
   paths["/v1/workspace-options"]["get"]["responses"][200]["content"]["application/json"]["data"];
 
+function isVersionMap(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((version) => typeof version === "string")
+  );
+}
+
 export function initialOfficeRead(apiUrl: string) {
   return availabilityRead(
     apiUrl,
@@ -28,12 +37,20 @@ export function initialPagesRead(apiUrl: string) {
       if (
         typeof data?.pages !== "boolean" ||
         typeof data["companion-recordings"] !== "boolean" ||
+        (data["my-day"] !== undefined && typeof data["my-day"] !== "boolean") ||
+        (data.moduleVersions !== undefined &&
+          !isVersionMap(data.moduleVersions)) ||
+        (data.bookingModuleVersions !== undefined &&
+          !isVersionMap(data.bookingModuleVersions)) ||
         !Array.isArray(data.bookingTenantIds) ||
         !data.bookingTenantIds.every((id) => Number.isSafeInteger(id) && id > 0)
       )
         return;
       return {
         pages: data.pages,
+        "my-day": data["my-day"],
+        moduleVersions: data.moduleVersions,
+        bookingModuleVersions: data.bookingModuleVersions,
         "companion-recordings": data["companion-recordings"],
         bookingTenantIds: data.bookingTenantIds,
       };

@@ -40,7 +40,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [Jitsi meetings](guides/jitsi-meetings.md) — schedule calls from My Day and Bookings and share the same room with attendees.
 - [Slack and Teams sharing](guides/slack-teams-sharing.md) — personal Nango connections, channel selection, record sharing and OAuth setup.
 
-- [Workspace layout](guides/workspace-layout.md) — mobile and desktop assistant access.
+- [Workspace layout](guides/workspace-layout.md) — phone navigation, common tasks, plugin layouts and accessibility checks.
 - [Assistant active screen context](guides/assistant-screen-context.md) — in-app screen context lifecycle, untrusted reference semantics, and security boundaries.
 - [Local personal plugin certification](guides/personal-certification.md) — [parity table](guides/personal-parity.md), version checks, keyboard navigation and endurance testing.
 - [Runner recovery and personal plugin regression](guides/runner-resilience.md) — isolated NAS checks, desktop and mobile comparisons, and plugin lifecycle coverage.

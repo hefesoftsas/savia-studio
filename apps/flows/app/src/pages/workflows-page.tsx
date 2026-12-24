@@ -21,6 +21,8 @@ import PlusCircle from "lucide-react/icons/plus-circle";
 import Send from "lucide-react/icons/send";
 import Wand from "lucide-react/icons/wand";
 import Webhook from "lucide-react/icons/webhook";
+import ChevronDown from "lucide-react/icons/chevron-down";
+import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import {
   memo,
   startTransition,
@@ -68,6 +70,9 @@ import {
 } from "@/services/workflow-catalog";
 import { formatRelativeDate } from "@/utils/date";
 import { NativeFlowsCatalog } from "@/features/native-flows/native-flows-catalog";
+import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsLocale } from "@/savia/locale";
+import { useCompactLists } from "@/hooks/use-compact-navigation";
 
 const triggerMeta: Record<
   WorkflowTrigger,
@@ -120,6 +125,7 @@ function highlightMatch(text: string, searchTerm: string) {
 function useWorkflowActions(
   mutateWorkflows: ReturnType<typeof useWorkflows>["mutateWorkflows"],
 ) {
+  const t = useFlowsMessages();
   const { organization } = useAuth();
   const orgId = organization?.id || "";
 
@@ -181,11 +187,11 @@ function useWorkflowActions(
     <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete Workflow</DialogTitle>
+          <DialogTitle>{t("Delete Workflow")}</DialogTitle>
           <DialogDescription>
-            Are you sure you want to delete "
-            {workflowToDelete?.name || "Untitled Workflow"}"? This action cannot
-            be undone.
+            {t('Delete "%{name}"? This action cannot be undone.', {
+              name: workflowToDelete?.name || t("Untitled Workflow"),
+            })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -194,7 +200,7 @@ function useWorkflowActions(
             onClick={() => setDeleteDialogOpen(false)}
             disabled={isDeleting}
           >
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button
             variant="destructive"
@@ -202,7 +208,7 @@ function useWorkflowActions(
             disabled={isDeleting}
           >
             {isDeleting ? <Spinner className="h-4 w-4 mr-2" /> : null}
-            Delete
+            {t("Delete")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -213,26 +219,28 @@ function useWorkflowActions(
     <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Edit Metadata</DialogTitle>
+          <DialogTitle>{t("Edit Metadata")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleRenameWorkflow} className="space-y-4">
           <div>
-            <Label htmlFor="rename-name">Workflow Name</Label>
+            <Label htmlFor="rename-name">{t("Workflow Name")}</Label>
             <Input
               id="rename-name"
               value={renameWorkflowName}
               onChange={(e) => setRenameWorkflowName(e.target.value)}
-              placeholder="Enter workflow name"
+              placeholder={t("Enter workflow name")}
               className="mt-2"
             />
           </div>
           <div>
-            <Label htmlFor="rename-description">Description (Optional)</Label>
+            <Label htmlFor="rename-description">
+              {t("Description (Optional)")}
+            </Label>
             <Textarea
               id="rename-description"
               value={renameWorkflowDescription}
               onChange={(e) => setRenameWorkflowDescription(e.target.value)}
-              placeholder="Describe what you are building"
+              placeholder={t("Describe what you are building")}
               className="mt-2"
               maxLength={256}
               rows={3}
@@ -245,11 +253,11 @@ function useWorkflowActions(
               onClick={() => setRenameDialogOpen(false)}
               disabled={isRenaming}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button type="submit" disabled={isRenaming}>
               {isRenaming ? <Spinner className="h-4 w-4 mr-2" /> : null}
-              Save
+              {t("Save")}
             </Button>
           </DialogFooter>
         </form>
@@ -277,6 +285,9 @@ const PAGE_SIZE = 12;
 const NativeCatalog = memo(NativeFlowsCatalog);
 
 export function WorkflowsPage() {
+  const t = useFlowsMessages();
+  const locale = useFlowsLocale();
+  const mobile = useCompactLists();
   // Mount on first use and preserve the draft across close and reopen.
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState<boolean>();
   const [searchQuery, setSearchQuery] = useState("");
@@ -304,6 +315,9 @@ export function WorkflowsPage() {
   const goToPage = (next: number) => {
     setRequestedPage(next);
     if (results.current) results.current.scrollTop = 0;
+    if (mobile) {
+      results.current?.scrollIntoView?.({ block: "start" });
+    }
   };
 
   const [query, setQuery] = useState("");
@@ -353,32 +367,38 @@ export function WorkflowsPage() {
 
   if (workflowsError) {
     return (
-      <InsetError title="Workflows" errorMessage={workflowsError.message} />
+      <InsetError
+        title={t("Workflows")}
+        errorMessage={workflowsError.message}
+      />
     );
   }
 
   return (
     <TooltipProvider>
       <InsetLayout
-        title="Workflows"
-        childrenClassName="flex flex-col h-full overflow-y-auto"
+        title={t("Workflows")}
+        childrenClassName="flows-workflows-page flex flex-col h-full overflow-y-auto"
+        titleClassName="flows-workflows-title"
       >
-        {!isWorkflowsLoading && (
-          <NativeCatalog
-            searchTerm={query}
-            onWorkflowCountChange={setNativeWorkflowCount}
-          />
-        )}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 mb-4 min-h-10">
-          <div className="text-sm text-muted-foreground max-w-2xl">
-            Build and test your workflows.
+        {!mobile && !isWorkflowsLoading && (
+          <div className="flows-native-catalog">
+            <NativeCatalog
+              searchTerm={query}
+              onWorkflowCountChange={setNativeWorkflowCount}
+            />
           </div>
-          <div className="flex flex-wrap gap-2">
+        )}
+        <div className="flows-workflows-intro flex shrink-0 flex-wrap items-center justify-between gap-3 mb-4 min-h-10">
+          <div className="text-sm text-muted-foreground max-w-2xl">
+            {t("Build and test your workflows.")}
+          </div>
+          <div className="flows-workflows-desktop-actions flex flex-wrap gap-2">
             {canManage && !isWorkflowsLoading ? (
               <Button variant="outline" asChild>
                 <Link to={getOrgUrl("start")}>
                   <Wand className="mr-2 size-4" />
-                  Generate with AI
+                  {t("Generate with AI")}
                 </Link>
               </Button>
             ) : null}
@@ -388,22 +408,56 @@ export function WorkflowsPage() {
                 onClick={() => setIsCreateDialogOpen(true)}
               >
                 <PlusCircle className="mr-2 size-4" />
-                Create Workflow
+                {t("Create Workflow")}
               </Button>
             ) : null}
             <Button variant="outline" asChild>
               <Link to={getOrgUrl("templates")}>
                 <FileDown className="mr-2 size-4" />
-                Browse Templates
+                {t("Browse Templates")}
               </Link>
             </Button>
           </div>
+          <div className="flows-workflows-mobile-actions">
+            {canManage && !isWorkflowsLoading ? (
+              <Button onClick={() => setIsCreateDialogOpen(true)}>
+                <PlusCircle className="size-4" /> {t("Create Workflow")}
+              </Button>
+            ) : null}
+            <details>
+              <summary>
+                {t("More options")}{" "}
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+              </summary>
+              <div>
+                {canManage && !isWorkflowsLoading ? (
+                  <Button variant="outline" asChild>
+                    <Link to={getOrgUrl("start")}>
+                      <Wand className="size-4" /> {t("Generate with AI")}
+                    </Link>
+                  </Button>
+                ) : null}
+                <Button variant="outline" asChild>
+                  <Link to={getOrgUrl("templates")}>
+                    <FileDown className="size-4" /> {t("Browse Templates")}
+                  </Link>
+                </Button>
+              </div>
+            </details>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-4 min-h-80 flex-1">
-          <div className="relative shrink-0">
+        <div className="flows-workflows-content flex flex-col gap-4 min-h-80 flex-1">
+          <div className="flows-workflows-search relative shrink-0">
+            <label
+              className="flows-workflows-search-label"
+              htmlFor="workflow-search"
+            >
+              {t("Search workflows")}
+            </label>
             <Input
-              placeholder="Search workflows..."
+              id="workflow-search"
+              placeholder={t("Search workflows...")}
               aria-busy={isWorkflowsLoading}
               className="pl-4 text-base h-12"
               value={searchQuery}
@@ -422,14 +476,77 @@ export function WorkflowsPage() {
             />
           </div>
 
-          <div className="flex flex-col-reverse md:flex-row gap-4 flex-1 min-h-0">
+          {mobile && !isWorkflowsLoading && (
+            <div className="flows-native-catalog">
+              <NativeCatalog
+                searchTerm={query}
+                onWorkflowCountChange={setNativeWorkflowCount}
+              />
+            </div>
+          )}
+          <div className="flows-workflows-results flex flex-col-reverse md:flex-row gap-4 flex-1 min-h-0">
+            {(triggerCounts.length > 1 || selectedTrigger) && (
+              <div className="flows-workflow-filters max-h-28 overflow-y-auto md:max-h-none md:w-72 shrink-0">
+                <div className="flows-filter-heading">
+                  <SlidersHorizontal aria-hidden="true" className="size-4" />
+                  {t("Filters")}
+                </div>
+                <label className="flows-workflow-filter-select">
+                  {t("Trigger")}
+                  <select
+                    value={selectedTrigger ?? ""}
+                    onChange={(event) => {
+                      setSelectedTrigger(event.target.value || null);
+                      goToPage(0);
+                    }}
+                  >
+                    <option value="">{t("All triggers")}</option>
+                    {triggerCounts.map(({ tag, count }) => (
+                      <option key={tag} value={tag}>
+                        {t(triggerMeta[tag as WorkflowTrigger]?.label ?? tag)} (
+                        {count})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flows-workflow-filter-buttons">
+                  <TagFilterButtons
+                    allLabel={t("All")}
+                    getTagLabel={(tag) =>
+                      locale === "en"
+                        ? tag
+                        : t(triggerMeta[tag as WorkflowTrigger]?.label ?? tag)
+                    }
+                    categories={triggerCounts.map(({ tag, count }) => ({
+                      tag,
+                      count,
+                    }))}
+                    selectedTag={selectedTrigger}
+                    onTagChange={(tag) => {
+                      setSelectedTrigger(tag);
+                      goToPage(0);
+                    }}
+                    totalCount={searchFilteredWorkflows.length}
+                  />
+                </div>
+                <div className="text-xs text-muted-foreground/60 pt-3 text-right">
+                  {t("%{count} of %{total} workflows", {
+                    count: filteredWorkflows.length,
+                    total: workflows.length,
+                  })}
+                </div>
+              </div>
+            )}
             <div className="flex flex-col flex-1 min-h-0">
+              <h2 className="flows-workflows-section-title">
+                {t("General workflows")}
+              </h2>
               <div
                 ref={results}
                 aria-busy={isWorkflowsLoading || query !== searchQuery}
                 className="flex-1 min-h-0 overflow-y-auto"
                 role="region"
-                aria-label="Workflow results"
+                aria-label={t("Workflow results")}
                 tabIndex={0}
               >
                 {isWorkflowsLoading ? (
@@ -438,7 +555,7 @@ export function WorkflowsPage() {
                     className="flex justify-center items-center gap-2 py-12"
                   >
                     <Spinner className="size-4" />
-                    Loading workflows…
+                    {t("Loading workflows…")}
                   </div>
                 ) : filteredWorkflows.length === 0 ? (
                   <div className="text-center py-12 text-muted-foreground">
@@ -446,15 +563,21 @@ export function WorkflowsPage() {
                     <p className="text-sm">
                       {workflows.length === 0 && nativeWorkflowCount > 0
                         ? query.trim()
-                          ? "No general workflows match your search. Savia data workflows above are searched too."
-                          : "No other workflows yet. Create a general workflow or choose a Savia data workflow above."
+                          ? t(
+                              "No general workflows match your search. Savia data workflows above are searched too.",
+                            )
+                          : t(
+                              "No other workflows yet. Create a general workflow or choose a Savia data workflow above.",
+                            )
                         : workflows.length === 0
-                          ? "No workflows found. Create a new workflow to get started."
-                          : "No general workflows match your search."}
+                          ? t(
+                              "No workflows found. Create a new workflow to get started.",
+                            )
+                          : t("No general workflows match your search.")}
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-2 pr-4">
+                  <div className="flows-workflow-grid space-y-2 pr-4">
                     {visible.map((workflow) => (
                       <WorkflowCard
                         key={workflow.id}
@@ -476,57 +599,40 @@ export function WorkflowsPage() {
               </div>
               {!isWorkflowsLoading && pages > 1 && (
                 <nav
-                  aria-label="Workflow pages"
+                  aria-label={t("Workflow pages")}
                   className="flex flex-wrap shrink-0 items-center justify-center gap-2 pt-2"
                 >
                   <Button
                     size="sm"
                     variant="outline"
-                    aria-label="Previous workflow page"
+                    aria-label={t("Previous workflow page")}
                     disabled={page === 0}
                     onClick={() => goToPage(page - 1)}
                   >
-                    Previous
+                    {t("Previous")}
                   </Button>
                   <span
                     className="text-xs text-muted-foreground"
                     aria-live="polite"
                   >
-                    {start + 1}–{start + visible.length} of{" "}
-                    {filteredWorkflows.length}
+                    {t("%{start}–%{end} of %{total}", {
+                      start: start + 1,
+                      end: start + visible.length,
+                      total: filteredWorkflows.length,
+                    })}
                   </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    aria-label="Next workflow page"
+                    aria-label={t("Next workflow page")}
                     disabled={page + 1 === pages}
                     onClick={() => goToPage(page + 1)}
                   >
-                    Next
+                    {t("Next")}
                   </Button>
                 </nav>
               )}
             </div>
-
-            {(triggerCounts.length > 1 || selectedTrigger) && (
-              <div className="max-h-28 overflow-y-auto md:max-h-none md:w-72 shrink-0">
-                <TagFilterButtons
-                  categories={triggerCounts.map(({ tag, count }) => ({
-                    tag,
-                    count,
-                  }))}
-                  selectedTag={selectedTrigger}
-                  onTagChange={(tag) => {
-                    setSelectedTrigger(tag);
-                    goToPage(0);
-                  }}
-                  totalCount={searchFilteredWorkflows.length}
-                />
-                <div className="text-xs text-muted-foreground/60 pt-3 text-right">
-                  {filteredWorkflows.length} of {workflows.length} workflows
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
@@ -562,17 +668,21 @@ const WorkflowCard = memo(function WorkflowCard({
   onRename?: (workflow: WorkflowWithMetadata) => void;
   onDelete?: (workflow: WorkflowWithMetadata) => void;
 }) {
+  const t = useFlowsMessages();
+  const locale = useFlowsLocale();
   const meta = triggerMeta[workflow.trigger];
   const Icon = meta.icon;
-  const workflowName = workflow.name || "Untitled Workflow";
+  const workflowName = workflow.name || t("Untitled Workflow");
 
   return (
-    <Card className="relative group hover:border-primary/50 transition-colors">
+    <Card className="flows-workflow-card relative group hover:border-primary/50 transition-colors">
       <Link
         to={href}
-        aria-label={`Open ${workflowName}`}
-        className="absolute inset-0 rounded-lg"
-      />
+        aria-label={t("Open %{name}", { name: workflowName })}
+        className="flows-card-open absolute inset-0 rounded-lg"
+      >
+        <span className="flows-card-open-label">{t("Open workflow")}</span>
+      </Link>
       <CardContent className="relative flex items-start gap-4 p-4 min-w-0 pointer-events-none">
         <Icon className="h-5 w-5 text-blue-500 shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0 pr-10">
@@ -586,12 +696,14 @@ const WorkflowCard = memo(function WorkflowCard({
           )}
         </div>
       </CardContent>
-      <CardFooter className="relative justify-between gap-3 px-4 py-2 border-t bg-muted/50 rounded-b-lg text-xs text-muted-foreground pointer-events-none">
+      <CardFooter className="flows-workflow-footer relative justify-between gap-3 px-4 py-2 border-t bg-muted/50 rounded-b-lg text-xs text-muted-foreground pointer-events-none">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="truncate">{meta.label}</span>
+          <span className="truncate">{t(meta.label)}</span>
           <span aria-hidden="true">·</span>
           <span className="truncate">
-            Updated {formatRelativeDate(workflow.updatedAt)}
+            {t("Updated %{date}", {
+              date: formatRelativeDate(workflow.updatedAt, locale),
+            })}
           </span>
         </div>
         <div className="flex items-center gap-3 shrink-0">
@@ -599,14 +711,14 @@ const WorkflowCard = memo(function WorkflowCard({
             to={executionsHref}
             className="hover:text-foreground hover:underline pointer-events-auto"
           >
-            Executions
+            {t("Executions")}
           </Link>
           <span aria-hidden="true">·</span>
           <Link
             to={feedbackHref}
             className="hover:text-foreground hover:underline pointer-events-auto"
           >
-            Feedback
+            {t("Feedback")}
           </Link>
         </div>
       </CardFooter>
@@ -621,24 +733,28 @@ const WorkflowCard = memo(function WorkflowCard({
                 e.stopPropagation();
               }}
             >
-              <span className="sr-only">Open menu</span>
+              <span className="sr-only">{t("Open menu")}</span>
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent
+            className="flows-touch-menu"
+            align="end"
+            onClick={(e) => e.stopPropagation()}
+          >
             <DropdownMenuItem asChild>
               <Link to={href}>
-                {onRename ? "Edit Workflow" : "Open Workflow"}
+                {t(onRename ? "Edit Workflow" : "Open Workflow")}
               </Link>
             </DropdownMenuItem>
             {onRename ? (
               <DropdownMenuItem onClick={() => onRename(workflow)}>
-                Edit Metadata
+                {t("Edit Metadata")}
               </DropdownMenuItem>
             ) : null}
             {onDelete ? (
               <DropdownMenuItem onClick={() => onDelete(workflow)}>
-                Delete Workflow
+                {t("Delete Workflow")}
               </DropdownMenuItem>
             ) : null}
           </DropdownMenuContent>

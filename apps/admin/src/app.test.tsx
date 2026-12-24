@@ -721,7 +721,11 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Abrir asistente" }));
 
     expect(
-      await screen.findByLabelText("Tenant activo", {}, { timeout: 5_000 }),
+      await screen.findByLabelText(
+        "Espacio de trabajo activo",
+        {},
+        { timeout: 5_000 },
+      ),
     ).toHaveValue("101");
   });
 
@@ -1029,14 +1033,24 @@ describe("App", () => {
     render(<App services={createServices()} />);
 
     await user.click(
-      await screen.findByRole("tab", { name: /^MFA/ }, { timeout: 5000 }),
+      await screen.findByRole(
+        "tab",
+        { name: /^Verificación/ },
+        { timeout: 5000 },
+      ),
     );
-    expect(await screen.findByText("MFA activa en esta cuenta")).toBeVisible();
+    expect(
+      await screen.findByText("La verificación en dos pasos está activa"),
+    ).toBeVisible();
     await user.type(
-      screen.getByLabelText("Contraseña actual para desactivar MFA"),
+      screen.getByLabelText(
+        "Contraseña actual para desactivar la verificación",
+      ),
       "current-password",
     );
-    await user.click(screen.getByRole("button", { name: "Desactivar MFA" }));
+    await user.click(
+      screen.getByRole("button", { name: "Desactivar verificación" }),
+    );
 
     await waitFor(() =>
       expect(fetcher).toHaveBeenCalledWith(
@@ -1052,7 +1066,7 @@ describe("App", () => {
       ),
     );
     expect(
-      await screen.findByText("MFA desactivada para esta cuenta."),
+      await screen.findByText("Desactivaste la verificación en dos pasos."),
     ).toBeVisible();
   });
 

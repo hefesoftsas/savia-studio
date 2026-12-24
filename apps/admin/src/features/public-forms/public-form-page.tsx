@@ -10,6 +10,7 @@ import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import "./public-forms.css";
 import { usePublicFormSubmission } from "./public-form-submission";
 import { PublicQuoteForm } from "./public-quote-wizard";
+import { PublicChoice } from "./public-choice";
 
 const publicQuotePresentation = z
   .object({
@@ -357,7 +358,14 @@ function SubmissionForm({
           </p>
           <fieldset disabled={pending || uncertain}>
             {definition.fields.map((field) => (
-              <div className="public-form-field" key={field.name}>
+              <div
+                className={
+                  field.type === "boolean" && !field.required
+                    ? "public-form-field public-form-field--checkbox"
+                    : "public-form-field"
+                }
+                key={field.name}
+              >
                 <label htmlFor={`public-${field.name}`}>
                   {field.label}
                   {field.required ? " *" : ""}
@@ -381,19 +389,13 @@ function SubmissionForm({
                     required={field.required}
                   />
                 ) : field.type === "select" ? (
-                  <select
+                  <PublicChoice
                     id={`public-${field.name}`}
                     name={field.name}
                     required={field.required}
-                    defaultValue=""
-                  >
-                    <option value="">{t("Selecciona una opción")}</option>
-                    {field.options?.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder={t("Selecciona una opción")}
+                    options={field.options}
+                  />
                 ) : (
                   <Input
                     id={`public-${field.name}`}
@@ -407,10 +409,13 @@ function SubmissionForm({
               </div>
             ))}
           </fieldset>
-          <div
-            ref={captchaElementRef}
-            aria-label={t("Verificación de seguridad")}
-          />
+          {definition.captchaProvider !== "disabled" && (
+            <div
+              ref={captchaElementRef}
+              role="group"
+              aria-label={t("Verificación de seguridad")}
+            />
+          )}
           {captchaError && (
             <div className="grid justify-items-start gap-2">
               <p role="alert" className="public-form-error">

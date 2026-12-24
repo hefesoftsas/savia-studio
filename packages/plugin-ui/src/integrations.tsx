@@ -5,6 +5,9 @@ import type {
   PluginExtensionConnectionSummary,
 } from "@savia/studio-shared/plugin-api";
 import { useWorkbenchMessages } from "./localization";
+import { usePhoneLayout } from "./phone-layout";
+import { usePluginLocale } from "@savia/studio-shared/plugin-locale-react";
+import { pluginIntlLocale } from "@savia/studio-shared/plugin-localization";
 import "./workbench.css";
 
 export type IntegrationReceipt = { state?: string; reference?: string };
@@ -47,11 +50,51 @@ export function History({
   stateLabels: Record<string, string>;
 }) {
   const t = useWorkbenchMessages();
+  const phone = usePhoneLayout();
+  const locale = usePluginLocale();
+  function resultLabel(run: PluginExtensionActionRun) {
+    const receipt = run.output as Partial<IntegrationReceipt> | null;
+    return receipt?.state
+      ? (stateLabels[receipt.state] ?? receipt.state)
+      : run.status === "failed"
+        ? t("No confirmado / revisar")
+        : run.status === "pending"
+          ? t("Procesando")
+          : t("Consultar referencia");
+  }
+  function dateLabel(value: string) {
+    return new Date(value).toLocaleString(pluginIntlLocale(locale));
+  }
   return (
     <section>
       <h2>{title ?? t("Historial de operaciones")}</h2>
       {!runs.length ? (
         <p>{t("No hay operaciones registradas.")}</p>
+      ) : phone ? (
+        <ul className="iw-record-cards">
+          {runs.map((run) => {
+            const receipt = run.output as Partial<IntegrationReceipt> | null;
+            return (
+              <li key={run.runId}>
+                <div className="iw-record-title">{run.actionId}</div>
+                <dl>
+                  <div>
+                    <dt>{t("Fecha")}</dt>
+                    <dd>{dateLabel(run.createdAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("Resultado")}</dt>
+                    <dd>{resultLabel(run)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("Referencia")}</dt>
+                    <dd>{receipt?.reference ?? run.runId}</dd>
+                  </div>
+                </dl>
+              </li>
+            );
+          })}
+        </ul>
       ) : (
         <div className="integration-table">
           <table>
@@ -69,17 +112,9 @@ export function History({
                   run.output as Partial<IntegrationReceipt> | null;
                 return (
                   <tr key={run.runId}>
-                    <td>{new Date(run.createdAt).toLocaleString("es-CO")}</td>
+                    <td>{dateLabel(run.createdAt)}</td>
                     <td>{run.actionId}</td>
-                    <td>
-                      {receipt?.state
-                        ? (stateLabels[receipt.state] ?? receipt.state)
-                        : run.status === "failed"
-                          ? t("No confirmado / revisar")
-                          : run.status === "pending"
-                            ? t("Procesando")
-                            : t("Consultar referencia")}
-                    </td>
+                    <td>{resultLabel(run)}</td>
                     <td>{receipt?.reference ?? run.runId}</td>
                   </tr>
                 );

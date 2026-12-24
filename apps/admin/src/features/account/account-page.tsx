@@ -27,7 +27,6 @@ import {
   ShieldCheck,
   ShieldOff,
   Trash2,
-  User,
 } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -252,7 +251,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
         error instanceof Error
           ? error.message
           : translate("savia.account.errors.avatarUpload", {
-              _: "No fue posible subir tu avatar. Inténtalo de nuevo.",
+              _: "No fue posible subir tu foto. Inténtalo de nuevo.",
             }),
       );
     } finally {
@@ -274,7 +273,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
         error instanceof Error
           ? error.message
           : translate("savia.account.errors.avatarRemove", {
-              _: "No fue posible quitar tu avatar. Inténtalo de nuevo.",
+              _: "No fue posible quitar tu foto. Inténtalo de nuevo.",
             }),
       );
     } finally {
@@ -356,7 +355,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
         error instanceof Error
           ? error.message
           : translate("savia.account.errors.mfaDisable", {
-              _: "No fue posible desactivar la MFA.",
+              _: "No fue posible desactivar la verificación en dos pasos.",
             }),
       );
     } finally {
@@ -366,17 +365,13 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
 
   return (
     <main className="mx-auto w-full max-w-6xl pb-10">
-      <header className="py-6">
-        <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <User className="size-4" aria-hidden="true" />
-          {translate("savia.sidebar.sections.management", { _: "Gestión" })}
-        </div>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+      <header className="py-4 md:py-6">
+        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
           {translate("savia.account.pageTitle", { _: "Mi cuenta" })}
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
           {translate("savia.account.pageDescription", {
-            _: "Administra las credenciales y las protecciones de tu acceso a Savia.",
+            _: "Cambia tu foto o tu contraseña y revisa cómo inicias sesión.",
           })}
         </p>
       </header>
@@ -386,23 +381,26 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
         onValueChange={(value) => setActiveTab(value as AccountTab)}
         value={activeTab}
       >
-        <TabsList className="h-auto w-full flex-wrap justify-start sm:w-fit sm:flex-nowrap sm:h-9">
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="profile">
+        <TabsList
+          data-mobile-grid=""
+          className={`h-auto w-full justify-start max-sm:grid xl:w-fit ${api ? "max-sm:grid-cols-2" : "max-sm:grid-cols-3"}`}
+        >
+          <TabsTrigger className="min-h-11" value="profile">
             {translate("savia.account.tabs.profile", { _: "Perfil" })}
           </TabsTrigger>
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="security">
+          <TabsTrigger className="min-h-11" value="security">
             {translate("savia.account.tabs.security", { _: "Seguridad" })}
           </TabsTrigger>
-          <TabsTrigger className="min-h-11 sm:min-h-0" value="mfa">
-            {translate("savia.account.tabs.mfa", { _: "MFA" })}
+          <TabsTrigger className="min-h-11" value="mfa">
+            {translate("savia.account.tabs.mfa", { _: "Verificación" })}
             {account?.twoFactorEnabled ? (
-              <Badge className="ml-1.5" variant="outline">
+              <Badge className="ml-1.5 max-md:hidden" variant="outline">
                 {translate("savia.account.mfa.activeBadge", { _: "Activa" })}
               </Badge>
             ) : null}
           </TabsTrigger>
           {api && (
-            <TabsTrigger className="min-h-11 sm:min-h-0" value="keys">
+            <TabsTrigger className="min-h-11" value="keys">
               {keyMessages("API keys")}
             </TabsTrigger>
           )}
@@ -413,12 +411,12 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
             <CardHeader>
               <CardTitle>
                 {translate("savia.account.profile.cardTitle", {
-                  _: "Información de acceso",
+                  _: "Tu perfil",
                 })}
               </CardTitle>
               <CardDescription>
                 {translate("savia.account.profile.cardDescription", {
-                  _: "Datos básicos asociados a tu sesión en Savia.",
+                  _: "El nombre y el correo que usas en Savia.",
                 })}
               </CardDescription>
               {account ? (
@@ -471,7 +469,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                       <AvatarImage
                         alt={translate("savia.account.profile.avatarAlt", {
                           name: account.name,
-                          _: `Avatar de ${account.name}`,
+                          _: `Foto de perfil de ${account.name}`,
                         })}
                         src={avatarPreview ?? account.image ?? undefined}
                       />
@@ -494,14 +492,13 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                         <Button
                           type="button"
                           size="sm"
-                          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                           disabled={uploadingAvatar || removingAvatar}
                           onClick={() => avatarInputRef.current?.click()}
                         >
                           <Camera className="size-4" aria-hidden="true" />
-                          <span className="sr-only sm:not-sr-only">
+                          <span>
                             {translate("savia.account.profile.changeAvatar", {
-                              _: "Cambiar avatar",
+                              _: "Cambiar foto",
                             })}
                           </span>
                         </Button>
@@ -510,12 +507,11 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                             disabled={uploadingAvatar || removingAvatar}
                             onClick={() => void removeAvatar()}
                           >
                             <Trash2 className="size-4" aria-hidden="true" />
-                            <span className="sr-only sm:not-sr-only">
+                            <span>
                               {removingAvatar
                                 ? translate(
                                     "savia.account.profile.removingAvatar",
@@ -526,7 +522,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                                 : translate(
                                     "savia.account.profile.removeAvatar",
                                     {
-                                      _: "Quitar avatar",
+                                      _: "Quitar foto",
                                     },
                                   )}
                             </span>
@@ -535,10 +531,10 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                       </div>
                       <Label className="sr-only" htmlFor="account-avatar">
                         {translate("savia.account.profile.changeAvatar", {
-                          _: "Cambiar avatar",
+                          _: "Cambiar foto",
                         })}
                       </Label>
-                      <Input
+                      <input
                         ref={avatarInputRef}
                         id="account-avatar"
                         className="sr-only"
@@ -555,7 +551,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                               {translate(
                                 "savia.account.profile.uploadingAvatar",
                                 {
-                                  _: "Subiendo avatar…",
+                                  _: "Subiendo foto…",
                                 },
                               )}
                             </span>
@@ -572,7 +568,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                           <div
                             aria-label={translate(
                               "savia.account.profile.uploadProgressAria",
-                              { _: "Progreso de carga del avatar" },
+                              { _: "Progreso de carga de la foto" },
                             )}
                             aria-valuemax={100}
                             aria-valuemin={0}
@@ -680,13 +676,9 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                   </p>
                 ) : null}
                 <div>
-                  <Button
-                    type="submit"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-                    disabled={changingPassword}
-                  >
+                  <Button type="submit" disabled={changingPassword}>
                     <KeyRound className="size-4" />
-                    <span className="sr-only sm:not-sr-only">
+                    <span>
                       {changingPassword
                         ? translate("savia.account.security.submitting", {
                             _: "Actualizando…",
@@ -704,21 +696,22 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
 
         <TabsContent value="mfa">
           <Card>
-            <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
-              <div className="space-y-1.5">
+            <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
+              <div className="min-w-0 flex-auto basis-56 space-y-1.5">
                 <CardTitle>
                   {translate("savia.account.mfa.title", {
-                    _: "Autenticación multifactor",
+                    _: "Verificación en dos pasos",
                   })}
                 </CardTitle>
                 <CardDescription>
                   {translate("savia.account.mfa.description", {
-                    _: "Protección adicional para el acceso a tu cuenta.",
+                    _: "Después de ingresar tu contraseña, un segundo paso confirma que eres tú.",
                   })}
                 </CardDescription>
               </div>
               {!loadingAccount && account ? (
                 <Badge
+                  className="max-md:hidden"
                   variant={account.twoFactorEnabled ? "default" : "outline"}
                 >
                   {account.twoFactorEnabled
@@ -736,7 +729,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                 <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-4 animate-spin" />
                   {translate("savia.account.mfa.loading", {
-                    _: "Cargando estado de MFA…",
+                    _: "Consultando la verificación…",
                   })}
                 </p>
               ) : account?.twoFactorEnabled ? (
@@ -744,7 +737,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                   <p className="inline-flex items-center gap-2 text-sm text-primary">
                     <ShieldCheck className="size-4" aria-hidden="true" />
                     {translate("savia.account.mfa.activeNotice", {
-                      _: "MFA activa en esta cuenta",
+                      _: "La verificación en dos pasos está activa",
                     })}
                   </p>
                   <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -759,7 +752,7 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                     <PasswordField
                       id="mfa-password"
                       label={translate("savia.account.mfa.passwordLabel", {
-                        _: "Contraseña actual para desactivar MFA",
+                        _: "Contraseña actual para desactivar la verificación",
                       })}
                       value={mfaPassword}
                       onChange={setMfaPassword}
@@ -768,17 +761,16 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                     <Button
                       type="submit"
                       variant="outline"
-                      className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                       disabled={disablingMfa}
                     >
                       <ShieldOff className="size-4" />
-                      <span className="sr-only sm:not-sr-only">
+                      <span>
                         {disablingMfa
                           ? translate("savia.account.mfa.disabling", {
                               _: "Desactivando…",
                             })
                           : translate("savia.account.mfa.disableAction", {
-                              _: "Desactivar MFA",
+                              _: "Desactivar verificación",
                             })}
                       </span>
                     </Button>
@@ -796,14 +788,14 @@ export function AccountPage({ apiUrl, api }: AccountPageProps) {
                 <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                   <ShieldOff className="size-4" aria-hidden="true" />
                   {translate("savia.account.mfa.inactiveNotice", {
-                    _: "MFA no activa en esta cuenta.",
+                    _: "La verificación en dos pasos está desactivada.",
                   })}
                 </p>
               ) : null}
               {mfaSuccess ? (
                 <p className="mt-4 text-sm text-primary" role="status">
                   {translate("savia.account.mfa.disabledNotice", {
-                    _: "MFA desactivada para esta cuenta.",
+                    _: "Desactivaste la verificación en dos pasos.",
                   })}
                 </p>
               ) : null}

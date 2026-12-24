@@ -21,6 +21,8 @@ export interface TagFilterButtonsProps {
   setCategoryButtonRef?: (el: HTMLButtonElement | null, index: number) => void;
   activeElement?: string;
   focusedIndex?: number;
+  getTagLabel?: (tag: string) => string;
+  allLabel?: string;
 }
 
 export function TagFilterButtons({
@@ -36,6 +38,8 @@ export function TagFilterButtons({
   setCategoryButtonRef,
   activeElement,
   focusedIndex,
+  getTagLabel = (tag) => tag,
+  allLabel = "All",
 }: TagFilterButtonsProps) {
   // Support both hierarchical (selectedTags array) and flat (selectedTag) modes
   const selectedArray = selectedTags ?? (selectedTag ? [selectedTag] : []);
@@ -67,14 +71,20 @@ export function TagFilterButtons({
           activeElement === "categories" &&
             focusedIndex === 0 &&
             "ring-2 ring-ring",
-          disabled && "opacity-50 cursor-not-allowed"
+          disabled && "opacity-50 cursor-not-allowed",
         )}
         onClick={() => !disabled && onTagChange(null)}
         onKeyDown={(e) => onKeyDown?.(e, 0)}
-        tabIndex={activeElement === "categories" && focusedIndex === 0 ? 0 : -1}
+        tabIndex={
+          activeElement === undefined
+            ? undefined
+            : activeElement === "categories" && focusedIndex === 0
+              ? 0
+              : -1
+        }
         disabled={disabled}
       >
-        All <span className="opacity-70 ml-1">({totalCount})</span>
+        {allLabel} <span className="opacity-70 ml-1">({totalCount})</span>
       </button>
 
       {/* Selected tags - inline on the left */}
@@ -95,7 +105,7 @@ export function TagFilterButtons({
                 activeElement === "categories" &&
                   focusedIndex === currentButtonIndex &&
                   "ring-2 ring-ring",
-                disabled && "opacity-50 cursor-not-allowed"
+                disabled && "opacity-50 cursor-not-allowed",
               )}
               onClick={() => {
                 if (!disabled) {
@@ -104,14 +114,16 @@ export function TagFilterButtons({
               }}
               onKeyDown={(e) => onKeyDown?.(e, currentButtonIndex)}
               tabIndex={
-                activeElement === "categories" &&
-                focusedIndex === currentButtonIndex
-                  ? 0
-                  : -1
+                activeElement === undefined
+                  ? undefined
+                  : activeElement === "categories" &&
+                      focusedIndex === currentButtonIndex
+                    ? 0
+                    : -1
               }
               disabled={disabled}
             >
-              {tag}{" "}
+              {getTagLabel(tag)}{" "}
               <span className="opacity-70 ml-1">({tagCount?.count ?? 0})</span>
             </button>
           );
@@ -120,7 +132,7 @@ export function TagFilterButtons({
       {/* Available tags - filtered to exclude selected ones in hierarchical mode */}
       {categories
         .filter(({ tag }) =>
-          isHierarchical ? !selectedArray.includes(tag) : true
+          isHierarchical ? !selectedArray.includes(tag) : true,
         )
         .map(({ tag, count }) => {
           const isSelected = selectedArray.includes(tag);
@@ -137,7 +149,7 @@ export function TagFilterButtons({
                 activeElement === "categories" &&
                   focusedIndex === currentButtonIndex &&
                   "ring-2 ring-ring",
-                disabled && "opacity-30 cursor-not-allowed"
+                disabled && "opacity-30 cursor-not-allowed",
               )}
               onClick={() =>
                 !disabled &&
@@ -145,14 +157,17 @@ export function TagFilterButtons({
               }
               onKeyDown={(e) => onKeyDown?.(e, currentButtonIndex)}
               tabIndex={
-                activeElement === "categories" &&
-                focusedIndex === currentButtonIndex
-                  ? 0
-                  : -1
+                activeElement === undefined
+                  ? undefined
+                  : activeElement === "categories" &&
+                      focusedIndex === currentButtonIndex
+                    ? 0
+                    : -1
               }
               disabled={disabled}
             >
-              {tag} <span className="opacity-70 ml-1">({count})</span>
+              {getTagLabel(tag)}{" "}
+              <span className="opacity-70 ml-1">({count})</span>
             </button>
           );
         })}

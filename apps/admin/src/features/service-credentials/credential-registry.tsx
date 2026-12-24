@@ -1,13 +1,9 @@
 import "@/i18n/locales/administration";
 import type { ReactNode } from "react";
 import { useTranslate } from "ra-core";
-import { CheckCircle2, CircleDashed, CircleHelp } from "lucide-react";
+import { CheckCircle2, CircleDashed } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { cn } from "@/lib/utils";
 
 export type CredentialRequirementKind =
@@ -96,29 +92,22 @@ export function CredentialsHelpTooltip({
 }) {
   const translate = useTranslate();
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-7"
-          aria-label={translate("savia.serviceCredentials.helpTooltipAria", {
-            _: "Ayuda sobre credenciales",
+    <HelpTooltip
+      label={translate("savia.serviceCredentials.helpTooltipAria", {
+        _: "Ayuda sobre credenciales",
+      })}
+      triggerClassName="size-7 shrink-0 text-muted-foreground"
+      contentClassName="max-w-sm text-sm leading-5"
+    >
+      <div className="space-y-2">
+        {description ? <p>{description}</p> : null}
+        <p>
+          {translate("savia.serviceCredentials.helpTooltipContent", {
+            _: "Elige una sección y busca el servicio que quieres conectar. Revisa si necesita una clave y si alguien ya lo configuró.",
           })}
-        >
-          <CircleHelp className="size-4" aria-hidden="true" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={8} className="max-w-sm">
-        <div className="space-y-2">
-          {description ? <p>{description}</p> : null}
-          <p>
-            {translate("savia.serviceCredentials.helpTooltipContent", {
-              _: "Cada servicio indica si necesita clave, dónde se guarda y si ya está configurado. Servicios: credenciales de plataforma o del espacio. Integraciones: credencial por OpenAPI. Fuentes: token por fuente JSON:API. Sin clave: Photon y Nominatim.",
-            })}
-          </p>
-        </div>
-      </TooltipContent>
-    </Tooltip>
+        </p>
+      </div>
+    </HelpTooltip>
   );
 }
 
@@ -129,22 +118,14 @@ export function CredentialDescriptionTooltip({
 }) {
   const translate = useTranslate();
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-5"
-          aria-label={translate("savia.serviceCredentials.helpTooltipAria", {
-            _: "Ayuda sobre credenciales",
-          })}
-        >
-          <CircleHelp className="size-3.5" aria-hidden="true" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6} className="max-w-xs">
-        {children}
-      </TooltipContent>
-    </Tooltip>
+    <HelpTooltip
+      label={translate("savia.serviceCredentials.helpTooltipAria", {
+        _: "Ayuda sobre credenciales",
+      })}
+      triggerClassName="size-5 shrink-0 rounded-full text-muted-foreground"
+    >
+      {children}
+    </HelpTooltip>
   );
 }
 

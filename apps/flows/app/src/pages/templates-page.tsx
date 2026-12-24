@@ -1,5 +1,8 @@
 import type { WorkflowTemplate } from "@savia/flows-types";
 import Wand from "lucide-react/icons/wand";
+import ChevronDown from "lucide-react/icons/chevron-down";
+import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
+import ArrowRight from "lucide-react/icons/arrow-right";
 import {
   type ComponentType,
   lazy,
@@ -21,9 +24,11 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { TagFilterButtons } from "@/components/ui/tag-filter-buttons";
 import { useOrgUrl } from "@/hooks/use-org-url";
+import { useCompactLists } from "@/hooks/use-compact-navigation";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
 import { useTagCounts } from "@/hooks/use-tag-counts";
 import { useTemplates } from "@/services/template-service";
+import { useFlowsMessages } from "@/savia/messages";
 
 const PAGE_SIZE = 12;
 const iconClass = "h-5 w-5 text-blue-500 shrink-0 mt-0.5";
@@ -69,6 +74,9 @@ function highlightMatch(text: string, searchTerm: string) {
 }
 
 export function TemplatesPage() {
+  const t = useFlowsMessages();
+  const mobile = useCompactLists();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const { setBreadcrumbs } = usePageBreadcrumbs([]);
@@ -76,14 +84,17 @@ export function TemplatesPage() {
   const { templates, isTemplatesLoading, templatesError } = useTemplates();
 
   useEffect(() => {
-    setBreadcrumbs([{ label: "Templates" }]);
-  }, [setBreadcrumbs]);
+    setBreadcrumbs([{ label: t("Templates") }]);
+  }, [setBreadcrumbs, t]);
 
   const [requestedPage, setRequestedPage] = useState(0);
   const results = useRef<HTMLDivElement>(null);
-  const goToPage = (page: number) => {
+  const goToPage = (page: number, revealResults = false) => {
     setRequestedPage(page);
     if (results.current) results.current.scrollTop = 0;
+    if (mobile && revealResults) {
+      results.current?.scrollIntoView({ block: "start" });
+    }
   };
   const query = useDeferredValue(searchQuery);
   const ordered = useMemo(
@@ -144,19 +155,27 @@ export function TemplatesPage() {
   if (templatesError) {
     return (
       <InsetError
-        title="Templates"
-        errorMessage={templatesError.message || "Failed to load templates"}
+        title={t("Templates")}
+        errorMessage={t("Could not load templates. Please try again.")}
       />
     );
   }
 
   return (
-    <InsetLayout title="Templates" childrenClassName="flex flex-col h-full">
+    <InsetLayout
+      title={t("Templates")}
+      childrenClassName="flex flex-col h-full"
+    >
       <div className="flex flex-col gap-4 min-h-0 flex-1">
         {/* Search */}
         <div className="relative shrink-0">
+          <label className="flows-filter-label" htmlFor="template-search">
+            {t("Search templates")}
+          </label>
           <Input
-            placeholder="Search templates..."
+            id="template-search"
+            aria-label={t("Search templates...")}
+            placeholder={t("Search templates...")}
             aria-busy={isTemplatesLoading}
             className="pl-4 text-base h-12"
             value={searchQuery}
@@ -173,10 +192,36 @@ export function TemplatesPage() {
             className="flex flex-1 items-center justify-center gap-2"
           >
             <Spinner className="size-4 text-primary" />
-            <p className="text-sm text-muted-foreground">Loading...</p>
+            <p className="text-sm text-muted-foreground">{t("Loading...")}</p>
           </div>
         ) : (
-          <div className="flex flex-col-reverse md:flex-row gap-4 flex-1 min-h-0">
+          <div className="flows-template-results flex flex-col-reverse md:flex-row gap-4 flex-1 min-h-0">
+            {(tagCounts.length > 0 || selectedTags.length > 0) && mobile && (
+              <details
+                className="flows-execution-filter-panel"
+                open={filtersOpen}
+                onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
+              >
+                <summary>
+                  <SlidersHorizontal aria-hidden="true" className="size-4" />
+                  {t(selectedTags.length ? "Filters · Active" : "Filters")}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="flows-filter-chevron size-4"
+                  />
+                </summary>
+                <div className="flows-template-tags">
+                  <TagFilterButtons
+                    categories={tagCounts}
+                    selectedTags={selectedTags}
+                    selectedTagCounts={selectedTagCounts}
+                    onTagChange={handleTagChange}
+                    totalCount={searchFilteredTemplates.length}
+                    allLabel={t("All")}
+                  />
+                </div>
+              </details>
+            )}
             {/* Card grid */}
             <div className="flex flex-col flex-1 min-w-0 min-h-0">
               <div ref={results} className="flex-1 min-h-0 overflow-y-auto">
@@ -184,11 +229,11 @@ export function TemplatesPage() {
                   <div className="text-center py-12 text-muted-foreground">
                     <Wand className="h-12 w-12 mx-auto mb-4 opacity-50" />
                     <p className="text-sm">
-                      No templates found matching your search
+                      {t("No templates found matching your search")}
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-2 pr-4">
+                  <div className="flows-template-grid space-y-2 pr-4">
                     {visible.map((template) => (
                       <TemplateCard
                         key={template.id}
@@ -202,50 +247,57 @@ export function TemplatesPage() {
               </div>
               {pages > 1 && (
                 <nav
-                  aria-label="Template pages"
+                  aria-label={t("Template pages")}
                   className="flex flex-wrap shrink-0 items-center justify-center gap-2 pt-2"
                 >
                   <Button
                     size="sm"
                     variant="outline"
-                    aria-label="Previous template page"
+                    aria-label={t("Previous template page")}
                     disabled={page === 0}
-                    onClick={() => goToPage(page - 1)}
+                    onClick={() => goToPage(page - 1, true)}
                   >
-                    Previous
+                    {t("Previous")}
                   </Button>
                   <span
                     className="text-xs text-muted-foreground"
                     aria-live="polite"
                   >
-                    {start + 1}–{start + visible.length} of{" "}
-                    {filteredTemplates.length}
+                    {t("%{start}–%{end} of %{total}", {
+                      start: start + 1,
+                      end: start + visible.length,
+                      total: filteredTemplates.length,
+                    })}
                   </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    aria-label="Next template page"
+                    aria-label={t("Next template page")}
                     disabled={page + 1 === pages}
-                    onClick={() => goToPage(page + 1)}
+                    onClick={() => goToPage(page + 1, true)}
                   >
-                    Next
+                    {t("Next")}
                   </Button>
                 </nav>
               )}
             </div>
 
             {/* Tag filter sidebar */}
-            {tagCounts.length > 0 && (
-              <div className="md:w-72 max-h-[25%] md:max-h-full overflow-y-auto shrink-0">
+            {tagCounts.length > 0 && !mobile && (
+              <div className="flows-template-filters md:w-72 max-h-[25%] md:max-h-full overflow-y-auto shrink-0">
                 <TagFilterButtons
                   categories={tagCounts}
                   selectedTags={selectedTags}
                   selectedTagCounts={selectedTagCounts}
                   onTagChange={handleTagChange}
                   totalCount={searchFilteredTemplates.length}
+                  allLabel={t("All")}
                 />
                 <div className="text-xs text-muted-foreground/60 pt-3 text-right">
-                  {filteredTemplates.length} of {templates.length} templates
+                  {t("%{count} of %{total} templates", {
+                    count: filteredTemplates.length,
+                    total: templates.length,
+                  })}
                 </div>
               </div>
             )}
@@ -265,6 +317,7 @@ const TemplateCard = memo(function TemplateCard({
   searchQuery: string;
   href: string;
 }) {
+  const t = useFlowsMessages();
   return (
     <Link
       to={href}
@@ -296,6 +349,10 @@ const TemplateCard = memo(function TemplateCard({
               ))}
             </div>
           )}
+          <span className="flows-template-open">
+            {t("View template")}{" "}
+            <ArrowRight aria-hidden="true" className="size-4" />
+          </span>
         </div>
       </div>
     </Link>

@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useCompactLists } from "@/hooks/use-compact-navigation";
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
@@ -25,6 +26,8 @@ interface DataTableProps<TData, TValue> {
     description: string;
   };
   bare?: boolean;
+  /** Present rows as labeled records on narrow screens. */
+  mobileCards?: boolean;
 }
 
 export function DataTable<TData, TValue>({
@@ -35,7 +38,9 @@ export function DataTable<TData, TValue>({
     description: "No data available.",
   },
   bare = false,
+  mobileCards = true,
 }: DataTableProps<TData, TValue>) {
+  const mobile = useCompactLists();
   const table = useReactTable({
     data,
     columns,
@@ -64,7 +69,7 @@ export function DataTable<TData, TValue>({
   }
 
   const tableBody = (
-    <Table>
+    <Table className={bare ? undefined : "flows-table-desktop"}>
       <TableHeader>
         {table.getHeaderGroups().map((headerGroup) => (
           <TableRow key={headerGroup.id}>
@@ -74,7 +79,7 @@ export function DataTable<TData, TValue>({
                   ? null
                   : flexRender(
                       header.column.columnDef.header,
-                      header.getContext()
+                      header.getContext(),
                     )}
               </TableHead>
             ))}
@@ -97,5 +102,73 @@ export function DataTable<TData, TValue>({
 
   if (bare) return tableBody;
 
-  return <div className="rounded-md border bg-card">{tableBody}</div>;
+  return (
+    <div className="rounded-md border bg-card">
+      {mobileCards && mobile ? (
+        <>
+          <div className="flows-table-cards">
+            {table.getRowModel().rows.map((row) => {
+              const cells = row.getVisibleCells();
+              const titleCell =
+                cells.find((cell) =>
+                  ["name", "workflowName", "email", "user"].includes(
+                    cell.column.id,
+                  ),
+                ) ?? cells[0];
+              return (
+                <article key={row.id} className="flows-table-card">
+                  {titleCell && (
+                    <div
+                      className="flows-table-card-title"
+                      role="heading"
+                      aria-level={3}
+                    >
+                      {flexRender(
+                        titleCell.column.columnDef.cell,
+                        titleCell.getContext(),
+                      )}
+                    </div>
+                  )}
+                  <dl>
+                    {cells
+                      .filter(
+                        (cell) =>
+                          cell !== titleCell && cell.column.id !== "actions",
+                      )
+                      .map((cell) => (
+                        <div key={cell.id}>
+                          <dt>
+                            {typeof cell.column.columnDef.header === "string"
+                              ? cell.column.columnDef.header
+                              : cell.column.id}
+                          </dt>
+                          <dd>
+                            {flexRender(
+                              cell.column.columnDef.cell,
+                              cell.getContext(),
+                            )}
+                          </dd>
+                        </div>
+                      ))}
+                  </dl>
+                  {cells
+                    .filter((cell) => cell.column.id === "actions")
+                    .map((cell) => (
+                      <div key={cell.id} className="flows-table-card-actions">
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )}
+                      </div>
+                    ))}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        tableBody
+      )}
+    </div>
+  );
 }

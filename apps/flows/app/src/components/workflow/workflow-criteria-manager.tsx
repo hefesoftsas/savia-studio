@@ -15,6 +15,7 @@ import {
   useWorkflowCriteria,
 } from "@/services/feedback-service";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 interface WorkflowCriteriaManagerProps {
   workflowId: string;
@@ -23,6 +24,7 @@ interface WorkflowCriteriaManagerProps {
 export function WorkflowCriteriaManager({
   workflowId,
 }: WorkflowCriteriaManagerProps) {
+  const t = useFlowsMessages();
   const { criteria, mutateCriteria } = useWorkflowCriteria(workflowId);
   const { createCriterion, isCreating } = useCreateCriterion();
   const { updateCriterion } = useUpdateCriterion();
@@ -47,7 +49,7 @@ export function WorkflowCriteriaManager({
       setNewQuestion("");
       await mutateCriteria();
     } catch {
-      toast.error("Failed to add criterion");
+      toast.error(t("Failed to add criterion"));
     }
   };
 
@@ -70,7 +72,7 @@ export function WorkflowCriteriaManager({
       setEditingId(null);
       await mutateCriteria();
     } catch {
-      toast.error("Failed to update criterion");
+      toast.error(t("Failed to update criterion"));
     } finally {
       isSavingRef.current = false;
     }
@@ -81,7 +83,7 @@ export function WorkflowCriteriaManager({
       await deleteCriterion(id);
       await mutateCriteria();
     } catch {
-      toast.error("Failed to delete criterion");
+      toast.error(t("Failed to delete criterion"));
     }
   };
 
@@ -89,15 +91,16 @@ export function WorkflowCriteriaManager({
     <div className="border-b border-border">
       <button
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
         className="group w-full px-4 py-3 flex items-center justify-between"
       >
         <h2 className="text-base font-semibold text-foreground">
-          Evaluation Criteria
+          {t("Evaluation Criteria")}
         </h2>
         <ChevronDownIcon
           className={cn(
             "h-4 w-4 text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-neutral-300",
-            expanded ? "rotate-0" : "-rotate-90"
+            expanded ? "rotate-0" : "-rotate-90",
           )}
         />
       </button>
@@ -105,13 +108,14 @@ export function WorkflowCriteriaManager({
       {expanded && (
         <div className="px-4 pb-4 space-y-3">
           <p className="text-sm text-muted-foreground">
-            Define binary evaluation questions for this workflow. These are
-            frozen when you enable it.
+            {t(
+              "Define binary evaluation questions for this workflow. These are frozen when you enable it.",
+            )}
           </p>
 
           {criteria.length === 0 && (
             <p className="text-sm text-muted-foreground italic">
-              No criteria configured yet.
+              {t("No criteria configured yet.")}
             </p>
           )}
 
@@ -145,6 +149,7 @@ export function WorkflowCriteriaManager({
                 )}
                 <button
                   onClick={() => handleDelete(criterion.id)}
+                  aria-label={t("Delete")}
                   className="p-1 rounded transition-colors text-muted-foreground/40 hover:text-red-600 shrink-0"
                 >
                   <TrashIcon className="h-3.5 w-3.5" />
@@ -153,11 +158,12 @@ export function WorkflowCriteriaManager({
             ))}
           </div>
 
-          <div className="flex gap-2">
+          <div className="flows-criterion-add flex gap-2">
             <Input
               value={newQuestion}
               onChange={(e) => setNewQuestion(e.target.value)}
-              placeholder="Add evaluation question..."
+              placeholder={t("Add evaluation question...")}
+              aria-label={t("Add evaluation question...")}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleAdd();
               }}
@@ -168,10 +174,12 @@ export function WorkflowCriteriaManager({
               variant="outline"
               size="sm"
               onClick={handleAdd}
+              aria-label={t("Add criterion")}
               disabled={isCreating || !newQuestion.trim()}
               className="h-8 px-2"
             >
               <PlusIcon className="h-4 w-4" />
+              <span className="flows-template-open">{t("Add criterion")}</span>
             </Button>
           </div>
         </div>

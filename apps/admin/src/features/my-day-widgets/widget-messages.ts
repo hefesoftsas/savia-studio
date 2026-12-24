@@ -1,38 +1,53 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const widgetMessages = {
-  "Add widget": ["Agregar widget", "Add widget", "Adicionar widget"],
-  "Combine your agenda with collection summaries in one dashboard. Everything is saved automatically, and you can reorder it by dragging.":
-    [
-      "Combina tu agenda con resúmenes de tus colecciones en un solo tablero. Todo se guarda automáticamente y puedes reordenarlo arrastrando.",
-      "Combine your agenda with collection summaries in one dashboard. Everything is saved automatically, and you can reorder it by dragging.",
-      "Combine sua agenda com resumos das suas coleções em um só painel. Tudo é salvo automaticamente e você pode reordenar arrastando.",
-    ],
+  "Add to my day": [
+    "Agregar a mi día",
+    "Add to my day",
+    "Adicionar ao meu dia",
+  ],
+  "Choose what to show here. You can change it later.": [
+    "Elige qué ver aquí. Puedes cambiarlo después.",
+    "Choose what to show here. You can change it later.",
+    "Escolha o que ver aqui. Você pode mudar isso depois.",
+  ],
+  "What would you like to add?": [
+    "¿Qué quieres agregar?",
+    "What would you like to add?",
+    "O que você quer adicionar?",
+  ],
+  Workspace: ["Espacio de trabajo", "Workspace", "Espaço de trabalho"],
+  "You can only see collections you have access to.": [
+    "Solo verás las colecciones a las que tienes acceso.",
+    "You can only see collections you have access to.",
+    "Você só verá as coleções às quais tem acesso.",
+  ],
+  "Show as": ["Mostrar como", "Show as", "Mostrar como"],
   Personal: ["Personal", "Personal", "Pessoal"],
-  "Could not load the list of tenants.": [
-    "No pudimos cargar la lista de tenants.",
-    "Could not load the list of tenants.",
-    "Não foi possível carregar a lista de tenants.",
+  "Could not load the list of workspaces.": [
+    "No pudimos cargar la lista de espacios de trabajo.",
+    "Could not load the list of workspaces.",
+    "Não foi possível carregar a lista de espaços de trabalho.",
   ],
-  "Could not check collection access for this tenant.": [
-    "No pudimos verificar el acceso a las colecciones de este tenant.",
-    "Could not check collection access for this tenant.",
-    "Não foi possível verificar o acesso às coleções deste tenant.",
+  "Could not check collection access for this workspace.": [
+    "No pudimos verificar el acceso a las colecciones de este espacio.",
+    "Could not check collection access for this workspace.",
+    "Não foi possível verificar o acesso às coleções deste espaço.",
   ],
-  "Could not load this tenant's collections.": [
-    "No pudimos cargar las colecciones de este tenant.",
-    "Could not load this tenant's collections.",
-    "Não foi possível carregar as coleções deste tenant.",
+  "Could not load this workspace's collections.": [
+    "No pudimos cargar las colecciones de este espacio.",
+    "Could not load this workspace's collections.",
+    "Não foi possível carregar as coleções deste espaço.",
   ],
-  "You do not have access to collection widgets in this tenant.": [
-    "No tienes acceso a los widgets de colecciones de este tenant.",
-    "You do not have access to collection widgets in this tenant.",
-    "Você não tem acesso aos widgets de coleções deste tenant.",
+  "You do not have access to collections in this workspace.": [
+    "No tienes acceso a las colecciones de este espacio.",
+    "You do not have access to collections in this workspace.",
+    "Você não tem acesso às coleções deste espaço.",
   ],
-  "Could not load this tenant's plugin widgets.": [
-    "No pudimos cargar los widgets de plugins de este tenant.",
-    "Could not load this tenant's plugin widgets.",
-    "Não foi possível carregar os widgets de plugins deste tenant.",
+  "Could not load the add-ons for this workspace.": [
+    "No pudimos cargar los complementos de este espacio.",
+    "Could not load the add-ons for this workspace.",
+    "Não foi possível carregar os complementos deste espaço.",
   ],
   "Could not read this collection.": [
     "No pudimos leer esta colección.",
@@ -44,10 +59,10 @@ export const widgetMessages = {
     "That widget is already on your dashboard.",
     "Esse widget já está no seu painel.",
   ],
-  "Choose a tenant and a collection.": [
-    "Elige un tenant y una colección.",
-    "Choose a tenant and a collection.",
-    "Escolha um tenant e uma coleção.",
+  "Choose a workspace and a collection.": [
+    "Elige un espacio de trabajo y una colección.",
+    "Choose a workspace and a collection.",
+    "Escolha um espaço de trabalho e uma coleção.",
   ],
   "This collection has no date field for due dates.": [
     "Esta colección no tiene campo de fecha para detectar vencimientos.",
@@ -72,7 +87,6 @@ export const widgetMessages = {
     "Create a quick task",
     "Criar tarefa rápida",
   ],
-  "System widget": ["Widget del sistema", "System widget", "Widget do sistema"],
   "Combines Gmail and Outlook messages and lets you compose with collection context.":
     [
       "Combina los correos de Gmail y Outlook y redacta con contexto de tus colecciones.",
@@ -90,25 +104,12 @@ export const widgetMessages = {
     "A compact form for blocking time in your connected calendars.",
     "Um formulário compacto para reservar tempo nos seus calendários conectados.",
   ],
-  Tenant: ["Tenant", "Tenant", "Tenant"],
-  "Choose a tenant": [
-    "Elige un tenant",
-    "Choose a tenant",
-    "Escolha um tenant",
-  ],
-  "A tenant is the source data space. You will only see collections your user is allowed to access.":
-    [
-      "El tenant es el espacio de datos de origen. Solo verás colecciones autorizadas para tu usuario.",
-      "A tenant is the source data space. You will only see collections your user is allowed to access.",
-      "O tenant é o espaço de dados de origem. Você só verá coleções às quais seu usuário tem acesso.",
-    ],
   Collection: ["Colección", "Collection", "Coleção"],
   "Choose a collection": [
     "Elige una colección",
     "Choose a collection",
     "Escolha uma coleção",
   ],
-  "Widget type": ["Tipo de widget", "Widget type", "Tipo de widget"],
   "Summary: total and count by status": [
     "Resumen: total y conteo por estado",
     "Summary: total and count by status",

@@ -186,10 +186,11 @@ describe("Savia Flows host bridge", () => {
     host.dispose();
   });
 
-  it("pushes the latest host theme to the iframe", () => {
+  it("pushes the latest host language and theme to the iframe", () => {
     const { frame, host } = setup();
     const post = vi.spyOn(frame.contentWindow!, "postMessage");
     host.setTheme({
+      locale: "pt",
       mode: "dark",
       colorTheme: "emerald",
       variables: { "--background": "oklch(0 0 0)" },
@@ -197,7 +198,7 @@ describe("Savia Flows host bridge", () => {
     expect(post).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "theme",
-        theme: expect.objectContaining({ mode: "dark" }),
+        theme: expect.objectContaining({ mode: "dark", locale: "pt" }),
       }),
       window.location.origin,
       [],

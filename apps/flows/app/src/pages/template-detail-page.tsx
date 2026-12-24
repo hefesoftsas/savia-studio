@@ -1,8 +1,10 @@
 import type { CreateWorkflowRequest } from "@savia/flows-types";
 import { ReactFlowProvider } from "@xyflow/react";
 import Import from "lucide-react/icons/import";
+import ArrowLeft from "lucide-react/icons/arrow-left";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
 
 import { useAuth } from "@/components/auth-context";
 import { InsetError } from "@/components/inset-error";
@@ -12,6 +14,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { WorkflowBuilder } from "@/components/workflow/workflow-builder";
 import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
+import { useFlowsMessages } from "@/savia/messages";
 import { useTemplate } from "@/services/template-service";
 import { useNodeTypes } from "@/services/type-service";
 import { createWorkflow } from "@/services/workflow-service";
@@ -21,6 +24,7 @@ import {
 } from "@/utils/template-utils";
 
 export function TemplateDetailPage() {
+  const t = useFlowsMessages();
   const { templateId } = useParams<{ templateId: string }>();
   const navigate = useNavigate();
   const { setBreadcrumbs } = usePageBreadcrumbs([]);
@@ -38,10 +42,10 @@ export function TemplateDetailPage() {
 
   useEffect(() => {
     setBreadcrumbs([
-      { label: "Workflows", to: getOrgUrl("workflows") },
-      { label: template?.name || "Loading..." },
+      { label: t("Templates"), to: getOrgUrl("templates") },
+      { label: template?.name || t("Loading...") },
     ]);
-  }, [setBreadcrumbs, getOrgUrl, template?.name]);
+  }, [setBreadcrumbs, getOrgUrl, template?.name, t]);
 
   const { nodes, edges } = useMemo(() => {
     if (!template || nodeTypes.length === 0) {
@@ -71,27 +75,44 @@ export function TemplateDetailPage() {
       navigate(getOrgUrl(`workflows/${newWorkflow.id}`));
     } catch (error) {
       console.error("Failed to import template:", error);
+      toast.error(t("Could not create workflow. Please try again."));
     } finally {
       setIsImporting(false);
     }
   };
 
   if (isTemplateLoading || isNodeTypesLoading) {
-    return <InsetLoading title="Template" />;
+    return <InsetLoading title={t("Template")} />;
   }
 
   if (templateError) {
-    return <InsetError title="Template" errorMessage={templateError.message} />;
+    return (
+      <InsetError
+        title={t("Template")}
+        errorMessage={t("Could not load template. Please try again.")}
+      />
+    );
   }
 
   if (!template) {
-    return <InsetError title="Template" errorMessage="Template not found" />;
+    return (
+      <InsetError
+        title={t("Template")}
+        errorMessage={t("Template not found")}
+      />
+    );
   }
 
   return (
     <div className="flex flex-col h-full">
-      <div className="border-b bg-neutral-50 dark:bg-neutral-800 px-6 py-4 flex items-center justify-between">
+      <div className="flows-template-detail-header border-b bg-neutral-50 dark:bg-neutral-800 px-6 py-4 flex items-center justify-between">
         <div>
+          <Button variant="ghost" asChild className="flows-template-back">
+            <Link to={getOrgUrl("templates")}>
+              <ArrowLeft aria-hidden="true" className="size-4" />
+              {t("Templates")}
+            </Link>
+          </Button>
           <h1 className="text-xl font-semibold">{template.name}</h1>
           <p className="text-sm text-muted-foreground">
             {template.description}
@@ -103,7 +124,7 @@ export function TemplateDetailPage() {
           ) : (
             <Import className="h-4 w-4 mr-2" />
           )}
-          Create Workflow
+          {t(isImporting ? "Creating..." : "Create Workflow")}
         </Button>
       </div>
       <div className="flex-1 min-h-0">

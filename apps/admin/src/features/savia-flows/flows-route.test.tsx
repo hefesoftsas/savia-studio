@@ -73,3 +73,23 @@ it("starts a single authorized catalog read before the host finishes loading", a
   );
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ["es", "es"],
+  ["pt-BR", "pt"],
+  ["en", "en"],
+])(
+  "forwards the workspace language %s to Flows",
+  async (language, expected) => {
+    gate.release();
+    const { readSaviaFlowsTheme } = await import("./savia-flows-page");
+    const root = document.documentElement;
+    const original = root.lang;
+    try {
+      root.lang = language;
+      expect(readSaviaFlowsTheme().locale).toBe(expected);
+    } finally {
+      root.lang = original;
+    }
+  },
+);

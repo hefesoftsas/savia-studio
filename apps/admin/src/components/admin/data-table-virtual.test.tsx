@@ -494,11 +494,16 @@ it("updates only changed checkbox cells when a selection spans pages", async () 
   const { rerender } = render(view([800]));
   const boxes = screen.getAllByRole("checkbox");
   expect(boxes).toHaveLength(26);
+  expect(boxes[0]).toHaveAccessibleName(
+    /all records on this page|todos los registros de esta página/i,
+  );
+  expect(boxes[1]).toHaveAccessibleName(/Person 0/);
   boxes[1].focus();
   cell.mockClear();
   rerender(view([800, 0]));
   expect(boxes[1]).toHaveFocus();
   expect(boxes[1]).toBeChecked();
+  expect(boxes[0]).toBePartiallyChecked();
   expect(cell).toHaveBeenCalledTimes(1);
   cell.mockClear();
   rerender(view([800, 0, 902]));

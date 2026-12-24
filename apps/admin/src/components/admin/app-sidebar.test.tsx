@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { App } from "@/app";
+import { mockTabletViewport } from "@/test/phone-viewport";
 import type { SidebarNavigationLayout } from "@/api/user-preferences-client";
 import { defaultSidebarNavigationLayout } from "./sidebar-navigation-layout";
 import { STUDIO_NAVIGATION_MESSAGE } from "@/features/studio/studio-navigation";
@@ -195,6 +196,62 @@ describe("AppSidebar navigation preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("keeps tablet shortcuts in menu order and respects hidden and unavailable screens", async () => {
+    mockTabletViewport();
+    const services = createServices();
+    vi.mocked(services.userPreferences.getSidebarNavigation).mockResolvedValue({
+      ...defaultLayout,
+      blocks: [
+        {
+          kind: "builtin",
+          id: "operation",
+          collapsed: false,
+          items: [
+            "companion-recordings",
+            "office-suite",
+            "pages",
+            "bookings",
+            "my-day",
+          ],
+        },
+      ],
+      hiddenItems: ["pages"],
+    });
+    const user = userEvent.setup();
+    render(<App services={services} />);
+    const nav = within(
+      await screen.findByRole("navigation", { name: "Navegación principal" }),
+    );
+    await nav.findByRole("link", { name: "Grabaciones" });
+    expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Grabaciones",
+      "Citas",
+      "Mi día",
+      "Mi cuenta",
+    ]);
+    const menu = nav.getByRole("button", { name: "Menú" });
+    await user.click(menu);
+    const drawer = await screen.findByRole("dialog", { name: "Menú lateral" });
+    const search = within(drawer).getByRole("searchbox");
+    await user.type(search, "Usuarios");
+    await user.click(
+      within(drawer).getByRole("button", { name: "Borrar búsqueda" }),
+    );
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(
+      within(drawer).getByRole("button", { name: "Organizar menú" }),
+    ).toBeInTheDocument();
+    await user.type(search, "Citas");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(menu).toHaveFocus());
+    await user.click(menu);
+    expect(await screen.findByRole("searchbox")).toHaveValue("");
+    expect(
+      services.userPreferences.saveSidebarNavigation,
+    ).not.toHaveBeenCalled();
   });
 
   it("connects keyboard drag handles only while organizing the sidebar", async () => {
@@ -700,6 +757,10 @@ describe("AppSidebar navigation preferences", () => {
 
     expect(await screen.findByRole("link", { name: "Páginas" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Mi día" })).toBeNull();
+    expect(document.querySelector('[data-sidebar="header"] a')).toHaveAttribute(
+      "href",
+      "#/account",
+    );
     expect(screen.queryByRole("link", { name: "Citas" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Grabaciones" })).toBeNull();
   });

@@ -567,6 +567,28 @@ it("shows the unread badge and opens the inbox dialog", async () => {
   }
 });
 
+it("opens the inbox directly from the labeled phone link without a popup", async () => {
+  const unreadCount = vi.fn(async () => 123);
+  const cache = new QueryClient();
+  render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter>
+        <NotificationBell
+          mobileNavigation
+          client={{ ...notificationClient, unreadCount }}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const link = await screen.findByRole("link", { name: /\(123\)/ });
+  expect(link).toHaveAttribute("href", "/notifications");
+  expect(link).toHaveTextContent("99+");
+  fireEvent.click(link);
+  expect(link).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(unreadCount).toHaveBeenCalledOnce();
+});
+
 it("does not refetch the unread badge when logout rotates the mounted session", async () => {
   const unreadCount = vi.fn(async () => 2);
   const cache = new QueryClient();

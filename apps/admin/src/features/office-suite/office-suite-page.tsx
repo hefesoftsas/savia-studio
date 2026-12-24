@@ -5,6 +5,7 @@ import {
   Presentation,
   ArrowUpRight,
   Search,
+  Minus,
   Plus,
   RefreshCw,
   Check,
@@ -24,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useMessages, useAppLocale } from "@/i18n/core";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { OfficeSharePanel } from "./office-share-panel";
 import { officeSuiteMessages } from "./messages";
@@ -121,6 +123,9 @@ export function OfficeSuitePage({
 }) {
   const t = useMessages(officeSuiteMessages);
   const locale = useAppLocale();
+  const mobile = useIsMobile();
+  const [createExpanded, setCreateExpanded] = useState(false);
+  const createSummary = useRef<HTMLElement>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [connectedDocuments, setConnectedDocuments] = useState<
     ConnectedOfficeDocument[]
@@ -594,190 +599,246 @@ export function OfficeSuitePage({
         return t("OneDrive work or school");
     }
   };
+  const rowClass = mobile
+    ? "flex min-w-0 flex-wrap items-center gap-2 px-3 py-4"
+    : "flex min-w-0 items-center gap-4 px-4 py-4 transition-colors hover:bg-muted/30";
+  const detailsClass = mobile
+    ? "min-w-0 flex-1 basis-[calc(100%-3.5rem)]"
+    : "min-w-0 flex-1";
+  const documentLinkClass = `inline-flex min-h-11 max-w-full items-center gap-2 rounded font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobile ? "text-base" : "text-sm"}`;
+  const documentNameClass = "min-w-0 wrap-anywhere";
+  const actionClass = "min-h-11 h-auto w-auto px-2";
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-8 p-4 sm:p-8">
+    <div
+      className={`@container/office mx-auto w-full min-w-0 max-w-5xl ${mobile ? "space-y-6 px-1 py-4 landscape:space-y-3 landscape:py-2" : "space-y-7 px-4 py-6 xl:px-8"}`}
+    >
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">
           {t("Office suite")}
         </h1>
-        <p className="text-sm text-muted-foreground">
+        <p
+          className={`text-sm text-muted-foreground ${mobile ? "landscape:sr-only" : ""}`}
+        >
           {t("Create Office documents and choose where each one is stored.")}
         </p>
       </header>
       <section
         aria-labelledby="new-office-document"
-        className="space-y-4 border-b pb-8"
+        className={`space-y-4 border-b ${mobile ? "pb-5 landscape:pb-3" : "pb-8"}`}
       >
-        <h2 id="new-office-document" className="text-base font-semibold">
+        <h2
+          id="new-office-document"
+          className={mobile ? "sr-only" : "text-base font-semibold"}
+        >
           {t("New document")}
         </h2>
-        <form onSubmit={(event) => void create(event)} className="space-y-5">
-          <fieldset
-            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-            disabled={creating}
+        <details
+          open={!mobile || createExpanded}
+          onToggle={(event) => {
+            if (mobile) setCreateExpanded(event.currentTarget.open);
+          }}
+        >
+          <summary
+            ref={createSummary}
+            className={
+              mobile
+                ? "flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border px-3 font-semibold"
+                : "hidden"
+            }
           >
-            <legend className="sr-only">{t("New document")}</legend>
-            {types.map((type) => (
-              <button
-                key={type.format}
-                type="button"
-                aria-pressed={format === type.format}
-                onClick={() => {
-                  setFormat(type.format);
-                  setSaved(false);
-                  setConnectedSaved(undefined);
-                  requestRef.current = undefined;
-                }}
-                className={`flex items-center gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${format === type.format ? "border-primary bg-primary/5" : "border-border bg-background hover:bg-muted/50"}`}
-              >
-                <type.icon
-                  aria-hidden="true"
-                  className={`size-7 shrink-0 ${type.color}`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">
-                    {t(type.label)}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    {t(type.description)}
-                  </span>
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  .{type.format}
-                </span>
-              </button>
-            ))}
-          </fieldset>
-          <div className="grid max-w-xl gap-2">
-            <Label htmlFor="office-document-storage">
-              {t("Save document in")}
-            </Label>
-            <div className="relative">
-              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center">
-                <StorageProviderIcon provider={storage} />
-              </span>
-              <select
-                id="office-document-storage"
-                value={storage}
-                onChange={(event) => {
-                  setStorage(event.target.value as StorageChoice);
-                  requestRef.current = undefined;
-                  setConnectedSaved(undefined);
-                  setSaved(false);
-                }}
-                disabled={creating}
-                className="h-11 w-full rounded-md border border-input bg-background pl-10 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10"
-              >
-                <option value="savia">{t("Savia (default)")}</option>
-                {storage !== "savia" && storageUnavailable && (
-                  <option value={storage} disabled>
-                    {t("%{provider} (unavailable)", {
-                      provider: cloudProviderLabel(storage),
-                    })}
-                  </option>
-                )}
-                {connectedProviders.map((provider) => (
-                  <option key={provider.provider} value={provider.provider}>
-                    {cloudProviderLabel(provider.provider)}
-                    {provider.accountLabel ? ` — ${provider.accountLabel}` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Savia stores the document content. Connected-drive entries save a reference in Savia.",
-              )}
-            </p>
-            {storage !== "savia" && providersLoading && (
-              <p role="status" className="text-xs text-muted-foreground">
-                {t("Checking connected storage…")}
-              </p>
+            {createExpanded ? (
+              <Minus className="size-5" aria-hidden="true" />
+            ) : (
+              <Plus className="size-5" aria-hidden="true" />
             )}
-            {storageUnavailable && !providersLoading && !providerError && (
-              <p role="alert" className="text-sm text-destructive">
-                {t("Choose an available storage location before saving.")}
-              </p>
-            )}
-            {!providersLoading &&
-            !providerError &&
-            storage === "savia" &&
-            !connectedProviders.length ? (
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  "Connect a personal Google Drive or OneDrive account to create documents there.",
-                )}{" "}
-                <a
-                  href="/#/my-integrations"
-                  className="font-medium text-primary underline underline-offset-4"
-                >
-                  {t("My integrations")}
-                </a>
-              </p>
-            ) : null}
-            {providerError ? (
-              <div role="alert" className="flex flex-wrap items-center gap-3">
-                <p className="text-sm text-destructive">{providerError}</p>
-                <Button
+            {t("New document")}
+          </summary>
+          <form
+            onSubmit={(event) => void create(event)}
+            className={mobile ? "mt-4 space-y-5" : "space-y-5"}
+          >
+            <fieldset
+              className="grid min-w-0 grid-cols-1 gap-3 @min-[33rem]/office:grid-cols-3"
+              disabled={creating}
+            >
+              <legend className="sr-only">{t("New document")}</legend>
+              {types.map((type) => (
+                <button
+                  key={type.format}
                   type="button"
-                  variant="outline"
-                  disabled={creating}
-                  onClick={() => void loadProviders()}
+                  aria-pressed={format === type.format}
+                  onClick={() => {
+                    setFormat(type.format);
+                    setSaved(false);
+                    setConnectedSaved(undefined);
+                    requestRef.current = undefined;
+                  }}
+                  className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border p-3 text-left transition-colors @min-[33rem]/office:@max-[52rem]/office:grid-cols-[1fr_auto] @min-[52rem]/office:p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${format === type.format ? "border-primary bg-primary/5" : "border-border bg-background hover:bg-muted/50"}`}
                 >
-                  <RefreshCw className="size-4" aria-hidden="true" />
-                  {t("Retry")}
-                </Button>
+                  <type.icon
+                    aria-hidden="true"
+                    className={`size-7 shrink-0 ${type.color}`}
+                  />
+                  <span className="min-w-0 wrap-anywhere @min-[33rem]/office:@max-[52rem]/office:col-span-2 @min-[33rem]/office:@max-[52rem]/office:row-start-2">
+                    <span className="block text-base font-medium">
+                      {t(type.label)}
+                    </span>
+                    <span className="block text-xs text-muted-foreground max-md:text-sm">
+                      {t(type.description)}
+                    </span>
+                  </span>
+                  <span className="flex flex-col items-end gap-1 text-xs text-muted-foreground">
+                    {format === type.format && (
+                      <Check
+                        className="size-4 text-primary"
+                        aria-hidden="true"
+                      />
+                    )}
+                    .{type.format}
+                  </span>
+                </button>
+              ))}
+            </fieldset>
+            <div className="grid max-w-xl gap-2">
+              <Label htmlFor="office-document-storage">
+                {mobile && <StorageProviderIcon provider={storage} />}
+                {t("Save document in")}
+              </Label>
+              <div className="relative">
+                {!mobile && (
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center">
+                    <StorageProviderIcon provider={storage} />
+                  </span>
+                )}
+                <select
+                  id="office-document-storage"
+                  value={storage}
+                  onChange={(event) => {
+                    setStorage(event.target.value as StorageChoice);
+                    requestRef.current = undefined;
+                    setConnectedSaved(undefined);
+                    setSaved(false);
+                  }}
+                  disabled={creating}
+                  className={`h-11 w-full rounded-md border border-input bg-background pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10 ${mobile ? "pl-3" : "pl-10"}`}
+                >
+                  <option value="savia">{t("Savia (default)")}</option>
+                  {storage !== "savia" && storageUnavailable && (
+                    <option value={storage} disabled>
+                      {t("%{provider} (unavailable)", {
+                        provider: cloudProviderLabel(storage),
+                      })}
+                    </option>
+                  )}
+                  {connectedProviders.map((provider) => (
+                    <option key={provider.provider} value={provider.provider}>
+                      {cloudProviderLabel(provider.provider)}
+                      {provider.accountLabel
+                        ? ` — ${provider.accountLabel}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : null}
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="grid flex-1 gap-2">
-              <Label htmlFor="office-document-name">{t("Document name")}</Label>
-              <Input
-                id="office-document-name"
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  requestRef.current = undefined;
-                  setSaved(false);
-                  setConnectedSaved(undefined);
-                }}
-                maxLength={180}
-                disabled={creating}
-                required
-                autoComplete="off"
-              />
+              <p className="text-xs text-muted-foreground max-md:text-sm">
+                {t(
+                  "Savia stores the document content. Connected-drive entries save a reference in Savia.",
+                )}
+              </p>
+              {storage !== "savia" && providersLoading && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("Checking connected storage…")}
+                </p>
+              )}
+              {storageUnavailable && !providersLoading && !providerError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("Choose an available storage location before saving.")}
+                </p>
+              )}
+              {!providersLoading &&
+              !providerError &&
+              storage === "savia" &&
+              !connectedProviders.length ? (
+                <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                  {t(
+                    "Connect a personal Google Drive or OneDrive account to create documents there.",
+                  )}
+                  <a
+                    href="/#/my-integrations"
+                    className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4"
+                  >
+                    {t("My integrations")}
+                  </a>
+                </p>
+              ) : null}
+              {providerError ? (
+                <div role="alert" className="flex flex-wrap items-center gap-3">
+                  <p className="text-sm text-destructive">{providerError}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={creating}
+                    onClick={() => void loadProviders()}
+                  >
+                    <RefreshCw className="size-4" aria-hidden="true" />
+                    {t("Retry")}
+                  </Button>
+                </div>
+              ) : null}
             </div>
-            <Button
-              type="submit"
-              className="max-sm:h-11"
-              disabled={creating || !name.trim() || !canSaveToStorage}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              {t(creating ? "Creating…" : "Create and save")}
-            </Button>
-          </div>
-          {createError && (
-            <p
-              role="alert"
-              className="text-sm text-destructive [overflow-wrap:anywhere]"
-            >
-              {createError}
-            </p>
-          )}
-          {saved && (
-            <p role="status" className="flex items-center gap-2 text-sm">
-              <Check className="size-4 text-primary" aria-hidden="true" />
-              {t("Document saved. Open it below to start editing.")}
-            </p>
-          )}
-          {connectedSaved ? (
-            <p role="status" className="flex items-center gap-2 text-sm">
-              <Check className="size-4 text-primary" aria-hidden="true" />
-              {t("Connected document saved. Open it below or in the new tab.")}
-            </p>
-          ) : null}
-        </form>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="grid flex-1 gap-2">
+                <Label htmlFor="office-document-name">
+                  {t("Document name")}
+                </Label>
+                <Input
+                  id="office-document-name"
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    requestRef.current = undefined;
+                    setSaved(false);
+                    setConnectedSaved(undefined);
+                  }}
+                  maxLength={180}
+                  disabled={creating}
+                  required
+                  autoComplete="off"
+                />
+              </div>
+              <Button
+                type="submit"
+                className="max-sm:h-11"
+                disabled={creating || !name.trim() || !canSaveToStorage}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                {t(creating ? "Creating…" : "Create and save")}
+              </Button>
+            </div>
+            {createError && (
+              <p
+                role="alert"
+                className="text-sm text-destructive [overflow-wrap:anywhere]"
+              >
+                {createError}
+              </p>
+            )}
+            {saved && (
+              <p role="status" className="flex items-center gap-2 text-sm">
+                <Check className="size-4 text-primary" aria-hidden="true" />
+                {t("Document saved. Open it below to start editing.")}
+              </p>
+            )}
+            {connectedSaved ? (
+              <p role="status" className="flex items-center gap-2 text-sm">
+                <Check className="size-4 text-primary" aria-hidden="true" />
+                {t(
+                  "Connected document saved. Open it below or in the new tab.",
+                )}
+              </p>
+            ) : null}
+          </form>
+        </details>
       </section>
       <section aria-labelledby="saved-office-documents" className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -830,7 +891,7 @@ export function OfficeSuitePage({
               type="button"
               aria-pressed={storageFilter === filter.id}
               onClick={() => setStorageFilter(filter.id)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9 ${storageFilter === filter.id ? "bg-secondary text-secondary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+              className={`inline-flex items-center gap-2 rounded-md px-3 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring min-h-11 text-sm ${storageFilter === filter.id ? "bg-secondary text-secondary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
             >
               {filter.provider ? (
                 <StorageProviderIcon provider={filter.provider} />
@@ -886,13 +947,29 @@ export function OfficeSuitePage({
                   : "You have no documents yet",
               )}
             </h3>
-            <p className="text-sm text-muted-foreground">
+            <p
+              className={`text-sm text-muted-foreground ${!mobile || documents.length || connectedDocuments.length ? "" : "hidden"}`}
+            >
               {t(
                 documents.length || connectedDocuments.length
                   ? "Try another name."
                   : "Choose a type and name your first document above.",
               )}
             </p>
+            {mobile && !documents.length && !connectedDocuments.length && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setCreateExpanded(true);
+                  createSummary.current?.focus();
+                  createSummary.current?.scrollIntoView({ block: "start" });
+                }}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                {t("New document")}
+              </Button>
+            )}
           </div>
         ) : filtered.length || filteredConnected.length ? (
           <ul className="divide-y overflow-hidden rounded-xl border">
@@ -904,25 +981,24 @@ export function OfficeSuitePage({
                 ) ?? types[0];
               const url = officeEditorUrl(base, document.id);
               return (
-                <li
-                  key={document.id}
-                  className="flex min-w-0 items-center gap-3 px-4 py-4 transition-colors hover:bg-muted/30 sm:gap-4"
-                >
+                <li key={document.id} className={rowClass}>
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/50">
                     <type.icon
                       className={`size-5 shrink-0 ${type.color}`}
                       aria-hidden="true"
                     />
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className={detailsClass}>
                     {url && (
                       <a
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex max-w-full items-center gap-2 rounded font-medium text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className={documentLinkClass}
                       >
-                        <span className="truncate">{document.name}</span>
+                        <span className={documentNameClass}>
+                          {document.name}
+                        </span>
                         <ArrowUpRight
                           className="size-3.5 shrink-0 text-muted-foreground"
                           aria-hidden="true"
@@ -961,15 +1037,23 @@ export function OfficeSuitePage({
                       </span>
                     </p>
                   </div>
-                  <span className="shrink-0 text-xs text-muted-foreground">
+                  <span
+                    hidden={mobile}
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
                     {Math.max(1, Math.ceil(document.size / 1024))} KB
                   </span>
                   {document.role === "owner" ? (
-                    <>
+                    <div
+                      className={
+                        mobile ? "flex basis-full flex-wrap gap-2" : "contents"
+                      }
+                    >
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
+                        className={actionClass}
                         disabled={deleting}
                         aria-label={`${t("Share document")}: ${document.name}`}
                         onClick={() => {
@@ -979,11 +1063,13 @@ export function OfficeSuitePage({
                         }}
                       >
                         <Share2 className="size-4" aria-hidden="true" />
+                        <span>{t(mobile ? "Share document" : "Share")}</span>
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
+                        className={actionClass}
                         disabled={deleting}
                         aria-label={`${t("Delete document")}: ${document.name}`}
                         onClick={() => {
@@ -992,8 +1078,9 @@ export function OfficeSuitePage({
                         }}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
+                        <span>{t(mobile ? "Delete document" : "Delete")}</span>
                       </Button>{" "}
-                    </>
+                    </div>
                   ) : null}
                 </li>
               );
@@ -1003,24 +1090,21 @@ export function OfficeSuitePage({
                 types.find((item) => item.format === document.format) ??
                 types[0];
               return (
-                <li
-                  key={`connected:${document.id}`}
-                  className="flex min-w-0 items-center gap-3 px-4 py-4 transition-colors hover:bg-muted/30 sm:gap-4"
-                >
+                <li key={`connected:${document.id}`} className={rowClass}>
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/50">
                     <type.icon
                       className={`size-5 shrink-0 ${type.color}`}
                       aria-hidden="true"
                     />
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className={detailsClass}>
                     <a
                       href={document.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex max-w-full items-center gap-2 rounded font-medium text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className={documentLinkClass}
                     >
-                      <span className="truncate">{document.name}</span>
+                      <span className={documentNameClass}>{document.name}</span>
                       <ArrowUpRight
                         className="size-3.5 shrink-0 text-muted-foreground"
                         aria-hidden="true"
@@ -1051,6 +1135,7 @@ export function OfficeSuitePage({
                     type="button"
                     variant="ghost"
                     size="icon"
+                    className={actionClass}
                     disabled={deleting}
                     aria-label={`${t("Remove reference")}: ${document.name}`}
                     onClick={() => {
@@ -1059,6 +1144,7 @@ export function OfficeSuitePage({
                     }}
                   >
                     <Trash2 className="size-4" aria-hidden="true" />
+                    <span>{t("Remove reference")}</span>
                   </Button>
                 </li>
               );
@@ -1185,6 +1271,6 @@ export function OfficeSuitePage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   );
 }

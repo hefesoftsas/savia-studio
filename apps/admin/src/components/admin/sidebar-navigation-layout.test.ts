@@ -17,6 +17,18 @@ import {
 } from "./sidebar-navigation-layout";
 
 describe("sidebar navigation layout", () => {
+  it("recovers an empty sidebar without enabling hidden or unavailable entries", () => {
+    const result = reconcileSidebarNavigation(
+      { version: 2, blocks: [], hiddenItems: ["pages"] },
+      ["my-day", "pages"],
+    );
+    expect(result.blocks.flatMap((block) => block.items)).toEqual([
+      "my-day",
+      "pages",
+    ]);
+    expect(isNavigationItemHidden(result, "pages")).toBe(true);
+  });
+
   it("defaults section collapse state while preserving saved values", () => {
     const result = normalizeSidebarNavigationLayout({
       version: 2,

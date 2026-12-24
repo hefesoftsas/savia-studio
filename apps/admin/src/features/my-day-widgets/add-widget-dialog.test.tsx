@@ -70,9 +70,60 @@ function openPicker(
   return { onAdd, user: userEvent.setup() };
 }
 
-const submit = () => screen.getByRole("button", { name: "Agregar widget" });
+const submit = () => screen.getByRole("button", { name: "Agregar a mi día" });
 const collection = () => screen.getByRole("combobox", { name: "Colección" });
-const tenant = () => screen.getByRole("combobox", { name: "Tenant" });
+const tenant = () =>
+  screen.getByRole("combobox", { name: "Espacio de trabajo" });
+
+it("lets a phone user add a personal item without first loading workspace data", async () => {
+  const media = Object.assign(new EventTarget(), { matches: true });
+  const query = vi
+    .spyOn(window, "matchMedia")
+    .mockReturnValue(media as unknown as MediaQueryList);
+  const get = vi.fn(async () => ({ data: [] }));
+  try {
+    const { user, onAdd } = openPicker(get);
+    expect(screen.getByRole("button", { name: "Personal" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getAllByRole("button", { name: /^(Personal|Colección)$/ })[0],
+    ).toHaveAccessibleName("Personal");
+    expect(
+      screen.getByRole("combobox", { name: "¿Qué quieres agregar?" }),
+    ).toHaveTextContent("Agenda del día");
+    expect(get).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Agregar a mi día" }));
+    expect(onAdd).toHaveBeenCalledWith({ id: "agenda", kind: "agenda" });
+  } finally {
+    query.mockRestore();
+  }
+});
+
+it("keeps a chosen collection source when a phone rotates", async () => {
+  const media = Object.assign(new EventTarget(), { matches: true });
+  const query = vi
+    .spyOn(window, "matchMedia")
+    .mockReturnValue(media as unknown as MediaQueryList);
+  try {
+    const { user } = openPicker(async () => ({ data: [] }));
+    await user.click(screen.getByRole("button", { name: "Colección" }));
+    for (const matches of [false, true]) {
+      act(() => {
+        media.matches = matches;
+        media.dispatchEvent(new Event("change"));
+      });
+      expect(screen.getByRole("button", { name: "Colección" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(collection()).toBeInTheDocument();
+    }
+  } finally {
+    query.mockRestore();
+  }
+});
 
 it("clears the previous collection and plugin choice before loading a different organization", async () => {
   let finish!: (value: typeof tasks) => void;
@@ -96,7 +147,7 @@ it("clears the previous collection and plugin choice before loading a different 
   await waitFor(() => expect(collection()).toBeEnabled());
   await user.click(collection());
   await user.click(screen.getByRole("option", { name: "Proyectos" }));
-  const kind = screen.getByRole("combobox", { name: "Tipo de widget" });
+  const kind = screen.getByRole("combobox", { name: "Mostrar como" });
   await user.click(kind);
   await user.click(screen.getByRole("option", { name: /Vista de proyectos/ }));
   expect(submit()).toBeEnabled();
@@ -146,7 +197,7 @@ it("retries a failed plugin catalog without losing the selected collection", asy
 
   await user.click(await screen.findByRole("button", { name: "Reintentar" }));
   expect(collection()).toHaveTextContent("Proyectos");
-  await user.click(screen.getByRole("combobox", { name: "Tipo de widget" }));
+  await user.click(screen.getByRole("combobox", { name: "Mostrar como" }));
   await user.click(
     await screen.findByRole("option", { name: /Vista de proyectos/ }),
   );
@@ -186,12 +237,16 @@ it("retries the workspace and collection catalogs independently", async () => {
   });
 
   expect(
-    await screen.findByText(/No pudimos cargar la lista de tenants/),
+    await screen.findByText(
+      /No pudimos cargar la lista de espacios de trabajo/,
+    ),
   ).toBeVisible();
   expect(submit()).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Reintentar" }));
   expect(
-    await screen.findByText(/No pudimos cargar las colecciones de este tenant/),
+    await screen.findByText(
+      /No pudimos cargar las colecciones de este espacio/,
+    ),
   ).toBeVisible();
   expect(collection()).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Reintentar" }));
@@ -217,7 +272,7 @@ it("skips restricted Studio catalogs while keeping Personal widgets usable", asy
   const { user, onAdd } = openPicker(get);
 
   await screen.findByText(
-    "No tienes acceso a los widgets de colecciones de este tenant.",
+    "No tienes acceso a las colecciones de este espacio.",
   );
   expect(
     get.mock.calls.some(([path]) => String(path).endsWith("/objects")),
@@ -226,9 +281,7 @@ it("skips restricted Studio catalogs while keeping Personal widgets usable", asy
     get.mock.calls.some(([path]) => String(path).endsWith("/extensions")),
   ).toBe(false);
   expect(
-    screen.getByText(
-      "No tienes acceso a los widgets de colecciones de este tenant.",
-    ),
+    screen.getByText("No tienes acceso a las colecciones de este espacio."),
   ).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Personal" }));

@@ -493,6 +493,10 @@ export function reconcileSidebarNavigation(
   > = {},
 ): SidebarNavigationLayout {
   const normalized = normalizeSidebarNavigationLayout(layout);
+  // With no stored sections there is nowhere to place even newly enabled
+  // items. Restore the default sections, still respecting access and hiding.
+  if (!normalized.blocks.length)
+    normalized.blocks = defaultSidebarNavigationLayout().blocks;
   const visible = new Set(visibleItemIds);
   const included = new Set<SidebarNavigationItemId>();
   const explicitlyPlaced = new Set(

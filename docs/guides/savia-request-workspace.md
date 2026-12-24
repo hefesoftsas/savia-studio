@@ -1,6 +1,8 @@
 # Savia Request workspace
 
-Use the scope selector to check which tenant or platform configuration you are editing.
+Check the workspace name before editing. **Espacio de trabajo** lets administrators
+with access to multiple workspaces select one. When a name is unavailable,
+**Espacio** and the number identify the workspace.
 With `VITE_SAVIA_LOCAL_STUDIO_WORKSPACE=1` on a loopback development host,
 platform administrators can open workspace zero in Studio and use **Savia Local**
 by default. This workspace uses `tenant:0` and keeps its flows separate from
@@ -74,7 +76,10 @@ history, integrations and versions respectively. After running a request,
 open a matching step to review its response alongside the request.
 On wide layouts, drag the vertical separator or focus it and press Left
 or Right. Home and End select the limits. Enter or double-click resets
-the split. On narrow layouts the response follows the request.
+the split. The step editor and execution area measure the width of their
+own panels. Below 52 rem the step picker replaces the sequence sidebar and the
+execution panels stack. When there is a result, it appears first. The flow
+name and actions move to separate rows when the toolbar is narrow.
 
 Save the request and open **Ejecutar → Depurar paso a paso**. Set a breakpoint
 or simulate the whole scenario. The mock runner replays from the first step.

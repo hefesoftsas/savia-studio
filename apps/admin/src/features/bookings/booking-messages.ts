@@ -131,11 +131,6 @@ export const bookingMessages = {
     "Save enabled and published settings to open the public page.",
     "Ative Habilitado e Publicado e salve a configuração para abrir a página pública.",
   ],
-  "Use an IANA time zone.": [
-    "Usa una zona horaria IANA válida, por ejemplo America/Bogota.",
-    "Use an IANA time zone.",
-    "Use um fuso horário IANA válido, por exemplo America/Bogota.",
-  ],
   "Professionals must be active Savia users of this tenant.": [
     "Los profesionales deben ser usuarios activos de Savia en esta organización.",
     "Professionals must be active Savia users of this tenant.",
@@ -162,11 +157,6 @@ export const bookingMessages = {
     "Os horários de disponibilidade não podem se sobrepor.",
   ],
   Description: ["Descripción", "Description", "Descrição"],
-  "IANA time zone": [
-    "Zona horaria IANA",
-    "IANA time zone",
-    "Fuso horário IANA",
-  ],
   Enabled: ["Habilitado", "Enabled", "Ativo"],
   Published: ["Publicado", "Published", "Publicado"],
   "Lead time (minutes)": [
@@ -450,9 +440,9 @@ export const bookingMessages = {
     "Sua disponibilidade",
   ],
   "Edit weekly hours and date-specific exceptions. Times use %{timeZone}.": [
-    "Edita el horario semanal y las excepciones por fecha. Las horas usan %{timeZone}.",
+    "Edita el horario semanal y las excepciones por fecha. Se usa la hora de %{timeZone}.",
     "Edit weekly hours and date-specific exceptions. Times use %{timeZone}.",
-    "Edite os horários semanais e exceções por data. Os horários usam %{timeZone}.",
+    "Edite os horários semanais e as exceções por data. O horário é o de %{timeZone}.",
   ],
   Day: ["Día", "Day", "Dia"],
   Monday: ["Lunes", "Monday", "Segunda-feira"],
@@ -624,6 +614,10 @@ export const bookingMessages = {
     "Horário do agendamento",
   ],
   Status: ["Estado", "Status", "Status"],
+  Sent: ["Enviada", "Sent", "Enviada"],
+  "Pending delivery": ["Por enviar", "Pending delivery", "A enviar"],
+  "Not sent": ["Sin enviar", "Not sent", "Não enviada"],
+  "Delivery failed": ["No se pudo enviar", "Delivery failed", "Falha no envio"],
   Delivery: ["Entrega", "Delivery", "Entrega"],
   Calendar: ["Calendario", "Calendar", "Calendário"],
   "Join Google Meet": [
@@ -811,6 +805,32 @@ export const bookingMessages = {
     "Zona horaria de la cita",
     "Booking time zone",
     "Fuso horário do agendamento",
+  ],
+  "Choose a city": ["Elige una ciudad", "Choose a city", "Escolha uma cidade"],
+  "Search for another city…": [
+    "Buscar otra ciudad…",
+    "Search for another city…",
+    "Buscar outra cidade…",
+  ],
+  "Choose your city or one in the same time zone.": [
+    "Elige tu ciudad u otra con la misma hora local.",
+    "Choose your city or one in the same time zone.",
+    "Escolha a sua cidade ou outra com o mesmo fuso horário.",
+  ],
+  "Search by city": [
+    "Buscar por ciudad",
+    "Search by city",
+    "Buscar por cidade",
+  ],
+  "No match. Try a nearby city.": [
+    "No encontramos esa ciudad. Prueba con una cercana.",
+    "No match. Try a nearby city.",
+    "Cidade não encontrada. Tente uma cidade próxima.",
+  ],
+  "Choose a valid time zone.": [
+    "Selecciona una zona horaria válida.",
+    "Choose a valid time zone.",
+    "Selecione um fuso horário válido.",
   ],
   "Time zone": ["Zona horaria", "Time zone", "Fuso horário"],
   "Previous month": ["Mes anterior", "Previous month", "Mês anterior"],

@@ -502,6 +502,12 @@ describe("plugin store por tenant", () => {
     expect(wizardHtml).toContain("screen=cotizador_por_pasos");
     expect(wizardHtml).toContain("view=records");
     expect(wizardHtml).toContain("#root{padding:0}");
+    // The isolated document supports already-installed releases without
+    // rewriting their entry module or granting the host access to the DOM.
+    expect(wizardHtml).toContain("@media (max-width: 767px)");
+    expect(wizardHtml).toContain("min-height: 44px");
+    expect(wizardHtml).toContain(".iw-table-scroll:has(td[data-label])");
+    expect(wizardHtml).toContain("@container installed-records (34rem <= width < 64rem)");
     expect(wizardHtml).toContain("--radius:0.5rem");
     expect(code).toContain('params.get("screen")');
     expect(code).toContain('"--radius"');

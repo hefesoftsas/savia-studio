@@ -118,13 +118,10 @@ export function TenantUserCapacity({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                 onClick={() => void capacity.refetch()}
               >
                 <RotateCcw aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
-                  {t("savia.users.capacity.retry", "Retry")}
-                </span>
+                <span>{t("savia.users.capacity.retry", "Retry")}</span>
               </Button>
             )}
           </div>
@@ -189,14 +186,13 @@ export function TenantUserCapacity({
               </div>
               <Button
                 type="button"
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                 onClick={submit}
                 disabled={
                   save.isPending || capacity.isPending || !capacity.data
                 }
               >
                 <Save aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
+                <span>
                   {save.isPending
                     ? t("savia.users.capacity.saving", "Saving…")
                     : t("savia.users.capacity.save", "Save limit")}

@@ -593,15 +593,10 @@ export const publicFormsMessages = {
     "example@email.com",
     "exemplo@email.com",
   ],
-  "Buscar ciudad (ej. Bogotá, Medellín, Cali)...": [
-    "Buscar ciudad (ej. Bogotá, Medellín, Cali)...",
-    "Search city (e.g. Bogotá, Medellín, Cali)...",
-    "Buscar cidade (ex.: Bogotá, Medellín, Cali)...",
-  ],
-  "Consultando Reference…": [
-    "Consultando Reference…",
-    "Looking up Reference…",
-    "Consultando Reference…",
+  "Escribe una ciudad": [
+    "Escribe una ciudad",
+    "Type a city",
+    "Digite uma cidade",
   ],
   "Edad:": ["Edad:", "Age:", "Idade:"],
   "%{p0} años": ["%{p0} años", "%{p0} years old", "%{p0} anos"],

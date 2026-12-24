@@ -84,7 +84,24 @@ including when the API and organization use different hostnames.
 When the final callback arrives within five minutes after the login transaction
 expires, **Sign in again** preserves the same workspace and Bookings view.
 
-Open **Bookings** in the tenant navigation. Administrators use a five-step setup wizard: **Details → Team → Services → Hours → Review and publish**. Details include the public title, description and IANA time zone; expand **Booking rules** to configure advance notice, booking horizon, cancellation cutoff and reminders. Add professionals from the tenant's users, assign them to services, then configure their weekly schedules. Moving between steps preserves unsaved edits. A service specifies its duration and trailing buffer. Durations, buffers and availability boundaries use five-minute increments; offered start times use fifteen-minute increments.
+Open **Bookings** in the workspace navigation. Administrators use the five
+steps **Details → Team → Services → Hours → Review and publish**. On tablets,
+the steps show their names in a row or move beside the form when space
+allows. Moving between steps preserves unsaved edits.
+
+In **Details**, set the public title, description and **Time zone**. Choose
+your city or one that follows the same local time rules. Use **Search for
+another city…** to find other locations. Search accepts city names without
+accents and time zone identifiers such as `Pacific/Auckland`. Closing search
+leaves the previous selection unchanged. The form saves the time zone
+identifier, so local daylight saving rules continue to apply.
+
+Expand **Booking rules** to configure advance notice, booking horizon,
+cancellation cutoff and reminders. Add professionals from the workspace,
+assign them to services, then configure their weekly schedules. Each service
+has a duration and trailing buffer. Durations, buffers and availability
+boundaries use five-minute increments. Offered start times use fifteen-minute
+increments.
 
 Each professional has weekly availability and date exceptions. An exception replaces that day's weekly periods; an empty exception closes the day. Periods cannot overlap or cross midnight. Administrators can configure all professionals. A professional can update their own availability without changing services or other professionals.
 
@@ -202,7 +219,9 @@ the server's retry time, then prompts the customer to retry. The public booking
 page also offers to retry loading its settings when that wait ends. On a private
 link, the calendar and appointment refresh share the same read deadline.
 
-The selected date and its available times use the booking display time zone, which you can change in the calendar.
+The calendar shows dates and available times in the selected time zone.
+Visitors can change it by selecting a city or searching for another city.
+This changes the display for that visitor and leaves the team schedule intact.
 The last bookable date reflects the elapsed booking horizon in that time zone.
 Changing the zone also moves the visible month into the bookable range when
 needed.

@@ -1,3 +1,5 @@
+import { setFlowsLocale, type FlowsLocale } from "./locale";
+
 const NS = "savia-flows";
 const API_MARKER = "/__savia_flows_api";
 const PUBLIC_API_PREFIX = "/api/public/savia-flows/";
@@ -19,6 +21,7 @@ type ThemeMessage = {
   mode: "light" | "dark";
   colorTheme: string;
   variables: Record<string, string>;
+  locale?: FlowsLocale;
 };
 
 let channel: string | undefined;
@@ -38,6 +41,7 @@ const pending = new Map<
 >();
 
 function applyTheme(theme: ThemeMessage) {
+  setFlowsLocale(theme.locale);
   const root = document.documentElement;
   root.classList.remove("light", "dark");
   root.classList.add(theme.mode);

@@ -1,6 +1,9 @@
 import { Building2 } from "lucide-react";
 import { useSaviaRequestWorkspace } from "./savia-request-provider";
-import { useTenantOptions } from "./savia-request-scope";
+import {
+  scopeLabel as labelForScope,
+  useTenantOptions,
+} from "./savia-request-scope";
 
 export function SaviaRequestScopeBar() {
   const {
@@ -20,25 +23,26 @@ export function SaviaRequestScopeBar() {
       role="status"
     >
       <Building2 className="size-4 text-primary" aria-hidden="true" />
-      <span className="min-w-0 break-words">
-        <strong>Ámbito:</strong> {scopeLabel}
-      </span>
+      {!canOverrideScope && (
+        <span className="min-w-0 break-words text-sm font-medium text-foreground">
+          {scopeLabel}
+        </span>
+      )}
       {canOverrideScope && !isPlatformAdmin ? (
         <label className="ml-auto flex min-w-0 max-w-full items-center gap-2">
-          <span className="sr-only">Tenant administrado</span>
+          <span className="sr-only">Espacio de trabajo</span>
           <select
-            aria-label="Tenant administrado"
             className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:h-11"
             disabled={busy}
             onChange={(event) => applyScopeOverride(event.target.value || null)}
             value={scope ?? ""}
           >
             <option value="" disabled>
-              Seleccionar tenant…
+              Elige un espacio de trabajo
             </option>
             {scopeOptions.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {labelForScope(option)}
               </option>
             ))}
           </select>
@@ -46,9 +50,8 @@ export function SaviaRequestScopeBar() {
       ) : null}
       {canOverrideScope && isPlatformAdmin ? (
         <label className="ml-auto flex min-w-0 max-w-full items-center gap-2">
-          <span className="sr-only">Inspeccionar tenant</span>
+          <span className="sr-only">Espacio de trabajo</span>
           <select
-            aria-label="Inspeccionar tenant"
             className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm max-sm:h-11"
             disabled={busy || tenants.status === "loading"}
             onChange={(event) => applyScopeOverride(event.target.value || null)}
@@ -56,8 +59,8 @@ export function SaviaRequestScopeBar() {
           >
             <option value="" disabled>
               {tenants.status === "loading"
-                ? "Cargando tenants…"
-                : "Seleccionar tenant…"}
+                ? "Cargando espacios…"
+                : "Elige un espacio de trabajo"}
             </option>
             {tenants.options.map((option) => (
               <option key={option.scope} value={option.scope}>
@@ -67,7 +70,7 @@ export function SaviaRequestScopeBar() {
             {scope &&
             !tenants.options.some((option) => option.scope === scope) ? (
               <option key={scope} value={scope}>
-                {scope}
+                {scopeLabel}
               </option>
             ) : null}
           </select>

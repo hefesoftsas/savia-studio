@@ -1,6 +1,24 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const shellUiMessages = {
+  "Skip to content": [
+    "Saltar al contenido",
+    "Skip to content",
+    "Ir para o conteúdo",
+  ],
+  "Workspace navigation": [
+    "Navegación principal",
+    "Workspace navigation",
+    "Navegação principal",
+  ],
+  Menu: ["Menú", "Menu", "Menu"],
+  Sort: ["Ordenar", "Sort", "Ordenar"],
+  Export: ["Exportar", "Export", "Exportar"],
+  "My day": ["Mi día", "My day", "Meu dia"],
+  Bookings: ["Citas", "Bookings", "Reservas"],
+  Office: ["Ofimática", "Office", "Escritório"],
+  Account: ["Mi cuenta", "Account", "Minha conta"],
+  Alerts: ["Avisos", "Alerts", "Avisos"],
   "Abrir asistente": ["Abrir asistente", "Open assistant", "Abrir assistente"],
   Asistente: ["Asistente", "Assistant", "Assistente"],
   "Savia assistant": ["Asistente Savia", "Savia assistant", "Assistente Savia"],

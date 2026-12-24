@@ -3,21 +3,24 @@
 ## Personal screen plugins
 
 Under **Manage screens → Packages and extensions → Mis plugins**, each commercial
-workspace can independently enable, disable, or remove these four plugins.
+workspace can independently enable, disable, or remove its personal plugins.
 **View** opens the existing personal screen in the current user session.
 
-| Plugin      | Installation ID                        | Preserved routes                     |
-| ----------- | -------------------------------------- | ------------------------------------ |
-| Recordings  | `custom.personal-companion-recordings` | `/companion-recordings`              |
-| My pages    | `custom.personal-pages`                | `/pages/:pageId?`, `/save-link`      |
-| My day      | `custom.personal-my-day`               | `/my-day`, the default landing page  |
-| My bookings | `custom.personal-bookings`             | `/bookings` and the workspace picker |
+| Plugin       | Installation ID                        | Preserved routes                     |
+| ------------ | -------------------------------------- | ------------------------------------ |
+| Recordings   | `custom.personal-companion-recordings` | `/companion-recordings`              |
+| My pages     | `custom.personal-pages`                | `/pages/:pageId?`, `/save-link`      |
+| My day       | `custom.personal-my-day`               | `/my-day`, the default landing page  |
+| My bookings  | `custom.personal-bookings`             | `/bookings` and the workspace picker |
+| Office suite | `custom.personal-office-suite`         | `/office-suite`                      |
 
 Apply migrations 0123 and 0124 in order. Commercial workspaces receive the
 defaults once. Migration 0124 upgrades matching first-party 1.0.0 snapshots
 without enabling disabled installations or restoring deleted ones. Removing
 a plugin preserves its personal data and preferences. Disabled My day links
-open Account.
+open Account. Migration 0127 adds the optional Office suite, disabled by
+default. To test its phone layout, use a workspace with that module enabled
+and Office available.
 
 Each directory under `apps/admin/workspace-modules/` declares its navigation,
 routes, entry points and version. The host registers these descriptors and
@@ -28,7 +31,7 @@ version can be published independently without rebuilding Studio. Changes to
 the host contract or registered route set require a compatible host release.
 
 1. Bump the module version and run `pnpm store:pack:personal pages` (omit
-   `pages` to build all four). Review and approve the exact immutable ZIP
+   `pages` to build all five). Review and approve the exact immutable ZIP
    in `dist/plugin-store/` through the private release process.
 2. As a trusted operator, run
    `node scripts/install-workspace-module.mjs <zip> <approved-sha256> <web-root>`.
@@ -47,6 +50,31 @@ On shared hosts, the booking picker can switch between organizations with
 different installed versions. Only authorized organizations appear in the
 version map. Dedicated hosts always use their scoped installation, even if
 a link includes a different tenant ID.
+
+## Phone layouts and existing installations
+
+The Store host includes shared phone and tablet styles in newly served online and
+offline frames. Studio uses the same styles in plugin previews. They improve
+native form controls, media sizing and labeled rows in earlier Savia Workbench
+bundles. Older Workbench tables with field labels use one column below 34 rem,
+two columns from 34 to below 64 rem and a table from 64 rem. These sizes refer
+to the record area. The host leaves tables without field labels alone.
+This leaves the ZIP, permissions, sandbox and data unchanged.
+Cached offline frames keep the previously downloaded layout until refreshed
+online. A custom interface with fixed dimensions, a canvas or its own embedded
+frame still needs a review in that plugin.
+
+Rebuild and release a plugin with the current `@savia/plugin-ui` to get the new
+phone list, filter controls, editor and chat behavior. The Workbench switches
+to cards in frames up to 767 CSS pixels wide, including a narrow panel on a
+larger device. It also keeps cards in a touch-primary landscape frame up to
+1023 pixels wide and 500 high. On a larger screen the available panel width
+and number of fields determine whether the table fits. Opening the editor
+or resizing a panel can switch the list to cards without a reload.
+Keep the existing installation ID and publish a new immutable version through the
+normal review process. Personal modules follow the separate packaging steps
+above. [Workspace layout](guides/workspace-layout.md) covers touch navigation
+and local verification.
 
 ## External links
 

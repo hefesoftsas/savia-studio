@@ -24,7 +24,8 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
-import { lazy, useEffect, useState } from "react";
+import { lazy, useEffect, useState, type ReactNode } from "react";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Modal } from "./record-editor-surface";
 import type { CollectionCapabilities } from "./collection-capabilities";
 import {
@@ -33,6 +34,7 @@ import {
   type RecordsFilters,
 } from "./records-filters-panel";
 import type { StudioObject } from "@savia/studio-shared/metadata";
+import "./records.css";
 
 const ImportExport = lazy(() =>
   import("./operations").then(({ ImportExport }) => ({
@@ -52,11 +54,14 @@ export function ScreenTransfer({ object }: { object: StudioObject }) {
 function ImportButton({
   object,
   transfer = false,
+  showLabel = false,
 }: {
   object: StudioObject;
   transfer?: boolean;
+  showLabel?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const mobile = useIsMobile();
   const t = useMessages(automationMessages);
   const label = t(transfer ? "Importar y exportar" : "Importar");
   return (
@@ -75,6 +80,9 @@ function ImportButton({
               <FileSpreadsheet aria-hidden className="size-4" />
             ) : (
               <FileUp aria-hidden className="size-4" />
+            )}
+            {(mobile || showLabel) && (
+              <span className="mobile-command-label">{label}</span>
             )}
           </Button>
         </TooltipTrigger>
@@ -104,6 +112,8 @@ const emptyFilters = (): RecordsFilters => ({
 
 export function RecordsCommandToolbar({
   object,
+  showControlLabels = false,
+  compact = false,
   capabilities,
   searchField,
   searchQuery,
@@ -127,8 +137,11 @@ export function RecordsCommandToolbar({
   pipelineFieldLabel,
   stageOptions,
   showTrash,
+  secondaryActions: extraActions,
 }: {
   object: StudioObject;
+  showControlLabels?: boolean;
+  compact?: boolean;
   capabilities: CollectionCapabilities;
   searchField: string;
   searchQuery: string;
@@ -152,8 +165,11 @@ export function RecordsCommandToolbar({
   pipelineFieldLabel?: string;
   stageOptions: Array<{ value: string; label: string }>;
   showTrash: boolean;
+  secondaryActions?: ReactNode;
 }) {
   const t = useMessages(recordListMessages);
+  const phone = useIsMobile();
+  const mobile = phone || compact;
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState(filters);
@@ -200,6 +216,85 @@ export function RecordsCommandToolbar({
     setFiltersOpen(false);
   };
 
+  const secondaryActions = (
+    <>
+      {!trash && canImportCsv && (
+        <ImportButton
+          key={object.name}
+          object={object}
+          showLabel={showControlLabels}
+        />
+      )}
+      {canExportCsv && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={t("Exportar a CSV")}
+              aria-busy={exportingCsv}
+              disabled={exportingCsv || csvExportBlocked}
+              onClick={onExportCsv}
+            >
+              {exportingCsv ? (
+                <LoaderCircle
+                  aria-hidden
+                  className="size-4 motion-safe:animate-spin"
+                />
+              ) : (
+                <FileSpreadsheet aria-hidden className="size-4" />
+              )}
+              {(mobile || showControlLabels) && (
+                <span className="mobile-command-label">
+                  {t("Exportar a CSV")}
+                </span>
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={6}>
+            {t("Exportar a CSV")}
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {showTrash && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant={trash ? "secondary" : "ghost"}
+              size="icon"
+              aria-label={t("Papelera")}
+              aria-pressed={trash}
+              onClick={onTrashToggle}
+            >
+              <Trash2 size={15} />
+              {(mobile || showControlLabels) && (
+                <span className="mobile-command-label">{t("Papelera")}</span>
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={6}>
+            {t("Papelera")}
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {extraActions}
+    </>
+  );
+
+  const searchInput = (
+    <div className="search-wrap">
+      <Search size={17} aria-hidden="true" />
+      <Input
+        aria-label={t("Buscar en %{p0}", { p0: searchLabel })}
+        placeholder={t("Buscar en %{p0}…", { p0: searchLabel })}
+        value={searchQuery}
+        onChange={(event) => onSearchQueryChange(event.target.value)}
+      />
+    </div>
+  );
+
   return (
     <section
       className="records-command-toolbar"
@@ -207,6 +302,7 @@ export function RecordsCommandToolbar({
     >
       {searchEnabled && (
         <div className="records-command-search">
+          {mobile && searchInput}
           {supportsFieldSearch && (
             <label className="records-command-field">
               <span className="view-config-sr-only">
@@ -234,15 +330,7 @@ export function RecordsCommandToolbar({
               </select>
             </label>
           )}
-          <div className="search-wrap">
-            <Search size={17} aria-hidden="true" />
-            <Input
-              aria-label={t("Buscar en %{p0}", { p0: searchLabel })}
-              placeholder={t("Buscar en %{p0}…", { p0: searchLabel })}
-              value={searchQuery}
-              onChange={(event) => onSearchQueryChange(event.target.value)}
-            />
-          </div>
+          {!mobile && searchInput}
         </div>
       )}
       <div className="records-command-actions">
@@ -279,6 +367,11 @@ export function RecordsCommandToolbar({
                     aria-label={t("Filtros")}
                   >
                     <ListFilter size={15} />
+                    {(mobile || showControlLabels) && (
+                      <span className="mobile-command-label">
+                        {t("Filtros")}
+                      </span>
+                    )}
                     {activeFilters > 0 && (
                       <span className="records-command-badge">
                         {activeFilters}
@@ -328,55 +421,15 @@ export function RecordsCommandToolbar({
             </PopoverContent>
           </Popover>
         )}
-        {!trash && canImportCsv && (
-          <ImportButton key={object.name} object={object} />
-        )}
-        {canExportCsv && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label={t("Exportar a CSV")}
-                aria-busy={exportingCsv}
-                disabled={exportingCsv || csvExportBlocked}
-                onClick={onExportCsv}
-              >
-                {exportingCsv ? (
-                  <LoaderCircle
-                    aria-hidden
-                    className="size-4 motion-safe:animate-spin"
-                  />
-                ) : (
-                  <FileSpreadsheet aria-hidden className="size-4" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>
-              {t("Exportar a CSV")}
-            </TooltipContent>
-          </Tooltip>
-        )}
-        {showTrash && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant={trash ? "secondary" : "ghost"}
-                size="icon"
-                aria-label={t("Papelera")}
-                aria-pressed={trash}
-                onClick={onTrashToggle}
-              >
-                <Trash2 size={15} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>
-              {t("Papelera")}
-            </TooltipContent>
-          </Tooltip>
-        )}
+        {mobile &&
+        (canImportCsv || canExportCsv || showTrash || extraActions) ? (
+          <details className="records-command-more">
+            <summary>{t("Acciones")}</summary>
+            <div className="records-command-more-items">{secondaryActions}</div>
+          </details>
+        ) : !mobile ? (
+          secondaryActions
+        ) : null}
         {showPipelineToggle && !trash && (
           <div className="segmented">
             <button

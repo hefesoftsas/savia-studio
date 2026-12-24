@@ -15,7 +15,17 @@ export function AssistantSyncStatus({
     history.error instanceof ApiClientError && history.error.status === 400;
   const needsReload = history.conflict || tooLarge || invalid;
   return (
-    <div className="border-b px-4 py-2 text-xs text-muted-foreground">
+    <div
+      data-sync-idle={
+        !history.error &&
+        !history.saving &&
+        !history.loading &&
+        !history.legacyAvailable
+          ? ""
+          : undefined
+      }
+      className="border-b px-4 py-2 text-xs text-muted-foreground"
+    >
       {history.error ? (
         <div role="alert" className="space-y-2 text-destructive">
           <p>

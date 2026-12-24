@@ -1,32 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { createMediaQueryHook } from "./create-media-query-hook";
 
-const mobileQuery = "(max-width: 767px)";
-const subscribers = new Set<() => void>();
-let media: MediaQueryList | undefined;
-
-function notify() {
-  for (const subscriber of subscribers) subscriber();
-}
-
-function subscribe(subscriber: () => void) {
-  if (!media) {
-    media = window.matchMedia(mobileQuery);
-    media.addEventListener("change", notify);
-  }
-  subscribers.add(subscriber);
-  return () => {
-    subscribers.delete(subscriber);
-    if (!subscribers.size) {
-      media?.removeEventListener("change", notify);
-      media = undefined;
-    }
-  };
-}
-
-function getSnapshot() {
-  return (media ?? window.matchMedia(mobileQuery)).matches;
-}
-
-export function useIsMobile() {
-  return useSyncExternalStore(subscribe, getSnapshot, () => false);
-}
+// Keep phone navigation and controls when a user turns the device sideways.
+export const mobileQuery =
+  "(max-width: 767px), (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px)";
+export const useIsMobile = createMediaQueryHook(mobileQuery);

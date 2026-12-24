@@ -14,11 +14,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useCompactSidebar } from "@/hooks/use-compact-navigation";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 const SIDEBAR_WIDTH = "14rem";
-const SIDEBAR_WIDTH_MOBILE = "16rem";
+const SIDEBAR_WIDTH_MOBILE = "min(20rem, calc(100vw - 3rem))";
 const SIDEBAR_WIDTH_ICON = "4rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
@@ -27,6 +28,7 @@ type SidebarContextProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   openMobile: boolean;
+  menuTrigger: React.RefObject<HTMLButtonElement | null>;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleSidebar: () => void;
@@ -63,8 +65,12 @@ const SidebarProvider = React.forwardRef<
     },
     ref,
   ) => {
-    const isMobile = useIsMobile();
+    const isMobile = useCompactSidebar();
     const [openMobile, setOpenMobile] = React.useState(false);
+    const menuTrigger = React.useRef<HTMLButtonElement>(null);
+    React.useEffect(() => {
+      if (!isMobile) setOpenMobile(false);
+    }, [isMobile]);
 
     // This is the internal state of the sidebar.
     // We use openProp and setOpenProp for control from outside the component.
@@ -115,6 +121,7 @@ const SidebarProvider = React.forwardRef<
         open,
         setOpen,
         isMobile,
+        menuTrigger,
         openMobile,
         setOpenMobile,
         toggleSidebar,
@@ -174,7 +181,9 @@ const Sidebar = React.forwardRef<
     },
     ref,
   ) => {
-    const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+    const { isMobile, state, openMobile, setOpenMobile, menuTrigger } =
+      useSidebar();
+    const t = useFlowsMessages();
 
     if (collapsible === "none") {
       return (
@@ -197,7 +206,13 @@ const Sidebar = React.forwardRef<
           <SheetContent
             data-sidebar="sidebar"
             data-mobile="true"
-            className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+            onCloseAutoFocus={(event) => {
+              const trigger = menuTrigger.current;
+              if (!trigger?.getClientRects().length) return;
+              event.preventDefault();
+              trigger.focus({ preventScroll: true });
+            }}
+            className="flex flex-col w-(--sidebar-width) gap-0 bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
             style={
               {
                 "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -205,11 +220,22 @@ const Sidebar = React.forwardRef<
             }
             side={side}
           >
-            <SheetHeader className="sr-only">
-              <SheetTitle>Sidebar</SheetTitle>
-              <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetHeader className="flex-row items-center justify-between border-b px-4 py-3 text-left">
+              <SheetTitle>{t("Navigation")}</SheetTitle>
+              <SheetDescription className="sr-only">
+                {t("Choose a section of Savia Flows.")}
+              </SheetDescription>
+              <button
+                type="button"
+                className="min-h-11 rounded-md border px-3 text-sm font-medium"
+                onClick={() => setOpenMobile(false)}
+              >
+                {t("Close")}
+              </button>
             </SheetHeader>
-            <div className="flex h-full w-full flex-col">{children}</div>
+            <div className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto">
+              {children}
+            </div>
           </SheetContent>
         </Sheet>
       );
@@ -266,16 +292,18 @@ const SidebarRail = React.forwardRef<
   HTMLButtonElement,
   React.ComponentProps<"button">
 >(({ className, ...props }, ref) => {
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile } = useSidebar();
+  const t = useFlowsMessages();
+  if (isMobile) return null;
 
   return (
     <button
       ref={ref}
       data-sidebar="rail"
-      aria-label="Toggle Sidebar"
+      aria-label={t("Toggle sidebar")}
       tabIndex={-1}
       onClick={toggleSidebar}
-      title="Toggle Sidebar"
+      title={t("Toggle sidebar")}
       className={cn(
         "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border group-data-[side=left]:-right-4 group-data-[side=right]:left-0 sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",

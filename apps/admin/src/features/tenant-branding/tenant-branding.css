@@ -341,6 +341,38 @@
     margin-top: 1rem;
   }
 }
+@media (max-width: 767px) {
+  .tenant-branding-page {
+    padding: 1rem 0;
+  }
+  .tenant-branding-heading,
+  .tenant-branding-page .tenant-branding-agency,
+  .tenant-branding-selector {
+    margin-bottom: 1rem;
+  }
+  .tenant-branding-heading p {
+    margin-top: 0.5rem;
+    font-size: 0.9375rem;
+  }
+  .tenant-branding-help > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    overflow-wrap: anywhere;
+  }
+  .tenant-branding-tabs [data-slot="tabs-list"] {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.375rem;
+  }
+  .tenant-branding-tabs [data-slot="tabs-trigger"] {
+    height: auto;
+    padding-inline: 0.375rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 @media (max-width: 480px) {
   .tenant-branding-empty {
     grid-template-columns: 1fr;

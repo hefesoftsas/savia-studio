@@ -222,11 +222,10 @@ export function TenantSocialSettingsPanel({
             <Button
               type="button"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setAttempt((value) => value + 1)}
             >
               <RotateCcw aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Retry")}</span>
+              <span>{t("Retry")}</span>
             </Button>
           </div>
         ) : (
@@ -369,7 +368,6 @@ export function TenantSocialSettingsPanel({
                         type="button"
                         variant="outline"
                         disabled={busy}
-                        className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                         onClick={() =>
                           void navigator.clipboard?.writeText(
                             current.chatgptCallbackUrl ?? "",
@@ -377,9 +375,7 @@ export function TenantSocialSettingsPanel({
                         }
                       >
                         <Copy aria-hidden="true" />
-                        <span className="sr-only sm:not-sr-only">
-                          {t("Copy ChatGPT callback URL")}
-                        </span>
+                        <span>{t("Copy ChatGPT callback URL")}</span>
                       </Button>
                     </div>
                   ) : null}
@@ -470,7 +466,6 @@ export function TenantSocialSettingsPanel({
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="submit"
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   disabled={
                     busy ||
                     loading ||
@@ -482,22 +477,17 @@ export function TenantSocialSettingsPanel({
                   }
                 >
                   <Save aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("Save social sign-in settings")}
-                  </span>
+                  <span>{t("Save social sign-in settings")}</span>
                 </Button>
                 {configured ? (
                   <Button
                     type="button"
                     variant="outline"
                     disabled={busy}
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     onClick={() => void remove()}
                   >
                     <Trash2 aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Remove social sign-in settings")}
-                    </span>
+                    <span>{t("Remove social sign-in settings")}</span>
                   </Button>
                 ) : null}
               </div>

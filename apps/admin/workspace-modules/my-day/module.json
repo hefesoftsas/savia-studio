@@ -5,6 +5,6 @@
   "routes": {
     "/my-day": "MyDayPage"
   },
-  "icon": "CalendarDays",
+  "icon": "Sun",
   "access": "landing"
 }

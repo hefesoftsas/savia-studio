@@ -2453,10 +2453,10 @@ export const studioMessages = {
     "Reports and actions",
     "Relatórios e ações",
   ],
-  "Historial del tenant": [
-    "Historial del tenant",
-    "Tenant history",
-    "Histórico do tenant",
+  "Historial del espacio de trabajo": [
+    "Historial del espacio de trabajo",
+    "Workspace history",
+    "Histórico do espaço de trabalho",
   ],
   "Fuera del menú del tenant · Accesibles mediante enlaces con permiso": [
     "Fuera del menú del tenant · Accesibles mediante enlaces con permiso",

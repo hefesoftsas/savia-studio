@@ -8,14 +8,10 @@ import { tenantSignInMessages } from "./tenant-sign-in-messages";
 export function TenantSignInSettingsLink({ tenantId }: { tenantId: number }) {
   const t = useMessages(tenantSignInMessages);
   return (
-    <Button
-      variant="outline"
-      asChild
-      className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-    >
+    <Button variant="outline" asChild>
       <Link to={`/service-credentials?tenantId=${tenantId}&tab=sso`}>
         <KeyRound className="size-4" aria-hidden="true" />
-        <span className="sr-only sm:not-sr-only">{t("Sign-in settings")}</span>
+        <span>{t("Sign-in settings")}</span>
       </Link>
     </Button>
   );
@@ -37,26 +33,16 @@ export function TenantSignInLinks({ tenantId }: { tenantId: number }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          asChild
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-        >
+        <Button variant="outline" asChild>
           <Link to={`/service-credentials?tenantId=${tenantId}&tab=sso`}>
             <KeyRound className="size-4" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Configure SSO")}</span>
+            <span>{t("Configure SSO")}</span>
           </Link>
         </Button>
-        <Button
-          variant="outline"
-          asChild
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-        >
+        <Button variant="outline" asChild>
           <Link to={`/service-credentials?tenantId=${tenantId}&tab=social`}>
             <UsersRound className="size-4" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Configure Google / Microsoft")}
-            </span>
+            <span>{t("Configure Google / Microsoft")}</span>
             <ArrowRight className="size-4 max-sm:hidden" aria-hidden="true" />
           </Link>
         </Button>

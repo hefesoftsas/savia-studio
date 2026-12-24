@@ -10,8 +10,12 @@ import {
   CardContent,
 } from "./ui/card";
 import { makeOrgRequest } from "@/services/utils";
+import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsLocale } from "@/savia/locale";
 
 export function FlowCostUsageCard() {
+  const t = useFlowsMessages();
+  const locale = useFlowsLocale();
   const { organization } = useAuth();
   const id = organization?.id;
   const { data, error, isLoading, mutate } = useSWR<FlowCostUsage>(
@@ -22,54 +26,61 @@ export function FlowCostUsageCard() {
   return (
     <Card className="mb-6">
       <CardHeader>
-        <CardTitle>Execution budget</CardTitle>
+        <CardTitle>{t("Execution budget")}</CardTitle>
         <CardDescription>
-          Usage and alerts for the current UTC day and month. Quotas are shared
-          across Savia Flows.
+          {t(
+            "Usage and alerts for the current UTC day and month. Quotas are shared across Savia Flows.",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {isLoading ? (
-          <p role="status">Loading execution usage…</p>
+          <p role="status">{t("Loading execution usage…")}</p>
         ) : error ? (
           <div role="alert" className="space-y-2">
-            <p>Execution usage is unavailable.</p>
+            <p>{t("Execution usage is unavailable.")}</p>
             <Button variant="outline" size="sm" onClick={() => void mutate()}>
-              Retry
+              {t("Retry")}
             </Button>
           </div>
         ) : data ? (
           <>
             <p className="text-sm">
-              {data.executionsEnabled
-                ? "Executions enabled"
-                : "Executions paused"}
-              {!data.quotasEnabled ? " · Quota tracking is disabled" : ""}
+              {t(
+                data.executionsEnabled
+                  ? "Executions enabled"
+                  : "Executions paused",
+              )}
+              {!data.quotasEnabled
+                ? ` · ${t("Quota tracking is disabled")}`
+                : ""}
             </p>
             {data.quotasEnabled ? (
               <>
                 <dl className="grid gap-4 sm:grid-cols-3">
                   <Metric
-                    label="Your runs this month"
-                    value={data.organization.monthlyRuns.toLocaleString()}
+                    label={t("Your runs this month")}
+                    value={data.organization.monthlyRuns.toLocaleString(locale)}
                   />
                   <Metric
-                    label="Steps in those runs"
-                    value={data.organization.monthlySteps.toLocaleString()}
+                    label={t("Steps in those runs")}
+                    value={data.organization.monthlySteps.toLocaleString(
+                      locale,
+                    )}
                   />
                   <Metric
-                    label="Active runs across Flows"
-                    value={`${data.shared.activeRuns.toLocaleString()} / ${data.limits.concurrentRuns?.toLocaleString() ?? "—"}`}
+                    label={t("Active runs across Flows")}
+                    value={`${data.shared.activeRuns.toLocaleString(locale)} / ${data.limits.concurrentRuns?.toLocaleString(locale) ?? "—"}`}
                   />
                 </dl>
                 <dl className="grid gap-4 sm:grid-cols-2">
                   <Metric
-                    label="Shared daily quota"
-                    value={`${data.shared.dailyRuns.toLocaleString()} / ${data.limits.dailyRuns?.toLocaleString() ?? "—"}`}
+                    label={t("Shared daily quota")}
+                    value={`${data.shared.dailyRuns.toLocaleString(locale)} / ${data.limits.dailyRuns?.toLocaleString(locale) ?? "—"}`}
                   />
                   <Metric
-                    label="Shared monthly quota"
-                    value={`${data.shared.monthlyRuns.toLocaleString()} / ${data.limits.monthlyRuns?.toLocaleString() ?? "—"}`}
+                    label={t("Shared monthly quota")}
+                    value={`${data.shared.monthlyRuns.toLocaleString(locale)} / ${data.limits.monthlyRuns?.toLocaleString(locale) ?? "—"}`}
                   />
                 </dl>
                 {data.alerts.map((alert) => (
@@ -78,26 +89,27 @@ export function FlowCostUsageCard() {
                     role="alert"
                     className="rounded-md border border-border bg-muted p-3 text-sm"
                   >
-                    {alert.period === "day" ? "Daily" : "Monthly"} quota{" "}
-                    {alert.level === "exhausted"
-                      ? "exhausted"
-                      : "nearly exhausted"}
+                    {t(
+                      `${alert.period === "day" ? "Daily" : "Monthly"} quota ${alert.level === "exhausted" ? "exhausted" : "nearly exhausted"}`,
+                    )}
                     : {alert.percentage}%.{" "}
-                    {alert.level === "exhausted"
-                      ? "New runs cannot start until the quota resets."
-                      : "Review frequent triggers and batch collection changes."}
+                    {t(
+                      alert.level === "exhausted"
+                        ? "New runs cannot start until the quota resets."
+                        : "Review frequent triggers and batch collection changes.",
+                    )}
                   </p>
                 ))}
               </>
             ) : null}
             <p className="text-xs text-muted-foreground">
-              These are operational limits, not a Cloudflare invoice or a
-              guaranteed spending cap. CPU, storage and other Savia services
-              also affect billing.
+              {t(
+                "These are operational limits, not a Cloudflare invoice or a guaranteed spending cap. CPU, storage and other Savia services also affect billing.",
+              )}
             </p>
           </>
         ) : (
-          <p>No execution usage available.</p>
+          <p>{t("No execution usage available.")}</p>
         )}
       </CardContent>
     </Card>

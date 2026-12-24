@@ -78,7 +78,7 @@ export const ShowButton = (props: ShowButtonProps) => {
       className={buttonVariants({
         variant: "outline",
         size: iconOnly ? "icon" : "default",
-        className: `max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0 ${className ?? ""}`,
+        className: `${className ?? ""}`,
       })}
       to={href}
       onClick={stopPropagation}
@@ -87,9 +87,7 @@ export const ShowButton = (props: ShowButtonProps) => {
       {...rest}
     >
       {icon ?? <Eye aria-hidden="true" />}
-      {!iconOnly ? (
-        <span className="sr-only sm:not-sr-only">{label}</span>
-      ) : null}
+      {!iconOnly ? <span>{label}</span> : null}
     </LinkBase>
   );
 

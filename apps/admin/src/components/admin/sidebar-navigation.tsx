@@ -29,6 +29,8 @@ import type { LucideIcon } from "lucide-react";
 import {
   Building2,
   CalendarDays,
+  Sun,
+  FolderOpen,
   FileText,
   AudioLines,
   Workflow,
@@ -92,6 +94,8 @@ export const sidebarNavigationSections = [
 const workspaceIcons: Record<string, LucideIcon> = {
   FileText,
   CalendarDays,
+  Sun,
+  FolderOpen,
   AudioLines,
 };
 const workspaceNavigation = Object.fromEntries(

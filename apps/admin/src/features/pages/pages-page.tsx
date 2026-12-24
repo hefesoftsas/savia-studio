@@ -615,7 +615,7 @@ export function PagesPage({
                 <h1>{t("Your pages")}</h1>
                 <p>{t("Pages hint")}</p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="pages-home-actions flex flex-wrap gap-2">
                 <Button variant="outline" asChild>
                   <Link to="/save-link">
                     <Bookmark size={16} />
@@ -624,26 +624,20 @@ export function PagesPage({
                 </Button>
                 <Button
                   variant="outline"
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   disabled={busy}
                   onClick={() => void create(undefined, "folder")}
                   aria-label={t("New folder")}
                 >
                   <FolderPlus size={16} />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("New folder")}
-                  </span>
+                  <span>{t("New folder")}</span>
                 </Button>
                 <Button
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   disabled={busy}
                   onClick={() => void create()}
                   aria-label={t("New page")}
                 >
                   <Plus size={16} />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("New page")}
-                  </span>
+                  <span>{t("New page")}</span>
                 </Button>
                 <PagesOptions
                   disabled={busy || archiveBusy}

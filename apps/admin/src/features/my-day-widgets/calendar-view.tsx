@@ -7,10 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  CalendarDays,
-  CalendarRange,
-  Calendar,
-  CalendarCheck,
   CircleAlert,
   ChevronLeft,
   ChevronRight,
@@ -184,10 +180,12 @@ export type WorkspaceCalendar = {
 export function CalendarView({
   agenda,
   legacyDay,
+  showRefresh = true,
   workspace,
 }: {
   agenda: AgendaState;
   legacyDay: ReactNode;
+  showRefresh?: boolean;
   workspace?: WorkspaceCalendar;
 }) {
   const t = useMessages(calendarMessages);
@@ -400,11 +398,11 @@ export function CalendarView({
             closeDetail();
             setDetail(event);
           }}
-          className={`relative w-full min-w-0 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ProviderIcon ? "pr-8" : ""}`}
+          className={`relative w-full min-h-11 min-w-0 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${ProviderIcon ? "pr-8" : ""}`}
           aria-label={`${event.title || t("Untitled event")}, ${eventTime(event, locale, t("All day"))}, ${sourceName(event.sourceId)}`}
         >
           {compact ? (
-            <span className="block truncate font-medium">
+            <span className="block wrap-anywhere font-medium">
               {`${eventTime(event, locale, t("All day"))} · `}
               {event.title || t("Untitled event")}
             </span>
@@ -456,7 +454,9 @@ export function CalendarView({
                     }[sourceColor(event.sourceId)]
                   }`}
                 />
-                <span className="truncate">{sourceName(event.sourceId)}</span>
+                <span className="min-w-0 wrap-anywhere">
+                  {sourceName(event.sourceId)}
+                </span>
               </>
             )}
           </span>
@@ -592,44 +592,44 @@ export function CalendarView({
       <div className="flex items-center gap-2">
         <div
           className="flex min-w-0 flex-1 rounded-lg border border-border/60 bg-card p-0.5 @min-[28rem]/calendar:flex-none"
+          role="group"
           aria-label={t("Calendar view")}
         >
-          {(["day", "week", "month"] as const).map((mode) => {
-            const ViewIcon =
-              mode === "day"
-                ? CalendarDays
-                : mode === "week"
-                  ? CalendarRange
-                  : Calendar;
-            return (
-              <IconButtonWithTooltip
-                key={mode}
-                label={t(
-                  mode === "day" ? "Day" : mode === "week" ? "Week" : "Month",
-                )}
-                className={`size-11 flex-1 @min-[28rem]/calendar:size-9 ${view === mode ? "bg-muted text-foreground" : "text-muted-foreground"}`}
-                aria-pressed={view === mode}
-                onClick={() => setView(mode)}
-              >
-                <ViewIcon aria-hidden="true" className="size-4" />
-              </IconButtonWithTooltip>
-            );
-          })}
+          {(["day", "week", "month"] as const).map((mode) => (
+            <Button
+              key={mode}
+              type="button"
+              variant="ghost"
+              className="h-11 min-w-11 flex-auto px-1 font-medium text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground @min-[24rem]/calendar:px-3"
+              aria-pressed={view === mode}
+              onClick={() => setView(mode)}
+            >
+              {t(mode === "day" ? "Day" : mode === "week" ? "Week" : "Month")}
+            </Button>
+          ))}
         </div>
-        <IconButtonWithTooltip
-          label={t("Refresh agenda")}
-          className="size-11 @min-[28rem]/calendar:size-9"
-          onClick={() => void agenda.refresh()}
-        >
-          <RefreshCw aria-hidden="true" className="size-4" />
-        </IconButtonWithTooltip>
-        <IconButtonWithTooltip
-          label={t("Manage calendars")}
-          className="size-11 @min-[28rem]/calendar:ml-auto @min-[28rem]/calendar:size-9"
+        {showRefresh && (
+          <IconButtonWithTooltip
+            label={t("Refresh agenda")}
+            className="size-11"
+            onClick={() => void agenda.refresh()}
+          >
+            <RefreshCw aria-hidden="true" className="size-4" />
+          </IconButtonWithTooltip>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={t("Manage calendars")}
+          title={t("Manage calendars")}
+          className="ml-auto h-11 w-11 px-0 @min-[28rem]/calendar:w-auto @min-[28rem]/calendar:px-2"
           onClick={() => setManagerOpen(true)}
         >
           <Settings2 aria-hidden="true" className="size-4" />
-        </IconButtonWithTooltip>
+          <span className="hidden @min-[28rem]/calendar:inline">
+            {t("Calendars")}
+          </span>
+        </Button>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
         <h3
@@ -640,29 +640,30 @@ export function CalendarView({
           <span className="@min-[28rem]/calendar:hidden">{compactLabel}</span>
           <span className="hidden @min-[28rem]/calendar:inline">{label}</span>
         </h3>
-        <p className="col-start-1 row-start-2 min-w-0 break-words text-xs text-muted-foreground">
+        <p className="col-start-1 row-start-2 min-w-0 break-words text-xs text-muted-foreground @max-[16rem]/calendar:col-span-2">
           {timeZone.replaceAll("_", " ")}
         </p>
-        <div className="col-start-2 row-start-2 flex items-center gap-0.5 @min-[28rem]/calendar:row-span-2 @min-[28rem]/calendar:row-start-1">
+        <div className="col-start-2 row-start-2 flex items-center gap-0.5 @max-[16rem]/calendar:col-span-2 @max-[16rem]/calendar:row-start-3 @max-[16rem]/calendar:justify-between @min-[28rem]/calendar:row-span-2 @min-[28rem]/calendar:row-start-1">
           <IconButtonWithTooltip
             label={t("Previous period")}
-            className="size-11 @min-[28rem]/calendar:size-9"
+            className="size-11"
             onClick={() =>
               setSelectedDay(moveCalendarDate(selectedDay, view, -1))
             }
           >
             <ChevronLeft aria-hidden="true" className="size-4" />
           </IconButtonWithTooltip>
-          <IconButtonWithTooltip
-            label={t("Today")}
-            className="size-11 @min-[28rem]/calendar:size-9"
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 px-2"
             onClick={() => setSelectedDay(new Date())}
           >
-            <CalendarCheck aria-hidden="true" className="size-4" />
-          </IconButtonWithTooltip>
+            {t("Today")}
+          </Button>
           <IconButtonWithTooltip
             label={t("Next period")}
-            className="size-11 @min-[28rem]/calendar:size-9"
+            className="size-11"
             onClick={() =>
               setSelectedDay(moveCalendarDate(selectedDay, view, 1))
             }
@@ -746,22 +747,22 @@ export function CalendarView({
           legacyDay
         )
       ) : view === "week" ? (
-        <div className="grid min-w-0 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-7">
+        <div className="grid min-w-0 gap-px overflow-hidden rounded-lg border bg-border @min-[60rem]/calendar:grid-cols-7">
           {days.map((day) => {
             const dayEvents = eventsForDay(events, day);
             return (
               <section
                 key={dateKey(day)}
                 data-testid="calendar-week-day"
-                className="min-w-0 space-y-2 bg-card p-2 md:min-h-64"
+                className="grid min-w-0 content-start items-start gap-2 bg-card p-2 @min-[26rem]/calendar:grid-cols-[9rem_minmax(0,1fr)] @min-[60rem]/calendar:min-h-64 @min-[60rem]/calendar:grid-cols-1"
               >
                 <button
                   type="button"
                   onClick={() => showDay(day)}
-                  className={`min-h-11 w-full rounded-md py-1.5 text-left text-sm font-medium capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:mb-3 md:min-h-0 ${dateKey(day) === today ? "bg-primary/10 text-primary" : ""}`}
+                  className={`min-h-11 w-full rounded-md py-1.5 text-left text-sm font-medium first-letter:uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[60rem]/calendar:mb-2 ${dateKey(day) === today ? "bg-primary/10 text-primary" : ""}`}
                 >
                   {day.toLocaleDateString(locale, { weekday: "long" })}{" "}
-                  <span className="ml-2 inline tabular-nums md:ml-0 md:block">
+                  <span className="ml-2 inline tabular-nums @min-[26rem]/calendar:ml-0 @min-[26rem]/calendar:block">
                     {day.toLocaleDateString(locale, {
                       day: "numeric",
                       month: "short",
@@ -793,7 +794,7 @@ export function CalendarView({
           })}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border">
+        <div className="overflow-hidden rounded-lg border max-md:-mx-2">
           <div className="grid grid-cols-7 bg-muted/60">
             {Array.from({ length: 7 }, (_, index) =>
               new Date(2026, 9, 5 + index).toLocaleDateString(locale, {
@@ -814,7 +815,7 @@ export function CalendarView({
               return (
                 <div
                   key={dateKey(day)}
-                  className={`min-h-16 min-w-0 bg-card p-1 sm:min-h-36 sm:p-2 ${day.getMonth() !== selectedDay.getMonth() ? "bg-muted/70" : ""}`}
+                  className={`min-w-0 bg-card p-0.5 @min-[56rem]/calendar:min-h-36 @min-[56rem]/calendar:p-1.5 ${day.getMonth() !== selectedDay.getMonth() ? "bg-muted/70" : ""}`}
                 >
                   <button
                     type="button"
@@ -825,41 +826,39 @@ export function CalendarView({
                     })}
                     aria-current={dateKey(day) === today ? "date" : undefined}
                     onClick={() => showDay(day)}
-                    className={`mb-1 flex min-h-11 w-full items-center justify-center rounded-md text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-7 sm:min-h-0 sm:rounded-full ${dateKey(day) === today ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                    aria-description={
+                      dayEvents.length
+                        ? t("View %{count} events for %{date}", {
+                            count: dayEvents.length,
+                            date: day.toLocaleDateString(locale),
+                          })
+                        : undefined
+                    }
+                    className={`flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-md text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[34rem]/calendar:min-h-16 @min-[56rem]/calendar:mb-1 @min-[56rem]/calendar:min-h-11 ${dateKey(day) === today ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                   >
                     {day.getDate()}
-                  </button>
-                  {dayEvents.length ? (
-                    <button
-                      type="button"
-                      aria-label={t("View %{count} events for %{date}", {
-                        count: dayEvents.length,
-                        date: day.toLocaleDateString(locale),
-                      })}
-                      onClick={() => showDay(day)}
-                      className="flex min-h-8 w-full flex-col items-center justify-center gap-1 rounded text-xs font-medium tabular-nums hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+                    <span
+                      className="flex h-2 items-center justify-center gap-0.5 @min-[56rem]/calendar:hidden"
+                      aria-hidden="true"
                     >
-                      <span>{dayEvents.length}</span>
-                      <span className="flex gap-0.5" aria-hidden="true">
-                        {dayEvents.slice(0, 3).map((event) => (
-                          <span
-                            key={`${event.sourceId}:${event.id}`}
-                            className={`rounded-full p-0.5 ${sourceColors[sourceColor(event.sourceId)]}`}
-                          >
-                            <span className="block size-1 rounded-full bg-current" />
-                          </span>
-                        ))}
-                      </span>
-                    </button>
-                  ) : null}
-                  <div className="hidden space-y-1 sm:block">
+                      {dayEvents.slice(0, 3).map((event) => (
+                        <span
+                          key={`${event.sourceId}:${event.id}`}
+                          className={`rounded-full p-0.5 ${sourceColors[sourceColor(event.sourceId)]}`}
+                        >
+                          <span className="block size-1 rounded-full bg-current" />
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                  <div className="hidden space-y-1 @min-[56rem]/calendar:block">
                     {dayEvents
                       .slice(0, 3)
                       .map((event) => eventRow(event, true))}
                     {dayEvents.length > 3 ? (
                       <button
                         type="button"
-                        className="w-full rounded px-1 py-1 text-left text-[11px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="w-full min-h-11 rounded px-1 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         aria-label={t("View %{count} more events for %{date}", {
                           count: dayEvents.length - 3,
                           date: day.toLocaleDateString(locale),

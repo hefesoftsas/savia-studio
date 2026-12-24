@@ -85,7 +85,9 @@ it("disables adding widgets at twelve widgets without a separate mail shortcut",
   expect(
     screen.queryByRole("button", { name: "Mostrar correos" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Agregar widget" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Agregar a mi día" }),
+  ).toBeDisabled();
 });
 it("restores the connected inbox through Add widget and saves the layout", async () => {
   Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
@@ -112,15 +114,17 @@ it("restores the connected inbox through Add widget and saves the layout", async
     />,
   );
   await screen.findByTestId("my-day-widgets-empty");
-  await user.click(screen.getByRole("button", { name: "Agregar widget" }));
-  const dialog = await screen.findByRole("dialog", { name: "Agregar widget" });
+  await user.click(screen.getByRole("button", { name: "Agregar a mi día" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Agregar a mi día",
+  });
   await user.click(within(dialog).getByRole("button", { name: "Personal" }));
   await user.click(
-    within(dialog).getByRole("combobox", { name: "Widget del sistema" }),
+    within(dialog).getByRole("combobox", { name: "¿Qué quieres agregar?" }),
   );
   await user.click(screen.getByRole("option", { name: "Bandeja de correo" }));
   await user.click(
-    within(dialog).getByRole("button", { name: "Agregar widget" }),
+    within(dialog).getByRole("button", { name: "Agregar a mi día" }),
   );
   expect(await screen.findByText("Mail in My Day")).toBeInTheDocument();
   expect(preferences.saveMyDayWidgets).toHaveBeenCalledWith({

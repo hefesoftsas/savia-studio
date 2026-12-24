@@ -7,6 +7,7 @@ export const integrationMessages = {
 
 /** Personal integrations (connections) and virtual AI employees UI copy. Keys are the Spanish source. */
 export const personalIntegrationsMessages = {
+  Sección: ["Sección", "Section", "Seção"],
   "Analítica y BI": ["Analítica y BI", "Analytics and BI", "Análise e BI"],
   "Gestionar conexiones de BI": [
     "Gestionar conexiones de BI",
@@ -207,10 +208,10 @@ export const personalIntegrationsMessages = {
     "The account authorization could not be completed.",
     "Não foi possível concluir a autorização da conta.",
   ],
-  "No hay integraciones disponibles.": [
-    "No hay integraciones disponibles.",
-    "No integrations available.",
-    "Nenhuma integração disponível.",
+  "No hay cuentas disponibles para conectar.": [
+    "No hay cuentas disponibles para conectar.",
+    "There are no accounts available to connect.",
+    "Não há contas disponíveis para conectar.",
   ],
   "WhatsApp no está disponible en este entorno.": [
     "WhatsApp no está disponible en este entorno.",

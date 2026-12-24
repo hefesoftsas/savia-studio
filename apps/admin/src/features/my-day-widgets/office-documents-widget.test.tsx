@@ -684,12 +684,12 @@ it("lets the user add the office documents system widget", async () => {
 
   await user.click(screen.getByRole("button", { name: "Personal" }));
   await user.click(
-    screen.getByRole("combobox", { name: "Widget del sistema" }),
+    screen.getByRole("combobox", { name: "¿Qué quieres agregar?" }),
   );
   await user.click(
     screen.getByRole("option", { name: /Documentos de Office/ }),
   );
-  await user.click(screen.getByRole("button", { name: "Agregar widget" }));
+  await user.click(screen.getByRole("button", { name: "Agregar a mi día" }));
 
   expect(onAdd).toHaveBeenCalledWith({
     id: "office_documents",

@@ -1,4 +1,22 @@
 export const adminShellMessages = {
+  Clear: ["Borrar", "Clear", "Limpar"],
+  "Clear search": ["Borrar búsqueda", "Clear search", "Limpar busca"],
+  "Clear selection": ["Limpiar selección", "Clear selection", "Limpar seleção"],
+  "Select this page": [
+    "Seleccionar todos los registros de esta página",
+    "Select all records on this page",
+    "Selecionar todos os registros desta página",
+  ],
+  "Select %{name}": [
+    "Seleccionar %{name}",
+    "Select %{name}",
+    "Selecionar %{name}",
+  ],
+  "Select row %{number}": [
+    "Seleccionar fila %{number}",
+    "Select row %{number}",
+    "Selecionar linha %{number}",
+  ],
   "Cargando cabecera…": [
     "Cargando cabecera…",
     "Loading header…",
@@ -25,7 +43,11 @@ export const adminShellMessages = {
     "Carregando configurações…",
   ],
   "Cargando datos…": ["Cargando datos…", "Loading data…", "Carregando dados…"],
-  "Toggle Menu": ["Alternar menú", "Toggle menu", "Alternar menu"],
+  "Previous pages": [
+    "Páginas anteriores",
+    "Previous pages",
+    "Páginas anteriores",
+  ],
   "No matching item found.": [
     "No se encontraron coincidencias.",
     "No matching item found.",

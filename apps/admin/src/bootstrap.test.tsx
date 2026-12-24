@@ -1,4 +1,5 @@
 import {
+  act,
   render,
   screen,
   cleanup,
@@ -212,6 +213,10 @@ it("lets anonymous visitors switch ES/EN/PT and updates document language withou
   });
   expect(portugueseNotice).toHaveTextContent("Somente essenciais");
   fireEvent.click(screen.getByRole("button", { name: "Preferências" }));
+  // The first click loads the preferences dialog on demand.
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   expect(
     await screen.findByRole("dialog", { name: "Preferências" }),
   ).toHaveTextContent("Salvar preferências");

@@ -209,13 +209,12 @@ export function RecordingUpload({
         <Button
           variant="ghost"
           size="sm"
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           aria-label={t("Close")}
           disabled={busy}
           onClick={onClose}
         >
           <X className="size-4 sm:hidden" aria-hidden="true" />
-          <span className="sr-only sm:not-sr-only">{t("Close")}</span>
+          <span>{t("Close")}</span>
         </Button>
       </div>
       <p className="mt-1 text-sm text-muted-foreground">

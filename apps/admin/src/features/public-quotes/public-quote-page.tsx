@@ -3,6 +3,7 @@ import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "@/api/request-timeout";
 import { publicQuoteReportSchema } from "@savia/studio-shared/public-quote";
 import type { PublicQuoteReport } from "@savia/studio-shared/public-quote";
 import { z } from "zod";
+import "./public-quote-page.css";
 
 const publicQuoteResponseSchema = z
   .object({
@@ -203,7 +204,7 @@ export function PublicQuotePage({ token }: { token: string }) {
   return (
     <main
       lang={locale === "pt" ? "pt-BR" : locale}
-      className="min-h-[calc(100vh-4rem)] bg-background px-4 py-8 text-foreground sm:px-8 sm:py-12"
+      className="public-quote-page min-h-[calc(100vh-4rem)] bg-background px-4 py-8 text-foreground sm:px-8 sm:py-12"
     >
       <div className="mx-auto w-full max-w-5xl">
         <header className="mb-10 border-b pb-6 sm:mb-12 sm:pb-8">
@@ -250,7 +251,7 @@ export function PublicQuotePage({ token }: { token: string }) {
             {validToken && (
               <button
                 type="button"
-                className="mt-5 rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="public-quote-retry mt-5 rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => setAttempt((current) => current + 1)}
               >
                 {text.retry}
@@ -318,9 +319,9 @@ export function PublicQuotePage({ token }: { token: string }) {
                 return (
                   <article
                     key={proposal.id}
-                    className="grid gap-4 py-7 sm:grid-cols-[minmax(0,1fr)_13rem] sm:gap-8 sm:py-8"
+                    className="public-quote-proposal grid gap-4 py-7 sm:grid-cols-[minmax(0,1fr)_13rem] sm:gap-8 sm:py-8"
                   >
-                    <div>
+                    <div className="public-quote-proposal-heading">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <h2 className="text-xl font-semibold">
                           {proposal.product}
@@ -337,6 +338,20 @@ export function PublicQuotePage({ token }: { token: string }) {
                       <p className="mt-1 text-sm text-muted-foreground">
                         {proposal.provider}
                       </p>
+                    </div>
+                    <div className="public-quote-proposal-price sm:text-right">
+                      {proposal.state === "priced" &&
+                      proposal.premium !== undefined ? (
+                        <p className="text-2xl font-semibold tabular-nums">
+                          {formatPremium(proposal.premium, locale)}
+                        </p>
+                      ) : (
+                        <p className="max-w-xs text-sm leading-6 text-muted-foreground sm:ml-auto">
+                          {text.noPrice}
+                        </p>
+                      )}
+                    </div>
+                    <div className="public-quote-proposal-facts">
                       {explanation && (
                         <p className="mt-4 max-w-3xl leading-7 text-foreground/85">
                           {explanation}
@@ -362,18 +377,6 @@ export function PublicQuotePage({ token }: { token: string }) {
                             </div>
                           ))}
                         </dl>
-                      )}
-                    </div>
-                    <div className="sm:text-right">
-                      {proposal.state === "priced" &&
-                      proposal.premium !== undefined ? (
-                        <p className="text-2xl font-semibold tabular-nums">
-                          {formatPremium(proposal.premium, locale)}
-                        </p>
-                      ) : (
-                        <p className="max-w-xs text-sm leading-6 text-muted-foreground sm:ml-auto">
-                          {text.noPrice}
-                        </p>
                       )}
                     </div>
                   </article>

@@ -83,7 +83,6 @@ export const EditButton = (props: EditButtonProps) => {
       className={buttonVariants({
         variant: "outline",
         size: iconOnly ? "icon" : "default",
-        className: "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
       })}
       to={href}
       onClick={stopPropagation}
@@ -91,9 +90,7 @@ export const EditButton = (props: EditButtonProps) => {
       title={typeof label === "string" ? label : undefined}
     >
       <Pencil aria-hidden="true" />
-      {!iconOnly ? (
-        <span className="sr-only sm:not-sr-only">{label}</span>
-      ) : null}
+      {!iconOnly ? <span>{label}</span> : null}
     </LinkBase>
   );
 

@@ -562,6 +562,33 @@
   border-block: 1px solid var(--border);
   padding-block: 16px;
 }
+@media (width < 48rem),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .page-collection > header a,
+  .page-collection .page-record-links a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+  }
+  .page-collection .page-record-links {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .page-collection .page-record-links a:last-child {
+    justify-self: start;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--primary);
+  }
+  .page-collection > footer {
+    flex-wrap: wrap;
+  }
+}
 .page-select {
   display: block;
   width: 100%;
@@ -580,7 +607,28 @@
     opacity: 1;
   }
 }
-@media (max-width: 760px) {
+@media (width < 48rem) {
+  .pages-workspace {
+    min-height: 0;
+  }
+  .pages-home-heading {
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+  .pages-home-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    align-items: stretch;
+  }
+  .pages-home-actions > :is(a, button),
+  .pages-home-actions > div > button {
+    min-width: 0;
+    padding-inline: 0.5rem;
+  }
+  .pages-search-area {
+    margin-bottom: 1rem;
+  }
   .pages-workspace button {
     min-height: 44px;
   }
@@ -588,7 +636,8 @@
     min-width: 44px;
   }
   .page-document-header {
-    padding: 8px 16px;
+    container: page-header / inline-size;
+    padding: 8px 4px;
     flex-wrap: wrap;
     gap: 4px;
   }
@@ -596,11 +645,26 @@
     flex: 1;
     min-width: 120px;
   }
+  .page-breadcrumbs a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
   .page-breadcrumbs > span:not(:last-child) {
     display: none;
   }
   .page-document-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
     gap: 4px;
+  }
+  .page-document-actions button:has(> span) {
+    padding-inline: 0.375rem;
+  }
+  @container page-header (max-width: 16rem) {
+    .page-document-actions button:has(> span) svg {
+      display: none;
+    }
   }
   .page-document-actions button {
     min-width: 44px;
@@ -615,13 +679,13 @@
     max-width: 76px;
   }
   .page-document-body {
-    padding: 32px 24px 72px;
+    padding: 20px 4px 48px;
   }
   .page-title {
     font-size: 28px;
   }
   .pages-home {
-    padding: 28px 24px;
+    padding: 20px 4px;
   }
   .pages-list-access {
     display: none;
@@ -635,7 +699,8 @@
   .pages-tree-spacer {
     width: 44px;
   }
-  .pages-tree-row {
+  .pages-tree-row,
+  .pages-tree-link {
     min-height: 44px;
   }
   .pages-search-index-actions button {
@@ -647,9 +712,6 @@
   .page-history-preview [role="alert"] button,
   .page-history-drawer [role="alert"] button {
     min-height: 44px;
-  }
-  .page-collection > footer {
-    flex-wrap: wrap;
   }
   .page-collection > footer button {
     min-height: 44px;

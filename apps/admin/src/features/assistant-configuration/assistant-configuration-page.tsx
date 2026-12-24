@@ -829,26 +829,22 @@ export function AssistantConfigurationPanel({
         <Button
           type="submit"
           disabled={savingGlobal || savingMeetingModels || savingAllowedModels}
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
         >
           {savingGlobal ? <LoaderCircle className="animate-spin" /> : null}
           {!savingGlobal ? <Save aria-hidden="true" /> : null}
-          <span className="sr-only sm:not-sr-only">{t("Guardar")}</span>
+          <span>{t("Guardar")}</span>
         </Button>
         {isCustomGlobalKeyConfigured ? (
           <Button
             type="button"
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={
               savingGlobal || savingMeetingModels || savingAllowedModels
             }
             onClick={() => setConfirmGlobalKeyClear(true)}
           >
             <Trash2 aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Eliminar clave")}
-            </span>
+            <span>{t("Eliminar clave")}</span>
           </Button>
         ) : null}
       </div>
@@ -941,13 +937,12 @@ export function AssistantConfigurationPanel({
         <Button
           type="submit"
           disabled={savingMeetingModels || savingGlobal || summary === null}
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
         >
           {savingMeetingModels ? (
             <LoaderCircle className="animate-spin" />
           ) : null}
           {!savingMeetingModels ? <Save aria-hidden="true" /> : null}
-          <span className="sr-only sm:not-sr-only">{t("Save models")}</span>
+          <span>{t("Save models")}</span>
         </Button>
       </div>
     </form>
@@ -1003,15 +998,12 @@ export function AssistantConfigurationPanel({
         <Button
           type="submit"
           disabled={savingOutputModels || savingGlobal || summary === null}
-          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
         >
           {savingOutputModels ? (
             <LoaderCircle className="animate-spin" />
           ) : null}
           {!savingOutputModels ? <Save aria-hidden="true" /> : null}
-          <span className="sr-only sm:not-sr-only">
-            {t("Save output models")}
-          </span>
+          <span>{t("Save output models")}</span>
         </Button>
       </div>
     </form>
@@ -1510,15 +1502,12 @@ export function AssistantConfigurationPanel({
                       savingTenant ||
                       summary === null
                     }
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   >
                     {savingTenant ? (
                       <LoaderCircle className="animate-spin" />
                     ) : null}
                     {!savingTenant ? <Save aria-hidden="true" /> : null}
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Guardar")}
-                    </span>
+                    <span>{t("Guardar")}</span>
                   </Button>
                 </div>
               </form>
@@ -1546,23 +1535,21 @@ export function AssistantConfigurationPanel({
             <Button
               type="button"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setPendingDeletion(null)}
               disabled={deleting}
             >
               <X aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Cancelar")}</span>
+              <span>{t("Cancelar")}</span>
             </Button>
             <Button
               type="button"
               variant="destructive"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => void clearOverride()}
               disabled={deleting}
             >
               {deleting ? <LoaderCircle className="animate-spin" /> : null}
               {!deleting ? <RotateCcw aria-hidden="true" /> : null}
-              <span className="sr-only sm:not-sr-only">{t("Confirmar")}</span>
+              <span>{t("Confirmar")}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1585,25 +1572,21 @@ export function AssistantConfigurationPanel({
             <Button
               type="button"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setConfirmGlobalKeyClear(false)}
               disabled={savingGlobal}
             >
               <X aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Cancelar")}</span>
+              <span>{t("Cancelar")}</span>
             </Button>
             <Button
               type="button"
               variant="destructive"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => void clearGlobalKey()}
               disabled={savingGlobal}
             >
               {savingGlobal ? <LoaderCircle className="animate-spin" /> : null}
               {!savingGlobal ? <Trash2 aria-hidden="true" /> : null}
-              <span className="sr-only sm:not-sr-only">
-                {t("Confirmar eliminación")}
-              </span>
+              <span>{t("Confirmar eliminación")}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2083,13 +2066,11 @@ export function ModelInput({
               </span>
               <button
                 type="button"
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0 text-[11px] font-medium text-primary hover:underline"
+                className="text-[11px] font-medium text-primary hover:underline"
                 onClick={() => onChange("")}
               >
                 <Undo2 aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
-                  {t("Volver al predeterminado")}
-                </span>
+                <span>{t("Volver al predeterminado")}</span>
               </button>
             </div>
           ) : null}

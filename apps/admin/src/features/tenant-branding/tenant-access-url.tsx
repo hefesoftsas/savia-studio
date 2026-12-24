@@ -67,11 +67,7 @@ export function TenantAccessUrl({ slug }: { slug?: string | null }) {
           onFocus={(event) => event.currentTarget.select()}
         />
         <div className="tenant-branding-actions">
-          <Button
-            asChild
-            variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-          >
+          <Button asChild variant="outline">
             <a
               href={url}
               target="_blank"
@@ -79,34 +75,28 @@ export function TenantAccessUrl({ slug }: { slug?: string | null }) {
               title={t("Open in new window")}
             >
               <ExternalLink aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">
-                {t("Open in new window")}
-              </span>
+              <span>{t("Open in new window")}</span>
             </a>
           </Button>
           <Button
             type="button"
             variant="secondary"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             title={t("Copiar enlace")}
             disabled={pending}
             onClick={() => void act(false)}
           >
             <Copy aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Copiar enlace")}</span>
+            <span>{t("Copiar enlace")}</span>
           </Button>
           <Button
             type="button"
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             title={t("Compartir enlace")}
             disabled={pending}
             onClick={() => void act(true)}
           >
             <Share2 aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Compartir enlace")}
-            </span>
+            <span>{t("Compartir enlace")}</span>
           </Button>
         </div>
       </div>

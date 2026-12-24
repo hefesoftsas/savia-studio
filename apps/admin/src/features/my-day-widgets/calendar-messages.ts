@@ -206,7 +206,20 @@ export const calendarMessages = {
     "Atualizar %{name}",
   ],
   "Edit %{name}": ["Editar %{name}", "Edit %{name}", "Editar %{name}"],
-  "Delete %{name}": ["Eliminar %{name}", "Delete %{name}", "Excluir %{name}"],
+  Refresh: ["Actualizar", "Refresh", "Atualizar"],
+  Edit: ["Editar", "Edit", "Editar"],
+  Remove: ["Quitar", "Remove", "Remover"],
+  "Remove %{name}": ["Quitar %{name}", "Remove %{name}", "Remover %{name}"],
+  "Remove %{name} from My Day?": [
+    "¿Quieres quitar «%{name}» de Mi día? El calendario original no cambiará.",
+    "Remove “%{name}” from My Day? The original calendar will stay unchanged.",
+    "Remover “%{name}” do Meu Dia? O calendário original não será alterado.",
+  ],
+  "Remove calendar": [
+    "Quitar calendario",
+    "Remove calendar",
+    "Remover calendário",
+  ],
   Name: ["Nombre", "Name", "Nome"],
   Save: ["Guardar", "Save", "Salvar"],
   "Could not read file": [

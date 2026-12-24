@@ -45,7 +45,11 @@ import {
   useExamples,
 } from "@/services/example-service";
 import { cn } from "@/utils/utils";
-import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  useCompactNavigation,
+  useCompactSidebar,
+} from "@/hooks/use-compact-navigation";
+import { useFlowsMessages } from "@/savia/messages";
 
 import { ExecutionEmailDialog } from "./execution-email-dialog";
 import { HttpRequestConfigDialog } from "./http-request-config-dialog";
@@ -251,15 +255,17 @@ export function WorkflowBuilder({
 
   // Sidebar — the internal hook is always called (hooks can't be
   // conditional) but yields to a caller-owned panel when one is provided.
+  const isMobile = useCompactNavigation();
+  const compactInspector = useCompactSidebar();
   const internalSidebar = useResizableSidebar({
-    initialVisible: sidebarEnabled,
+    initialVisible: sidebarEnabled && !compactInspector,
   });
   const sidebar = externalSidebar ?? internalSidebar;
-  const isMobile = useIsMobile();
+  const t = useFlowsMessages();
 
   useEffect(() => {
-    if (isMobile) sidebar.setIsSidebarVisible(false);
-  }, [isMobile, sidebar.setIsSidebarVisible]);
+    if (compactInspector) sidebar.setIsSidebarVisible(false);
+  }, [compactInspector, sidebar.setIsSidebarVisible]);
 
   // Keyboard shortcuts (Cmd+C/X/V/D + Cmd+Enter)
   const handleActionButtonClick =
@@ -492,10 +498,10 @@ export function WorkflowBuilder({
       >
         <div className="w-full h-full flex relative">
           <div
-            className="h-full overflow-hidden relative"
+            className="h-full overflow-hidden relative isolate"
             style={{
               width:
-                !isMobile && sidebar.isSidebarVisible
+                !compactInspector && sidebar.isSidebarVisible
                   ? `calc(100% - ${sidebar.sidebarWidth}px)`
                   : "100%",
             }}
@@ -559,35 +565,39 @@ export function WorkflowBuilder({
               <div
                 className={cn(
                   "hidden md:block w-1 bg-neutral-50 border-l border-border cursor-col-resize",
+                  compactInspector && "hidden",
                   sidebar.isResizing && "bg-muted",
                 )}
                 onMouseDown={sidebar.handleResizeStart}
               />
               <div
                 className={cn(
-                  isMobile &&
+                  compactInspector &&
                     "absolute inset-0 z-30 flex flex-col bg-background",
+                  compactInspector && !isMobile && "flows-tablet-inspector",
                 )}
                 style={
-                  isMobile ? undefined : { width: `${sidebar.sidebarWidth}px` }
+                  compactInspector
+                    ? undefined
+                    : { width: `${sidebar.sidebarWidth}px` }
                 }
               >
-                {isMobile && (
+                {compactInspector && (
                   <div className="flex h-12 shrink-0 items-center border-b border-border px-3">
                     <Button
                       type="button"
                       variant="ghost"
                       onClick={() => sidebar.setIsSidebarVisible(false)}
-                      aria-label="Back to canvas"
+                      aria-label={t("Back to canvas")}
                     >
                       <ArrowLeft className="mr-2 size-4" />
-                      Back to canvas
+                      {t("Back to canvas")}
                     </Button>
                   </div>
                 )}
                 {/* Separate boundary: an inspector crash (usually a malformed
                     value in one field) must not take the canvas down with it. */}
-                <div className={cn(isMobile && "min-h-0 flex-1")}>
+                <div className={cn(compactInspector && "min-h-0 flex-1")}>
                   <WorkflowErrorBoundary
                     resetKey={
                       selectedNodes[0]?.id ?? selectedEdges[0]?.id ?? ""

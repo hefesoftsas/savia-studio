@@ -5,6 +5,7 @@ import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@/features/studio-engine/test/locale-test-render";
 import type { TenantWorkspace } from "@/api/tenant-workspaces-client";
+import { mockPhoneViewport, mockTabletViewport } from "@/test/phone-viewport";
 import type { AppServices } from "@/app-services";
 import { StudioTenantCredentialsSection } from "./studio-tenant-credentials-section";
 
@@ -121,7 +122,7 @@ describe("StudioTenantCredentialsSection identity providers", () => {
       expect(screen.getByRole("tab", { name: "Servicios" })).toBeEnabled(),
     );
     expect(
-      screen.getByRole("tab", { name: "Correo del tenant" }),
+      screen.getByRole("tab", { name: "Correo de la organización" }),
     ).toBeDisabled();
     expect(
       screen.getByRole("tab", { name: "Inicio de sesión SAML" }),
@@ -144,6 +145,30 @@ describe("StudioTenantCredentialsSection identity providers", () => {
       screen.getByRole("tab", { name: "Inicio de sesión social" }),
     ).toBeVisible();
   });
+
+  it.each([
+    ["phone", mockPhoneViewport],
+    ["tablet", mockTabletViewport],
+  ] as const)(
+    "opens a linked section and changes sections on a %s without losing the workspace",
+    async (_, setViewport) => {
+      setViewport();
+      testState.workspaces = [workspace(101), workspace(102)];
+      renderCredentials("/service-credentials?tenantId=102&tab=registration");
+      await screen.findByText("Registration settings for tenant 102");
+      const sections = screen.getByRole("combobox", { name: "Sección" });
+      expect(sections).toHaveValue("registration");
+      fireEvent.change(sections, { target: { value: "office" } });
+      await waitFor(() =>
+        expect(screen.getByRole("tabpanel")).toHaveTextContent(
+          "Office settings for tenant 102",
+        ),
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Espacio de trabajo" }),
+      ).toHaveValue("102");
+    },
+  );
 
   it("opens registration from its tenant-scoped deep link and follows tenant switches", async () => {
     testState.workspaces = [workspace(101), workspace(102)];

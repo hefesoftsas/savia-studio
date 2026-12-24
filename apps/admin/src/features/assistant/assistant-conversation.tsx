@@ -118,7 +118,7 @@ function ProviderSources({
     : citations;
   return (
     <details className="mt-3 border-t border-current/15 pt-2 text-xs">
-      <summary className="cursor-pointer py-1 font-medium">
+      <summary className="cursor-pointer py-1 font-medium savia-disclosure">
         {tx("Sources (%{count})", { count: citations.length })}
       </summary>
       {citations.length > 8 && (
@@ -538,7 +538,7 @@ export function ExternalAssistantConversation({
       )}
       <div
         ref={scrollArea}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5"
+        className="assistant-message-list flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5"
         aria-live="polite"
       >
         {loading && (
@@ -686,7 +686,7 @@ export function ExternalAssistantConversation({
           </div>
         )}
       </div>
-      <div className="border-t p-4">
+      <div className="assistant-composer border-t p-4">
         <label className="sr-only" htmlFor="external-assistant-composer">
           {tx("Message")}
         </label>
@@ -719,7 +719,9 @@ export function ExternalAssistantConversation({
                 {draft.length} / {messageLimit}
               </span>
             )}
-            {tx("Shift+Enter for a new line")}
+            <span className="assistant-keyboard-hint pointer-coarse:hidden">
+              {tx("Shift+Enter for a new line")}
+            </span>
           </span>
           <Button
             type="button"
@@ -1295,14 +1297,15 @@ function AssistantToolTrace({
 }
 
 function AssistantActivity() {
+  const t = useMessages(uiMessages);
   const toolCount = useAuiState(
     (s) => s.message.parts.filter((p) => p.type === "tool-call").length,
   );
   if (!toolCount) return null;
   return (
     <details className="mt-3 text-xs text-muted-foreground">
-      <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">
-        Ver consultas ({toolCount})
+      <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring savia-disclosure">
+        {t("View queries (%{count})", { count: toolCount })}
       </summary>
       <div className="mt-1 space-y-1">
         <MessagePrimitive.Parts
@@ -2072,10 +2075,10 @@ function ComposerTextInput({
   );
 
   return (
-    <div className="relative flex min-w-0 flex-1 items-center">
+    <div className="relative flex min-w-0 flex-1 items-center max-md:order-first max-md:basis-full">
       {showMenu ? (
         <div
-          className="absolute bottom-full left-0 mb-2 max-h-56 w-72 overflow-y-auto rounded-xl border border-border/80 bg-popover/95 p-1.5 shadow-xl backdrop-blur-md z-50 animate-in fade-in slide-in-from-bottom-2 duration-150"
+          className="absolute bottom-full left-0 mb-2 max-h-56 w-72 max-w-full overflow-y-auto rounded-xl border border-border/80 bg-popover/95 p-1.5 shadow-xl backdrop-blur-md z-50 animate-in fade-in slide-in-from-bottom-2 duration-150"
           data-testid="assistant-mention-popover"
         >
           <div className="mb-1 flex items-center justify-between border-b border-border/40 px-2 py-1 text-[11px] font-semibold text-muted-foreground">
@@ -2092,7 +2095,7 @@ function ComposerTextInput({
                 key={emp.id}
                 type="button"
                 className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors max-md:min-h-11 max-md:text-sm",
                   isSelected
                     ? "bg-primary text-primary-foreground"
                     : "text-foreground hover:bg-muted/80",
@@ -2147,6 +2150,7 @@ function ComposerTextInput({
 
       <ComposerPrimitive.Input
         ref={inputRef}
+        unstable_insertNewlineOnTouchEnter
         onInput={handleInputOrSelection}
         onClick={handleInputOrSelection}
         onKeyDown={handleKeyDown}
@@ -2176,7 +2180,7 @@ function ComposerActionButton({ disabled }: { disabled: boolean }) {
           variant="outline"
           aria-label={t("Stop response")}
           title={t("Stop response")}
-          className="size-9 shrink-0 rounded-lg border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive active:scale-95"
+          className="size-9 shrink-0 rounded-lg border-destructive/30 text-destructive max-md:ml-auto hover:bg-destructive/10 hover:text-destructive active:scale-95"
         >
           <Square className="size-3.5 fill-current" />
         </Button>
@@ -2190,7 +2194,7 @@ function ComposerActionButton({ disabled }: { disabled: boolean }) {
         size="icon"
         type="submit"
         aria-label={t("Send message")}
-        className="size-9 shrink-0 rounded-lg bg-primary text-primary-foreground transition-transform hover:bg-primary/90 active:scale-95 disabled:opacity-40"
+        className="size-9 shrink-0 rounded-lg bg-primary text-primary-foreground max-md:ml-auto transition-transform hover:bg-primary/90 active:scale-95 disabled:opacity-40"
       >
         <SendHorizontal className="size-4" />
       </Button>
@@ -2202,7 +2206,7 @@ function ComposerFooterInfo() {
   const t = useMessages(uiMessages);
   const isRunning = useAuiState((s) => s.thread.isRunning);
   return isRunning ? null : (
-    <p className="mt-2 hidden px-1 text-right text-xs text-muted-foreground sm:block">
+    <p className="assistant-keyboard-hint mt-2 hidden px-1 text-right text-xs text-muted-foreground md:pointer-fine:block">
       {t("Enter to send • Shift + Enter for a new line")}
     </p>
   );
@@ -2276,9 +2280,9 @@ function ComposerSection({
     : null;
 
   return (
-    <div className="border-t border-border/60 bg-background/95 p-3.5 backdrop-blur-xs sm:p-4">
-      <details className="mb-2 text-xs text-muted-foreground">
-        <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">
+    <div className="assistant-composer border-t border-border/60 bg-background/95 p-3.5 backdrop-blur-xs sm:p-4">
+      <details className="mb-2 text-xs text-muted-foreground max-md:mb-1 max-md:text-sm">
+        <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring savia-disclosure">
           {t("Assistant options")}
         </summary>
         <label className="my-2 flex flex-wrap items-center gap-2">
@@ -2314,7 +2318,7 @@ function ComposerSection({
             }}
           />
         </div>
-        <div className="flex items-end gap-1.5">
+        <div className="flex items-end gap-1.5 max-md:flex-wrap">
           <ComposerAttachmentButton
             canUpload={canUpload}
             activeModelName={resolvedModel?.name || activeModelId}
@@ -2494,7 +2498,7 @@ export function AssistantConversation({
       <RuntimeStatusSync onStatusChange={onRunningChange} />
       <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
         {recordingContext ? (
-          <div className="border-b px-4 py-3 text-sm">
+          <div className="assistant-recording-context border-b px-4 py-3 text-sm">
             <p className="text-xs text-muted-foreground">
               {syncText("Recording context")}
             </p>
@@ -2520,7 +2524,7 @@ export function AssistantConversation({
           </div>
         )}
         <ThreadPrimitive.Viewport
-          className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-5"
+          className="assistant-message-list flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-5"
           autoScroll
         >
           <ThreadPrimitive.Empty>

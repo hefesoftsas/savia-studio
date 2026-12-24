@@ -99,3 +99,43 @@ it("waits for intent and preserves the draft across a node catalog retry", async
     await act(async () => root.unmount());
   }
 });
+
+it("keeps the keyboard closed and offers a visible close action on a phone", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true })),
+  );
+  request.mockResolvedValue({ nodeTypes: [] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const close = vi.fn();
+  try {
+    await act(async () => {
+      root.render(
+        <SWRConfig
+          value={{ provider: () => new Map(), shouldRetryOnError: false }}
+        >
+          <CreateWorkflowDialog
+            open
+            onOpenChange={close}
+            onCreateWorkflow={vi.fn()}
+          />
+        </SWRConfig>,
+      );
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(document.activeElement).toBe(dialog.querySelector("h2"));
+    expect(document.activeElement).not.toBe(dialog.querySelector("input"));
+    const closeButton = Array.from(dialog.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Close",
+    )!;
+    expect(closeButton).toBeTruthy();
+    await act(async () => closeButton.click());
+    expect(close).toHaveBeenCalledWith(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,16 +1,16 @@
 import type { MessageCatalog } from "@/i18n/core";
 
 export const flowsHostMessages = {
-  Tenant: ["Tenant", "Tenant", "Tenant"],
+  Tenant: ["Organización", "Organization", "Organização"],
   "Could not load tenants.": [
-    "No se pudieron cargar los tenants.",
-    "Could not load tenants.",
-    "Não foi possível carregar os tenants.",
+    "No se pudieron cargar las organizaciones.",
+    "Could not load organizations.",
+    "Não foi possível carregar as organizações.",
   ],
   "Savia Flows is available to active tenant members.": [
-    "Savia Flows está disponible para miembros activos del tenant.",
-    "Savia Flows is available to active tenant members.",
-    "Savia Flows está disponível para membros ativos do tenant.",
+    "Para usar Savia Flows, debes ser miembro activo de la organización.",
+    "Savia Flows is available to active organization members.",
+    "Para usar o Savia Flows, você precisa ser um membro ativo da organização.",
   ],
   "Savia Flows is disabled in this environment.": [
     "Savia Flows está desactivado en este entorno.",
@@ -18,9 +18,9 @@ export const flowsHostMessages = {
     "Savia Flows está desativado neste ambiente.",
   ],
   "Choose an active tenant to use Savia Flows.": [
-    "Elige un tenant activo para usar Savia Flows.",
-    "Choose an active tenant to use Savia Flows.",
-    "Escolha um tenant ativo para usar o Savia Flows.",
+    "Elige una organización activa para usar Savia Flows.",
+    "Choose an active organization to use Savia Flows.",
+    "Escolha uma organização ativa para usar o Savia Flows.",
   ],
   "Loading Savia Flows…": [
     "Cargando Savia Flows…",
@@ -28,9 +28,9 @@ export const flowsHostMessages = {
     "Carregando Savia Flows…",
   ],
   "Select a tenant": [
-    "Selecciona un tenant",
-    "Select a tenant",
-    "Selecione um tenant",
+    "Selecciona una organización",
+    "Select an organization",
+    "Selecione uma organização",
   ],
   "Savia Flows editor": [
     "Editor de Savia Flows",
@@ -38,8 +38,8 @@ export const flowsHostMessages = {
     "Editor do Savia Flows",
   ],
   "Select a tenant to open its Savia Flows workspace.": [
-    "Selecciona un tenant para abrir su espacio de Savia Flows.",
-    "Select a tenant to open its Savia Flows workspace.",
-    "Selecione um tenant para abrir o espaço do Savia Flows.",
+    "Selecciona una organización para abrir su espacio de Savia Flows.",
+    "Select an organization to open its Savia Flows workspace.",
+    "Selecione uma organização para abrir o espaço do Savia Flows.",
   ],
 } as const satisfies MessageCatalog;

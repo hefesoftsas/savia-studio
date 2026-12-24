@@ -177,6 +177,11 @@ export const agendaMessages = {
   Hora: ["Hora", "Time", "Horário"],
   "Duración (min)": ["Duración (min)", "Duration (min)", "Duração (min)"],
   "Crear tarea": ["Crear tarea", "Create task", "Criar tarefa"],
+  "Connect a calendar": [
+    "Conectar un calendario",
+    "Connect a calendar",
+    "Conectar um calendário",
+  ],
   "Conecta un calendario para habilitar la creación de tareas.": [
     "Conecta un calendario para habilitar la creación de tareas.",
     "Connect a calendar to enable task creation.",

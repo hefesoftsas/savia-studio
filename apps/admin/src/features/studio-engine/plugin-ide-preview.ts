@@ -1,4 +1,5 @@
 import type { PluginIdeFixtures } from "./plugin-ide-project";
+import { pluginFrameMobileCss } from "@savia/studio-shared/plugin-frame-mobile";
 import type { StoreJson } from "@savia/studio-shared/plugin-store";
 import {
   sanitizePluginIdeTheme,
@@ -44,7 +45,8 @@ export function createPluginPreviewDocument(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Savia plugin preview</title>
-  <style>html,body,#root{min-height:100%;margin:0}body{font-size:14px;color:#1b2430}.notice{padding:14px 18px;background:#f4f6f8;color:#526070;font-size:12px}#root{padding:12px}pre{white-space:pre-wrap;color:#a00020;padding:16px}</style>
+  <style>html,body,#root{min-height:100%;margin:0}body{font-size:14px;color:#26382e}.notice{padding:12px 16px;background:#f2f4ee;color:#556258;font:14px/1.5 system-ui,sans-serif}#root{padding:12px}pre{white-space:pre-wrap;color:#a00020;padding:16px}
+${pluginFrameMobileCss}</style>
 </head>
 <body>
   <div class="notice">${previewNotice}</div>

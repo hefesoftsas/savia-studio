@@ -16,12 +16,14 @@ import MessageSquare from "lucide-react/icons/message-square";
 import Play from "lucide-react/icons/play";
 import Send from "lucide-react/icons/send";
 import Webhook from "lucide-react/icons/webhook";
+import X from "lucide-react/icons/x";
 import Zap from "lucide-react/icons/zap";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -32,6 +34,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useNodeTypes } from "@/services/type-service";
 import { buildInitialTriggerNodes } from "./trigger-node-mapping";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 const workflowTriggers = [
   {
@@ -144,6 +147,9 @@ export function CreateWorkflowDialog({
   onOpenChange,
   onCreateWorkflow,
 }: CreateWorkflowDialogProps) {
+  const t = useFlowsMessages();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const { nodeTypes, nodeTypesError, isNodeTypesLoading, mutateNodeTypes } =
     useNodeTypes(open ? { revalidateOnFocus: false } : null);
   const [newWorkflowName, setNewWorkflowName] = useState("");
@@ -205,44 +211,72 @@ export function CreateWorkflowDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Create New Workflow</DialogTitle>
+      <DialogContent
+        className="flows-dialog-content flows-create-dialog sm:max-w-4xl max-h-[85dvh] overflow-y-auto"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          if (
+            window.matchMedia?.(
+              "(max-width: 767px), (max-height: 500px), (pointer: coarse)",
+            ).matches
+          ) {
+            titleRef.current?.focus({ preventScroll: true });
+          } else {
+            nameRef.current?.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <DialogHeader className="flows-create-dialog-header">
+          <DialogTitle ref={titleRef} tabIndex={-1}>
+            {t("Create New Workflow")}
+          </DialogTitle>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="outline"
+              className="flows-create-dialog-close"
+            >
+              <X aria-hidden="true" />
+              {t("Close")}
+            </Button>
+          </DialogClose>
         </DialogHeader>
         <form onSubmit={handleCreateWorkflow} className="space-y-4">
           <div>
-            <Label htmlFor="name">Workflow Name</Label>
+            <Label htmlFor="name">{t("Workflow Name")}</Label>
             <Input
               id="name"
+              ref={nameRef}
               value={newWorkflowName}
               onChange={(e) => setNewWorkflowName(e.target.value)}
-              placeholder="Enter workflow name"
+              placeholder={t("Enter workflow name")}
               className="mt-2"
               required
               minLength={2}
               maxLength={64}
-              autoFocus
             />
           </div>
           <div>
-            <Label htmlFor="description">Description (Optional)</Label>
+            <Label htmlFor="description">{t("Description (Optional)")}</Label>
             <Textarea
               id="description"
               value={newWorkflowDescription}
               onChange={(e) => setNewWorkflowDescription(e.target.value)}
-              placeholder="Describe what you are building"
+              placeholder={t("Describe what you are building")}
               className="mt-2"
               maxLength={256}
               rows={2}
             />
           </div>
           <div>
-            <Label>Trigger Type</Label>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 mt-2">
+            <Label>{t("Trigger Type")}</Label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mt-2">
               {workflowTriggers.map((triggerOption) => {
                 const IconComponent = triggerOption.icon;
                 return (
-                  <div
+                  <button
+                    type="button"
+                    aria-pressed={workflowTrigger === triggerOption.trigger}
                     key={triggerOption.trigger}
                     className={cn(
                       "flex items-center gap-2.5 border rounded-lg p-2 transition-all cursor-pointer",
@@ -256,27 +290,29 @@ export function CreateWorkflowDialog({
                     }
                     onMouseLeave={() => setHoveredTrigger(null)}
                   >
-                    <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10">
                       <IconComponent className="h-4 w-4 text-primary" />
-                    </div>
-                    <h3 className="font-medium text-sm truncate">
-                      {triggerOption.title}
-                    </h3>
-                  </div>
+                    </span>
+                    <span className="font-medium text-sm text-left">
+                      {t(triggerOption.title)}
+                    </span>
+                  </button>
                 );
               })}
             </div>
             <p className="text-xs text-muted-foreground mt-2 min-h-4">
-              {triggerCaption}
+              {triggerCaption && t(triggerCaption)}
             </p>
           </div>
           <div>
-            <Label>Execution Mode</Label>
-            <div className="grid grid-cols-2 gap-2.5 mt-2">
+            <Label>{t("Execution Mode")}</Label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2">
               {runtimeTypes.map((runtime) => {
                 const IconComponent = runtime.icon;
                 return (
-                  <div
+                  <button
+                    type="button"
+                    aria-pressed={workflowRuntime === runtime.type}
                     key={runtime.type}
                     className={cn(
                       "flex items-center gap-2.5 border rounded-lg p-2 transition-all cursor-pointer",
@@ -288,39 +324,40 @@ export function CreateWorkflowDialog({
                     onMouseEnter={() => setHoveredRuntime(runtime.type)}
                     onMouseLeave={() => setHoveredRuntime(null)}
                   >
-                    <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10">
                       <IconComponent className="h-4 w-4 text-primary" />
-                    </div>
-                    <h3 className="font-medium text-sm truncate">
-                      {runtime.title}
-                    </h3>
-                  </div>
+                    </span>
+                    <span className="font-medium text-sm text-left">
+                      {t(runtime.title)}
+                    </span>
+                  </button>
                 );
               })}
             </div>
             <p className="text-xs text-muted-foreground mt-2 min-h-4">
-              {runtimeCaption}
+              {runtimeCaption && t(runtimeCaption)}
             </p>
           </div>
           {unconfirmed && (
             <p role="alert">
-              We couldn't confirm creation. Check your workflows before trying
-              again.
+              {t(
+                "We couldn't confirm creation. Check your workflows before trying again.",
+              )}
             </p>
           )}
           {nodeTypesError ? (
             <div role="alert">
-              Workflow node types could not be loaded.
+              {t("Workflow node types could not be loaded.")}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => void mutateNodeTypes()}
               >
-                Retry
+                {t("Retry")}
               </Button>
             </div>
           ) : isNodeTypesLoading ? (
-            <p role="status">Loading workflow node types...</p>
+            <p role="status">{t("Loading workflow node types...")}</p>
           ) : null}
           <Button
             type="submit"
@@ -332,7 +369,7 @@ export function CreateWorkflowDialog({
               !!nodeTypesError
             }
           >
-            {isSubmitting ? "Creating..." : "Create Workflow"}
+            {t(isSubmitting ? "Creating..." : "Create Workflow")}
           </Button>
         </form>
       </DialogContent>

@@ -36,6 +36,7 @@ import {
   readBookingRouteQuery,
   type BookingTab,
 } from "@savia/tenant-host/bookings-route";
+import { timeZoneCity } from "./booking-time-zone";
 import { bookingMessages } from "./booking-messages";
 import { bookingOrganizationPickerHref } from "./booking-organization-link";
 import { BookingSignInRecovery } from "./booking-sign-in-recovery";
@@ -1082,7 +1083,7 @@ function BookingWorkspace({
     );
 
   return (
-    <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 md:px-6">
+    <main className="mx-auto grid w-full max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 px-1 py-5 md:gap-6 md:px-6 md:py-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -1094,7 +1095,7 @@ function BookingWorkspace({
         </div>
         {publicReady && bootstrap.publicUrl && bootstrap.canManage && (
           <a
-            className="text-sm font-medium underline underline-offset-4"
+            className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4"
             href={bootstrap.publicUrl}
             target="_blank"
             rel="noreferrer"
@@ -1166,7 +1167,7 @@ function BookingWorkspace({
           <p className="text-sm text-muted-foreground">
             {t(
               "Edit weekly hours and date-specific exceptions. Times use %{timeZone}.",
-              { timeZone: tZone },
+              { timeZone: timeZoneCity(tZone, locale) },
             )}
           </p>
           <Button type="button" onClick={() => openTab("availability")}>
@@ -1199,7 +1200,7 @@ function BookingWorkspace({
             <p className="mt-1 text-sm text-muted-foreground">
               {t(
                 "Edit weekly hours and date-specific exceptions. Times use %{timeZone}.",
-                { timeZone: tZone },
+                { timeZone: timeZoneCity(tZone, locale) },
               )}
             </p>
           </div>
@@ -1460,7 +1461,7 @@ function BookingWorkspace({
                   </ResponsiveActionButton>
                 )}
                 <Link
-                  className="self-center text-sm underline underline-offset-4"
+                  className="inline-flex min-h-11 items-center self-center text-sm underline underline-offset-4"
                   to="/my-integrations?tab=connections"
                 >
                   {t("Choose calendar")}
@@ -1634,7 +1635,7 @@ function BookingWorkspace({
             </p>
           ) : (
             <div className="reservation-list min-w-0 rounded-lg border">
-              <Table stackOnMobile className="md:min-w-[54rem]">
+              <Table stackOnMobile>
                 <TableHeader className="bg-muted/60">
                   <TableRow>
                     {[
@@ -1723,7 +1724,15 @@ function BookingWorkspace({
                               : undefined
                           }
                         >
-                          {reservation.deliveryStatus}
+                          {reservation.deliveryStatus === "sent"
+                            ? t("Sent")
+                            : reservation.deliveryStatus === "pending"
+                              ? t("Pending delivery")
+                              : reservation.deliveryStatus === "skipped"
+                                ? t("Not sent")
+                                : reservation.deliveryStatus === "failed"
+                                  ? t("Delivery failed")
+                                  : reservation.deliveryStatus}
                         </span>
                       </TableCell>
                       <TableCell

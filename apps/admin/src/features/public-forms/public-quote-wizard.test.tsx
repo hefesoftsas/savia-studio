@@ -440,9 +440,9 @@ it.each([
     expect(
       await screen.findByLabelText(/Correo electrónico/),
     ).toBeInTheDocument();
-    const captchaMount = await screen.findByLabelText(
-      /Verificación de seguridad/,
-    );
+    const captchaMount = await screen.findByRole("group", {
+      name: "Verificación de seguridad",
+    });
     expect(captchaMount).toBeInTheDocument();
     expect(widget).toMatchObject({
       sitekey: "site-key",
@@ -653,6 +653,48 @@ it("looks up the plate and autofills vehicle fields like the embedded wizard", a
   expect(screen.queryByText("✓ Autocompletado")).not.toBeInTheDocument();
 });
 
+it("accepts edits while leaving the plate field and preserves them when the lookup finishes", async () => {
+  let finishLookup!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finishLookup = resolve;
+      }),
+  );
+  render(
+    <PublicQuoteForm
+      definition={quoteDefinition}
+      endpoint="https://api.test/api/public/forms/quote-token"
+    />,
+  );
+  const plate = await screen.findByLabelText(/Placa/);
+  fireEvent.change(plate, { target: { value: "TESTCAR" } });
+  fireEvent.blur(plate);
+  expect(plate).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Siguiente paso" })).toBeDisabled();
+  const reference = screen.getByLabelText(/Código Reference/);
+  expect(reference).toBeEnabled();
+  expect(
+    screen.getByLabelText(/Código de ciudad de circulación/),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByText("Vehículo nuevo"));
+  fireEvent.change(reference, { target: { value: "456789" } });
+  finishLookup(
+    Response.json({
+      plate: "TESTCAR",
+      referenceCode: "123456",
+      productionYear: 2024,
+    }),
+  );
+  await waitFor(() => expect(plate).toBeEnabled());
+  expect(screen.getByLabelText(/Vehículo nuevo/)).toBeChecked();
+  expect(reference).toHaveValue("456789");
+  expect(screen.getByLabelText(/Año del vehículo/)).toHaveValue(2024);
+  fireEvent.change(plate, { target: { value: "DEMO" } });
+  expect(reference).toHaveValue("456789");
+  expect(screen.getByLabelText(/Año del vehículo/)).toHaveValue(null);
+});
+
 it("auto-triggers the lookup on blur and reports an empty result", async () => {
   fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404 }));
   render(
@@ -816,7 +858,7 @@ it("suggests DANE cities and stores the selected code", async () => {
   );
   expect(await screen.findByText("Bogotá (Bogotá D.C.)")).toBeInTheDocument();
   const city = screen.getByLabelText(/Código de ciudad de circulación/);
-  const suggestion = screen.getByRole("button", { name: /Bogotá/ });
+  const suggestion = screen.getByRole("option", { name: /Bogotá/ });
   act(() => city.focus());
   act(() => suggestion.focus());
   expect(screen.getByRole("listbox")).toBeInTheDocument();
@@ -1096,12 +1138,14 @@ it("navigates city suggestions with the arrow keys and selects the highlighted c
   expect(screen.getByLabelText(/Código de ciudad de circulación/)).toHaveValue(
     "05001",
   );
+  expect(input).toHaveAccessibleDescription("Medellín · Antioquia");
   fireEvent.click(
     screen.getByRole("button", { name: "Limpiar ciudad seleccionada" }),
   );
   expect(screen.getByLabelText(/Código de ciudad de circulación/)).toHaveValue(
     "",
   );
+  expect(screen.queryByText("Medellín · Antioquia")).toBeNull();
 });
 
 it("keeps future unknown fields visible in the final step", async () => {
@@ -1234,10 +1278,7 @@ it("shows example placeholders mirroring the embedded wizard", async () => {
   );
   expect(
     screen.getByLabelText(/Código de ciudad de circulación/),
-  ).toHaveAttribute(
-    "placeholder",
-    "Buscar ciudad (ej. Bogotá, Medellín, Cali)...",
-  );
+  ).toHaveAttribute("placeholder", "Escribe una ciudad");
   expect(screen.getByLabelText(/Valor declarado/)).toHaveAttribute(
     "placeholder",
     "Ej. 50000000",
@@ -1285,10 +1326,7 @@ it("shows example placeholders mirroring the embedded wizard", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Siguiente paso/ }));
   expect(
     await screen.findByLabelText(/Código de ciudad de residencia/),
-  ).toHaveAttribute(
-    "placeholder",
-    "Buscar ciudad (ej. Bogotá, Medellín, Cali)...",
-  );
+  ).toHaveAttribute("placeholder", "Escribe una ciudad");
   expect(screen.getByLabelText(/Dirección/)).toHaveAttribute(
     "placeholder",
     "Ej. Calle 1 # 2-3",
@@ -1413,4 +1451,32 @@ it("keeps field names and step controls across locales with Spanish by default",
   // Business content preserved, field names intact.
   expect(screen.getByLabelText(/Placa/)).toHaveValue("TESTCAR");
   expect(widget?.language).toBe("en");
+});
+
+it("returns focus to the step indicator after navigation on a phone", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true })),
+  );
+  render(
+    <PublicQuoteForm
+      definition={{ ...quoteDefinition, fields: [] }}
+      endpoint="https://api.test/api/public/forms/quote-token"
+    />,
+  );
+  const steps = screen.getByRole("list");
+  expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
+    "Vehículo",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Siguiente paso" }));
+  await waitFor(() => expect(steps).toHaveFocus());
+  expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
+    "Solicitante y conductor",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Anterior" }));
+  await waitFor(() =>
+    expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
+      "Vehículo",
+    ),
+  );
 });
