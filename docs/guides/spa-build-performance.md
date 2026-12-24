@@ -9,6 +9,14 @@ colors, nested styles, SVG overrides, fragment ID isolation and forwarded refs.
 Unknown future package formats fall back to the original module. Catalog-wide
 round-trip tests check every installed icon and variant against the source data.
 
+The configurable brand picker packs large SVG definitions with lossless
+DEFLATE when this reduces the size of the module. A selected icon uses the
+browser's decompression stream during its existing dynamic import. This does
+not add a separate network request. Directly imported provider logos and
+small icons keep their synchronous representation. The catalog size check
+includes every icon, even when an installation keeps an older workspace
+module available alongside the latest release.
+
 Do not combine all dependencies in one catch-all vendor chunk. Optional editors,
 documentation and formatting libraries must remain behind their route imports.
 Manual chunk rules match the resolved package path after the final `/node_modules/`

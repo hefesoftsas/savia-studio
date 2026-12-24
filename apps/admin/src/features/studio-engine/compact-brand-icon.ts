@@ -17,6 +17,17 @@ export type CompactBrandIconProps = SVGProps<SVGSVGElement> & {
   variant?: string;
 };
 
+/** Decode only build-time icon data from the optional, same-origin catalog. */
+export async function decodeBrandIcon(
+  encoded: string,
+): Promise<Parameters<typeof unpackBrandIcon>[0]> {
+  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  const stream = new Response(bytes).body!.pipeThrough(
+    new DecompressionStream("deflate"),
+  );
+  return new Response(stream).json();
+}
+
 export function createBrandIconComponent(
   displayName: string,
   data: CompactBrandIconConfig | Parameters<typeof unpackBrandIcon>[0],

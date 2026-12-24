@@ -4,10 +4,12 @@ import type { SvgIconProps } from "@thesvg/react";
 
 type ThesvgIconComponent = ComponentType<SvgIconProps>;
 
-const thesvgIconLoaders = import.meta.glob<{ default: ThesvgIconComponent }>([
-  "@thesvg-icon-dist/*.js",
-  "!@thesvg-icon-dist/index.js",
-]);
+// Only these on-demand imports can await decoding. Direct provider logos
+// stay synchronous, including those rendered on the first screen.
+const thesvgIconLoaders = import.meta.glob<{ default: ThesvgIconComponent }>(
+  ["@thesvg-icon-dist/*.js", "!@thesvg-icon-dist/index.js"],
+  { query: "?savia-configurable-brand" },
+);
 
 const loaderByIconId = new Map<
   string,

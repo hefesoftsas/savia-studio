@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { decodeBrandIcon } from "../src/features/studio-engine/compact-brand-icon";
 import {
   packBrandIcon,
   unpackBrandIcon,
@@ -27,6 +29,7 @@ it("round-trips every installed icon variant without changing SVG data", () => {
   );
   let sourceBytes = 0;
   let compactBytes = 0;
+  let catalogBytes = 0;
 
   for (const file of files) {
     const source = readFileSync(join(catalogDirectory, file), "utf8");
@@ -50,8 +53,45 @@ it("round-trips every installed icon variant without changing SVG data", () => {
       typeof transformed === "string" ? transformed : transformed?.code;
     expect(code, file).toBeTruthy();
     compactBytes += Buffer.byteLength(code ?? "");
+    const lazy = plugin.transform?.call(
+      {} as never,
+      source,
+      join(catalogDirectory, file) + "?savia-configurable-brand",
+    );
+    const catalogCode = typeof lazy === "string" ? lazy : lazy?.code;
+    expect(catalogCode, file).toBeTruthy();
+    catalogBytes += Buffer.byteLength(catalogCode ?? "");
   }
   expect(compactBytes).toBeLessThan(sourceBytes);
+  expect(catalogBytes).toBeLessThan(compactBytes - 6_500_000);
+});
+
+it("decodes large lazy icons without delaying direct imports", async () => {
+  const plugin = compactBrandIcons();
+  const variants = {
+    default: {
+      childNodes: [
+        { type: "title", props: {}, children: ["Información · 日本語"] },
+        { type: "path", props: { d: "M0 0 L1 1 ".repeat(200) }, children: [] },
+      ],
+    },
+  };
+  const source = `const _variants = ${JSON.stringify(variants)};\n\nExample.displayName = 'Example';`;
+  const transform = (query: string) => {
+    const result = plugin.transform?.call(
+      {} as never,
+      source,
+      "/repo/node_modules/@thesvg/react/dist/example.js" + query,
+    );
+    return typeof result === "string" ? result : result?.code;
+  };
+  const encoded = transform("?savia-configurable-brand")?.match(
+    /await decodeBrandIcon\("([^"]+)"\)/,
+  )?.[1];
+  expect(encoded).toBeTruthy();
+  const config = unpackBrandIcon(await decodeBrandIcon(encoded!));
+  expect(expandBrandIconVariants(config)).toEqual(variants);
+  expect(transform("")).not.toContain("await");
 });
 
 it("omits empty child lists and only trailing optional variant values", () => {

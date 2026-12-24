@@ -1,6 +1,7 @@
 import { packBrandIcon } from "../src/features/studio-engine/compact-brand-icon-data.ts";
 import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 export type BrandIconNode = {
   type: string;
@@ -209,6 +210,17 @@ export function compactBrandIcons(
       const config = JSON.stringify(
         packBrandIcon({ ...compacted, namespaceIds }),
       );
+      // Large path strings account for most of the optional catalog. Keep
+      // each icon in its own lazy module, without a separate asset request.
+      if (id.includes("?savia-configurable-brand") && config.length >= 1536) {
+        const encoded = deflateSync(config, { level: 9 }).toString("base64");
+        if (encoded.length + 128 < config.length) {
+          return {
+            code: `import { createBrandIconComponent, decodeBrandIcon } from ${JSON.stringify(rendererPath)};\nexport default createBrandIconComponent(${JSON.stringify(name)}, await decodeBrandIcon(${JSON.stringify(encoded)}));`,
+            map: null,
+          };
+        }
+      }
       return {
         code: `import { createBrandIconComponent } from ${JSON.stringify(rendererPath)};\nexport default createBrandIconComponent(${JSON.stringify(name)}, ${config});`,
         map: null,
