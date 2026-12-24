@@ -704,6 +704,158 @@ it("reconciles exactly one committed restore if its reply was lost", async () =>
   session.dispose();
 });
 
+it.each([{ restoreVersion: 2 }, { revisionOrigin: "visual" as const }])(
+  "confirms a lost %j reply on a later flush without replaying it",
+  async (source) => {
+    const save = vi.fn().mockRejectedValue(new Error("Response lost"));
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockRejectedValueOnce(new Error("Still offline"))
+      .mockResolvedValue({ ...draft("replacement"), version: 8 });
+    const reconciled = vi.fn();
+    const notify = vi.fn();
+    const session = new PluginProjectSession(
+      7,
+      draft("head"),
+      save,
+      vi.fn(),
+      notify,
+      read,
+      reconciled,
+    );
+    await expect(
+      session.commitRevision(
+        draft("head").files,
+        draft("replacement").files,
+        source,
+      ),
+    ).rejects.toThrow("Response lost");
+    expect(session.isSaved).toBe(false);
+    await expect(session.flush()).rejects.toThrow();
+    expect(session.isSaved).toBe(false);
+    expect(session.savedVersion).toBe(7);
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ state: "error" }),
+    );
+    expect(reconciled).not.toHaveBeenCalled();
+    await session.flush();
+    expect(session.savedVersion).toBe(8);
+    expect(session.isSaved).toBe(true);
+    expect(reconciled).toHaveBeenCalledWith(
+      expect.objectContaining({
+        version: 8,
+        files: draft("replacement").files,
+        pendingProposal: null,
+      }),
+    );
+    await session.flush();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(reconciled).toHaveBeenCalledTimes(1);
+    session.dispose();
+  },
+);
+
+it("preserves newer edits and advances their base after confirming a lost revision", async () => {
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Lost"))
+    .mockResolvedValueOnce({ version: 9 });
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({ ...draft("replacement"), version: 8 });
+  const reconciled = vi.fn();
+  const session = new PluginProjectSession(
+    7,
+    draft("head"),
+    save,
+    vi.fn(),
+    vi.fn(),
+    read,
+    reconciled,
+  );
+  await expect(
+    session.commitRevision(draft("head").files, draft("replacement").files, {
+      restoreVersion: 2,
+    }),
+  ).rejects.toThrow("Lost");
+  session.update(draft("typed after failure"));
+  await session.flush();
+  expect(reconciled).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1][0]).toEqual({
+    ...draft("typed after failure"),
+    version: 8,
+  });
+  expect(session.savedVersion).toBe(9);
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+});
+
+it("checks the full project before accepting a late revision and reports concurrent changes", async () => {
+  const save = vi.fn().mockRejectedValue(new Error("Lost"));
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({
+      ...draft("replacement"),
+      provider: "companion-runner",
+      version: 8,
+    });
+  const reconciled = vi.fn();
+  const session = new PluginProjectSession(
+    7,
+    draft("head"),
+    save,
+    vi.fn(),
+    vi.fn(),
+    read,
+    reconciled,
+  );
+  await expect(
+    session.commitRevision(draft("head").files, draft("replacement").files, {
+      restoreVersion: 2,
+    }),
+  ).rejects.toThrow("Lost");
+  await expect(session.flush()).rejects.toMatchObject({ status: 409 });
+  expect(session.savedVersion).toBe(7);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(reconciled).not.toHaveBeenCalled();
+  session.dispose();
+});
+
+it("does not replay a replacement when the original draft is still on the server", async () => {
+  const save = vi.fn().mockRejectedValue(new Error("Lost"));
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({ ...draft("head"), version: 7 });
+  const reconciled = vi.fn();
+  const session = new PluginProjectSession(
+    7,
+    draft("head"),
+    save,
+    vi.fn(),
+    vi.fn(),
+    read,
+    reconciled,
+  );
+  await expect(
+    session.commitRevision(draft("head").files, draft("replacement").files, {
+      revisionOrigin: "runner",
+    }),
+  ).rejects.toThrow("Lost");
+  await session.flush();
+  expect(session.savedVersion).toBe(7);
+  expect(session.isSaved).toBe(true);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(reconciled).not.toHaveBeenCalled();
+  session.dispose();
+});
+
 it("keeps the existing draft after a rejected restore and stops on concurrent edits", async () => {
   const save = vi
     .fn()

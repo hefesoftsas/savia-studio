@@ -24,6 +24,7 @@ vi.mock("@/features/assistant/assistant-context", () => ({
 vi.mock("../plugin-ide", () => ({
   default: ({
     initialFiles,
+    revisions,
     initialInstalledEditorExtensions,
     onDraftChange,
     onRemoveInstalledEditorExtension,
@@ -55,6 +56,20 @@ vi.mock("../plugin-ide", () => ({
             })
           }
         />
+        <button
+          type="button"
+          onClick={() => {
+            void revisions
+              .commit(
+                initialFiles,
+                { ...initialFiles, "entry.tsx": "restored" },
+                { restoreVersion: 1 },
+              )
+              .catch(() => {});
+          }}
+        >
+          Restore draft
+        </button>
         {references?.length > 0 && (
           <button
             type="button"
@@ -1463,6 +1478,47 @@ it("keeps an open project workspace mounted after a same-principal profile refre
 
   expect(close).not.toHaveBeenCalled();
   expect(screen.getByLabelText("source")).toHaveValue("unsaved source");
+});
+
+it("shows the confirmed replacement in the editor after retrying a lost response and read", async () => {
+  let reads = 0;
+  let writes = 0;
+  const transport = async (path: string, init?: RequestInit) => {
+    if (path === "/api/plugin-projects")
+      return Response.json({
+        data: [{ id, label: "Draft", updatedAt: "today" }],
+      });
+    if (path.endsWith("/registry")) return Response.json({ canPublish: false });
+    if (!path.endsWith(id)) return Response.json({ data: [] });
+    if (init?.method === "PUT") {
+      writes++;
+      return Response.json({ error: "Response lost" }, { status: 503 });
+    }
+    reads++;
+    if (reads === 2)
+      return Response.json({ error: "Offline" }, { status: 503 });
+    return Response.json({
+      data: {
+        id,
+        history: [],
+        version: reads === 1 ? 7 : 8,
+        files: reads === 1 ? files : { ...files, "entry.tsx": "restored" },
+      },
+    });
+  };
+  setStudioRuntime({ embedded: true, tenantId: 1, pluginTransport: transport });
+  render(<Workspace tenantId={1} onClose={vi.fn()} onPublished={vi.fn()} />);
+  fireEvent.click(await screen.findByText("Draft"));
+  fireEvent.click(await screen.findByText("Restore draft"));
+  const retry = await screen.findByRole("button", { name: "Reintentar" });
+  expect(screen.getByLabelText("source")).toHaveValue("original");
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(screen.getByLabelText("source")).toHaveValue("restored"),
+  );
+  expect(screen.getByTestId("save-status")).toHaveTextContent("Guardado");
+  expect(reads).toBe(3);
+  expect(writes).toBe(1);
 });
 
 it("keeps saved source accessible when a stored proposal belongs to another base", async () => {

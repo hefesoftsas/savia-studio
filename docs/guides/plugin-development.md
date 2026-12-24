@@ -411,6 +411,10 @@ history and the catalog unchanged.
 first, then records the selected source as a new revision. Later revisions,
 the current conversation, provider and editor settings remain available.
 The confirmation warns when a pending proposal will be discarded.
+If a connection drops while applying or restoring a revision, choose **Retry**.
+Studio checks the saved version and its contents before making another write.
+When the server already accepted the change, Studio shows that version without
+repeating the operation. Edits made during the interruption are kept.
 If someone saved in another tab, your draft stays open. Save a copy to
 keep your own work. When the previous draft had already been saved,
 **Reopen latest save** opens the newest server version.

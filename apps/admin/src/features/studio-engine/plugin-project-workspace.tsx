@@ -331,6 +331,17 @@ export default function PluginProjectWorkspace({
         savedFiles = data.files;
         return data;
       },
+      (confirmed) => {
+        assertCurrent();
+        const { version, ...draft } = confirmed;
+        latest.current = draft;
+        setProject((open) =>
+          open?.id === value.id
+            ? { ...open, ...draft, version, proposalFiles: undefined }
+            : open,
+        );
+        setError("");
+      },
     );
     session.current = current;
     function assertCurrent() {
