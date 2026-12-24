@@ -890,7 +890,12 @@ Bulk disable and delete also recheck enabled extensions and solutions before com
 
 If someone uploads an additional release during an all-versions deletion or replaces a selected release while deletion is pending, Savia keeps the current workspace artifacts. Reload the plugin list to review the current versions before retrying.
 
-Bulk actions accept up to 200 plugins. In larger workspaces, filter the inventory or select up to 200 plugins manually. Select all and delete all are available when their full selection fits in one request.
+Bulk actions accept up to 200 plugins. In larger workspaces, filter the inventory or select up to 200 plugins manually. **Delete all** appears only at the end of the unfiltered inventory with no selection. Select all and delete all are available when their full selection fits in one request.
+
+Choose **Updates** to see installed plugins with a newer package. **Update**
+installs the latest version of an active plugin. **Update and enable** makes
+the activation of an inactive plugin explicit. When the final update completes,
+choose **View all plugins** to return to the inventory.
 
 ## Tenant MCP server presets
 

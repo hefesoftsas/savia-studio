@@ -824,6 +824,14 @@ function PluginCatalog({
   }
 
   const updateCount = grouped.filter(({ latest }) => hasUpdate(latest)).length;
+  const updatesComplete =
+    statusFilter === "updates" &&
+    updateCount === 0 &&
+    !query.trim() &&
+    !analyticsOnly &&
+    !needsInventoryRefresh &&
+    !error;
+  const EmptyIcon = updatesComplete ? Check : Search;
   const filterCount = Number(analyticsOnly) + Number(statusFilter !== "all");
 
   function resetFilters() {
@@ -1134,54 +1142,37 @@ function PluginCatalog({
                 </div>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {validSelectedIds.length > 0 ? (
-                <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={writesBlocked || selectedActiveIds.length === 0}
-                    onClick={() =>
-                      void run(async () => {
-                        await api("/plugin-store/bulk", "POST", {
-                          action: "disable",
-                          ids: selectedActiveIds,
-                        });
-                        setSelectedIds([]);
-                      })
-                    }
-                  >
-                    {bulkT("disableSelected")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    disabled={writesBlocked}
-                    onClick={() => confirmBulkDeletion(selectedGroups)}
-                  >
-                    <Trash2 aria-hidden="true" className="size-4" />
-                    {bulkT("deleteSelected")}
-                  </Button>
-                </>
-              ) : (
+            {validSelectedIds.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="text-destructive hover:text-destructive"
-                  disabled={writesBlocked || exceedsBulkLimit}
-                  aria-describedby={
-                    exceedsBulkLimit ? selectionLimitId : undefined
+                  disabled={writesBlocked || selectedActiveIds.length === 0}
+                  onClick={() =>
+                    void run(async () => {
+                      await api("/plugin-store/bulk", "POST", {
+                        action: "disable",
+                        ids: selectedActiveIds,
+                      });
+                      setSelectedIds([]);
+                    })
                   }
-                  onClick={() => confirmBulkDeletion(grouped)}
+                >
+                  {bulkT("disableSelected")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={writesBlocked}
+                  onClick={() => confirmBulkDeletion(selectedGroups)}
                 >
                   <Trash2 aria-hidden="true" className="size-4" />
-                  {bulkT("deleteAll")}
+                  {bulkT("deleteSelected")}
                 </Button>
-              )}
-            </div>
+              </div>
+            ) : null}
             {exceedsBulkLimit ? (
               <p
                 id={selectionLimitId}
@@ -1250,13 +1241,15 @@ function PluginCatalog({
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
             <span className="flex size-11 items-center justify-center rounded-full bg-muted">
-              <Search
+              <EmptyIcon
                 aria-hidden="true"
                 className="size-5 text-muted-foreground"
               />
             </span>
-            <p className="text-sm font-medium text-foreground">
-              {t("No hay coincidencias para esta búsqueda.")}
+            <p className="text-sm font-medium text-foreground" role="status">
+              {updatesComplete
+                ? settingsT("No hay actualizaciones pendientes.")
+                : t("No hay coincidencias para esta búsqueda.")}
             </p>
             <Button
               type="button"
@@ -1265,7 +1258,9 @@ function PluginCatalog({
               className="mt-2"
               onClick={clearFilters}
             >
-              {t("Limpiar búsqueda y filtros")}
+              {updatesComplete
+                ? settingsT("Ver todos los plugins")
+                : t("Limpiar búsqueda y filtros")}
             </Button>
           </div>
         ) : (
@@ -1683,6 +1678,25 @@ function PluginCatalog({
             })}
           </div>
         )}
+        {!loading &&
+        grouped.length > 0 &&
+        !isFiltering &&
+        validSelectedIds.length === 0 ? (
+          <div className="flex justify-end border-t px-3 py-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 text-destructive hover:text-destructive"
+              disabled={writesBlocked || exceedsBulkLimit}
+              aria-describedby={exceedsBulkLimit ? selectionLimitId : undefined}
+              onClick={() => confirmBulkDeletion(grouped)}
+            >
+              <Trash2 aria-hidden="true" className="size-4" />
+              {bulkT("deleteAll")}
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <PluginRegistry

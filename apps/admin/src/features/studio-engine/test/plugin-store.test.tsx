@@ -469,6 +469,7 @@ it("updates an installed plugin when a newer ZIP is available", async () => {
   expect(updates).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(updates);
   expect(updates).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "Eliminar todos" })).toBeNull();
   const action = screen.getByRole("button", { name: "Actualizar Demo" });
   expect(action).toHaveTextContent("Actualizar");
   fireEvent.click(action);
@@ -480,6 +481,13 @@ it("updates an installed plugin when a newer ZIP is available", async () => {
       screen.queryByRole("button", { name: "Actualizar Demo" }),
     ).not.toBeInTheDocument(),
   );
+  expect(
+    await screen.findByText("No hay actualizaciones pendientes."),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Ver todos los plugins" }),
+  );
+  expect(screen.getByRole("button", { name: "Eliminar todos" })).toBeEnabled();
 });
 
 it("muestra el estado vacío del store", async () => {
