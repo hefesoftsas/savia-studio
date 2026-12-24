@@ -23,6 +23,12 @@ import {
   type PublicAgentStatus,
 } from "./public-agent-contract";
 import { publicAgentMessages } from "./public-agent-messages";
+import {
+  parseTrialPrivateStatus,
+  trialAgentStatusSchema,
+  trialQuoteResultSchema,
+} from "./public-quote-trial-contract";
+import { trialMessages } from "./public-quote-trial-messages";
 import "./public-agent-authorization.css";
 
 type AuthorizationRequest = {
@@ -62,6 +68,7 @@ async function post(endpoint: string, body: unknown, signal: AbortSignal) {
 export function usePublicAgentAuthorization(
   endpoint: string,
   setSubmissionRetryAt: PublicSubmissionController["setSubmissionRetryAt"],
+  previewTrial = false,
 ) {
   const request = useRef<AuthorizationRequest | null>(null);
   const privateSubmission = useRef<string | null>(null);
@@ -224,8 +231,31 @@ export function usePublicAgentAuthorization(
           )
             throw new Error("Missing private receipt");
           const result = submissionReceiptSchema.parse(data.receipt);
+          if (previewTrial) trialQuoteResultSchema.parse(result.result);
           if (generation.current === current) setReceipt(result);
           return status;
+        }
+        if (previewTrial) {
+          const trial = parseTrialPrivateStatus(data);
+          if (trial.state === "failed") return { state: "failed" };
+          if (trial.state === "ready") return { state: "ready" };
+          if (trial.state === "complete" && trial.receipt)
+            return {
+              state: "complete",
+              prices: trial.receipt.result.quotes.map((quote) => ({
+                provider: quote.provider,
+                product: quote.product,
+                premium: quote.premiumTotal,
+                currency: quote.currency,
+              })),
+              unavailable: trial.receipt.result.unavailable,
+            };
+          if (
+            trial.state === "pending" ||
+            (trial.state === undefined && trial.items)
+          )
+            return { state: "processing" };
+          throw new Error("Invalid trial receipt");
         }
         const parsed = publicAgentPrivateStatusSchema.safeParse(data);
         if (!parsed.success) throw new Error("Invalid private receipt");
@@ -266,7 +296,9 @@ export function usePublicAgentAuthorization(
         return;
       }
       if (!response.ok) throw new Error("Status unavailable");
-      const parsed = publicAgentStatusSchema.safeParse(response.data);
+      const parsed = previewTrial
+        ? trialAgentStatusSchema.safeParse(response.data)
+        : publicAgentStatusSchema.safeParse(response.data);
       if (!parsed.success || (cancel && parsed.data.state !== "cancelled"))
         throw new Error("Invalid status");
       if (generation.current === current) setStatus(parsed.data);
@@ -303,6 +335,7 @@ export function PublicAgentAuthorizationPanel({
   onViewReceipt,
   onCancel,
   onBack,
+  previewTrial = false,
 }: {
   authorization: PublicAgentAuthorization;
   status: PublicAgentStatus;
@@ -312,8 +345,10 @@ export function PublicAgentAuthorizationPanel({
   onViewReceipt(): void;
   onCancel(): void;
   onBack(): void;
+  previewTrial?: boolean;
 }) {
   const t = useMessages(publicAgentMessages);
+  const trialText = useMessages(trialMessages);
   const locale = useAppLocale();
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -329,7 +364,7 @@ export function PublicAgentAuthorizationPanel({
   const canReturn =
     confirmed && (status.state === "cancelled" || status.state === "failed");
   const copyText = [
-    t("requestText"),
+    previewTrial ? trialText("request") : t("requestText"),
     `${t("service")}: ${authorization.agentUrl}`,
     `${t("mcp")}: ${authorization.agentMcpUrl}`,
     `request_authorized_quote({"authorizationCode":"${authorization.authorizationCode}","consent":true})`,
@@ -391,6 +426,7 @@ export function PublicAgentAuthorizationPanel({
       <h2 id={id} ref={title} tabIndex={-1}>
         {t("title")}
       </h2>
+      {previewTrial && <p>{trialText("handoff")}</p>}
       <p role="status" aria-live="polite">
         {expired && status.state === "ready" ? t("expired") : t(status.state)}
       </p>
@@ -424,6 +460,7 @@ export function PublicAgentAuthorizationPanel({
       {notice && <p role="alert">{t(notice)}</p>}
       {status.state === "complete" && (
         <>
+          {previewTrial && <p>{trialText("resultNotice")}</p>}
           {!!status.prices?.length && (
             <ul className="public-agent-prices">
               {status.prices.map((price, index) => (

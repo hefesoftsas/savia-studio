@@ -14305,11 +14305,9 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                | "ready"
-                | "processing"
-                | "complete"
-                | "cancelled"
-                | "failed";
+                "ready" | "processing" | "complete" | "cancelled" | "failed";
+              /** @enum {boolean} */
+              simulated?: true;
               prices?: {
                 provider: string;
                 product: string;
@@ -14387,11 +14385,9 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                | "ready"
-                | "processing"
-                | "complete"
-                | "cancelled"
-                | "failed";
+                "ready" | "processing" | "complete" | "cancelled" | "failed";
+              /** @enum {boolean} */
+              simulated?: true;
               prices?: {
                 provider: string;
                 product: string;
@@ -14469,11 +14465,9 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                | "ready"
-                | "processing"
-                | "complete"
-                | "cancelled"
-                | "failed";
+                "ready" | "processing" | "complete" | "cancelled" | "failed";
+              /** @enum {boolean} */
+              simulated?: true;
               prices?: {
                 provider: string;
                 product: string;

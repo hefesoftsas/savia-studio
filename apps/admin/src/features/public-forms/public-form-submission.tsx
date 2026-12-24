@@ -107,8 +107,10 @@ export function publicError(status: number) {
 export function usePublicFormSubmission({
   definition,
   endpoint,
+  verificationReady = true,
 }: {
   definition: PublicSubmissionDefinition;
+  verificationReady?: boolean;
   endpoint: string;
 }): PublicSubmissionController {
   const locale = useAppLocale();
@@ -157,6 +159,11 @@ export function usePublicFormSubmission({
 
   useEffect(() => {
     if (receipt || duplicate || failed) return;
+    // A multi-step form must render the widget in a visible container.
+    if (!verificationReady) {
+      setCaptcha("");
+      return;
+    }
     setCaptchaError("");
     if (!retryProof.current) setCaptcha("");
     let active = true;
@@ -208,12 +215,13 @@ export function usePublicFormSubmission({
     void loadCaptcha()
       .then((api) => {
         if (!active || !captchaElement.current) return;
+        const width = captchaElement.current.clientWidth;
         const id = api.render(captchaElement.current, {
           sitekey: definition.siteKey,
           action: "public_submit",
           cData: definition.id,
           language: locale,
-          size: "flexible",
+          size: width > 0 && width < 300 ? "compact" : "flexible",
           callback: (value: string) => {
             if (active && !retryProof.current) {
               setCaptcha(value);
@@ -252,6 +260,7 @@ export function usePublicFormSubmission({
     definition.id,
     definition.siteKey,
     definition.captchaProvider,
+    verificationReady,
     endpoint,
     receipt,
     duplicate,

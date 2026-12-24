@@ -1,3 +1,4 @@
+import { PublicQuoteTrial } from "./public-quote-trial";
 import { intlLocale, useMessages, useAppLocale } from "@/i18n/core";
 import { publicFormsMessages } from "@/i18n/locales/public-forms";
 import { useEffect, useState, type FormEvent } from "react";
@@ -56,6 +57,7 @@ const publicDefinition = z
     title: z.string().min(1),
     description: z.string().optional(),
     kind: z.enum(["record", "quote"]),
+    previewTrial: z.boolean().optional(),
     logoImage: publicFormLogo,
     vehicleLookupEnabled: z.boolean().optional(),
     agentEnabled: z.boolean().optional(),
@@ -187,6 +189,22 @@ export function PublicFormPage({ token }: { token: string }) {
   }, [endpoint, attempt]);
   const definition =
     result && "definition" in result ? result.definition : undefined;
+  if (definition?.kind === "quote" && definition.previewTrial === true) {
+    return (
+      <main className="public-form-page" lang={locale}>
+        <div className="public-form-shell">
+          <PublicQuoteTrial
+            key={token}
+            definition={definition}
+            endpoint={endpoint}
+          />
+          <footer className="public-form-footer">
+            {t("Formulario compartido mediante Savia.")}
+          </footer>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="public-form-page" lang={locale}>
       <div className="public-form-shell">

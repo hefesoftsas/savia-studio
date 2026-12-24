@@ -1,0 +1,209 @@
+.public-trial {
+  display: grid;
+  gap: 1rem;
+  margin: 1rem auto 0;
+  text-align: start;
+  min-width: 0;
+}
+.public-trial-heading,
+.public-trial-card {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+}
+.public-trial-heading h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.public-trial-heading p,
+.public-trial-card p {
+  line-height: 1.55;
+}
+.public-trial-badge {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  color: var(--foreground);
+  background: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.public-trial-guide {
+  justify-self: start;
+}
+.public-trial-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  padding: 0;
+  list-style: none;
+}
+.public-trial-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.public-trial-steps li span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--muted);
+  font-weight: 700;
+}
+.public-trial-steps li[aria-current="step"] {
+  color: var(--foreground);
+  border-color: var(--primary);
+  font-weight: 700;
+}
+.public-trial-steps li[aria-current="step"] span {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+.public-trial-card {
+  padding: clamp(1rem, 4vw, 1.75rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--background);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 5%);
+}
+.public-trial-card h2 {
+  font-size: clamp(1.3rem, 4vw, 1.7rem);
+  font-weight: 650;
+}
+.public-trial-progress {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.public-trial-options,
+.public-trial-verification {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.public-trial-options {
+  display: grid;
+  gap: 0.5rem;
+}
+.public-trial-options legend {
+  margin-bottom: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.public-trial-options label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  cursor: pointer;
+}
+.public-trial-options label[data-selected="true"] {
+  border-color: var(--primary);
+  background: var(--muted);
+  font-weight: 650;
+}
+.public-trial-options input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--primary);
+  flex: none;
+}
+.public-trial-options label:focus-within,
+.public-trial button:focus-visible,
+.public-trial h2:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.public-trial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  justify-content: space-between;
+}
+.public-trial-actions button,
+.public-trial-card > button {
+  min-height: 2.75rem;
+  height: auto;
+  white-space: normal;
+}
+.public-trial-actions button {
+  flex: 1 1 9rem;
+}
+.public-trial-prices {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0;
+  list-style: none;
+}
+.public-trial-prices li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+}
+.public-trial-prices li div {
+  display: grid;
+  gap: 0.25rem;
+}
+.public-trial-prices li span {
+  color: var(--muted-foreground);
+}
+@media (max-width: 420px) {
+  .public-trial-steps li {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+@media (max-width: 480px) {
+  .public-trial {
+    gap: 0.75rem;
+    margin-top: 0;
+  }
+  .public-trial-heading {
+    gap: 0.5rem;
+  }
+  .public-trial-steps li {
+    padding: 0.375rem;
+  }
+  .public-trial-card {
+    gap: 0.75rem;
+    padding: 0.8rem;
+  }
+  .public-trial-actions button:first-child:not(:only-child) {
+    flex: 0 1 6rem;
+  }
+  .public-trial-actions button:last-child {
+    flex-basis: 10rem;
+  }
+}
+@media (min-width: 640px) {
+  .public-trial-steps {
+    gap: 0.75rem;
+  }
+  .public-trial-steps li {
+    padding: 0.75rem;
+    gap: 0.625rem;
+    font-size: 0.9375rem;
+  }
+}
