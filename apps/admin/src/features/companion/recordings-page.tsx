@@ -1,6 +1,14 @@
 import { useSearchParams } from "react-router-dom";
 import { RecordingSessions, TRANSCRIPT_LANGUAGES } from "./recording-sessions";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AudioLines,
   ChevronDown,
@@ -39,6 +47,11 @@ import {
 
 import { RecordingSummaryProvider } from "./recording-summary-provider";
 import { RecordingUpload } from "./recording-upload";
+import { MeetingMode } from "./meeting-mode";
+import { createMeetingSlot, type MeetingSlot } from "./meeting-host";
+import { MeetingRoom } from "./meeting-room";
+import { CompanionSessionsClient } from "./sessions-client";
+import { meetingMessages } from "@/i18n/locales/meeting";
 import { RecordingCapture } from "./recording-capture";
 import { TranscriptReview } from "./transcript-review";
 import {
@@ -71,8 +84,11 @@ function transcriptLanguageName(code: string, locale: string) {
   }
 }
 
+type RecordingServices = Pick<AppServices, "apiClient"> & {
+  meetingSlot?: MeetingSlot;
+};
 export function CompanionRecordingsPage(props: {
-  services?: Pick<AppServices, "apiClient">;
+  services?: RecordingServices;
   client?: CompanionRecordingsClient;
 }) {
   return props.services ? (
@@ -83,48 +99,137 @@ export function CompanionRecordingsPage(props: {
 }
 
 function RecordingsTabs(props: {
-  services?: Pick<AppServices, "apiClient">;
+  services?: RecordingServices;
+  client?: CompanionRecordingsClient;
+}) {
+  const generation = useSessionGeneration();
+  const paused = useSessionReadsPaused();
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  useEffect(() => {
+    const change = () => setWorkspaceRevision((value) => value + 1);
+    window.addEventListener("savia:active-tenant-changed", change);
+    return () =>
+      window.removeEventListener("savia:active-tenant-changed", change);
+  }, []);
+  if (paused || !props.services) return null;
+  return (
+    <ScopedTabs
+      key={generation + ":" + workspaceRevision}
+      services={props.services}
+      client={props.client}
+    />
+  );
+}
+function ScopedTabs({
+  services,
+  client,
+}: {
+  services: RecordingServices;
   client?: CompanionRecordingsClient;
 }) {
   const t = useMessages(companionMessages);
+  const m = useMessages(meetingMessages);
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "sessions" ? "sessions" : "files";
-  const setTab = (value: string) =>
+  const [fallbackSlot] = useState(createMeetingSlot);
+  const slot = services.meetingSlot ?? fallbackSlot;
+  const attached = useSyncExternalStore(
+    slot.subscribe,
+    slot.snapshot,
+    slot.snapshot,
+  );
+  const candidate = useMemo(
+    () => new MeetingRoom(new CompanionSessionsClient(services.apiClient)),
+    [services.apiClient],
+  );
+  const room = attached?.room ?? candidate;
+  const activeId = useSyncExternalStore(
+    room.subscribe,
+    room.activeId,
+    room.activeId,
+  );
+  useEffect(
+    () => () => {
+      fallbackSlot.clear();
+    },
+    [fallbackSlot],
+  );
+  const rawTab = params.get("tab");
+  const tab = rawTab === "sessions" || rawTab === "meeting" ? rawTab : "files";
+  const setTab = (value: string, id?: string) =>
     setParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set("tab", value);
+      if (id) next.set("session", id);
+      else next.delete("session");
       return next;
     });
-  if (!props.services) return <AudioFilesPage {...props} />;
+  const selected = params.get("session");
+  const requestId =
+    selected && /^[a-f0-9-]{36}$/i.test(selected) ? selected : undefined;
   return (
     <>
       <nav
-        className="mx-auto flex max-w-6xl flex-wrap gap-2 border-b px-4 pt-6 md:px-8"
+        className="recording-tabs mx-auto flex w-full max-w-6xl gap-1 border-b px-4 pt-5 md:px-8"
         aria-label={t("Recordings")}
       >
-        <Button
-          variant={tab === "files" ? "secondary" : "ghost"}
-          aria-pressed={tab === "files"}
-          onClick={() => {
-            if (tab !== "files") setTab("files");
-          }}
-        >
-          {t("Audio files")}
-        </Button>
-        <Button
-          variant={tab === "sessions" ? "secondary" : "ghost"}
-          aria-pressed={tab === "sessions"}
-          onClick={() => {
-            if (tab !== "sessions") setTab("sessions");
-          }}
-        >
-          {t("Recording sessions")}
-        </Button>
+        {(["files", "meeting", "sessions"] as const).map((item) => (
+          <Button
+            key={item}
+            aria-label={
+              item === "files"
+                ? t("Audio files")
+                : item === "sessions"
+                  ? t("Recording sessions")
+                  : m("meeting")
+            }
+            variant={item === tab ? "secondary" : "ghost"}
+            aria-pressed={item === tab}
+            onClick={() => {
+              if (item !== tab) setTab(item);
+            }}
+          >
+            {item === "meeting" && (
+              <AudioLines aria-hidden className="size-4" />
+            )}
+            {item === "meeting" ? (
+              m("meeting")
+            ) : (
+              <>
+                <span className="recording-tabs-long">
+                  {item === "files"
+                    ? t("Audio files")
+                    : t("Recording sessions")}
+                </span>
+                <span className="recording-tabs-short">
+                  {m(item === "files" ? "filesShort" : "sessionsShort")}
+                </span>
+              </>
+            )}
+            {item === "meeting" && activeId && (
+              <span
+                className="size-2 rounded-full bg-destructive"
+                aria-label={t("Recording")}
+              />
+            )}
+          </Button>
+        ))}
       </nav>
       {tab === "files" ? (
-        <AudioFilesPage {...props} />
+        <AudioFilesPage
+          services={services}
+          client={client}
+          meetingActive={Boolean(activeId)}
+        />
+      ) : tab === "meeting" ? (
+        <MeetingMode room={room} slot={slot} go={setTab} />
       ) : (
-        <RecordingSessions api={props.services.apiClient} />
+        <RecordingSessions
+          api={services.apiClient}
+          requestId={requestId}
+          onSessionChange={(id) => setTab("sessions", id)}
+          activeId={activeId}
+          onReturnToMeeting={() => setTab("meeting")}
+        />
       )}
     </>
   );
@@ -136,8 +241,10 @@ function RecordingsTabs(props: {
 function AudioFilesPage({
   services,
   client: supplied,
+  meetingActive,
 }: {
-  services?: Pick<AppServices, "apiClient">;
+  meetingActive?: boolean;
+  services?: RecordingServices;
   client?: CompanionRecordingsClient;
 }) {
   const client = useMemo(
@@ -156,11 +263,19 @@ function AudioFilesPage({
     <AudioFilesLibrary
       key={`${sessionGeneration}:${clientScope.generation}`}
       client={client}
+      meetingActive={meetingActive}
     />
   );
 }
 
-function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
+function AudioFilesLibrary({
+  client,
+  meetingActive,
+}: {
+  client: CompanionRecordingsClient;
+  meetingActive?: boolean;
+}) {
+  const m = useMessages(meetingMessages);
   const t = useMessages(companionMessages),
     locale = useAppLocale();
   const [recordings, setRecordings] = useState<Recording[]>([]),
@@ -464,12 +579,18 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
             <LockKeyhole className="size-3.5" aria-hidden="true" />
             {t("Private to your account.")}
           </p>
+          {meetingActive !== undefined && (
+            <p className="mt-2 max-w-prose text-sm text-muted-foreground">
+              {m(meetingActive ? "stillLive" : "quick")}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             className="max-sm:h-11"
             disabled={
+              meetingActive ||
               uploadOpen ||
               !hasSuccessfulList ||
               loading ||

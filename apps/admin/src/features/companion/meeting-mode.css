@@ -1,0 +1,53 @@
+.meeting-page {
+  container-type: inline-size;
+  min-width: 0;
+}
+.meeting-grid {
+  display: grid;
+  gap: 1.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.meeting-tips {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1.25rem;
+}
+@container (min-width: 48rem) {
+  .meeting-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr);
+    gap: clamp(2rem, 5cqi, 4rem);
+    align-items: start;
+  }
+  .meeting-tips {
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: clamp(1.5rem, 4cqi, 3rem);
+  }
+}
+.meeting-dock {
+  position: fixed;
+  z-index: 42;
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 18px color-mix(in oklab, var(--foreground) 12%, transparent);
+  padding: 0.5rem 0.75rem;
+  width: max-content;
+  max-width: calc(100vw - 1.5rem);
+}
+.meeting-dock > div {
+  flex-shrink: 0;
+}
+@media (width < 40rem) {
+  .meeting-dock {
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    gap: 0.75rem;
+  }
+}

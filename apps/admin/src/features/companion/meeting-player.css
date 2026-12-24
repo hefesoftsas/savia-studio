@@ -1,0 +1,65 @@
+.meeting-player {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.meeting-player-controls,
+.meeting-player-position,
+.meeting-player-source,
+.meeting-player-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.meeting-player-source {
+  font-size: 0.875rem;
+}
+
+.meeting-player-source select {
+  min-height: 2.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.meeting-player-position input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  accent-color: var(--primary);
+}
+
+.meeting-player-time {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.meeting-player-error {
+  font-size: 0.875rem;
+  color: var(--destructive);
+}
+
+@media (max-width: 640px) {
+  .meeting-player-controls button,
+  .meeting-player-source select {
+    min-height: 2.75rem;
+  }
+
+  .meeting-player-controls button[aria-label] {
+    min-width: 2.75rem;
+  }
+
+  .meeting-player-source {
+    flex-basis: 100%;
+  }
+
+  .meeting-player-position input {
+    flex-basis: 100%;
+    min-height: 2.75rem;
+  }
+}

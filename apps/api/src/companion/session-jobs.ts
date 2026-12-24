@@ -103,7 +103,11 @@ export class CompanionSessionJobs {
   }
 
   /** One call persists at most one transcript or one summary reduction. */
-  async process(access: RecordingAccess, id: string): Promise<void> {
+  async process(
+    access: RecordingAccess,
+    id: string,
+    expectedRunId?: string,
+  ): Promise<void> {
     const token = crypto.randomUUID();
     const leaseSeconds = Math.max(
       30,
@@ -114,6 +118,13 @@ export class CompanionSessionJobs {
     try {
       claimed = await this.sessions.writeJob(access, id, (manifest) => {
         const { job } = manifest;
+        // A resumable web request must never claim a replacement run, even
+        // when the original was cancelled between the read and this CAS.
+        if (
+          expectedRunId &&
+          (!manifest.webSource || job.runId !== expectedRunId)
+        )
+          return manifest;
         if (
           [
             "complete",
