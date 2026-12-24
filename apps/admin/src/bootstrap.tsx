@@ -8,27 +8,19 @@ import {
   defaultAppLocale,
   isAppLocale,
 } from "./i18n/app-locale";
-import { useMessages, useAppLocale, translateMessage } from "./i18n/core";
+import { useMessages, useAppLocale } from "./i18n/core";
 import { bootstrapMessages } from "./i18n/locales/bootstrap";
 import { preloadablePage } from "./preloadable-page";
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import { retireAdministrativeWorkerForPublicRoute } from "./pwa/register-service-worker";
 import { DeploymentUpdateNotice } from "./pwa/deployment-recovery-ui";
 import { PwaSplash } from "./pwa/pwa-splash";
+import { isInstallPath } from "./pwa/use-pwa-install";
 import { getAdminAuthorizeUrl } from "./components/admin/loading-recovery";
 import { CookieConsentBanner } from "./consent/cookie-consent-banner";
 
 function PrivateSplash() {
-  return (
-    <PwaSplash
-      recoveryHref={getAdminAuthorizeUrl()}
-      message={translateMessage(
-        bootstrapMessages,
-        "Cargando…",
-        defaultAppLocale,
-      )}
-    />
-  );
+  return <PwaSplash startup recoveryHref={getAdminAuthorizeUrl()} />;
 }
 
 // Start session checks as soon as the private module is ready. Keep the
@@ -37,6 +29,8 @@ const PrivateApp = preloadablePage(async () => {
   const { App } = await import("./app");
   return { default: App };
 }).withLoading(PrivateSplash);
+const InstallPage = lazy(() => import("./pwa/install-page"));
+
 const PublicQuote = lazy(async () => {
   const { PublicQuotePage } =
     await import("./features/public-quotes/public-quote-page");
@@ -103,7 +97,10 @@ export function ApplicationRoot({
       () => window.location.reload(),
     );
   }, [pathname, publicPath]);
-  if (publicPath) return <PublicApplication pathname={pathname} />;
+  // Installation needs the manifest before sign-in, but must not register
+  // or retire the workspace's existing offline worker.
+  if (publicPath || isInstallPath(pathname))
+    return <PublicApplication pathname={pathname} />;
   return (
     <>
       <DeploymentUpdateNotice />
@@ -160,27 +157,41 @@ function PublicApplicationContent({ pathname }: { pathname: string }) {
     /^\/public\/bookings\/manage\/([A-Za-z0-9_-]{20,128})\/?$/.exec(pathname);
   const publicBookingMatch =
     /^\/public\/bookings\/([A-Za-z0-9_-]{20,128})\/?$/.exec(pathname);
+  const languagePicker = (
+    <div className="flex justify-end gap-2 px-6 py-3 print:hidden">
+      <label className="flex items-center gap-2 text-sm">
+        {t("Idioma")}
+        <select
+          className="rounded-md border bg-background px-2 py-1"
+          value={locale}
+          onChange={(event) => {
+            if (isAppLocale(event.target.value))
+              void setLocale(event.target.value);
+          }}
+        >
+          {appLocaleOptions.map((option) => (
+            <option key={option.locale} value={option.locale}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+  if (isInstallPath(pathname)) {
+    return (
+      <Suspense fallback={<PwaSplash />}>
+        <div className="flex min-h-svh flex-col">
+          {languagePicker}
+          <InstallPage />
+          <CookieConsentBanner />
+        </div>
+      </Suspense>
+    );
+  }
   return (
     <>
-      <div className="flex justify-end gap-2 px-6 py-3 print:hidden">
-        <label className="flex items-center gap-2 text-sm">
-          {t("Idioma")}
-          <select
-            className="rounded-md border bg-background px-2 py-1"
-            value={locale}
-            onChange={(event) => {
-              if (isAppLocale(event.target.value))
-                void setLocale(event.target.value);
-            }}
-          >
-            {appLocaleOptions.map((option) => (
-              <option key={option.locale} value={option.locale}>
-                {option.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {languagePicker}
       <CookieConsentBanner />
       <Suspense fallback={<PwaSplash message={t("Cargando…")} />}>
         {pathname === "/register" ? (

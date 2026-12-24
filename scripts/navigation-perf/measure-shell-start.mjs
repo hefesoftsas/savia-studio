@@ -65,7 +65,7 @@ for (const name of transferOnly
   ? additional
   : [
       "index.html",
-      "savia-splash-192-v1.png",
+      "savia-splash-v2.svg",
       ...graph.privateShell.assets.map((a) => a.name),
     ]) {
   let source = await readFile(join(directory, name));
@@ -127,8 +127,8 @@ const server = createServer((req, res) => {
     ? "application/javascript"
     : path.endsWith(".css")
       ? "text/css"
-      : path.endsWith(".png")
-        ? "image/png"
+      : path.endsWith(".svg")
+        ? "image/svg+xml"
         : "text/html";
   // Network interception changes Chromium request scheduling. Constrain
   // resource loads in the document instead of routing browser requests.

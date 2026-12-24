@@ -88,7 +88,13 @@ and recovery pages, including verification form responses. Direct sign-in from a
 hostname restarts Admin authorization on that validated tenant origin when no signed
 OAuth transaction is present; unrelated hosts use the configured Admin origin.
 
-The default web login shows Savia's animated logo and wordmark on a navy panel. The
+On screens up to 900 CSS pixels wide, login keeps the workspace logo and hides
+the decorative side panel so the active form comes first. Two-step verification
+keeps the workspace title and replaces the welcome copy and alternative login
+actions with the code field, verification button and recovery option. Longer
+messages and expanded recovery forms can still scroll.
+
+On wider screens the default web login shows Savia's animated logo and wordmark on a navy panel. The
 Lottie player, animation JSON and wordmark font are served from the admin site's
 public assets at `/login/`, under the same origin as the login. The animation plays to completion, waits five seconds, then restarts. This cycle
 repeats for both the default and custom login animation when **Repeat animation**

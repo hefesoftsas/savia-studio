@@ -11,13 +11,14 @@ import { usePwaInstall } from "./use-pwa-install";
  */
 export function usePwaInstallAction(options: { onAction?: () => void } = {}) {
   const { onAction } = options;
-  const { hasNativePrompt, platform, promptInstall } = usePwaInstall();
+  const { isInstalled, hasNativePrompt, platform, promptInstall } =
+    usePwaInstall();
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const handleInstall = useCallback(async () => {
     onAction?.();
     if (hasNativePrompt) {
-      const accepted = await promptInstall();
+      const accepted = await promptInstall().catch(() => false);
       if (!accepted) {
         setDialogOpen(true);
       }
@@ -27,6 +28,7 @@ export function usePwaInstallAction(options: { onAction?: () => void } = {}) {
   }, [hasNativePrompt, onAction, promptInstall]);
 
   return {
+    isInstalled,
     platform,
     hasNativePrompt,
     dialogOpen,

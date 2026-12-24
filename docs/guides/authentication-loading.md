@@ -1,12 +1,22 @@
 # Authentication loading
 
 The application boot splash, login redirect, OAuth callback and OAuth form
-submission share the logo, ring animation, dimensions, colors and message
+submission share the logo, loading bar, dimensions, colors and message
 defined in `packages/tenant-host/src/loading.ts`. The admin's `PwaSplash` renders
 the same presentation used by the authentication worker's server-rendered
-loading state. The static first-paint splash in `apps/admin/index.html` mirrors
-this appearance. If the OAuth callback fails, the admin keeps its error message
-and return-home action.
+loading state. Vite inlines the markup and CSS into `apps/admin/index.html`
+for first paint. The installed app keeps the mark centered while the loading
+bar appears below it. Embedded plugin screens retain their compact spinner.
+If the OAuth callback fails, the admin keeps its error message and return-home
+action.
+
+While the private application is downloading, the bar shows the percentage of
+its preloaded JavaScript and CSS that is ready, weighted by each file's build
+size. It counts each finished asset once, including cache hits. React resumes
+the same measurement when it takes over from the HTML. Optional routes,
+session requests and workspace data are excluded. The bar returns to an
+indeterminate state once those assets are ready or a preload fails. Waiting
+for sign-in has no reliable duration, so it never shows a guessed percentage.
 
 On an online load of the same-origin Admin home, the entry point starts the
 existing session refresh while the application modules load. The session check
@@ -37,8 +47,10 @@ keep their existing loading and recovery behavior.
 OAuth keeps its form mounted while a request is pending. It shows the loading
 state until navigation begins, or restores the form when credentials fail,
 second-factor input is needed, or MFA enrollment requires another step. Existing
-tenant branding and the decorative login animation remain on the form. The
-loading indicator exposes an accessible status and respects reduced motion.
+tenant branding remains on the form. On mobile, the logo stays above the
+active step and the decorative animation is hidden. Android can resize the
+layout when the keyboard opens. The loading indicator exposes an accessible
+status and respects reduced motion.
 
 Opening the authentication worker's login page directly can omit the signed
 OAuth request. After successful authentication (including any second factor),
