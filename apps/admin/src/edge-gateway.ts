@@ -349,6 +349,13 @@ export async function gatewayFetch(
       publicPage.headers.set("Cache-Control", "no-store");
       publicPage.headers.set("Referrer-Policy", "no-referrer");
       publicPage.headers.set("X-Robots-Tag", "noindex, nofollow");
+      // A client that cannot render the SPA can follow the same form definition.
+      // Only the API advertises additional capabilities on opted-in forms.
+      if (/^\/public\/forms\/[a-f0-9]{64}$/.test(pathname))
+        publicPage.headers.append(
+          "Link",
+          "</api" + pathname + '>; rel="describedby"; type="application/json"',
+        );
       return publicPage;
     }
     if (isImmutableAsset(pathname)) {

@@ -166,6 +166,7 @@ test("preview preserves canonical and wildcard tenant gateway routes", async () 
     for (const route of [
       "/public/pages",
       "/public/pages/*",
+      "/llms.txt",
       "/sw.js",
       "/dev-sw.js",
     ])

@@ -1,3 +1,6 @@
+import { purgeExpiredQuoteAuthorizations } from "./agent-cleanup";
+import { dialectFor, serializeBatchOn } from "@savia/db/dialect";
+import { quoteAgentLinks, quoterDirectoryPath } from "./agent-links";
 import { historyDatabase } from "@savia/studio-server/record-history-storage";
 import { HTTPException } from "hono/http-exception";
 import { getObject, createRecord } from "@savia/studio-server/services";
@@ -71,7 +74,7 @@ export interface PublicQuoteAdapter {
     tenantId: number;
     objectName: string;
     snapshot: unknown;
-  }): Promise<void>;
+  }): Promise<void | { vehicleLookupEnabled: boolean }>;
   presentation?(input: {
     objectName: string;
     snapshot: unknown;
@@ -197,6 +200,15 @@ export const publishSchema = z
     dailyLimit: z.number().int().min(1).max(1000).default(25),
     returnResult: z.boolean().default(false),
     logoImage: publicFormLogoSchema.optional(),
+    publicTitle: z
+      .string()
+      .regex(/^[^\p{Cc}\p{Cf}<>]+$/u)
+      .trim()
+      .min(1)
+      .max(80)
+      .optional(),
+    agentEnabled: z.boolean().optional(),
+    discoverable: z.boolean().optional(),
   })
   .strict();
 export const submissionSchema = z
@@ -226,6 +238,8 @@ export type PublicFormRow = {
   snapshot: string;
   daily_limit: number;
   return_result: number;
+  agent_enabled?: number;
+  discoverable?: number;
   logo_image?: string | null;
   expires_at: string | null;
   revoked_at: string | null;
@@ -236,6 +250,9 @@ export type PublicFormRow = {
 type SubmissionRow = {
   fingerprint: string;
   captcha_hash: string;
+  agent_code_hash: string | null;
+  agent_expires_at: string | null;
+  pending_authorization: number;
   state: string;
   response: string | null;
 };
@@ -264,6 +281,25 @@ export function managedForm(row: PublicFormRow, publicOrigin?: string) {
       : publicOrigin && row.short_code && active
         ? { shortUrl: publicLinkUrl(publicOrigin, "/s/" + row.short_code) }
         : {}),
+    ...(row.kind === "quote" && row.agent_enabled && row.return_result
+      ? {
+          agentEnabled: true,
+          discoverable: Boolean(row.discoverable),
+          ...(active && publicOrigin
+            ? {
+                ...quoteAgentLinks(publicOrigin, row.token),
+                ...(row.discoverable
+                  ? {
+                      directoryUrl: publicLinkUrl(
+                        publicOrigin,
+                        quoterDirectoryPath,
+                      ),
+                    }
+                  : {}),
+              }
+            : {}),
+        }
+      : {}),
     id: row.id,
     token: row.token,
     path: "/public/forms/" + row.token,
@@ -475,6 +511,17 @@ function validateValues(
       reject("Invalid date.");
   }
 }
+export async function canPublishAgentQuotes(db: D1Database, tenantId: number) {
+  return Boolean(
+    await db
+      .prepare(
+        "SELECT 1 FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL",
+      )
+      .bind(tenantId)
+      .first(),
+  );
+}
+
 export async function publishPublicForm(
   db: D1Database,
   options: PublicFormOptions,
@@ -488,6 +535,19 @@ export async function publishPublicForm(
   } catch {
     return reject("Expiry must be in the future.");
   }
+  if (
+    input.kind !== "quote" &&
+    (input.publicTitle || input.agentEnabled || input.discoverable)
+  )
+    reject("Only quotations support public titles and agent access.");
+  if (input.agentEnabled && !options.publicOrigin)
+    reject("A public origin is required for agent access.", 503);
+  if (input.agentEnabled && !input.returnResult)
+    reject("Allow price results before enabling agent access.");
+  if (input.discoverable && (!input.agentEnabled || !input.publicTitle))
+    reject("Listing requires agent access and an explicit public title.");
+  if (input.agentEnabled && !(await canPublishAgentQuotes(db, input.tenantId)))
+    reject("Agent access requires an active organization.", 403);
   const tenant = tenantKey(input.tenantId);
   const object = await availableObject(
     db,
@@ -511,7 +571,7 @@ export async function publishPublicForm(
   const logoImage = normalizePublicFormLogo(input.logoImage ?? null);
   await db
     .prepare(
-      "INSERT INTO public_forms(id,token,tenant_id,object_name,kind,title,description,fields,snapshot,daily_limit,return_result,logo_image,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO public_forms(id,token,tenant_id,object_name,kind,title,description,fields,snapshot,daily_limit,return_result,logo_image,expires_at,created_by,created_at,agent_enabled,discoverable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(
       id,
@@ -519,8 +579,8 @@ export async function publishPublicForm(
       tenant,
       input.objectName,
       input.kind,
-      object.label,
-      object.description ?? null,
+      input.publicTitle ?? object.label,
+      input.publicTitle ? null : (object.description ?? null),
       JSON.stringify(projected.fields),
       JSON.stringify(projected.snapshot),
       input.dailyLimit,
@@ -529,6 +589,8 @@ export async function publishPublicForm(
       expiresAt,
       owner,
       new Date().toISOString(),
+      input.agentEnabled ? 1 : 0,
+      input.discoverable ? 1 : 0,
     )
     .run();
   const row = (await db
@@ -570,7 +632,7 @@ export async function activePublicForm(db: D1Database, token: string) {
   );
   return row;
 }
-async function digest(value: string) {
+export async function digest(value: string) {
   return Array.from(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
@@ -609,12 +671,21 @@ export class PublicSubmissionDailyLimitError extends HTTPException {
   }
 }
 
+type QuoteReservation = {
+  codeHash: string;
+  seal(values: Record<string, unknown>, expiresAt: string): Promise<string>;
+};
+const existingSubmission = `SELECT fingerprint,captcha_hash,state,response,agent_code_hash,agent_expires_at,
+  CASE WHEN agent_payload IS NULL THEN 0 ELSE 1 END AS pending_authorization
+  FROM public_form_submissions WHERE form_id=? AND submission_id=?`;
+
 function replay(
   existing: SubmissionRow,
   fingerprint: string,
   captchaHash: string,
   recoverPendingRecord: boolean,
   legacyLocalHash?: string,
+  agent?: QuoteReservation,
 ) {
   if (
     existing.fingerprint !== fingerprint ||
@@ -624,6 +695,20 @@ function replay(
     throw new PublicSubmissionReplayConflict(
       "Submission identifier already used.",
     );
+  if (agent || existing.agent_code_hash) {
+    if (
+      agent &&
+      existing.agent_code_hash === agent.codeHash &&
+      existing.state === "reserved" &&
+      existing.pending_authorization &&
+      existing.agent_expires_at &&
+      existing.agent_expires_at > new Date().toISOString()
+    )
+      return { expiresAt: existing.agent_expires_at };
+    throw new PublicSubmissionReplayConflict(
+      "Authorization already used or expired.",
+    );
+  }
   if (existing.state === "reserved" && recoverPendingRecord)
     throw new PublicSubmissionPendingConflict();
   if (existing.state !== "complete" || !existing.response)
@@ -638,7 +723,13 @@ export async function submitPublicForm(
   link: PublicFormRow,
   input: z.infer<typeof submissionSchema>,
   ip: string,
+  agent?: QuoteReservation,
 ) {
+  if (
+    agent &&
+    (link.kind !== "quote" || !link.agent_enabled || !link.return_result)
+  )
+    reject("Public form unavailable.", 404);
   const configuration = captchaConfiguration(options);
   const fields = JSON.parse(link.fields) as PublicFormField[],
     snapshot = JSON.parse(link.snapshot);
@@ -680,9 +771,7 @@ export async function submitPublicForm(
     ? await digest(`local:${link.id}:${input.submissionId}:${proofHash}`)
     : proofHash;
   const existing = await db
-    .prepare(
-      "SELECT fingerprint,captcha_hash,state,response FROM public_form_submissions WHERE form_id=? AND submission_id=?",
-    )
+    .prepare(existingSubmission)
     .bind(link.id, input.submissionId)
     .first<SubmissionRow>();
   if (existing)
@@ -692,6 +781,7 @@ export async function submitPublicForm(
       captchaHash,
       link.kind === "record",
       legacyLocalHash,
+      agent,
     );
   try {
     await verifyCaptcha(options, {
@@ -711,16 +801,28 @@ export async function submitPublicForm(
     );
     throw error;
   }
+  // Hosted deployments can run without scheduled API maintenance. Only
+  // verified new submissions may sweep expired grants for this tenant.
+  if (link.agent_enabled)
+    await purgeExpiredQuoteAuthorizations(db, link.tenant_id);
   const now = new Date().toISOString(),
     day = now.slice(0, 10),
     ipHash = await digest(configuration.secretKey + ":" + ip);
-  // The quota predicates and reservation are one SQLite statement: concurrent
-  // submitters cannot both observe the last free slot. Reservations count even
-  // if execution fails; their side effects are never retried automatically.
-  const reservation = await db
+  const expiresAt = agent
+    ? new Date(
+        Math.min(
+          Date.parse(now) + 15 * 60_000,
+          link.expires_at ? Date.parse(link.expires_at) : Infinity,
+        ),
+      ).toISOString()
+    : null;
+  const payload =
+    agent && expiresAt ? await agent.seal(values, expiresAt) : null;
+  // Every reservation counts, including cancelled or unsuccessful submissions.
+  const reservationStatement = db
     .prepare(
-      `INSERT INTO public_form_submissions(form_id,submission_id,tenant_id,ip_hash,day,fingerprint,captcha_hash,state,created_at)
- SELECT ?,?,?,?,?,?,?,'reserved',? WHERE
+      `INSERT INTO public_form_submissions(form_id,submission_id,tenant_id,ip_hash,day,fingerprint,captcha_hash,state,created_at,agent_code_hash,agent_expires_at,agent_payload)
+ SELECT ?,?,?,?,?,?,?,'reserved',?,?,?,? WHERE
  EXISTS(SELECT 1 FROM public_forms WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) )
  AND EXISTS(SELECT 1 FROM tenants WHERE id=? AND is_active=1)
  AND (SELECT count(*) FROM public_form_submissions WHERE form_id=? AND day=?)<?
@@ -737,6 +839,9 @@ export async function submitPublicForm(
       fingerprint,
       captchaHash,
       now,
+      agent?.codeHash ?? null,
+      expiresAt,
+      payload,
       link.id,
       now,
       tenantIdFromKey(link.tenant_id),
@@ -747,13 +852,22 @@ export async function submitPublicForm(
       day,
       ipHash,
       day,
-    )
-    .first();
+    );
+  // SQLite serializes writes. PostgreSQL must acquire the lock before its
+  // snapshot, or concurrent inserts can all take the final slot. Each UTC day
+  // has overlapping form, workspace and cross-workspace IP budgets. Hold the
+  // lock for this insert only, never for verification or provider calls.
+  const reservation =
+    dialectFor(db).name === "postgres"
+      ? (
+          await db.batch([
+            serializeBatchOn(reservationStatement, "public-forms:quota:" + day),
+          ])
+        )[0].results[0]
+      : await reservationStatement.first();
   if (!reservation) {
     const repeated = await db
-      .prepare(
-        "SELECT fingerprint,captcha_hash,state,response FROM public_form_submissions WHERE form_id=? AND submission_id=?",
-      )
+      .prepare(existingSubmission)
       .bind(link.id, input.submissionId)
       .first<SubmissionRow>();
     if (repeated)
@@ -763,6 +877,7 @@ export async function submitPublicForm(
         captchaHash,
         link.kind === "record",
         legacyLocalHash,
+        agent,
       );
     await activePublicForm(db, link.token);
     if (
@@ -773,8 +888,41 @@ export async function submitPublicForm(
         .first())
     )
       reject("Verification was already used. Complete a new challenge.", 403);
+    if (
+      agent &&
+      (await db
+        .prepare(
+          "SELECT 1 FROM public_form_submissions WHERE form_id=? AND agent_code_hash=?",
+        )
+        .bind(link.id, agent.codeHash)
+        .first())
+    )
+      throw new PublicSubmissionReplayConflict(
+        "Authorization already registered.",
+      );
     throw new PublicSubmissionDailyLimitError(day);
   }
+  if (agent) return { expiresAt };
+  return executeReservedSubmission(
+    db,
+    options,
+    link,
+    input.submissionId,
+    values,
+    now,
+  );
+}
+
+/** Only after a quota reservation or a successful, single-use agent claim. */
+export async function executeReservedSubmission(
+  db: D1Database,
+  options: PublicFormOptions,
+  link: PublicFormRow,
+  submissionId: string,
+  values: Record<string, unknown>,
+  now: string,
+) {
+  const snapshot = JSON.parse(link.snapshot);
   try {
     await activePublicForm(db, link.token);
     let result: unknown;
@@ -793,13 +941,13 @@ export async function submitPublicForm(
         historyDatabase(db, link.tenant_id, {
           kind: "public-form",
           id: link.id,
-          causeId: input.submissionId,
+          causeId: submissionId,
         }),
         link.tenant_id,
         link.object_name,
         values,
         {
-          idempotencyKey: "public-form:" + link.id + ":" + input.submissionId,
+          idempotencyKey: "public-form:" + link.id + ":" + submissionId,
         },
       );
     } else
@@ -808,8 +956,8 @@ export async function submitPublicForm(
         tenant: link.tenant_id,
         tenantId: tenantIdFromKey(link.tenant_id),
         objectName: link.object_name,
-        submissionId: input.submissionId,
-        reference: options.quote!.reference?.(input.submissionId, now),
+        submissionId,
+        reference: options.quote!.reference?.(submissionId, now),
         snapshot,
         values,
         returnResult: Boolean(link.return_result),
@@ -818,16 +966,15 @@ export async function submitPublicForm(
       ok: true as const,
       reference:
         link.kind === "quote"
-          ? (options.quote?.reference?.(input.submissionId, now) ??
-            input.submissionId)
-          : input.submissionId,
+          ? (options.quote?.reference?.(submissionId, now) ?? submissionId)
+          : submissionId,
       ...(link.return_result && result !== undefined ? { result } : {}),
     };
     await db
       .prepare(
         "UPDATE public_form_submissions SET state='complete',response=? WHERE form_id=? AND submission_id=?",
       )
-      .bind(JSON.stringify(response), link.id, input.submissionId)
+      .bind(JSON.stringify(response), link.id, submissionId)
       .run();
     return response;
   } catch (error) {
@@ -835,7 +982,7 @@ export async function submitPublicForm(
       .prepare(
         "UPDATE public_form_submissions SET state='failed' WHERE form_id=? AND submission_id=?",
       )
-      .bind(link.id, input.submissionId)
+      .bind(link.id, submissionId)
       .run();
     // Anonymous diagnostics: form id, kind, and status only.
     console.error(

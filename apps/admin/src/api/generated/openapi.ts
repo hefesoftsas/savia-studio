@@ -13203,6 +13203,477 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/public/quoters/catalog.json": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Discover active public quote forms and their agent endpoints */
+    get: {
+      parameters: {
+        query?: {
+          q?: string;
+          page?: number;
+          lang?: "es" | "en" | "pt";
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Opt-in catalog */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              items: {
+                title: string;
+                /** Format: uri */
+                url: string;
+                /** Format: uri */
+                handoffUrl: string;
+                /** Format: uri */
+                agentUrl: string;
+                /** Format: uri */
+                agentMcpUrl: string;
+                expiresAt: string | null;
+              }[];
+              directory: string;
+              catalog: string;
+              previous: string | null;
+              next: string | null;
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/agent": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the private customer handoff link and quotation tool instructions */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Instructions and authorized quotation endpoints */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/agent/authorize": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Verify a customer and reserve one agent-assisted quotation */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            submissionId: string;
+            token: string;
+            values: {
+              [key: string]: string | number | boolean | null;
+            };
+            authorizationCode: string;
+            /** @enum {boolean} */
+            consent: true;
+          };
+        };
+      };
+      responses: {
+        /** @description Private, single-use authorization */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              authorizationCode: string;
+              /** Format: date-time */
+              expiresAt: string;
+              /** Format: uri */
+              agentUrl: string;
+              /** Format: uri */
+              agentMcpUrl: string;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/agent/quote": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Request a single quotation with the customer's consent */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            authorizationCode: string;
+            /** @enum {boolean} */
+            consent: true;
+          };
+        };
+      };
+      responses: {
+        /** @description Authorization state and, if complete, prices only */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              state:
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
+              prices?: {
+                provider: string;
+                product: string;
+                premium: number;
+                /** @enum {string} */
+                currency: "COP";
+              }[];
+              unavailable?: number;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/agent/status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Read authorized prices or progress */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            authorizationCode: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Authorization state and, if complete, prices only */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              state:
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
+              prices?: {
+                provider: string;
+                product: string;
+                premium: number;
+                /** @enum {string} */
+                currency: "COP";
+              }[];
+              unavailable?: number;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/agent/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel an unused quotation authorization */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            authorizationCode: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Authorization state and, if complete, prices only */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              state:
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
+              prices?: {
+                provider: string;
+                product: string;
+                premium: number;
+                /** @enum {string} */
+                currency: "COP";
+              }[];
+              unavailable?: number;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Unavailable or invalid request */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/public-forms/{id}/short-url": {
     parameters: {
       query?: never;
@@ -13353,6 +13824,9 @@ export interface paths {
             /** @default false */
             returnResult?: boolean;
             logoImage?: string;
+            publicTitle?: string;
+            agentEnabled?: boolean;
+            discoverable?: boolean;
           };
         };
       };

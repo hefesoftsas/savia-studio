@@ -451,9 +451,9 @@ export const publicFormsMessages = {
   Vencimiento: ["Vencimiento", "Expiration", "Expiração"],
   "Snapshot seguro: los cambios posteriores en la pantalla no afectarán este enlace.":
     [
-      "Snapshot seguro: los cambios posteriores en la pantalla no afectarán este enlace.",
-      "Secure snapshot: future changes to the screen will not affect this link.",
-      "Snapshot seguro: alterações posteriores na tela não afetarão este link.",
+      "Si cambias la configuración, publica y comparte un enlace nuevo.",
+      "If the settings change, publish and share a new link.",
+      "Se mudar as configurações, publique e compartilhe um novo link.",
     ],
   "Aún no hay enlaces publicados para este formulario.": [
     "Aún no hay enlaces publicados para este formulario.",

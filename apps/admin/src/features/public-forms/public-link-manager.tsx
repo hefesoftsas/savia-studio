@@ -13,7 +13,16 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { PublicQuoteGuide } from "./public-quote-guide";
 import { PublicLinkQr } from "./public-link-qr";
+import {
+  initialQuotePublication,
+  QuotePublicationOptionsPanel,
+  QuotePublicationSharing,
+  quotePublicationPayload,
+  quotePublicationValid,
+} from "./quote-publication";
+import { quotePublicationMessages } from "./quote-publication-messages";
 import { QuoteLinkManager } from "../public-quotes/quote-link-manager";
 import {
   ArrowLeft,
@@ -103,6 +112,12 @@ const linkSchema = z.object({
   dailyLimit: z.number(),
   logoImage: z.string().optional(),
   shortUrl: z.string().url().optional(),
+  title: z.string().nullish(),
+  agentEnabled: z.boolean().nullish(),
+  discoverable: z.boolean().nullish(),
+  agentUrl: z.string().nullish(),
+  agentMcpUrl: z.string().nullish(),
+  directoryUrl: z.string().nullish(),
 });
 type PublicLink = z.infer<typeof linkSchema>;
 
@@ -189,7 +204,13 @@ export function PublicLinkManager({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [dailyLimit, setDailyLimit] = useState(25);
   const [expiresAt, setExpiresAt] = useState("");
-  const [returnResult, setReturnResult] = useState(false);
+  const [quotePublication, setQuotePublication] = useState(
+    initialQuotePublication,
+  );
+  const quoteText = (key: keyof typeof quotePublicationMessages) =>
+    quotePublicationMessages[key][
+      locale === "en" ? 1 : locale === "pt" ? 2 : 0
+    ];
   const [logoImage, setLogoImage] = useState<string | null>(null);
   const [logoError, setLogoError] = useState("");
   const [logoLoading, setLogoLoading] = useState(false);
@@ -205,6 +226,10 @@ export function PublicLinkManager({
 
   const busy = useRef(false);
   const generation = useRef(0);
+
+  useEffect(() => {
+    setQuotePublication(initialQuotePublication);
+  }, [tenantId, objectName, kind]);
 
   useEffect(() => {
     const current = ++generation.current;
@@ -235,7 +260,7 @@ export function PublicLinkManager({
           .object({ data: z.array(linkSchema) })
           .parse(await response.json());
         if (current === generation.current) {
-          setLinks(body.data);
+          setLinks(body.data.filter((link) => link.kind === kind));
           setShortUrls(
             Object.fromEntries(
               body.data
@@ -260,7 +285,7 @@ export function PublicLinkManager({
       generation.current++;
       controller.abort();
     };
-  }, [tenantId, objectName, request, loadAttempt]);
+  }, [tenantId, objectName, kind, request, loadAttempt]);
 
   function discardLinksIfAccessDenied(cause: unknown) {
     if (!isReadAccessDenied(cause)) return false;
@@ -300,7 +325,14 @@ export function PublicLinkManager({
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!confirmed || busy.current || loading || loadError) return;
+    if (
+      !confirmed ||
+      busy.current ||
+      loading ||
+      loadError ||
+      (kind === "quote" && !quotePublicationValid(quotePublication))
+    )
+      return;
     busy.current = true;
     setPending("publish");
     setError("");
@@ -318,7 +350,9 @@ export function PublicLinkManager({
           ...(expiresAt
             ? { expiresAt: new Date(expiresAt).toISOString() }
             : {}),
-          ...(kind === "quote" ? { returnResult } : {}),
+          ...(kind === "quote"
+            ? quotePublicationPayload(quotePublication)
+            : {}),
           ...(logoImage ? { logoImage } : {}),
         }),
       });
@@ -332,6 +366,7 @@ export function PublicLinkManager({
             [body.data.id]: body.data.shortUrl!,
           }));
         setConfirmed(false);
+        if (kind === "quote") setQuotePublication(initialQuotePublication);
         setNotice("Enlace publicado. Puedes copiarlo y compartirlo.");
       }
       if (!body.data.shortUrl && current === generation.current) {
@@ -535,7 +570,7 @@ export function PublicLinkManager({
 
   return (
     <section
-      className="public-link-manager grid min-w-0 gap-6 pb-20"
+      className={`public-link-manager grid min-w-0 gap-6 pb-20 ${kind === "quote" ? "public-link-manager--quote" : ""}`}
       aria-labelledby={`${id}-heading`}
       lang={locale}
     >
@@ -566,15 +601,15 @@ export function PublicLinkManager({
                 id={`${id}-heading`}
                 className="text-lg sm:text-xl font-semibold tracking-tight"
               >
-                {t("Enlace público")}
+                {kind === "quote" ? quoteText("heading") : t("Enlace público")}
               </h2>
             </div>
             <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {t(
-                kind === "quote"
-                  ? "Comparte este formulario para recibir solicitudes de cotización sin iniciar sesión. Cada envío requiere una verificación de seguridad."
-                  : "Comparte este formulario para recibir solicitudes sin iniciar sesión. Cada envío requiere una verificación de seguridad.",
-              )}
+              {kind === "quote"
+                ? quoteText("intro")
+                : t(
+                    "Comparte este formulario para recibir solicitudes sin iniciar sesión. Cada envío requiere una verificación de seguridad.",
+                  )}
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-center">
@@ -588,17 +623,29 @@ export function PublicLinkManager({
 
       {/* Form creation card */}
       <div className="savia-surface-card rounded-2xl border p-5 sm:p-6 shadow-xs">
-        <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" aria-hidden="true" />
-          <span>{t("Nuevo enlace público")}</span>
-        </h3>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-2">
+          <h3 className="text-base font-semibold flex items-center gap-2">
+            <Sparkles className="size-4 text-primary" aria-hidden="true" />
+            <span>{t("Nuevo enlace público")}</span>
+          </h3>
+          {kind === "quote" && <PublicQuoteGuide />}
+        </div>
 
         <form
           onSubmit={publish}
           aria-busy={pending === "publish"}
           className="grid gap-5"
         >
-          <div className="grid min-w-0 gap-5 sm:grid-cols-2">
+          <div
+            className="grid min-w-0 gap-5 sm:grid-cols-2"
+            data-savia-tour-title={
+              kind === "quote" ? quoteText("createGuideTitle") : undefined
+            }
+            data-savia-tour={
+              kind === "quote" ? quoteText("createGuide") : undefined
+            }
+            data-savia-tour-order={kind === "quote" ? "1" : undefined}
+          >
             <div className="grid min-w-0 gap-2">
               <label className="grid min-w-0 gap-1.5 text-sm font-medium">
                 <span className="flex items-center gap-1.5">
@@ -698,21 +745,11 @@ export function PublicLinkManager({
           </div>
 
           {kind === "quote" && (
-            <label className="flex items-start gap-2.5 text-sm leading-normal cursor-pointer">
-              <Checkbox
-                className="mt-0.5"
-                checked={returnResult}
-                onCheckedChange={(checked) =>
-                  setChecked(checked, setReturnResult)
-                }
-                disabled={!!pending}
-              />
-              <span>
-                {t(
-                  "Mostrar el resultado público de la cotización al finalizar.",
-                )}
-              </span>
-            </label>
+            <QuotePublicationOptionsPanel
+              value={quotePublication}
+              onChange={setQuotePublication}
+              disabled={!!pending}
+            />
           )}
 
           <div className="grid min-w-0 gap-2">
@@ -790,7 +827,16 @@ export function PublicLinkManager({
             )}
           </div>
 
-          <div className="rounded-xl border border-border/80 bg-muted/20 p-3.5">
+          <div
+            className="rounded-xl border border-border/80 bg-muted/20 p-3.5"
+            data-savia-tour-title={
+              kind === "quote" ? quoteText("confirmGuideTitle") : undefined
+            }
+            data-savia-tour={
+              kind === "quote" ? quoteText("confirmGuide") : undefined
+            }
+            data-savia-tour-order={kind === "quote" ? "3" : undefined}
+          >
             <label className="flex items-start gap-2.5 text-sm leading-normal cursor-pointer">
               <Checkbox
                 className="mt-0.5"
@@ -817,7 +863,13 @@ export function PublicLinkManager({
             <Button
               type="submit"
               className="gap-2 font-medium"
-              disabled={!confirmed || !!pending || loading || !!loadError}
+              disabled={
+                !confirmed ||
+                !!pending ||
+                loading ||
+                !!loadError ||
+                (kind === "quote" && !quotePublicationValid(quotePublication))
+              }
             >
               {pending === "publish" ? (
                 <>
@@ -870,7 +922,14 @@ export function PublicLinkManager({
       )}
 
       {/* Published links list */}
-      <div className="savia-surface-card rounded-2xl border p-5 sm:p-6 shadow-xs space-y-4">
+      <div
+        className="savia-surface-card rounded-2xl border p-5 sm:p-6 shadow-xs space-y-4"
+        data-savia-tour-title={
+          kind === "quote" ? quoteText("shareGuideTitle") : undefined
+        }
+        data-savia-tour={kind === "quote" ? quoteText("shareGuide") : undefined}
+        data-savia-tour-order={kind === "quote" ? "4" : undefined}
+      >
         <h3 className="text-base font-semibold flex items-center justify-between">
           <span className="flex items-center gap-2">
             <Link2 className="size-4 text-primary" aria-hidden="true" />
@@ -925,6 +984,11 @@ export function PublicLinkManager({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                      {kind === "quote" && link.title && (
+                        <span className="basis-full break-words text-base font-semibold">
+                          {link.title}
+                        </span>
+                      )}
                       {link.revokedAt ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
                           <Ban className="size-3" aria-hidden="true" />
@@ -978,7 +1042,9 @@ export function PublicLinkManager({
                   <div className="grid min-w-0 gap-3">
                     <div className="grid min-w-0 gap-1.5">
                       <span className="text-xs font-medium text-muted-foreground">
-                        {t("Enlace completo")}
+                        {kind === "quote"
+                          ? quoteText("customer")
+                          : t("Enlace completo")}
                       </span>
                       <div className="flex min-w-0 items-center gap-2">
                         <Input
@@ -993,7 +1059,10 @@ export function PublicLinkManager({
                             <Button
                               type="button"
                               variant="outline"
-                              size="icon"
+                              size={kind === "quote" ? "sm" : "icon"}
+                              className={
+                                kind === "quote" ? "min-h-11 gap-2" : undefined
+                              }
                               aria-label={t("Copiar enlace")}
                               onClick={() => void copy(link)}
                               disabled={unavailable || !url}
@@ -1005,6 +1074,9 @@ export function PublicLinkManager({
                                 />
                               ) : (
                                 <Copy className="size-4" aria-hidden="true" />
+                              )}
+                              {kind === "quote" && (
+                                <span>{t("Copiar enlace")}</span>
                               )}
                             </Button>
                           </TooltipTrigger>
@@ -1031,7 +1103,9 @@ export function PublicLinkManager({
                           <span className="flex h-9 min-w-0 flex-1 items-center rounded-md border border-dashed px-3 text-xs text-muted-foreground">
                             {shorteningId === link.id
                               ? t("Generando enlace corto…")
-                              : t("No se pudo generar el enlace corto.")}
+                              : kind === "quote"
+                                ? quoteText("shortOptional")
+                                : t("No se pudo generar el enlace corto.")}
                           </span>
                         )}
                         <Tooltip>
@@ -1098,6 +1172,14 @@ export function PublicLinkManager({
                       </div>
                     </div>
                   </div>
+
+                  {kind === "quote" && (
+                    <QuotePublicationSharing
+                      link={link}
+                      customerUrl={url}
+                      unavailable={unavailable}
+                    />
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                     {canShare && (

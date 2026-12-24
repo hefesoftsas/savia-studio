@@ -46,6 +46,15 @@ async function comparisonHash(code: string) {
   ).join("");
 }
 
+// A provider may return stale offers or preview prices alongside live results.
+const currentOffer = z.object({
+  simulated: z.literal(false).optional(),
+  expiresAt: z
+    .string()
+    .datetime({ offset: true })
+    .refine((value) => Date.parse(value) > Date.now())
+    .optional(),
+});
 const receiptSchema = z.object({
   ok: z.literal(true),
   result: z.object({
@@ -64,6 +73,7 @@ function projectPrices(response: string) {
   const { result } = receiptSchema.parse(JSON.parse(response));
   const prices = result.quotes
     .flatMap((quote) => {
+      if (!currentOffer.safeParse(quote).success) return [];
       const parsed = pricedOffer.safeParse(quote);
       if (!parsed.success) return [];
       const {
@@ -87,6 +97,8 @@ function projectPrices(response: string) {
       "Ordered by premium only. Check the original quote for coverage, exclusions and validity before choosing.",
   };
 }
+
+export { projectPrices };
 
 export async function issueComparison(
   db: D1Database,

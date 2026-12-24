@@ -20,6 +20,7 @@ import {
   purgeExpiredTemporaryAttachments,
 } from "@savia/studio-server/attachment-deletions";
 import { purgeStudioAudit } from "@savia/studio-server/audit-retention";
+import { purgeExpiredQuoteAuthorizations } from "./public-forms/agent-cleanup";
 import { createApp } from "./app";
 import { createRealtimeHubClient } from "./realtime/hub-client";
 import { dispatchRealtimeOutbox, pruneRealtimeOutbox } from "./realtime/outbox";
@@ -864,6 +865,7 @@ const runtime = {
         runAuthNotices(),
         runScheduledNotifications(environment.DB, realtime),
         runScheduledAuditRetention(environment.DB),
+        purgeExpiredQuoteAuthorizations(environment.DB),
         runAttachmentCleanup(),
         runJiraPrivacyMaintenance(
           environment.DB,
@@ -907,6 +909,7 @@ const runtime = {
       runAuthNotices(),
       runScheduledNotifications(environment.DB, realtime),
       runScheduledAuditRetention(environment.DB),
+      purgeExpiredQuoteAuthorizations(environment.DB),
       runAttachmentCleanup(),
       runJiraPrivacyMaintenance(
         environment.DB,
