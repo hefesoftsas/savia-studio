@@ -325,7 +325,9 @@ it.each(["saving", "activating"] as const)(
       />,
       { locale: "en" },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    });
     fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
     fireEvent.click(await screen.findByRole("button", { name: "Enable" }));
     expect(persist).toHaveBeenCalledExactlyOnceWith(

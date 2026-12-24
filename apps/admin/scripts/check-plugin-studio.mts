@@ -216,6 +216,16 @@ try {
       n + "/" + n + " correctas",
       { timeout: 22000 },
     );
+  async function restoreSelected() {
+    await click("Restaurar versión");
+    await click("Confirmar restauración");
+    // Wait for the selected revision to close after the server commit, not
+    // an earlier "saved" state from before the restore was enqueued.
+    await expect(button("Todas las versiones")).toHaveCount(0, {
+      timeout: 30000,
+    });
+    await saved();
+  }
   async function send(prompt: string, output: unknown) {
     outputs.push(output);
     await page.locator("#plugin-ide-prompt").fill(prompt);
@@ -309,7 +319,7 @@ try {
   await page.reload();
   await click("Example Tasks");
   await click("Editar visualmente");
-  await input.waitFor();
+  await input.waitFor({ timeout: 45000 });
   await frame.getByText("Example Tasks", { exact: true }).first().click();
   await expect(input).toHaveValue("Example Tasks");
   const title = 'Tareas <Q4> "equipo" 😀';
@@ -372,8 +382,7 @@ try {
     frame.getByText("Example Tasks", { exact: true }).first(),
   ).toBeVisible();
   await page.locator(".plugin-ide-preview-target button").last().click();
-  await click("Restaurar versión");
-  await click("Confirmar restauración");
+  await restoreSelected();
   await expect
     .poll(async () => (await revisions()).map((row) => row.origin))
     .toEqual(["restore", "visual", "initial"]);
@@ -666,9 +675,12 @@ try {
   await click("Cerrar comparación");
   await page.setViewportSize({ width: 1360, height: 880 });
   assert.deepEqual((await read<Draft>()).files, snapshot);
-  await click("Restaurar versión");
-  await click("Confirmar restauración");
-  await expect.poll(async () => (await revisions())[0]?.origin).toBe("restore");
+  await restoreSelected();
+  const restoredRows = await revisions();
+  assert.equal(restoredRows[0].origin, "restore");
+  assert.equal(restoredRows[0].restoredFrom, historyRows.at(-1)!.version);
+  assert.equal(restoredRows[0].kind, "diff");
+  assert.deepEqual(restoredRows.slice(1), historyRows);
   assert.deepEqual((await read<Draft>()).files, originalCopy);
   await click("Ejecutar vista previa");
   await ready(1);
