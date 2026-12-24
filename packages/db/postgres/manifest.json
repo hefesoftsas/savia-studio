@@ -413,6 +413,10 @@
     {
       "filename": "0131_plugin_project_revisions.sql",
       "sha256": "5ee9ea3e1bc2b46ccfaae936c8bf5b6c05f4a6ada90dd3edf3d5ce5b2cb29ffd"
+    },
+    {
+      "filename": "0132_public_quote_agents.sql",
+      "sha256": "ea78ddb456b0a8f7eac36aa532a72e6efac479a660762a21a759db186604180e"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2447,6 +2451,21 @@
       "type": "table",
       "name": "plugin_project_proposals",
       "table": "plugin_project_proposals"
+    },
+    {
+      "type": "index",
+      "name": "public_quoters_directory",
+      "table": "public_forms"
+    },
+    {
+      "type": "index",
+      "name": "public_form_submissions_agent_code",
+      "table": "public_form_submissions"
+    },
+    {
+      "type": "index",
+      "name": "public_form_submissions_agent_expiry",
+      "table": "public_form_submissions"
     }
   ],
   "tables": [
@@ -8351,6 +8370,38 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "agent_code_hash",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "agent_expires_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "agent_payload",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "agent_cancelled_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -8520,6 +8571,22 @@
           "type": "TEXT",
           "notnull": 0,
           "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 17,
+          "name": "agent_enabled",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 18,
+          "name": "discoverable",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
           "pk": 0
         }
       ],

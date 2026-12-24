@@ -1,6 +1,6 @@
 # Public forms
 
-Owner: Savia platform team. Last reviewed: 2026-09-29.
+Owner: Savia platform team. Last reviewed: 2026-12-24.
 
 ## Publishing
 
@@ -91,7 +91,8 @@ lookup endpoints stay protected and only the safe projection above is public.
 Changing quote settings or enabled products still invalidates the frozen
 snapshot and requires publishing a new link.
 
-The public wizard preloads vehicle data from the plate through
+When the agency disables plate lookup, the public wizard accepts manual entry
+without triggering a request on blur. When enabled, the wizard looks up the plate through
 `POST /api/public/forms/:token/vehicle-lookup`, mirroring the embedded plate
 lookup: typing the plate and pressing the search button (or leaving the field
 with at least 3 characters) fills the Reference code, production year, and
@@ -146,7 +147,69 @@ scales with the number of enabled products. Provider calls run with bounded
 concurrency (10 at a time) so the visitor wait stays flat as products grow. Daily budgets count submissions, not
 provider calls; start with a small budget for public quotations.
 
+## Public quote forms for customers and assistants
+
+A release can register the quote screens and collection names that support
+publishing. In an enabled workspace, open **Public quote forms** from a
+registered screen as a tenant or platform administrator. The host checks the
+current workspace and manages the links. The plugin does not receive the links,
+verification tokens or authorization codes.
+
+1. Save the provider settings and enabled products first. Open **Quick tour**
+   for an introduction to the publication controls. Choose an expiration and
+   a daily budget for each link. A recognizable public title helps visitors
+   identify the agency. Keep private information out of the title and logo.
+2. Choose whether the customer will see results. Acknowledgement-only forms
+   cannot be used for assistant requests. If results are enabled, a commercial
+   tenant can separately opt in to assistant requests for this link.
+3. Leave the directory option off to distribute the link yourself. Listing
+   requires a public title and assistant access. Listed forms can be found
+   by anyone, including other agencies and crawlers. A link shared privately
+   can still be opened by anyone who receives it. Older links retain their
+   original choices and remain unlisted.
+4. Review the version and publish. Copy the customer URL or use the QR code.
+   For assisted intake, use the assistant invitation or share the form's JSON
+   description and MCP address with a compatible client. Test with approved
+   data before distributing a live form. A production submission can incur
+   provider costs. Revoke an unwanted link to stop new use. Changing access,
+   products or provider settings requires a new link.
+
+The visitor sees any mandatory single-choice requirements up front. The quick
+tour explains the current step without sending the form. A regular submission
+keeps the normal verification and receipt flow. An assistant invitation never
+selects an option or authorizes a request. The visitor enters the details in
+Savia, selects **Use my assistant**, completes verification and explicitly
+authorizes one request. Only the copied instruction goes to the chosen assistant.
+Keep the form open to check progress, cancel before use, or open the complete
+receipt and print it. Returning from another app checks the status. Reloading
+or leaving the page can lose the in-memory authorization. If confirmation
+is interrupted, retry from the open form. A rate limit during recovery
+keeps the same submission ID, verification proof and authorization code
+in memory until the visitor can retry after the cooldown.
+
+Authorization reserves a submission against the same link, workspace and IP
+budgets as a manual request. Reservations count even when cancelled or unused.
+The browser generates a random code. Savia stores a lookup digest and a sealed
+payload bound to the workspace, form, submission and expiration. The code is
+valid for at most fifteen minutes and never beyond link expiry. The first
+successful claim clears the pending payload before calling the configured
+adapter. Cancellation and revocation discard unclaimed data. Expired codes
+stop working immediately. Scheduled maintenance clears expired payloads. On
+hosts without scheduled API jobs, the next verified submission to an
+agent-enabled form also clears expired payloads for that same workspace.
+The existing submission and receipt retention rules still apply. Revocation
+cannot recall a request already sent to a provider.
+
+See [the assistant quotation workflow](remote-mcp.md#form-specific-quotation-tools)
+for discovery and client setup.
+
 ## Deployment configuration
+
+Apply `0132_public_quote_agents.sql` for D1/SQLite or its native PostgreSQL
+counterpart before updating the API and Admin. Use the matching release catalog,
+a canonical public origin, the existing rate limiter, scheduled maintenance
+and the normal verification provider. Route the discovery file and public API
+to the gateway even when static assets are served separately.
 
 1. Apply D1 migrations `0064_public_form_short_links.sql`,
    `0065_public_form_external_short_url.sql` and `0076_public_form_logo.sql`

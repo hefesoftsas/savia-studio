@@ -298,6 +298,14 @@ export function createPublicQuoteAdapter(options: {
       throw new HTTPException(409, {
         message: "La configuración cambió. Publica nuevamente el formulario.",
       });
+    // Use the settings already checked for this exact version. A disabled
+    // lookup must leave the plate editable without a request on blur.
+    return {
+      vehicleLookupEnabled: Boolean(
+        (options.executor || options.mockProviders) &&
+        contribution.readVehicleLookup(stored.value).enabled,
+      ),
+    };
   };
   async function presentation({
     objectName,

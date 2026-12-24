@@ -171,6 +171,7 @@ it("proxies direct API routes through the Admin development server", async () =>
     for (const path of [
       "/health",
       "/docs?theme=dark",
+      "/llms.txt",
       "/openapi.json",
       "/mcp",
       "/webhooks/whatsapp",
