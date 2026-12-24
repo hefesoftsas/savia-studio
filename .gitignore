@@ -75,3 +75,11 @@ artifacts/personal-visual/
 
 # Private solution handlers compiled alongside the API release
 /apps/api/src/solutions/mcp/*.handler.js
+
+# Amplify Gen 3 local backend state and generated secrets
+/apps/amplify/.secrets/
+/apps/amplify/amplify.local.json
+/apps/amplify/.amplify/
+/apps/amplify/.amplify-build-*/
+/infra/pulumi/standalone/Pulumi.*.yaml
+/infra/pulumi/standalone/.pulumi/

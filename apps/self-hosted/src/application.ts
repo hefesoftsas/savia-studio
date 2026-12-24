@@ -19,7 +19,8 @@ import { createObjectStore } from "./object-store";
 import { createNodeHookExecutor } from "./hooks";
 import { createNodeRealtimeHub } from "./realtime";
 import { createRateLimiter } from "./rate-limit";
-import type { Configuration } from "./config";
+import { createPostgresObjectStore } from "./postgres/object-store";
+import type { AmplifyConfiguration, Configuration } from "./config";
 
 const repositoryRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -118,8 +119,9 @@ function makeSmtpTransport(
 }
 
 export async function createApplication(
-  config: Configuration,
+  config: Configuration | AmplifyConfiguration,
   env: Record<string, string | undefined> = process.env,
+  services: Pick<RuntimeEnvironment, "MCP"> = {},
 ) {
   mkdirSync(config.dataDirectory, { recursive: true, mode: 0o700 });
   const stores = openDatabases(config, repositoryRoot);
@@ -128,7 +130,17 @@ export async function createApplication(
     auth: authDatabase,
     request: requestDatabase,
   } = stores;
-  const objects = createObjectStore(config.s3);
+  const objects = await (async () => {
+    try {
+      if (config.s3) return createObjectStore(config.s3);
+      if (!stores.objectPool)
+        throw new Error("Amplify requires PostgreSQL storage.");
+      return await createPostgresObjectStore(stores.objectPool);
+    } catch (error) {
+      await stores.close();
+      throw error;
+    }
+  })();
   const realtime = createNodeRealtimeHub();
   const outbound = createNativeCollectionFetch();
   let apiRuntime: ReturnType<typeof createApiRuntime> | undefined;
@@ -291,6 +303,7 @@ export async function createApplication(
       optional.SAVIA_INTERNAL_BRIDGE_KEY = internalBridgeKey;
     const environment: RuntimeEnvironment = {
       ...optional,
+      MCP: services.MCP,
       // Limit the native local-only runner to explicitly opted-in loopback installations.
       ...(env.SAVIA_FLOWS_LOCAL_ONLY === "true" &&
       ["127.0.0.1", "::1", "localhost"].includes(config.host) &&
@@ -320,14 +333,20 @@ export async function createApplication(
       PUBLIC_FORMS_RATE_LIMITER: createRateLimiter({ limit: 30 }),
     };
     const api = createApiRuntime(environment, {
-      realtime,
+      // Amplify compute cannot upgrade WebSockets or retain tickets between requests.
+      realtime:
+        "platform" in config && config.platform === "amplify"
+          ? undefined
+          : realtime,
       workflowFetch: outbound.fetch,
       collectionGatewayFactory: (context) =>
         createCollectionGateway({
           ...context,
           collectionFetch: outbound.fetch,
         }),
-      signing: { ...config.s3, endpoint: config.s3.publicEndpoint },
+      signing: config.s3
+        ? { ...config.s3, endpoint: config.s3.publicEndpoint }
+        : undefined,
       publicForms: {
         captchaProvider: "altcha",
         altchaSecret: config.captchaSecret,

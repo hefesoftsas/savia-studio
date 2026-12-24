@@ -60,10 +60,27 @@ afterEach(() => {
   MockWebSocket.instances = [];
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe("useRealtimeTopics", () => {
+  it("does not request tickets when the host cannot upgrade WebSockets", async () => {
+    vi.stubEnv("VITE_SAVIA_REALTIME_DISABLED", "true");
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const post = vi.fn();
+    render(
+      <AppServicesProvider services={servicesWith(post)}>
+        <Probe />
+      </AppServicesProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("status")).toHaveTextContent("unavailable"),
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(MockWebSocket.instances).toHaveLength(0);
+  });
+
   it("keeps an idle realtime socket quiet", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", MockWebSocket);
@@ -1268,7 +1285,6 @@ it.each([false, true])(
     expect(MockWebSocket.instances).toHaveLength(1);
   },
 );
-
 
 it("shares the server deadline across rooms and remounts, then catches up once", async () => {
   vi.useFakeTimers();

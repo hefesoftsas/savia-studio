@@ -1,15 +1,20 @@
 import { databaseConfiguration } from "./database-config";
 import { resolve } from "node:path";
 import { isIP } from "node:net";
-export function loadConfiguration(
-  env: Record<string, string | undefined> = process.env,
-) {
+type Environment = Record<string, string | undefined>;
+
+function requiredValue(env: Environment) {
   const required = (key: string, length = 1) => {
     const value = env[key]?.trim();
     if (!value || value.length < length)
       throw new Error(`${key} must contain at least ${length} characters`);
     return value;
   };
+  return required;
+}
+
+export function loadServerConfiguration(env: Environment) {
+  const required = requiredValue(env);
   const publicOrigin = required("SAVIA_PUBLIC_ORIGIN");
   const origin = new URL(publicOrigin);
   if (
@@ -22,28 +27,6 @@ export function loadConfiguration(
   )
     throw new Error(
       "SAVIA_PUBLIC_ORIGIN must be an HTTP(S) origin without credentials or a path",
-    );
-  const storageOrigin = (key: string) => {
-    const url = new URL(required(key));
-    if (
-      !["http:", "https:"].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.pathname !== "/" ||
-      url.search ||
-      url.hash
-    )
-      throw new Error(`${key} must be an HTTP(S) origin`);
-    return url.origin;
-  };
-  const s3Endpoint = storageOrigin("S3_ENDPOINT");
-  const s3PublicEndpoint = storageOrigin("S3_PUBLIC_ENDPOINT");
-  if (
-    origin.protocol === "https:" &&
-    new URL(s3PublicEndpoint).protocol !== "https:"
-  )
-    throw new Error(
-      "S3_PUBLIC_ENDPOINT must use HTTPS with an HTTPS public origin",
     );
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -63,7 +46,6 @@ export function loadConfiguration(
   if (env.SAVIA_BOOTSTRAP_PASSWORD && env.SAVIA_BOOTSTRAP_PASSWORD.length < 12)
     throw new Error("Bootstrap password must contain at least 12 characters");
   return {
-    database: databaseConfiguration(env),
     trustedProxyAddresses,
     publicOrigin: origin.origin,
     canonicalHost: origin.hostname,
@@ -76,6 +58,37 @@ export function loadConfiguration(
     captchaSecret: required("SAVIA_CAPTCHA_SECRET", 32),
     bootstrapEmail: env.SAVIA_BOOTSTRAP_EMAIL,
     bootstrapPassword: env.SAVIA_BOOTSTRAP_PASSWORD,
+  };
+}
+
+export function loadConfiguration(env: Environment = process.env) {
+  const server = loadServerConfiguration(env);
+  const required = requiredValue(env);
+  const storageOrigin = (key: string) => {
+    const url = new URL(required(key));
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      throw new Error(`${key} must be an HTTP(S) origin`);
+    return url.origin;
+  };
+  const s3Endpoint = storageOrigin("S3_ENDPOINT");
+  const s3PublicEndpoint = storageOrigin("S3_PUBLIC_ENDPOINT");
+  if (
+    new URL(server.publicOrigin).protocol === "https:" &&
+    new URL(s3PublicEndpoint).protocol !== "https:"
+  )
+    throw new Error(
+      "S3_PUBLIC_ENDPOINT must use HTTPS with an HTTPS public origin",
+    );
+  return {
+    ...server,
+    database: databaseConfiguration(env),
     s3: {
       endpoint: s3Endpoint,
       publicEndpoint: s3PublicEndpoint,
@@ -88,3 +101,12 @@ export function loadConfiguration(
   };
 }
 export type Configuration = ReturnType<typeof loadConfiguration>;
+
+/** Amplify owns the PostgreSQL branch. No S3 or SQLite fallback is allowed. */
+export type AmplifyConfiguration = ReturnType<
+  typeof loadServerConfiguration
+> & {
+  platform: "amplify";
+  database: Extract<Configuration["database"], { driver: "postgres" }>;
+  s3?: never;
+};

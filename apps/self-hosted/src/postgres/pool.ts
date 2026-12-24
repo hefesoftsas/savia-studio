@@ -1,4 +1,25 @@
 import pg from "pg";
+import type { PostgresConnection } from "../database-config";
+
+/** Copy only connector fields; never accept URL options or a schema override. */
+export function postgresPoolOptions(
+  connection: PostgresConnection,
+): pg.PoolConfig {
+  if (connection.connectionString !== undefined)
+    return { connectionString: connection.connectionString };
+  const config = connection.poolConfig;
+  return {
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    database: config.database,
+    password: config.password,
+    ssl: config.ssl,
+    max: config.max,
+    idleTimeoutMillis: config.idleTimeoutMillis,
+    connectionTimeoutMillis: config.connectionTimeoutMillis,
+  };
+}
 
 const drains = new WeakMap<
   pg.Pool,

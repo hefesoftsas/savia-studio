@@ -18,8 +18,13 @@ concurrency:
 jobs:
   plan:
     name: Plan Preview release
+    # Forks use the independent installer. A release deferral creates no
+    # deployment or promotion evidence. The next plan uses the actual baseline.
     if: >-
       ${{ github.event_name == 'workflow_run' &&
+        github.repository_id == '1470838962' &&
+        github.event.workflow_run.head_commit.message != '' &&
+        !contains(github.event.workflow_run.head_commit.message, '[no hosted preview]') &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&

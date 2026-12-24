@@ -1,13 +1,17 @@
 import { registerDialect, batchSerializationKey } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
-import { createPostgresPool, closePostgresPool } from "./pool";
+import {
+  createPostgresPool,
+  closePostgresPool,
+  postgresPoolOptions,
+} from "./pool";
+import type { PostgresConnection } from "../database-config";
 import { assertPostgresText } from "./text-values";
 import pg, { type PoolClient, type QueryResult } from "pg";
 import { postgresParameters } from "./parameters";
 import type { SqliteResult } from "../sqlite";
 
-export type PostgresOptions = {
-  connectionString: string;
+export type PostgresOptions = PostgresConnection & {
   schema: "savia_core" | "savia_auth" | "savia_request";
   maxConnections: number;
 };
@@ -108,20 +112,23 @@ export class PostgresDatabase implements D1Database {
       options.maxConnections > 100
     )
       throw new Error("Invalid PostgreSQL pool size.");
-    let connectionUrl: URL;
-    try {
-      connectionUrl = new URL(options.connectionString);
-    } catch {
-      throw new Error("Invalid PostgreSQL connection URL.");
+    if (options.connectionString !== undefined) {
+      let connectionUrl: URL;
+      try {
+        connectionUrl = new URL(options.connectionString);
+      } catch {
+        throw new Error("Invalid PostgreSQL connection URL.");
+      }
+      if (connectionUrl.searchParams.has("options"))
+        throw new Error(
+          "PostgreSQL URL options must not override the trusted schema.",
+        );
     }
-    if (connectionUrl.searchParams.has("options"))
-      throw new Error(
-        "PostgreSQL URL options must not override the trusted schema.",
-      );
     this.pool = createPostgresPool({
-      connectionString: options.connectionString,
+      ...postgresPoolOptions(options),
       max: options.maxConnections,
-      connectionTimeoutMillis: 10_000,
+      connectionTimeoutMillis:
+        options.poolConfig?.connectionTimeoutMillis ?? 10_000,
       options: `-c search_path=${options.schema},pg_catalog`,
       types: {
         getTypeParser(oid: number, format?: string) {

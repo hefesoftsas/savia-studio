@@ -1,0 +1,166 @@
+name: Deploy Savia to AWS Amplify
+run-name: Amplify · ${{ inputs.mode }} · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify locally or deploy the tested package to the configured production app
+        type: choice
+        required: true
+        default: verify
+        options:
+          - verify
+          - deploy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: savia-amplify-${{ inputs.mode }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and test in the Amplify emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - name: Require an enabled production target on main
+        if: inputs.mode == 'deploy'
+        env:
+          ENABLED: ${{ vars.AMPLIFY_OPERATIONS_ENABLED }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY_ID" == 1470838962 || "${GITHUB_REPOSITORY_OWNER,,}" == hefesoftsas ]]; then
+            echo "::error::Publication from the upstream repository is disabled. Use your own fork."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main || "$ENABLED" != true ]]; then
+            echo "::error::Deploy requires main and the repository variable AMPLIFY_OPERATIONS_ENABLED=true. Select verify to test without AWS."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Require successful CI for the current main commit
+        if: inputs.mode == 'deploy'
+        run: node scripts/self-service-ci.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.24.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @savia/amplify test
+      - run: pnpm run amplify:build
+      - name: Test in isolated containers
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/savia-amplify-smoke.log"
+          trap 'rm -f "$log"' EXIT
+          if ! pnpm run amplify:smoke > "$log" 2>&1; then
+            # Container output can contain disposable session credentials.
+            # Report only fixed milestones, never arbitrary container output.
+            for milestone in \
+              "Amplify local backend ready." \
+              "Hosting routes, assets, origin checks and anonymous access passed." \
+              "Office runtime downloads and isolated request hook passed." \
+              "Concurrent admin sign-ins returned distinct login redirects." \
+              "MCP discovery, OAuth token exchange and authenticated tool listing passed." \
+              "MFA, tenant creation, record update, attachment and permission checks passed." \
+              "Session, record, sync and file survived a restart without bootstrap credentials."; do
+              grep -Fxq "$milestone" "$log" && echo "$milestone" || true
+            done
+            echo "::error::Isolated smoke test failed. Reproduce with pnpm run amplify:smoke in a trusted local checkout."
+            exit 1
+          fi
+          echo "Isolated Amplify smoke test passed."
+
+      - name: Package the tested hosting directory
+        id: package
+        working-directory: apps/amplify/dist
+        run: |
+          zip -qr "$RUNNER_TEMP/savia-amplify.zip" .
+          digest="$(sha256sum "$RUNNER_TEMP/savia-amplify.zip" | cut -d ' ' -f 1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Verified Amplify package for %s. SHA-256 %s.\n' "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pass only the prebuilt ZIP to the release job
+        id: upload
+        if: inputs.mode == 'deploy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: savia-amplify-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/savia-amplify.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish the tested Amplify package
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && github.ref == 'refs/heads/main' && github.repository_id != '1470838962' && github.repository_owner != 'hefesoftsas' && vars.AMPLIFY_OPERATIONS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: amplify-production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AMPLIFY_APP_ARN: ${{ vars.AMPLIFY_APP_ARN }}
+      AMPLIFY_DEPLOY_ROLE_ARN: ${{ vars.AMPLIFY_DEPLOY_ROLE_ARN }}
+    steps:
+      - name: Check out only the release tools and configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/amplify/amplify.jsonc
+            /apps/amplify/release.mjs
+            /scripts/self-service-ci.mjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Recheck the commit, target and package after approval
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          echo "$EXPECTED_SHA256  savia-amplify.zip" | sha256sum --check --strict
+          cd "$GITHUB_WORKSPACE"
+          node scripts/self-service-ci.mjs
+          cp apps/amplify/amplify.jsonc "$RUNNER_TEMP/release/"
+          node apps/amplify/release.mjs target
+
+      - name: Assume the dedicated AWS role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: ${{ steps.target.outputs.region }}
+          role-to-assume: ${{ vars.AMPLIFY_DEPLOY_ROLE_ARN }}
+          role-session-name: savia-${{ github.run_id }}-${{ github.run_attempt }}
+          allowed-account-ids: ${{ steps.target.outputs.account }}
+          mask-aws-account-id: true
+          unset-current-credentials: true
+      - name: Deploy to the existing app and check database health
+        run: node apps/amplify/release.mjs deploy

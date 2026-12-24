@@ -30,11 +30,13 @@ export interface DatabaseSet {
   auth: D1Database;
   request: D1Database;
   authDatabase: AuthDependencies["database"];
+  /** Core pool for adapters that need native PostgreSQL object storage. */
+  objectPool?: import("pg").Pool;
   initialize(authenticate: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 export function openDatabases(
-  config: Configuration,
+  config: Pick<Configuration, "database" | "dataDirectory">,
   root: string,
 ): DatabaseSet {
   const opened: Array<{ close(): void | Promise<void> }> = [];
@@ -56,37 +58,41 @@ export function openDatabases(
       auth,
       request,
       authDatabase: auth.pool,
+      objectPool: core.pool,
       initialize: (authenticate) =>
-        withPostgresDeploymentLock(options.connectionString, async (client) => {
-          await migratePostgres({
-            connectionString: options.connectionString,
-            schema: "savia_core",
-            directory: resolve(root, "packages/db/postgres"),
-            seed: true,
-            client,
-          });
-          await client.query(
-            "BEGIN; SET LOCAL search_path TO savia_core, pg_catalog",
-          );
-          try {
-            await ensurePostgresRecordIndexes(client);
-            await client.query("COMMIT");
-          } catch (error) {
-            await client.query("ROLLBACK");
-            throw error;
-          }
-          await client.query("CREATE SCHEMA IF NOT EXISTS savia_request");
-          await migratePostgres({
-            connectionString: options.connectionString,
-            schema: "savia_request",
-            directory: resolve(root, "apps/savia-request/postgres"),
-            seed: true,
-            client,
-          });
-          await client.query("CREATE SCHEMA IF NOT EXISTS savia_auth");
-          await makeLegacyAuthAccountIssuerOptional(client);
-          await authenticate();
-        }),
+        withPostgresDeploymentLock(
+          options.connectionString ?? options.poolConfig,
+          async (client) => {
+            await migratePostgres({
+              ...options,
+              schema: "savia_core",
+              directory: resolve(root, "packages/db/postgres"),
+              seed: true,
+              client,
+            });
+            await client.query(
+              "BEGIN; SET LOCAL search_path TO savia_core, pg_catalog",
+            );
+            try {
+              await ensurePostgresRecordIndexes(client);
+              await client.query("COMMIT");
+            } catch (error) {
+              await client.query("ROLLBACK");
+              throw error;
+            }
+            await client.query("CREATE SCHEMA IF NOT EXISTS savia_request");
+            await migratePostgres({
+              ...options,
+              schema: "savia_request",
+              directory: resolve(root, "apps/savia-request/postgres"),
+              seed: true,
+              client,
+            });
+            await client.query("CREATE SCHEMA IF NOT EXISTS savia_auth");
+            await makeLegacyAuthAccountIssuerOptional(client);
+            await authenticate();
+          },
+        ),
       close: async () => {
         await Promise.all(opened.map((db) => db.close()));
       },

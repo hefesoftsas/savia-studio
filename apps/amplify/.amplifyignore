@@ -1,0 +1,8 @@
+# Local state and test artifacts never belong in a source upload.
+.amplify/
+.amplify-build-*/
+.secrets/
+amplify.local.json
+.env
+.env.*
+test/

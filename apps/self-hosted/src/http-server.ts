@@ -27,6 +27,8 @@ type Options = {
   realtime: NodeRealtimeHub;
   /** Exact peer IPs only. The proxy must overwrite or append the client IP to X-Forwarded-For. */
   trustedProxyAddresses?: string[];
+  /** Reserved for the Amplify adapter behind its fixed managed proxy chain. */
+  amplifyProxy?: boolean;
 };
 const INTERNAL_UPGRADE = "x-savia-internal-realtime-upgrade";
 const mime: Record<string, string> = {
@@ -246,12 +248,15 @@ export async function startHttpServer(options: Options) {
     headers.set("host", url.host);
     const peer = incoming.socket.remoteAddress ?? "unknown";
     const forwarded = incoming.headers["x-forwarded-for"];
-    const finalHop =
-      typeof forwarded === "string"
-        ? forwarded.split(",").at(-1)?.trim()
+    // Amplify appends the real address followed by three platform proxy IPs.
+    // Ignore all client-supplied entries preceding this fixed suffix.
+    const hops = typeof forwarded === "string" ? forwarded.split(",") : [];
+    const address = options.amplifyProxy
+      ? hops.at(-4)?.trim()
+      : trustedProxies.has(peer)
+        ? hops.at(-1)?.trim()
         : undefined;
-    const clientIp =
-      trustedProxies.has(peer) && finalHop && isIP(finalHop) ? finalHop : peer;
+    const clientIp = address && isIP(address) ? address : peer;
     headers.set("cf-connecting-ip", clientIp);
     if (!upgrade && incoming.headers.upgrade)
       return new Response("WebSocket upgrade required", { status: 426 });

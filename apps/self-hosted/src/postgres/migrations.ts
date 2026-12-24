@@ -1,5 +1,13 @@
 import { migrationChecksumMatches } from "../migration-checksum";
-import { createPostgresPool, closePostgresPool } from "./pool";
+import {
+  createPostgresPool,
+  closePostgresPool,
+  postgresPoolOptions,
+} from "./pool";
+import type {
+  AmplifyPgPoolConfig,
+  PostgresConnection,
+} from "../database-config";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,17 +16,26 @@ import pg from "pg";
 /** The same deployment lock also coordinates native authentication initialization and import. */
 export const POSTGRES_DEPLOYMENT_LOCK = 1396790857;
 export async function withPostgresDeploymentLock<T>(
-  connectionString: string,
+  connection: string | AmplifyPgPoolConfig,
   run: (client: pg.PoolClient) => Promise<T>,
 ): Promise<T> {
-  try {
-    const parsed = new URL(connectionString);
-    if (!["postgres:", "postgresql:"].includes(parsed.protocol))
-      throw new Error();
-  } catch {
-    throw new Error("Invalid PostgreSQL connection configuration.");
+  if (typeof connection === "string") {
+    try {
+      const parsed = new URL(connection);
+      if (!["postgres:", "postgresql:"].includes(parsed.protocol))
+        throw new Error();
+    } catch {
+      throw new Error("Invalid PostgreSQL connection configuration.");
+    }
   }
-  const pool = createPostgresPool({ connectionString, max: 1 });
+  const pool = createPostgresPool({
+    ...postgresPoolOptions(
+      typeof connection === "string"
+        ? { connectionString: connection }
+        : { poolConfig: connection },
+    ),
+    max: 1,
+  });
   try {
     let client: pg.PoolClient;
     try {
@@ -44,19 +61,21 @@ export async function withPostgresDeploymentLock<T>(
   }
 }
 
-export async function migratePostgres(options: {
-  connectionString: string;
-  schema: "savia_core" | "savia_request";
-  directory: string;
-  seed: boolean;
-  /** Caller retains ownership; use withPostgresDeploymentLock to coordinate all stores. */
-  client?: pg.PoolClient;
-}): Promise<string[]> {
+export async function migratePostgres(
+  options: PostgresConnection & {
+    schema: "savia_core" | "savia_request";
+    directory: string;
+    seed: boolean;
+    /** Caller retains ownership; use withPostgresDeploymentLock to coordinate all stores. */
+    client?: pg.PoolClient;
+  },
+): Promise<string[]> {
   if (!["savia_core", "savia_request"].includes(options.schema))
     throw new Error("Unsupported migration schema.");
   if (!options.client)
-    return withPostgresDeploymentLock(options.connectionString, (client) =>
-      migratePostgres({ ...options, client }),
+    return withPostgresDeploymentLock(
+      options.connectionString ?? options.poolConfig,
+      (client) => migratePostgres({ ...options, client }),
     );
   const files = (await readdir(options.directory))
     .filter((file) => file.endsWith(".sql"))

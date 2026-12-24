@@ -13,6 +13,19 @@ packages. Open **Manage pages → Solution packages**, select a workspace, and
 review a package before installing it. Disabling a package preserves its records.
 See the [solution package guide](docs/solution-packages.md).
 
+## Deploy
+
+[![Deploy to AWS Amplify](assets/deploy/amplify.svg)](../../actions/workflows/deploy-amplify.yml)
+[![Deploy to Cloudflare](assets/deploy/cloudflare.svg)](../../actions/workflows/deploy-own-cloudflare.yml)
+
+[Fork Savia](https://github.com/hefesoftsas/savia-studio/fork), enable Actions
+and open a button in **your fork**. Choose **Run workflow → main → verify** to
+test the application without cloud credentials. Opening a button starts nothing.
+
+To publish, follow the [one-time setup for your account](docs/guides/deploy-from-github.md)
+and choose **deploy**. The upstream repository can only verify these packages.
+Check the provider's plan and usage limits before creating resources.
+
 ## Components
 
 - `apps/admin` contains the React frontend and low-code designer, built with

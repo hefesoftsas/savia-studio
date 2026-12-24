@@ -1,3 +1,6 @@
 # Keep Wrangler's generated declarations in the generator's format.
 apps/auth/worker-configuration.d.ts
 apps/connector-gateway/worker-configuration.d.ts
+
+# Amplify local backend 1.2.1 requires strict JSON without trailing commas.
+apps/amplify/amplify.jsonc

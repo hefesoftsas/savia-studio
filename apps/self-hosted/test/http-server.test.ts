@@ -17,6 +17,7 @@ async function fixture(
   fetchApi: (request: Request) => Promise<Response> = async (r) =>
     Response.json({ url: r.url, headers: Object.fromEntries(r.headers) }),
   trustedProxyAddresses?: string[],
+  amplifyProxy = false,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "savia-http-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
@@ -39,6 +40,7 @@ async function fixture(
     fetchApi,
     realtime,
     trustedProxyAddresses,
+    amplifyProxy,
   });
   cleanup.push(async () => {
     realtime.close();
@@ -301,4 +303,19 @@ it("serves only installed Office runtime manifest files with GET and HEAD", asyn
   expect(
     (await get(`/office/runtime/${officeManifest.build}/unlisted.js`)).status,
   ).toBe(404);
+});
+
+it("trusts only the Amplify proxy suffix on managed compute", async () => {
+  const { get } = await fixture(undefined, undefined, true);
+  const client = async (chain: string) => {
+    const response = await get("/v1/items", { "x-forwarded-for": chain });
+    const { headers } = JSON.parse(response.body);
+    expect(headers["x-forwarded-for"]).toBeUndefined();
+    return headers["cf-connecting-ip"];
+  };
+  expect(
+    await client("192.0.2.4, 2001:db8::1, 10.1.0.1, 10.1.0.2, 10.1.0.3"),
+  ).toBe("2001:db8::1");
+  expect(await client("192.0.2.4")).toBe("127.0.0.1");
+  expect(await client("spoof, 10.1.0.1, 10.1.0.2, 10.1.0.3")).toBe("127.0.0.1");
 });

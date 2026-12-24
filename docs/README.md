@@ -54,6 +54,8 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [PostgreSQL for Docker](guides/self-hosted-postgres.md) — optional database, offline SQLite import, backup and recovery.
 - [Licensing](licensing.md): revenue threshold, commercial licensing, source redistribution, and mandatory attribution.
 
+- [Deploy from GitHub](guides/deploy-from-github.md) — verify a fork without cloud credentials and publish to its own AWS or Cloudflare account.
+- [AWS Amplify Basic](guides/aws-amplify.md) — build, local emulator, PostgreSQL, hosting limits and operations.
 - [Self-hosted Docker](guides/self-hosted-docker.md) — optional native deployment alongside Cloudflare, setup, persistence and operational limits.
 
 - [MCP collection sources](mcp-collection-sources.md): consume external read-only MCP tools as connected collections, with OAuth.

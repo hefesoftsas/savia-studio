@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="38" viewBox="0 0 222 38" role="img" aria-label="Deploy to Cloudflare">
+  <title>Deploy to Cloudflare</title>
+  <rect x=".5" y=".5" width="221" height="37" rx="7" fill="#172234" stroke="#58677d"/>
+  <path fill="#fc8c23" d="M9 25a5 5 0 0 1 5-6 8 8 0 0 1 15-2 6 6 0 0 1 7 8z"/><path d="M9 23h16l2-2h9" fill="none" stroke="#172234" stroke-width="1.5"/>
+  <text x="44" y="24" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="14">Deploy to Cloudflare</text>
+  <path d="M202 15h6v6m-7 1 7-7" stroke="#fff" stroke-linecap="round" fill="none" stroke-width="1.6"/>
+</svg>

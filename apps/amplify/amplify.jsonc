@@ -1,0 +1,12 @@
+{
+  "name": "savia-basic",
+  "deploy": {
+    "output_directory": "dist"
+  },
+  "backend": {
+    "auth": {
+      "appName": "Savia",
+      "emailAndPassword": { "enabled": false }
+    }
+  }
+}

@@ -510,7 +510,14 @@ export function useRealtimeTopics({
   const topicsKey = [...topics].sort().join(",");
   useEffect(() => {
     setLastEvent(null);
-    if (!enabled || readsPaused || !online || !apiClient || !topicsKey) {
+    if (
+      import.meta.env.VITE_SAVIA_REALTIME_DISABLED === "true" ||
+      !enabled ||
+      readsPaused ||
+      !online ||
+      !apiClient ||
+      !topicsKey
+    ) {
       setStatus("unavailable");
       return;
     }
