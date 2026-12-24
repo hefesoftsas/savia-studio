@@ -170,8 +170,10 @@ test("a conflicting Pulumi stack cannot reach preview or apply", async () => {
     assert.throws(() => verifyInstallation(prior.installation, target));
     const commands = [];
     await assert.rejects(
-      provision(target, {}, "/unused", async (command, args) => {
+      provision(target, {}, "/unused", async (command, args, options) => {
         assert.equal(command, "pulumi");
+        assert.equal(options.env.USER, "savia-release");
+        assert.equal(options.env.LOGNAME, "savia-release");
         commands.push(args[0]);
         return { stdout: JSON.stringify(prior) };
       }),

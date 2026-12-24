@@ -78,7 +78,8 @@ export async function provision(target, env, work, run = execFileWithInput) {
     (
       await run("pulumi", [...args, "--non-interactive"], {
         cwd: join(root, "infra/pulumi/standalone"),
-        env,
+        // The Go CLI needs a username even on a runner without a passwd entry.
+        env: { ...env, USER: "savia-release", LOGNAME: "savia-release" },
       })
     ).stdout;
   await cli(["login", "https://api.pulumi.com"]);
