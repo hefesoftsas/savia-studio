@@ -8,7 +8,10 @@ import { useAppLocale } from "@/i18n/core";
 import { apiFetch } from "./api";
 import { PluginEditorExtensionClient } from "./plugin-editor-extension-client";
 import { getStudioRuntime } from "./runtime";
-import { createPluginProject } from "@savia/plugin-authoring/project";
+import {
+  createPluginProject,
+  parsePluginProject,
+} from "@savia/plugin-authoring/project";
 import {
   applyDraftPatch,
   createDraftPatch,
@@ -26,6 +29,7 @@ import {
   type SaveState,
 } from "./plugin-project-session";
 import {
+  PLUGIN_PROJECT_MAX_BYTES,
   pluginProjectFilesSchema,
   pluginProjectSaveSchema,
 } from "@savia/studio-shared/plugin-projects";
@@ -117,6 +121,7 @@ export default function PluginProjectWorkspace({
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
+  const privateFile = useRef<HTMLInputElement>(null);
   const [canPublishShared, setCanPublishShared] = useState(false);
   const session = useRef<PluginProjectSession | null>(null);
   const owner = useRef("");
@@ -494,6 +499,54 @@ export default function PluginProjectWorkspace({
     if (!mounted.current || !isCurrent()) return false;
     await activate(result.data);
     return true;
+  }
+  async function importPrivateCopy(file: File) {
+    if (file.size > PLUGIN_PROJECT_MAX_BYTES)
+      throw new Error(
+        tr(
+          "El proyecto supera los 5 MB.",
+          "The project exceeds 5 MB.",
+          "O projeto ultrapassa 5 MB.",
+        ),
+      );
+    let files: ProjectDraft["files"];
+    try {
+      const project = pluginProjectFilesSchema.parse(
+        parsePluginProject(await file.text()),
+      );
+      const manifest = JSON.parse(project["savia-extension.json"]);
+      if (
+        !manifest ||
+        typeof manifest !== "object" ||
+        Array.isArray(manifest) ||
+        typeof manifest.id !== "string"
+      )
+        throw new Error();
+      // A fork starts a new history and cannot overwrite the source plugin's
+      // release, even if the author later chooses to publish from the copy.
+      files = {
+        ...project,
+        "savia-extension.json": JSON.stringify(
+          {
+            ...manifest,
+            id: "custom.copy-" + crypto.randomUUID(),
+            version: "1.0.0",
+          },
+          null,
+          2,
+        ),
+      };
+    } catch {
+      throw new Error(
+        tr(
+          "Elige un proyecto JSON exportado desde Studio.",
+          "Choose a JSON project exported from Studio.",
+          "Escolha um projeto JSON exportado do Studio.",
+        ),
+      );
+    }
+    if (mounted.current)
+      await create({ files, history: [], provider: "companion-runner" });
   }
   async function importFromStore(sourceId: string, sourceVersion: string) {
     const response = await request<{
@@ -956,6 +1009,29 @@ export default function PluginProjectWorkspace({
               <a href={`#/plugins?tenantId=${tenantId}&help=vscode`}>
                 {tr("Guía de VS Code", "VS Code guide", "Guia do VS Code")}
               </a>
+            </Button>
+            <input
+              type="file"
+              hidden
+              ref={privateFile}
+              accept=".json,application/json"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void action(() => importPrivateCopy(file));
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading || acting}
+              onClick={() => privateFile.current?.click()}
+            >
+              {tr(
+                "Importar copia privada",
+                "Import private copy",
+                "Importar cópia privada",
+              )}
             </Button>
             <Button
               variant="outline"

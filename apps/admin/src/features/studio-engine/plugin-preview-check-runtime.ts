@@ -94,6 +94,15 @@ async function previewRunChecks(root, checks, healthy, report) {
             const expected = step.text.replace(/\s+/g, " ").trim();
             return previewVisibleText(node) === expected ? node : null;
           }
+          if (step.action === "expectRowCount") {
+            if (!(node instanceof HTMLTableElement)) return null;
+            // The table's rows collection excludes nested tables. Count only
+            // visible rows with data cells in the table or one of its bodies.
+            const rows = Array.from(node.rows).filter((row) =>
+              (row.parentElement === node || (row.parentElement?.tagName === "TBODY" && row.parentElement.parentElement === node)) &&
+              Array.from(row.cells).some((cell) => cell.tagName === "TD") && previewElementVisible(row));
+            return rows.length === step.count ? node : null;
+          }
           if (node.matches(":disabled") || node.closest('[aria-disabled="true"]')) return null;
           if (step.action === "click") {
             return (node instanceof HTMLButtonElement || (node instanceof HTMLInputElement && ["button", "submit", "checkbox", "radio"].includes(node.type))) ? node : null;

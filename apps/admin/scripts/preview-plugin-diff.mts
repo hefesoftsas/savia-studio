@@ -98,6 +98,42 @@ export async function exampleDrafts() {
   };
 }
 
+// Keep the original example and shared Workbench untouched. Only this local
+// demonstration copy receives stable selectors for its generated checks.
+export function privateTasksDraft(base: IdeFiles): IdeFiles {
+  const sources = JSON.parse(base["original-source.json"]!) as Record<
+    string,
+    string
+  >;
+  const workbench = "packages/plugin-ui/src/workbench.tsx";
+  const renderer = sources[workbench];
+  const filter = /<button\s+key=\{item\.value\}/g;
+  const table = /<table>/g;
+  if (
+    renderer.match(table)?.length !== 1 ||
+    renderer.match(filter)?.length !== 1
+  )
+    throw new Error("The Tasks renderer changed. Check the demo selectors.");
+  sources[workbench] = renderer
+    .replace(filter, '$& data-testid={"filter-" + item.value}')
+    .replace(table, '<table data-testid="tasks-table">');
+  const manifest = JSON.parse(base["savia-extension.json"]);
+  return {
+    ...base,
+    "savia-extension.json": JSON.stringify(
+      {
+        ...manifest,
+        id: "custom.tasks-example-" + randomUUID(),
+        version: "1.0.0",
+        label: "Tareas · Visual 2.0",
+      },
+      null,
+      2,
+    ),
+    "original-source.json": JSON.stringify(sources),
+  };
+}
+
 function describeEdits(base: IdeFiles, patch: DraftPatch) {
   const files = draftEntries(base, patch.modules);
   const snippet = (text: string) =>
@@ -237,8 +273,14 @@ async function run(args: string[]) {
     writeFile(join(directory, name), contents, { flag: "wx", mode: 0o600 });
   await write("changes.json", JSON.stringify(patch));
   await write("preview.html", html);
-  if (paths[0] === "--demo")
+  if (paths[0] === "--demo") {
     await write("base.json", serializePluginProject(base));
+    await write(
+      "tasks-starter.json",
+      serializePluginProject(privateTasksDraft(base)),
+    );
+    console.log("Private Tasks starter", join(directory, "tasks-starter.json"));
+  }
   if (saveProject) await write("restored.json", project);
   console.log("Export bytes", sizes.project, "Patch bytes", sizes.patch);
   console.log("Preview", pathToFileURL(join(directory, "preview.html")).href);

@@ -77,6 +77,7 @@ import { readPluginIdeTheme, observePluginIdeTheme } from "./plugin-ide-theme";
 import { createPluginPreviewDocument } from "./plugin-ide-preview";
 import {
   pluginAuthoringResultSchema,
+  pluginRunnerEditSchema,
   type PluginRunnerEdit,
 } from "@savia/studio-shared/plugin-authoring";
 import {
@@ -90,6 +91,11 @@ import {
   PluginVisualInspector,
   type VisualPreparation,
 } from "./plugin-visual-inspector";
+import {
+  PreviewSizePicker,
+  PreviewViewport,
+  type PreviewWidth,
+} from "./plugin-preview-viewport";
 import { visualMessages } from "./plugin-visual-messages";
 import { withVisualInspector } from "./plugin-visual-preview";
 import { inspectVisualSource, type VisualTarget } from "./plugin-visual-source";
@@ -138,12 +144,15 @@ type Inspection = {
   source: IdeFiles;
   targets: VisualTarget[];
   previous: Proposal | null;
+  base: Proposal | null;
+  initialIndex?: number;
 };
 type RunnerFocus = {
   source: IdeFiles;
   file: string;
   selection?: PluginRunnerEdit["selection"];
   diagnostic?: string;
+  testTargets?: PluginRunnerEdit["testTargets"];
 };
 type Preview = PreviewHealth & {
   target: PreviewTarget;
@@ -153,6 +162,7 @@ type Preview = PreviewHealth & {
   snapshot: string;
   entryJs: string;
   inspection?: Inspection;
+  testTargets?: PluginRunnerEdit["testTargets"];
 };
 
 import { PluginEditorExtensionsPanel } from "./plugin-editor-extensions-panel";
@@ -418,6 +428,7 @@ export default function PluginIde({
   }, [generating]);
   const [error, setError] = useState("");
   const [logs, setLogs] = useState<string[]>([]);
+  const [viewport, setViewport] = useState<PreviewWidth>(0);
   const [preview, setPreview] = useState<Preview | null>(null);
   const currentPreview = useRef(preview);
   function updatePreview(next: Preview | null) {
@@ -772,6 +783,25 @@ export default function PluginIde({
       )
         return;
       const { kind, message: detail } = event.data;
+      if (
+        kind === "targets" &&
+        !current.inspection &&
+        typeof current.target !== "number"
+      ) {
+        const ids = event.data.targets;
+        if (!Array.isArray(ids) || ids.length > 100) return;
+        const inventory = pluginRunnerEditSchema.safeParse({
+          path: "entry.tsx",
+          generateChecks: true,
+          testTargets: ids,
+        });
+        if (inventory.success)
+          updatePreview({
+            ...current,
+            testTargets: inventory.data.testTargets,
+          });
+        return;
+      }
       if (kind === "ready" && current.state === "loading") {
         window.clearTimeout(timer);
         updatePreview({ ...current, state: "ready" });
@@ -914,11 +944,13 @@ export default function PluginIde({
       !!requestFocus ||
         !!previousProposal ||
         priorHistory.some((item) => item.role === "assistant"),
-      requestFocus?.diagnostic
-        ? { repairPreview: true }
-        : requestFocus?.selection
-          ? { selection: requestFocus.selection }
-          : undefined,
+      requestFocus?.testTargets
+        ? { generateChecks: true, testTargets: requestFocus.testTargets }
+        : requestFocus?.diagnostic
+          ? { repairPreview: true }
+          : requestFocus?.selection
+            ? { selection: requestFocus.selection }
+            : undefined,
     );
     setLastPrompt(requestPrompt);
     if (!input) {
@@ -1040,6 +1072,8 @@ export default function PluginIde({
         baseFiles,
         parsed.files,
         input.runnerEdit?.path,
+        input.runnerEdit?.generateChecks,
+        input.runnerEdit?.testTargets,
       );
       // The Runner only sees the selected module of a retained project.
       // Its result must compile against the actual graph before it can be applied.
@@ -1165,6 +1199,9 @@ export default function PluginIde({
       session,
       locale,
       theme,
+      !inspection && typeof target !== "number"
+        ? { reportTargets: true }
+        : undefined,
     );
     const tests =
       !inspection && compiled.fixtures.checks?.length
@@ -1175,7 +1212,9 @@ export default function PluginIde({
     setLogs([]);
     setError("");
     updatePreview({
-      document: inspection ? withVisualInspector(html) : html,
+      document: inspection
+        ? withVisualInspector(html, inspection.targets)
+        : html,
       inspection,
       verification: tests
         ? {
@@ -1207,10 +1246,11 @@ export default function PluginIde({
     target: PreviewTarget = "draft",
     visual = false,
     keepPane = false,
+    continuation?: Pick<Inspection, "previous" | "base" | "initialIndex">,
   ) {
     if (
       busy ||
-      visualPreparing ||
+      (visualPreparing && !continuation) ||
       previewCompilation.current ||
       (visual && generating)
     )
@@ -1243,7 +1283,11 @@ export default function PluginIde({
         source,
         target,
         marked
-          ? { source, targets: marked.targets, previous: proposal }
+          ? {
+              source,
+              targets: marked.targets,
+              ...(continuation ?? { previous: proposal, base: proposal }),
+            }
           : undefined,
         keepPane,
       );
@@ -1273,7 +1317,18 @@ export default function PluginIde({
     if (proposal && wide) setChatOpen(true);
     void runPreview(proposal?.files ?? files, proposal ? "proposal" : "draft");
   }
-  function requestRunner(target?: VisualTarget, diagnostic?: string) {
+  function resizePreview(width: PreviewWidth) {
+    if (!preview || locked) return;
+    setViewport(width);
+    // Picking a size must not discard unsaved inspector changes. Clean runs
+    // get a new verification session at the selected logical width.
+    if (!preview.inspection) void runPreview(preview.source, preview.target);
+  }
+  function requestRunner(
+    target?: VisualTarget,
+    diagnostic?: string,
+    testTargets?: PluginRunnerEdit["testTargets"],
+  ) {
     if (locked) return;
     const source = proposal?.files ?? files;
     // A check can fail while the active tab is preview.json or a binary asset.
@@ -1281,12 +1336,16 @@ export default function PluginIde({
     const modules = Object.keys(editorFiles).filter((name) =>
       name.startsWith("src/"),
     );
+    const owned = modules.filter(
+      (name) =>
+        !/^src\/packages\/(plugin-ui|plugin-sdk|studio-shared)\//.test(name),
+    );
     const file =
       target?.file ??
-      changedFiles.find((change) => modules.includes(change.file))?.file ??
-      (modules.includes(activeFile) ? activeFile : undefined) ??
-      modules.find((name) => /\/entry\.[jt]sx?$/.test(name)) ??
-      (originalArchive ? modules[0] : "entry.tsx");
+      changedFiles.find((change) => owned.includes(change.file))?.file ??
+      (owned.includes(activeFile) ? activeFile : undefined) ??
+      owned.find((name) => /\/entry\.[jt]sx?$/.test(name)) ??
+      (originalArchive ? (owned[0] ?? modules[0]) : "entry.tsx");
     if (!file) {
       setChatError(t("chooseSource"));
       openChat();
@@ -1307,7 +1366,9 @@ export default function PluginIde({
           }
         : {}),
       diagnostic,
+      testTargets,
     });
+    if (testTargets && !prompt.trim()) setPrompt(visualT("generatePrompt"));
     if (diagnostic && !prompt.trim()) setPrompt(visualT("repairPrompt"));
     setChatError("");
     if (preview?.inspection) {
@@ -2352,6 +2413,11 @@ export default function PluginIde({
                           : "editingDraft",
                       )}
                     </span>
+                    <PreviewSizePicker
+                      width={viewport}
+                      onChange={resizePreview}
+                      disabled={locked}
+                    />
                     <button type="button" disabled={locked} onClick={tryLatest}>
                       <X />
                       {visualT("exit")}
@@ -2419,12 +2485,30 @@ export default function PluginIde({
                         {visualT(proposal ? "editProposal" : "pick")}
                       </button>
                     )}
+                    <PreviewSizePicker
+                      width={viewport}
+                      onChange={resizePreview}
+                      disabled={locked}
+                    />
                     <PluginVerification
                       key={preview.session}
                       preview={preview}
                       locked={locked}
                       onRun={() =>
                         void runPreview(preview.source, preview.target)
+                      }
+                      onGenerate={
+                        historical ||
+                        preview.source !== (proposal?.files ?? files)
+                          ? undefined
+                          : preview.testTargets?.length
+                            ? () =>
+                                requestRunner(
+                                  undefined,
+                                  undefined,
+                                  preview.testTargets,
+                                )
+                            : null
                       }
                       onRepair={
                         !historical &&
@@ -2454,27 +2538,29 @@ export default function PluginIde({
                 )}
                 {preview ? (
                   <div className="plugin-ide-preview-stage">
-                    <iframe
-                      ref={frame}
-                      key={preview.session}
-                      title={t("frame")}
-                      sandbox="allow-scripts"
-                      referrerPolicy="no-referrer"
-                      onLoad={() =>
-                        frame.current?.contentWindow?.postMessage(
-                          {
-                            type: "savia-plugin-ide-theme",
-                            session: preview.session,
-                            theme: readPluginIdeTheme(
-                              surface.current ?? document.documentElement,
-                            ),
-                          },
-                          "*",
-                        )
-                      }
-                      srcDoc={preview.document}
-                      className="plugin-ide-frame"
-                    />
+                    <PreviewViewport width={viewport}>
+                      <iframe
+                        ref={frame}
+                        key={preview.session}
+                        title={t("frame")}
+                        sandbox="allow-scripts"
+                        referrerPolicy="no-referrer"
+                        onLoad={() =>
+                          frame.current?.contentWindow?.postMessage(
+                            {
+                              type: "savia-plugin-ide-theme",
+                              session: preview.session,
+                              theme: readPluginIdeTheme(
+                                surface.current ?? document.documentElement,
+                              ),
+                            },
+                            "*",
+                          )
+                        }
+                        srcDoc={preview.document}
+                        className="plugin-ide-frame"
+                      />
+                    </PreviewViewport>
                     {preview.inspection && (
                       <PluginVisualInspector
                         key={"inspector-" + preview.session}
@@ -2487,25 +2573,63 @@ export default function PluginIde({
                         locked={!!busy || generating}
                         preparing={visualStatus}
                         onPreparing={setVisualStatus}
-                        onStage={(candidate) => {
+                        layoutChanged={
+                          preview.inspection.initialIndex !== undefined
+                        }
+                        initialIndex={preview.inspection.initialIndex}
+                        onReset={() => {
                           if (
-                            currentPreview.current?.session !== preview.session
+                            currentPreview.current?.session !==
+                              preview.session ||
+                            !preview.inspection
+                          )
+                            return;
+                          const { previous } = preview.inspection;
+                          setProposal(previous);
+                          setVisualStatus(null);
+                          void runPreview(
+                            previous?.files ?? files,
+                            previous ? "proposal" : "draft",
+                            true,
+                            false,
+                            { previous, base: previous },
+                          );
+                        }}
+                        onStage={(candidate, nextIndex) => {
+                          if (
+                            currentPreview.current?.session !==
+                              preview.session ||
+                            !preview.inspection
                           )
                             return;
                           setRunnerFocus(null);
                           setComparison(null);
-                          setProposal(
-                            !candidate
-                              ? (preview.inspection?.previous ?? null)
-                              : candidate.patch.edits.length
-                                ? {
-                                    message: visualT("pending"),
-                                    visual: true,
-                                    provider,
-                                    ...candidate,
-                                  }
-                                : null,
-                          );
+                          const next: Proposal | null = !candidate
+                            ? preview.inspection.base
+                            : candidate.patch.edits.length
+                              ? {
+                                  message: visualT("pending"),
+                                  visual: true,
+                                  provider,
+                                  ...candidate,
+                                }
+                              : null;
+                          setProposal(next);
+                          // Structural edits invalidate all source offsets. Re-inspect the
+                          // cumulative proposal, retaining the pre-session discard point.
+                          if (nextIndex !== undefined) {
+                            void runPreview(
+                              next?.files ?? files,
+                              next ? "proposal" : "draft",
+                              true,
+                              false,
+                              {
+                                previous: preview.inspection.previous,
+                                base: next,
+                                initialIndex: nextIndex,
+                              },
+                            );
+                          }
                         }}
                         onTry={tryLatest}
                         onAsk={(target) => requestRunner(target)}
@@ -2830,9 +2954,11 @@ export default function PluginIde({
                   {focus && (
                     <div className="plugin-visual-focus">
                       <span title={focus.file}>
-                        {focus.diagnostic
-                          ? visualT("checksFailed")
-                          : visualT("focus")}{" "}
+                        {focus.testTargets
+                          ? visualT("generateFocus")
+                          : focus.diagnostic
+                            ? visualT("checksFailed")
+                            : visualT("focus")}{" "}
                         · {focus.file.split("/").at(-1)}
                         {focus.selection &&
                           " · " +
@@ -2968,6 +3094,7 @@ export default function PluginIde({
             inert
             tabIndex={-1}
             className="plugin-ide-check-frame"
+            style={viewport ? { width: viewport, maxWidth: "none" } : undefined}
             srcDoc={preview.verification.document}
           />
         )}

@@ -13,7 +13,7 @@ export function createPluginPreviewDocument(
   session: string,
   locale: "es" | "en" | "pt",
   theme?: PluginIdeTheme,
-  options?: { runChecks: true },
+  options?: { runChecks?: true; reportTargets?: true },
 ): string {
   const previewFixtures = sanitizePreviewValue(fixtures);
   const previewTheme = sanitizePluginIdeTheme(theme);
@@ -30,6 +30,7 @@ export function createPluginPreviewDocument(
     locale,
     theme: previewTheme,
     runChecks: options?.runChecks === true,
+    reportTargets: options?.reportTargets === true,
   })
     .replaceAll("&", "\\u0026")
     .replaceAll("<", "\\u003c")
@@ -268,6 +269,33 @@ export function createPluginPreviewDocument(
       }
       verificationActive = false;
       if (!initialRuntimeError) emit("ready", "Preview is ready.");
+      if (!initialRuntimeError && payload.reportTargets && !payload.runChecks) {
+        // A bounded inventory of visible selectors, never input values, DOM
+        // content or fixtures. The host validates it again as untrusted data.
+        let last = "";
+        let queued = false;
+        function report() {
+          queued = false;
+          const nodes = new Map();
+          for (const node of root.querySelectorAll("[data-testid]")) {
+            const id = node.getAttribute("data-testid");
+            if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id) || !previewElementVisible(node)) continue;
+            if (nodes.size >= 100 && !nodes.has(id)) continue;
+            const tag = node.localName;
+            if (/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(tag)) nodes.set(id, nodes.has(id) ? null : tag);
+          }
+          const targets = Array.from(nodes, ([testId,tag])=> tag ? {testId,tag} : null).filter(Boolean);
+          const serialized = JSON.stringify(targets);
+          if (last !== serialized) parent.postMessage({ type:"savia-plugin-ide",session:payload.session,kind:"targets",targets },"*");
+          last = serialized;
+        }
+        function schedule() {
+          if (!queued) { queued = true; requestAnimationFrame(report); }
+        }
+        new MutationObserver(schedule).observe(root, {subtree:true,childList:true,attributes:true,attributeFilter:["style","class","hidden","inert","data-testid","aria-hidden"]});
+        window.addEventListener("resize", schedule);
+        report();
+      }
     } catch (error) {
       if (renderDeadline !== null) clearTimeout(renderDeadline);
       initialRuntimeError = true;
