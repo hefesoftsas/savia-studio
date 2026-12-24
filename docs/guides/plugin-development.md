@@ -501,6 +501,7 @@ models, undo history, project search navigation, and the existing draft/preview
 publication flow. The isolated editor retains the plugin's React, JSX and
 `createRoot` declarations. Monaco's TypeScript worker provides completion
 from the current project files, including unsaved edits, without executing them.
+Completion also works in projects with only a single `.tsx` or `.jsx` file.
 The iframe keeps its TextMate worker and extension host configuration when
 completions load, so extensions can restart after you replace or disable a VSIX.
 The first completion allows up to 20 seconds for the worker to load. Later

@@ -35,15 +35,9 @@ function normalizePath(path: string) {
 }
 
 function languageFor(path: string) {
-  const extension = path.split(".").pop()?.toLowerCase();
-  return (
-    {
-      ts: "typescript",
-      tsx: "typescriptreact",
-      js: "javascript",
-      jsx: "javascriptreact",
-    }[extension ?? ""] ?? "typescript"
-  );
+  // Standalone Monaco activates these two language IDs. The TypeScript
+  // worker reads the original URI extension to parse JSX and TSX.
+  return /\.jsx?$/i.test(path) ? "javascript" : "typescript";
 }
 
 type MonacoModel = ReturnType<MonacoModule["editor"]["createModel"]>;
@@ -151,12 +145,24 @@ export default class PluginEditorTypeScriptSharedWorker extends EventTarget {
       const uris = [...this.modelMap.keys()].map((path) =>
         monaco.Uri.parse(`file://${path}`),
       );
-      const getWorker =
-        model.getLanguageId() === "javascript" ||
-        model.getLanguageId() === "javascriptreact"
-          ? monaco.languages.typescript.getJavaScriptWorker
-          : monaco.languages.typescript.getTypeScriptWorker;
-      const worker = await (await getWorker())(...uris);
+      const javascript = model.getLanguageId() === "javascript";
+      const getWorker = javascript
+        ? monaco.languages.typescript.getJavaScriptWorker
+        : monaco.languages.typescript.getTypeScriptWorker;
+      const factory = await getWorker().catch(async (error: unknown) => {
+        // On a cold start Monaco's onLanguage callback can finish registering
+        // the imported mode just after the first lookup. Yield once for it.
+        if (
+          error !==
+          (javascript ? "JavaScript" : "TypeScript") + " not registered!"
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (!this.alive) throw error;
+        return getWorker();
+      });
+      if (!this.alive) return { id: request.id, entries: [] };
+      const worker = await factory(...uris);
       const completions = await worker.getCompletionsAtPosition(
         model.uri.toString(),
         Math.max(0, Math.min(request.offset, model.getValueLength())),

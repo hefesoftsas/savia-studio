@@ -73,8 +73,8 @@ const mocks = vi.hoisted(() => {
           setCompilerOptions: vi.fn(),
           addExtraLib,
         },
-        getTypeScriptWorker: getWorker,
-        getJavaScriptWorker: getWorker,
+        getTypeScriptWorker: vi.fn(getWorker),
+        getJavaScriptWorker: vi.fn(getWorker),
       },
     },
   };
@@ -82,7 +82,7 @@ const mocks = vi.hoisted(() => {
   return {
     addExtraLib,
     completions,
-    getWorker,
+    languages: monaco.languages.typescript,
     loadMonaco,
     models,
     syncedUris,
@@ -141,6 +141,60 @@ it("uses Monaco's shared TypeScript worker with ambient and current project file
     43,
   );
 
+  worker.terminate();
+});
+
+it.each([
+  ["tsx", "typescript", "getTypeScriptWorker"],
+  ["jsx", "javascript", "getJavaScriptWorker"],
+] as const)(
+  "activates Monaco's language service for a lone .%s file",
+  async (extension, language, factory) => {
+    const worker = new PluginEditorTypeScriptSharedWorker();
+    const path = `entry.${extension}`;
+    const source = "const item = { label: <div /> }; item.";
+    mocks.languages[factory].mockRejectedValueOnce(
+      language === "javascript"
+        ? "JavaScript not registered!"
+        : "TypeScript not registered!",
+    );
+    const message = new Promise<void>((resolve) =>
+      worker.addEventListener("message", () => resolve(), { once: true }),
+    );
+    worker.postMessage({
+      id: 1,
+      files: { [path]: source },
+      path,
+      offset: source.length,
+    });
+    await message;
+    const uri = `file:///workspace/${path}`;
+    expect(mocks.models.get(uri)?.getLanguageId()).toBe(language);
+    expect(mocks.languages[factory]).toHaveBeenCalledTimes(2);
+    expect(mocks.completions).toHaveBeenCalledWith(uri, source.length);
+    worker.terminate();
+  },
+);
+
+it("reports worker startup errors without repeating the request", async () => {
+  const worker = new PluginEditorTypeScriptSharedWorker();
+  mocks.languages.getTypeScriptWorker.mockRejectedValueOnce(
+    new Error("Worker blocked"),
+  );
+  const message = new Promise<Event>((resolve) =>
+    worker.addEventListener("message", resolve, { once: true }),
+  );
+  worker.postMessage({
+    id: 1,
+    files: { "entry.ts": "item." },
+    path: "entry.ts",
+    offset: 5,
+  });
+  await expect(message).resolves.toMatchObject({
+    data: { id: 1, error: "Worker blocked" },
+  });
+  expect(mocks.languages.getTypeScriptWorker).toHaveBeenCalledOnce();
+  expect(mocks.completions).not.toHaveBeenCalled();
   worker.terminate();
 });
 
