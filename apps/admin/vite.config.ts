@@ -22,6 +22,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { saviaBootHtml, saviaLoadingCss } from "@savia/tenant-host/loading";
 
 // Include the CRM route and its static dependencies without precaching the
 // thousands of optional icon/editor chunks shipped by the application.
@@ -53,6 +54,17 @@ export default defineConfig({
     ? { "import.meta.env.VITE_SAVIA_API_URL": "undefined" }
     : undefined,
   plugins: [
+    {
+      name: "savia-boot-splash",
+      transformIndexHtml: {
+        order: "pre",
+        handler(html) {
+          return html
+            .replace("/* savia-loading */", saviaLoadingCss)
+            .replace("<!-- savia-boot -->", saviaBootHtml);
+        },
+      },
+    },
     workspaceModulesPlugin(),
     earlySessionPlugin(),
     nativePolyglotEntries(),

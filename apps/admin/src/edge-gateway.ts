@@ -275,6 +275,7 @@ function isImmutableFlowsAsset(pathname: string): boolean {
  */
 export function staticAssetCacheControl(pathname: string): string | null {
   if (
+    /^\/savia-splash-v\d+\.svg$/.test(pathname) ||
     /^\/(favicon|apple-touch-icon|savia-icon|savia-maskable|savia-splash)(-[^/]*)?\.png$/.test(
       pathname,
     )

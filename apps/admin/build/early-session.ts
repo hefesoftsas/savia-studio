@@ -3,6 +3,7 @@ import type { Plugin } from "vite";
 type Entry = {
   type: string;
   fileName: string;
+  code?: string;
   source?: string | Uint8Array;
   facadeModuleId?: string | null;
   imports?: readonly string[];
@@ -94,27 +95,72 @@ export function privateStartup(bundle: Record<string, Entry>) {
 // Preload only the bytes. Vite applies the styles when it imports the app.
 // Default-priority shell preloads can occupy every HTTP/1 connection
 // while the session request waits. Leave the refresh graph at normal priority.
-function preload(files: string[], refresh?: string) {
+function preloadSession(files: string[], refresh: string) {
   const urls = JSON.stringify(files.map((name) => "/" + name));
   return `if (location.pathname === "/" && navigator.onLine !== false) {
   for (const href of ${urls}) {
     const link = document.createElement("link");
-    ${
-      refresh
-        ? 'link.rel = "modulepreload";'
-        : `if (href.endsWith(".css")) {
+    link.rel = "modulepreload";
+    link.crossOrigin = "";
+    link.href = href;
+    document.head.append(link);
+  }
+  import(${JSON.stringify("/" + refresh)}).catch(() => {});
+}`;
+}
+
+// Only the private shell has a known, bounded set of assets. Use the
+// existing load events, including cache hits, without fetching anything twice.
+function preloadShell(files: string[], bundle?: Record<string, Entry>) {
+  if (!files.length) return "";
+  const hints = files.map((name) => {
+    const file = bundle?.[name];
+    const body = file?.code ?? file?.source;
+    const size =
+      typeof body === "string" ? Buffer.byteLength(body) : body?.byteLength;
+    return ["/" + name, size || 1] as const;
+  });
+  const total = hints.reduce((sum, [, size]) => sum + size, 0);
+  return `if (location.pathname === "/" && navigator.onLine !== false) {
+  const total = ${total};
+  let ready = 0;
+  let finished = false;
+  const paint = () => {
+    const bar = document.querySelector("[data-savia-startup]");
+    if (!bar) return;
+    if (finished) {
+      bar.removeAttribute("aria-valuenow");
+      bar.style.removeProperty("--savia-progress");
+    } else if (ready) {
+      const percent = Math.floor(ready * 100 / total);
+      bar.setAttribute("aria-valuenow", String(percent));
+      bar.style.setProperty("--savia-progress", percent + "%");
+    }
+  };
+  const report = (size) => {
+    if (finished) return;
+    ready += size;
+    finished = !size || ready === total;
+    paint();
+    if (finished) document.removeEventListener("savia:boot-mounted", paint);
+  };
+  document.addEventListener("readystatechange", paint, { once: true });
+  document.addEventListener("savia:boot-mounted", paint);
+  for (const [href, size] of ${JSON.stringify(hints)}) {
+    const link = document.createElement("link");
+    if (href.endsWith(".css")) {
       link.rel = "preload";
       link.as = "style";
     } else {
       link.rel = "modulepreload";
-    }`
     }
     link.crossOrigin = "";
-    ${refresh ? "" : 'link.fetchPriority = "low";'}
+    link.fetchPriority = "low";
     link.href = href;
+    link.onload = () => report(size);
+    link.onerror = () => report(0);
     document.head.append(link);
   }
-  ${refresh ? `import(${JSON.stringify("/" + refresh)}).catch(() => {});` : ""}
 }`;
 }
 
@@ -214,13 +260,14 @@ export function insertPrivateHints(
   routes: Record<string, string[]>,
   studioStorage?: string,
   flowsScript?: string,
+  bundle?: Record<string, Entry>,
 ) {
   const viewport = /<meta\b[^>]*\bname="viewport"[^>]*>/;
   if (!viewport.test(html)) throw new Error("Missing Admin viewport metadata");
   return html.replace(viewport, (tag) =>
     [
       tag,
-      "<script>" + preload(shell) + "</script>",
+      "<script>" + preloadShell(shell, bundle) + "</script>",
       "<script>" + routeHints(routes, studioStorage, flowsScript) + "</script>",
     ].join("\n    "),
   );
@@ -247,12 +294,13 @@ export function earlySessionPlugin(): Plugin {
             routes,
             studioStorage,
             flowsScript,
+            bundle,
           ),
           tags: [
             {
               tag: "script",
               injectTo: "head-prepend",
-              children: preload(session, refresh),
+              children: preloadSession(session, refresh),
             },
           ],
         };

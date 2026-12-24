@@ -566,8 +566,7 @@ input[type="radio"] {
   accent-color: var(--primary);
 }
 
-/* Branded PWA ring spinner: static track + rotating brand arc.
- * Pure CSS so it can also be inlined in index.html for first paint. */
+/* Inline PWA spinner: static track and rotating brand arc. */
 .savia-ring {
   --savia-ring-size: 2rem;
   --savia-ring-width: 3px;
@@ -620,16 +619,6 @@ input[type="radio"] {
 .savia-ring-xl {
   --savia-ring-size: 6rem;
   --savia-ring-width: 4px;
-}
-/* Overlay variant: fills a relative parent (e.g. encircling the splash
- * logo). Doubled selector wins over `.savia-ring` sizing on purpose, and
- * avoids relying on Tailwind positioning utilities: unlayered author CSS
- * beats `@layer utilities`, so `absolute inset-0` would silently lose. */
-.savia-ring.savia-ring-cover {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
 }
 @keyframes savia-ring-spin {
   to {
