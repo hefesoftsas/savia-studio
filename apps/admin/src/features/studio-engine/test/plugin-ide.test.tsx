@@ -2086,7 +2086,13 @@ it("stages only replayable visual edits and requires ordered checks from the iso
   const value = 'Área <Q4> "equipo" 😀';
   fireEvent.change(input, { target: { value } });
   const tryChanges = screen.getByRole("button", { name: "Probar cambios" });
-  await waitFor(() => expect(tryChanges).toBeEnabled());
+  await waitFor(
+    () => {
+      expect(draft.mock.calls.at(-1)?.[0].pendingProposal?.visual).toBe(true);
+      expect(tryChanges).toBeEnabled();
+    },
+    { timeout: 5000 },
+  );
   const staged = draft.mock.calls.at(-1)?.[0];
   expect(staged.files).toEqual(visualFiles);
   expect(staged.pendingProposal).toMatchObject({
