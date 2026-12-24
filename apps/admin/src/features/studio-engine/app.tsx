@@ -1652,6 +1652,9 @@ function App({
               kind: "screen",
               id: namedPluginScreen.id,
               path: namedPluginScreen.path,
+              hasSettings: extensionInstallations?.find(
+                (entry) => entry.manifest.id === namedPluginScreen.pluginId,
+              )?.hasSettings,
               ...(namedPluginScreen.object
                 ? { object: namedPluginScreen.object }
                 : {}),
