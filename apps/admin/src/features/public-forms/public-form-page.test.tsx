@@ -920,3 +920,158 @@ it("switches public form chrome and captcha language while preserving entered bu
   await waitFor(() => expect(widget?.language).toBe("pt"));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+const trialAgentUrl = apiOrigin + "/api/public/forms/limited/agent";
+const demoForm = {
+  id: "trial-form",
+  title: "Preview",
+  kind: "quote",
+  siteKey: "site-key",
+  previewTrial: true,
+  agentEnabled: true,
+  agentUrl: trialAgentUrl,
+  agentMcpUrl: trialAgentUrl + "/mcp",
+  fields: Object.entries({
+    vehicle: ["compact", "suv", "electric"],
+    use: ["private", "work"],
+    protection: ["basic", "full"],
+  }).map(([name, values]) => ({
+    name,
+    label: name,
+    type: "select",
+    required: true,
+    options: values.map((value) => ({ value, label: value })),
+  })),
+};
+
+function selectTrialOption(name: string) {
+  fireEvent.click(screen.getByRole("radio", { name }));
+}
+function advanceTrial() {
+  selectTrialOption("Auto compacto");
+  fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+  selectTrialOption("Personal");
+  expect(widget).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+  selectTrialOption("Esencial");
+}
+
+it("keeps trial choices separate, verifies on the last step and labels fictional results", async () => {
+  fetchMock
+    .mockResolvedValueOnce(Response.json(demoForm))
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        reference: "internal-id",
+        result: {
+          simulated: true,
+          unavailable: 0,
+          quotes: [
+            {
+              provider: "Demo Norte",
+              product: "Esencial · Simulación",
+              premiumTotal: 640000,
+              simulated: true,
+              currency: "COP",
+            },
+          ],
+        },
+      }),
+    );
+  render(<PublicFormPage token="limited" />);
+  expect(await screen.findByText("Prueba simulada")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: /Guía rápida/ }),
+  ).toBeInTheDocument();
+  expect(widget).toBeUndefined();
+  advanceTrial();
+  const submit = screen.getByRole("button", { name: "Ver resultado simulado" });
+  expect(submit).toBeDisabled();
+  await solve();
+  fireEvent.click(submit);
+  expect(await screen.findByText("Demo Norte")).toBeInTheDocument();
+  expect(screen.queryByText("internal-id")).not.toBeInTheDocument();
+  const [url, post] = fetchMock.mock.calls[1];
+  expect(url).toBe(apiOrigin + "/api/public/forms/limited");
+  expect(JSON.parse(post.body).values).toEqual({
+    vehicle: "compact",
+    use: "private",
+    protection: "basic",
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Probar otra combinación" }),
+  );
+  expect(
+    screen.getByRole("radio", { name: "Auto compacto" }),
+  ).not.toBeChecked();
+});
+
+it("requires fresh consent after a changed trial choice and shares only a temporary instruction", async () => {
+  const location = window.location.href;
+  try {
+    window.history.replaceState(null, "", "/public/forms/limited?agent=1");
+    fetchMock
+      .mockResolvedValueOnce(Response.json(demoForm))
+      .mockImplementationOnce(async (_url, init) => {
+        const { authorizationCode, consent } = JSON.parse(init.body);
+        expect(consent).toBe(true);
+        return Response.json({
+          authorizationCode,
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+          agentUrl: trialAgentUrl,
+          agentMcpUrl: trialAgentUrl + "/mcp",
+        });
+      });
+    render(<PublicFormPage token="limited" />);
+    const option = await screen.findByRole("checkbox", {
+      name: /Usar mi asistente/,
+    });
+    expect(option).not.toBeChecked();
+    expect(
+      screen.getByText(/Para cotizar con tu asistente/),
+    ).toBeInTheDocument();
+    fireEvent.click(option);
+    advanceTrial();
+    await solve();
+    const consent = screen.getByRole("checkbox", {
+      name: /Autorizo una simulación/,
+    });
+    const submit = screen.getByRole("button", { name: "Autorizar simulación" });
+    expect(consent).not.toBeChecked();
+    expect(submit).toBeDisabled();
+    fireEvent.click(consent);
+    selectTrialOption("Amplia");
+    expect(consent).not.toBeChecked();
+    expect(submit).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(consent);
+    fireEvent.click(submit);
+    const text = ((await screen.findByRole("textbox")) as HTMLTextAreaElement)
+      .value;
+    expect(text).toContain("request_authorized_quote");
+    expect(text).toContain("ficticios");
+    expect(text).not.toContain("compact");
+    expect(fetchMock.mock.calls[1][0]).toBe(trialAgentUrl + "/authorize");
+  } finally {
+    window.history.replaceState(null, "", location);
+  }
+});
+
+it("does not display personal inputs from an invalid trial definition", async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      ...demoForm,
+      fields: [
+        ...demoForm.fields,
+        { name: "email", type: "email", label: "Email", required: true },
+      ],
+    }),
+  );
+  render(<PublicFormPage token="limited" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Solicita un enlace nuevo",
+  );
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(widget).toBeUndefined();
+});

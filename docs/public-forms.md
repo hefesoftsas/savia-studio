@@ -203,6 +203,26 @@ cannot recall a request already sent to a provider.
 See [the assistant quotation workflow](remote-mcp.md#form-specific-quotation-tools)
 for discovery and client setup.
 
+### Trying a simulated quotation in Preview
+
+A time-limited, unlisted trial link lets a visitor compare two fictional
+offers without entering personal details. Choose a sample vehicle, how it
+is used and a protection level. Complete verification and either view the
+simulation directly or authorize one assistant request. The latter uses the
+same verification, consent, cancellation, expiry and daily budget as a live
+link. Share the copied instruction with a compatible assistant and keep
+the form open to see the result.
+
+Only a trusted Preview operator can provision this fixture. A trial requires
+the configured Preview origin, an active commercial workspace and the same
+enabled package version and object as at publication. Switching the package
+version or revoking the link stops the trial. Neither publishing a normal
+form nor supplying a request parameter can select the fixture. It accepts
+only the three fixed choices, performs no provider lookups, and writes no
+customer or opportunity records. Savia retains the submission and simulated
+receipt under its standard public-form lifecycle. Trial prices cannot be
+shared through the separate live comparison tool.
+
 ## Deployment configuration
 
 Apply `0132_public_quote_agents.sql` for D1/SQLite or its native PostgreSQL

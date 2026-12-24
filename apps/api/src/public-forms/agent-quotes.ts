@@ -1,3 +1,4 @@
+import { isPreviewTrial, quoteForForm, trialPrices } from "./preview-trial";
 import { z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { PersonalActionPayloadCipher } from "../assistant/personal-action-payload";
@@ -36,7 +37,7 @@ export async function activeAgentForm(
   options: PublicFormOptions,
   token: string,
 ) {
-  const row = await activePublicForm(db, token);
+  const row = await activePublicForm(db, token, options);
   const tenantId = Number(row.tenant_id.slice("tenant:".length));
   if (
     row.kind !== "quote" ||
@@ -49,7 +50,7 @@ export async function activeAgentForm(
   )
     throw unavailable();
   captchaConfiguration(options);
-  await options.quote.assertAvailable?.({
+  await quoteForForm(options, row)?.assertAvailable?.({
     db,
     tenant: row.tenant_id,
     tenantId,
@@ -134,7 +135,7 @@ async function readGrant(db: D1Database, form: PublicFormRow, hash: string) {
   return row;
 }
 
-function grantStatus(grant: Grant) {
+function grantStatus(form: PublicFormRow, grant: Grant) {
   if (grant.agent_cancelled_at) return { state: "cancelled" as const };
   if (grant.state === "reserved")
     return {
@@ -142,6 +143,7 @@ function grantStatus(grant: Grant) {
     };
   if (grant.state === "complete" && grant.response) {
     try {
+      if (isPreviewTrial(form)) return trialPrices(grant.response);
       const { prices, excludedWithoutPrice } = projectPrices(grant.response);
       return {
         state: "complete" as const,
@@ -171,7 +173,7 @@ export async function runQuoteOperation(
     !grant.agent_payload ||
     grant.state !== "reserved"
   )
-    return grantStatus(grant);
+    return grantStatus(form, grant);
   const now = new Date().toISOString();
   const claim = await db
     .prepare(
@@ -222,5 +224,5 @@ export async function runQuoteOperation(
     }
   }
   await activeAgentForm(db, options, form.token);
-  return grantStatus(await readGrant(db, form, hash));
+  return grantStatus(form, await readGrant(db, form, hash));
 }

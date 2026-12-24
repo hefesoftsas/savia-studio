@@ -118,6 +118,13 @@ A chat client needs compatible tools and network access to the service.
    receipt and reference remain on the customer side. Review coverage,
    exclusions and validity there. No tool can bind or purchase a policy.
 
+A [Preview trial](public-forms.md#trying-a-simulated-quotation-in-preview)
+is a separate, unlisted simulation. Use the link's own MCP address. Trial forms
+are excluded from the tenant tool catalog. Their instructions and completed
+results include `simulated: true`. Label all prices and providers as fictional,
+even when presenting a single price. Use the same one-time consent flow.
+The trial cannot request a real quotation or create an opportunity.
+
 The directory is a discovery mechanism. Listing does not register a connector,
 guarantee indexing in third-party search, or provide a customer authorization.
 A revoked link, expired authorization or suspended tenant blocks agent access.
