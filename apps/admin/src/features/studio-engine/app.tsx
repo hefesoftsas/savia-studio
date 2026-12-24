@@ -1634,6 +1634,20 @@ function App({
             pluginId={namedPluginScreen.pluginId}
             installationVersion={namedPluginScreen.version}
             title={title}
+            recordWorkspaceOwner={
+              namedPluginScreen.object &&
+              visibleObjects.some(
+                (item) =>
+                  item.name === namedPluginScreen.object &&
+                  collectionCapabilities(item).read,
+              )
+                ? storeScreenFor(
+                    namedPluginScreen.object,
+                    "records",
+                    extensionInstallations,
+                  )?.extensionId
+                : undefined
+            }
             screen={{
               kind: "screen",
               id: namedPluginScreen.id,

@@ -59,6 +59,16 @@ widgets. Keys and string values are bounded. URL state never grants access;
 normal backend authorization still applies. Never include credentials, evidence,
 private conversation content or personal data in a URL.
 
+From a named screen with a declared collection, a user can open that same
+record in the collection's full Store workspace. Call
+`savia.route.openRecordWorkspace(pluginId, recordId)` directly from the user's
+click after checking unsaved edits. The host requires a visible, readable
+collection and resolves the enabled records view itself. The expected plugin ID
+must match. Only the record UUID crosses into the destination's public
+`recordId` parameter. The destination must fetch it under the active user's
+permissions and must never infer consent or start work from the link.
+If the method is missing or rejects, keep the user in the current editor.
+
 ## Source and task actions
 
 Citations may advertise `canOpen: true`. The host sends an `open-source` request
