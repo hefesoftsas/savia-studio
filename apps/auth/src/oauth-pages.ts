@@ -43,8 +43,8 @@ function page(
     <!-- THESIS: Login opens on Savia's identity in motion while keeping access steps clear. OWN-WORLD: the light workspace meets a deep-navy stage with teal accents. STORY: visitors see the animated logo, enter credentials and continue through standard authentication. FIRST VIEWPORT: desktop places the form left and the logo right; mobile puts the logo above the form. FORM: Shadcn login-02 split; MFA and consent retain their assurance panel. -->
     <div data-oauth-content>${content}</div>
     ${saviaLoadingHtml}
-    ${showLoginAnimation ? '<script src="/login/lottie-light.min.js" defer></script>' : ""}
     <script src="/api/auth/oauth-ui.js" defer></script>
+    ${showLoginAnimation ? '<script src="/login/lottie-light.min.js" async data-oauth-animation-script></script>' : ""}
   </body>
 </html>`;
 }
@@ -259,7 +259,8 @@ const oauthUiScript = String.raw`(() => {
   const loginAnimation = document.querySelector("[data-oauth-login-animation]");
   let ssoEnabled = false;
 
-  if (loginAnimation && window.lottie) {
+  function startLoginAnimation() {
+    if (!window.lottie?.loadAnimation) return;
     const frame = loginAnimation.querySelector("[data-oauth-login-animation-frame]");
     const robot = loginAnimation.querySelector("[data-oauth-login-robot]");
     const robotFrame = loginAnimation.querySelector("[data-oauth-login-robot-frame]");
@@ -1026,6 +1027,9 @@ const oauthUiScript = String.raw`(() => {
           focusAfterSubmit?.focus();
         }
       });
+      // Until this listener exists a native form POST would skip the OAuth flow.
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = false;
     }
   }
 
@@ -1071,6 +1075,12 @@ const oauthUiScript = String.raw`(() => {
   bindForms();
   bindSSOContinuation();
   bindTenantHome();
+
+  // A slow or unavailable animation must not delay authentication.
+  if (loginAnimation) {
+    if (window.lottie) startLoginAnimation();
+    else document.querySelector("[data-oauth-animation-script]")?.addEventListener("load", startLoginAnimation, { once: true });
+  }
 })();`;
 
 export function tenantBrandingFromHeader(

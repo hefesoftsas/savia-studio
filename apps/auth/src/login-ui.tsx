@@ -336,7 +336,7 @@ function LoginContent({
             </button>
           </div>
         </div>
-        <Button className="oauth-submit" type="submit" size="lg">
+        <Button className="oauth-submit" type="submit" disabled size="lg">
           Continuar
         </Button>
         {emailAvailable ? (
@@ -471,7 +471,7 @@ function LoginContent({
                   required
                 />
               </div>
-              <Button className="oauth-submit" type="submit" size="lg">
+              <Button className="oauth-submit" type="submit" disabled size="lg">
                 Continuar con SSO
               </Button>
             </form>
@@ -556,7 +556,7 @@ function LoginContent({
                 required
               />
             </div>
-            <Button className="oauth-submit" type="submit" size="lg">
+            <Button className="oauth-submit" type="submit" disabled size="lg">
               Enviar enlace de recuperación
             </Button>
           </form>
@@ -594,7 +594,7 @@ function LoginContent({
               required
             />
           </div>
-          <Button className="oauth-submit" type="submit" size="lg">
+          <Button className="oauth-submit" type="submit" disabled size="lg">
             Reenviar enlace de verificación
           </Button>
         </form>
@@ -626,7 +626,7 @@ function LoginContent({
               required
             />
           </div>
-          <Button className="oauth-submit" type="submit" size="lg">
+          <Button className="oauth-submit" type="submit" disabled size="lg">
             Verificar código
           </Button>
         </form>
@@ -647,7 +647,7 @@ function LoginContent({
                 required
               />
             </div>
-            <Button variant="outline" type="submit">
+            <Button variant="outline" type="submit" disabled>
               Usar código de recuperación
             </Button>
           </form>
@@ -685,7 +685,7 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
             required
           />
         </div>
-        <Button className="oauth-submit" type="submit" size="lg">
+        <Button className="oauth-submit" type="submit" disabled size="lg">
           Generar código de configuración
         </Button>
       </form>
@@ -725,6 +725,7 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
           <Button
             className="oauth-submit"
             type="submit"
+            disabled
             size="lg"
             data-oauth-enrollment-submit
           >
@@ -755,7 +756,7 @@ function ConsentContent({ branding }: { branding?: TenantBranding }) {
         method="post"
         data-oauth-form="consent"
       >
-        <Button className="oauth-submit" type="submit" size="lg">
+        <Button className="oauth-submit" type="submit" disabled size="lg">
           Autorizar acceso
         </Button>
       </form>
