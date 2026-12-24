@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -13,7 +14,11 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { containsSecret, validImage } from "./docker-provider-smoke.mjs";
+import {
+  containsSecret,
+  storageProbe,
+  validImage,
+} from "./docker-provider-smoke.mjs";
 
 const exec = promisify(execFile);
 const script = join(
@@ -37,6 +42,58 @@ test("accepts explicit local tags and rejects unsafe image arguments", () => {
 test("detects fixture secrets without matching empty values", () => {
   assert.equal(containsSecret("safe output", ["", undefined, "secret"]), false);
   assert.equal(containsSecret("contains secret", ["secret"]), true);
+});
+
+test("waits for the saved attachment to become readable and rejects changed bytes", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "savia-storage-probe-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const sdk = join(cwd, "node_modules/@aws-sdk/client-s3");
+  await mkdir(sdk, { recursive: true });
+  await writeFile(
+    join(sdk, "package.json"),
+    JSON.stringify({
+      type: "module",
+      exports: "./index.js",
+    }),
+  );
+  await writeFile(
+    join(sdk, "index.js"),
+    `
+    export class ListObjectsV2Command {}
+    export class GetObjectCommand {
+      constructor({Key}) { this.key = Key; }
+    }
+    export class S3Client {
+      reads = 0;
+      async send(command) {
+        if (command instanceof ListObjectsV2Command)
+          return { Contents: [{Key:"tenant/record/other"}, {Key:"tenant/record/saved"}] };
+        if (command.key !== "tenant/record/saved") process.exit(4);
+        if (this.reads++ === 0) throw new Error("Volume still recovering");
+        return {Body:{transformToByteArray: async () => Buffer.from(process.env.FIXTURE_DATA)}};
+      }
+      destroy() { if (this.reads !== 2) process.exit(3); }
+    }
+  `,
+  );
+  const hash = (value) => createHash("sha256").update(value).digest("hex");
+  const probe = (data) =>
+    exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        storageProbe,
+        hash("saved"),
+        hash("original"),
+      ],
+      { cwd, env: { FIXTURE_DATA: data }, timeout: 15_000 },
+    );
+  await probe("original");
+  await assert.rejects(
+    probe("corrupted"),
+    (error) => error.code === 1 && !error.stderr,
+  );
 });
 
 test("rejects remote Docker contexts and missing local images without pulling", async () => {
@@ -126,7 +183,7 @@ function start() {
 if (args[0] === "context" && args[1] === "show") console.log("fixture");
 else if (args[0] === "context" && args[1] === "inspect") console.log("unix:///tmp/mock.sock");
 else if (args[0] === "--context") {
-  const action = args.find((x) => ["inspect", "ps", "ls", "up", "restart", "logs", "down"].includes(x));
+  const action = args.find((x) => ["inspect", "ps", "ls", "up", "restart", "exec", "logs", "down"].includes(x));
   if (args.includes("compose")) {
     record(action);
     if (action === "up") {
@@ -134,6 +191,11 @@ else if (args[0] === "--context") {
       start();
     } else if (action === "restart") {
       stop(); start(); fs.writeFileSync(path.join(root, "restarted"), "");
+    } else if (action === "exec") {
+      const probe=args[args.indexOf("-e")+1];
+      if (!probe.includes("GetObjectCommand") || /CreateBucket|PutBucket|PutObject/.test(probe)) process.exit(2);
+      if (args.slice(-2).some(x=>!/^[a-f0-9]{64}$/.test(x))) process.exit(2);
+      if (!args.includes("/srv/apps/self-hosted") || !fs.existsSync(path.join(root, "restarted"))) process.exit(2);
     } else if (action === "down") stop();
     else if (action === "logs" && fs.existsSync(path.join(root, "leak"))) {
       console.log(fs.readFileSync(process.env.SAVIA_ENV_FILE, "utf8"));
@@ -153,7 +215,13 @@ const state = process.env.SAVIA_DOCKER_TEST_STATE_FILE;
 const args = process.argv.slice(2);
 if (fs.existsSync(state) && !fs.existsSync(path.join(root, "restarted"))) process.exit(2);
 fs.appendFileSync(path.join(root, "actions"), "vitest\\n");
-fs.writeFileSync(state, JSON.stringify({ totpURI: "otpauth://totp/Test?secret=MOCKTOTPSECRET", fixture: {} }));
+if (fs.existsSync(state) && fs.existsSync(path.join(root, "fail-integration"))) {
+  fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
+    failureMessages: ["private response body at docker.integration.test.ts:314:8"],
+  }));
+  process.exit(1);
+}
+fs.writeFileSync(state, JSON.stringify({ totpURI: "otpauth://totp/Test?secret=MOCKTOTPSECRET", fixture: { fileId: "example", attachment:"bytes" } }));
 fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
   success: true, numPassedTests: 2, numPendingTests: 0, numFailedTests: 0, numTotalTests: 2
 }));
@@ -181,10 +249,19 @@ fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
       "vitest",
       "logs",
       "restart",
+      "exec",
       "vitest",
       "logs",
       "down",
     ]);
+    await writeFile(join(dir, "fail-integration"), "");
+    await assert.rejects(
+      exec(process.execPath, [isolatedScript, "savia:test"], { env, timeout }),
+      (error) =>
+        error.stderr.includes("integration test lines 314") &&
+        !error.stderr.includes("private response body"),
+    );
+    await rm(join(dir, "fail-integration"));
     await writeFile(join(dir, "leak"), "");
     await assert.rejects(
       exec(process.execPath, [isolatedScript, "savia:test"], {

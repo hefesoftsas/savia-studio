@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -12,6 +12,52 @@ const exec = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const storageImage =
   "chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882";
+
+// Run inside the application container. Its HTTP health check covers the
+// database. SeaweedFS can list a bucket before its file volumes are ready.
+// Require a read of the exact attachment. Never recreate a missing object.
+export const storageProbe = `
+import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+const env = process.env;
+const [fileIdHash, contentHash] = process.argv.slice(1);
+const hash = data => createHash("sha256").update(data).digest("hex");
+const client = new S3Client({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  forcePathStyle: true,
+  maxAttempts: 1,
+  credentials: {
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+  },
+});
+try {
+  const deadline = Date.now() + 90_000;
+  process.exitCode = 1;
+  while (Date.now() < deadline) {
+    try {
+      const Bucket = env.S3_BUCKET;
+      const options = { abortSignal: AbortSignal.timeout(5_000) };
+      const listing = await client.send(new ListObjectsV2Command({ Bucket }), options);
+      const original = listing.Contents?.find(file => hash(file.Key.split("/").at(-1)) === fileIdHash);
+      if (!original) {
+        await delay(1_000);
+        continue;
+      }
+      const restored = await client.send(new GetObjectCommand({ Bucket, Key: original.Key }), options);
+      if (hash(await restored.Body.transformToByteArray()) !== contentHash) break;
+      process.exitCode = 0;
+      break;
+    } catch {
+      await delay(1_000);
+    }
+  }
+} finally {
+  client.destroy();
+}
+`;
 
 // Require an explicit local tag. Never pull an application image.
 export function validImage(image) {
@@ -272,7 +318,19 @@ async function main(image) {
         ],
         testEnv,
         join(root, "apps/self-hosted"),
-      );
+      ).catch(async () => {
+        // Vitest errors may contain MFA or session data. Report only source
+        // line numbers from the integration test, never messages or URLs.
+        const result = await readFile(report, "utf8").catch(() => "");
+        const lines = [
+          ...result.matchAll(/docker\.integration\.test\.ts:(\d{1,4}):\d+/g),
+        ]
+          .map((match) => match[1])
+          .slice(0, 4);
+        if (lines.length)
+          stage += " (integration test lines " + lines.join(", ") + ")";
+        throw new Error();
+      });
       const state = JSON.parse(await readFile(stateFile, "utf8"));
       const totpSecret =
         state.totpURI && new URL(state.totpURI).searchParams.get("secret");
@@ -293,6 +351,7 @@ async function main(image) {
       )
         throw new Error("Both integration tests must pass.");
       await checkLogs();
+      return state.fixture;
     };
 
     stage = "starting the disposable Compose project";
@@ -314,10 +373,26 @@ async function main(image) {
         throw new Error();
     }
     stage = "running the first integration pass";
-    await runIntegration(1);
+    const { fileId, attachment } = await runIntegration(1);
+    if (!fileId || !attachment) throw new Error();
     stage = "restarting the disposable services";
     await compose(["restart", "storage", "savia"]);
+    stage = "waiting for database health after restart";
     await waitForHealth(origin, controller.signal);
+    stage = "reading the original S3 attachment after restart";
+    await compose([
+      "exec",
+      "-T",
+      "--workdir",
+      "/srv/apps/self-hosted",
+      "savia",
+      "node",
+      "--input-type=module",
+      "-e",
+      storageProbe,
+      createHash("sha256").update(fileId).digest("hex"),
+      createHash("sha256").update(attachment).digest("hex"),
+    ]);
     stage = "verifying persisted data after restart";
     await runIntegration(2);
     console.log(

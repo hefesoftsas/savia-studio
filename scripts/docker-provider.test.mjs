@@ -109,7 +109,7 @@ test("verification is available upstream but all publication paths require indep
 function composeFixture() {
   const app = () => ({
     image: "savia-self-hosted:local",
-    env_file: [{ path: "./runtime.env", required: true }],
+    env_file: [{ path: "/dev/null", required: true }],
   });
   return {
     name: target.project,
@@ -137,6 +137,7 @@ test("generated Compose file uses the tested image, local volumes and server-onl
         args.includes("--no-path-resolution"),
     );
     assert.equal(args[args.indexOf("--env-file") + 1], "/dev/null");
+    assert.equal(env.SAVIA_ENV_FILE, "/dev/null");
     assert.deepEqual(Object.keys(env).sort(), [
       "HOME",
       "PATH",
@@ -153,6 +154,7 @@ test("generated Compose file uses the tested image, local volumes and server-onl
     (m) => (m.services.savia.ports[0].host_ip = "0.0.0.0"),
     (m) => (m.services.savia.volumes[0].type = "bind"),
     (m) => (m.services.savia.env_file[0].path = "/host/.env"),
+    (m) => (m.services.storage.env_file = ["./runtime.env"]),
     (m) => (m.services.savia.environment = { SAVIA_AUTH_SECRET: "fixture" }),
     (m) => (m.services.savia.privileged = true),
     (m) => (m.services.storage.image = "registry.example/other:latest"),
@@ -166,6 +168,20 @@ test("generated Compose file uses the tested image, local volumes and server-onl
       composeModel(target, async () => ({ stdout: JSON.stringify(bad) })),
     );
   }
+});
+
+test("Compose 2.38 and 5 generate the same server-only runtime file references", async () => {
+  const modern = composeFixture();
+  const legacy = composeFixture();
+  for (const service of Object.values(legacy.services)) delete service.env_file;
+  const generate = (definition) =>
+    composeModel(target, async () => ({ stdout: JSON.stringify(definition) }));
+  const model = await generate(legacy);
+  assert.deepEqual(model, await generate(modern));
+  for (const role of ["savia", "storage-init", "storage-config"])
+    assert.deepEqual(model.services[role].env_file, ["./runtime.env"]);
+  assert.equal(model.services.storage.env_file, undefined);
+  assert(!JSON.stringify(model).includes("/dev/null"));
 });
 
 test("reject unexpected architecture, root image or stale revision", async () => {
