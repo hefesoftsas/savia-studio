@@ -81,7 +81,9 @@ export async function composeModel(target, run = execute) {
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
-        SAVIA_ENV_FILE: "./runtime.env",
+        // Compose 2.38 still checks service files with --no-env-resolution.
+        // Never let it look for a real runtime.env in the GitHub checkout.
+        SAVIA_ENV_FILE: "/dev/null",
       },
     },
   );
@@ -100,16 +102,18 @@ export async function composeModel(target, run = execute) {
   for (const [role, service] of Object.entries(services)) {
     if (role !== "storage") {
       const file = service.env_file;
+      // Compose 2.38 omits the empty file. Compose 5 keeps its path.
       if (
         service.image !== "savia-self-hosted:local" ||
-        file?.length !== 1 ||
-        !["./runtime.env", "runtime.env"].includes(file[0]?.path ?? file[0])
+        (file !== undefined &&
+          (file?.length !== 1 || (file[0]?.path ?? file[0]) !== "/dev/null"))
       )
         throw new Error("Unexpected Compose image or runtime configuration.");
       service.image = target.image;
       service.env_file = ["./runtime.env"];
     }
     if (
+      (role === "storage" && service.env_file !== undefined) ||
       service.build ||
       service.privileged ||
       service.network_mode ||
