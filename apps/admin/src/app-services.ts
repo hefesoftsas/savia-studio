@@ -1,4 +1,5 @@
 import { isOfflineError } from "./offline/offline-error";
+import { createMeetingSlot } from "./features/companion/meeting-host";
 import { initialStudioStartup } from "./studio-startup";
 import { RequestResultClient } from "./api/request-result-client";
 import { ApiClient } from "./api/api-client";
@@ -78,6 +79,7 @@ export function createAppServices(
 
   return {
     authSession,
+    meetingSlot: createMeetingSlot(),
     takeInitialPagesAvailability: () =>
       remoteSession.takeInitialPagesAvailability(),
     takeInitialOfficeAvailability: () =>

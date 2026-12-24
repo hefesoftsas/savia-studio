@@ -16,7 +16,13 @@ export type CaptureSource = "microphone" | "tab" | "system";
 export type InputLevels = {
   microphone: number;
   shared: number;
-  warning: "silent" | "sharedSilent" | "microphoneSilent" | null;
+  warning:
+    | "silent"
+    | "sharedSilent"
+    | "microphoneSilent"
+    | "microphoneMuted"
+    | "sharedMuted"
+    | null;
 };
 
 export type MicCaptureHandle = {
@@ -35,12 +41,18 @@ export type CaptureOptions = {
   mediaDevices?: MediaDevices;
   AudioContextCtor?: typeof AudioContext;
   maxSeconds?: number;
+  microphoneId?: string;
   source?: CaptureSource;
   signal?: AbortSignal;
   onTick?: (elapsedSeconds: number, maximumSeconds: number) => void;
   onLevels?: (levels: InputLevels) => void;
   onAutoStop?: (take: CapturedTake, reason: "limit" | "interrupted") => void;
 };
+
+type AudioOpenOptions = Pick<
+  CaptureOptions,
+  "source" | "microphoneId" | "signal" | "mediaDevices" | "AudioContextCtor"
+>;
 
 type CaptureFailure =
   | "denied"
@@ -51,7 +63,7 @@ type CaptureFailure =
   | "system"
   | "systemAudio";
 
-class CaptureError extends Error {
+export class CaptureError extends Error {
   constructor(readonly key: CaptureFailure) {
     super(key);
   }
@@ -128,7 +140,7 @@ function cancelled() {
 }
 
 /** Owns the permissions and context across the check and recording graphs. */
-class AudioSession {
+export class AudioSession {
   microphone!: MediaStream;
   shared: MediaStream | null = null;
   onInterrupted?: () => void;
@@ -229,19 +241,35 @@ class AudioSession {
   }
 }
 
-async function openAudio({
-  source = "microphone",
-  signal,
-  mediaDevices = navigator.mediaDevices,
-  AudioContextCtor = globalThis.AudioContext,
-}: CaptureOptions) {
+export async function openAudio(
+  {
+    source = "microphone",
+    microphoneId,
+    signal,
+    mediaDevices = navigator.mediaDevices,
+    AudioContextCtor = globalThis.AudioContext,
+  }: AudioOpenOptions,
+  requiredSampleRate?: number,
+) {
   signal?.throwIfAborted();
   if (!mediaDevices?.getUserMedia || !AudioContextCtor)
     throw new CaptureError("unsupported");
   if (source !== "microphone" && !mediaDevices.getDisplayMedia)
     throw new CaptureError(source);
 
-  const session = new AudioSession(voiceContext(AudioContextCtor), signal);
+  let context: AudioContext;
+  if (requiredSampleRate) {
+    try {
+      context = new AudioContextCtor({ sampleRate: requiredSampleRate });
+    } catch {
+      throw new CaptureError("unsupported");
+    }
+    if (context.sampleRate !== requiredSampleRate) {
+      void context.close().catch(() => {});
+      throw new CaptureError("unsupported");
+    }
+  } else context = voiceContext(AudioContextCtor);
+  const session = new AudioSession(context, signal);
   try {
     if (source !== "microphone") {
       session.shared = session.accept(
@@ -252,7 +280,11 @@ async function openAudio({
     session.microphone = session.accept(
       await mediaDevices
         .getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            ...(microphoneId ? { deviceId: { exact: microphoneId } } : {}),
+          },
         })
         .catch((error: unknown) => {
           throw new CaptureError(
@@ -455,7 +487,19 @@ export async function startAudioCheck(
     onCheckEnd: (reason: "timeout" | "interrupted") => void;
   },
 ): Promise<AudioCheckHandle> {
-  const session = await openAudio(options);
+  return startSessionCheck(await openAudio(options), options, (session) =>
+    record(session, options),
+  );
+}
+
+/** Run a check and transfer its session to the requested recorder. */
+export async function startSessionCheck<T>(
+  session: AudioSession,
+  options: Pick<CaptureOptions, "source" | "onLevels"> & {
+    onCheckEnd: (reason: "timeout" | "interrupted") => void;
+  },
+  promote: (session: AudioSession) => Promise<T>,
+): Promise<{ cancel: () => void; startRecording: () => Promise<T> }> {
   let state: "checking" | "promoting" | "recording" | "closed" = "checking";
   const nodes: AudioNode[] = [];
   try {
@@ -504,7 +548,7 @@ export async function startAudioCheck(
         clearCheck();
         session.removeCleanup(clearCheck);
         try {
-          const handle = await record(session, options);
+          const handle = await promote(session);
           session.assertOpen();
           state = "recording";
           return handle;

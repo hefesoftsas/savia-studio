@@ -219,8 +219,8 @@ are recorded in the implementation status. The [live-flow smoke test](live-flow-
 evidence and the remaining native capture failure.
 
 See [Record and import audio](recording-imports.md) for browser microphone,
-meeting tab and system audio capture, private audio imports up to 50 MB, and
-transcript search and download.
+meeting tab and system audio capture, one-hour web meetings, private recovery,
+linked tasks, audio imports up to 50 MB, and transcript search and download.
 
 ## Application downloads
 
