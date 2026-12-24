@@ -77,9 +77,7 @@ test("rejects untrusted hook URLs and service origins without exposing them", ()
   ]) {
     assert.throws(
       () => renderTarget({ ...env, SELF_HOST_RENDER_DEPLOY_HOOK: hook }),
-      (error) =>
-        !error.message.includes("secret123") &&
-        !error.message.includes("api.render.com"),
+      { message: "A valid Render deploy hook is required." },
     );
   }
   for (const origin of [
@@ -93,8 +91,9 @@ test("rejects untrusted hook URLs and service origins without exposing them", ()
     "https://localhost",
     "https://custom.example.org",
   ]) {
-    assert.throws(() =>
-      renderTarget({ ...env, SELF_HOST_RENDER_ORIGIN: origin }),
+    assert.throws(
+      () => renderTarget({ ...env, SELF_HOST_RENDER_ORIGIN: origin }),
+      { message: "A valid HTTPS onrender.com service origin is required." },
     );
   }
 });
@@ -151,9 +150,12 @@ test("a queued, failed or ambiguous trigger never retries or exposes response de
           return new Response("secret response", { status });
         },
       }),
-      (error) =>
-        !error.message.includes(fakeKey) &&
-        !/secret response|api\.render\.com/.test(error.message),
+      {
+        message:
+          status === 202
+            ? "Render queued the deployment behind another deploy. Check its status before retrying."
+            : "The Render deployment request failed or its outcome is unknown. Check its status before retrying.",
+      },
     );
     assert.equal(count, 1);
   }
