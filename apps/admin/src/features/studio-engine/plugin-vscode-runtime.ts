@@ -364,6 +364,18 @@ async function start() {
       version: "1.0.0",
       engines: { vscode: "*" },
       extensionKind: ["ui"],
+      // The bundled TypeScript extension only declares TS and TSX. Register
+      // the JavaScript IDs here so VS Code dispatches completions for them.
+      contributes: {
+        languages: [
+          { id: "javascript", extensions: [".js"], aliases: ["JavaScript"] },
+          {
+            id: "javascriptreact",
+            extensions: [".jsx"],
+            aliases: ["JavaScript React"],
+          },
+        ],
+      },
     },
     ExtensionHostKind.LocalProcess,
   );
