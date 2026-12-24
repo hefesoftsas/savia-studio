@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -14,12 +14,15 @@ const storageImage =
   "chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882";
 
 // Run inside the application container. Its HTTP health check covers the
-// database, while SeaweedFS can still be recovering independently. Only
-// check the original bucket, without creating it or changing its contents.
-const storageProbe = `
-import { HeadBucketCommand, S3Client } from "@aws-sdk/client-s3";
+// database. SeaweedFS can list a bucket before its file volumes are ready.
+// Require a read of the exact attachment. Never recreate a missing object.
+export const storageProbe = `
+import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 const env = process.env;
+const [fileIdHash, contentHash] = process.argv.slice(1);
+const hash = data => createHash("sha256").update(data).digest("hex");
 const client = new S3Client({
   endpoint: env.S3_ENDPOINT,
   region: env.S3_REGION,
@@ -35,9 +38,16 @@ try {
   process.exitCode = 1;
   while (Date.now() < deadline) {
     try {
-      await client.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }), {
-        abortSignal: AbortSignal.timeout(3_000),
-      });
+      const Bucket = env.S3_BUCKET;
+      const options = { abortSignal: AbortSignal.timeout(5_000) };
+      const listing = await client.send(new ListObjectsV2Command({ Bucket }), options);
+      const original = listing.Contents?.find(file => hash(file.Key.split("/").at(-1)) === fileIdHash);
+      if (!original) {
+        await delay(1_000);
+        continue;
+      }
+      const restored = await client.send(new GetObjectCommand({ Bucket, Key: original.Key }), options);
+      if (hash(await restored.Body.transformToByteArray()) !== contentHash) break;
       process.exitCode = 0;
       break;
     } catch {
@@ -341,6 +351,7 @@ async function main(image) {
       )
         throw new Error("Both integration tests must pass.");
       await checkLogs();
+      return state.fixture;
     };
 
     stage = "starting the disposable Compose project";
@@ -362,12 +373,13 @@ async function main(image) {
         throw new Error();
     }
     stage = "running the first integration pass";
-    await runIntegration(1);
+    const { fileId, attachment } = await runIntegration(1);
+    if (!fileId || !attachment) throw new Error();
     stage = "restarting the disposable services";
     await compose(["restart", "storage", "savia"]);
     stage = "waiting for database health after restart";
     await waitForHealth(origin, controller.signal);
-    stage = "waiting for the original S3 bucket after restart";
+    stage = "reading the original S3 attachment after restart";
     await compose([
       "exec",
       "-T",
@@ -378,6 +390,8 @@ async function main(image) {
       "--input-type=module",
       "-e",
       storageProbe,
+      createHash("sha256").update(fileId).digest("hex"),
+      createHash("sha256").update(attachment).digest("hex"),
     ]);
     stage = "verifying persisted data after restart";
     await runIntegration(2);
