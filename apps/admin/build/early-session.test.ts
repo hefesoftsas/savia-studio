@@ -307,7 +307,6 @@ it("queues both private hints after metadata and before the blocking stylesheet"
 });
 
 function startShellPreloads(pathname = "/", onLine = true) {
-  const page = document.implementation.createHTMLDocument();
   const bundle = {
     "app.js": { ...chunk("app.js", "app.tsx"), code: "abc" },
     "shared.js": { ...chunk("shared.js", "shared.ts"), code: "é" },
@@ -325,8 +324,8 @@ function startShellPreloads(pathname = "/", onLine = true) {
     undefined,
     bundle,
   );
-  const source = html.match(/<script>([\s\S]*?)<\/script>/)![1];
-  runInNewContext(source, {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  runInNewContext(page.scripts[0].text, {
     document: page,
     location: { pathname },
     navigator: { onLine },
