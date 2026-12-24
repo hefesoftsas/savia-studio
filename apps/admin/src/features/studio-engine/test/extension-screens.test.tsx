@@ -97,6 +97,18 @@ describe("store screen slots", () => {
     expect(storeScreenFor("otros", "records", entries)).toBeUndefined();
   });
 
+  it("keeps a collection's records view when a named workspace shares it", () => {
+    const named = {
+      ...entries[0],
+      manifest: { id: "custom.summary" },
+      screens: [{ object: "cobros", path: "summary", view: "" }],
+    };
+    expect(
+      storeScreenFor("cobros", "records", [named, ...entries]),
+    ).toMatchObject({ extensionId: entries[0].manifest.id });
+    expect(storeScreenFor("cobros", "records", [named])).toBeUndefined();
+  });
+
   it("detects store-owned objects and hidden screens", () => {
     expect(isStorePluginScreen("cobros", entries)).toBe(true);
     expect(isStorePluginScreen("contracts", entries)).toBe(false);

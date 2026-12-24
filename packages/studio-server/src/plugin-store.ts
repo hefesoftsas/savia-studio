@@ -1974,6 +1974,9 @@ const savia = {
     get() { return callHost(extensionPath + "/route", "GET"); },
     async set(state, options) { await callHost(extensionPath + "/route", "PUT", { state, replace: options?.replace === true }); },
     async openScreen(object, state = {}) { await callHost(extensionPath + "/route", "POST", { object, state }); },
+    async openRecordWorkspace(pluginId, recordId) {
+      await callHost(extensionPath + "/route", "POST", { workspace: pluginId, recordId });
+    },
     subscribe(listener) { routeListeners.add(listener); return () => routeListeners.delete(listener); },
   },
   localRecords: {

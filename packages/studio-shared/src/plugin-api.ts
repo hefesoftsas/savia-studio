@@ -167,6 +167,8 @@ export type PluginApi = {
       options?: { replace?: boolean },
     ): Promise<void>;
     openScreen?(object: string, state?: Record<string, string>): Promise<void>;
+    /** Open this named screen's record in its collection's installed workspace. */
+    openRecordWorkspace?(pluginId: string, recordId: string): Promise<void>;
     subscribe?(listener: (state: Record<string, string>) => void): () => void;
   };
   localRecords?: {

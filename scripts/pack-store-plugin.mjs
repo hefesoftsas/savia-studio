@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
   utimesSync,
@@ -210,7 +211,8 @@ function packageStorePlugin({ portDir, outputPath, versionOverride }) {
   try {
     mkdirSync(join(stagingRoot, "dist"), { recursive: true });
     execFileSync(
-      esbuildBin,
+      // pnpm shims resolve their dependencies relative to their physical bin directory.
+      realpathSync(esbuildBin),
       [
         entry,
         "--bundle",
