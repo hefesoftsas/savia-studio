@@ -641,6 +641,14 @@ const oauthUiScript = String.raw`(() => {
 
   function bindTenantHome() {
     prefillEmailFromQuery();
+    // MCP authorization must resume on the issuer that started it. The
+    // provider validates the signed request and the gateway enforces tenant
+    // membership. Email discovery must not move the flow to another host.
+    if (oauthQuery) {
+      const resource = new URLSearchParams(oauthQuery).get("resource");
+      const mcp = window.location.origin + "/mcp";
+      if (resource === mcp || resource?.startsWith(mcp + "/")) return;
+    }
     const emailInput = document.querySelector("#email");
     if (!emailInput) return;
     emailInput.addEventListener("blur", () => {

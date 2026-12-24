@@ -41,7 +41,10 @@ draft text through a trusted solution operation.
 For OAuth the full URL is the resource, including the alias and ID. The
 protected-resource document lives at
 `/.well-known/oauth-protected-resource/mcp/<alias>/<uuid>` for a named URL.
-Use the canonical origin supplied in the panel. A tenant subdomain, a query
+Use the canonical origin supplied in the panel. During an OAuth request for
+an MCP resource on that origin, Savia keeps the sign-in and consent flow on
+the issuer's host. Entering an email address does not redirect this flow to
+the user's workspace subdomain. A tenant subdomain, a query
 parameter or a client-supplied workspace header cannot change the workspace.
 Savia verifies the exact audience, current account, membership or platform
 authority, OAuth scopes, server grants and target operation permissions.
