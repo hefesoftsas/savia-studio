@@ -565,6 +565,7 @@ it.each(["recordings client", "authenticated session"])(
     vi.mocked(startMicCapture).mockResolvedValueOnce({
       cancel,
       stop: vi.fn(),
+      setPaused: vi.fn(),
       maximumSeconds: 600,
     });
     const client = mockClient();
@@ -593,6 +594,7 @@ it("stops capture immediately and suspends library reads during logout", async (
   vi.mocked(startMicCapture).mockResolvedValueOnce({
     cancel,
     stop: vi.fn(),
+    setPaused: vi.fn(),
     maximumSeconds: 600,
   });
   const client = mockClient();
@@ -633,6 +635,7 @@ it("keeps a late microphone upload out of the new workspace library", async () =
       durationSeconds: 1,
     }),
     cancel: vi.fn(),
+    setPaused: vi.fn(),
     maximumSeconds: 600,
   });
   const saved = { ...recording, id: "old-take", name: "Previous capture" };

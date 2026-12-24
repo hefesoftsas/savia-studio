@@ -1,0 +1,24 @@
+.recording-transcript-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.recording-transcript-search input {
+  flex: 1 1 8rem;
+}
+
+/* A single visible Clear button works across browsers and input types. */
+.recording-transcript-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.recording-transcript mark {
+  background: var(--color-amber-200);
+  color: var(--color-amber-950);
+  border-radius: 2px;
+}
+
+.dark .recording-transcript mark {
+  background: var(--color-amber-800);
+  color: var(--color-amber-50);
+}

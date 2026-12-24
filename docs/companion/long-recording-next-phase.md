@@ -220,8 +220,8 @@ conversion, grouped into `microphone/` and `system/` folders with sequence-numbe
 `.ogg` or `.m4a` filenames. The download is available after upload is finalized;
 preparation fetches and archives one fragment at a time to avoid full-session
 binary copies, disables the button, and errors allow retry. Switching sessions or
-leaving the review cancels preparation. Separate “Full audio”, microphone and
-system playback controls are hidden.
+leaving the review cancels preparation. Combined calls keep one visible player.
+A secondary source that starts later stays paused until its start time.
 `GET /v1/companion/sessions/{id}/audio?source=` returns one source as a single
 chained Ogg file for listening and download. Each validated complete logical
 stream gets a distinct serial number and recomputed page checksums; codec packets,
@@ -229,7 +229,21 @@ granule positions and pre-skip remain intact. The endpoint requires a finalized
 session with Ogg-only segments (desktop captures) and is capped at 64 MB.
 The web review UI allows up to 60 seconds for each full-source audio download;
 individual segment requests keep the standard API timeout.
-Sessions with M4A segments can download their originals through the same ZIP action.
+For a finalized session with a single Ogg source, choose **Play full audio**.
+For M4A or mixed-format sources, choose **Play audio segments** to load the
+first available part. Playback advances in timeline order, loading one original
+part at a time. Use **Previous part** and **Next part** to switch manually.
+An interval between parts is flagged. If the browser blocks automatic playback,
+press Play in the native controls. **Retry audio** retries a failed part.
+Switching sources or sessions cancels obsolete requests and releases the player.
+The ZIP remains available independently of browser playback support.
+
+Open **Transcript** to search and highlight text or download all available
+entries as a time-ordered text file. Choose a timestamp to hear that segment
+from its original source. Playback of other tracks stops. Only the selected
+segment is requested, and closing the player returns focus to the timestamp.
+See [browser capture and review](recording-imports.md) for search and download.
+
 A session with saved transcript segments can answer questions before all work is
 complete. Answers include the source/sequence/time references sent as evidence.
 For long transcripts, bounded lexical retrieval selects whole excerpts; the UI

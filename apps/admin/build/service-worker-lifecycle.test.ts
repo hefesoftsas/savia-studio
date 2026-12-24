@@ -23,6 +23,9 @@ it("activates the generated replacement worker without waiting for old tabs to c
     const skipWaiting = vi.fn();
     const clientsClaim = vi.fn();
     const navigationDenylist: RegExp[] = [];
+    const matchesCache: Array<
+      (context: { url: URL; sameOrigin: boolean }) => boolean
+    > = [];
     // Execute the emitted worker, rather than checking the requested plugin
     // options: autoUpdate alone is ignored when injectRegister is false.
     runInNewContext(await readFile(join(output, "sw.js"), "utf8"), {
@@ -35,7 +38,10 @@ it("activates the generated replacement worker without waiting for old tabs to c
           clientsClaim,
           precacheAndRoute: vi.fn(),
           cleanupOutdatedCaches: vi.fn(),
-          registerRoute: vi.fn(),
+          registerRoute: (match: unknown) => {
+            if (typeof match === "function")
+              matchesCache.push((context) => match(context));
+          },
           createHandlerBoundToURL: vi.fn(),
           NavigationRoute: class {
             constructor(_handler: unknown, options: { denylist?: RegExp[] }) {
@@ -50,6 +56,19 @@ it("activates the generated replacement worker without waiting for old tabs to c
     expect(skipWaiting).toHaveBeenCalledOnce();
     expect(clientsClaim).toHaveBeenCalledOnce();
     expect(pwa!.api.registerSWData()).toBeUndefined();
+    const cached = (path: string) =>
+      matchesCache.some((match) =>
+        match({ url: new URL(path, "https://savia.test"), sameOrigin: true }),
+      );
+    expect(cached("/assets/app-a123.js")).toBe(true);
+    for (const asset of ["manifest.json", "screen.js", "screen.css"]) {
+      expect(
+        cached(
+          "/workspace-modules/custom.personal-companion-recordings/2.0.0/" +
+            asset,
+        ),
+      ).toBe(false);
+    }
     // Cloudflare canonicalizes standalone HTML to an extensionless URL.
     // Both forms must reach that document instead of the admin shell.
     for (const path of [

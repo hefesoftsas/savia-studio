@@ -175,6 +175,9 @@ export default defineConfig({
               !url.pathname.startsWith("/v1") &&
               !url.pathname.startsWith("/api") &&
               !url.pathname.startsWith("/office/") &&
+              // Module manifests carry integrity hashes. Revalidate their
+              // fixed script and stylesheet URLs with the same deployment.
+              !url.pathname.startsWith("/workspace-modules/") &&
               (url.pathname.startsWith("/assets/") ||
                 /\.(js|css|woff2?|ttf|eot)$/.test(url.pathname)),
             handler: "CacheFirst",

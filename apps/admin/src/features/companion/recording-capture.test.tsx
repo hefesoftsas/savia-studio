@@ -1,17 +1,47 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreContextProvider, memoryStore } from "ra-core";
 import { ApiClientError } from "@/api/api-client";
 import { RecordingCapture } from "./recording-capture";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import type { startMicCapture } from "./mic-capture";
 import type { CompanionRecordingsClient } from "./client";
 import { encodeWavMono16 } from "./wav-encoder";
+
+const originalDevices = Object.getOwnPropertyDescriptor(
+  navigator,
+  "mediaDevices",
+);
+const originalContext = Object.getOwnPropertyDescriptor(
+  globalThis,
+  "AudioContext",
+);
+const originalCreate = URL.createObjectURL;
+const originalRevoke = URL.revokeObjectURL;
 
 beforeEach(() => {
   URL.createObjectURL = vi.fn().mockReturnValue("blob:take-audio");
   URL.revokeObjectURL = vi.fn();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  if (originalDevices)
+    Object.defineProperty(navigator, "mediaDevices", originalDevices);
+  else Reflect.deleteProperty(navigator, "mediaDevices");
+  if (originalContext)
+    Object.defineProperty(globalThis, "AudioContext", originalContext);
+  else Reflect.deleteProperty(globalThis, "AudioContext");
+  URL.createObjectURL = originalCreate;
+  URL.revokeObjectURL = originalRevoke;
+});
 
 function show(
   props: Partial<React.ComponentProps<typeof RecordingCapture>> = {},
@@ -40,7 +70,9 @@ it("requires consent and reports a denied microphone", async () => {
     configurable: true,
   });
   Object.defineProperty(globalThis, "AudioContext", {
-    value: vi.fn(),
+    value: class {
+      close = vi.fn().mockResolvedValue(undefined);
+    },
     configurable: true,
   });
   show();
@@ -260,4 +292,328 @@ it("rejects an empty automatically stopped take", async () => {
   );
   expect(screen.queryByLabelText("Recording name")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start recording" })).toBeEnabled();
+});
+
+function recordingHarness() {
+  const take = {
+    blob: new Blob([encodeWavMono16([Float32Array.of(0.2)], 16_000)], {
+      type: "audio/wav",
+    }),
+    durationSeconds: 30,
+  };
+  const handle = {
+    cancel: vi.fn(),
+    stop: vi.fn().mockResolvedValue(take),
+    setPaused: vi.fn(),
+    maximumSeconds: 1500,
+  };
+  const upload = vi.fn();
+  const client = { upload } as unknown as CompanionRecordingsClient;
+  const startCapture = vi
+    .fn<typeof startMicCapture>()
+    .mockResolvedValue(handle);
+  const props = {
+    client,
+    startCapture,
+    onClose: vi.fn(),
+    onSaved: vi.fn(),
+    onBusy: vi.fn(),
+  };
+  const user = userEvent.setup();
+  const start = async () => {
+    await user.click(
+      screen.getByLabelText("I have permission to record this audio."),
+    );
+    await user.click(screen.getByRole("button", { name: "Start recording" }));
+    return startCapture.mock.calls[0][0]!;
+  };
+  return { user, props, start, handle, take, upload };
+}
+
+function enableSharing() {
+  Object.defineProperty(navigator, "mediaDevices", {
+    value: { getDisplayMedia: vi.fn() },
+    configurable: true,
+  });
+}
+
+it.each([
+  {
+    source: "tab",
+    label: "Microphone and meeting tab",
+    hint: /enable tab audio/,
+    meter: "Shared tab",
+    warning: "No sound from the shared tab yet.",
+  },
+  {
+    source: "system",
+    label: "Microphone and system audio",
+    hint: /other apps and notifications/,
+    meter: "System audio",
+    warning: "No system audio detected yet.",
+  },
+])(
+  "requires explicit $source selection and shows independent meters and warnings",
+  async ({ source, label, hint, meter, warning }) => {
+    enableSharing();
+    const h = recordingHarness();
+    show(h.props);
+    expect(
+      screen.getByRole("radio", { name: "Microphone only" }),
+    ).toBeChecked();
+    const choice = screen.getByRole("radio", { name: label });
+    await h.user.click(choice);
+    expect(choice).toHaveAccessibleDescription(hint);
+    expect(
+      screen.getByRole("button", { name: "Start recording" }),
+    ).toBeDisabled();
+    expect(h.props.startCapture).not.toHaveBeenCalled();
+    const options = await h.start();
+    expect(options.source).toBe(source);
+    act(() => {
+      options.onLevels?.({ microphone: 49, shared: 70, warning: null });
+      options.onTick?.(67, 1500);
+    });
+    expect(screen.getByRole("timer")).toHaveTextContent("01:07/ 25:00");
+    expect(screen.getAllByRole("meter")).toHaveLength(2);
+    expect(screen.getByRole("meter", { name: "Microphone" })).toHaveAttribute(
+      "aria-valuenow",
+      "49",
+    );
+    expect(screen.getByRole("meter", { name: meter })).toHaveAttribute(
+      "aria-valuenow",
+      "70",
+    );
+    act(() =>
+      options.onLevels?.({
+        microphone: 46,
+        shared: 0,
+        warning: "sharedSilent",
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(warning);
+    act(() =>
+      options.onLevels?.({ microphone: 46, shared: 38, warning: null }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() =>
+      options.onLevels?.({ microphone: 0, shared: 0, warning: "silent" }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("No sound detected.");
+    await h.user.click(screen.getByRole("button", { name: "Pause recording" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Paused");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await h.user.click(
+      screen.getByRole("button", { name: "Resume recording" }),
+    );
+    expect(h.handle.setPaused.mock.calls).toEqual([[true], [false]]);
+    expect(h.props.startCapture).toHaveBeenCalledOnce();
+    expect(h.upload).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps microphone capture available when display sharing is unavailable", async () => {
+  Object.defineProperty(navigator, "mediaDevices", {
+    value: { getUserMedia: vi.fn() },
+    configurable: true,
+  });
+  const h = recordingHarness();
+  show(h.props);
+  expect(screen.getAllByRole("radio")).toHaveLength(1);
+  expect(screen.getByText(/cannot share tab or system audio/)).toBeVisible();
+  expect((await h.start()).source).toBe("microphone");
+  expect(screen.getAllByRole("meter")).toHaveLength(1);
+});
+
+it("renews consent before switching to system audio and offers the interrupted mix for review", async () => {
+  enableSharing();
+  const h = recordingHarness();
+  show(h.props);
+  await h.user.click(
+    screen.getByRole("radio", { name: "Microphone and meeting tab" }),
+  );
+  await h.user.click(screen.getByRole("checkbox"));
+  await h.user.click(
+    screen.getByRole("radio", { name: "Microphone and system audio" }),
+  );
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(
+    screen.getByRole("button", { name: "Start recording" }),
+  ).toBeDisabled();
+  expect(screen.queryByText(/enable tab audio/)).toBeNull();
+  const options = await h.start();
+  expect(options.source).toBe("system");
+  act(() => options.onAutoStop?.(h.take, "interrupted"));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "An audio source stopped",
+  );
+  expect(
+    screen.getByRole("link", { name: "Download a copy (.wav)" }),
+  ).toHaveAttribute("href", "blob:take-audio");
+  expect(h.upload).not.toHaveBeenCalled();
+  h.upload.mockResolvedValue({ id: "call" });
+  await h.user.click(screen.getByRole("button", { name: "Save recording" }));
+  expect(h.upload).toHaveBeenCalledOnce();
+  expect(h.upload.mock.calls[0][0]).toMatchObject({
+    type: "audio/wav",
+    size: h.take.blob.size,
+  });
+  expect(h.props.onSaved).toHaveBeenCalledWith({ id: "call" });
+});
+
+it("explains cancelled or incorrect system sharing without starting a microphone-only recording", async () => {
+  const user = userEvent.setup();
+  const getUserMedia = vi.fn();
+  const getDisplayMedia = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException("Cancelled", "NotAllowedError"))
+    .mockResolvedValueOnce({
+      getVideoTracks: () => [
+        { getSettings: () => ({ displaySurface: "browser" }), stop: vi.fn() },
+      ],
+      getAudioTracks: () => [],
+    });
+  Object.defineProperty(navigator, "mediaDevices", {
+    value: { getUserMedia, getDisplayMedia },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "AudioContext", {
+    value: class {
+      close = vi.fn().mockResolvedValue(undefined);
+    },
+    configurable: true,
+  });
+  show();
+  const system = screen.getByRole("radio", {
+    name: "Microphone and system audio",
+  });
+  await user.click(system);
+  await user.click(screen.getByRole("checkbox"));
+  const start = screen.getByRole("button", { name: "Start recording" });
+  await user.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "System audio sharing did not start.",
+  );
+  expect(system).toBeChecked();
+  await user.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No system audio was shared.",
+  );
+  expect(getDisplayMedia).toHaveBeenCalledTimes(2);
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(screen.queryByRole("timer")).toBeNull();
+  await user.click(screen.getByRole("radio", { name: "Microphone only" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(start).toBeDisabled();
+});
+
+it("keeps a downloadable WAV after an interruption and a failed save", async () => {
+  const h = recordingHarness();
+  h.upload.mockRejectedValue(new TypeError("Offline"));
+  show(h.props);
+  const options = await h.start();
+  expect(options.source).toBe("microphone");
+  act(() => options.onAutoStop?.(h.take, "interrupted"));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "An audio source stopped",
+  );
+  const name = screen.getByLabelText("Recording name");
+  await h.user.clear(name);
+  await h.user.type(name, "Finances/Q4.wav");
+  const copy = screen.getByRole("link", { name: "Download a copy (.wav)" });
+  expect(copy).toHaveAttribute("href", "blob:take-audio");
+  expect(copy).toHaveAttribute("download", "Finances-Q4.wav");
+  expect(h.upload).not.toHaveBeenCalled();
+  await h.user.click(screen.getByRole("button", { name: "Save recording" }));
+  await screen.findByRole("alert");
+  expect(copy).toHaveAttribute("href", "blob:take-audio");
+  expect(h.upload.mock.calls[0][0].name).toBe("Finances-Q4.wav");
+});
+
+it("protects recording and review from accidental dismissal and releases the guard on unmount", async () => {
+  const h = recordingHarness();
+  const wouldLeave = () =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  show(h.props);
+  expect(wouldLeave()).toBe(true);
+  await h.start();
+  expect(wouldLeave()).toBe(false);
+  await h.user.click(screen.getByRole("button", { name: "Close" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("Recording is still in progress.");
+  await h.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(h.handle.cancel).not.toHaveBeenCalled();
+  await h.user.click(screen.getByRole("button", { name: "Pause recording" }));
+  await h.user.click(screen.getByRole("button", { name: "Stop recording" }));
+  expect(wouldLeave()).toBe(false);
+  await h.user.click(screen.getByRole("button", { name: "Discard recording" }));
+  expect(h.props.onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "This will discard the unsaved audio in this tab.",
+  );
+  await h.user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Discard recording",
+    }),
+  );
+  expect(h.props.onClose).toHaveBeenCalledOnce();
+  expect(h.upload).not.toHaveBeenCalled();
+  cleanup();
+  expect(wouldLeave()).toBe(true);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:take-audio");
+});
+
+it("asks before leaving the plugin, retaining the draft when navigation is cancelled", async () => {
+  const h = recordingHarness();
+  const router = createMemoryRouter([
+    { path: "/", element: <RecordingCapture {...h.props} /> },
+    { path: "/elsewhere", element: <p>Elsewhere</p> },
+  ]);
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "en" })}>
+      <RouterProvider router={router} />
+    </StoreContextProvider>,
+  );
+  await h.start();
+  await screen.findByRole("button", { name: "Stop recording" });
+  await act(async () => {
+    await router.navigate("/elsewhere");
+  });
+  await h.user.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Cancel",
+    }),
+  );
+  expect(h.handle.cancel).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe("/");
+  await act(async () => {
+    await router.navigate("/elsewhere");
+  });
+  await h.user.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Discard recording",
+    }),
+  );
+  expect(await screen.findByText("Elsewhere")).toBeVisible();
+  expect(h.handle.cancel).toHaveBeenCalledOnce();
+  router.dispose();
+});
+
+it("can close a pending permission prompt without retaining a late capture", async () => {
+  const h = recordingHarness();
+  let grant!: (handle: typeof h.handle) => void;
+  h.props.startCapture.mockReturnValueOnce(
+    new Promise((resolve) => {
+      grant = resolve;
+    }),
+  );
+  show(h.props);
+  const options = await h.start();
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  await h.user.click(screen.getByRole("button", { name: "Close" }));
+  expect(options.signal?.aborted).toBe(true);
+  expect(h.props.onClose).toHaveBeenCalledOnce();
+  await act(async () => grant(h.handle));
+  expect(h.handle.cancel).toHaveBeenCalledOnce();
+  expect(h.upload).not.toHaveBeenCalled();
 });

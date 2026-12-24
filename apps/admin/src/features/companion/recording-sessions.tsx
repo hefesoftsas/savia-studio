@@ -16,6 +16,8 @@ import type {
   RecordingTranscriptionProvider,
 } from "./client";
 import { RecordingSummaryProvider } from "./recording-summary-provider";
+import { sessionTime, TranscriptReview } from "./transcript-review";
+import { downloadRecordingFile } from "./recording-files";
 import { isReadAccessDenied } from "@/queries/read-state";
 import {
   getSessionGeneration,
@@ -32,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAppLocale, intlLocale, useMessages } from "@/i18n/core";
 import { companionMessages } from "@/i18n/locales/companion";
+import { SessionSourcePlayer } from "./session-player-source";
 import {
   CompanionSessionsClient,
   type RecordingSession,
@@ -42,14 +45,7 @@ const RecordingAssistant = lazy(() =>
     default: module.RecordingAssistant,
   })),
 );
-export const sessionTime = (seconds: number) =>
-  `${Math.floor(seconds / 3600)
-    .toString()
-    .padStart(2, "0")}:${Math.floor((seconds % 3600) / 60)
-    .toString()
-    .padStart(2, "0")}:${Math.floor(seconds % 60)
-    .toString()
-    .padStart(2, "0")}`;
+export { sessionTime };
 const active = (session: RecordingSession) =>
   ["queued", "transcribing", "summarizing"].includes(session.job.status);
 export const TRANSCRIPT_LANGUAGES = [
@@ -352,6 +348,8 @@ function SessionDetail({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
+  const [preview, setPreview] = useState<SessionChunk | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
   const [language, setLanguage] = useState(initial.job.language ?? "auto");
   const [provider, setProvider] = useState<RecordingTextProvider>(
     initial.job.provider ?? "openrouter",
@@ -676,7 +674,49 @@ function SessionDetail({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <SessionPlayer key={session.id} session={session} client={client} />
+      <SessionPlayer
+        key={session.id}
+        session={session}
+        client={client}
+        previewing={Boolean(preview)}
+      />
+      <Dialog
+        open={Boolean(preview)}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+      >
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            if (previewTrigger.current?.isConnected) {
+              event.preventDefault();
+              previewTrigger.current.focus();
+            }
+          }}
+        >
+          {preview && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t("Original audio segment")}</DialogTitle>
+                <DialogDescription>
+                  {sessionTime(preview.startSeconds)} ·{" "}
+                  {t(
+                    preview.source === "microphone"
+                      ? "Microphone"
+                      : "System audio",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <SessionSourcePlayer
+                client={client}
+                sessionId={session.id}
+                source={preview.source}
+                segments={[preview]}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
       <section className="mt-8 border-t pt-6">
         <h3 className="text-lg font-medium">{t("Transcript and summary")}</h3>
         <p className="mt-2 text-sm" role="status">
@@ -855,39 +895,30 @@ function SessionDetail({
                 )}
               </div>
             )}
-            {Object.keys(session.job.transcripts).length > 0 && (
-              <>
-                <details className="mt-6">
-                  <summary className="cursor-pointer font-medium">
-                    {t("Transcript")}
-                  </summary>
-                  <div className="mt-4 max-w-prose space-y-5">
-                    {session.chunks.map((chunk) => {
-                      const transcript =
-                        session.job.transcripts[
-                          `${chunk.source}:${chunk.sequence}`
-                        ];
-                      return (
-                        transcript && (
-                          <div key={`${chunk.source}:${chunk.sequence}`}>
-                            <p className="text-xs text-muted-foreground">
-                              {sessionTime(chunk.startSeconds)} ·{" "}
-                              {t(
-                                chunk.source === "microphone"
-                                  ? "Microphone"
-                                  : "System audio",
-                              )}
-                            </p>
-                            <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                              {transcript.text}
-                            </p>
-                          </div>
-                        )
-                      );
-                    })}
-                  </div>
-                </details>
-              </>
+            {savedTranscripts > 0 && (
+              <TranscriptReview
+                recordingName={session.name}
+                entries={session.chunks.flatMap((chunk) => {
+                  const { source, sequence, startSeconds } = chunk;
+                  const transcript =
+                    session.job.transcripts[`${source}:${sequence}`];
+                  if (!transcript) return [];
+                  return [
+                    {
+                      text: transcript.text,
+                      startSeconds,
+                      source,
+                      onListen:
+                        session.state === "ready"
+                          ? (trigger: HTMLButtonElement) => {
+                              previewTrigger.current = trigger;
+                              setPreview(chunk);
+                            }
+                          : undefined,
+                    },
+                  ];
+                })}
+              />
             )}
           </div>
           {hasTranscript && (
@@ -917,11 +948,14 @@ function SessionDetail({
 function SessionPlayer({
   session,
   client,
+  previewing,
 }: {
   session: RecordingSession;
   client: CompanionSessionsClient;
+  previewing: boolean;
 }) {
   const t = useMessages(companionMessages);
+  const [source, setSource] = useState<SessionChunk["source"] | null>(null);
   const [combined, setCombined] = useState<string[] | null>(null);
   const [combinedLoading, setCombinedLoading] = useState(false);
   const [combinedFailed, setCombinedFailed] = useState(false);
@@ -929,16 +963,35 @@ function SessionPlayer({
   const [downloading, setDownloading] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
   const downloadAbort = useRef<AbortController | null>(null);
+  const combinedAbort = useRef<AbortController | null>(null);
   const combinedUrls = useRef<string[]>([]);
   const masterRef = useRef<HTMLAudioElement>(null);
   const slavesRef = useRef<Array<HTMLAudioElement | null>>([]);
+  useEffect(() => {
+    if (previewing) {
+      // A pending download must not start playing behind the segment preview.
+      setSource(null);
+      combinedAbort.current?.abort();
+      setCombinedLoading(false);
+    }
+    // Keep the actual elements so a preview or unmount pauses every track,
+    // even after React has detached the refs.
+    const players = [masterRef.current, ...slavesRef.current];
+    return () => {
+      for (const player of players) {
+        if (player && !player.paused) player.pause();
+      }
+    };
+  }, [combined, previewing]);
   useEffect(
     () => () => {
       downloadAbort.current?.abort();
+      combinedAbort.current?.abort();
+      combinedAbort.current = null;
       for (const url of combinedUrls.current) URL.revokeObjectURL(url);
       combinedUrls.current = [];
     },
-    [],
+    [client, session.id],
   );
   useEffect(() => {
     setCombined(null);
@@ -978,17 +1031,7 @@ function SessionPlayer({
     try {
       const blob = await client.originalAudioZip(session, abort.signal);
       if (abort.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `savia-${session.id}-original-audio.zip`;
-      document.body.appendChild(link);
-      try {
-        link.click();
-      } finally {
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      downloadRecordingFile(blob, `savia-${session.id}-original-audio.zip`);
     } catch {
       if (!abort.signal.aborted) setDownloadFailed(true);
     } finally {
@@ -996,22 +1039,37 @@ function SessionPlayer({
     }
   };
   const loadCombined = async () => {
+    combinedAbort.current?.abort();
+    const abort = new AbortController();
+    combinedAbort.current = abort;
     setCombinedLoading(true);
     setCombinedFailed(false);
     setCombinedPlaybackFailed(false);
     try {
       const blobs = await Promise.all(
-        orderedSources.map((source) => client.fullAudio(session.id, source)),
+        orderedSources.map((source) =>
+          client.fullAudio(session.id, source, abort.signal),
+        ),
       );
-      const urls = blobs.map((blob) => URL.createObjectURL(blob));
+      if (abort.signal.aborted) return;
+      const urls: string[] = [];
+      try {
+        for (const blob of blobs) urls.push(URL.createObjectURL(blob));
+      } catch (error) {
+        for (const url of urls) URL.revokeObjectURL(url);
+        throw error;
+      }
       for (const url of combinedUrls.current) URL.revokeObjectURL(url);
       combinedUrls.current = urls;
       slavesRef.current = [];
       setCombined(urls);
     } catch {
-      setCombinedFailed(true);
+      if (!abort.signal.aborted) {
+        setCombinedFailed(true);
+        abort.abort();
+      }
     } finally {
-      setCombinedLoading(false);
+      if (combinedAbort.current === abort) setCombinedLoading(false);
     }
   };
   /**
@@ -1032,6 +1090,12 @@ function SessionPlayer({
       const slave = slavesRef.current[index];
       if (!slave) return;
       const target = master.currentTime + (masterStart - timelineStart(source));
+      // A source can begin after the master. Keep it paused until its start.
+      if (target < 0) {
+        if (!slave.paused) slave.pause();
+        if (slave.currentTime !== 0) slave.currentTime = 0;
+        return;
+      }
       const clamped = Number.isFinite(slave.duration)
         ? Math.min(Math.max(target, 0), slave.duration)
         : Math.max(target, 0);
@@ -1070,7 +1134,14 @@ function SessionPlayer({
   const pauseSlaves = () => {
     for (const slave of slavesRef.current) slave?.pause();
   };
-  const combinedReady = sources.length > 1 && sources.every(fullEligible);
+  const combinedReady =
+    session.state === "ready" &&
+    sources.length > 1 &&
+    sources.every(fullEligible);
+  const playableSources =
+    session.state === "ready" && !combinedReady
+      ? sources.map((source) => ({ source, segmented: !fullEligible(source) }))
+      : [];
   return (
     <div className="mt-5 space-y-3">
       {combinedReady && (
@@ -1083,6 +1154,7 @@ function SessionPlayer({
             <>
               <audio
                 ref={masterRef}
+                aria-label={t("Combined call")}
                 className="w-full"
                 src={combined[0]}
                 controls
@@ -1093,6 +1165,7 @@ function SessionPlayer({
                 onRateChange={() => syncSlaves()}
                 onVolumeChange={() => syncSlaves()}
                 onEnded={pauseSlaves}
+                onError={failCombinedPlayback}
               />
               {combined.slice(1).map((url, index) => (
                 <audio
@@ -1105,6 +1178,7 @@ function SessionPlayer({
                   tabIndex={-1}
                   className="hidden"
                   preload="auto"
+                  onError={failCombinedPlayback}
                 />
               ))}
               <Button
@@ -1149,8 +1223,35 @@ function SessionPlayer({
           )}
         </div>
       )}
+      {playableSources.map((item) => (
+        <div key={item.source} className="min-w-0 space-y-2">
+          {sources.length > 1 && (
+            <p className="text-sm font-medium">
+              {t(item.source === "microphone" ? "Microphone" : "System audio")}
+            </p>
+          )}
+          {source === item.source ? (
+            <SessionSourcePlayer
+              key={item.source}
+              client={client}
+              sessionId={session.id}
+              source={item.source}
+              segments={item.segmented ? session.chunks : undefined}
+            />
+          ) : (
+            <Button
+              className="h-auto min-h-9 max-w-full whitespace-normal max-sm:min-h-11"
+              variant="outline"
+              onClick={() => setSource(item.source)}
+            >
+              {t(item.segmented ? "Play audio segments" : "Play full audio")}
+            </Button>
+          )}
+        </div>
+      ))}
       <div className="space-y-2">
         <Button
+          className="h-auto min-h-9 max-w-full whitespace-normal max-sm:min-h-11"
           variant="outline"
           disabled={downloading || session.state !== "ready"}
           onClick={() => void downloadOriginal()}
