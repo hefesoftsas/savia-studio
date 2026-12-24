@@ -26,9 +26,9 @@ function setup() {
     <MobileRecordList
       records={records}
       columns={["name", "email", "phone", "status", "notes"]}
-      primaryColumn="name"
+      fields={{ name: { type: "Textbox", label: "Name" } }}
+      rowOffset={0}
       columnLabel={(key) => key}
-      recordTitle={(record) => String(record.name)}
       renderValue={(_, key) => <span>{key} value</span>}
       renderActions={() => <RecordAction />}
       onOpen={onOpen}
@@ -78,4 +78,95 @@ it("keeps additional fields and actions available and supports sorting", () => {
     screen.getByRole("button", { name: "Change sort direction" }),
   );
   expect(onSort).toHaveBeenLastCalledWith({ field: "name", order: "DESC" });
+});
+
+it.each([
+  { type: "Toggle", value: false, shown: "No" },
+  { type: "MultiSelect", value: ["a", "b"], shown: "Gold and Silver" },
+  { type: "RichText", value: "<p>Agenda</p>", shown: "Agenda" },
+  {
+    type: "Textbox",
+    value: "rel-882",
+    shown: "Andes",
+    config: { relation: "clients" },
+  },
+  { type: "Dropdown", value: "internal-status", shown: "Accepted" },
+  { type: "Currency", value: 920, shown: "$920.00" },
+])(
+  "preserves a formatted $type value when it is the first column",
+  ({ type, value, shown, config }) => {
+    const row = { ...records[0], first: value };
+    const renderValue = vi.fn((_record: StudioRecord, key: string) =>
+      key === "first" ? <span>{shown}</span> : null,
+    );
+    render(
+      <MobileRecordList
+        records={[row]}
+        columns={["first", "name"]}
+        fields={{
+          first: { type, label: "First field", config },
+          name: { type: "Textbox", label: "Name" },
+        }}
+        rowOffset={0}
+        columnLabel={(key) => (key === "first" ? "First field" : "Name")}
+        renderValue={renderValue}
+        selectable={false}
+        selectedIds={[]}
+        onToggleItem={vi.fn()}
+        sort={{ field: "first", order: "ASC" }}
+        onSort={vi.fn()}
+        sortable={false}
+        onOpen={vi.fn()}
+      />,
+      { locale: "en" },
+    );
+    const card = screen.getByRole("listitem");
+    expect(
+      within(card).getByRole("button", { name: "Open Ana" }),
+    ).toBeInTheDocument();
+    expect(within(card).getByText("First field")).toBeInTheDocument();
+    expect(within(card).getByText(shown).closest("dd")).not.toBeNull();
+    expect(renderValue).toHaveBeenCalledWith(row, "first");
+    expect(renderValue).not.toHaveBeenCalledWith(row, "name");
+    expect(card.textContent).not.toContain("rel-882");
+  },
+);
+
+it("uses each row's visible value or position without leaking a hidden title", () => {
+  render(
+    <MobileRecordList
+      records={[
+        { ...records[0], _version: 2, code: "before" },
+        { ...records[1], code: "" },
+      ]}
+      columns={["code"]}
+      fields={{
+        code: { type: "Textbox", label: "Code" },
+        name: { type: "Textbox", label: "Hidden name" },
+      }}
+      rowOffset={20}
+      preview={{ id: "1", version: 2, fields: { code: "After save" } }}
+      columnLabel={() => "Code"}
+      renderValue={() => <span>Empty value</span>}
+      selectable
+      selectedIds={[]}
+      onToggleItem={vi.fn()}
+      sort={{ field: "code", order: "ASC" }}
+      onSort={vi.fn()}
+      sortable={false}
+      onOpen={vi.fn()}
+    />,
+    { locale: "en" },
+  );
+  expect(
+    screen.getByRole("button", { name: "Open After save" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Open Record 22" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("checkbox", { name: "Select Record 22" }),
+  ).toBeInTheDocument();
+  expect(screen.getAllByText("Empty value")).toHaveLength(1);
+  expect(screen.queryByText("Luis")).not.toBeInTheDocument();
 });

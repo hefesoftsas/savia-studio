@@ -107,8 +107,11 @@ stay beside that person's details.
 - In **Integrations** and **Keys and services**, use the section selector
   to change services. The URL keeps the selected section and workspace,
   including when opened from a shared link.
-- In **Studio**, tap a record title to open it. Expand **More fields** for
-  the remaining values and **Actions** for permitted operations. Use the
+- In **Studio**, tap a record title to open it. Cards use a visible text
+  field or the record number as their title. Relationships, choices, rich
+  text and other formatted fields keep their table values and labels, even
+  in the first column. Expand **More fields** for the remaining values and
+  **Actions** for permitted operations. Use the
   **Sort records** control to change the field or direction. Selecting a
   record keeps the available actions within reach as you scroll. Choose a
   saved view from **My views** or tap **All records** to reset your search.

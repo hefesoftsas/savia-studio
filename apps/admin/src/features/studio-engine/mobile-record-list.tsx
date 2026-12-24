@@ -1,11 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { RecordContextProvider } from "ra-core";
-import type { StudioRecord } from "@savia/studio-shared/metadata";
+import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
+import { previewCell, type RecordSavePreview } from "./record-save-preview";
 import { CRM_INTEGRATION_COLUMN_KEY } from "@savia/studio-shared/record-table-columns";
 import { useMessages, type MessageCatalog } from "@/i18n/core";
 
 const messages = {
+  "Record %{number}": [
+    "Registro %{number}",
+    "Record %{number}",
+    "Registro %{number}",
+  ],
   "More fields": ["Más campos", "More fields", "Mais campos"],
   Actions: ["Acciones", "Actions", "Ações"],
   "Select %{name}": [
@@ -47,9 +53,10 @@ function RecordDisclosure({
 export function MobileRecordList({
   records,
   columns,
-  primaryColumn,
+  fields,
+  rowOffset,
+  preview,
   columnLabel,
-  recordTitle,
   renderValue,
   renderActions,
   onOpen,
@@ -62,9 +69,10 @@ export function MobileRecordList({
 }: {
   records: StudioRecord[];
   columns: string[];
-  primaryColumn?: string;
+  fields: StudioObject["config"]["fields"];
+  rowOffset: number;
+  preview?: RecordSavePreview;
   columnLabel: (key: string) => string;
-  recordTitle: (record: StudioRecord) => string;
   renderValue: (record: StudioRecord, key: string) => ReactNode;
   renderActions?: (record: StudioRecord) => ReactNode;
   onOpen?: (record: StudioRecord) => void;
@@ -76,12 +84,23 @@ export function MobileRecordList({
   sortable: boolean;
 }) {
   const t = useMessages(messages);
-  const fields = columns.filter((key) => key !== primaryColumn);
-  const visible = fields.slice(0, 3);
-  const remaining = fields.slice(3);
   const sortFields = columns.filter(
     (key) => key !== CRM_INTEGRATION_COLUMN_KEY,
   );
+  // Only plain text can replace a labeled value in the heading. Rich content,
+  // option labels and relationships belong in the regular desktop renderer.
+  const titleColumns = sortFields.filter((key, index) => {
+    const field = fields[key];
+    return (
+      (index === 0 ||
+        ["name", "displayName", "title", "subject"].includes(key)) &&
+      field?.type === "Textbox" &&
+      !field.config?.relation &&
+      !field.config?.format &&
+      !field.config?.dateTime &&
+      !field.options?.length
+    );
+  });
   return (
     <div className="mobile-record-list">
       {sortable && sortFields.length > 0 && (
@@ -113,8 +132,20 @@ export function MobileRecordList({
         </details>
       )}
       <ul className="mobile-record-cards">
-        {records.map((record) => {
-          const title = recordTitle(record);
+        {records.map((record, index) => {
+          let title = t("Record %{number}", { number: rowOffset + index + 1 });
+          let titleColumn: string | undefined;
+          for (const key of titleColumns) {
+            const value = previewCell(record, key, preview);
+            if (typeof value !== "string" || !value.trim()) continue;
+            if (key === "email" && value.trim().startsWith("[")) continue;
+            title = value;
+            titleColumn = key;
+            break;
+          }
+          const details = columns.filter((key) => key !== titleColumn);
+          const visible = details.slice(0, 3);
+          const remaining = details.slice(3);
           const fieldList = (keys: string[]) => (
             <dl className="mobile-record-fields">
               {keys.map((key) => (

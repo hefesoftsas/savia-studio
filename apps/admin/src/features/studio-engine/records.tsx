@@ -2612,21 +2612,10 @@ function RecordTable({
             <MobileRecordList
               records={data}
               columns={columns}
-              primaryColumn={primaryColumnKey}
+              fields={object.config.fields}
+              rowOffset={rowOffset}
+              preview={preview}
               columnLabel={columnLabel}
-              recordTitle={(record) => {
-                const field = primaryColumnKey
-                  ? object.config.fields[primaryColumnKey]
-                  : undefined;
-                const value = primaryColumnKey
-                  ? previewCell(record, primaryColumnKey, preview)
-                  : undefined;
-                return field?.type !== "RichText" &&
-                  (typeof value === "string" || typeof value === "number") &&
-                  String(value).trim()
-                  ? String(value)
-                  : recordLabel(record);
-              }}
               renderValue={renderValue}
               renderActions={
                 editRecord ||
