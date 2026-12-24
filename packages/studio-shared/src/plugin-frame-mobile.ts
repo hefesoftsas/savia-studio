@@ -16,7 +16,8 @@ export const pluginFrameMobileCss = `
     font-size: max(16px, 1rem);
     scroll-margin-block: 1rem;
   }
-  #root :where(button:not([role="switch"], [role="radio"], [role="checkbox"]),
+  #root :where(details > summary,
+    button:not([role="switch"], [role="radio"], [role="checkbox"]),
     input[type="submit"], input[type="button"]):where(:not([hidden], .sr-only)) {
     box-sizing: border-box;
     min-height: 44px;
@@ -26,6 +27,16 @@ export const pluginFrameMobileCss = `
     white-space: normal;
     overflow-wrap: anywhere;
     touch-action: manipulation;
+  }
+  /* The standalone help link in BI panels is a separate action. Keep links
+     inside paragraphs and other prose in the normal text flow. */
+  #root :where(.bi-root > a[href]:not([hidden], .sr-only)) {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   #root select:not([multiple], [size], [hidden], [aria-hidden="true"], .sr-only) {
     height: max(2.75rem, 44px);

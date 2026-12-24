@@ -508,6 +508,12 @@ describe("plugin store por tenant", () => {
     expect(wizardHtml).toContain("min-height: 44px");
     expect(wizardHtml).toContain("min-width: min(44px, 100%)");
     expect(wizardHtml).toMatch(
+      /details > summary,[^{]+\{[^}]*min-height: 44px;/,
+    );
+    expect(wizardHtml).toMatch(
+      /\.bi-root > a\[href\][^{]+\{[^}]*display: inline-flex;[^}]*min-height: 44px;/,
+    );
+    expect(wizardHtml).toMatch(
       /#root select:not\(\[multiple\], \[size\][^{]+\{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
     );
     expect(wizardHtml).toContain(".iw-table-scroll:has(td[data-label])");

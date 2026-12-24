@@ -58,6 +58,9 @@ offline frames. Studio uses the same styles in plugin previews. They improve
 native form controls, media sizing and labeled rows in earlier Savia Workbench
 bundles. Long options in single-line selectors stay within the control on
 touch screens. Opening the native picker shows the available choices.
+On phones and touch screens, disclosure controls and standalone help links
+in BI panels have a minimum height of 44 CSS pixels. Inline links in prose
+keep their text layout.
 Button widths respect narrow grid cells so adjacent dates have separate tap
 areas even when seven 44-pixel columns would exceed the available space.
 Older Workbench tables with field labels use one column below 34 rem,
