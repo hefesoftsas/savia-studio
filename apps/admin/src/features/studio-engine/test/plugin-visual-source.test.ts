@@ -155,10 +155,13 @@ describe("visual source editing", () => {
     const oldPath = "packages/plugin-example-tasks/entry.tsx";
     const newPath = "plugins/finance/components/Overview.tsx";
     const source = archive[oldPath]
-      .replace("Workbench, type", "Workbench as Board, type")
+      .replace("  Workbench,", "  Workbench as Board,")
       .replace("<Workbench ", "<Board ")
       .replace("const config:", "const settings:")
-      .replace("config={config}", "config={settings}");
+      .replace(
+        "localizeWorkbenchConfig(config,",
+        "localizeWorkbenchConfig(settings,",
+      );
     delete archive[oldPath];
     archive[newPath] = source;
     const files = {
@@ -229,6 +232,75 @@ describe("visual source editing", () => {
         }).targets,
       ).toEqual([]);
     }
+  }, 60_000);
+
+  it("requires an immutable localized binding and recognizes the hosted Workbench", () => {
+    const original = tasksArchive();
+    const archive = JSON.parse(original["original-source.json"]!);
+    const entry = "packages/plugin-example-tasks/entry.tsx";
+    const renderer = "packages/plugin-ui/src/workbench.tsx";
+    const source = archive[entry] as string;
+    for (const changed of [
+      source.replace("[locale]", "[]"),
+      source.replace(
+        "config, locale, messages",
+        "config, locale, getMessages()",
+      ),
+      source.replace("savia.i18n?.locale", "getLocale()"),
+      source.replace("const messages = {", "const messages = { ...other,"),
+      source.replace(
+        "const plugin =",
+        'config.title = "Changed";\nconst plugin =',
+      ),
+      source.replace('from "react"', 'from "other"'),
+      source.replace('from "@savia/plugin-ui";', 'from "other";'),
+    ]) {
+      expect(changed).not.toBe(source);
+      expect(
+        inspect({
+          ...original,
+          "original-source.json": JSON.stringify({
+            ...archive,
+            [entry]: changed,
+          }),
+        }).targets,
+      ).toEqual([]);
+    }
+    const hosted = `
+      import { PluginButton } from "./button";
+      import { useWorkbenchMessages } from "./localization";
+      function WorkbenchList({ config }) {
+        const t = useWorkbenchMessages(config.messages);
+        const createButton = <PluginButton action="add" type="button">{t(config.createLabel)}</PluginButton>;
+        return <section><h1>{t(config.title)}</h1>
+          {config.description && <p>{t(config.description)}</p>}
+          {createButton}<table role="table"></table></section>;
+      }
+    `;
+    const files = {
+      ...original,
+      "original-source.json": JSON.stringify({
+        ...archive,
+        [renderer]: hosted,
+      }),
+    };
+    const inspection = inspect(files);
+    expect(
+      inspection.targets.map(({ property, tag }) => [property, tag]),
+    ).toEqual([
+      ["title", "h1"],
+      ["description", "p"],
+      ["createLabel", "button"],
+      [undefined, "table"],
+    ]);
+    expect(inspection.files["original-source.json"]).toContain("PluginButton");
+    const edited = applyVisualEdits(files, inspection.targets, {
+      [inspection.targets[0].id]: "Edited title",
+    });
+    expect(JSON.parse(edited["original-source.json"]!)[entry]).toContain(
+      'title: "Edited title"',
+    );
+    expect(JSON.parse(edited["original-source.json"]!)[renderer]).toBe(hosted);
   }, 60_000);
 });
 
@@ -553,7 +625,7 @@ describe("visual styles and structure", () => {
     );
     const finalArchive = JSON.parse(deleted["original-source.json"]!);
     expect(finalArchive[entry]).toContain(
-      'description: "Manage your workspace records."',
+      'description: "Create and manage tasks in this workspace."',
     );
     expect(finalArchive[entry]).toContain('title: "My tasks"');
     expect(original["entry.tsx"]).toBe(deleted["entry.tsx"]);

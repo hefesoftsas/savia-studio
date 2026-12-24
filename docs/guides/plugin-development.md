@@ -347,6 +347,9 @@ should contain only source and synthetic preview data you want in the draft.
 The inspector considers up to 80 locations, 500 characters per text edit
 and 256 Ki UTF-16 code units per module. It supports static JSX labels and
 unambiguous Workbench bindings for `title`, `description` and `createLabel`.
+The localized Tasks example keeps its captions in a static configuration.
+Editing one of them changes the source caption. Supply a matching translation
+in its message catalog to show a different caption for each language.
 A container can expose styles while keeping dynamic content read-only.
 Reordering works for contiguous sibling labels and static blocks. Select
 a parent to move a section and its nested labels as a unit.
