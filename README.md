@@ -17,6 +17,7 @@ See the [solution package guide](docs/solution-packages.md).
 
 [![Deploy to AWS Amplify](assets/deploy/amplify.svg)](../../actions/workflows/deploy-amplify.yml)
 [![Deploy to Cloudflare](assets/deploy/cloudflare.svg)](../../actions/workflows/deploy-own-cloudflare.yml)
+[![Deploy to Docker](assets/deploy/docker.svg)](../../actions/workflows/deploy-docker.yml)
 
 [Fork Savia](https://github.com/hefesoftsas/savia-studio/fork), enable Actions
 and open a button in **your fork**. Choose **Run workflow → main → verify** to
@@ -24,6 +25,8 @@ test the application without cloud credentials. Opening a button starts nothing.
 
 To publish, follow the [one-time setup for your account](docs/guides/deploy-from-github.md)
 and choose **deploy**. The upstream repository can only verify these packages.
+The [Docker guide](docs/guides/docker-providers.md) covers Compose over SSH,
+Render and publishing an image for other container hosts.
 Check the provider's plan and usage limits before creating resources.
 
 ## Components

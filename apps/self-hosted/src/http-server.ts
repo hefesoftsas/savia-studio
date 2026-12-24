@@ -169,6 +169,7 @@ export async function startHttpServer(options: Options) {
     const cache =
       extname(path) === ".html" ||
       path === "/sw.js" ||
+      path === "/savia-docker-revision.txt" ||
       extname(path) === ".webmanifest"
         ? "no-store"
         : /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$/.test(path)

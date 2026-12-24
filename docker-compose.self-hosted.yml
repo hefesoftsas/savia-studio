@@ -22,7 +22,7 @@ services:
       - storage-config:/storage-config
     restart: "no"
   storage:
-    image: chrislusf/seaweedfs:4.47
+    image: chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882
     command:
       [
         server,
