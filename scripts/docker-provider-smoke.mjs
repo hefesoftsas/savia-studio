@@ -13,6 +13,42 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const storageImage =
   "chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882";
 
+// Run inside the application container. Its HTTP health check covers the
+// database, while SeaweedFS can still be recovering independently. Only
+// check the original bucket, without creating it or changing its contents.
+const storageProbe = `
+import { HeadBucketCommand, S3Client } from "@aws-sdk/client-s3";
+import { setTimeout as delay } from "node:timers/promises";
+const env = process.env;
+const client = new S3Client({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  forcePathStyle: true,
+  maxAttempts: 1,
+  credentials: {
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+  },
+});
+try {
+  const deadline = Date.now() + 90_000;
+  process.exitCode = 1;
+  while (Date.now() < deadline) {
+    try {
+      await client.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }), {
+        abortSignal: AbortSignal.timeout(3_000),
+      });
+      process.exitCode = 0;
+      break;
+    } catch {
+      await delay(1_000);
+    }
+  }
+} finally {
+  client.destroy();
+}
+`;
+
 // Require an explicit local tag. Never pull an application image.
 export function validImage(image) {
   return (
@@ -272,7 +308,19 @@ async function main(image) {
         ],
         testEnv,
         join(root, "apps/self-hosted"),
-      );
+      ).catch(async () => {
+        // Vitest errors may contain MFA or session data. Report only source
+        // line numbers from the integration test, never messages or URLs.
+        const result = await readFile(report, "utf8").catch(() => "");
+        const lines = [
+          ...result.matchAll(/docker\.integration\.test\.ts:(\d{1,4}):\d+/g),
+        ]
+          .map((match) => match[1])
+          .slice(0, 4);
+        if (lines.length)
+          stage += " (integration test lines " + lines.join(", ") + ")";
+        throw new Error();
+      });
       const state = JSON.parse(await readFile(stateFile, "utf8"));
       const totpSecret =
         state.totpURI && new URL(state.totpURI).searchParams.get("secret");
@@ -317,7 +365,20 @@ async function main(image) {
     await runIntegration(1);
     stage = "restarting the disposable services";
     await compose(["restart", "storage", "savia"]);
+    stage = "waiting for database health after restart";
     await waitForHealth(origin, controller.signal);
+    stage = "waiting for the original S3 bucket after restart";
+    await compose([
+      "exec",
+      "-T",
+      "--workdir",
+      "/srv/apps/self-hosted",
+      "savia",
+      "node",
+      "--input-type=module",
+      "-e",
+      storageProbe,
+    ]);
     stage = "verifying persisted data after restart";
     await runIntegration(2);
     console.log(

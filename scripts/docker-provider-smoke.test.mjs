@@ -126,7 +126,7 @@ function start() {
 if (args[0] === "context" && args[1] === "show") console.log("fixture");
 else if (args[0] === "context" && args[1] === "inspect") console.log("unix:///tmp/mock.sock");
 else if (args[0] === "--context") {
-  const action = args.find((x) => ["inspect", "ps", "ls", "up", "restart", "logs", "down"].includes(x));
+  const action = args.find((x) => ["inspect", "ps", "ls", "up", "restart", "exec", "logs", "down"].includes(x));
   if (args.includes("compose")) {
     record(action);
     if (action === "up") {
@@ -134,6 +134,9 @@ else if (args[0] === "--context") {
       start();
     } else if (action === "restart") {
       stop(); start(); fs.writeFileSync(path.join(root, "restarted"), "");
+    } else if (action === "exec") {
+      if (!args.at(-1).includes("HeadBucketCommand") || /CreateBucket|PutBucket/.test(args.at(-1))) process.exit(2);
+      if (!args.includes("/srv/apps/self-hosted") || !fs.existsSync(path.join(root, "restarted"))) process.exit(2);
     } else if (action === "down") stop();
     else if (action === "logs" && fs.existsSync(path.join(root, "leak"))) {
       console.log(fs.readFileSync(process.env.SAVIA_ENV_FILE, "utf8"));
@@ -153,6 +156,12 @@ const state = process.env.SAVIA_DOCKER_TEST_STATE_FILE;
 const args = process.argv.slice(2);
 if (fs.existsSync(state) && !fs.existsSync(path.join(root, "restarted"))) process.exit(2);
 fs.appendFileSync(path.join(root, "actions"), "vitest\\n");
+if (fs.existsSync(state) && fs.existsSync(path.join(root, "fail-integration"))) {
+  fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
+    failureMessages: ["private response body at docker.integration.test.ts:314:8"],
+  }));
+  process.exit(1);
+}
 fs.writeFileSync(state, JSON.stringify({ totpURI: "otpauth://totp/Test?secret=MOCKTOTPSECRET", fixture: {} }));
 fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
   success: true, numPassedTests: 2, numPendingTests: 0, numFailedTests: 0, numTotalTests: 2
@@ -181,10 +190,19 @@ fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
       "vitest",
       "logs",
       "restart",
+      "exec",
       "vitest",
       "logs",
       "down",
     ]);
+    await writeFile(join(dir, "fail-integration"), "");
+    await assert.rejects(
+      exec(process.execPath, [isolatedScript, "savia:test"], { env, timeout }),
+      (error) =>
+        error.stderr.includes("integration test lines 314") &&
+        !error.stderr.includes("private response body"),
+    );
+    await rm(join(dir, "fail-integration"));
     await writeFile(join(dir, "leak"), "");
     await assert.rejects(
       exec(process.execPath, [isolatedScript, "savia:test"], {
