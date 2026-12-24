@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  History,
   Files,
   Blocks,
   Search,
@@ -25,6 +26,7 @@ import {
   Download,
   MoreHorizontal,
   MessageSquare,
+  MousePointer2,
   Code2,
   Eye,
   Play,
@@ -73,17 +75,54 @@ import {
 } from "./plugin-ide-project";
 import { readPluginIdeTheme, observePluginIdeTheme } from "./plugin-ide-theme";
 import { createPluginPreviewDocument } from "./plugin-ide-preview";
-import { pluginAuthoringResultSchema } from "@savia/studio-shared/plugin-authoring";
+import {
+  pluginAuthoringResultSchema,
+  type PluginRunnerEdit,
+} from "@savia/studio-shared/plugin-authoring";
+import {
+  advanceVerification,
+  failedPreviewDiagnostic,
+  PluginVerification,
+  previewPassed,
+  type PreviewHealth,
+} from "./plugin-ide-verification";
+import {
+  PluginVisualInspector,
+  type VisualPreparation,
+} from "./plugin-visual-inspector";
+import { visualMessages } from "./plugin-visual-messages";
+import { withVisualInspector } from "./plugin-visual-preview";
+import { inspectVisualSource, type VisualTarget } from "./plugin-visual-source";
 import "./plugin-ide.css";
+import "./plugin-visual.css";
 
-import type { ProjectDraft } from "./plugin-project-session";
+import { createDraftPatch } from "@savia/studio-shared/plugin-draft-diff";
+import { downloadJson } from "./plugin-project-download";
+import { PluginRevisionPanel } from "./plugin-revision-panel";
+import {
+  authoringContext,
+  compareProjectFiles,
+  mergeAuthoringResult,
+  type FileComparison,
+} from "./plugin-project-review";
+import type {
+  ProjectDraft,
+  ProjectHistory,
+  ProjectProvider,
+  HistoricalDraft,
+  PendingProposal,
+  RevisionSource,
+} from "./plugin-project-session";
 
 type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   usage?: { input: number; output: number };
 };
-type Proposal = { message: string; files: IdeFiles };
+type Proposal = Omit<PendingProposal, "patch"> & {
+  files: IdeFiles;
+  patch?: PendingProposal["patch"];
+};
 type ExtensionTransition = {
   draftReferences: ProjectEditorExtensionReference[];
   pending: Set<string>;
@@ -94,12 +133,26 @@ type ExtensionTransition = {
   resolve(): void;
   reject(error: Error): void;
 };
-type Preview = {
+type PreviewTarget = "draft" | "proposal" | number;
+type Inspection = {
+  source: IdeFiles;
+  targets: VisualTarget[];
+  previous: Proposal | null;
+};
+type RunnerFocus = {
+  source: IdeFiles;
+  file: string;
+  selection?: PluginRunnerEdit["selection"];
+  diagnostic?: string;
+};
+type Preview = PreviewHealth & {
+  target: PreviewTarget;
+  source: IdeFiles;
   document: string;
   session: string;
   snapshot: string;
   entryJs: string;
-  state: "loading" | "ready" | "error";
+  inspection?: Inspection;
 };
 
 import { PluginEditorExtensionsPanel } from "./plugin-editor-extensions-panel";
@@ -120,6 +173,12 @@ export default function PluginIde({
   onPublished,
   initialFiles,
   initialHistory,
+  initialProvider,
+  initialProposal,
+  revisions,
+  savedVersion,
+  saveFailed,
+  onPersistDraft,
   initialEditorExtensions = [],
   onDraftChange,
   canPublishShared = false,
@@ -138,6 +197,12 @@ export default function PluginIde({
   backLabel?: string;
   initialFiles?: IdeFiles;
   initialHistory?: ChatMessage[];
+  initialProvider?: ProjectProvider;
+  initialProposal?: PendingProposal & { files: IdeFiles };
+  revisions?: ProjectHistory;
+  savedVersion?: number;
+  saveFailed?: boolean;
+  onPersistDraft?: (draft: ProjectDraft) => Promise<void>;
   initialEditorExtensions?: string[];
   onDraftChange?: (draft: ProjectDraft) => void;
   canPublishShared?: boolean;
@@ -145,17 +210,20 @@ export default function PluginIde({
   onPublished: () => void | Promise<unknown>;
 }) {
   const t = useMessages(pluginIdeMessages);
+  const visualT = useMessages(visualMessages);
   const vscodeT = useMessages(pluginVscodeGuideMessages);
   const panelId = useId();
   const [wide, setWide] = useState(false);
+  const startsInChat =
+    initialProvider === "companion-runner" || !!initialProposal;
   const [pane, setPane] = useState<
-    "files" | "search" | "extensions" | "chat" | "code" | "preview"
-  >("code");
-  const [explorerOpen, setExplorerOpen] = useState(true);
-  const [chatOpen, setChatOpen] = useState(false);
+    "files" | "search" | "extensions" | "history" | "chat" | "code" | "preview"
+  >(startsInChat ? "chat" : "code");
+  const [explorerOpen, setExplorerOpen] = useState(!startsInChat);
+  const [chatOpen, setChatOpen] = useState(startsInChat);
   const [fileFilter, setFileFilter] = useState("");
   const [sidebarView, setSidebarView] = useState<
-    "files" | "search" | "extensions"
+    "files" | "search" | "extensions" | "history"
   >("files");
   const [editorExtensions, setEditorExtensions] = useState(
     initialEditorExtensions,
@@ -181,7 +249,10 @@ export default function PluginIde({
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchSelection, setSearchSelection] =
     useState<PluginProjectSearchMatch | null>(null);
-  const [reviewFile, setReviewFile] = useState<keyof IdeFiles | null>(null);
+  const [comparison, setComparison] = useState<
+    (FileComparison & { version?: number }) | null
+  >(null);
+  const reviewFile = comparison?.file;
   const [visitedFiles, setVisitedFiles] = useState<(keyof IdeFiles)[]>([
     "entry.tsx",
   ]);
@@ -259,14 +330,62 @@ export default function PluginIde({
     selectedOriginal ? [selectedOriginal] : [],
   );
   const [prompt, setPrompt] = useState("");
-  const [provider, setProvider] = useState<"openrouter" | "companion-runner">(
-    "openrouter",
+  const [provider, setProvider] = useState<ProjectProvider>(
+    initialProvider ?? "openrouter",
   );
+  const runner = provider === "companion-runner";
+  const [runnerAvailable, setRunnerAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    setRunnerAvailable(null);
+    if (
+      !runner ||
+      (!chatOpen && pane !== "chat") ||
+      typeof apiClient.get !== "function"
+    )
+      return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function check() {
+      try {
+        const state = await apiClient.get<{
+          connected: boolean;
+          capabilities: string[];
+        }>("/v1/companion/runner/status", { signal: controller.signal });
+        if (!controller.signal.aborted)
+          setRunnerAvailable(
+            state.connected === true &&
+              Array.isArray(state.capabilities) &&
+              state.capabilities.includes("savia-ai"),
+          );
+      } catch {
+        if (!controller.signal.aborted) setRunnerAvailable(null);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(check, 30000);
+      }
+    }
+    void check();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [apiClient, runner, chatOpen, pane === "chat"]);
   const [history, setHistory] = useState<ChatMessage[]>(initialHistory ?? []);
-  const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [undo, setUndo] = useState<IdeFiles | null>(null);
+  const [proposal, setProposal] = useState<Proposal | null>(
+    initialProposal ?? null,
+  );
+  const [runnerFocus, setRunnerFocus] = useState<RunnerFocus | null>(null);
+  const [visualStatus, setVisualStatus] = useState<VisualPreparation>(null);
+  const visualPreparing = visualStatus !== null;
+  const focus =
+    runner && runnerFocus?.source === (proposal?.files ?? files)
+      ? runnerFocus
+      : null;
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const [undo, setUndo] = useState<{ files: IdeFiles; visual: boolean } | null>(
+    null,
+  );
   const [busy, setBusy] = useState<
-    "compile" | "publish" | "activate" | "import" | "close" | null
+    "compile" | "publish" | "activate" | "import" | "close" | "commit" | null
   >(null);
   const [generating, setGenerating] = useState(false);
   const [streamingMessage, setStreamingMessage] = useState("");
@@ -286,7 +405,7 @@ export default function PluginIde({
   const [queue, setQueue] = useState<string[]>([]);
   const queueRef = useRef<string[]>([]);
   const [generationSeconds, setGenerationSeconds] = useState(0);
-  const locked = generating || !!busy;
+  const locked = generating || !!busy || visualPreparing;
   useEffect(() => {
     if (!generating) return;
     const started = Date.now();
@@ -302,13 +421,18 @@ export default function PluginIde({
   const [preview, setPreview] = useState<Preview | null>(null);
   const currentPreview = useRef(preview);
   function updatePreview(next: Preview | null) {
+    if (next?.session !== currentPreview.current?.session)
+      setVisualStatus(null);
     currentPreview.current = next;
     setPreview(next);
   }
   const previewTimeoutText = t("timeout");
   const previewTimeoutMessage = useRef(previewTimeoutText);
   previewTimeoutMessage.current = previewTimeoutText;
-  const previewCompilation = useRef<{ revision: string } | null>(null);
+  const previewCompilation = useRef<{
+    revision: string;
+    abort: AbortController;
+  } | null>(null);
   const [published, setPublished] = useState<{
     id: string;
     version: string;
@@ -316,32 +440,43 @@ export default function PluginIde({
     destination: "tenant" | "shared";
     activated: boolean;
   } | null>(null);
-  useEffect(() => {
-    draftCallback.current?.({
+  function editorDraft(
+    messages: ChatMessage[] = history,
+    candidate: Proposal | null = proposal,
+  ): ProjectDraft {
+    return {
       files,
+      provider,
+      pendingProposal: candidate?.patch
+        ? {
+            message: candidate.message,
+            provider: candidate.provider,
+            ...(candidate.visual ? { visual: true as const } : {}),
+            patch: candidate.patch,
+          }
+        : null,
       editorExtensions,
       installedEditorExtensions:
         extensionRollback.current?.draftReferences ?? installedEditorExtensions,
-      history: history.slice(-10).map((item) => ({
-        role: item.role,
-        content: item.content.slice(0, 4000),
+      history: messages.slice(-10).map(({ role, content }) => ({
+        role,
+        content: content.slice(0, 4000),
       })),
-    });
-  }, [files, history, editorExtensions, installedEditorExtensions]);
-  const extensionSessionActive = useRef(true);
-  const latestExtensionDraft = useRef<ProjectDraft>({
+    };
+  }
+  useEffect(() => {
+    draftCallback.current?.(editorDraft());
+  }, [
     files,
-    editorExtensions,
     history,
-  });
-  latestExtensionDraft.current = {
-    files,
+    provider,
+    proposal,
     editorExtensions,
-    history: history.slice(-10).map((item) => ({
-      role: item.role,
-      content: item.content.slice(0, 4000),
-    })),
-  };
+    installedEditorExtensions,
+  ]);
+  const extensionSessionActive = useRef(true);
+  const latestExtensionDraft = useRef<ProjectDraft>(editorDraft());
+  latestExtensionDraft.current = editorDraft();
   useEffect(() => {
     extensionSessionActive.current = true;
     return () => {
@@ -358,13 +493,8 @@ export default function PluginIde({
       throw new Error("Project persistence is unavailable.");
     const previous = installedEditorExtensions;
     const draft: ProjectDraft = {
-      files,
-      editorExtensions,
+      ...editorDraft(),
       installedEditorExtensions: next,
-      history: history.slice(-10).map((item) => ({
-        role: item.role,
-        content: item.content.slice(0, 4000),
-      })),
     };
     // Set the transition before persistence so concurrent actions cannot replace it.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -447,7 +577,7 @@ export default function PluginIde({
   async function closeProject() {
     if (
       !onDraftChange &&
-      snapshot !== savedSnapshot.current &&
+      (snapshot !== savedSnapshot.current || proposal?.visual) &&
       !window.confirm(t("discardConfirm"))
     )
       return;
@@ -473,13 +603,18 @@ export default function PluginIde({
   currentSnapshot.current = snapshot;
   const surface = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const checkFrame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    if (!surface.current) return;
-    const update = () =>
-      setWide(surface.current!.getBoundingClientRect().width >= 600);
+    const element = surface.current;
+    if (!element) return;
+    // Three panes need at least 160 + 280 + 270px for a usable preview.
+    const update = () => {
+      if (surface.current === element)
+        setWide(element.getBoundingClientRect().width >= 720);
+    };
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(surface.current);
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
@@ -488,6 +623,7 @@ export default function PluginIde({
   }, [history, generating, proposal, chatError, streamingMessage, queue]);
   function openFile(name: string) {
     setSearchSelection(null);
+    setRunnerFocus(null);
     const sourcePath = name.startsWith("src/") ? name.slice(4) : null;
     const original =
       sourcePath !== null && Object.hasOwn(originalFiles, sourcePath);
@@ -507,7 +643,22 @@ export default function PluginIde({
         current.includes(projectFile) ? current : [...current, projectFile],
       );
     }
-    setReviewFile(null);
+    setComparison(null);
+    setPane("code");
+  }
+  function openHistory() {
+    setSidebarView("history");
+    setExplorerOpen(true);
+    if (!wide) setPane("history");
+    // A failed save still permits reading and comparing prior versions.
+    if (!saveFailed) void revisions?.flush().catch(() => {});
+  }
+  function openChat() {
+    setChatOpen(true);
+    if (!wide) setPane("chat");
+  }
+  function openComparison(change: FileComparison, version?: number) {
+    setComparison({ ...change, version });
     setPane("code");
   }
   function openSearch() {
@@ -549,13 +700,16 @@ export default function PluginIde({
       active.current = false;
       operation.current++;
       controller.current?.abort();
+      previewCompilation.current?.abort.abort();
     };
   }, []);
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (
-        !draftCallback.current &&
-        currentSnapshot.current !== savedSnapshot.current
+        visualPreparing ||
+        (!draftCallback.current &&
+          (currentSnapshot.current !== savedSnapshot.current ||
+            proposal?.visual))
       ) {
         event.preventDefault();
         event.returnValue = "";
@@ -563,7 +717,7 @@ export default function PluginIde({
     };
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
-  }, []);
+  }, [visualPreparing, proposal?.visual]);
   useLayoutEffect(() => {
     if (!preview) return;
     const session = preview.session;
@@ -573,10 +727,45 @@ export default function PluginIde({
       updatePreview(null);
       setError(previewTimeoutMessage.current);
     }, 15000);
+    const checksTimer =
+      preview.verification &&
+      window.setTimeout(() => {
+        const current = currentPreview.current;
+        if (
+          current?.session !== session ||
+          current.verification?.state !== "running"
+        )
+          return;
+        updatePreview({
+          ...current,
+          verification: {
+            ...current.verification,
+            state: "failed",
+            timedOut: true,
+            document: "",
+          },
+        });
+      }, 20000);
     const receive = (event: MessageEvent) => {
       const current = currentPreview.current;
+      if (current?.session !== session) return;
+      const checks = current.verification;
       if (
-        current?.session !== session ||
+        checks &&
+        event.origin === "null" &&
+        event.source &&
+        event.source === checkFrame.current?.contentWindow
+      ) {
+        const next = advanceVerification(checks, event.data);
+        if (next !== checks) {
+          if (next.state !== "running") window.clearTimeout(checksTimer);
+          updatePreview({ ...current, verification: next });
+        }
+        return;
+      }
+      if (
+        event.origin !== "null" ||
+        !event.source ||
         event.source !== frame.current?.contentWindow ||
         event.data?.type !== "savia-plugin-ide" ||
         event.data.session !== session
@@ -599,11 +788,14 @@ export default function PluginIde({
     return () => {
       window.removeEventListener("message", receive);
       window.clearTimeout(timer);
+      window.clearTimeout(checksTimer);
     };
   }, [preview?.session]);
 
   function stopPreview() {
+    setVisualStatus(null);
     if (previewCompilation.current) {
+      previewCompilation.current.abort.abort();
       previewCompilation.current = null;
       setBusy((current) => (current === "compile" ? null : current));
       setPane((current) => (current === "preview" ? "code" : current));
@@ -613,6 +805,7 @@ export default function PluginIde({
 
   function replaceFiles(next: IdeFiles) {
     stopPreview();
+    setRunnerFocus(null);
     if (next["original-source.json"] !== files["original-source.json"]) {
       const names = next["original-source.json"]
         ? Object.keys(
@@ -657,7 +850,7 @@ export default function PluginIde({
     setError("");
     setLogs([]);
     setProposal(null);
-    setReviewFile(null);
+    setComparison(null);
   }
   function enqueuePrompt(requestPrompt: string): boolean {
     if (
@@ -680,9 +873,15 @@ export default function PluginIde({
     queueRef.current = queueRef.current.filter((_, item) => item !== index);
     setQueue(queueRef.current);
   }
+  const canPrompt =
+    !visualPreparing &&
+    (!originalArchive ||
+      (runner &&
+        (!!focus ||
+          (!!selectedOriginal && !/\.(png|webp)$/.test(selectedOriginal)))));
   async function generate(input = prompt) {
     const requestPrompt = input.trim();
-    if (!requestPrompt || busy || originalArchive) return;
+    if (!requestPrompt || busy || !canPrompt) return;
     if (generating) {
       if (enqueuePrompt(requestPrompt) && input === prompt) setPrompt("");
       return;
@@ -692,7 +891,7 @@ export default function PluginIde({
   }
   async function runGeneration(
     requestPrompt: string,
-    context?: { history: ChatMessage[]; files: IdeFiles },
+    context?: { history: ChatMessage[]; proposal: Proposal },
   ) {
     const requestId = ++operation.current;
     const abort = new AbortController();
@@ -703,32 +902,60 @@ export default function PluginIde({
       history.at(-1)?.content === requestPrompt
         ? history.slice(0, -1)
         : history);
-    const baseFiles = context?.files ?? proposal?.files ?? files;
-    const { "original-source.json": originalSource, ...authoringFiles } =
-      baseFiles;
-    setLastPrompt(requestPrompt);
-    setChatError("");
-    setHistory(
-      [...priorHistory, { role: "user", content: requestPrompt }].slice(
-        -10,
-      ) as ChatMessage[],
+    const previousProposal = context?.proposal ?? proposal;
+    const baseFiles = previousProposal?.files ?? files;
+    const requestFocus = focus?.source === baseFiles ? focus : null;
+    const input = authoringContext(
+      baseFiles,
+      requestFocus?.file.startsWith("src/")
+        ? requestFocus.file.slice(4)
+        : selectedOriginal,
+      runner,
+      !!requestFocus ||
+        !!previousProposal ||
+        priorHistory.some((item) => item.role === "assistant"),
+      requestFocus?.diagnostic
+        ? { repairPreview: true }
+        : requestFocus?.selection
+          ? { selection: requestFocus.selection }
+          : undefined,
     );
-    setReviewFile(null);
+    setLastPrompt(requestPrompt);
+    if (!input) {
+      setPrompt(requestPrompt);
+      setChatError(t(runner ? "runnerLimit" : "authoringLimit"));
+      setGenerating(false);
+      return;
+    }
+    const requestHistory: ChatMessage[] = [
+      ...priorHistory,
+      { role: "user" as const, content: requestPrompt },
+    ].slice(-10);
+    setChatError("");
+    setHistory(requestHistory);
+    setComparison(null);
     setGenerating(true);
     setStreamingMessage("");
     setLiveUsage(null);
     setEstimatedInput(
       Math.ceil(
-        (requestPrompt.length + JSON.stringify(authoringFiles).length) / 4,
+        (requestPrompt.length + JSON.stringify(input.files).length) / 4,
       ),
     );
     setError("");
     let streamedText = "";
     let usage: { input: number; output: number } | null = null;
     let succeeded = false;
-    let successfulContext: { history: ChatMessage[]; files: IdeFiles } | null =
-      null;
+    let successfulContext: {
+      history: ChatMessage[];
+      proposal: Proposal;
+    } | null = null;
     try {
+      if (onPersistDraft) {
+        await onPersistDraft(editorDraft(requestHistory, previousProposal));
+        if (!active.current || operation.current !== requestId) return;
+        if (currentSnapshot.current !== snapshot) throw new Error(t("stale"));
+      }
       const result = await requestPluginAuthoring(async (signal) => {
         const response = await apiClient.requestResponse(
           "/api/assistant/plugin-authoring/stream",
@@ -739,15 +966,14 @@ export default function PluginIde({
               tenantId,
               ...(provider === "companion-runner" ? { provider } : {}),
               prompt: requestPrompt,
-              files: authoringFiles,
+              ...input,
               history: priorHistory.slice(-10).map((item) => ({
                 role: item.role,
                 content: item.content.slice(0, 4000),
               })),
-              diagnostics: [error, ...logs]
-                .filter(Boolean)
-                .join("\n")
-                .slice(-8000),
+              diagnostics: requestFocus
+                ? (requestFocus.diagnostic ?? "")
+                : [error, ...logs].filter(Boolean).join("\n").slice(-8000),
             }),
             signal,
           },
@@ -804,11 +1030,35 @@ export default function PluginIde({
       if (!active.current || operation.current !== requestId) return;
       if (currentSnapshot.current !== snapshot) throw new Error(t("stale"));
       // Treat the response as data, including when returned by a proxy.
-      const proposedFiles = {
-        ...pluginAuthoringResultSchema.parse(result).files,
-        ...(originalSource ? { "original-source.json": originalSource } : {}),
+      const parsed = pluginAuthoringResultSchema.parse(result);
+      if (
+        input.runnerEdit?.repairPreview &&
+        parsed.files["preview.json"] !== baseFiles["preview.json"]
+      )
+        throw new Error(visualT("testsChanged"));
+      const proposedFiles = mergeAuthoringResult(
+        baseFiles,
+        parsed.files,
+        input.runnerEdit?.path,
+      );
+      // The Runner only sees the selected module of a retained project.
+      // Its result must compile against the actual graph before it can be applied.
+      const compiled = runner
+        ? await compilePluginProject(proposedFiles)
+        : undefined;
+      const patch = onPersistDraft
+        ? await createDraftPatch(files, proposedFiles)
+        : undefined;
+      if (!active.current || operation.current !== requestId) return;
+      if (currentSnapshot.current !== snapshot) throw new Error(t("stale"));
+      const candidate: Proposal = {
+        message: parsed.message,
+        files: proposedFiles,
+        provider,
+        patch,
       };
-      setProposal({ message: result.message, files: proposedFiles });
+      setProposal(candidate);
+      setRunnerFocus(null);
       const nextHistory = [
         ...priorHistory,
         { role: "user" as const, content: requestPrompt },
@@ -819,7 +1069,16 @@ export default function PluginIde({
         },
       ].slice(-10) as ChatMessage[];
       setHistory(nextHistory);
-      successfulContext = { history: nextHistory, files: proposedFiles };
+      if (onPersistDraft) {
+        await onPersistDraft(editorDraft(nextHistory, candidate));
+        if (!active.current || operation.current !== requestId) return;
+        if (currentSnapshot.current !== snapshot) throw new Error(t("stale"));
+      }
+      if (compiled && !queueRef.current.length) {
+        stopPreview();
+        displayPreview(compiled, proposedFiles, "proposal");
+      } else if (currentPreview.current?.target === "proposal") stopPreview();
+      successfulContext = { history: nextHistory, proposal: candidate };
       setStreamingMessage("");
       setLiveUsage(null);
       succeeded = true;
@@ -850,6 +1109,7 @@ export default function PluginIde({
   function authoringError(reason: unknown): string {
     if (!(reason instanceof ApiClientError)) return message(reason);
     const keys = {
+      PLUGIN_AUTHORING_RUNNER_LIMIT: "runnerLimit",
       PLUGIN_AUTHORING_TIMEOUT: "generationTimeout",
       PLUGIN_AUTHORING_INVALID_OUTPUT: "generationInvalid",
       PLUGIN_AUTHORING_PROVIDER_AUTH_FAILED: "generationAuth",
@@ -857,7 +1117,9 @@ export default function PluginIde({
       PLUGIN_AUTHORING_PROVIDER_REQUEST_REJECTED: "generationRejected",
       PLUGIN_AUTHORING_NOT_CONFIGURED: "generationNotConfigured",
       PLUGIN_AUTHORING_METADATA_UNAVAILABLE: "generationMetadataUnavailable",
-      PLUGIN_AUTHORING_UNAVAILABLE: "generationUnavailable",
+      PLUGIN_AUTHORING_UNAVAILABLE: runner
+        ? "runnerOffline"
+        : "generationUnavailable",
     } as const;
     const key = keys[reason.code as keyof typeof keys];
     const summary = key ? t(key) : message(reason);
@@ -885,10 +1147,76 @@ export default function PluginIde({
     });
     return [summary, ...details].join("\n");
   }
-  async function runPreview() {
-    setPane("preview");
-    if (busy || previewCompilation.current) return;
-    const attempt = { revision: snapshot };
+  function displayPreview(
+    compiled: Awaited<ReturnType<typeof compilePluginProject>>,
+    source: IdeFiles,
+    target: PreviewTarget,
+    inspection?: Inspection,
+    keepPane = false,
+  ) {
+    const session = crypto.randomUUID();
+    const theme = readPluginIdeTheme(
+      surface.current ?? document.documentElement,
+    );
+    const html = createPluginPreviewDocument(
+      compiled.entryJs,
+      compiled.fixtures,
+      compiled.store,
+      session,
+      locale,
+      theme,
+    );
+    const tests =
+      !inspection && compiled.fixtures.checks?.length
+        ? compiled.fixtures.checks
+        : undefined;
+    const checkSession = crypto.randomUUID();
+    if (!keepPane) setPane("preview");
+    setLogs([]);
+    setError("");
+    updatePreview({
+      document: inspection ? withVisualInspector(html) : html,
+      inspection,
+      verification: tests
+        ? {
+            session: checkSession,
+            document: createPluginPreviewDocument(
+              compiled.entryJs,
+              compiled.fixtures,
+              compiled.store,
+              checkSession,
+              locale,
+              theme,
+              { runChecks: true },
+            ),
+            tests,
+            completed: 0,
+            state: "running",
+          }
+        : undefined,
+      session,
+      target,
+      source,
+      snapshot: JSON.stringify(source),
+      entryJs: compiled.entryJs,
+      state: "loading",
+    });
+  }
+  async function runPreview(
+    source: IdeFiles = files,
+    target: PreviewTarget = "draft",
+    visual = false,
+    keepPane = false,
+  ) {
+    if (
+      busy ||
+      visualPreparing ||
+      previewCompilation.current ||
+      (visual && generating)
+    )
+      return;
+    if (!keepPane) setPane("preview");
+    const attempt = { revision: snapshot, abort: new AbortController() };
     previewCompilation.current = attempt;
     const isCurrent = () =>
       active.current &&
@@ -899,30 +1227,160 @@ export default function PluginIde({
     setLogs([]);
     updatePreview(null);
     try {
-      const compiled = await compilePluginProject(files);
+      const marked = visual
+        ? await inspectVisualSource(source, attempt.abort.signal)
+        : undefined;
       if (!isCurrent()) return;
-      const session = crypto.randomUUID();
-      updatePreview({
-        document: createPluginPreviewDocument(
-          compiled.entryJs,
-          compiled.fixtures,
-          compiled.store,
-          session,
-          locale,
-          readPluginIdeTheme(surface.current ?? document.documentElement),
-        ),
-        session,
-        snapshot: attempt.revision,
-        entryJs: compiled.entryJs,
-        state: "loading",
-      });
+      const compiled = await compilePluginProject(marked?.files ?? source);
+      if (!isCurrent()) return;
+      if (marked) {
+        setChatOpen(false);
+        setExplorerOpen(false);
+        setRunnerFocus(null);
+      }
+      displayPreview(
+        compiled,
+        source,
+        target,
+        marked
+          ? { source, targets: marked.targets, previous: proposal }
+          : undefined,
+        keepPane,
+      );
     } catch (reason) {
-      if (isCurrent()) setError(message(reason));
+      if (isCurrent())
+        setError(visual ? visualT("unavailable") : message(reason));
     } finally {
       if (active.current && previewCompilation.current === attempt) {
         previewCompilation.current = null;
         setBusy(null);
       }
+    }
+  }
+  function editVisually() {
+    if (preview?.inspection) {
+      setPane("preview");
+      return;
+    }
+    if (typeof preview?.target === "number" && pane === "preview") return;
+    void runPreview(
+      proposal?.files ?? files,
+      proposal ? "proposal" : "draft",
+      true,
+    );
+  }
+  function tryLatest() {
+    if (proposal && wide) setChatOpen(true);
+    void runPreview(proposal?.files ?? files, proposal ? "proposal" : "draft");
+  }
+  function requestRunner(target?: VisualTarget, diagnostic?: string) {
+    if (locked) return;
+    const source = proposal?.files ?? files;
+    // A check can fail while the active tab is preview.json or a binary asset.
+    // Retained projects must still send a source module, never their compiled entry.
+    const modules = Object.keys(editorFiles).filter((name) =>
+      name.startsWith("src/"),
+    );
+    const file =
+      target?.file ??
+      changedFiles.find((change) => modules.includes(change.file))?.file ??
+      (modules.includes(activeFile) ? activeFile : undefined) ??
+      modules.find((name) => /\/entry\.[jt]sx?$/.test(name)) ??
+      (originalArchive ? modules[0] : "entry.tsx");
+    if (!file) {
+      setChatError(t("chooseSource"));
+      openChat();
+      return;
+    }
+    if (file !== activeFile) openFile(file);
+    setProvider("companion-runner");
+    setRunnerFocus({
+      source,
+      file,
+      ...(target
+        ? {
+            selection: {
+              tag: target.tag,
+              line: target.line,
+              ...(target.property ? { property: target.property } : {}),
+            },
+          }
+        : {}),
+      diagnostic,
+    });
+    if (diagnostic && !prompt.trim()) setPrompt(visualT("repairPrompt"));
+    setChatError("");
+    if (preview?.inspection) {
+      if (wide) setPane("preview");
+      void runPreview(source, proposal ? "proposal" : "draft", false, true);
+    }
+    openChat();
+  }
+  useEffect(() => {
+    if (focus && !busy) composer.current?.focus();
+  }, [focus, busy]);
+  function discardProposal() {
+    if (
+      currentPreview.current?.target === "proposal" ||
+      currentPreview.current?.inspection
+    )
+      stopPreview();
+    setRunnerFocus(null);
+    setProposal(null);
+    setComparison(null);
+  }
+  async function commitFiles(next: IdeFiles, source: RevisionSource) {
+    if (locked) throw new Error(t("stale"));
+    setBusy("commit");
+    try {
+      if (revisions) await revisions.commit(files, next, source);
+      if (!active.current) return;
+      if (currentSnapshot.current !== snapshot) throw new Error(t("stale"));
+      const accepting =
+        "revisionOrigin" in source && source.revisionOrigin !== "import";
+      const tested = currentPreview.current;
+      setUndo(
+        accepting
+          ? { files, visual: source.revisionOrigin === "visual" }
+          : null,
+      );
+      replaceFiles(next);
+      setPublished(null);
+      setChatError("");
+      if (
+        accepting &&
+        tested?.target === "proposal" &&
+        !tested.inspection &&
+        previewPassed(tested) &&
+        tested.snapshot === JSON.stringify(next)
+      ) {
+        updatePreview({ ...tested, target: "draft" });
+        setPane("preview");
+      } else setPane("code");
+    } finally {
+      if (active.current) setBusy(null);
+    }
+  }
+  async function restoreRevision(saved: HistoricalDraft) {
+    await commitFiles(saved.files, { restoreVersion: saved.version });
+  }
+  async function applyProposal() {
+    if (!proposal || locked || !proposalCanApply) return;
+    try {
+      await commitFiles(proposal.files, {
+        revisionOrigin: proposal.visual
+          ? "visual"
+          : proposal.provider === "companion-runner"
+            ? "runner"
+            : "assistant",
+      });
+    } catch (reason) {
+      if (active.current)
+        setError(
+          reason instanceof Error && "status" in reason && reason.status === 409
+            ? t("restoreConflict")
+            : t("commitFailed"),
+        );
     }
   }
   async function installPublished(release: { id: string; version: string }) {
@@ -958,19 +1416,21 @@ export default function PluginIde({
     }
   }
   async function publish(activate = destination === "tenant") {
-    if (locked || preview?.state !== "ready" || preview.snapshot !== snapshot)
-      return;
+    if (!canPublish || !preview) return;
     const revision = snapshot;
     setBusy("publish");
     setError("");
     try {
+      if (revisions) await revisions.flush();
+      if (!active.current || currentSnapshot.current !== revision) return;
       const artifact = await packagePluginProject(files);
       if (!active.current) return;
       if (
         currentSnapshot.current !== revision ||
         artifact.entryJs !== preview.entryJs ||
         currentPreview.current?.session !== preview.session ||
-        currentPreview.current?.state !== "ready"
+        currentPreview.current?.inspection ||
+        !previewPassed(currentPreview.current)
       )
         throw new Error(t("stale"));
       const form = new FormData();
@@ -1016,14 +1476,7 @@ export default function PluginIde({
   }
   function exportProject() {
     try {
-      const url = URL.createObjectURL(
-        new Blob([serializePluginProject(files)], { type: "application/json" }),
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "savia-plugin-project.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJson("savia-plugin-project.json", serializePluginProject(files));
       savedSnapshot.current = snapshot;
     } catch (reason) {
       setError(message(reason));
@@ -1036,6 +1489,9 @@ export default function PluginIde({
       if (file.size > PLUGIN_PROJECT_MAX_BYTES) throw new Error(t("tooLarge"));
       const next = parsePluginProject(await file.text());
       if (!active.current || !window.confirm(t("importConfirm"))) return;
+      if (revisions)
+        await revisions.commit(files, next, { revisionOrigin: "import" });
+      if (!active.current) return;
       replaceFiles(next);
       setHistory([]);
       setUndo(null);
@@ -1056,14 +1512,35 @@ export default function PluginIde({
   } catch {
     /* Keep the workspace usable while JSON is edited. */
   }
-  const changedFiles = proposal
-    ? (Object.keys(files) as (keyof IdeFiles)[]).filter(
-        (name) => files[name] !== proposal.files[name],
-      )
-    : [];
+  const changedFiles = useMemo(
+    () => (proposal ? compareProjectFiles(files, proposal.files) : []),
+    [files, proposal],
+  );
+  const proposalDiff = useMemo(
+    () => (proposal?.patch ? JSON.stringify(proposal.patch) : undefined),
+    [proposal?.patch],
+  );
+  const proposalBytes = useMemo(
+    () => (proposalDiff ? new TextEncoder().encode(proposalDiff).length : 0),
+    [proposalDiff],
+  );
+  const proposalCanApply =
+    !!proposal &&
+    !!changedFiles.length &&
+    !preview?.inspection &&
+    ((!proposal.visual && proposal.provider !== "companion-runner") ||
+      (preview?.target === "proposal" &&
+        preview.snapshot === JSON.stringify(proposal.files) &&
+        previewPassed(preview)));
+  const historical = typeof preview?.target === "number";
   const canPublish =
     !locked &&
-    preview?.state === "ready" &&
+    !saveFailed &&
+    !proposal &&
+    !(pane === "code" && comparison?.version !== undefined) &&
+    preview?.target === "draft" &&
+    !preview.inspection &&
+    previewPassed(preview) &&
     preview.snapshot === snapshot &&
     (published?.snapshot !== snapshot || published.destination !== destination);
   const compiling = busy === "compile";
@@ -1107,9 +1584,9 @@ export default function PluginIde({
           <Button
             variant="outline"
             size="sm"
-            disabled={!!busy && !compiling}
+            disabled={visualPreparing || (!!busy && !compiling)}
             aria-label={t(compiling ? "stop" : "run")}
-            onClick={compiling ? stopPreview : () => void runPreview()}
+            onClick={compiling ? stopPreview : tryLatest}
           >
             {compiling ? (
               <Square aria-hidden="true" />
@@ -1220,6 +1697,8 @@ export default function PluginIde({
       <nav className="plugin-ide-navigation" aria-label={t("workspaceViews")}>
         <button
           type="button"
+          aria-label={t("files")}
+          title={t("files")}
           aria-pressed={
             wide ? explorerOpen && sidebarView === "files" : pane === "files"
           }
@@ -1230,10 +1709,11 @@ export default function PluginIde({
           }}
         >
           <Files />
-          {t("files")}
+          <span>{t("files")}</span>
         </button>
         <button
           type="button"
+          aria-label={t("search")}
           title={t("searchShortcut")}
           aria-pressed={
             wide ? explorerOpen && sidebarView === "search" : pane === "search"
@@ -1241,10 +1721,12 @@ export default function PluginIde({
           onClick={openSearch}
         >
           <Search />
-          {t("search")}
+          <span>{t("search")}</span>
         </button>
         <button
           type="button"
+          aria-label={t("editorExtensions")}
+          title={t("editorExtensions")}
           aria-pressed={
             wide
               ? explorerOpen && sidebarView === "extensions"
@@ -1257,35 +1739,79 @@ export default function PluginIde({
           }}
         >
           <Blocks />
-          {t("editorExtensions")}
+          <span>{t("editorExtensions")}</span>
         </button>
         <button
           type="button"
+          aria-label={t("codeTab")}
+          title={t("codeTab")}
           aria-pressed={pane === "code"}
           onClick={() => {
             setPane("code");
-            setReviewFile(null);
+            setComparison(null);
           }}
         >
           <Code2 />
-          {t("codeTab")}
+          <span>{t("codeTab")}</span>
         </button>
         <button
           type="button"
-          aria-pressed={pane === "preview"}
-          onClick={() => setPane("preview")}
+          aria-label={t("preview")}
+          title={t("preview")}
+          aria-pressed={pane === "preview" && !preview?.inspection}
+          disabled={!!preview?.inspection && locked}
+          onClick={() =>
+            preview?.inspection ? tryLatest() : setPane("preview")
+          }
         >
           <Eye />
-          {t("preview")}
+          <span>{t("preview")}</span>
         </button>
         <button
           type="button"
+          aria-label={visualT("edit")}
+          title={
+            historical && pane === "preview"
+              ? visualT("readOnlyHistory")
+              : visualT("edit")
+          }
+          aria-pressed={pane === "preview" && !!preview?.inspection}
+          disabled={!!busy || generating || (historical && pane === "preview")}
+          onClick={editVisually}
+        >
+          <MousePointer2 />
+          <span>{visualT("visual")}</span>
+        </button>
+        {revisions && (
+          <button
+            type="button"
+            aria-label={t("revisionHistory")}
+            title={t("revisionHistory")}
+            aria-pressed={
+              wide
+                ? explorerOpen && sidebarView === "history"
+                : pane === "history"
+            }
+            onClick={() => {
+              if (wide && explorerOpen && sidebarView === "history")
+                setExplorerOpen(false);
+              else openHistory();
+            }}
+          >
+            <History />
+            <span>{t("revisionHistory")}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={t("chatTab")}
+          title={t("chatTab")}
           className="plugin-ide-chat-toggle"
           aria-pressed={wide ? chatOpen : pane === "chat"}
           onClick={() => (wide ? setChatOpen(!chatOpen) : setPane("chat"))}
         >
           <MessageSquare />
-          {t("chatTab")}
+          <span>{t("chatTab")}</span>
         </button>
       </nav>
       {error && (
@@ -1327,20 +1853,36 @@ export default function PluginIde({
             visible={
               wide
                 ? explorerOpen
-                : pane === "files" || pane === "search" || pane === "extensions"
+                : pane === "files" ||
+                  pane === "search" ||
+                  pane === "extensions" ||
+                  pane === "history"
             }
           >
             <aside
               className="plugin-ide-explorer"
               aria-label={t(
-                sidebarView === "extensions"
-                  ? "editorExtensions"
-                  : sidebarView === "search"
-                    ? "search"
-                    : "files",
+                sidebarView === "history"
+                  ? "revisionHistory"
+                  : sidebarView === "extensions"
+                    ? "editorExtensions"
+                    : sidebarView === "search"
+                      ? "search"
+                      : "files",
               )}
             >
-              {sidebarView === "extensions" ? (
+              {sidebarView === "history" && revisions ? (
+                <PluginRevisionPanel
+                  service={revisions}
+                  files={files}
+                  locked={locked}
+                  savedVersion={savedVersion}
+                  hasProposal={!!proposal}
+                  onPreview={(row) => void runPreview(row.files, row.version)}
+                  onCompare={openComparison}
+                  onRestore={restoreRevision}
+                />
+              ) : sidebarView === "extensions" ? (
                 <PluginEditorExtensionsPanel
                   client={extensionClient}
                   runtimeAvailable={runtimeAvailable}
@@ -1495,7 +2037,7 @@ export default function PluginIde({
                     )}
                   </div>
                 ))}
-                {reviewFile && proposal && (
+                {comparison && (
                   <button
                     role="tab"
                     className="plugin-ide-special-tab"
@@ -1525,9 +2067,11 @@ export default function PluginIde({
                 id={`${panelId}-code`}
                 role="tabpanel"
                 aria-labelledby={
-                  selectedOriginal
-                    ? `${panelId}-src/${selectedOriginal}`
-                    : `${panelId}-${reviewFile ? "review" : selected}`
+                  reviewFile
+                    ? `${panelId}-review`
+                    : selectedOriginal
+                      ? `${panelId}-src/${selectedOriginal}`
+                      : `${panelId}-${selected}`
                 }
                 className="plugin-ide-code"
                 hidden={pane === "preview"}
@@ -1536,8 +2080,8 @@ export default function PluginIde({
                 <div className="plugin-ide-breadcrumb">
                   <span>{projectName}</span>
                   <span>/</span>
-                  <span title={selectedOriginal ?? reviewFile ?? selected}>
-                    {selectedOriginal ?? reviewFile ?? selected}
+                  <span title={reviewFile ?? selectedOriginal ?? selected}>
+                    {reviewFile ?? selectedOriginal ?? selected}
                   </span>
                   {(editorExtensions.includes("savia.formatter") ||
                     installedEditorExtensions.length > 0) && (
@@ -1549,8 +2093,16 @@ export default function PluginIde({
                       {t("formatDocument")}
                     </button>
                   )}
-                  {selectedOriginal && <span>{t("originalSource")}</span>}
-                  {reviewFile && <span>{t("proposed")}</span>}
+                  {selectedOriginal && !reviewFile && (
+                    <span>{t("originalSource")}</span>
+                  )}
+                  {comparison && (
+                    <span>
+                      {comparison.version
+                        ? t("revisionNumber", { version: comparison.version })
+                        : t("proposed")}
+                    </span>
+                  )}
                 </div>
                 <div className="plugin-ide-editors">
                   {extensionsStarted && (
@@ -1767,14 +2319,18 @@ export default function PluginIde({
                         ))}
                     </>
                   )}
-                  {reviewFile && proposal && (
+                  {comparison && (
                     <PluginDiffEditor
-                      key={reviewFile}
-                      original={files[reviewFile] ?? ""}
-                      modified={proposal.files[reviewFile] ?? ""}
-                      filename={reviewFile}
+                      key={comparison.file}
+                      original={comparison.original}
+                      modified={comparison.modified}
+                      filename={comparison.file}
                       originalLabel={t("currentCode")}
-                      modifiedLabel={t("proposedCode")}
+                      modifiedLabel={
+                        comparison.version
+                          ? t("revisionNumber", { version: comparison.version })
+                          : t("proposedCode")
+                      }
                     />
                   )}
                 </div>
@@ -1787,28 +2343,191 @@ export default function PluginIde({
                 hidden={pane !== "preview"}
                 aria-label={t("preview")}
               >
+                {preview?.inspection && (
+                  <div className="plugin-ide-preview-target plugin-visual-mode">
+                    <span>
+                      {visualT(
+                        preview.inspection.previous
+                          ? "editingProposal"
+                          : "editingDraft",
+                      )}
+                    </span>
+                    <button type="button" disabled={locked} onClick={tryLatest}>
+                      <X />
+                      {visualT("exit")}
+                    </button>
+                  </div>
+                )}
+                {preview &&
+                  !preview.inspection &&
+                  preview.target !== "draft" && (
+                    <div className="plugin-ide-preview-target">
+                      <span>
+                        {preview.target === "proposal"
+                          ? t("testingProposal")
+                          : t("testingRevision", { version: preview.target })}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={locked}
+                        onClick={() => void runPreview()}
+                      >
+                        {t("previewDraft")}
+                      </button>
+                      {preview.target === "proposal" &&
+                        (!wide || !chatOpen) && (
+                          <button
+                            type="button"
+                            disabled={locked || !proposalCanApply}
+                            onClick={() => void applyProposal()}
+                          >
+                            {visualT("applyPreview")}
+                          </button>
+                        )}
+                      {(!wide ||
+                        (preview.target === "proposal"
+                          ? !chatOpen
+                          : !explorerOpen || sidebarView !== "history")) && (
+                        <button
+                          type="button"
+                          onClick={
+                            preview.target === "proposal"
+                              ? openChat
+                              : openHistory
+                          }
+                        >
+                          {t(
+                            preview.target === "proposal"
+                              ? "seeProposal"
+                              : "backToHistory",
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                {preview && !preview.inspection && (
+                  <div className="plugin-ide-preview-tools">
+                    {historical ? (
+                      <span>{visualT("readOnlyHistory")}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={locked}
+                        onClick={editVisually}
+                      >
+                        <MousePointer2 />
+                        {visualT(proposal ? "editProposal" : "pick")}
+                      </button>
+                    )}
+                    <PluginVerification
+                      key={preview.session}
+                      preview={preview}
+                      locked={locked}
+                      onRun={() =>
+                        void runPreview(preview.source, preview.target)
+                      }
+                      onRepair={
+                        !historical &&
+                        preview.source === (proposal?.files ?? files)
+                          ? () =>
+                              requestRunner(
+                                undefined,
+                                failedPreviewDiagnostic(preview),
+                              )
+                          : undefined
+                      }
+                      onOpenTests={
+                        historical
+                          ? undefined
+                          : () => {
+                              const testChanges =
+                                preview.target === "proposal" &&
+                                changedFiles.find(
+                                  (change) => change.file === "preview.json",
+                                );
+                              if (testChanges) openComparison(testChanges);
+                              else openFile("preview.json");
+                            }
+                      }
+                    />
+                  </div>
+                )}
                 {preview ? (
-                  <iframe
-                    ref={frame}
-                    key={preview.session}
-                    title={t("frame")}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    onLoad={() =>
-                      frame.current?.contentWindow?.postMessage(
-                        {
-                          type: "savia-plugin-ide-theme",
-                          session: preview.session,
-                          theme: readPluginIdeTheme(
-                            surface.current ?? document.documentElement,
-                          ),
-                        },
-                        "*",
-                      )
-                    }
-                    srcDoc={preview.document}
-                    className="plugin-ide-frame"
-                  />
+                  <div className="plugin-ide-preview-stage">
+                    <iframe
+                      ref={frame}
+                      key={preview.session}
+                      title={t("frame")}
+                      sandbox="allow-scripts"
+                      referrerPolicy="no-referrer"
+                      onLoad={() =>
+                        frame.current?.contentWindow?.postMessage(
+                          {
+                            type: "savia-plugin-ide-theme",
+                            session: preview.session,
+                            theme: readPluginIdeTheme(
+                              surface.current ?? document.documentElement,
+                            ),
+                          },
+                          "*",
+                        )
+                      }
+                      srcDoc={preview.document}
+                      className="plugin-ide-frame"
+                    />
+                    {preview.inspection && (
+                      <PluginVisualInspector
+                        key={"inspector-" + preview.session}
+                        frame={frame}
+                        session={preview.session}
+                        draft={files}
+                        source={preview.inspection.source}
+                        targets={preview.inspection.targets}
+                        ready={preview.state === "ready"}
+                        locked={!!busy || generating}
+                        preparing={visualStatus}
+                        onPreparing={setVisualStatus}
+                        onStage={(candidate) => {
+                          if (
+                            currentPreview.current?.session !== preview.session
+                          )
+                            return;
+                          setRunnerFocus(null);
+                          setComparison(null);
+                          setProposal(
+                            !candidate
+                              ? (preview.inspection?.previous ?? null)
+                              : candidate.patch.edits.length
+                                ? {
+                                    message: visualT("pending"),
+                                    visual: true,
+                                    provider,
+                                    ...candidate,
+                                  }
+                                : null,
+                          );
+                        }}
+                        onTry={tryLatest}
+                        onAsk={(target) => requestRunner(target)}
+                        onSource={(target) => {
+                          const path = target?.file ?? activeFile;
+                          const changed = changedFiles.find(
+                            (change) => change.file === path,
+                          );
+                          if (changed) openComparison(changed);
+                          else if (target)
+                            openSearchMatch({
+                              path,
+                              lineNumber: target.line,
+                              column: 1,
+                              endColumn: 1,
+                              lineText: "",
+                            });
+                          else openFile(path);
+                        }}
+                      />
+                    )}
+                  </div>
                 ) : (
                   <div className="plugin-ide-preview-empty">
                     <Play />
@@ -1817,8 +2536,8 @@ export default function PluginIde({
                     {!compiling && (
                       <Button
                         variant="outline"
-                        disabled={!!busy}
-                        onClick={() => void runPreview()}
+                        disabled={!!busy || visualPreparing}
+                        onClick={tryLatest}
                       >
                         {t("tryPreview")}
                       </Button>
@@ -1828,7 +2547,11 @@ export default function PluginIde({
                 <details className="plugin-ide-console" open={logs.length > 0}>
                   <summary>
                     {t("console")} ({logs.length}){" "}
-                    <span>{preview?.state === "ready" ? t("ready") : ""}</span>
+                    <span>
+                      {previewPassed(preview) && !preview?.inspection
+                        ? t("ready")
+                        : ""}
+                    </span>
                   </summary>
                   <pre>{logs.join("\n") || t("noLogs")}</pre>
                 </details>
@@ -1845,7 +2568,15 @@ export default function PluginIde({
               <h3 className="plugin-ide-panel-title">
                 <Bot />
                 {t("chat")}
-                <span>{t("aiModel")}</span>
+                <span role="status">
+                  {runner
+                    ? runnerAvailable === true
+                      ? t("runnerReady")
+                      : runnerAvailable === false
+                        ? t("runnerNotDetected")
+                        : "Runner"
+                    : t("aiModel")}
+                </span>
               </h3>
               <div
                 ref={conversation}
@@ -1855,11 +2586,19 @@ export default function PluginIde({
                 aria-live="polite"
                 aria-busy={generating}
               >
-                {!history.length && (
+                {!history.length && !proposal && !focus && (
                   <div className="plugin-ide-chat-welcome">
                     <h4>{t("welcome")}</h4>
                     <p>
-                      {t(originalArchive ? "sourceChatHint" : "welcomeHint")}
+                      {t(
+                        originalArchive
+                          ? runner
+                            ? "sourceRunnerHint"
+                            : "sourceChatHint"
+                          : runner
+                            ? "runnerWelcome"
+                            : "welcomeHint",
+                      )}
                     </p>
                     {!originalArchive && (
                       <div className="plugin-ide-suggestions">
@@ -1987,41 +2726,89 @@ export default function PluginIde({
                     <h4>
                       {t("proposed")} <span>{changedFiles.length}</span>
                     </h4>
-                    {changedFiles.map((name) => (
+                    {proposal.visual && (
+                      <p className="plugin-visual-origin">
+                        {visualT("pending")}
+                      </p>
+                    )}
+                    {!changedFiles.length ? (
+                      <p className="plugin-visual-origin">
+                        {visualT("noChanges")}
+                      </p>
+                    ) : (
+                      proposalDiff && (
+                        <div className="plugin-visual-origin plugin-visual-actions">
+                          <span>
+                            {visualT("diffSize", {
+                              bytes: proposalBytes.toLocaleString(locale),
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={() => {
+                              try {
+                                downloadJson(
+                                  "savia-plugin-diff.json",
+                                  proposalDiff,
+                                );
+                              } catch (reason) {
+                                setError(message(reason));
+                              }
+                            }}
+                          >
+                            <Download />
+                            {visualT("download")}
+                          </button>
+                        </div>
+                      )
+                    )}
+                    {changedFiles.map((change) => (
                       <button
                         className="plugin-ide-change-file"
-                        key={name}
-                        onClick={() => {
-                          setReviewFile(name);
-                          setSelectedOriginal(null);
-                          setPane("code");
-                        }}
+                        key={change.file}
+                        title={change.file}
+                        aria-label={`${change.file} ${t(change.binary ? "binaryChange" : "review")}`}
+                        disabled={change.binary}
+                        onClick={() => openComparison(change)}
                       >
                         <FileCode2 />
-                        <span>{name}</span>
-                        <span>{t("review")}</span>
+                        <span>{change.file}</span>
+                        <span>
+                          {t(change.binary ? "binaryChange" : "review")}
+                        </span>
                       </button>
                     ))}
+                    {!proposalCanApply && changedFiles.length > 0 && (
+                      <p className="plugin-visual-origin">
+                        {visualT("checkRequired")}
+                      </p>
+                    )}
                     <div className="plugin-ide-proposal-actions">
                       <Button
                         size="sm"
-                        disabled={locked || !changedFiles.length}
-                        onClick={() => {
-                          setUndo(files);
-                          replaceFiles(proposal.files);
-                          setPane("code");
-                        }}
+                        disabled={locked || !proposalCanApply}
+                        onClick={() => void applyProposal()}
                       >
                         {t("apply")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={locked || !changedFiles.length}
+                        onClick={() =>
+                          void runPreview(proposal.files, "proposal")
+                        }
+                      >
+                        <Play />
+                        {t("previewProposal")}
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         disabled={locked}
-                        onClick={() => {
-                          setProposal(null);
-                          setReviewFile(null);
-                        }}
+                        onClick={discardProposal}
                       >
                         {t("discard")}
                       </Button>
@@ -2040,14 +2827,42 @@ export default function PluginIde({
                   <label htmlFor="plugin-ide-prompt" className="sr-only">
                     {t("prompt")}
                   </label>
+                  {focus && (
+                    <div className="plugin-visual-focus">
+                      <span title={focus.file}>
+                        {focus.diagnostic
+                          ? visualT("checksFailed")
+                          : visualT("focus")}{" "}
+                        · {focus.file.split("/").at(-1)}
+                        {focus.selection &&
+                          " · " +
+                            (focus.selection.property ?? focus.selection.tag) +
+                            " L" +
+                            focus.selection.line}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={visualT("removeFocus")}
+                        disabled={locked}
+                        onClick={() => setRunnerFocus(null)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  )}
                   <Textarea
+                    ref={composer}
                     id="plugin-ide-prompt"
                     value={prompt}
                     maxLength={8000}
                     rows={3}
-                    disabled={!!busy || !!originalArchive}
+                    disabled={!!busy || !canPrompt}
                     placeholder={
-                      generating ? t("queuePlaceholder") : t("placeholder")
+                      generating
+                        ? t("queuePlaceholder")
+                        : focus?.selection
+                          ? visualT("focusedPrompt")
+                          : t("placeholder")
                     }
                     onChange={(event) => setPrompt(event.target.value)}
                     onKeyDown={(event) => {
@@ -2062,9 +2877,12 @@ export default function PluginIde({
                     }}
                   />
                   <div className="plugin-ide-compose-tools">
-                    <span>
+                    <span title={selectedOriginal ?? t("projectContext")}>
                       <Files />
-                      {t("projectContext")}
+                      {originalArchive && runner
+                        ? (selectedOriginal?.split("/").at(-1) ??
+                          t("chooseSource"))
+                        : t("projectContext")}
                     </span>
                     <label className="inline-flex items-center gap-2 text-xs">
                       <span className="sr-only">{t("aiProvider")}</span>
@@ -2072,13 +2890,14 @@ export default function PluginIde({
                         className="min-w-0 rounded-md border border-input bg-background px-2 py-1 text-foreground"
                         value={provider}
                         disabled={generating || !!busy}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          setRunnerFocus(null);
                           setProvider(
                             event.target.value === "companion-runner"
                               ? "companion-runner"
                               : "openrouter",
-                          )
-                        }
+                          );
+                        }}
                       >
                         <option value="openrouter">
                           {t("aiProviderOpenRouter")}
@@ -2111,7 +2930,7 @@ export default function PluginIde({
                     <Button
                       type="submit"
                       size="icon"
-                      disabled={!!busy || !!originalArchive || !prompt.trim()}
+                      disabled={!!busy || !canPrompt || !prompt.trim()}
                       aria-label={generating ? t("queueSend") : t("send")}
                       title={generating ? t("queueSend") : undefined}
                     >
@@ -2119,14 +2938,46 @@ export default function PluginIde({
                     </Button>
                   </div>
                 </form>
-                <p className="plugin-ide-hint">{t("aiHint")}</p>
+                <p className="plugin-ide-hint">
+                  {proposal?.visual && !focus
+                    ? visualT("proposalHint")
+                    : t(
+                        runner && runnerAvailable === false
+                          ? "runnerOffline"
+                          : originalArchive && history.length
+                            ? !runner
+                              ? "sourceChatHint"
+                              : canPrompt
+                                ? "sourceRunnerHint"
+                                : "chooseSource"
+                            : "aiHint",
+                      )}
+                </p>
               </div>
             </aside>
           </Allotment.Pane>
         </Allotment>
+        {preview?.verification?.state === "running" && (
+          <iframe
+            ref={checkFrame}
+            key={preview.verification.session}
+            title={visualT("checkingFrame")}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            aria-hidden="true"
+            inert
+            tabIndex={-1}
+            className="plugin-ide-check-frame"
+            srcDoc={preview.verification.document}
+          />
+        )}
       </div>
       <footer className="plugin-ide-statusbar">
-        <span role="status">{saveStatus ?? t("draft")}</span>
+        <span role="status">
+          {visualStatus
+            ? visualT(visualStatus === "staging" ? "staging" : "reviewText")
+            : (saveStatus ?? t("draft"))}
+        </span>
         <span>
           {(selectedOriginal ?? selected).endsWith(".json")
             ? t("jsonLanguage")
@@ -2144,12 +2995,12 @@ export default function PluginIde({
           <button
             disabled={locked}
             onClick={() => {
-              replaceFiles(undo);
+              replaceFiles(undo.files);
               setUndo(null);
             }}
           >
             <Undo2 />
-            {t("undo")}
+            {undo.visual ? visualT("undo") : t("undo")}
           </button>
         )}
       </footer>

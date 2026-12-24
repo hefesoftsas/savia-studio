@@ -1464,3 +1464,45 @@ it("keeps an open project workspace mounted after a same-principal profile refre
   expect(close).not.toHaveBeenCalled();
   expect(screen.getByLabelText("source")).toHaveValue("unsaved source");
 });
+
+it("keeps saved source accessible when a stored proposal belongs to another base", async () => {
+  const writes: string[] = [];
+  const server = {
+    id,
+    files,
+    history: [],
+    version: 3,
+    provider: "companion-runner",
+    pendingProposal: {
+      provider: "companion-runner",
+      message: "Stale proposal",
+      patch: {
+        format: "savia.draft-diff.v1",
+        base: "0".repeat(64),
+        target: "1".repeat(64),
+        modules: false,
+        edits: [],
+      },
+    },
+  };
+  const transport = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PUT") writes.push(path);
+    if (path === "/api/plugin-projects")
+      return Response.json({
+        data: [{ id, label: "Draft", updatedAt: "today" }],
+      });
+    if (path.endsWith("/registry")) return Response.json({ canPublish: false });
+    if (path.endsWith(id)) return Response.json({ data: server });
+    return Response.json({ data: [] });
+  });
+  setStudioRuntime({ embedded: true, tenantId: 1, pluginTransport: transport });
+  render(<Workspace tenantId={1} onClose={vi.fn()} onPublished={vi.fn()} />);
+  fireEvent.click(await screen.findByText("Draft"));
+  expect(
+    await screen.findByText(/No se pudo verificar la propuesta pendiente/),
+  ).toBeInTheDocument();
+  expect(await screen.findByLabelText("source")).toHaveValue(
+    files["entry.tsx"],
+  );
+  expect(writes).toEqual([]);
+});

@@ -1,7 +1,32 @@
 import type { ProjectEditorExtensionReference } from "@savia/studio-shared/plugin-editor-extensions";
+import type {
+  PluginProjectRevision,
+  PluginAuthoringProvider,
+  PluginPendingProposal,
+} from "@savia/studio-shared/plugin-projects";
 import type { IdeFiles } from "./plugin-ide-project";
+export type ProjectProvider = PluginAuthoringProvider;
+export type PendingProposal = PluginPendingProposal;
+export type RevisionSource =
+  | { revisionOrigin: "runner" | "assistant" | "import" | "edit" | "visual" }
+  | { restoreVersion: number };
+export type HistoricalDraft = PluginProjectRevision & { files: IdeFiles };
+export type ProjectHistory = {
+  list(
+    before?: number,
+  ): Promise<{ data: PluginProjectRevision[]; nextBefore: number | null }>;
+  read(version: number): Promise<HistoricalDraft>;
+  commit(
+    before: IdeFiles,
+    files: IdeFiles,
+    source: RevisionSource,
+  ): Promise<void>;
+  flush(): Promise<void>;
+};
 export type ProjectDraft = {
   files: IdeFiles;
+  provider?: ProjectProvider;
+  pendingProposal?: PendingProposal | null;
   editorExtensions?: string[];
   installedEditorExtensions?: ProjectEditorExtensionReference[];
   history: { role: "user" | "assistant"; content: string }[];
@@ -30,6 +55,8 @@ export function serializeDraft(draft: ProjectDraft) {
       ),
     ),
     history: draft.history.map(({ role, content }) => [role, content]),
+    provider: draft.provider ?? "openrouter",
+    pendingProposal: draft.pendingProposal ?? null,
     editorExtensions: draft.editorExtensions ?? [],
     installedEditorExtensions: (draft.installedEditorExtensions ?? []).map(
       ({ installationId, sha256 }) => [installationId, sha256],
@@ -79,7 +106,9 @@ export class PluginProjectSession {
   constructor(
     private version: number,
     initial: ProjectDraft,
-    private save: (input: RecoveryDraft) => Promise<{ version: number }>,
+    private save: (
+      input: RecoveryDraft & Partial<RevisionSource>,
+    ) => Promise<{ version: number }>,
     private recover: (input: RecoveryDraft | null) => void,
     private notify: (state: SaveState) => void,
     private readSaved?: () => Promise<RecoveryDraft>,
@@ -111,6 +140,54 @@ export class PluginProjectSession {
     clearTimeout(this.timer);
     if (this.pending) return this.pending;
     return this.enqueue(() => this.drain());
+  }
+  /** Commit explicit replacements only after preserving pending manual edits.
+   * The caller keeps displaying the original draft until this is acknowledged. */
+  commitRevision(before: IdeFiles, files: IdeFiles, source: RevisionSource) {
+    clearTimeout(this.timer);
+    const expected = serializeDraft({ ...this.latest, files: before });
+    return this.enqueue(async () => {
+      await this.drain();
+      if (this.stopped || serializeDraft(this.latest) !== expected)
+        throw new Error(
+          "The draft changed. Reopen the comparison and try again.",
+        );
+      const next = { ...this.latest, files, pendingProposal: null };
+      const snapshot = serializeDraft(next);
+      if (this.acknowledged === snapshot) return;
+      const version = this.version;
+      this.notify({ state: "saving" });
+      try {
+        const result = await this.save({ ...next, version, ...source });
+        if (result.version !== version + 1)
+          throw new Error("Unexpected project version.");
+      } catch (error) {
+        // An ambiguous response must never create a second restore or erase
+        // local changes. Check the exact postcondition before accepting it.
+        const saved =
+          !this.isKnownNoWrite(error) && this.readSaved
+            ? await this.readSaved().catch(() => null)
+            : null;
+        if (
+          saved?.version !== version + 1 ||
+          serializeDraft(saved) !== snapshot
+        ) {
+          if (!this.stopped) this.notify({ state: "error", error });
+          throw error;
+        }
+      }
+      if (this.stopped) return;
+      const unchanged = serializeDraft(this.latest) === expected;
+      if (unchanged) this.latest = next;
+      this.acknowledge(snapshot, version + 1);
+      this.notify({ state: this.isSaved ? "saved" : "dirty" });
+      if (!unchanged) {
+        await this.drain();
+        throw new Error(
+          "The draft changed during the operation. Your latest edit was kept.",
+        );
+      }
+    });
   }
   removeEditorExtension(
     installationId: string,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { projectEditorExtensionReferencesSchema } from "./plugin-editor-extensions";
 import { PLUGIN_STORE_MAX_ENTRY_BYTES } from "./plugin-store";
+import { draftPatchSchema } from "./plugin-draft-patch-schema";
 
 const metadataFile = z
   .string()
@@ -138,7 +139,47 @@ export const pluginProjectHistorySchema = z
   .array(pluginProjectHistoryEntrySchema)
   .max(10);
 
-export const pluginProjectSaveSchema = z
+export const pluginAuthoringProviderSchema = z.enum([
+  "openrouter",
+  "companion-runner",
+]);
+export type PluginAuthoringProvider = z.infer<
+  typeof pluginAuthoringProviderSchema
+>;
+export const pluginPendingProposalSchema = z.strictObject({
+  message: z.string().max(2_000),
+  provider: pluginAuthoringProviderSchema,
+  // Visual changes share draft recovery without impersonating an AI provider.
+  visual: z.literal(true).optional(),
+  patch: draftPatchSchema.refine(
+    (patch) =>
+      new TextEncoder().encode(JSON.stringify(patch)).byteLength <=
+      PLUGIN_PROJECT_MAX_BYTES * 1.25,
+    "Proposal exceeds the size limit",
+  ),
+});
+export type PluginPendingProposal = z.infer<typeof pluginPendingProposalSchema>;
+export const pluginProjectRevisionOriginSchema = z.enum([
+  "initial",
+  "edit",
+  "visual",
+  "runner",
+  "assistant",
+  "import",
+  "restore",
+]);
+export const pluginProjectRevisionSchema = z.strictObject({
+  version: z.number().int().positive(),
+  createdAt: z.string(),
+  origin: pluginProjectRevisionOriginSchema,
+  restoredFrom: z.number().int().positive().nullable(),
+  changedFiles: z.array(z.string()),
+  bytes: z.number().int().positive(),
+  kind: z.enum(["base", "diff"]),
+});
+export type PluginProjectRevision = z.infer<typeof pluginProjectRevisionSchema>;
+
+const pluginProjectSaveFields = z
   .object({
     files: pluginProjectFilesSchema,
     history: pluginProjectHistorySchema,
@@ -153,21 +194,54 @@ export const pluginProjectSaveSchema = z
             message: "Editor extension IDs must be unique",
           });
       }),
-    installedEditorExtensions: projectEditorExtensionReferencesSchema.default([]),
+    installedEditorExtensions: projectEditorExtensionReferencesSchema.default(
+      [],
+    ),
+    provider: pluginAuthoringProviderSchema.optional(),
+    pendingProposal: pluginPendingProposalSchema.nullable().optional(),
+    revisionOrigin: z
+      .enum(["edit", "visual", "runner", "assistant", "import"])
+      .optional(),
+    restoreVersion: z.number().int().positive().optional(),
     version: z.number().int().nonnegative(),
   })
-  .strict()
-  .superRefine((request, context) => {
+  .strict();
+
+export const pluginProjectSaveSchema = pluginProjectSaveFields.superRefine(
+  (request, context) => {
     if (
-      new TextEncoder().encode(JSON.stringify(request)).byteLength >
-      PLUGIN_PROJECT_MAX_BYTES
+      new TextEncoder().encode(
+        JSON.stringify({ ...request, pendingProposal: undefined }),
+      ).byteLength > PLUGIN_PROJECT_MAX_BYTES
     )
       context.addIssue({
         code: "custom",
         path: ["files"],
         message: "Project is too large",
       });
-  });
+  },
+);
+
+/** Existing projects can send a lossless patch to avoid uploading unchanged source. */
+export const pluginProjectPatchSaveSchema = pluginProjectSaveFields
+  .omit({ files: true })
+  .extend({
+    patch: draftPatchSchema.refine(
+      (patch) =>
+        new TextEncoder().encode(JSON.stringify(patch)).byteLength <=
+        PLUGIN_PROJECT_MAX_BYTES * 1.25,
+      "Patch exceeds the size limit",
+    ),
+    version: z.number().int().positive(),
+  })
+  .strict();
+
+/** The server already owns the source. Bind a restore to the bytes the author reviewed. */
+export const pluginProjectRestoreSchema = z.strictObject({
+  version: z.number().int().positive(),
+  restoreVersion: z.number().int().positive(),
+  restoreHash: z.string().regex(/^[a-f0-9]{64}$/),
+});
 
 export type PluginProjectSave = z.infer<typeof pluginProjectSaveSchema>;
 

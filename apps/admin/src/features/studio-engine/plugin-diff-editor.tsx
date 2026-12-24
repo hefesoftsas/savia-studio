@@ -23,7 +23,15 @@ export function PluginDiffEditor({
     void loadMonaco()
       .then((monaco) => {
         if (disposed || !container.current) return;
-        const language = filename.endsWith("tsx") ? "typescript" : "json";
+        const language = filename.endsWith(".css")
+          ? "css"
+          : filename.endsWith(".svg")
+            ? "html"
+            : /\.jsx?$/.test(filename)
+              ? "javascript"
+              : /\.tsx?$/.test(filename)
+                ? "typescript"
+                : "json";
         const before = monaco.editor.createModel(
           original,
           language,

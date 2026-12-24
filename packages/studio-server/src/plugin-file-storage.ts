@@ -8,11 +8,20 @@ const MAX_JSON_BYTES = PLUGIN_PROJECT_MAX_BYTES * 6;
 const FORMAT = "savia.plugin-files.gzip.v1";
 const encoder = new TextEncoder();
 
-export async function encodePluginFilesJson(json: string): Promise<string> {
+export async function encodePluginFilesJson(
+  json: string,
+  { compressIfSmaller = false }: { compressIfSmaller?: boolean } = {},
+): Promise<string> {
   const bytes = encoder.encode(json);
   if (bytes.length > MAX_JSON_BYTES)
     return fail("Plugin source exceeds the storage limit.", 413);
-  if (bytes.length <= MAX_STORED_BYTES) return json;
+  // Leave small patches readable. Large checkpoints and proposals benefit
+  // from compression even when they already fit in a single database row.
+  if (
+    bytes.length <= MAX_STORED_BYTES &&
+    (!compressIfSmaller || bytes.length < 4096)
+  )
+    return json;
   const compressed = new Uint8Array(
     await new Response(
       new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip")),
@@ -24,7 +33,10 @@ export async function encodePluginFilesJson(json: string): Promise<string> {
       ...compressed.subarray(offset, offset + 8192),
     );
   const stored = JSON.stringify({ format: FORMAT, data: btoa(binary) });
-  if (encoder.encode(stored).length > MAX_STORED_BYTES)
+  const storedBytes = encoder.encode(stored).length;
+  if (bytes.length <= MAX_STORED_BYTES && bytes.length <= storedBytes)
+    return json;
+  if (storedBytes > MAX_STORED_BYTES)
     return fail(
       "Plugin source exceeds the storage limit after compression.",
       413,

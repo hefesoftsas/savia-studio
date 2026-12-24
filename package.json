@@ -40,6 +40,8 @@
     "registry": "node scripts/plugin-registry.mjs",
     "plugin:create": "node scripts/plugin-create.mjs",
     "plugin:dev": "node scripts/plugin-dev.mjs",
+    "plugin:check": "pnpm --filter @savia/admin exec tsx scripts/check-plugin-preview.mts && pnpm --filter @savia/admin exec tsx scripts/check-plugin-studio.mts",
+    "plugin:diff": "pnpm --filter @savia/admin exec tsx scripts/preview-plugin-diff.mts",
     "typecheck:plugins": "pnpm -r --filter \"@savia/plugin-*\" --if-present typecheck",
     "companion:dev": "pnpm --filter @savia/companion desktop:dev",
     "typecheck:companion": "pnpm --filter @savia/companion typecheck",

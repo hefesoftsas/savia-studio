@@ -196,6 +196,43 @@ host panel, lookup search, save/reopen, and any permission-dependent behavior.
 The final `store:pack` uses the checked-in release version and the normal bundle
 validation. Upload/install that artifact through the usual release process.
 
+## Compare drafts locally
+
+The experimental [draft comparison script](../../apps/admin/scripts/preview-plugin-diff.mts)
+uses the Studio compiler and mock preview without publishing or installing
+anything. Use Node 22.15 or later with the workspace dependencies installed.
+From the repository root, run the Tasks demo or supply two JSON projects
+exported from Studio's project options. Paths can be absolute or relative
+to the repository root.
+
+```sh
+pnpm plugin:diff --demo
+pnpm plugin:diff /path/base.json /path/edited.json
+```
+
+Open the printed `preview.html` link in a current browser. Select **Antes**,
+**Con el cambio** or **Ver diff**. In the demo, **Urgentes** shows two of
+four tasks. On a phone, expand **Filtros** first. Each switch resets mock
+records. If a draft fails to compile, the command exits with an error and
+still writes the diff and any working preview.
+
+Keep the original export and the small `changes.json` next to the preview.
+Pass a base and one or more patches in order to test a later revision.
+Include `--export` to also write an importable `restored.json`.
+
+```sh
+pnpm plugin:diff /path/base.json /path/a-to-b.json /path/b-to-c.json --export
+```
+
+The command checks each base and target digest before previewing. For a
+chain, the output patch describes the net change from the supplied base.
+Keep intermediate patches to revisit earlier steps. The demo includes its
+own `base.json`. Each run writes a separate private directory under
+`.superpowers/plugin-diffs/`. Delete disposable previews when finished.
+They include compiled code and mock data. Only open trusted inputs. The
+local command shares its patch format with Studio. It runs offline and does
+not read server history or contact a Runner.
+
 ## Local development endpoint
 
 `pnpm dev` generates a private local Worker entry and an independent random
@@ -215,8 +252,180 @@ workspace. Choose an authorized workspace, then create or reopen a saved project
 The store's **Create plugin** and **Edit source** actions also open this workspace.
 The editor, compiler and React runtime load on demand.
 
-Desktop opens with a hierarchical file explorer and Monaco editor; open the Savia
-AI conversation from **Chat** when needed. Expand folders with the mouse or arrow
+### Create and try a plugin with Runner
+
+1. Connect Savia Companion with the `savia-ai` capability on your account. Choose
+   **Create with Runner**. Studio saves a private starter project and opens the
+   chat with **Savia Companion Runner** selected. You can also select Runner
+   in the chat of an existing project. Studio remembers this choice.
+2. Describe the plugin and its test data. Studio confirms your current draft,
+   sends the request to Runner, then compiles the proposal and opens its
+   isolated preview. When several prompts are queued, the final successful
+   proposal opens automatically. **Try proposal** runs it again. **Try draft**
+   returns to the saved code. On a small screen, **View proposal** opens the
+   conversation from the preview.
+3. Select a changed file to review the inline diff. Ask for further changes to
+   the pending proposal, choose **Apply changes** to save it as a new draft
+   revision, or discard it. Until you apply it, the proposal is stored as a
+   separate patch. Reopening the project restores that proposal and its provider.
+   A manual source edit or import clears it. An unverifiable proposal leaves
+   the saved source accessible.
+4. Open **History** to compare, try or restore any saved source revision. All
+   these actions leave the catalog and installed plugin unchanged.
+
+A first request can generate the four editable project files. Follow-ups and
+large inputs use bounded, exact text replacements. When a project retains a
+source archive, open a text module under **src** before asking Runner to
+edit it. The model receives that module and project configuration. Compiled
+fallback code, other modules and binary assets stay out of the request.
+Studio compiles the complete edited graph locally before offering the change.
+Each input file can contain up to 100 KiB. The serialized job and response
+must also fit the Runner limits. Select a smaller module or shorten the
+request and fixtures if prompted. A disconnected Runner can be reconnected
+and retried. Savia keeps the selected provider.
+
+### Edit visually in Studio
+
+1. Open a draft or an unapplied proposal. Choose **Visual** or **Select element**
+   in Preview. The marked copy is for selection. Clicking a marked button
+   selects its label. Use the **Selected element** list to navigate by keyboard.
+2. Change **Visible text** to edit one or more labels directly. This uses no
+   inference. The inspector shows the owning file and line, the old and new
+   text and the size of the combined diff. **Discard edit** returns to the
+   source that was open when you entered visual editing, including any earlier
+   proposal. Wait for **Saved** before closing the browser.
+3. For a behavior change, select a marked element and choose **Ask Runner**.
+   Studio selects Companion Runner and opens the composer with the file and
+   location. Describe the behavior and send the request. The selection adds
+   only the tag, source line and optional property to the regular module
+   context. For example, selecting the Tasks heading focuses `config.title`
+   in the Tasks entry file. The shared Workbench stays unchanged.
+4. Choose **Try changes** to compile the clean proposal and run its checks.
+   In the interactive preview, buttons work normally. Review the changed
+   files in Chat or download the pending patch with **Download diff**.
+   The [local comparison tool](#compare-drafts-locally) can replay that
+   patch against an export of the same base draft.
+5. Choose **Apply changes** or **Apply to draft** on narrow screens once
+   checks pass. The accepted change becomes a private source revision.
+   Reopening a pending proposal requires a fresh test. You can repeat the
+   entire workflow without publishing or activating the plugin.
+
+The selector supports static JSX headings, paragraphs, spans, labels and
+buttons. It also resolves an unambiguous Workbench configuration with literal
+`title`, `description` and `createLabel` values in retained source. It considers
+up to 80 locations, 500 characters per edit and 256 Ki UTF-16 code units
+per module. Computed values, repeated elements and ambiguous bindings
+stay in code. Use **Ask Runner** or edit the source for those changes.
+The temporary selection attributes never enter the draft or release.
+
+### Run automatic browser checks
+
+Every clean preview checks that the plugin renders visible content. Studio
+also runs the optional `checks` from `preview.json` in a separate sandbox
+with its own fixture data. The visible preview stays available for manual
+testing. Checks run in order and share state within that disposable sandbox.
+Every new run starts from the original fixtures. This applies to drafts,
+proposals and historical previews.
+
+The starter counter declares this check. Keep **data-testid** values stable
+when changing visible labels. Replace the counter check when building a
+different plugin.
+
+```json
+{
+  "collections": {},
+  "settings": {},
+  "checks": [
+    {
+      "name": "Increment counter",
+      "steps": [
+        {
+          "action": "expectText",
+          "testId": "counter-value",
+          "text": "Counter: 0"
+        },
+        { "action": "click", "testId": "counter-add" },
+        {
+          "action": "expectText",
+          "testId": "counter-value",
+          "text": "Counter: 1"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Each step identifies one visible element under the plugin root by
+  `data-testid`. Use an ASCII letter followed by letters, digits, underscores
+  or hyphens, up to 64 characters in total.
+- `click` activates an enabled button, checkbox or radio control. Clicking a
+  submit button validates the form and triggers the plugin's local submit
+  handler in both previews. Native form submissions stay blocked.
+- `fill` takes a `value` for an editable text, search, email, telephone, URL
+  or number input, or a textarea. `expectText` compares all visible text
+  with `text` after trimming and normalizing whitespace.
+- A plan allows up to eight checks, eight steps per check and 32 steps in
+  total. Use short synthetic values of up to 160 characters. Checks cannot
+  supply code, URLs to visit or arbitrary selectors.
+- Expand **Checks** to see progress or the first failing step. Use **Run checks
+  again** after a change. **Fix with Runner** prepares a request with a bounded
+  diagnostic referencing the failed check and step. Review it and send it
+  explicitly. Repair mode preserves the entire original `preview.json`.
+  To change a check or its data, edit that file or start a separate request.
+  The new proposal must pass again. A failure blocks applying a
+  Runner or visual proposal and publishing the current draft.
+
+Studio runs these checks in the browser. The history includes the test plan
+in the source diff. Pass results belong to the current preview session.
+Loading or restoring a version requires testing its exact files again.
+Mock data cannot verify installed permissions or external integrations.
+
+To exercise the editor locally, install Chromium once with
+`pnpm --filter @savia/admin exec playwright install chromium`, then run
+`pnpm plugin:check` from the repository root. This covers preview isolation,
+visual selection, Runner requests with synthetic completions, failing tests,
+diff download, recovery, application and restoration using disposable D1.
+To repeat the same checks with WebKit, install it with
+`pnpm --filter @savia/admin exec playwright install webkit` and run
+`SAVIA_STUDIO_BROWSER=webkit pnpm plugin:check`.
+
+### Compare and restore drafts
+
+**History** lists saved source changes, newest first, in pages of 30.
+Each summary identifies the source of the change, including **Visual edit**,
+and the stored size of the diff or checkpoint. Storage can compress the
+history payload, so this number may differ from the exported JSON size.
+Select a version and a changed text file to compare it with the current
+draft. Image changes appear by filename. **Try version** runs the exact
+saved source and fixtures in a fresh sandbox. Unfinished code can be restored
+even if it fails to compile. Use **Back to history** on narrow screens.
+
+When versions differ, **Export comparison** offers the selected version as
+a base project and a cumulative diff from that base to the current draft.
+The diff excludes pending proposals. Use the two JSON files together with
+`pnpm plugin:diff base.json changes.json`. Downloading them leaves project
+history and the catalog unchanged.
+
+**Restore version** asks for confirmation. Studio saves pending manual edits
+first, then records the selected source as a new revision. Later revisions,
+the current conversation, provider and editor settings remain available.
+The confirmation warns when a pending proposal will be discarded.
+If someone saved in another tab, your draft stays open. Save a copy to
+keep your own work. When the previous draft had already been saved,
+**Reopen latest save** opens the newest server version.
+
+A draft version is scoped to its project, workspace and author. Its number
+comes from the project's save counter. Chat and preference changes can
+advance that counter without adding a source revision. Release numbers in
+`savia-extension.json` are independent. Existing projects start with the last
+saved source available at migration. Earlier overwritten drafts cannot be
+recovered. Deleting the project also deletes its private history and proposal.
+
+### Editor and preview
+
+A standard project opens with a hierarchical file explorer and Monaco editor
+on desktop. Open the Savia AI conversation from **Chat** when needed. Expand folders with the mouse or arrow
 keys, and use **Find files** to filter paths. Drag separators to resize panels,
 or hide Files/Chat from the workspace toolbar. Source files and configuration files
 open in separate closable tabs; returning to a file preserves its editor and undo
@@ -229,8 +438,8 @@ scrolls to the line, and selects the match. Results update with edits. Binary as
 and the compiled recovery bundle are excluded when original sources are present.
 The first 500 matches are shown; refine the query if the limit is reached.
 Preview is another editor tab.
-Below 600px of available workspace width, narrow layouts
-show **Files**, **Search**, **Code**, **Preview** or **Chat** one at a time, without resetting
+Below 720px of available workspace width, narrow layouts
+show **Files**, **Search**, **Extensions**, **Code**, **Preview**, **Visual**, **History** or **Chat** one at a time, without resetting
 source or the running plugin. Monaco is bundled with the app shell (no CDN), and
 `entry.tsx` offers ghost-text inline completions from the workspace's
 server-side AI configuration; provider keys never reach the browser.
@@ -286,8 +495,9 @@ The project contains:
   from `render`. The IDE bundles React into the final self-contained ESM artifact.
 - `savia-extension.json`: identity, label, dependencies and semantic release version.
 - `store.json`: the normal collections, screens, settings and action declarations.
-- `preview.json`: mock `{ collections: { collection_name: [records] }, settings: {} }`
-  data for preview; use invented test data rather than secrets or customer records.
+- `preview.json` holds mock collections, settings and optional
+  [browser checks](#run-automatic-browser-checks). Use invented data and
+  keep secrets and customer records out of fixtures.
 
 Describe the plugin in the chat. The generator uses the selected workspace's
 server-side AI configuration and requires an active tenant administrator membership
@@ -319,8 +529,10 @@ errors. Actions, attachments, host panels and integrations need installed-plugin
 verification and are not simulated as successful backend operations. Preview is
 not proof of backend permissions or integration connectivity.
 
-Publication is enabled only after the current revision previews successfully.
-Any edit invalidates that preview. The preview gate is checked immediately before
+Publication requires a successfully previewed current draft, a confirmed
+save, and no pending proposal. Testing a historical revision or an unapplied
+proposal cannot authorize publication. Applying the exact proposal that
+just ran successfully preserves that preview. Any further edit invalidates it. The preview gate is checked immediately before
 upload starts; a later runtime error does not roll back an acknowledged release.
 **Publish to store** uploads the validated ZIP
 to this workspace's store and activates that exact version in the workspace.
@@ -394,6 +606,8 @@ compilation. The old compiled entry is kept only for exact runtime recovery and
 is hidden while complete originals are available. Saving, exporting, importing,
 and publishing preserve the source map. The assistant currently supports
 single-module projects; edit multi-module originals directly in the code editor.
+For assisted changes to a multi-module project, switch to **Companion Runner**.
+It can edit one selected text module at a time and test the full project.
 Reopen a published release to obtain newly attached originals; existing drafts
 are not overwritten.
 
@@ -409,14 +623,15 @@ published store versions to open as new projects. **Export project**
 and **Import project** remain available for portable JSON backups (chat
 history is saved in server projects but is not included in that portable export).
 
-Deployment requires database migration `0038_plugin_authoring_projects.sql` (D1
-or the matching PostgreSQL migration), the API and admin bundles, and existing
-workspace AI configuration. Shared publication additionally needs `publishToken`
+Apply the normal migration chain through `0131_plugin_project_revisions.sql`
+for the API database (D1 or PostgreSQL), or through
+`0083_plugin_project_revisions.sql` for standalone Studio. Update the server
+and admin bundles together. Keep the existing workspace AI configuration. Shared publication additionally needs `publishToken`
 in `PLUGIN_REGISTRY_TENANTS`; see [the registry guide](plugin-registry.md).
 
-AI authoring supports one TSX module, built-in React, and the Savia host API.
-Manual source editing additionally supports the retained multi-module build graph
-and the shipped dependencies described above. Preview settings start from the
+New AI projects start with one TSX module, built-in React and the Savia host
+API. Retained projects use the multi-module build graph and the shipped
+dependencies described above. Preview settings start from the
 package's `store.json` defaults, with `preview.json` settings overriding matching
 keys; mock preview changes do not modify workspace settings. It does not install arbitrary npm dependencies, run Node processes,
 or grant direct network access. Use the repository SDK/build workflow for plugins
@@ -427,6 +642,14 @@ the optional original source archive accepts up to 256 files and 2 MB.
 preview fixtures allow up to 200 records per collection. Store artifacts are
 limited to 6 MB each, with a 64 MiB aggregate quota per tenant and up to 10
 versions per plugin.
+
+Studio stores the latest editable project and a separate history made of
+source checkpoints and per-file patches. Compatible clients send a patch
+when it is smaller than a full save. Each patch verifies its input and output
+SHA-256 digests. A new checkpoint bounds replay to 20 patches and at most
+1,800,000 stored patch bytes. A rewrite can use a full source checkpoint when
+a patch would be larger. The history stores no release ZIPs. Chat keeps the
+latest ten messages separately from the source history.
 
 Large retained source records and editor drafts are compressed transparently on
 backend storage to fit the database row limit. The API and editor recover the

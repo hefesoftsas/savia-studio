@@ -643,3 +643,104 @@ it("does not confirm an interrupted removal after the project session ends", asy
   expect(onRemoved).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
 });
+
+it("flushes unsaved work before a restore and does not replay the command on future saves", async () => {
+  const save = vi.fn(async ({ version }: RecoveryDraft) => ({
+    version: version + 1,
+  }));
+  const recover = vi.fn();
+  const session = new PluginProjectSession(
+    4,
+    draft("four"),
+    save,
+    recover,
+    vi.fn(),
+  );
+  session.update({ ...draft("five"), provider: "companion-runner" });
+  await session.commitRevision(draft("five").files, draft("two").files, {
+    restoreVersion: 2,
+  });
+  expect(session.isSaved).toBe(true);
+  expect(session.savedVersion).toBe(6);
+  expect(save.mock.calls[0][0]).toMatchObject({
+    version: 4,
+    files: { "entry.tsx": "five" },
+  });
+  expect(save.mock.calls[1][0]).toMatchObject({
+    version: 5,
+    files: { "entry.tsx": "two" },
+    restoreVersion: 2,
+    provider: "companion-runner",
+    pendingProposal: null,
+  });
+  expect(recover).toHaveBeenLastCalledWith(null);
+  session.update({ ...draft("seven"), provider: "companion-runner" });
+  await session.flush();
+  expect(save.mock.calls[2][0]).not.toHaveProperty("restoreVersion");
+  expect(save.mock.calls[2][0].version).toBe(6);
+  session.dispose();
+});
+
+it("reconciles exactly one committed restore if its reply was lost", async () => {
+  const save = vi.fn().mockRejectedValue(new Error("Response lost"));
+  const read = vi.fn().mockResolvedValue({ ...draft("previous"), version: 8 });
+  const session = new PluginProjectSession(
+    7,
+    draft("current"),
+    save,
+    vi.fn(),
+    vi.fn(),
+    read,
+  );
+  await session.commitRevision(
+    draft("current").files,
+    draft("previous").files,
+    { restoreVersion: 2 },
+  );
+  await session.flush();
+  expect(session.isSaved).toBe(true);
+  expect(session.savedVersion).toBe(8);
+  expect(save).toHaveBeenCalledTimes(1);
+  session.dispose();
+});
+
+it("keeps the existing draft after a rejected restore and stops on concurrent edits", async () => {
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Conflict"), { status: 409 }),
+    )
+    .mockResolvedValueOnce({ version: 4 });
+  const notify = vi.fn();
+  const session = new PluginProjectSession(
+    3,
+    draft("head"),
+    save,
+    vi.fn(),
+    notify,
+  );
+  await expect(
+    session.commitRevision(draft("head").files, draft("old").files, {
+      restoreVersion: 1,
+    }),
+  ).rejects.toThrow("Conflict");
+  expect(session.savedVersion).toBe(3);
+  expect(notify).toHaveBeenLastCalledWith({
+    state: "error",
+    error: expect.objectContaining({ status: 409 }),
+  });
+  session.update(draft("latest"));
+  await expect(
+    session.commitRevision(draft("head").files, draft("old").files, {
+      restoreVersion: 1,
+    }),
+  ).rejects.toThrow("draft changed");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1][0]).toMatchObject({
+    files: { "entry.tsx": "latest" },
+    version: 3,
+  });
+  expect(save.mock.calls[1][0]).not.toHaveProperty("restoreVersion");
+  expect(session.isSaved).toBe(true);
+  session.dispose();
+});

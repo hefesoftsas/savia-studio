@@ -56,78 +56,72 @@ export function render(element) { element.textContent = "Activities"; }`;
     expect(element.textContent).toBe("Activities");
   });
 
-  it(
-    "renders the packaged React tasks example from original modules",
-    async () => {
-      const directory = mkdtempSync(join(tmpdir(), "savia-ide-example-"));
-      const artifact = join(directory, "example-tasks.zip");
-      try {
-        execFileSync(process.execPath, [
-          resolve("../../scripts/pack-store-plugin.mjs"),
-          "packages/plugin-example-tasks",
-          "--output",
-          artifact,
-        ]);
-        const extract = (path: string) =>
-          execFileSync("unzip", ["-p", artifact, path], {
-            encoding: "utf8",
-            maxBuffer: 3 * 1024 * 1024,
-          });
-        const files: IdeFiles = {
-          "entry.tsx": extract("dist/plugin.js"),
-          "original-source.json": extract("src/original-source.json"),
-          "savia-extension.json": extract("savia-extension.json"),
-          "store.json": extract("store.json"),
-          "preview.json": '{"collections":{},"settings":{}}',
-        };
-        const compiled = await compilePluginProject(files);
-        expect(compiled.manifest.id).toBe("custom.example-tasks");
-        const html = createPluginPreviewDocument(
-          compiled.entryJs,
-          compiled.fixtures,
-          compiled.store,
-          "example-tasks-session",
-          "es",
-        );
-        const dom = new JSDOM(html, {
-          runScripts: "outside-only",
-          pretendToBeVisual: true,
+  it("renders the packaged React tasks example from original modules", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "savia-ide-example-"));
+    const artifact = join(directory, "example-tasks.zip");
+    try {
+      execFileSync(process.execPath, [
+        resolve("../../scripts/pack-store-plugin.mjs"),
+        "packages/plugin-example-tasks",
+        "--output",
+        artifact,
+      ]);
+      const extract = (path: string) =>
+        execFileSync("unzip", ["-p", artifact, path], {
+          encoding: "utf8",
+          maxBuffer: 3 * 1024 * 1024,
         });
-        try {
-          Object.assign(dom.window, { structuredClone });
-          const executable =
-            compiled.entryJs.replace(/export const /g, "const ") +
-            "; return {render, renderPanel};";
-          dom.window.eval(`window.__testPlugin = (() => { ${executable} })();`);
-          const script = dom.window.document
-            .querySelector('script[type="module"]')!
-            .textContent!.replace(
-              /const sourceUrl = .*?\n\s*const plugin = await import\(sourceUrl\);\n\s*URL\.revokeObjectURL\(sourceUrl\);/s,
-              "const plugin = window.__testPlugin;",
-            );
-          dom.window.eval(
-            `window.__completion = (async () => { ${script} })();`,
+      const files: IdeFiles = {
+        "entry.tsx": extract("dist/plugin.js"),
+        "original-source.json": extract("src/original-source.json"),
+        "savia-extension.json": extract("savia-extension.json"),
+        "store.json": extract("store.json"),
+        "preview.json": '{"collections":{},"settings":{}}',
+      };
+      const compiled = await compilePluginProject(files);
+      expect(compiled.manifest.id).toBe("custom.example-tasks");
+      const html = createPluginPreviewDocument(
+        compiled.entryJs,
+        compiled.fixtures,
+        compiled.store,
+        "example-tasks-session",
+        "es",
+      );
+      const dom = new JSDOM(html, {
+        runScripts: "outside-only",
+        pretendToBeVisual: true,
+      });
+      try {
+        dom.window.Element.prototype.getClientRects = () =>
+          [{ width: 20, height: 20 }] as unknown as DOMRectList;
+        Object.assign(dom.window, { structuredClone });
+        const executable =
+          compiled.entryJs.replace(/export const /g, "const ") +
+          "; return {render, renderPanel};";
+        dom.window.eval(`window.__testPlugin = (() => { ${executable} })();`);
+        const script = dom.window.document
+          .querySelector('script[type="module"]')!
+          .textContent!.replace(
+            /const sourceUrl = .*?\n\s*const plugin = await import\(sourceUrl\);\n\s*URL\.revokeObjectURL\(sourceUrl\);/s,
+            "const plugin = window.__testPlugin;",
           );
-          await (dom.window as unknown as { __completion: Promise<void> })
-            .__completion;
-          await vi.waitFor(() =>
-            expect(
-              dom.window.document.getElementById("root")!.textContent,
-            ).toContain("Example Tasks"),
-          );
-        } finally {
-          dom.window.close();
-        }
-
-        expect(parsePluginProject(serializePluginProject(files))).toEqual(
-          files,
+        dom.window.eval(`window.__completion = (async () => { ${script} })();`);
+        await (dom.window as unknown as { __completion: Promise<void> })
+          .__completion;
+        await vi.waitFor(() =>
+          expect(
+            dom.window.document.getElementById("root")!.textContent,
+          ).toContain("Example Tasks"),
         );
       } finally {
-        rmSync(directory, { recursive: true, force: true });
+        dom.window.close();
       }
-    },
-    60000,
-  );
+
+      expect(parsePluginProject(serializePluginProject(files))).toEqual(files);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 60000);
 
   it("rebuilds every shipped plugin from its retained source graph", async () => {
     const directory = mkdtempSync(join(tmpdir(), "savia-source-builds-"));
@@ -455,9 +449,11 @@ export function render(element) { element.textContent = "Activities"; }`;
     )!.textContent!;
     const replaced = moduleSource.replace(
       /const sourceUrl = .*?\n\s*const plugin = await import\(sourceUrl\);\n\s*URL\.revokeObjectURL\(sourceUrl\);\n\s*if \(typeof plugin\.render.*?\n\s*const cleanup = await plugin\.render\(.*?\);/s,
-      "const cleanup = undefined; window.__mockSavia = savia;",
+      'document.getElementById("root").textContent = "Preview"; const cleanup = undefined; window.__mockSavia = savia;',
     );
     expect(replaced).not.toBe(moduleSource);
+    dom.window.Element.prototype.getClientRects = () =>
+      [{ width: 20, height: 20 }] as unknown as DOMRectList;
     dom.window.requestAnimationFrame = (callback) => {
       callback(0);
       return 1;
@@ -557,7 +553,8 @@ export function render(element) { element.textContent = "Activities"; }`;
     Object.assign(dom.window, {
       structuredClone,
       __testPlugin: {
-        render() {
+        render(root: HTMLElement) {
+          root.textContent = "Preview";
           for (let index = 0; index < 60; index += 1)
             dom.window.console.info(`entry ${index}`);
           const circular: Record<string, unknown> = {};
@@ -575,6 +572,8 @@ export function render(element) { element.textContent = "Activities"; }`;
         },
       },
     });
+    dom.window.Element.prototype.getClientRects = () =>
+      [{ width: 20, height: 20 }] as unknown as DOMRectList;
     const execute = new Function(
       "window",
       `return window.eval(${JSON.stringify(

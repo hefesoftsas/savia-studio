@@ -1,0 +1,303 @@
+.plugin-ide-preview {
+  container: plugin-preview / inline-size;
+}
+
+.plugin-ide-preview-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.plugin-ide-preview-stage > .plugin-ide-frame {
+  min-width: 0;
+  height: 100%;
+}
+.plugin-ide-check-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.plugin-ide-preview-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 12px;
+  flex: none;
+  max-height: 42%;
+  overflow: auto;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--ide-line);
+  color: var(--ide-secondary);
+  font-size: 12px;
+}
+.plugin-ide-preview-tools > span {
+  padding-block: 6px;
+}
+.plugin-ide-preview-tools button,
+.plugin-ide-preview-target button,
+.plugin-visual-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--foreground);
+  font-weight: 500;
+  text-align: start;
+}
+.plugin-ide-preview-tools button:enabled:hover,
+.plugin-visual-source:enabled:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.plugin-ide-preview-tools button:disabled,
+.plugin-ide-preview-target button:disabled,
+.plugin-visual-source:disabled,
+.plugin-ide-navigation button:disabled {
+  opacity: 0.55;
+}
+.plugin-ide-verification {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 100%;
+}
+.plugin-ide-verification > button[aria-expanded="true"] svg:last-of-type {
+  transform: rotate(180deg);
+}
+.plugin-ide-verification[data-failed="true"] > button {
+  color: var(--destructive);
+}
+.plugin-ide-checks-panel {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0;
+}
+.plugin-ide-checks-panel li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.plugin-ide-checks-panel li span:first-of-type {
+  color: var(--foreground);
+}
+.plugin-ide-checks-panel p {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.plugin-ide-checks-panel .plugin-visual-actions {
+  column-gap: 16px;
+  border-top: 1px solid var(--ide-line);
+  margin-top: 5px;
+}
+.plugin-visual-inspector {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(270px, 31%, 360px);
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+  padding: 16px;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--ide-line);
+  color: var(--foreground);
+  background-color: var(--background);
+}
+.plugin-visual-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: -4px;
+  padding: 4px;
+}
+.plugin-visual-fields > *,
+.plugin-visual-inspector > .plugin-visual-actions {
+  flex: none;
+}
+.plugin-visual-mode {
+  flex-wrap: nowrap;
+  padding-block: 0;
+  min-height: 38px;
+}
+.plugin-visual-mode span {
+  flex: 1;
+}
+.plugin-visual-mode button,
+.plugin-visual-origin button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  min-height: 30px;
+  color: var(--foreground);
+}
+.plugin-visual-origin button:enabled:hover {
+  text-decoration: underline;
+}
+.plugin-visual-inspector h3 {
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.plugin-visual-inspector p:not(.plugin-ide-error),
+.plugin-visual-origin {
+  color: var(--ide-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plugin-visual-inspector h3 + p,
+.plugin-visual-source + p {
+  margin-top: -5px;
+}
+.plugin-visual-inspector label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 0;
+}
+.plugin-visual-inspector :is(textarea, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  color: var(--foreground);
+  background-color: var(--background);
+  font: 400 13px/1.45 var(--font-sans, system-ui);
+}
+.plugin-visual-inspector textarea {
+  resize: vertical;
+  min-height: 62px;
+  max-height: 160px;
+}
+.plugin-visual-inspector :is(textarea, select):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.plugin-visual-inspector .plugin-visual-source {
+  align-self: flex-start;
+  gap: 6px;
+  color: var(--primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.plugin-visual-review {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--ide-line);
+  padding-top: 14px;
+  font-size: 12px;
+}
+.plugin-visual-lines {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.plugin-visual-lines del,
+.plugin-visual-lines ins {
+  display: block;
+  padding: 5px 8px;
+  background-color: color-mix(
+    in srgb,
+    var(--destructive) 9%,
+    var(--background)
+  );
+  text-decoration: none;
+}
+.plugin-visual-lines ins {
+  background-color: color-mix(
+    in srgb,
+    var(--color-emerald-500, var(--primary)) 13%,
+    var(--background)
+  );
+}
+.plugin-visual-actions,
+.plugin-visual-focus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.plugin-visual-actions button {
+  font-size: 12px;
+}
+.plugin-visual-focus {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  background-color: var(--ide-soft);
+  border-bottom: 1px solid var(--ide-line);
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.plugin-visual-focus button {
+  padding: 5px;
+}
+.plugin-visual-origin {
+  padding: 4px 10px;
+  justify-content: space-between;
+}
+@container plugin-preview (max-width: 690px) {
+  .plugin-ide-preview-stage {
+    flex-direction: column;
+  }
+  .plugin-visual-inspector {
+    flex-basis: 54%;
+    border-inline-start: 0;
+    border-top: 1px solid var(--ide-line);
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .plugin-visual-fields {
+    gap: 8px;
+  }
+  .plugin-visual-fields[data-selected="true"] h3,
+  .plugin-visual-instructions,
+  .plugin-visual-fields label > span {
+    display: none;
+  }
+  .plugin-visual-inspector > .plugin-visual-actions button {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+  .plugin-visual-mode {
+    min-height: 40px;
+    gap: 6px;
+  }
+  .plugin-visual-mode span {
+    flex: 1;
+  }
+  .plugin-visual-mode button {
+    min-height: 40px;
+  }
+  .plugin-visual-inspector :is(textarea, select) {
+    font-size: 16px;
+  }
+  .plugin-visual-inspector :is(select, button),
+  .plugin-ide-preview-tools button {
+    min-height: 40px;
+  }
+}
+@container plugin-preview (max-width: 390px) {
+  .plugin-ide-preview-tools {
+    padding-inline: 8px;
+    column-gap: 8px;
+  }
+  .plugin-ide-verification {
+    flex: 1 1 auto;
+  }
+}

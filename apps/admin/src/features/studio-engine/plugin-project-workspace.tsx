@@ -9,21 +9,40 @@ import { apiFetch } from "./api";
 import { PluginEditorExtensionClient } from "./plugin-editor-extension-client";
 import { getStudioRuntime } from "./runtime";
 import { createPluginProject } from "@savia/plugin-authoring/project";
+import {
+  applyDraftPatch,
+  createDraftPatch,
+  fingerprint,
+} from "@savia/studio-shared/plugin-draft-diff";
 import { findMissingPluginSourceAssets } from "@savia/plugin-authoring/source-compiler";
 import {
   PluginProjectSession,
   recoveryProjectId,
   serializeDraft,
   type ProjectDraft,
+  type ProjectHistory,
+  type HistoricalDraft,
   type RecoveryDraft,
   type SaveState,
 } from "./plugin-project-session";
-import { pluginProjectSaveSchema } from "@savia/studio-shared/plugin-projects";
+import {
+  pluginProjectFilesSchema,
+  pluginProjectSaveSchema,
+} from "@savia/studio-shared/plugin-projects";
 import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 
 const PluginIde = lazy(() => import("./plugin-ide"));
 
-type Project = RecoveryDraft & { id: string; updatedAt: string };
+type Project = RecoveryDraft & {
+  id: string;
+  updatedAt: string;
+  supportsPatches?: boolean;
+  proposalUnavailable?: boolean;
+};
+type OpenProject = Project & {
+  revisions: ProjectHistory;
+  proposalFiles?: ProjectDraft["files"];
+};
 type StoreCatalogItem = { id: string; label: string; version: string };
 
 function groupStoreVersions(items: StoreCatalogItem[]) {
@@ -92,7 +111,7 @@ export default function PluginProjectWorkspace({
   const [storeItems, setStoreItems] = useState<
     { id: string; label: string; version: string }[]
   >([]);
-  const [project, setProject] = useState<Project | null>(null);
+  const [project, setProject] = useState<OpenProject | null>(null);
   const [status, setStatus] = useState<SaveState>({ state: "saved" });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -210,28 +229,78 @@ export default function PluginProjectWorkspace({
       }
       return;
     }
-    const draft: ProjectDraft = recovery ?? value;
-    latest.current = {
-      files: draft.files,
-      history: draft.history,
-      editorExtensions: value.editorExtensions ?? [],
-      installedEditorExtensions: value.installedEditorExtensions ?? [],
-    };
-    const initial = {
+    const initial: ProjectDraft = {
       files: value.files,
       history: value.history,
+      provider: value.provider,
+      pendingProposal: value.pendingProposal,
       editorExtensions: value.editorExtensions ?? [],
       installedEditorExtensions: value.installedEditorExtensions ?? [],
     };
+    let draft: ProjectDraft = recovery
+      ? {
+          ...initial,
+          files: recovery.files,
+          history: recovery.history,
+          pendingProposal: shallowEqual(recovery.files, value.files)
+            ? value.pendingProposal
+            : null,
+        }
+      : initial;
+    let proposalFiles: ProjectDraft["files"] | undefined;
+    let proposalUnavailable = value.proposalUnavailable;
+    if (draft.pendingProposal) {
+      try {
+        proposalFiles = await applyDraftPatch(
+          draft.files,
+          draft.pendingProposal.patch,
+        );
+      } catch {
+        proposalUnavailable = true;
+        draft = { ...draft, pendingProposal: null };
+        initial.pendingProposal = null;
+      }
+    }
+    if (!mounted.current || requests.signal.aborted) return;
+    if (proposalUnavailable)
+      setNotice(
+        tr(
+          "No se pudo verificar la propuesta pendiente. Abrimos el borrador guardado sin aplicarla.",
+          "The pending proposal could not be verified. The saved draft opened without applying it.",
+          "Não foi possível verificar a proposta pendente. Abrimos o rascunho salvo sem aplicá-la.",
+        ),
+      );
+    latest.current = draft;
     const projectPath = `/plugin-projects/${value.id}`;
     const projectOwner = owner.current;
+    let savedFiles = value.files;
     const current = new PluginProjectSession(
       value.version,
       initial,
       async (input) => {
         await requireOwner(projectOwner);
-        return (await request<{ data: Project }>(projectPath, "PUT", input))
-          .data;
+        const { files, ...metadata } = input;
+        let body: unknown = input;
+        if (value.supportsPatches && globalThis.crypto?.subtle) {
+          if ("restoreVersion" in input && input.restoreVersion !== undefined) {
+            body = {
+              version: input.version,
+              restoreVersion: input.restoreVersion,
+              restoreHash: await fingerprint(files),
+            };
+          } else {
+            const patch = await createDraftPatch(savedFiles, files);
+            if (JSON.stringify(patch).length < JSON.stringify(files).length)
+              body = { ...metadata, patch };
+          }
+        }
+        const { data } = await request<{
+          data: Pick<Project, "id" | "version">;
+        }>(projectPath, "PUT", body);
+        if (data.version !== input.version + 1 || data.id !== value.id)
+          throw new Error("Unexpected project save response.");
+        savedFiles = files;
+        return data;
       },
       (input) => {
         try {
@@ -258,24 +327,76 @@ export default function PluginProjectWorkspace({
       },
       async () => {
         await requireOwner(projectOwner);
-        return (await request<{ data: Project }>(projectPath)).data;
+        const { data } = await request<{ data: Project }>(projectPath);
+        savedFiles = data.files;
+        return data;
       },
     );
     session.current = current;
+    function assertCurrent() {
+      if (
+        !mounted.current ||
+        session.current !== current ||
+        tenantScope.current !== tenantId ||
+        owner.current !== projectOwner ||
+        requests.signal.aborted
+      )
+        throw new Error("Project session is unavailable.");
+    }
+    const revisions: ProjectHistory = {
+      async list(before) {
+        assertCurrent();
+        await requireOwner(projectOwner);
+        assertCurrent();
+        const response = await request<
+          Awaited<ReturnType<ProjectHistory["list"]>>
+        >(
+          projectPath +
+            "/revisions" +
+            (before === undefined ? "" : "?before=" + before),
+        );
+        assertCurrent();
+        return response;
+      },
+      async read(version) {
+        assertCurrent();
+        await requireOwner(projectOwner);
+        assertCurrent();
+        const response = await request<{ data: HistoricalDraft }>(
+          projectPath + "/revisions/" + version,
+        );
+        assertCurrent();
+        if (response.data.version !== version)
+          throw new Error("Unexpected revision.");
+        return {
+          ...response.data,
+          files: pluginProjectFilesSchema.parse(response.data.files),
+        };
+      },
+      async flush() {
+        assertCurrent();
+        await current.flush();
+        await requireOwner(projectOwner);
+        assertCurrent();
+        if (!current.isSaved)
+          throw new Error("Project changes are still pending.");
+      },
+      async commit(before, files, origin) {
+        assertCurrent();
+        await current.commitRevision(before, files, origin);
+        assertCurrent();
+        if (latest.current)
+          latest.current = { ...latest.current, files, pendingProposal: null };
+      },
+    };
     setProject({
       ...value,
       ...draft,
-      editorExtensions: value.editorExtensions ?? [],
-      installedEditorExtensions: value.installedEditorExtensions ?? [],
+      revisions,
+      proposalFiles,
     });
     setStatus({ state: "saved" });
-    if (recovery)
-      current.update({
-        files: recovery.files,
-        history: recovery.history,
-        editorExtensions: value.editorExtensions ?? [],
-        installedEditorExtensions: value.installedEditorExtensions ?? [],
-      });
+    if (recovery) current.update(draft);
   }
   function fail(reason: unknown) {
     if (mounted.current)
@@ -547,6 +668,30 @@ export default function PluginProjectWorkspace({
       }
     });
   }
+  const canReopen =
+    status.state === "error" &&
+    status.error instanceof Error &&
+    "status" in status.error &&
+    status.error.status === 409 &&
+    session.current?.isSaved;
+  async function reopen(id: string) {
+    const source = session.current;
+    const projectOwner = owner.current;
+    if (!source?.isSaved) return;
+    await requireOwner(projectOwner);
+    const { data } = await request<{ data: Project }>(`/plugin-projects/${id}`);
+    await requireOwner(projectOwner);
+    if (
+      mounted.current &&
+      source === session.current &&
+      source.isSaved &&
+      data.id === id &&
+      tenantScope.current === tenantId
+    ) {
+      await activate(data);
+      setError("");
+    }
+  }
   const groupedStoreItems = groupStoreVersions(storeItems);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -593,9 +738,20 @@ export default function PluginProjectWorkspace({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => void session.current?.flush().catch(fail)}
+                disabled={acting}
+                onClick={() =>
+                  canReopen
+                    ? void action(() => reopen(project.id))
+                    : void session.current?.flush().catch(fail)
+                }
               >
-                {tr("Reintentar", "Retry", "Tentar novamente")}
+                {canReopen
+                  ? tr(
+                      "Abrir último guardado",
+                      "Reopen latest save",
+                      "Abrir último salvamento",
+                    )
+                  : tr("Reintentar", "Retry", "Tentar novamente")}
               </Button>
               <Button
                 size="sm"
@@ -673,10 +829,22 @@ export default function PluginProjectWorkspace({
               }
             >
               <PluginIde
-                key={project.id}
+                key={`${project.id}:${project.version}`}
                 tenantId={tenantId}
                 initialFiles={project.files}
                 initialHistory={project.history}
+                initialProvider={project.provider}
+                initialProposal={
+                  project.pendingProposal && project.proposalFiles
+                    ? {
+                        ...project.pendingProposal,
+                        files: project.proposalFiles,
+                      }
+                    : undefined
+                }
+                revisions={project.revisions}
+                savedVersion={session.current?.savedVersion}
+                saveFailed={status.state === "error"}
                 projectId={project.id}
                 initialInstalledEditorExtensions={
                   project.installedEditorExtensions
@@ -717,6 +885,13 @@ export default function PluginProjectWorkspace({
                 onDraftChange={(draft) => {
                   latest.current = draft;
                   session.current?.update(draft);
+                }}
+                onPersistDraft={async (draft) => {
+                  if (!session.current)
+                    throw new Error("Project session is unavailable.");
+                  latest.current = draft;
+                  session.current.update(draft);
+                  await project.revisions.flush();
                 }}
                 canPublishShared={canPublishShared}
                 onClose={close}
@@ -772,11 +947,27 @@ export default function PluginProjectWorkspace({
               </a>
             </Button>
             <Button
+              variant="outline"
               size="sm"
               disabled={loading || acting}
               onClick={() => void action(() => create())}
             >
               {tr("Nuevo proyecto", "New project", "Novo projeto")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={loading || acting}
+              onClick={() =>
+                void action(() =>
+                  create({
+                    files: createPluginProject(),
+                    history: [],
+                    provider: "companion-runner",
+                  }),
+                )
+              }
+            >
+              {tr("Crear con Runner", "Create with Runner", "Criar com Runner")}
             </Button>
           </header>
           {loading ? (

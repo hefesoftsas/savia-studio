@@ -16,6 +16,10 @@ import { VirtualEmployeesRepository } from "./virtual-employees";
 import { employeeTenantScope } from "./employee-scope";
 import { pluginAuthoringRequestSchema } from "@savia/studio-shared/plugin-authoring";
 import {
+  oversizedRunnerFile,
+  runnerFileLimitMessage,
+} from "./plugin-runner-edits";
+import {
   createPluginAuthoringService,
   PluginAuthoringError,
   type PluginAuthoringCollection,
@@ -334,9 +338,25 @@ export function registerAssistantRoutes(
   });
   app.post("/api/assistant/plugin-authoring/stream", async (context) => {
     if (!dependencies?.configuration) return unavailableResponse();
-    const parsed = pluginAuthoringRequestSchema.safeParse(
-      await context.req.json().catch(() => undefined),
-    );
+    const body: unknown = await context.req.json().catch(() => undefined);
+    if (
+      body &&
+      typeof body === "object" &&
+      "provider" in body &&
+      body.provider === "companion-runner" &&
+      "files" in body &&
+      oversizedRunnerFile(body.files)
+    )
+      return context.json(
+        {
+          error: {
+            code: "PLUGIN_AUTHORING_RUNNER_LIMIT",
+            message: runnerFileLimitMessage,
+          },
+        },
+        400,
+      );
+    const parsed = pluginAuthoringRequestSchema.safeParse(body);
     if (!parsed.success) {
       return context.json(
         { error: { code: "VALIDATION_ERROR", message: "Invalid request" } },
@@ -394,11 +414,20 @@ export function registerAssistantRoutes(
         };
         try {
           await pluginAuthoring.runStream(prepared, send);
-        } catch {
+        } catch (error) {
           await send({
             type: "error",
-            code: "PLUGIN_AUTHORING_UNAVAILABLE",
-            message: "AI plugin authoring is temporarily unavailable.",
+            code:
+              error instanceof PluginAuthoringError
+                ? error.code
+                : "PLUGIN_AUTHORING_UNAVAILABLE",
+            message:
+              error instanceof PluginAuthoringError
+                ? error.message
+                : "AI plugin authoring is temporarily unavailable.",
+            ...(error instanceof PluginAuthoringError && error.details
+              ? { details: error.details }
+              : {}),
           });
         } finally {
           try {

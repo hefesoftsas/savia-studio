@@ -4,6 +4,7 @@ import {
   sanitizePluginIdeTheme,
   type PluginIdeTheme,
 } from "./plugin-ide-theme";
+import { pluginPreviewCheckRuntime } from "./plugin-preview-check-runtime";
 
 export function createPluginPreviewDocument(
   entryJs: string,
@@ -12,6 +13,7 @@ export function createPluginPreviewDocument(
   session: string,
   locale: "es" | "en" | "pt",
   theme?: PluginIdeTheme,
+  options?: { runChecks: true },
 ): string {
   const previewFixtures = sanitizePreviewValue(fixtures);
   const previewTheme = sanitizePluginIdeTheme(theme);
@@ -27,6 +29,7 @@ export function createPluginPreviewDocument(
     session,
     locale,
     theme: previewTheme,
+    runChecks: options?.runChecks === true,
   })
     .replaceAll("&", "\\u0026")
     .replaceAll("<", "\\u003c")
@@ -45,9 +48,22 @@ export function createPluginPreviewDocument(
 <body>
   <div class="notice">${previewNotice}</div>
   <div id="root"></div>
+  <pre id="preview-error" role="alert" hidden></pre>
   <script type="application/json" id="preview-payload">${payload}</script>
   <script type="module">
     const payload = JSON.parse(document.getElementById("preview-payload").textContent);
+    ${pluginPreviewCheckRuntime}
+    previewBindForms(document.getElementById("root"));
+    const checkMessages = {
+      en: { render: "Render check", check: "Interaction check", step: "step", passed: "passed", failed: "failed", error: "Preview verification failed." },
+      es: { render: "Comprobación de renderizado", check: "Comprobación de interacción", step: "paso", passed: "correcta", failed: "fallida", error: "Falló la verificación de la vista previa." },
+      pt: { render: "Verificação de renderização", check: "Verificação de interação", step: "etapa", passed: "aprovada", failed: "falhou", error: "A verificação da prévia falhou." }
+    }[payload.locale];
+    function reportCheck(index, passed, step) {
+      const label = index === 0 ? checkMessages.render : checkMessages.check + " " + index;
+      const detail = Number.isInteger(step) && step >= 1 && step <= 8 ? " (" + checkMessages.step + " " + step + ")" : "";
+      parent.postMessage({ type: "savia-plugin-ide", session: payload.session, kind: "check", index, passed, ...(detail ? { step } : {}), message: label + " " + (passed ? checkMessages.passed : checkMessages.failed) + detail }, "*");
+    }
     const themeColorKeys = ["background", "foreground", "muted", "mutedForeground", "border", "primary"];
     function safeTheme(value) {
       if (!value || typeof value !== "object") return null;
@@ -93,6 +109,7 @@ export function createPluginPreviewDocument(
     let initialRuntimeError = false;
     function emit(kind, message) {
       if (kind === "log") {
+        if (payload.runChecks) return;
         if (emittedLogs >= 50) return;
         emittedLogs += 1;
       } else if (kind === "error") {
@@ -211,23 +228,56 @@ export function createPluginPreviewDocument(
     };
     for (const method of ["log", "info", "warn", "error", "debug"]) {
       const original = console[method].bind(console);
-      console[method] = (...args) => { original(...args); emit("log", args.map(formatLogPart).join(" ")); };
+      console[method] = (...args) => { if (payload.runChecks) return; original(...args); emit("log", args.map(formatLogPart).join(" ")); };
     }
-    window.addEventListener("error", (event) => { initialRuntimeError = true; emit("error", event.message || "Plugin runtime error"); });
-    window.addEventListener("unhandledrejection", (event) => { initialRuntimeError = true; emit("error", event.reason?.message || event.reason || "Unhandled plugin rejection"); });
+    let verificationActive = payload.runChecks;
+    window.addEventListener("error", (event) => {
+      initialRuntimeError = true;
+      if (!verificationActive) emit("error", payload.runChecks ? checkMessages.error : event.message || "Plugin runtime error");
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      initialRuntimeError = true;
+      if (!verificationActive) emit("error", payload.runChecks ? checkMessages.error : event.reason?.message || event.reason || "Unhandled plugin rejection");
+    });
+    let renderReported = false;
+    const renderDeadline = payload.runChecks ? setTimeout(() => {
+      initialRuntimeError = true;
+      if (!renderReported) { reportCheck(0, false); renderReported = true; }
+      verificationActive = false;
+      emit("error", checkMessages.error);
+    }, 3500) : null;
     try {
       const sourceUrl = URL.createObjectURL(new Blob([payload.entryJs], { type: "text/javascript" }));
       const plugin = await import(sourceUrl);
       URL.revokeObjectURL(sourceUrl);
       if (typeof plugin.render !== "function") throw new Error("Export render(element, savia) from the plugin.");
       const cleanup = await plugin.render(document.getElementById("root"), savia);
+      if (renderDeadline !== null) clearTimeout(renderDeadline);
       if (typeof cleanup === "function") window.addEventListener("pagehide", cleanup, { once: true });
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await previewAfterPaint();
+      const root = document.getElementById("root");
+      const healthy = () => !initialRuntimeError;
+      try {
+        await previewRenderSmoke(root, healthy);
+        if (payload.runChecks) { reportCheck(0, true); renderReported = true; }
+      } catch {
+        throw new Error(checkMessages.error);
+      }
+      if (payload.runChecks && !(await previewRunChecks(root, payload.fixtures.checks || [], healthy, reportCheck))) {
+        throw new Error(checkMessages.error);
+      }
+      verificationActive = false;
       if (!initialRuntimeError) emit("ready", "Preview is ready.");
     } catch (error) {
+      if (renderDeadline !== null) clearTimeout(renderDeadline);
       initialRuntimeError = true;
-      document.getElementById("root").replaceChildren(Object.assign(document.createElement("pre"), { textContent: String(error?.stack || error) }));
-      emit("error", error?.message || error);
+      if (payload.runChecks && !renderReported) { reportCheck(0, false); renderReported = true; }
+      verificationActive = false;
+      // React still owns the plugin root until its pagehide cleanup runs.
+      const diagnostic = document.getElementById("preview-error");
+      diagnostic.textContent = payload.runChecks ? checkMessages.error : String(error?.stack || error);
+      diagnostic.hidden = false;
+      emit("error", payload.runChecks ? checkMessages.error : error?.message || error);
     }
   </script>
 </body>
