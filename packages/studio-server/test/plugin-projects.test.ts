@@ -4,6 +4,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 import { parsePluginStoreZip } from "../src/plugin-store";
 import { migrationStatements } from "./migration-statements";
+import {
+  createDraftPatch,
+  fingerprint,
+} from "@savia/studio-shared/plugin-draft-diff";
+import { makeRevision, MAX_DIFF_DEPTH } from "../src/plugin-project-revisions";
 
 let platform: Awaited<
   ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
@@ -636,6 +641,8 @@ describe("durable plugin projects and release source", () => {
         "export function Plugin() { return <main>Saved source</main>; }",
       ],
       ["src/preview.json", '{"collections":{},"settings":{}}'],
+      // Keep the shared fixture in sync with the hosted compatibility patch.
+      // prettier-ignore
       [
         "src/original-source.json",
         JSON.stringify({
@@ -875,5 +882,573 @@ describe("durable plugin projects and release source", () => {
       originalSource.replace("Original source", "Changed original"),
     );
     expect((await upload(changedOriginal)).status).toBe(409);
+  });
+});
+
+describe("plugin draft revisions", () => {
+  const id = "cb0f3253-ccdd-4aa1-b705-5a87c385b1be";
+  const tenant = "draft-history";
+  const principal = "history-owner";
+  const path = `/api/plugin-projects/${id}`;
+  const files = {
+    "entry.tsx":
+      "export function render() {}\n" + "// stable source\n".repeat(100),
+    "savia-extension.json": "{ incomplete",
+    "store.json": "{}",
+    "preview.json": "{}",
+    "original-source.json": JSON.stringify({
+      "src/entry.tsx": "export const value = 1;\r\n",
+      "src/icon.png": "data:image/png;base64,YWJj",
+    }),
+  };
+  const save = (body: unknown) => request(tenant, principal, path, "PUT", body);
+  const get = (suffix = "") => request(tenant, principal, path + suffix);
+
+  it("stores exact source changes, restores as a new revision, and retains chat and settings", async () => {
+    const initial = await save({
+      files,
+      history: [],
+      version: 0,
+      provider: "companion-runner",
+    });
+    expect(initial.status).toBe(200);
+    const changed = {
+      ...files,
+      "original-source.json": files["original-source.json"].replace(
+        "value = 1",
+        "value = 2",
+      ),
+    };
+    const proposalFiles = { ...changed, "preview.json": "{ incomplete" };
+    const patch = await createDraftPatch(changed, proposalFiles);
+    const history = [{ role: "user", content: "Keep the conversation" }];
+    const edit = await save({
+      files: changed,
+      history,
+      version: 1,
+      revisionOrigin: "runner",
+      editorExtensions: ["savia.formatter"],
+      pendingProposal: {
+        message: "Review this",
+        provider: "companion-runner",
+        patch,
+      },
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.pendingProposal.patch).toEqual(patch);
+    const metadata = await save({
+      files: changed,
+      history,
+      version: 2,
+      editorExtensions: ["savia.formatter"],
+      provider: "openrouter",
+    });
+    expect(metadata.status).toBe(200);
+    expect(metadata.body.data.pendingProposal.patch).toEqual(patch);
+    const list = await get("/revisions");
+    expect(list.body.data.map((r: { version: number }) => r.version)).toEqual([
+      2, 1,
+    ]);
+    expect(list.body.data[0]).toMatchObject({ origin: "runner", kind: "diff" });
+    expect(list.body.nextBefore).toBeNull();
+    expect(
+      (await get("/revisions?before=2")).body.data.map(
+        (r: { version: number }) => r.version,
+      ),
+    ).toEqual([1]);
+    expect((await get("/revisions/1")).body.data.files).toEqual(files);
+    expect((await get("/revisions/2")).body.data.files).toEqual(changed);
+    const restored = await save({
+      files,
+      history: [],
+      version: 3,
+      restoreVersion: 1,
+      provider: "companion-runner",
+      pendingProposal: {
+        message: "Do not carry a proposal across a restore",
+        provider: "companion-runner",
+        patch,
+      },
+    });
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.history).toEqual(history);
+    expect(restored.body.data.editorExtensions).toEqual(["savia.formatter"]);
+    expect(restored.body.data.provider).toBe("openrouter");
+    expect(restored.body.data.pendingProposal).toBeUndefined();
+    const revision = (await get("/revisions/4")).body.data;
+    expect(revision).toMatchObject({
+      version: 4,
+      origin: "restore",
+      restoredFrom: 1,
+      files,
+    });
+    expect((await get("/revisions/2")).body.data.files).toEqual(changed);
+  });
+
+  it("recovers and accepts a visual proposal, previews and restores without publishing", async () => {
+    const visualPath =
+      "/api/plugin-projects/4f23801b-592f-46b2-903e-893e1748b6f4";
+    const put = (body: unknown) =>
+      request(tenant, principal, visualPath, "PUT", body);
+    const read = (suffix = "") =>
+      request(tenant, principal, visualPath + suffix);
+    const created = await put({ files, history: [], version: 0 });
+    expect(created.status).toBe(200);
+
+    const changed = {
+      ...files,
+      "original-source.json": files["original-source.json"].replace(
+        "value = 1",
+        "value = 2",
+      ),
+    };
+    const patch = await createDraftPatch(files, changed);
+    const pendingProposal = {
+      message: "Change the heading",
+      provider: "openrouter" as const,
+      visual: true as const,
+      patch,
+    };
+    const saved = await put({
+      files,
+      history: [],
+      version: 1,
+      pendingProposal,
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.version).toBe(2);
+    const reloaded = await read();
+    expect(reloaded.body.data.files).toEqual(files);
+    expect(reloaded.body.data.pendingProposal).toEqual(pendingProposal);
+    expect(
+      (await read("/revisions")).body.data.map(
+        (r: { version: number }) => r.version,
+      ),
+    ).toEqual([1]);
+
+    const accepted = await put({
+      patch,
+      history: [],
+      version: 2,
+      revisionOrigin: "visual",
+      pendingProposal: null,
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data.version).toBe(3);
+    expect((await read()).body.data.pendingProposal).toBeUndefined();
+    const preview = await read("/revisions/3");
+    expect(preview.status).toBe(200);
+    expect(preview.body.data).toMatchObject({
+      origin: "visual",
+      files: changed,
+    });
+    expect((await read("/revisions/1")).body.data.files).toEqual(files);
+    expect((await read()).body.data.version).toBe(3);
+
+    const restored = await put({
+      version: 3,
+      restoreVersion: 1,
+      restoreHash: await fingerprint(files),
+    });
+    expect(restored.status).toBe(200);
+    expect((await read()).body.data.files).toEqual(files);
+    expect((await read("/revisions/4")).body.data).toMatchObject({
+      origin: "restore",
+      restoredFrom: 1,
+      files,
+    });
+    expect(
+      (await read("/revisions")).body.data.map(
+        (r: { origin: string }) => r.origin,
+      ),
+    ).toEqual(["restore", "visual", "initial"]);
+    const releases = await platform.env.DB.prepare(
+      "SELECT count(*) AS count FROM plugin_store_artifacts WHERE tenant_id=?",
+    )
+      .bind(tenant)
+      .first<{ count: number }>();
+    expect(releases?.count).toBe(0);
+  });
+
+  it("rejects invalid proposals, mismatched restores, stale writes and cross-owner reads", async () => {
+    const isolatedPath =
+      "/api/plugin-projects/371f3ec3-47c4-487b-b8f4-54ad7f84a852";
+    const save = (body: unknown) =>
+      request(tenant, principal, isolatedPath, "PUT", body);
+    const get = (suffix = "") =>
+      request(tenant, principal, isolatedPath + suffix);
+    expect((await save({ files, history: [], version: 0 })).status).toBe(200);
+    expect(
+      (
+        await save({
+          files: { ...files, "preview.json": "changed" },
+          history: [],
+          version: 1,
+        })
+      ).status,
+    ).toBe(200);
+    const current = (await get()).body.data;
+    const invalidPatch = await createDraftPatch(files, {
+      ...files,
+      "preview.json": "[]",
+    });
+    expect(
+      (
+        await save({
+          files: current.files,
+          history: [],
+          version: current.version,
+          pendingProposal: {
+            message: "Invalid base",
+            provider: "openrouter",
+            patch: invalidPatch,
+          },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await save({
+          files: current.files,
+          history: [],
+          version: current.version,
+          restoreVersion: 1,
+        })
+      ).status,
+    ).toBe(422);
+    expect((await save({ files, history: [], version: 1 })).status).toBe(409);
+    expect(
+      (await request(tenant, "another-owner", isolatedPath + "/revisions"))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await request(
+          "another-tenant",
+          principal,
+          isolatedPath + "/revisions/1",
+        )
+      ).status,
+    ).toBe(404);
+    expect((await get("/revisions?before=0")).status).toBe(400);
+    expect((await get("/revisions/999")).status).toBe(404);
+    expect((await get()).body.data.version).toBe(current.version);
+    const deleted = await app(tenant, principal).request(
+      `http://localhost${isolatedPath}?version=${current.version}`,
+      { method: "DELETE" },
+      platform.env,
+    );
+    expect(deleted.status).toBe(204);
+    for (const table of [
+      "plugin_project_revisions",
+      "plugin_project_proposals",
+    ]) {
+      const row = await platform.env.DB.prepare(
+        `SELECT count(*) AS count FROM ${table} WHERE tenant_id=? AND principal_id=? AND project_id=?`,
+      )
+        .bind(tenant, principal, isolatedPath.split("/").at(-1))
+        .first<{ count: number }>();
+      expect(row?.count).toBe(0);
+    }
+  });
+
+  it("seeds a legacy project before overwriting it", async () => {
+    const legacyId = "edbe4ae0-05f4-4b11-b20a-a2e983abe3c2";
+    const legacyPath = `/api/plugin-projects/${legacyId}`;
+    await platform.env.DB.prepare(
+      `INSERT INTO plugin_authoring_projects(tenant_id,principal_id,id,label,files,history,version,updated_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+    )
+      .bind(
+        tenant,
+        principal,
+        legacyId,
+        "Legacy",
+        JSON.stringify(files),
+        "[]",
+        7,
+        "2026-01-01T00:00:00Z",
+      )
+      .run();
+    expect(
+      (await request(tenant, principal, legacyPath + "/revisions")).body.data[0]
+        .version,
+    ).toBe(7);
+    const changed = { ...files, "preview.json": "{ invalid" };
+    const result = await request(tenant, principal, legacyPath, "PUT", {
+      files: changed,
+      history: [],
+      version: 7,
+      revisionOrigin: "import",
+    });
+    expect(result.status).toBe(200);
+    expect(
+      (
+        await request(tenant, principal, legacyPath + "/revisions")
+      ).body.data.map((r: { version: number }) => r.version),
+    ).toEqual([8, 7]);
+    expect(
+      (await request(tenant, principal, legacyPath + "/revisions/7")).body.data
+        .files,
+    ).toEqual(files);
+  });
+
+  it("accepts verified patch saves and restores without returning source over patch transport", async () => {
+    const patchPath =
+      "/api/plugin-projects/b5e34d78-e2fc-40e2-a49f-e88edbb90688";
+    const put = (body: unknown) =>
+      request(tenant, principal, patchPath, "PUT", body);
+    const read = (suffix = "") =>
+      request(tenant, principal, patchPath + suffix);
+    const created = await put({ files, history: [], version: 0 });
+    expect(created.body.data.supportsPatches).toBe(true);
+    expect((await read()).body.data.supportsPatches).toBe(true);
+    const changed = { ...files, "preview.json": "{ unfinished" };
+    const patch = await createDraftPatch(files, changed);
+    const saved = await put({
+      patch,
+      history: [],
+      version: 1,
+      revisionOrigin: "assistant",
+    });
+    expect(saved.status).toBe(200);
+    expect(Object.keys(saved.body.data).sort()).toEqual([
+      "id",
+      "updatedAt",
+      "version",
+    ]);
+    expect(saved.body.data.version).toBe(2);
+    expect((await read()).body.data.files).toEqual(changed);
+    expect((await put({ patch, history: [], version: 1 })).status).toBe(409);
+    expect((await put({ patch, history: [], version: 2 })).status).toBe(422);
+    const metadata = await createDraftPatch(changed, changed);
+    expect(
+      (
+        await put({
+          patch: metadata,
+          history: [],
+          version: 2,
+          provider: "openrouter",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await read("/revisions")).body.data.map(
+        (r: { version: number }) => r.version,
+      ),
+    ).toEqual([2, 1]);
+    const restored = await put({
+      patch: await createDraftPatch(changed, files),
+      history: [],
+      version: 3,
+      restoreVersion: 1,
+    });
+    expect(restored.status).toBe(200);
+    expect((await read("/revisions/4")).body.data).toMatchObject({
+      origin: "restore",
+      restoredFrom: 1,
+      files,
+    });
+    expect((await read()).body.data.provider).toBe("openrouter");
+    const restore = {
+      version: 4,
+      restoreVersion: 2,
+      restoreHash: await fingerprint(changed),
+    };
+    expect(
+      (await put({ ...restore, restoreHash: await fingerprint(files) })).status,
+    ).toBe(409);
+    expect((await put({ ...restore, files })).status).toBe(422);
+    expect((await put({ ...restore, restoreVersion: 3 })).status).toBe(404);
+    expect((await read()).body.data.version).toBe(4);
+    const receipt = await put(restore);
+    expect(receipt.status).toBe(200);
+    expect(receipt.body.data.version).toBe(5);
+    expect(receipt.body.data.files).toBeUndefined();
+    expect((await read("/revisions/5")).body.data).toMatchObject({
+      origin: "restore",
+      restoredFrom: 2,
+      files: changed,
+    });
+    expect((await put(restore)).status).toBe(409);
+  });
+
+  it("allows only one concurrent patch at the same project version", async () => {
+    const concurrentPath =
+      "/api/plugin-projects/2025d8ec-11c1-40f8-a698-19f330c72c75";
+    const put = (body: unknown) =>
+      request(tenant, principal, concurrentPath, "PUT", body);
+    expect((await put({ files, history: [], version: 0 })).status).toBe(200);
+    const patches = await Promise.all(
+      ["first", "second"].map((text) =>
+        createDraftPatch(files, { ...files, "preview.json": text }),
+      ),
+    );
+    const results = await Promise.all(
+      patches.map((patch) => put({ patch, history: [], version: 1 })),
+    );
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const revisions = await request(
+      tenant,
+      principal,
+      concurrentPath + "/revisions",
+    );
+    expect(
+      revisions.body.data.map((r: { version: number }) => r.version),
+    ).toEqual([2, 1]);
+  });
+
+  it("keeps the saved project and revisions accessible if its pending proposal is damaged", async () => {
+    const project = "6e502cc4-30e0-4579-bb21-75e66968bd58";
+    const url = "/api/plugin-projects/" + project;
+    const proposal = {
+      provider: "companion-runner",
+      message: "Proposed source",
+      patch: await createDraftPatch(files, { ...files, "preview.json": "[]" }),
+    };
+    expect(
+      (
+        await request(tenant, principal, url, "PUT", {
+          files,
+          history: [],
+          version: 0,
+          pendingProposal: proposal,
+        })
+      ).status,
+    ).toBe(200);
+    await platform.env.DB.prepare(
+      "UPDATE plugin_project_proposals SET payload=? WHERE tenant_id=? AND principal_id=? AND project_id=?",
+    )
+      .bind("{}", tenant, principal, project)
+      .run();
+    const saved = await request(tenant, principal, url);
+    expect(saved.body.data).toMatchObject({
+      files,
+      version: 1,
+      proposalUnavailable: true,
+    });
+    expect(saved.body.data.pendingProposal).toBeUndefined();
+    expect(
+      (await request(tenant, principal, url + "/revisions/1")).body.data.files,
+    ).toEqual(files);
+  });
+
+  it("pages through long histories and isolates a damaged chain at the next checkpoint", async () => {
+    const project = "1c070b0c-703f-4bd0-9bd5-6e75b458da66";
+    const url = "/api/plugin-projects/" + project;
+    const put = (body: unknown) => request(tenant, principal, url, "PUT", body);
+    const get = (suffix = "") => request(tenant, principal, url + suffix);
+    const source = (version: number) => ({
+      ...files,
+      "preview.json": JSON.stringify({ currentVersion: version }),
+      "entry.tsx": files["entry.tsx"].repeat(8),
+    });
+    expect(
+      (await put({ files: source(1), history: [], version: 0 })).status,
+    ).toBe(200);
+    const total = 35;
+    for (let version = 1; version < total; version++) {
+      const patch = await createDraftPatch(
+        source(version),
+        source(version + 1),
+      );
+      const result = await put({ patch, history: [], version });
+      expect(result.status).toBe(200);
+      expect(result.body.data.version).toBe(version + 1);
+    }
+    const first = (await get("/revisions")).body;
+    const last = (await get("/revisions?before=" + first.nextBefore)).body;
+    expect(first.data).toHaveLength(30);
+    expect(last.data).toHaveLength(5);
+    expect(last.nextBefore).toBeNull();
+    const all = [...first.data, ...last.data];
+    expect(all.map((row) => row.version)).toEqual(
+      Array.from({ length: total }, (_, index) => total - index),
+    );
+    expect(all.every((row) => !("files" in row) && !("payload" in row))).toBe(
+      true,
+    );
+    expect(
+      all.filter((row) => row.kind === "base").map((row) => row.version),
+    ).toEqual([22, 1]);
+    expect(all.at(-1).bytes).toBeLessThan(
+      byteLength(JSON.stringify(source(1))) / 2,
+    );
+    for (const version of [1, 2, 21, 22, 23, total])
+      expect((await get("/revisions/" + version)).body.data.files).toEqual(
+        source(version),
+      );
+    await platform.env.DB.prepare(
+      "UPDATE plugin_project_revisions SET payload=? WHERE tenant_id=? AND principal_id=? AND project_id=? AND version=10",
+    )
+      .bind("{}", tenant, principal, project)
+      .run();
+    expect((await get("/revisions/21")).status).toBe(409);
+    expect(
+      (
+        await put({
+          files: source(21),
+          history: [],
+          version: total,
+          restoreVersion: 21,
+        })
+      ).status,
+    ).toBe(409);
+    expect((await get()).body.data.files).toEqual(source(total));
+    expect((await get("/revisions/23")).body.data.files).toEqual(source(23));
+    expect(
+      (
+        await put({
+          files: source(2),
+          history: [],
+          version: total,
+          restoreVersion: 2,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await get("/revisions/36")).body.data.files).toEqual(source(2));
+    expect((await get("/revisions/35")).body.data.files).toEqual(source(35));
+  }, 30_000);
+
+  it("checkpoints after a bounded chain and when a patch is larger than its base", async () => {
+    let current = files;
+    let row = await makeRevision(current, 1, "now", "initial", null);
+    for (let version = 2; version <= MAX_DIFF_DEPTH + 2; version++) {
+      const next = { ...current, "preview.json": JSON.stringify({ version }) };
+      const nextRow = await makeRevision(next, version, "now", "edit", null, {
+        row,
+        files: current,
+      });
+      expect(nextRow.depth).toBe(
+        version <= MAX_DIFF_DEPTH + 1 ? version - 1 : 0,
+      );
+      current = next;
+      row = nextRow;
+    }
+    const tiny = {
+      "entry.tsx": "",
+      "savia-extension.json": "",
+      "store.json": "",
+      "preview.json": "",
+    };
+    const tinyRow = await makeRevision(tiny, 1, "now", "initial", null);
+    const next = await makeRevision(
+      { ...tiny, "preview.json": "x" },
+      2,
+      "now",
+      "edit",
+      null,
+      { row: tinyRow, files: tiny },
+    );
+    expect(next.kind).toBe("base");
+    const largeChain = await makeRevision(
+      { ...files, "preview.json": "changed" },
+      3,
+      "now",
+      "edit",
+      null,
+      { row: { version: 2, depth: 1, diffBytes: 1_799_999 }, files },
+    );
+    expect(largeChain.kind).toBe("base");
   });
 });

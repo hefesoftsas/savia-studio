@@ -22,11 +22,96 @@ export const pluginAuthoringFilesSchema = z
 
 export type PluginAuthoringFiles = z.infer<typeof pluginAuthoringFilesSchema>;
 
+// Retained source paths use the same canonical workspace-relative convention
+// as plugin projects. Binary assets cannot be edited through the Runner.
+export const pluginRunnerEditPathSchema = z
+  .string()
+  .max(240)
+  .refine((path) => {
+    if (path === "entry.tsx") return true;
+    if (!path.startsWith("src/")) return false;
+    const source = path.slice(4);
+    return (
+      !/[\u0000-\u001f\u007f?#]/.test(source) &&
+      /\.(?:tsx?|jsx?|css|json|svg)$/.test(source) &&
+      source
+        .split("/")
+        .every(
+          (part) =>
+            !!part &&
+            part !== "." &&
+            part !== ".." &&
+            !/[\\:]/.test(part) &&
+            !["__proto__", "prototype", "constructor"].includes(
+              part.replace(/\.[^.]*$/, ""),
+            ),
+        )
+    );
+  }, "Expected a canonical editable plugin source path");
+
+export const pluginRunnerEditSchema = z
+  .object({
+    path: pluginRunnerEditPathSchema,
+    repairPreview: z.literal(true).optional(),
+    selection: z
+      .object({
+        tag: z.string().regex(/^[A-Za-z][A-Za-z0-9._-]{0,63}$/),
+        line: z.number().int().min(1).max(100000),
+        property: z
+          .string()
+          .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+          .optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type PluginRunnerEdit = z.infer<typeof pluginRunnerEditSchema>;
+
 const reservedFixtureKeys = new Set(["__proto__", "prototype", "constructor"]);
 const fixtureIdentifierSchema = z
   .string()
   .max(120)
   .refine((key) => !reservedFixtureKeys.has(key));
+
+const previewTestIdSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
+export const pluginPreviewStepSchema = z.discriminatedUnion("action", [
+  z
+    .object({ action: z.literal("click"), testId: previewTestIdSchema })
+    .strict(),
+  z
+    .object({
+      action: z.literal("fill"),
+      testId: previewTestIdSchema,
+      value: z.string().max(160),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("expectText"),
+      testId: previewTestIdSchema,
+      text: z.string().trim().min(1).max(160),
+    })
+    .strict(),
+]);
+export const pluginPreviewChecksSchema = z
+  .array(
+    z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        steps: z.array(pluginPreviewStepSchema).min(1).max(8),
+      })
+      .strict(),
+  )
+  .max(8)
+  .refine(
+    (checks) =>
+      checks.reduce((total, check) => total + check.steps.length, 0) <= 32,
+    {
+      message: "Preview checks may contain at most 32 steps in total",
+    },
+  );
+export type PluginPreviewChecks = z.infer<typeof pluginPreviewChecksSchema>;
 
 const previewFixtureSchema = z
   .object({
@@ -35,6 +120,7 @@ const previewFixtureSchema = z
       z.array(z.record(fixtureIdentifierSchema, z.unknown())).max(200),
     ),
     settings: z.record(fixtureIdentifierSchema, z.unknown()),
+    checks: pluginPreviewChecksSchema.optional(),
   })
   .strict()
   .superRefine((fixture, context) => {
@@ -73,9 +159,17 @@ export const pluginAuthoringRequestSchema = z
     history: z.array(historyEntrySchema).max(10).optional(),
     diagnostics: z.string().max(12_000).optional(),
     provider: z.enum(["openrouter", "companion-runner"]).optional(),
+    runnerEdit: pluginRunnerEditSchema.optional(),
   })
   .strict()
   .superRefine((request, context) => {
+    if (request.runnerEdit && request.provider !== "companion-runner") {
+      context.addIssue({
+        code: "custom",
+        path: ["runnerEdit"],
+        message: "Runner edits require the Companion Runner provider",
+      });
+    }
     const totalBytes = new TextEncoder().encode(
       JSON.stringify({
         prompt: request.prompt,

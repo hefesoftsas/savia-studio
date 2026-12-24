@@ -767,17 +767,6 @@ p.plugin-ide-usage {
     align-items: center;
   }
 }
-@container (max-width: 480px) {
-  .plugin-ide-navigation button {
-    flex: 1;
-    flex-direction: column;
-    gap: 3px;
-    padding: 6px 4px;
-    font-size: 11px;
-    line-height: 1.2;
-  }
-}
-
 .plugin-vscode-editor {
   width: 100%;
   height: 100%;
@@ -1123,4 +1112,231 @@ p.plugin-ide-usage {
 
 .plugin-vscode-editor[hidden] {
   display: none;
+}
+
+/* History shares the explorer pane. Only the selected source is fetched. */
+.plugin-revision-panel {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.plugin-revision-panel .plugin-ide-panel-title {
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  position: sticky;
+  top: 0;
+  background: var(--ide-soft);
+  z-index: 1;
+}
+.plugin-revision-panel .plugin-ide-panel-title button,
+.plugin-revision-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  min-height: 32px;
+}
+.plugin-revision-panel > p,
+.plugin-revision-more {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.plugin-revision-panel ol {
+  padding: 0;
+  list-style: none;
+}
+.plugin-revision-panel li > button {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 12px;
+  border-bottom: 1px solid var(--ide-line);
+  text-align: left;
+  font-size: 12px;
+}
+.plugin-revision-panel li > button:hover,
+.plugin-revision-panel .plugin-ide-panel-title button:hover {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+.plugin-revision-panel li > button > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.plugin-revision-panel li small {
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+.plugin-revision-filename,
+.plugin-revision-panel time {
+  color: var(--ide-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.plugin-revision-filename {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.plugin-revision-details,
+.plugin-revision-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plugin-revision-details {
+  padding: 12px;
+  font-size: 12px;
+}
+.plugin-revision-details p {
+  color: var(--ide-secondary);
+  line-height: 1.5;
+}
+.plugin-revision-details time {
+  display: block;
+  margin-top: -6px;
+}
+.plugin-revision-details h4 {
+  font-weight: 600;
+}
+.plugin-revision-details h4:not(:first-child) {
+  margin-top: 12px;
+}
+.plugin-revision-details button {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  padding: 6px;
+  font-size: 12px;
+}
+.plugin-revision-export {
+  border-block: 1px solid var(--ide-line);
+  padding: 6px 0;
+}
+.plugin-revision-export summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-weight: 500;
+}
+.plugin-revision-export button {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: start;
+}
+.plugin-revision-details .plugin-ide-change-file {
+  border-top: 1px solid var(--ide-line);
+  padding-inline: 0;
+}
+.plugin-revision-details .plugin-ide-change-file > span:first-of-type {
+  overflow-wrap: anywhere;
+}
+.plugin-ide-preview-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ide-line);
+  font-size: 12px;
+  background: var(--ide-soft);
+}
+.plugin-ide-preview-target span {
+  font-weight: 600;
+  margin-inline-end: auto;
+}
+.plugin-ide-preview-target button {
+  color: var(--primary);
+  padding-block: 4px;
+  font-weight: 500;
+}
+.plugin-ide-preview-target button:hover,
+.plugin-revision-more:hover {
+  text-decoration: underline;
+}
+.plugin-ide-compose-tools {
+  flex-wrap: wrap;
+}
+.plugin-ide-compose-tools > span {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-ide-compose-tools label {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-ide-compose-tools select {
+  width: 100%;
+  min-height: 30px;
+}
+.plugin-ide-navigation {
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.plugin-ide-navigation button {
+  white-space: nowrap;
+}
+@container (max-width: 680px) {
+  .plugin-ide-navigation {
+    padding-inline: 0;
+  }
+  .plugin-ide-navigation button {
+    min-width: 44px;
+    min-height: 44px;
+    flex: 1 0 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .plugin-revision-details button,
+  .plugin-revision-more,
+  .plugin-revision-panel .plugin-ide-panel-title button,
+  .plugin-ide-preview-target button,
+  .plugin-ide-proposal-actions button {
+    min-height: 44px;
+  }
+}
+@container (max-width: 470px) {
+  .plugin-ide-header {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .plugin-ide-actions {
+    margin-left: auto;
+  }
+  .plugin-ide-preview-target {
+    padding-bottom: 0;
+    gap: 0 16px;
+  }
+  .plugin-ide-preview-target span {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 395px) {
+  .plugin-ide-navigation button:nth-child(-n + 3) span {
+    display: none;
+  }
+  .plugin-ide-navigation button:nth-child(-n + 3) {
+    flex: 0 0 44px;
+  }
+  .plugin-ide-navigation button:nth-child(3) {
+    border-inline-end: 1px solid var(--ide-line);
+  }
+}
+@container (max-width: 382px) {
+  .plugin-ide-navigation button span {
+    display: none;
+  }
+  .plugin-ide-navigation button,
+  .plugin-ide-navigation button:nth-child(-n + 3) {
+    flex: 1;
+    min-width: 0;
+  }
 }

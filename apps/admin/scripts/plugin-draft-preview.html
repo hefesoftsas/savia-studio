@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Comparar borradores · Savia</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #182a27;
+        background: #f5f7f7;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        margin: auto;
+        max-width: 1500px;
+        padding: 20px 3vw;
+      }
+      header,
+      nav,
+      footer {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px 14px;
+      }
+      header {
+        justify-content: space-between;
+        margin-bottom: 18px;
+      }
+      h1 {
+        font-weight: 650;
+        line-height: 1.25;
+        letter-spacing: -0.04em;
+        font-size: 22px;
+        margin: 0;
+      }
+      h2 {
+        font:
+          600 14px/1.5 ui-monospace,
+          monospace;
+        margin: 0 0 6px;
+        overflow-wrap: anywhere;
+      }
+      .meta,
+      footer,
+      #status {
+        font-size: 13px;
+        color: #4d6561;
+      }
+      button {
+        appearance: none;
+        padding: 10px 15px;
+        border: 1px solid #cddad7;
+        border-radius: 8px;
+        font: 600 13px system-ui;
+        background: #fff;
+        color: #25423a;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        border-color: #0a664e;
+        background: #0a664e;
+        color: #fff;
+      }
+      button:hover {
+        box-shadow: 0 0 0 2px #a9ccbf;
+      }
+      button:focus-visible {
+        outline: 3px solid #ad7636;
+        outline-offset: 3px;
+      }
+      nav {
+        gap: 7px;
+        margin-bottom: 12px;
+      }
+      #status {
+        margin-left: auto;
+      }
+      #status[data-error="true"] {
+        color: #9b291f;
+      }
+      #surface {
+        border: 1px solid #d8e1df;
+        background: white;
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      iframe {
+        border: 0;
+        width: 100%;
+        height: max(460px, calc(100dvh - 188px));
+        display: block;
+      }
+      #details {
+        min-height: 300px;
+        padding: 20px;
+        overflow-wrap: anywhere;
+      }
+      article + article {
+        margin-top: 24px;
+      }
+      pre {
+        font:
+          13px/1.6 ui-monospace,
+          monospace;
+        padding: 10px 13px;
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .removed {
+        background: #fef0ef;
+        color: #8d2921;
+      }
+      .added {
+        background: #e6f6ef;
+        color: #105e41;
+      }
+      .line {
+        margin: 15px 0 4px;
+        color: #526b66;
+        font-size: 12px;
+      }
+      footer {
+        justify-content: space-between;
+        padding: 11px 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 620px) {
+        main {
+          padding: 14px 10px;
+        }
+        button {
+          padding: 10px 12px;
+          min-height: 44px;
+        }
+        h1 {
+          font-size: 19px;
+        }
+        #status {
+          width: 100%;
+          margin: 4px 0 0;
+        }
+        iframe {
+          height: max(400px, calc(100dvh - 262px));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Savia · Comparar borradores</h1>
+        <span class="meta" id="sizes"></span>
+      </header>
+      <nav aria-label="Revisión">
+        <button data-view="0" aria-pressed="false">Antes</button>
+        <button data-view="1" aria-pressed="true">Con el cambio</button>
+        <button data-view="2" aria-pressed="false">Ver diff</button>
+        <span id="status" role="status">Preparando vista previa…</span>
+      </nav>
+      <div id="surface"><div id="details"></div></div>
+      <footer>
+        <span
+          >Prueba local con datos simulados. Al cambiar de vista se reinician
+          los datos.</span
+        >
+        <button id="restart">Reiniciar prueba</button>
+      </footer>
+    </main>
+    <script>
+      (async () => {
+        const get = (id) => document.getElementById(id);
+        const controls = document.querySelectorAll("button[data-view]");
+        const details = get("details");
+        const restart = get("restart");
+        function status(text, error = false) {
+          get("status").textContent = text;
+          get("status").dataset.error = String(error);
+        }
+        function add(parent, tag, value, className = "") {
+          const element = document.createElement(tag);
+          element.textContent = value;
+          element.className = className;
+          parent.append(element);
+          return element;
+        }
+        try {
+          const bytes = Uint8Array.from(atob("__SAVIA_DATA__"), (c) =>
+            c.charCodeAt(0),
+          );
+          const data = await new Response(
+            new Blob([bytes])
+              .stream()
+              .pipeThrough(new DecompressionStream("gzip")),
+          ).json();
+          if (data.common)
+            data.frames[1].html =
+              data.frames[0].html.slice(0, data.common) + data.frames[1].html;
+          const size = (n) => n.toLocaleString("es-CO") + " bytes";
+          get("sizes").textContent =
+            "Proyecto " +
+            size(data.sizes.project) +
+            " · Parche " +
+            size(data.sizes.patch);
+          let frame, timer, selected;
+          function show(index) {
+            clearTimeout(timer);
+            frame?.remove();
+            frame = null;
+            selected = index;
+            details.hidden = false;
+            details.replaceChildren();
+            for (const button of controls)
+              button.setAttribute(
+                "aria-pressed",
+                String(Number(button.dataset.view) === index),
+              );
+            restart.hidden = index === 2;
+            if (index === 2) {
+              status(
+                data.edits.length === 1
+                  ? "1 archivo"
+                  : data.edits.length + " archivos",
+              );
+              if (!data.edits.length)
+                add(details, "p", "Los dos borradores son idénticos.");
+              for (const edit of data.edits) {
+                const article = add(details, "article", "");
+                add(article, "h2", edit.file);
+                add(article, "span", edit.kind, "meta");
+                for (const line of edit.lines) {
+                  add(
+                    article,
+                    "div",
+                    "Línea " + line.line + " del original · fragmento",
+                    "line",
+                  );
+                  if (line.before)
+                    add(article, "pre", "− " + line.before, "removed");
+                  if (line.after)
+                    add(article, "pre", "+ " + line.after, "added");
+                }
+              }
+              return;
+            }
+            const source = data.frames[index];
+            if (source.error) {
+              status("Error de compilación", true);
+              add(details, "pre", source.error, "removed");
+              return;
+            }
+            status("Iniciando prueba…");
+            details.hidden = true;
+            frame = document.createElement("iframe");
+            frame.setAttribute("sandbox", "allow-scripts");
+            frame.title =
+              index === 0 ? "Borrador original" : "Borrador reconstruido";
+            frame.srcdoc = source.html;
+            get("surface").append(frame);
+            timer = setTimeout(() => {
+              frame?.remove();
+              frame = null;
+              status(
+                "La vista no respondió en 15 segundos. Puedes reiniciar la prueba.",
+                true,
+              );
+            }, 15000);
+          }
+          window.addEventListener("message", (event) => {
+            if (
+              !frame ||
+              event.source !== frame.contentWindow ||
+              event.data?.type !== "savia-plugin-ide" ||
+              event.data.session !== data.frames[selected].session
+            )
+              return;
+            if (event.data.kind === "error") {
+              clearTimeout(timer);
+              status(
+                "Error del plugin · " +
+                  String(event.data.message).slice(0, 240),
+                true,
+              );
+            } else if (
+              event.data.kind === "ready" &&
+              get("status").dataset.error !== "true"
+            ) {
+              clearTimeout(timer);
+              status(
+                selected === 0
+                  ? "Original listo"
+                  : "Parche verificado · Vista lista",
+              );
+            }
+          });
+          for (const button of controls)
+            button.onclick = () => show(Number(button.dataset.view));
+          restart.onclick = () => show(selected);
+          show(1);
+        } catch {
+          status(
+            "No se pudo abrir la comparación. Usa un navegador con descompresión gzip.",
+            true,
+          );
+        }
+      })();
+    </script>
+  </body>
+</html>

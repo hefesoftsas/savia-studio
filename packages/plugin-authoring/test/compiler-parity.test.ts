@@ -63,6 +63,7 @@ describe("shared browser and native authoring compiler", () => {
     expect((await compileAuthoringProject(files, bundles)).fixtures).toEqual({
       collections: {},
       settings: {},
+      checks: JSON.parse(files["preview.json"]).checks,
     });
     expect((await packageAuthoringProject(files, bundles)).zipBytes).toEqual(
       native.zipBytes,

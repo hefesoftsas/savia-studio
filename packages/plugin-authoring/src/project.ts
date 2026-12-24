@@ -7,7 +7,10 @@ import {
   type PluginStoreManifest,
   type StoreJson,
 } from "@savia/studio-shared/plugin-store";
-import { pluginAuthoringPreviewSchema } from "@savia/studio-shared/plugin-authoring";
+import {
+  pluginAuthoringPreviewSchema,
+  type PluginPreviewChecks,
+} from "@savia/studio-shared/plugin-authoring";
 import {
   pluginProjectFilesSchema,
   PLUGIN_PROJECT_MAX_BYTES as MAX_PROJECT_BYTES,
@@ -26,6 +29,7 @@ export type IdeFiles = {
 export type PluginIdeFixtures = {
   collections: Record<string, Record<string, unknown>[]>;
   settings: Record<string, unknown>;
+  checks?: PluginPreviewChecks;
 };
 
 const projectFileNames = [
@@ -79,6 +83,7 @@ function parseFixtures(text: string): PluginIdeFixtures {
   return {
     collections,
     settings: candidate.settings as Record<string, unknown>,
+    ...(candidate.checks ? { checks: candidate.checks } : {}),
   };
 }
 
@@ -121,10 +126,31 @@ export function createPluginProject(): IdeFiles {
     screens: [],
   };
   return {
-    "entry.tsx": `export function render(element: HTMLElement, savia: any) {\n  const root = createRoot(element);\n  let count = 0;\n\n  function Counter() {\n    const [value, setValue] = React.useState(count);\n    return (\n      <section style={{ padding: 20 }}>\n        <h2>Savia plugin</h2>\n        <p>Counter: {value}</p>\n        <button onClick={() => { count += 1; setValue(count); }}>Add one</button>\n      </section>\n    );\n  }\n\n  root.render(<Counter />);\n  return () => root.unmount();\n}\n`,
+    "entry.tsx": `export function render(element: HTMLElement, savia: any) {\n  const root = createRoot(element);\n  let count = 0;\n\n  function Counter() {\n    const [value, setValue] = React.useState(count);\n    return (\n      <section style={{ padding: 20 }}>\n        <h2>Savia plugin</h2>\n        <p data-testid="counter-value">Counter: {value}</p>\n        <button data-testid="counter-add" onClick={() => { count += 1; setValue(count); }}>Add one</button>\n      </section>\n    );\n  }\n\n  root.render(<Counter />);\n  return () => root.unmount();\n}\n`,
     "savia-extension.json": json(manifest),
     "store.json": json(store),
-    "preview.json": json({ collections: {}, settings: {} }),
+    "preview.json": json({
+      collections: {},
+      settings: {},
+      checks: [
+        {
+          name: "Increment counter",
+          steps: [
+            {
+              action: "expectText",
+              testId: "counter-value",
+              text: "Counter: 0",
+            },
+            { action: "click", testId: "counter-add" },
+            {
+              action: "expectText",
+              testId: "counter-value",
+              text: "Counter: 1",
+            },
+          ],
+        },
+      ],
+    }),
   };
 }
 
