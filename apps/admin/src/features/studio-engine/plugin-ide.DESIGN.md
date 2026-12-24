@@ -4,20 +4,53 @@ Mode: Operate. This surface replaces the embedded store authoring form with a
 workspace for writing, reviewing and running a Savia plugin. It extends the shared
 Savia theme; it does not change the surrounding Studio/CRM design system.
 
-The first viewport opens code and a hierarchical file explorer. The assistant
-conversation opens on demand. The user's work fills the available area. Project actions
+Standard projects open code and a hierarchical file explorer. **Create with
+Runner** opens the conversation with Runner selected. Reopening a saved
+proposal also opens the conversation. The user's work fills the available area. Project actions
 sit in a compact toolbar; save state belongs in the bottom status bar. No outer
 card, page hero or separate explanatory heading competes with the editor.
 
 Desktop uses Allotment's adjustable panes. The explorer is narrow, code receives
 remaining space, and the assistant has enough width to read responses and review
-changed files. Below 600px of available workspace width, Files, Code, Preview and
-Chat expose one area at a time. Pane switches preserve mounted editors and preview.
+changed files. History reuses the explorer pane. Below 720px of available
+workspace width, navigation exposes one area at a time. Pane switches preserve mounted editors and preview.
 
 The assistant reads as a conversation: user request, pending state, assistant
 answer, proposed files and apply/discard. The composer stays at the bottom and
 supports Enter to send and Shift+Enter for new lines. Proposed files open an inline
-Monaco diff; no generated code is applied silently.
+Monaco diff. Runner compiles and previews a successful proposal in the
+center pane. The author chooses whether to apply it. A status strip identifies
+an unaccepted proposal or a historical preview and offers a way back to the
+draft. On narrow screens it also links back to the relevant panel.
+
+**Visual** opens the preview with a text inspector. Keep one primary editor
+selected in the navigation. At wide sizes, the inspector sits next to the
+plugin. On narrow screens it moves below the preview with a scrollable field
+area and the actions in view. A native selector provides keyboard access to
+the same static fields that can be picked in the frame. Indicate the owning
+source location, the renderer when different, and the combined draft diff.
+Invalid or missing selections must leave unrelated labels untouched.
+
+Use a disposable worker for syntax analysis and a disposable annotated copy
+for selection. Keep the unmarked source and its exact ranges in Studio. The
+iframe exchanges opaque IDs, never editable paths or replacement code.
+Direct edits do not invoke a model. **Ask Runner** prepares the location in
+the composer and waits for an explicit send. **Try changes** leaves selection
+mode and compiles the clean proposal. The same proposal can be reviewed,
+downloaded or reopened from the server.
+
+Preview displays a compact checks summary. Expand it by default on failure.
+Run interaction checks in a second isolated frame so the interactive view
+keeps its initial state. Runner and visual proposals can be applied only
+when the clean render and configured checks have passed for the exact source.
+Reopening a proposal starts without a pass result. **Fix with Runner** names
+the failing step and preserves the original fixtures and checks.
+
+History loads summaries, then a single revision on demand. Each historical
+file opens the same inline comparison with the current draft on the left.
+Trying a version runs it in isolation. Restoration requires confirmation
+and keeps subsequent versions. The preview gate only accepts the current
+saved source. A tried proposal retains its preview when applied unchanged.
 
 Monaco is bundled from npm (never a CDN) so the editor boots offline from the
 app shell. The `entry.tsx` editor additionally offers ghost-text inline

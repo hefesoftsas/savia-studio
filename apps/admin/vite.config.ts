@@ -240,6 +240,9 @@ export default defineConfig({
   server: {
     proxy: adminServiceProxy(devApiTarget),
   },
+  // The visual selector first imports TypeScript from a worker. Discovering it
+  // after a draft opens otherwise makes Vite restart the page mid-inspection.
+  optimizeDeps: { include: ["typescript"] },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
