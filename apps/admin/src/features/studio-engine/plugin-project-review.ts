@@ -4,6 +4,7 @@ import {
   type PluginProjectFiles,
 } from "@savia/studio-shared/plugin-projects";
 import {
+  assertPluginPreviewChecksAppended,
   pluginAuthoringFilesSchema,
   pluginRunnerEditPathSchema,
   pluginRunnerEditSchema,
@@ -82,8 +83,40 @@ export function mergeAuthoringResult(
   base: PluginProjectFiles,
   generated: PluginAuthoringFiles,
   path?: string,
+  generateChecks?: boolean,
+  testTargets?: PluginRunnerEdit["testTargets"],
 ): PluginProjectFiles {
   const archive = base["original-source.json"];
+  if (generateChecks) {
+    let originalEntry = base["entry.tsx"];
+    if (archive) {
+      const modules = parsePluginOriginalSourceFiles(archive);
+      const name = path?.slice(4);
+      if (
+        !path?.startsWith("src/") ||
+        !pluginRunnerEditPathSchema.safeParse(path).success ||
+        !name ||
+        !Object.hasOwn(modules, name)
+      )
+        throw new Error("The source module is no longer available.");
+      originalEntry = modules[name];
+    }
+    if (
+      generated["entry.tsx"] !== originalEntry ||
+      generated["store.json"] !== base["store.json"] ||
+      generated["savia-extension.json"] !== base["savia-extension.json"]
+    )
+      throw new Error("Generated checks changed files outside preview.json.");
+    assertPluginPreviewChecksAppended(
+      base["preview.json"],
+      generated["preview.json"],
+      testTargets,
+    );
+    return pluginProjectFilesSchema.parse({
+      ...base,
+      "preview.json": generated["preview.json"],
+    });
+  }
   if (!archive) return generated;
   const modules = parsePluginOriginalSourceFiles(archive);
   const name = path?.slice(4);

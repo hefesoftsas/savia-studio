@@ -1562,3 +1562,74 @@ it("keeps saved source accessible when a stored proposal belongs to another base
   );
   expect(writes).toEqual([]);
 });
+
+it("imports a Studio project as a private fork with its own identity and a clean history", async () => {
+  const requests: { path: string; body: Record<string, unknown> }[] = [];
+  const published = vi.fn();
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 1,
+    pluginTransport: async (path, init) => {
+      if (path === "/api/plugin-store/registry")
+        return Response.json({ canPublish: false });
+      if (path === "/api/plugin-projects" || path === "/api/plugin-store")
+        return Response.json({ data: [] });
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        requests.push({ path, body });
+        return Response.json({
+          data: {
+            ...body,
+            id: path.split("/").at(-1),
+            version: 1,
+            updatedAt: "today",
+          },
+        });
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+  });
+  const { container } = render(
+    <Workspace tenantId={1} onClose={() => {}} onPublished={published} />,
+  );
+  const load = await screen.findByRole("button", {
+    name: "Importar copia privada",
+  });
+  await waitFor(() => expect(load).toBeEnabled());
+  const input = container.querySelector("input[type=file]")!;
+  const upload = async (text: string, size = text.length) => {
+    fireEvent.change(input, {
+      target: { files: [{ size, text: async () => text }] },
+    });
+  };
+  await upload('{"files":{}}');
+  expect(await screen.findByText(/Elige un proyecto JSON/)).toBeInTheDocument();
+  await upload("{}", 6 * 1024 * 1024);
+  expect(await screen.findByText(/supera los 5 MB/)).toBeInTheDocument();
+  expect(requests).toHaveLength(0);
+  const manifest = { id: "custom.source", version: "3.2.1", label: "Tasks" };
+  await upload(
+    JSON.stringify({
+      format: "savia.plugin-ide-project",
+      formatVersion: 1,
+      files: { ...files, "savia-extension.json": JSON.stringify(manifest) },
+    }),
+  );
+  expect(await screen.findByLabelText("source")).toHaveValue("original");
+  expect(requests).toHaveLength(1);
+  expect(requests[0].path).toMatch(/^\/api\/plugin-projects\/[a-f0-9-]+$/);
+  const body = requests[0].body;
+  expect(body).toMatchObject({
+    provider: "companion-runner",
+    version: 0,
+    history: [],
+  });
+  expect(
+    JSON.parse((body.files as typeof files)["savia-extension.json"]),
+  ).toMatchObject({
+    id: expect.stringMatching(/^custom\.copy-/),
+    label: "Tasks",
+    version: "1.0.0",
+  });
+  expect(published).not.toHaveBeenCalled();
+});

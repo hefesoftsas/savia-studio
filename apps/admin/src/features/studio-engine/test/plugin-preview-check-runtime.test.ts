@@ -29,6 +29,35 @@ function harness(html: string) {
 }
 
 describe("preview check harness", () => {
+  it("counts visible direct data rows after filtering, excluding nested tables", async () => {
+    const { dom, api, root } = harness(
+      '<button data-testid="open">Open</button><table data-testid="tasks"><thead><tr><th>Task</th></tr></thead><tbody><tr><td>One<table><tbody><tr><td>Nested</td></tr></tbody></table></td></tr><tr><td>Two</td></tr><tr hidden><td>Hidden</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table>',
+    );
+    root.querySelector("button")!.addEventListener("click", () => {
+      root.querySelector("tbody > tr:nth-child(2)")!.setAttribute("hidden", "");
+    });
+    const report = vi.fn();
+    await expect(
+      api.previewRunChecks(
+        root,
+        [
+          {
+            name: "Open tasks",
+            steps: [
+              { action: "expectRowCount", testId: "tasks", count: 2 },
+              { action: "click", testId: "open" },
+              { action: "expectRowCount", testId: "tasks", count: 1 },
+            ],
+          },
+        ],
+        () => true,
+        report,
+      ),
+    ).resolves.toBe(true);
+    expect(report).toHaveBeenCalledWith(1, true);
+    dom.window.close();
+  });
+
   it("runs visible interactions and waits for updated text", async () => {
     const { dom, api, root } = harness(
       '<p data-testid="value">Counter: 0</p><button data-testid="add">Add</button>',
