@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { decodeBrandIcon } from "../src/features/studio-engine/compact-brand-icon";
+import { decodeBrandIcon } from "../src/features/studio-engine/brand-icon-payload";
 import {
   packBrandIcon,
   unpackBrandIcon,
@@ -11,6 +11,7 @@ import { expect, it } from "vitest";
 import {
   compactBrandIcons,
   compactBrandIconVariants,
+  encodeBrandIcon,
   expandBrandIconVariants,
   extractBrandIconVariants,
 } from "./compact-brand-icons";
@@ -18,80 +19,85 @@ import {
 const require = createRequire(import.meta.url);
 const catalogDirectory = join(dirname(require.resolve("@thesvg/react")), "");
 
-it("round-trips every installed icon variant without changing SVG data", () => {
-  const files = readdirSync(catalogDirectory).filter(
-    (file) =>
-      file.endsWith(".js") && file !== "index.js" && file !== "types.js",
-  );
-  expect(files.length).toBeGreaterThan(6_000);
-  const plugin = compactBrandIcons(
-    resolve("src/features/studio-engine/compact-brand-icon.ts"),
-  );
-  let sourceBytes = 0;
-  let compactBytes = 0;
-  let catalogBytes = 0;
+const files = readdirSync(catalogDirectory).filter(
+  (file) => file.endsWith(".js") && file !== "index.js" && file !== "types.js",
+);
+const batchSize = 1000;
+const offsets = Array.from(
+  { length: Math.ceil(files.length / batchSize) },
+  (_, i) => i * batchSize,
+);
 
-  for (const file of files) {
-    const source = readFileSync(join(catalogDirectory, file), "utf8");
-    sourceBytes += Buffer.byteLength(source);
-    const variants = extractBrandIconVariants(source);
-    const config = {
-      ...compactBrandIconVariants(variants),
-      namespaceIds: source.includes("function _ns(props, p)"),
-    };
-    const restored = unpackBrandIcon(
-      JSON.parse(JSON.stringify(packBrandIcon(config))),
-    );
-    expect(restored.namespaceIds).toBe(config.namespaceIds);
-    expect(expandBrandIconVariants(restored)).toEqual(variants);
-    const transformed = plugin.transform?.call(
-      {} as never,
-      source,
-      join(catalogDirectory, file),
-    );
-    const code =
-      typeof transformed === "string" ? transformed : transformed?.code;
-    expect(code, file).toBeTruthy();
-    compactBytes += Buffer.byteLength(code ?? "");
-    const lazy = plugin.transform?.call(
-      {} as never,
-      source,
-      join(catalogDirectory, file) + "?savia-configurable-brand",
-    );
-    const catalogCode = typeof lazy === "string" ? lazy : lazy?.code;
-    expect(catalogCode, file).toBeTruthy();
-    catalogBytes += Buffer.byteLength(catalogCode ?? "");
-  }
-  expect(compactBytes).toBeLessThan(sourceBytes);
-  expect(catalogBytes).toBeLessThan(compactBytes - 6_500_000);
+it("finds the complete installed brand catalog", () => {
+  expect(files.length).toBeGreaterThan(6_000);
 });
 
-it("decodes large lazy icons without delaying direct imports", async () => {
-  const plugin = compactBrandIcons();
-  const variants = {
-    default: {
-      childNodes: [
-        { type: "title", props: {}, children: ["Información · 日本語"] },
-        { type: "path", props: { d: "M0 0 L1 1 ".repeat(200) }, children: [] },
-      ],
-    },
-  };
-  const source = `const _variants = ${JSON.stringify(variants)};\n\nExample.displayName = 'Example';`;
-  const transform = (query: string) => {
-    const result = plugin.transform?.call(
-      {} as never,
-      source,
-      "/repo/node_modules/@thesvg/react/dist/example.js" + query,
+it.each(offsets)(
+  "round-trips every SVG variant from catalog offset %i",
+  (offset) => {
+    const plugin = compactBrandIcons(
+      resolve("src/features/studio-engine/compact-brand-icon.ts"),
     );
-    return typeof result === "string" ? result : result?.code;
-  };
-  const encoded = transform("?savia-configurable-brand")?.match(
-    /await decodeBrandIcon\("([^"]+)"\)/,
-  )?.[1];
-  expect(encoded).toBeTruthy();
-  const config = unpackBrandIcon(await decodeBrandIcon(encoded!));
-  expect(expandBrandIconVariants(config)).toEqual(variants);
-  expect(transform("")).not.toContain("await");
+    let sourceBytes = 0;
+    let compactBytes = 0;
+
+    for (const file of files.slice(offset, offset + batchSize)) {
+      const source = readFileSync(join(catalogDirectory, file), "utf8");
+      sourceBytes += Buffer.byteLength(source);
+      const variants = extractBrandIconVariants(source);
+      const config = {
+        ...compactBrandIconVariants(variants),
+        namespaceIds: source.includes("function _ns(props, p)"),
+      };
+      const packed = packBrandIcon(config);
+      const payload = encodeBrandIcon(packed);
+      const restored = unpackBrandIcon(
+        typeof payload === "string"
+          ? decodeBrandIcon(payload)
+          : JSON.parse(JSON.stringify(payload)),
+      );
+      expect(restored.namespaceIds).toBe(config.namespaceIds);
+      expect(expandBrandIconVariants(restored)).toEqual(variants);
+      const transformed = plugin.transform?.call(
+        {} as never,
+        source,
+        join(catalogDirectory, file),
+      );
+      const code =
+        typeof transformed === "string" ? transformed : transformed?.code;
+      expect(code, file).toBeTruthy();
+      if (typeof payload === "string") {
+        expect(code).toContain(`decodeBrandIcon(${JSON.stringify(payload)})`);
+      } else {
+        expect(code).not.toContain("decodeBrandIcon");
+      }
+      compactBytes += Buffer.byteLength(code ?? "");
+    }
+    expect(compactBytes).toBeLessThan(sourceBytes);
+  },
+);
+
+it("round-trips long non-ASCII text while leaving small icons literal", () => {
+  const icon = (text: string) =>
+    packBrandIcon({
+      ...compactBrandIconVariants({ default: { childNodes: [text] } }),
+      namespaceIds: false,
+    });
+  const small = icon("ícono");
+  expect(encodeBrandIcon(small)).toBe(small);
+  const medium = icon("M100 200 ".repeat(256));
+  expect(Buffer.byteLength(JSON.stringify(medium))).toBeLessThan(4096);
+  const encoded = encodeBrandIcon(medium);
+  expect(typeof encoded).toBe("string");
+  if (typeof encoded === "string") {
+    expect(decodeBrandIcon(encoded)).toEqual(medium);
+  }
+  const large = icon("Bogotá · 東京 ".repeat(1000));
+  const compressed = encodeBrandIcon(large);
+  expect(typeof compressed).toBe("string");
+  if (typeof compressed === "string") {
+    expect(decodeBrandIcon(compressed)).toEqual(large);
+  }
 });
 
 it("omits empty child lists and only trailing optional variant values", () => {

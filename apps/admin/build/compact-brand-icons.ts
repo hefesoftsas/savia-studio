@@ -1,7 +1,7 @@
 import { packBrandIcon } from "../src/features/studio-engine/compact-brand-icon-data.ts";
 import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { deflateRawSync } from "node:zlib";
 
 export type BrandIconNode = {
   type: string;
@@ -175,6 +175,23 @@ export function extractBrandIconVariants(source: string): BrandIconVariants {
   return parsed as BrandIconVariants;
 }
 
+const decoderPath = fileURLToPath(
+  new URL(
+    "../src/features/studio-engine/brand-icon-payload.ts",
+    import.meta.url,
+  ),
+);
+
+/** Keep small icons literal. Only compress generated data when it saves space. */
+export function encodeBrandIcon(packed: ReturnType<typeof packBrandIcon>) {
+  const json = JSON.stringify(packed);
+  const bytes = Buffer.byteLength(json);
+  if (bytes < 2048) return packed;
+  const encoded = deflateRawSync(json, { level: 9 }).toString("base64");
+  // Leave room for the decoder import and call in each generated module.
+  return encoded.length + 128 < bytes ? encoded : packed;
+}
+
 /** Vite transform that removes per-icon renderer duplication and interns nodes. */
 export function compactBrandIcons(
   rendererPath = fileURLToPath(
@@ -207,22 +224,21 @@ export function compactBrandIcons(
       const name = source.match(/\.displayName\s*=\s*'([^']+)'/)?.[1];
       if (!name) return null;
       const namespaceIds = source.includes("function _ns(props, p)");
-      const config = JSON.stringify(
+      const config = encodeBrandIcon(
         packBrandIcon({ ...compacted, namespaceIds }),
       );
-      // Large path strings account for most of the optional catalog. Keep
-      // each icon in its own lazy module, without a separate asset request.
-      if (id.includes("?savia-configurable-brand") && config.length >= 1536) {
-        const encoded = deflateSync(config, { level: 9 }).toString("base64");
-        if (encoded.length + 128 < config.length) {
-          return {
-            code: `import { createBrandIconComponent, decodeBrandIcon } from ${JSON.stringify(rendererPath)};\nexport default createBrandIconComponent(${JSON.stringify(name)}, await decodeBrandIcon(${JSON.stringify(encoded)}));`,
-            map: null,
-          };
-        }
+      const imports = [
+        `import { createBrandIconComponent } from ${JSON.stringify(rendererPath)};`,
+      ];
+      let data = JSON.stringify(config);
+      if (typeof config === "string") {
+        imports.push(
+          `import { decodeBrandIcon } from ${JSON.stringify(decoderPath)};`,
+        );
+        data = `decodeBrandIcon(${data})`;
       }
       return {
-        code: `import { createBrandIconComponent } from ${JSON.stringify(rendererPath)};\nexport default createBrandIconComponent(${JSON.stringify(name)}, ${config});`,
+        code: `${imports.join("\n")}\nexport default createBrandIconComponent(${JSON.stringify(name)}, ${data});`,
         map: null,
       };
     },

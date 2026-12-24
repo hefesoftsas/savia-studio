@@ -9,13 +9,14 @@ colors, nested styles, SVG overrides, fragment ID isolation and forwarded refs.
 Unknown future package formats fall back to the original module. Catalog-wide
 round-trip tests check every installed icon and variant against the source data.
 
-The configurable brand picker packs large SVG definitions with lossless
-DEFLATE when this reduces the size of the module. A selected icon uses the
-browser's decompression stream during its existing dynamic import. This does
-not add a separate network request. Directly imported provider logos and
-small icons keep their synchronous representation. The catalog size check
-includes every icon, even when an installation keeps an older workspace
-module available alongside the latest release.
+For packed SVG data of at least 2 KiB, the build compares the JSON size with
+the base64-encoded raw DEFLATE data plus space for an import and a call.
+Only modules that save space import the decoder. They restore their data once
+when loaded, before creating the React component. The catalog keeps its
+individual lazy imports and shares modules with directly imported logos.
+The full build includes Flows, the visual editor and previous immutable screen
+releases under the same 85 MB budget. Startup measurements count only the
+current release of each personal screen.
 
 Do not combine all dependencies in one catch-all vendor chunk. Optional editors,
 documentation and formatting libraries must remain behind their route imports.
