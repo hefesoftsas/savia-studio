@@ -3,6 +3,7 @@ import { MAX_RECORDING_BYTES } from "./client";
 import { WAV_HEADER_BYTES, WavEncoder } from "./wav-encoder";
 
 export const MAX_CAPTURE_SECONDS = 25 * 60;
+export const AUDIO_CHECK_SECONDS = 60;
 const VOICE_SAMPLE_RATE = 16_000;
 
 export type CapturedTake = {
@@ -15,7 +16,7 @@ export type CaptureSource = "microphone" | "tab" | "system";
 export type InputLevels = {
   microphone: number;
   shared: number;
-  warning: "silent" | "sharedSilent" | null;
+  warning: "silent" | "sharedSilent" | "microphoneSilent" | null;
 };
 
 export type MicCaptureHandle = {
@@ -25,7 +26,12 @@ export type MicCaptureHandle = {
   maximumSeconds: number;
 };
 
-type CaptureOptions = {
+export type AudioCheckHandle = {
+  cancel: () => void;
+  startRecording: () => Promise<MicCaptureHandle>;
+};
+
+export type CaptureOptions = {
   mediaDevices?: MediaDevices;
   AudioContextCtor?: typeof AudioContext;
   maxSeconds?: number;
@@ -117,77 +123,133 @@ function meter(peak: number) {
   return Math.round(Math.min(1, Math.max(0, 1 + Math.log10(peak) / 3)) * 100);
 }
 
-/** One local mono mix, with microphone-only capture as the default. */
-export async function startMicCapture({
-  maxSeconds = MAX_CAPTURE_SECONDS,
+function cancelled() {
+  return new DOMException("Capture cancelled", "AbortError");
+}
+
+/** Owns the permissions and context across the check and recording graphs. */
+class AudioSession {
+  microphone!: MediaStream;
+  shared: MediaStream | null = null;
+  onInterrupted?: () => void;
+  closed = false;
+  private failure: unknown;
+  private tracks = new Map<MediaStreamTrack, () => void>();
+  private nodes = new Set<AudioNode>();
+  private cleanups = new Set<() => void>();
+  private abort = () => this.release(cancelled());
+
+  constructor(
+    readonly context: AudioContext,
+    private signal?: AbortSignal,
+  ) {
+    signal?.addEventListener("abort", this.abort, { once: true });
+  }
+
+  assertOpen() {
+    if (this.closed) throw this.failure ?? cancelled();
+  }
+
+  // An ended track or cancellation may have closed the session while waiting
+  // for permission or a worklet. Keep that original failure for the caller.
+  fail(error: unknown): never {
+    this.release(error);
+    throw this.failure ?? cancelled();
+  }
+
+  assertLive(source: CaptureSource) {
+    this.assertOpen();
+    if (this.shared && !hasAudio(this.shared))
+      throw new CaptureError(source === "system" ? "systemAudio" : "tabAudio");
+    if (!hasAudio(this.microphone)) throw new CaptureError("unavailable");
+  }
+
+  accept(stream: MediaStream, failure: CaptureFailure) {
+    if (this.closed) {
+      for (const track of stream.getAudioTracks()) track.stop();
+      this.assertOpen();
+    }
+    for (const track of stream.getAudioTracks()) {
+      const ended = () => {
+        if (this.closed) return;
+        if (this.onInterrupted) this.onInterrupted();
+        else this.release(new CaptureError(failure));
+      };
+      this.tracks.set(track, ended);
+      track.addEventListener("ended", ended);
+    }
+    return stream;
+  }
+
+  ownNode<T extends AudioNode>(node: T): T {
+    this.nodes.add(node);
+    return node;
+  }
+
+  dropNodes(nodes: AudioNode[]) {
+    for (const node of nodes) {
+      if (!this.nodes.delete(node)) continue;
+      try {
+        node.disconnect();
+      } catch {
+        // A device or graph may already have disconnected.
+      }
+    }
+  }
+
+  addCleanup(cleanup: () => void) {
+    this.cleanups.add(cleanup);
+  }
+
+  removeCleanup(cleanup: () => void) {
+    this.cleanups.delete(cleanup);
+  }
+
+  release(failure: unknown = cancelled()) {
+    if (this.closed) return;
+    this.closed = true;
+    this.failure = failure;
+    this.onInterrupted = undefined;
+    this.signal?.removeEventListener("abort", this.abort);
+    for (const [track, ended] of this.tracks) {
+      track.removeEventListener("ended", ended);
+      track.stop();
+    }
+    this.tracks.clear();
+    for (const cleanup of this.cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // Continue releasing the other resources.
+      }
+    }
+    this.cleanups.clear();
+    this.dropNodes([...this.nodes]);
+    void this.context.close().catch(() => {});
+  }
+}
+
+async function openAudio({
   source = "microphone",
-  onTick,
-  onLevels,
-  onAutoStop,
   signal,
   mediaDevices = navigator.mediaDevices,
   AudioContextCtor = globalThis.AudioContext,
-}: CaptureOptions = {}): Promise<MicCaptureHandle> {
+}: CaptureOptions) {
   signal?.throwIfAborted();
   if (!mediaDevices?.getUserMedia || !AudioContextCtor)
     throw new CaptureError("unsupported");
   if (source !== "microphone" && !mediaDevices.getDisplayMedia)
     throw new CaptureError(source);
 
-  const context = voiceContext(AudioContextCtor);
-  const tracks: MediaStreamTrack[] = [];
-  const nodes: AudioNode[] = [];
-  let input: Awaited<ReturnType<typeof captureInput>> | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let stopped = false;
-  let paused = false;
-  const release = () => {
-    if (stopped) return;
-    stopped = true;
-    signal?.removeEventListener("abort", release);
-    clearInterval(timer);
-    for (const track of tracks) {
-      track.removeEventListener("ended", interrupted);
-      track.stop();
-    }
-    try {
-      input?.dispose();
-      for (const node of nodes) node.disconnect();
-    } catch {
-      // A partially disconnected graph must not prevent recovery of the take.
-    }
-    void context.close().catch(() => {});
-  };
-  // A permission prompt can resolve after the component or workspace is gone.
-  const accept = (stream: MediaStream) => {
-    if (stopped) {
-      for (const track of stream.getAudioTracks()) track.stop();
-      throw new DOMException("Capture cancelled", "AbortError");
-    }
-    tracks.push(...stream.getAudioTracks());
-    return stream;
-  };
-  let encoder: WavEncoder;
-  const finish = (): CapturedTake => {
-    release();
-    return {
-      blob: new Blob(encoder.parts(), { type: "audio/wav" }),
-      durationSeconds: encoder.frames / context.sampleRate,
-    };
-  };
-  function interrupted() {
-    if (stopped) return;
-    const take = finish();
-    onAutoStop?.(take, "interrupted");
-  }
-
-  signal?.addEventListener("abort", release, { once: true });
+  const session = new AudioSession(voiceContext(AudioContextCtor), signal);
   try {
-    const sharedStream =
-      source === "microphone"
-        ? null
-        : accept(await sharedAudio(mediaDevices, source));
-    const microphone = accept(
+    if (source !== "microphone") {
+      session.shared = session.accept(
+        await sharedAudio(mediaDevices, source),
+        source === "system" ? "systemAudio" : "tabAudio",
+      );
+    }
+    session.microphone = session.accept(
       await mediaDevices
         .getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true },
@@ -199,24 +261,61 @@ export async function startMicCapture({
               : "unavailable",
           );
         }),
+      "unavailable",
     );
-    if (context.state === "suspended") await context.resume();
-    signal?.throwIfAborted();
+    if (session.context.state === "suspended") await session.context.resume();
+    session.assertLive(source);
+    return session;
+  } catch (error) {
+    return session.fail(error);
+  }
+}
+
+async function record(session: AudioSession, options: CaptureOptions) {
+  const {
+    source = "microphone",
+    maxSeconds = MAX_CAPTURE_SECONDS,
+    onTick,
+    onLevels,
+    onAutoStop,
+  } = options;
+  const { context, microphone, shared } = session;
+  try {
+    session.assertLive(source);
     const sampleRate = context.sampleRate;
-    encoder = new WavEncoder(sampleRate);
+    const encoder = new WavEncoder(sampleRate);
     const maximumSeconds = Math.min(
       maxSeconds,
       Math.floor((MAX_RECORDING_BYTES - WAV_HEADER_BYTES) / (sampleRate * 2)),
     );
     const maxFrames = Math.floor(maximumSeconds * sampleRate);
+    let paused = false;
+    let recording = false;
     let lastFramesAt = performance.now();
     let lastSoundFrame = 0;
     let heardShared = false;
+    let heardMic = false;
     let elapsed = 0;
     let micPeak = 0;
     let sharedPeak = 0;
+    const finish = (): CapturedTake => {
+      session.release();
+      return {
+        blob: new Blob(encoder.parts(), { type: "audio/wav" }),
+        durationSeconds: encoder.frames / sampleRate,
+      };
+    };
+    const interrupted = () => {
+      if (session.closed) return;
+      if (!recording) {
+        session.release(new CaptureError("unavailable"));
+        return;
+      }
+      const take = finish();
+      onAutoStop?.(take, "interrupted");
+    };
     const receive = (mic: Float32Array, shared?: Float32Array) => {
-      if (stopped || paused) return;
+      if (session.closed || paused || !recording) return;
       lastFramesAt = performance.now();
       const length = Math.min(mic.length, maxFrames - encoder.frames);
       const mix = shared ? new Float32Array(length) : mic.subarray(0, length);
@@ -228,6 +327,7 @@ export async function startMicCapture({
         }
       }
       encoder.append(mix);
+      if (micPeak > 0.001) heardMic = true;
       if (sharedPeak > 0.001) heardShared = true;
       if (Math.max(micPeak, sharedPeak) > 0.001)
         lastSoundFrame = encoder.frames;
@@ -236,42 +336,43 @@ export async function startMicCapture({
         elapsed = seconds;
         onTick?.(elapsed, maximumSeconds);
       }
-      if (encoder.frames >= maxFrames) {
+      if (!session.closed && encoder.frames >= maxFrames) {
         const take = finish();
         onAutoStop?.(take, "limit");
       }
     };
-    input = await captureInput(
+    const input = await captureInput(
       context,
-      sharedStream ? 2 : 1,
+      shared ? 2 : 1,
       receive,
       interrupted,
     );
-    if (stopped) {
+    if (session.closed) {
       input.dispose();
-      throw new DOMException("Capture cancelled", "AbortError");
+      session.assertOpen();
     }
-    // Either source can disappear while the other prompt or worklet is open.
-    if (sharedStream && !hasAudio(sharedStream))
-      throw new CaptureError(source === "system" ? "systemAudio" : "tabAudio");
-    if (!hasAudio(microphone)) throw new CaptureError("unavailable");
-    for (const track of tracks) track.addEventListener("ended", interrupted);
-    const micSource = context.createMediaStreamSource(microphone);
-    nodes.push(micSource);
-    if (sharedStream) {
-      // Downmix each input to its own mono channel for independent metering.
-      const merger = context.createChannelMerger(2);
-      nodes.push(merger);
-      const sharedSource = context.createMediaStreamSource(sharedStream);
-      nodes.push(sharedSource);
+    session.addCleanup(() => input.dispose());
+    session.assertLive(source);
+    const micSource = session.ownNode(
+      context.createMediaStreamSource(microphone),
+    );
+    if (shared) {
+      // Each input occupies its own channel for independent metering.
+      const merger = session.ownNode(context.createChannelMerger(2));
+      const sharedSource = session.ownNode(
+        context.createMediaStreamSource(shared),
+      );
       micSource.connect(merger, 0, 0);
       sharedSource.connect(merger, 0, 1);
       merger.connect(input.node);
     } else micSource.connect(input.node);
     input.node.connect(context.destination);
+    session.assertLive(source);
+    session.onInterrupted = interrupted;
     lastFramesAt = performance.now();
-    timer = setInterval(() => {
-      if (stopped || paused) return;
+    recording = true;
+    const timer = setInterval(() => {
+      if (session.closed || paused) return;
       if (performance.now() - lastFramesAt >= 5000) {
         interrupted();
         return;
@@ -282,28 +383,138 @@ export async function startMicCapture({
         warning:
           encoder.frames - lastSoundFrame >= 8 * sampleRate
             ? "silent"
-            : sharedStream && !heardShared && encoder.frames >= 15 * sampleRate
+            : shared && encoder.frames >= 15 * sampleRate && !heardShared
               ? "sharedSilent"
-              : null,
+              : shared &&
+                  encoder.frames >= 15 * sampleRate &&
+                  heardShared &&
+                  !heardMic
+                ? "microphoneSilent"
+                : null,
       });
       micPeak = sharedPeak = 0;
     }, 150);
+    session.addCleanup(() => clearInterval(timer));
     return {
       stop: async () =>
-        stopped ? { blob: new Blob(), durationSeconds: 0 } : finish(),
-      cancel: release,
-      setPaused(value) {
-        if (stopped || paused === value) return;
+        session.closed ? { blob: new Blob(), durationSeconds: 0 } : finish(),
+      cancel: () => session.release(),
+      setPaused(value: boolean) {
+        if (session.closed || paused === value) return;
         paused = value;
-        for (const track of tracks) track.enabled = !paused;
+        for (const stream of [microphone, shared])
+          for (const track of stream?.getAudioTracks() ?? [])
+            track.enabled = !paused;
         lastFramesAt = performance.now();
         lastSoundFrame = encoder.frames;
         micPeak = sharedPeak = 0;
       },
       maximumSeconds,
+    } satisfies MicCaptureHandle;
+  } catch (error) {
+    return session.fail(error);
+  }
+}
+
+/** Start recording immediately after permissions have been granted. */
+export async function startMicCapture(
+  options: CaptureOptions = {},
+): Promise<MicCaptureHandle> {
+  return record(await openAudio(options), options);
+}
+
+function analyserFor(
+  session: AudioSession,
+  stream: MediaStream,
+  nodes: AudioNode[],
+) {
+  const source = session.ownNode(
+    session.context.createMediaStreamSource(stream),
+  );
+  nodes.push(source);
+  const analyser = session.ownNode(session.context.createAnalyser());
+  nodes.push(analyser);
+  // Keep enough recent samples to cover the polling interval at native rates.
+  analyser.fftSize = session.context.sampleRate >= 48_000 ? 4096 : 2048;
+  source.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  return () => {
+    analyser.getFloatTimeDomainData(samples);
+    let peak = 0;
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    return meter(peak);
+  };
+}
+
+/**
+ * Check the authorized inputs without recording. Starting transfers the same
+ * permissions and context to a new recording graph.
+ */
+export async function startAudioCheck(
+  options: CaptureOptions & {
+    onCheckEnd: (reason: "timeout" | "interrupted") => void;
+  },
+): Promise<AudioCheckHandle> {
+  const session = await openAudio(options);
+  let state: "checking" | "promoting" | "recording" | "closed" = "checking";
+  const nodes: AudioNode[] = [];
+  try {
+    session.assertLive(options.source ?? "microphone");
+    const micLevel = analyserFor(session, session.microphone, nodes);
+    const sharedLevel = session.shared
+      ? analyserFor(session, session.shared, nodes)
+      : undefined;
+    const end = (reason: "timeout" | "interrupted") => {
+      if (state !== "checking" || session.closed) return;
+      state = "closed";
+      session.release();
+      options.onCheckEnd(reason);
+    };
+    const poll = setInterval(() => {
+      if (state !== "checking" || session.closed) return;
+      options.onLevels?.({
+        microphone: micLevel(),
+        shared: sharedLevel?.() ?? 0,
+        warning: null,
+      });
+    }, 50);
+    const timeout = setTimeout(
+      () => end("timeout"),
+      AUDIO_CHECK_SECONDS * 1000,
+    );
+    const clearCheck = () => {
+      clearInterval(poll);
+      clearTimeout(timeout);
+      session.dropNodes(nodes);
+    };
+    session.addCleanup(clearCheck);
+    session.onInterrupted = () => end("interrupted");
+    session.assertLive(options.source ?? "microphone");
+    return {
+      cancel() {
+        if (state === "recording" || state === "closed") return;
+        state = "closed";
+        session.release();
+      },
+      async startRecording() {
+        if (state !== "checking" || session.closed)
+          throw new DOMException("Audio check has ended", "InvalidStateError");
+        state = "promoting";
+        session.onInterrupted = undefined;
+        clearCheck();
+        session.removeCleanup(clearCheck);
+        try {
+          const handle = await record(session, options);
+          session.assertOpen();
+          state = "recording";
+          return handle;
+        } catch (error) {
+          state = "closed";
+          return session.fail(error);
+        }
+      },
     };
   } catch (error) {
-    release();
-    throw error;
+    return session.fail(error);
   }
 }

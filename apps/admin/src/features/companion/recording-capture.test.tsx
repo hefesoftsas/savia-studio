@@ -12,7 +12,7 @@ import { StoreContextProvider, memoryStore } from "ra-core";
 import { ApiClientError } from "@/api/api-client";
 import { RecordingCapture } from "./recording-capture";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import type { startMicCapture } from "./mic-capture";
+import type { startAudioCheck, startMicCapture } from "./mic-capture";
 import type { CompanionRecordingsClient } from "./client";
 import { encodeWavMono16 } from "./wav-encoder";
 
@@ -312,9 +312,15 @@ function recordingHarness() {
   const startCapture = vi
     .fn<typeof startMicCapture>()
     .mockResolvedValue(handle);
+  const check = {
+    cancel: vi.fn(),
+    startRecording: vi.fn().mockResolvedValue(handle),
+  };
+  const startCheck = vi.fn<typeof startAudioCheck>().mockResolvedValue(check);
   const props = {
     client,
     startCapture,
+    startCheck,
     onClose: vi.fn(),
     onSaved: vi.fn(),
     onBusy: vi.fn(),
@@ -327,7 +333,7 @@ function recordingHarness() {
     await user.click(screen.getByRole("button", { name: "Start recording" }));
     return startCapture.mock.calls[0][0]!;
   };
-  return { user, props, start, handle, take, upload };
+  return { user, props, start, check, handle, take, upload };
 }
 
 function enableSharing() {
@@ -336,6 +342,142 @@ function enableSharing() {
     configurable: true,
   });
 }
+
+it("checks both inputs independently and starts a fresh take with the same permissions", async () => {
+  enableSharing();
+  const h = recordingHarness();
+  show(h.props);
+  await h.user.click(
+    screen.getByRole("radio", { name: "Microphone and system audio" }),
+  );
+  const test = screen.getByRole("button", { name: "Test audio" });
+  expect(test).toBeDisabled();
+  await h.user.click(screen.getByRole("checkbox"));
+  await h.user.click(test);
+  expect(screen.getByRole("heading", { name: "Audio check" })).toHaveFocus();
+  expect(screen.getByRole("timer")).toHaveTextContent("Test ends in 60s");
+  expect(screen.getAllByText("Waiting for sound")).toHaveLength(2);
+  const options = h.props.startCheck.mock.calls[0][0];
+  expect(options.source).toBe("system");
+  act(() => options.onLevels?.({ microphone: 0, shared: 53, warning: null }));
+  expect(screen.getByText("Signal detected")).toHaveTextContent("System audio");
+  expect(screen.getByText("Waiting for sound")).toHaveTextContent("Microphone");
+  act(() => options.onLevels?.({ microphone: 25, shared: 0, warning: null }));
+  expect(screen.getAllByText("Signal detected")).toHaveLength(2);
+  expect(screen.getByRole("meter", { name: "System audio" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+  expect(h.check.startRecording).not.toHaveBeenCalled();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(h.upload).not.toHaveBeenCalled();
+  await h.user.click(screen.getByRole("button", { name: "Start recording" }));
+  expect(h.props.startCheck).toHaveBeenCalledOnce();
+  expect(h.props.startCapture).not.toHaveBeenCalled();
+  expect(h.check.startRecording).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Signal detected")).toBeNull();
+  expect(screen.getByRole("timer")).toHaveTextContent("00:00/ 25:00");
+  expect(screen.getByRole("meter", { name: "Microphone" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+  act(() => options.onTick?.(5, 1500));
+  expect(screen.getByRole("timer")).toHaveTextContent("00:05");
+  await h.user.click(screen.getByRole("button", { name: "Stop recording" }));
+  expect(screen.getByLabelText("Recording name")).toBeVisible();
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
+it.each(["timeout", "interrupted", "cancel"] as const)(
+  "returns to setup after an audio check ends (%s) and ignores stale events",
+  async (reason) => {
+    const h = recordingHarness();
+    show(h.props);
+    await h.user.click(screen.getByRole("checkbox"));
+    await h.user.click(screen.getByRole("button", { name: "Test audio" }));
+    const options = h.props.startCheck.mock.calls[0][0];
+    expect(screen.getAllByRole("meter")).toHaveLength(1);
+    expect(screen.getByText(/Speak into your microphone/)).toBeVisible();
+    if (reason === "cancel")
+      await h.user.click(screen.getByRole("button", { name: "End test" }));
+    else act(() => options.onCheckEnd(reason));
+    expect(options.signal?.aborted).toBe(true);
+    expect(h.check.cancel).toHaveBeenCalledOnce();
+    expect(h.check.startRecording).not.toHaveBeenCalled();
+    if (reason === "timeout")
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "The audio check ended.",
+      );
+    if (reason === "interrupted")
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "An audio source disconnected.",
+      );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const retry = screen.getByRole("button", { name: "Test audio" });
+    expect(retry).toHaveFocus();
+    await h.user.click(retry);
+    act(() => {
+      options.onLevels?.({ microphone: 45, shared: 0, warning: null });
+      options.onCheckEnd("timeout");
+    });
+    expect(screen.getByText("Waiting for sound")).toBeVisible();
+    await h.user.click(screen.getByRole("button", { name: "Close" }));
+    expect(h.check.cancel).toHaveBeenCalledTimes(2);
+    expect(h.props.onClose).toHaveBeenCalledOnce();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(h.upload).not.toHaveBeenCalled();
+  },
+);
+
+it("cancels a pending check and releases a late grant when leaving the page", async () => {
+  enableSharing();
+  const h = recordingHarness();
+  let grant!: (value: typeof h.check) => void;
+  h.props.startCheck.mockReturnValueOnce(
+    new Promise((resolve) => {
+      grant = resolve;
+    }),
+  );
+  show(h.props);
+  await h.user.click(
+    screen.getByRole("radio", { name: "Microphone and meeting tab" }),
+  );
+  await h.user.click(screen.getByRole("checkbox"));
+  await h.user.click(screen.getByRole("button", { name: "Test audio" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Share audio first");
+  expect(
+    screen.getByRole("button", { name: "Start recording" }),
+  ).toBeDisabled();
+  cleanup();
+  expect(h.props.startCheck.mock.calls[0][0].signal?.aborted).toBe(true);
+  await act(async () => grant(h.check));
+  expect(h.check.cancel).toHaveBeenCalledOnce();
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
+it("can close while a check is switching to recording without keeping a late take", async () => {
+  const h = recordingHarness();
+  let grant!: (value: typeof h.handle) => void;
+  h.check.startRecording.mockReturnValueOnce(
+    new Promise((resolve) => {
+      grant = resolve;
+    }),
+  );
+  show(h.props);
+  await h.user.click(screen.getByRole("checkbox"));
+  await h.user.click(screen.getByRole("button", { name: "Test audio" }));
+  await h.user.click(screen.getByRole("button", { name: "Start recording" }));
+  expect(
+    screen.getByRole("button", { name: "Starting recording…" }),
+  ).toBeDisabled();
+  await h.user.click(screen.getByRole("button", { name: "Close" }));
+  expect(h.props.startCheck.mock.calls[0][0].signal?.aborted).toBe(true);
+  await act(async () => grant(h.handle));
+  expect(h.handle.cancel).toHaveBeenCalledOnce();
+  expect(h.props.onClose).toHaveBeenCalledOnce();
+  expect(h.upload).not.toHaveBeenCalled();
+});
 
 it.each([
   {
@@ -393,6 +535,16 @@ it.each([
     );
     expect(screen.getByRole("alert")).toHaveTextContent(warning);
     act(() =>
+      options.onLevels?.({
+        microphone: 0,
+        shared: 38,
+        warning: "microphoneSilent",
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No microphone signal yet.",
+    );
+    act(() =>
       options.onLevels?.({ microphone: 46, shared: 38, warning: null }),
     );
     expect(screen.queryByRole("alert")).toBeNull();
@@ -402,6 +554,7 @@ it.each([
     expect(screen.getByRole("alert")).toHaveTextContent("No sound detected.");
     await h.user.click(screen.getByRole("button", { name: "Pause recording" }));
     expect(screen.getByRole("status")).toHaveTextContent("Paused");
+    expect(screen.getByText(/Sharing stays open/)).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     await h.user.click(
       screen.getByRole("button", { name: "Resume recording" }),
@@ -411,6 +564,42 @@ it.each([
     expect(h.upload).not.toHaveBeenCalled();
   },
 );
+
+it("announces the last minute using the actual recording limit", async () => {
+  const h = recordingHarness();
+  show(h.props);
+  const options = await h.start();
+  act(() => options.onTick?.(539, 600));
+  expect(screen.queryByText(/Last minute/)).toBeNull();
+  act(() => options.onTick?.(540, 600));
+  expect(screen.getByText(/Last minute/)).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+  act(() => options.onAutoStop?.(h.take, "limit"));
+  expect(screen.queryByText(/Last minute/)).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "reached its time limit",
+  );
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
+it("returns focus to the right retry action when a check or recording fails", async () => {
+  const h = recordingHarness();
+  h.check.startRecording.mockRejectedValueOnce(new Error("Input lost"));
+  h.props.startCapture.mockRejectedValueOnce(new Error("Input lost"));
+  show(h.props);
+  await h.user.click(screen.getByRole("checkbox"));
+  await h.user.click(screen.getByRole("button", { name: "Test audio" }));
+  await h.user.click(screen.getByRole("button", { name: "Start recording" }));
+  expect(screen.getByRole("button", { name: "Test audio" })).toHaveFocus();
+  expect(h.props.startCheck.mock.calls[0][0].signal?.aborted).toBe(true);
+  const direct = screen.getByRole("button", { name: "Start recording" });
+  await h.user.click(direct);
+  expect(direct).toHaveFocus();
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(h.upload).not.toHaveBeenCalled();
+});
 
 it("keeps microphone capture available when display sharing is unavailable", async () => {
   Object.defineProperty(navigator, "mediaDevices", {

@@ -1,12 +1,45 @@
+.recording-source {
+  border: 1px solid var(--border);
+  padding-inline: 0.875rem;
+}
+
+.recording-source:first-of-type {
+  border-start-start-radius: var(--radius);
+  border-start-end-radius: var(--radius);
+}
+
+.recording-source:last-of-type {
+  border-end-start-radius: var(--radius);
+  border-end-end-radius: var(--radius);
+}
+
+.recording-source + .recording-source {
+  margin-block-start: -1px;
+}
+
+.recording-source[data-selected="true"] {
+  position: relative;
+  border-color: color-mix(in oklab, var(--primary) 60%, var(--border));
+  background: color-mix(in oklab, var(--primary) 5%, var(--background));
+}
+
+.recording-source[data-selected="true"] svg {
+  color: var(--primary);
+}
+
 .recording-source-hint {
   padding-inline-start: 1.75rem;
+  padding-block-end: 0.875rem;
 }
 
 .recording-input-levels {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 0.75rem;
+  gap: 1.25rem;
+}
+
+.recording-input {
+  display: grid;
+  gap: 0.5rem;
 }
 
 .recording-input-levels [role="meter"] > div {
