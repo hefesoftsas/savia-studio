@@ -117,6 +117,9 @@ async function recordMeeting(
   let notification: "limit" | "interrupted" | "encoding" | undefined;
   let notified = false;
   const encoders = new Set<OpusSegmentEncoder>();
+  // A flush can reject after the next interval has started. Recovery accepts
+  // a different end time per source, but never a gap within one source.
+  const failedSources = new Set<MeetingSegment["source"]>();
 
   const closeEncoders = () => {
     for (const encoder of encoders) encoder.close();
@@ -178,15 +181,18 @@ async function recordMeeting(
       .then(async () => {
         const results = await encoded;
         if (cancelled) return;
-        let failure: unknown;
+        let failure: Error | undefined;
         for (const result of results) {
-          if ("error" in result) failure ??= result.error;
-          if ("segment" in result && result.segment) {
-            try {
-              options.onSegment(result.segment);
-            } catch (error) {
-              failure ??= error;
-            }
+          if (failedSources.has(result.source)) continue;
+          try {
+            if ("error" in result) throw result.error;
+            if (result.segment) options.onSegment(result.segment);
+          } catch (error) {
+            failedSources.add(result.source);
+            failure ??=
+              error instanceof Error
+                ? error
+                : new Error("Meeting segment failed");
           }
         }
         if (failure) {

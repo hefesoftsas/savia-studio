@@ -333,6 +333,47 @@ it("preserves the other source when one encoder fails and reports encoding failu
   expect(h.close).toHaveBeenCalledOnce();
 });
 
+it.each(["microphone", "system"] as const)(
+  "keeps a contiguous %s prefix when its encoder fails after the next interval starts",
+  async (failed) => {
+    const h = harness();
+    const recording = await startMeetingCapture(h.options);
+    const block = new Float32Array(OPUS_SAMPLE_RATE * MEETING_SEGMENT_SECONDS);
+    const second = new Float32Array(OPUS_SAMPLE_RATE);
+    h.send(block, block);
+    await settle();
+    h.send(second, second);
+    h.encoders[failed === "microphone" ? 2 : 3].flush.mockRejectedValueOnce(
+      new Error("late flush failure"),
+    );
+    // Sequence 2 is already collecting samples when sequence 1 rejects.
+    h.send(block, block);
+    await vi.waitFor(() => expect(h.onAutoStop).toHaveBeenCalledOnce());
+    await expect(recording.stop()).rejects.toThrow("late flush failure");
+    const delivered = h.onSegment.mock.calls.map(([segment]) => segment);
+    const timeline = (source: MeetingSegment["source"]) =>
+      delivered
+        .filter((item) => item.source === source)
+        .map((item) => [
+          item.sequence,
+          item.startSeconds,
+          item.durationSeconds,
+        ]);
+    expect(timeline(failed)).toEqual([[0, 0, 30]]);
+    expect(timeline(failed === "microphone" ? "system" : "microphone")).toEqual(
+      [
+        [0, 0, 30],
+        [1, 30, 30],
+        [2, 60, 1],
+      ],
+    );
+    expect(h.onAutoStop).toHaveBeenCalledExactlyOnceWith(61, "encoding");
+    expect(
+      h.encoders.every((encoder) => encoder.close.mock.calls.length === 1),
+    ).toBe(true);
+  },
+);
+
 it("warns on sustained OS mute without flagging later conversational pauses", async () => {
   vi.useFakeTimers();
   const h = harness();
