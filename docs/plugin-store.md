@@ -115,11 +115,12 @@ inside Studio. Retrying or returning to a previous screen requires the new
 iframe to announce readiness, and pending replies from the previous frame are
 discarded.
 
-For screen frames, the host starts the standard tenant-scoped settings GET while
-the shell and entry module load. The first `savia.settings.get()` consumes that
-frame-local request; later reads and reads after a settings write go to the API
-again. Identity changes discard pending settings results, and a cleared session
-does not start a replacement request. Widgets do not prefetch settings.
+The host can load tenant settings while a screen starts. For a named screen,
+it waits for the catalog to confirm that the owning plugin declares settings.
+An explicit `savia.settings.get()` can still run immediately. It reuses the
+pending request once if available. Later reads and reads after a settings
+write go to the API again. Identity changes discard pending results. A cleared
+session does not initiate a new request. Widgets skip this prefetch.
 
 After deploying, compare full reloads and return navigation separately. Record
 time until the plugin form and required settings are visible, and confirm entry
