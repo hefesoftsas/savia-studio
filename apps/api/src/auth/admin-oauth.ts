@@ -1,4 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
+import { serializeBatchOn } from "@savia/db/dialect";
 import {
   cookieDomainForHost,
   DEFAULT_CANONICAL_HOST,
@@ -384,10 +385,15 @@ async function createTransaction(
   const expiresAt = new Date(
     now.getTime() + transactionLifetimeMilliseconds,
   ).toISOString();
+  // Concurrent tabs can both scan expired rows before inserting fresh state.
+  // Serialize this short PostgreSQL batch before taking its transaction snapshot.
   await d1.batch([
-    d1
-      .prepare("DELETE FROM admin_oauth_transactions WHERE expires_at <= ?")
-      .bind(transactionRecoveryCutoff(now)),
+    serializeBatchOn(
+      d1
+        .prepare("DELETE FROM admin_oauth_transactions WHERE expires_at <= ?")
+        .bind(transactionRecoveryCutoff(now)),
+      "admin-oauth:transactions",
+    ),
     d1
       .prepare(
         `INSERT INTO admin_oauth_transactions
@@ -451,11 +457,14 @@ async function rememberSessionOrigin(
 ): Promise<void> {
   const now = new Date();
   await d1.batch([
-    d1
-      .prepare(
-        "DELETE FROM admin_oauth_session_origins WHERE expires_at <= ? OR token_hash = ?",
-      )
-      .bind(now.toISOString(), previousHash ?? ""),
+    serializeBatchOn(
+      d1
+        .prepare(
+          "DELETE FROM admin_oauth_session_origins WHERE expires_at <= ? OR token_hash = ?",
+        )
+        .bind(now.toISOString(), previousHash ?? ""),
+      "admin-oauth:session-origins",
+    ),
     d1
       .prepare(
         "INSERT INTO admin_oauth_session_origins (token_hash, origin, expires_at) VALUES (?, ?, ?)",

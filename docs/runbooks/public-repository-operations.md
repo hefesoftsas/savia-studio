@@ -25,7 +25,14 @@ reachable history; only two exact synthetic test keys are allowlisted. Manual CI
 
 ## Preview and production
 
-Preview deploys automatically after successful `main` push CI. Production is
+Managed Preview runs only in the upstream repository after successful `main`
+push CI. A maintainer can defer publication by including `[no hosted preview]`
+in the merge commit message. CI still runs. A deferred commit produces no
+release evidence and cannot be promoted. The next normal release compares
+against the last published ancestor. Forks use the separate
+[GitHub deployment workflows](../guides/deploy-from-github.md).
+
+Production is
 manual-only, requires successful preview for the same commit, revalidates CI,
 and waits for the protected production environment approval. Deployment secrets
 remain environment-scoped. Preview runtime and Store publication, and

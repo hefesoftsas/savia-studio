@@ -35,6 +35,7 @@ services:
       - pnpm_store:/home/node/.local/share/pnpm/store
       - dev_modules:/workspace/node_modules
       - apps_admin_modules:/workspace/apps/admin/node_modules
+      - apps_amplify_modules:/workspace/apps/amplify/node_modules
       - apps_api_modules:/workspace/apps/api/node_modules
       - apps_auth_modules:/workspace/apps/auth/node_modules
       - apps_backup_coordinator_modules:/workspace/apps/backup-coordinator/node_modules
@@ -118,6 +119,7 @@ volumes:
   pnpm_store:
   dev_modules:
   apps_admin_modules:
+  apps_amplify_modules:
   apps_api_modules:
   apps_auth_modules:
   apps_backup_coordinator_modules:

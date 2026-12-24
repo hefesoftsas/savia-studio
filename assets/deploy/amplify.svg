@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="38" viewBox="0 0 222 38" role="img" aria-label="Deploy to AWS Amplify">
+  <title>Deploy to AWS Amplify</title>
+  <rect x=".5" y=".5" width="221" height="37" rx="7" fill="#19283F" stroke="#58677d"/>
+  <path fill="#ffb331" d="M11 27 22 8h4L15 27zm6 0 7-12 7 12h-4l-3-5-1 2h2l2 3zm13-10 6 10h-4L25 14l2-3z"/>
+  <text x="44" y="24" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="14">Deploy to AWS Amplify</text>
+  <path d="M202 15h6v6m-7 1 7-7" stroke="#fff" stroke-linecap="round" fill="none" stroke-width="1.6"/>
+</svg>

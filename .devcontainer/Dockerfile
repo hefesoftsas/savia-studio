@@ -12,6 +12,7 @@ WORKDIR /workspace
 RUN mkdir -p \
     /workspace/node_modules \
     /workspace/apps/admin/node_modules \
+    /workspace/apps/amplify/node_modules \
     /workspace/apps/api/node_modules \
     /workspace/apps/auth/node_modules \
     /workspace/apps/backup-coordinator/node_modules \

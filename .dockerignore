@@ -24,3 +24,7 @@ infra/secrets
 coverage
 **/coverage
 **/dist
+apps/amplify/.amplify
+apps/amplify/.amplify-build-*
+apps/amplify/.secrets
+apps/amplify/amplify.local.json

@@ -1,6 +1,85 @@
+/** Structural subset of the Amplify database connector's PgPoolConfig. */
+export interface AmplifyPgPoolConfig {
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  password: () => Promise<string>;
+  ssl: { rejectUnauthorized: boolean } | false;
+  max: number;
+  idleTimeoutMillis: number;
+  connectionTimeoutMillis: number;
+}
+
+export type PostgresConnection =
+  | { connectionString: string; poolConfig?: never }
+  | { poolConfig: AmplifyPgPoolConfig; connectionString?: never };
+
 export type DatabaseConfiguration =
   | { driver: "sqlite" }
-  | { driver: "postgres"; connectionString: string; maxConnections: number };
+  | ({ driver: "postgres"; maxConnections: number } & PostgresConnection);
+
+/** Accept only verified remote TLS and keep the connector's password lazy. */
+export function amplifyDatabaseConfiguration(
+  config: AmplifyPgPoolConfig,
+): Extract<DatabaseConfiguration, { driver: "postgres" }> {
+  const local =
+    typeof config.host === "string" &&
+    ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
+      config.host.toLowerCase(),
+    );
+  if (
+    typeof config.host !== "string" ||
+    !config.host ||
+    /[\s/\\@?#]/.test(config.host) ||
+    !Number.isInteger(config.port) ||
+    config.port < 1 ||
+    config.port > 65535 ||
+    typeof config.user !== "string" ||
+    !config.user.trim() ||
+    typeof config.database !== "string" ||
+    !config.database.trim() ||
+    typeof config.password !== "function"
+  )
+    throw new Error("Invalid Amplify PostgreSQL connection configuration.");
+  if (
+    (config.ssl === false && !local) ||
+    (config.ssl !== false && config.ssl?.rejectUnauthorized !== true)
+  )
+    throw new Error("External PostgreSQL connections require verified TLS.");
+  if (
+    !Number.isInteger(config.max) ||
+    config.max < 1 ||
+    config.max > 20 ||
+    !Number.isInteger(config.idleTimeoutMillis) ||
+    config.idleTimeoutMillis < 0 ||
+    !Number.isInteger(config.connectionTimeoutMillis) ||
+    config.connectionTimeoutMillis < 0
+  )
+    throw new Error("Invalid Amplify PostgreSQL pool limits.");
+  return {
+    driver: "postgres",
+    maxConnections: config.max,
+    poolConfig: {
+      host: config.host,
+      port: config.port,
+      user: config.user,
+      database: config.database,
+      password: async () => {
+        const password = await config.password();
+        if (typeof password !== "string" || !password)
+          throw new Error(
+            "Invalid PostgreSQL password from credential provider.",
+          );
+        return password;
+      },
+      ssl: config.ssl === false ? false : { rejectUnauthorized: true },
+      max: config.max,
+      idleTimeoutMillis: config.idleTimeoutMillis,
+      connectionTimeoutMillis: config.connectionTimeoutMillis,
+    },
+  };
+}
 
 export function databaseConfiguration(
   env: Record<string, string | undefined>,

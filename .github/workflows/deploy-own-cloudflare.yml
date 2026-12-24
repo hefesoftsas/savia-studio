@@ -1,0 +1,152 @@
+name: Deploy Savia to Cloudflare
+run-name: Cloudflare · ${{ inputs.mode }} · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify locally or deploy to the fork owner's Cloudflare account
+        type: choice
+        required: true
+        default: verify
+        options:
+          - verify
+          - deploy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: savia-own-cloudflare-${{ inputs.mode }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Verify Pulumi resources and run seven Workers locally
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
+      SAVIA_PACKAGE_MODE: ${{ inputs.mode }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - name: Require an independently owned main branch
+        if: inputs.mode == 'deploy'
+        env:
+          ENABLED: ${{ vars.SELF_SERVICE_CLOUDFLARE_ENABLED }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY_ID" == 1470838962 || "${GITHUB_REPOSITORY_OWNER,,}" == hefesoftsas ]]; then
+            echo "::error::Publication from the upstream repository is disabled. Use your own fork."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main || "$ENABLED" != true ]]; then
+            echo "::error::Deploy requires main and SELF_SERVICE_CLOUDFLARE_ENABLED=true. Select verify to test without credentials."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Require successful CI for the current main commit
+        if: inputs.mode == 'deploy'
+        run: node scripts/self-service-ci.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.24.0
+      - run: pnpm install --frozen-lockfile
+      - run: npm ci --prefix infra/pulumi --ignore-scripts
+      - name: Test resource isolation, CI checks and credential handling
+        run: node --test infra/pulumi/standalone.test.mjs scripts/self-service-*.test.mjs
+      - name: Bundle the public application and check startup in Workerd
+        run: node scripts/self-service-workers.mjs "$RUNNER_TEMP/cloudflare-build"
+      - name: Check the release with simulated accounts and local storage
+        run: node scripts/self-service-smoke.mjs "$RUNNER_TEMP/cloudflare-build"
+      - name: Package the verified Workers, assets and migrations
+        id: package
+        run: |
+          set -euo pipefail
+          tar -C "$RUNNER_TEMP/cloudflare-build" -czf "$RUNNER_TEMP/cloudflare.tar.gz" .
+          digest="$(sha256sum "$RUNNER_TEMP/cloudflare.tar.gz" | cut -d ' ' -f 1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Verified seven Workers and the infrastructure plan with mocks for %s. SHA-256 %s.\n' "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pass only the verified archive to the release job
+        id: upload
+        if: inputs.mode == 'deploy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: savia-cloudflare-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cloudflare.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Deploy the verified Cloudflare installation
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && github.ref == 'refs/heads/main' && github.repository_id != '1470838962' && github.repository_owner != 'hefesoftsas' && vars.SELF_SERVICE_CLOUDFLARE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: cloudflare-self-service
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.24.0
+      - name: Install the pinned deployment tools
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts --filter @savia/api...
+          npm ci --prefix infra/pulumi --ignore-scripts
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/pulumi/pulumi/releases/download/v3.268.0/pulumi-v3.268.0-linux-x64.tar.gz -o pulumi.tar.gz
+          echo '903cafeaa9f6327e4bf53a8b7b99ae660f26198acfa804a2f982bf5de3f1de0b  pulumi.tar.gz' | sha256sum --check --strict
+          tar -xzf pulumi.tar.gz
+          echo "$RUNNER_TEMP/pulumi" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Recheck the current commit and archive after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          echo "$EXPECTED_SHA256  cloudflare.tar.gz" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/extracted"
+          tar --no-same-owner -xzf cloudflare.tar.gz -C "$RUNNER_TEMP/extracted"
+          cd "$GITHUB_WORKSPACE"
+          node scripts/self-service-ci.mjs
+      - name: Provision with Pulumi, publish and check health
+        run: node scripts/publish-self-service-cloudflare.mjs "$RUNNER_TEMP/extracted"
+        env:
+          SELF_SERVICE_MODE: ${{ inputs.mode }}
+          SELF_SERVICE_CLOUDFLARE_ENABLED: ${{ vars.SELF_SERVICE_CLOUDFLARE_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.SELF_HOST_CF_ACCOUNT_ID }}
+          PULUMI_ORG: ${{ vars.SELF_HOST_PULUMI_ORG }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SELF_HOST_CF_API_TOKEN }}
+          PULUMI_ACCESS_TOKEN: ${{ secrets.SELF_HOST_PULUMI_ACCESS_TOKEN }}
+          BETTER_AUTH_BOOTSTRAP_PASSWORD: ${{ secrets.SELF_HOST_ADMIN_PASSWORD }}

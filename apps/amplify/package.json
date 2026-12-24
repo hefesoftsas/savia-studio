@@ -1,0 +1,24 @@
+{
+  "name": "@savia/amplify",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "verify": "node verify.mjs",
+    "bundle": "node bundle.mjs",
+    "smoke": "node prepare-smoke.mjs && sh smoke.sh",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/db-js": "1.0.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nodejs": "1.0.1",
+    "@aws-amplifygen3/deployment-manifest": "1.0.0",
+    "@types/node": "^24.13.3",
+    "esbuild": "0.28.1",
+    "typescript": "^5.9.3"
+  }
+}
