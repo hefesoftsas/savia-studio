@@ -182,7 +182,10 @@ Savia, selects **Use my assistant**, completes verification and explicitly
 authorizes one request. Only the copied instruction goes to the chosen assistant.
 Keep the form open to check progress, cancel before use, or open the complete
 receipt and print it. Returning from another app checks the status. Reloading
-or leaving the page can lose the in-memory authorization.
+or leaving the page can lose the in-memory authorization. If confirmation
+is interrupted, retry from the open form. A rate limit during recovery
+keeps the same submission ID, verification proof and authorization code
+in memory until the visitor can retry after the cooldown.
 
 Authorization reserves a submission against the same link, workspace and IP
 budgets as a manual request. Reservations count even when cancelled or unused.

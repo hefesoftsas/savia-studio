@@ -108,6 +108,7 @@ export function usePublicAgentAuthorization(
 
   async function authorize(values: PublicSubmissionValues, token: string) {
     if (active.current || authorization || (!token && !request.current)) return;
+    const replay = request.current !== null;
     if (!request.current) {
       try {
         const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -140,11 +141,14 @@ export function usePublicAgentAuthorization(
       );
       if (generation.current !== current) return;
       if ([400, 403, 404, 409, 410, 422, 429].includes(response.status)) {
-        request.current = null;
-        setUncertain(false);
         if (response.status === 429) {
           setSubmissionRetryAt(response.retryAt ?? Date.now() + 60_000);
+          // A rate limit can run before replay detection. The original
+          // reservation may already exist, so reuse its proof and code.
+          if (replay) return;
         } else setNotice("rejected");
+        request.current = null;
+        setUncertain(false);
         return "rejected" as const;
       }
       if (!response.ok) throw new Error("Authorization unavailable");

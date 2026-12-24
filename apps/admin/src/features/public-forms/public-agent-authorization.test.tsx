@@ -328,30 +328,68 @@ it("cancels a ready authorization before returning to manual entry", async () =>
   ).toBeVisible();
 });
 
-it("retries the exact same in-memory authorization after an uncertain response", async () => {
-  failFirst = true;
-  mount();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Usar mi asistente" }));
-  await finishFields();
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: /Autorizo una solicitud/ }),
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Autorizar al asistente" }),
-  );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    /No se pudo confirmar/,
-  );
-  expect(screen.getByRole("button", { name: "Anterior" })).toBeDisabled();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Reintentar el mismo envío" }),
-  );
-  await screen.findByRole("heading", {
-    name: "Autorización para el asistente",
-  });
-  expect(calls).toHaveLength(2);
-  expect(calls[1].body).toEqual(calls[0].body);
-});
+it.each([0, 2])(
+  "recovers an uncertain authorization after %i rate-limited retries",
+  async (cooldowns) => {
+    failFirst = true;
+    mount();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Usar mi asistente" }),
+    );
+    await finishFields();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Autorizo una solicitud/ }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Autorizar al asistente" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /No se pudo confirmar/,
+    );
+    expect(screen.getByRole("button", { name: "Anterior" })).toBeDisabled();
+    const retry = () =>
+      screen.getByRole("button", { name: "Reintentar el mismo envío" });
+    if (cooldowns) {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        for (let i = 0; i < cooldowns; i++) {
+          fetchMock.mockResolvedValueOnce(
+            new Response(null, {
+              status: 429,
+              headers: { "Retry-After": "60" },
+            }),
+          );
+          await act(async () => {
+            fireEvent.click(retry());
+          });
+          expect(screen.getByRole("alert")).toHaveTextContent(
+            /Se alcanzó el límite de envíos/,
+          );
+          expect(
+            screen.getByRole("checkbox", { name: /Autorizo una solicitud/ }),
+          ).toBeChecked();
+          expect(
+            screen.getByRole("button", { name: "Anterior" }),
+          ).toBeDisabled();
+          await act(async () => vi.advanceTimersByTimeAsync(59_999));
+          expect(retry()).toBeDisabled();
+          await act(async () => vi.advanceTimersByTimeAsync(1));
+          expect(retry()).toBeEnabled();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    fireEvent.click(retry());
+    await screen.findByRole("heading", {
+      name: "Autorización para el asistente",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2 + cooldowns);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.body).toEqual(fetchMock.mock.calls[0][1].body);
+    }
+  },
+);
 
 it("hides the option for unsafe configuration and rejects invalid result prices", () => {
   expect(isPublicAgentUrl("https://savia.example.test/mcp")).toBe(true);
