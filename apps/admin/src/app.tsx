@@ -61,6 +61,7 @@ import {
 import { OAuthCallbackError, type CallbackResult } from "./auth/auth-session";
 import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
+import { MeetingHost } from "@/features/companion/meeting-host";
 import { canPreloadRoutes, preloadRouteModules } from "@/route-preload";
 import { loadMyDayPage, opensMyDay } from "@/route-modules";
 import { tenants } from "@/features/tenants";
@@ -282,6 +283,7 @@ function PendingPagesModule() {
 function AuthenticatedLayout(props: CoreLayoutProps) {
   const {
     apiClient,
+    meetingSlot,
     takeInitialOfficeAvailability,
     takeInitialPagesAvailability,
   } = useAppServices();
@@ -331,6 +333,9 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
         >
           {!platformConsole && <PendingPagesModule />}
           <Layout>{content}</Layout>
+          {!platformConsole && (
+            <MeetingHost slot={meetingSlot} tenantId={tenant.id} />
+          )}
         </WorkspaceOptionAvailabilityProvider>
       </OfficeAvailabilityProvider>
     </PlatformConsoleContext.Provider>

@@ -11,13 +11,19 @@ export function requiredSessionRecordingScope(
 ): RecordingScope | null {
   const path = new URL(request.url).pathname;
   const method = request.method.toUpperCase();
+  if (
+    (path === "/v1/companion/meeting-tasks" ||
+      path === "/v1/companion/meeting-drafts") &&
+    method === "GET"
+  )
+    return RECORDING_READ_SCOPE;
   if (path === "/v1/companion/sessions") {
     if (method === "GET") return RECORDING_READ_SCOPE;
     if (method === "POST") return RECORDING_UPLOAD_SCOPE;
     return null;
   }
   const match = path.match(
-    /^\/v1\/companion\/sessions\/[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?:\/(audio|chunks|finalize|notes|cancel|questions)(?:\/(microphone|system)\/(0|[1-9][0-9]{0,2}))?)?$/i,
+    /^\/v1\/companion\/sessions\/[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?:\/(audio|chunks|finalize|notes|advance|cancel|questions|markers|tasks|task-status)(?:\/(microphone|system)\/(0|[1-9][0-9]{0,2}))?)?$/i,
   );
   if (!match) return null;
   const action = match[1];
@@ -31,9 +37,20 @@ export function requiredSessionRecordingScope(
   if (method === "PATCH" && !action) return RECORDING_UPLOAD_SCOPE;
   if (method === "DELETE" && !action) return RECORDING_DELETE_SCOPE;
   if (method === "POST" && !match[2]) {
-    if (action === "chunks" || action === "finalize")
+    if (
+      action === "chunks" ||
+      action === "finalize" ||
+      action === "markers" ||
+      action === "tasks" ||
+      action === "task-status"
+    )
       return RECORDING_UPLOAD_SCOPE;
-    if (action === "notes" || action === "cancel" || action === "questions")
+    if (
+      action === "notes" ||
+      action === "advance" ||
+      action === "cancel" ||
+      action === "questions"
+    )
       return RECORDING_PROCESS_SCOPE;
   }
   return null;

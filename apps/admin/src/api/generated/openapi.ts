@@ -1361,10 +1361,7 @@ export interface paths {
                 result?: unknown;
               }[];
               sections?: (
-                | "my-day"
-                | "pages"
-                | "bookings"
-                | "companion-recordings"
+                "my-day" | "pages" | "bookings" | "companion-recordings"
               )[];
               /** Format: date-time */
               credentialExpiresAt?: string;
@@ -2038,6 +2035,684 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/companion/meeting-drafts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Check the recording workspace and list recoverable web meetings */
+    get: {
+      parameters: {
+        query?: {
+          cursor?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Private meeting drafts */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              tenantId: number;
+              drafts: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: date-time */
+                createdAt: string;
+                through: number;
+              }[];
+              cursor: string | null;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/meeting-tasks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List private tasks linked to owned web meetings */
+    get: {
+      parameters: {
+        query?: {
+          cursor?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Meeting tasks */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              tasks: {
+                origin: string;
+                title: string;
+                /** Format: date */
+                dueDate: string | null;
+                /** Format: uuid */
+                id: string;
+                completed: boolean;
+                /** Format: uuid */
+                sessionId: string;
+                sessionName: string;
+              }[];
+              cursor: string | null;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/sessions/{id}/markers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Save an idempotent marker while recording a web meeting */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            id: string;
+            atSeconds: number;
+            /** @enum {string} */
+            kind: "note" | "decision" | "task";
+            text: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Saved marker */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** Format: uuid */
+              id: string;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/sessions/{id}/tasks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create a private task from a reviewed action or task marker */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            origin: string;
+            title: string;
+            /** Format: date */
+            dueDate: string | null;
+          };
+        };
+      };
+      responses: {
+        /** @description Linked task */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              origin: string;
+              title: string;
+              /** Format: date */
+              dueDate: string | null;
+              /** Format: uuid */
+              id: string;
+              completed: boolean;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/sessions/{id}/task-status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Complete or reopen a private meeting task */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            id: string;
+            completed: boolean;
+          };
+        };
+      };
+      responses: {
+        /** @description Updated task status */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** Format: uuid */
+              id: string;
+              completed: boolean;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/companion/sessions": {
     parameters: {
       query?: never;
@@ -2074,6 +2749,27 @@ export interface paths {
                 /** Format: date-time */
                 updatedAt: string;
                 sources: ("microphone" | "system")[];
+                /** @enum {string} */
+                webSource?: "microphone" | "tab" | "system";
+                /** @enum {boolean} */
+                recovered?: true;
+                markers?: {
+                  /** Format: uuid */
+                  id: string;
+                  atSeconds: number;
+                  /** @enum {string} */
+                  kind: "note" | "decision" | "task";
+                  text: string;
+                }[];
+                tasks?: {
+                  origin: string;
+                  title: string;
+                  /** Format: date */
+                  dueDate: string | null;
+                  /** Format: uuid */
+                  id: string;
+                  completed: boolean;
+                }[];
                 /** @enum {string} */
                 state: "uploading" | "ready";
                 durationSeconds: number | null;
@@ -2246,6 +2942,9 @@ export interface paths {
             id: string;
             name: string;
             sources: ("microphone" | "system")[];
+            /** @enum {string} */
+            webSource?: "microphone" | "tab" | "system";
+            expectedTenantId?: number;
             /** @enum {boolean} */
             consent: true;
           };
@@ -2268,6 +2967,10 @@ export interface paths {
               /** Format: date-time */
               updatedAt: string;
               sources: ("microphone" | "system")[];
+              /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
               /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
@@ -2415,6 +3118,27 @@ export interface paths {
               /** Format: date-time */
               updatedAt: string;
               sources: ("microphone" | "system")[];
+              /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
+              markers?: {
+                /** Format: uuid */
+                id: string;
+                atSeconds: number;
+                /** @enum {string} */
+                kind: "note" | "decision" | "task";
+                text: string;
+              }[];
+              tasks?: {
+                origin: string;
+                title: string;
+                /** Format: date */
+                dueDate: string | null;
+                /** Format: uuid */
+                id: string;
+                completed: boolean;
+              }[];
               /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
@@ -2696,7 +3420,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Recording session */
+        /** @description Uploaded session metadata */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2712,6 +3436,10 @@ export interface paths {
               /** Format: date-time */
               updatedAt: string;
               sources: ("microphone" | "system")[];
+              /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
               /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
@@ -2729,54 +3457,6 @@ export interface paths {
                 bytes: number;
                 sha256: string;
               }[];
-              job: {
-                /**
-                 * Format: uuid
-                 * @default null
-                 */
-                runId: string | null;
-                /** @enum {string} */
-                status:
-                  | "idle"
-                  | "queued"
-                  | "transcribing"
-                  | "summarizing"
-                  | "complete"
-                  | "needs_attention"
-                  | "cancelled"
-                  | "failed";
-                /** @default es */
-                language: string;
-                /** @enum {string} */
-                provider?: "openrouter" | "companion-runner";
-                /** @enum {string} */
-                transcriptionProvider?: "openrouter" | "companion-runner";
-                completedChunks: number;
-                totalChunks: number;
-                error?: string;
-                /** @default {} */
-                transcripts: {
-                  [key: string]: {
-                    text: string;
-                    /** @enum {string} */
-                    source: "microphone" | "system" | "upload";
-                    model: string;
-                    durationSeconds: number | null;
-                  };
-                };
-                /** @default null */
-                summary: {
-                  title?: string;
-                  summary: string;
-                  decisions: string[];
-                  actions: {
-                    description: string;
-                    owner: string | null;
-                    dueDate: string | null;
-                  }[];
-                  openQuestions: string[];
-                } | null;
-              };
             };
           };
         };
@@ -2920,6 +3600,10 @@ export interface paths {
               updatedAt: string;
               sources: ("microphone" | "system")[];
               /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
+              /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
               chunks: {
@@ -3055,6 +3739,8 @@ export interface paths {
           "application/json": {
             expectedChunks: number;
             durationSeconds: number;
+            /** @enum {boolean} */
+            recover?: true;
           };
         };
       };
@@ -3075,6 +3761,10 @@ export interface paths {
               /** Format: date-time */
               updatedAt: string;
               sources: ("microphone" | "system")[];
+              /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
               /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
@@ -3488,6 +4178,27 @@ export interface paths {
               updatedAt: string;
               sources: ("microphone" | "system")[];
               /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
+              markers?: {
+                /** Format: uuid */
+                id: string;
+                atSeconds: number;
+                /** @enum {string} */
+                kind: "note" | "decision" | "task";
+                text: string;
+              }[];
+              tasks?: {
+                origin: string;
+                title: string;
+                /** Format: date */
+                dueDate: string | null;
+                /** Format: uuid */
+                id: string;
+                completed: boolean;
+              }[];
+              /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
               chunks: {
@@ -3647,6 +4358,153 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/companion/sessions/{id}/advance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Advance an approved web meeting by at most one leased processing step */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** @enum {boolean} */
+            consent: true;
+            /** Format: uuid */
+            runId: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Processing progress */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status:
+                | "idle"
+                | "queued"
+                | "transcribing"
+                | "summarizing"
+                | "complete"
+                | "needs_attention"
+                | "cancelled"
+                | "failed";
+              completedChunks: number;
+              totalChunks: number;
+              busy: boolean;
+              /** Format: uuid */
+              runId: string;
+            };
+          };
+        };
+        /** @description Request rejected */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Request rejected */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/companion/sessions/{id}/cancel": {
     parameters: {
       query?: never;
@@ -3684,6 +4542,27 @@ export interface paths {
               /** Format: date-time */
               updatedAt: string;
               sources: ("microphone" | "system")[];
+              /** @enum {string} */
+              webSource?: "microphone" | "tab" | "system";
+              /** @enum {boolean} */
+              recovered?: true;
+              markers?: {
+                /** Format: uuid */
+                id: string;
+                atSeconds: number;
+                /** @enum {string} */
+                kind: "note" | "decision" | "task";
+                text: string;
+              }[];
+              tasks?: {
+                origin: string;
+                title: string;
+                /** Format: date */
+                dueDate: string | null;
+                /** Format: uuid */
+                id: string;
+                completed: boolean;
+              }[];
               /** @enum {string} */
               state: "uploading" | "ready";
               durationSeconds: number | null;
@@ -4651,9 +5530,7 @@ export interface paths {
             id: string;
             /** @enum {string} */
             provider:
-              | "google_drive"
-              | "onedrive_personal"
-              | "onedrive_business";
+              "google_drive" | "onedrive_personal" | "onedrive_business";
             fileId: string;
             /** @enum {boolean} */
             consent: true;
@@ -6855,9 +7732,7 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    | "connected"
-                    | "not_connected"
-                    | "reconnect_required";
+                    "connected" | "not_connected" | "reconnect_required";
                 };
               };
             };
@@ -7014,9 +7889,7 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    | "connected"
-                    | "not_connected"
-                    | "reconnect_required";
+                    "connected" | "not_connected" | "reconnect_required";
                 };
               };
             };
@@ -7207,9 +8080,7 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    | "connected"
-                    | "not_connected"
-                    | "reconnect_required";
+                    "connected" | "not_connected" | "reconnect_required";
                 };
               };
             };
@@ -7385,9 +8256,7 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    | "connected"
-                    | "not_connected"
-                    | "reconnect_required";
+                    "connected" | "not_connected" | "reconnect_required";
                 };
               };
             };
@@ -7554,9 +8423,7 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    | "connected"
-                    | "not_connected"
-                    | "reconnect_required";
+                    "connected" | "not_connected" | "reconnect_required";
                 };
               };
             };
@@ -11516,10 +12383,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -11663,10 +12527,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -11767,10 +12628,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -11903,10 +12761,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12004,10 +12859,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12156,10 +13008,7 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      | "tenant_admin"
-                      | "agency_admin"
-                      | "operator"
-                      | "viewer";
+                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12487,9 +13336,7 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  | "none"
-                  | "client_secret_basic"
-                  | "client_secret_post";
+                  "none" | "client_secret_basic" | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -12525,9 +13372,7 @@ export interface paths {
             applicationType?: "native" | "web";
             /** @enum {string} */
             clientAuthentication:
-              | "none"
-              | "client_secret_basic"
-              | "client_secret_post";
+              "none" | "client_secret_basic" | "client_secret_post";
             clientName: string;
             grantTypes?: ("authorization_code" | "refresh_token")[];
             redirectUris: string[];
@@ -12550,9 +13395,7 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  | "none"
-                  | "client_secret_basic"
-                  | "client_secret_post";
+                  "none" | "client_secret_basic" | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -12649,9 +13492,7 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  | "none"
-                  | "client_secret_basic"
-                  | "client_secret_post";
+                  "none" | "client_secret_basic" | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -14705,10 +15546,7 @@ export interface paths {
                   connectionBlocked?: boolean;
                   /** @enum {string} */
                   activeProvider?:
-                    | "hubspot"
-                    | "salesforce"
-                    | "zoho"
-                    | "pipedrive";
+                    "hubspot" | "salesforce" | "zoho" | "pipedrive";
                 };
               }[];
             };
@@ -19038,12 +19876,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -19078,12 +19911,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color?:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone?: string;
                 url: string;
@@ -19097,12 +19925,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color?:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone?: string;
                 content: string;
@@ -19127,12 +19950,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -19245,12 +20063,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -19383,12 +20196,7 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  | "blue"
-                  | "emerald"
-                  | "violet"
-                  | "amber"
-                  | "rose"
-                  | "slate";
+                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -22653,9 +23461,7 @@ export interface paths {
               data: {
                 /** @enum {string} */
                 provider:
-                  | "google_drive"
-                  | "onedrive_personal"
-                  | "onedrive_business";
+                  "google_drive" | "onedrive_personal" | "onedrive_business";
                 label: string;
                 accountLabel: string | null;
               }[];
@@ -22731,9 +23537,7 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  | "google_drive"
-                  | "onedrive_personal"
-                  | "onedrive_business";
+                  "google_drive" | "onedrive_personal" | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -22807,9 +23611,7 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  | "google_drive"
-                  | "onedrive_personal"
-                  | "onedrive_business";
+                  "google_drive" | "onedrive_personal" | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -22831,9 +23633,7 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  | "google_drive"
-                  | "onedrive_personal"
-                  | "onedrive_business";
+                  "google_drive" | "onedrive_personal" | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -24571,8 +25371,7 @@ export interface paths {
                       apiBasePath: string;
                       collection: string;
                       kind:
-                        | ("summary" | "items" | "chart" | "actions")
-                        | string;
+                        ("summary" | "items" | "chart" | "actions") | string;
                       title?: string;
                       config?: {
                         statusField?: string;
@@ -24591,10 +25390,7 @@ export interface paths {
                       id: string;
                       /** @enum {string} */
                       kind:
-                        | "agenda"
-                        | "quick_task"
-                        | "mail"
-                        | "office_documents";
+                        "agenda" | "quick_task" | "mail" | "office_documents";
                       title?: string;
                       /** @enum {string} */
                       size?: "sm" | "md" | "lg";
@@ -24636,8 +25432,7 @@ export interface paths {
                       apiBasePath: string;
                       collection: string;
                       kind:
-                        | ("summary" | "items" | "chart" | "actions")
-                        | string;
+                        ("summary" | "items" | "chart" | "actions") | string;
                       title?: string;
                       config?: {
                         statusField?: string;
@@ -24656,10 +25451,7 @@ export interface paths {
                       id: string;
                       /** @enum {string} */
                       kind:
-                        | "agenda"
-                        | "quick_task"
-                        | "mail"
-                        | "office_documents";
+                        "agenda" | "quick_task" | "mail" | "office_documents";
                       title?: string;
                       /** @enum {string} */
                       size?: "sm" | "md" | "lg";

@@ -605,6 +605,10 @@ export function registerCompanionRoutes(
     sessions: new CompanionSessions(options?.storage),
     service,
     access,
+    meetingEnabled: options?.recordingEnabled
+      ? (c, owner) =>
+          options.recordingEnabled!(actorFromContext(c), owner.tenantId)
+      : undefined,
     configuration: async (c, owner) => {
       const repo = options?.configuration;
       if (

@@ -10,6 +10,20 @@ import {
 import { inspectOggOpus, MAX_OPUS_BYTES } from "./ogg";
 import { appendOggOpusLink, MAX_OGG_CHAIN_BYTES } from "./ogg-chain";
 import type { RecordingAccess } from "./recordings";
+import {
+  MAX_MARKERS,
+  MAX_TASKS,
+  webSourceSchema,
+  markerSchema,
+  meetingTaskSchema,
+  createMeetingTaskSchema,
+  completionSchema,
+  taskPageSchema,
+  meetingDraftPageSchema,
+  appendMarker,
+  addMeetingTask,
+  setCompletion,
+} from "./meeting";
 
 export const sessionIdSchema = z.string().uuid();
 export const sessionSourceSchema = z.enum(["microphone", "system"]);
@@ -18,6 +32,8 @@ export const createSessionSchema = z
     id: sessionIdSchema,
     name: z.string().trim().min(1).max(255),
     sources: z.array(sessionSourceSchema).min(1).max(2),
+    webSource: webSourceSchema.optional(),
+    expectedTenantId: z.number().int().nonnegative().optional(),
     consent: z.literal(true),
   })
   .strict();
@@ -41,6 +57,7 @@ export const finalizeSessionSchema = z
   .object({
     expectedChunks: z.number().int().min(1).max(240),
     durationSeconds: z.number().finite().positive().max(3600),
+    recover: z.literal(true).optional(),
   })
   .strict();
 export const renameSessionSchema = z
@@ -132,6 +149,10 @@ const manifestSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   sources: z.array(sessionSourceSchema).min(1).max(2),
+  webSource: webSourceSchema.optional(),
+  recovered: z.literal(true).optional(),
+  markers: z.array(markerSchema).max(MAX_MARKERS).optional(),
+  tasks: z.array(meetingTaskSchema).max(MAX_TASKS).optional(),
   state: z.enum(["uploading", "ready"]),
   durationSeconds: z.number().finite().positive().max(3600).nullable(),
   chunks: z.array(chunkSchema).max(240),
@@ -326,16 +347,32 @@ export class CompanionSessions {
     const parsed = createSessionSchema.safeParse(input);
     if (
       !parsed.success ||
-      new Set(parsed.data?.sources ?? []).size !== parsed.data?.sources.length
+      new Set(parsed.data.sources).size !== parsed.data.sources.length ||
+      (parsed.data.webSource &&
+        (parsed.data.sources[0] !== "microphone" ||
+          parsed.data.sources.length !==
+            (parsed.data.webSource === "microphone" ? 1 : 2)))
     )
       throw new CompanionError(
         "INVALID_REQUEST",
         "Invalid consented session request.",
       );
+    if (
+      parsed.data.expectedTenantId !== undefined &&
+      parsed.data.expectedTenantId !== access.tenantId
+    )
+      throw new CompanionError(
+        "WORKSPACE_CHANGED",
+        "The selected workspace changed. Reopen the recorder.",
+        409,
+      );
     const bucket = this.storage();
     const now = new Date().toISOString();
     const manifest: Manifest = {
-      ...parsed.data,
+      id: parsed.data.id,
+      name: parsed.data.name,
+      sources: parsed.data.sources,
+      webSource: parsed.data.webSource,
       ownerId: access.ownerId,
       ...(access.tenantId !== undefined ? { tenantId: access.tenantId } : {}),
       createdAt: now,
@@ -371,7 +408,11 @@ export class CompanionSessions {
             : {}),
         },
       });
-      if (object) return publicSession(manifest);
+      if (object) {
+        if (manifest.webSource)
+          await this.indexMeeting(access, manifest.id, "drafts");
+        return publicSession(manifest);
+      }
       const existing = await this.findSessionRecord(access, parsed.data.id);
       if (!existing) throw failMissing();
       if (existing.deletion)
@@ -382,10 +423,17 @@ export class CompanionSessions {
         );
       if (
         existing.manifest &&
+        existing.manifest.webSource === parsed.data.webSource &&
         JSON.stringify(existing.manifest.sources) ===
           JSON.stringify(parsed.data.sources)
-      )
+      ) {
+        if (
+          existing.manifest.webSource &&
+          existing.manifest.state === "uploading"
+        )
+          await this.indexMeeting(access, existing.manifest.id, "drafts");
         return publicSession(existing.manifest);
+      }
       throw new CompanionError(
         "SESSION_CONFLICT",
         "This session identifier already exists.",
@@ -443,7 +491,11 @@ export class CompanionSessions {
     for (const key of sessionPrefixes) {
       const id = key.slice(prefix.length).replace(/\/$/, "");
       try {
-        const session = await this.get(access, id);
+        const {
+          markers: _markers,
+          tasks: _tasks,
+          ...session
+        } = await this.get(access, id);
         sessions.push({
           ...session,
           job: { ...session.job, transcripts: {}, summary: null },
@@ -518,6 +570,17 @@ export class CompanionSessions {
       throw new CompanionError(
         "INVALID_AUDIO",
         "Expected a valid Ogg Opus or M4A audio segment of at most 60 seconds.",
+      );
+    }
+    if (
+      manifest.webSource &&
+      (audio.format !== "ogg" ||
+        startSeconds !== sequence * 30 ||
+        durationSeconds > 30.001)
+    ) {
+      throw new CompanionError(
+        "INVALID_TIMELINE",
+        "Expected a 30-second web meeting interval.",
       );
     }
     const sha = await sha256(bytes);
@@ -839,6 +902,35 @@ export class CompanionSessions {
           "Uploaded chunk count does not match finalization.",
           409,
         );
+      const recover = parsed.data.recover;
+      if (recover && !manifest.webSource)
+        throw new CompanionError(
+          "INVALID_REQUEST",
+          "Only a web meeting can be recovered.",
+        );
+      if (manifest.webSource) {
+        const end = Math.max(
+          ...manifest.chunks.map(
+            (chunk) => chunk.startSeconds + chunk.durationSeconds,
+          ),
+        );
+        if (Math.abs(parsed.data.durationSeconds - end) > 0.001)
+          throw new CompanionError(
+            "INVALID_TIMELINE",
+            "Meeting duration must match saved audio.",
+          );
+        if (recover) {
+          // A tab may close between the two independent track uploads.
+          manifest.sources = manifest.sources.filter((source) =>
+            manifest.chunks.some((chunk) => chunk.source === source),
+          );
+          manifest.recovered = true;
+        }
+        if (manifest.markers)
+          manifest.markers = manifest.markers.filter(
+            (marker) => marker.atSeconds <= end + 0.001,
+          );
+      }
       for (const source of manifest.sources) {
         const list = manifest.chunks
           .filter((chunk) => chunk.source === source)
@@ -850,6 +942,23 @@ export class CompanionSessions {
             409,
           );
         for (let index = 0; index < list.length; index++) {
+          if (
+            manifest.webSource &&
+            ((index &&
+              Math.abs(list[index - 1].durationSeconds - 30) > 0.001) ||
+              (!recover &&
+                index === list.length - 1 &&
+                Math.abs(
+                  list[index].startSeconds +
+                    list[index].durationSeconds -
+                    parsed.data.durationSeconds,
+                ) > 0.001))
+          )
+            throw new CompanionError(
+              "SESSION_INCOMPLETE",
+              "Each meeting track must cover the full recording.",
+              409,
+            );
           if (list[index].sequence !== index)
             throw new CompanionError(
               "SESSION_INCOMPLETE",
@@ -885,6 +994,11 @@ export class CompanionSessions {
       manifest.durationSeconds = parsed.data.durationSeconds;
       return manifest;
     });
+    // A ready manifest is authoritative even if index cleanup needs a retry.
+    if (result.webSource)
+      await this.storage()
+        .delete((await this.meetingPrefix(access, "drafts")) + id)
+        .catch(() => {});
     return publicSession(result);
   }
   async rename(
@@ -900,6 +1014,136 @@ export class CompanionSessions {
       return manifest;
     });
     return publicSession(result);
+  }
+  async addMarker(
+    access: RecordingAccess,
+    id: string,
+    input: z.input<typeof markerSchema>,
+  ) {
+    await this.mutate(access, id, (manifest) => {
+      appendMarker(manifest, input);
+      return manifest;
+    });
+    return { id: input.id };
+  }
+  private async meetingPrefix(
+    access: RecordingAccess,
+    kind: "tasks" | "drafts",
+  ) {
+    return (await this.prefix(access)).replace(
+      "companion/sessions/",
+      "companion/meeting-" + kind + "/",
+    );
+  }
+  private async indexMeeting(
+    access: RecordingAccess,
+    id: string,
+    kind: "tasks" | "drafts",
+  ) {
+    const key = (await this.meetingPrefix(access, kind)) + id;
+    await this.storage()
+      .put(key, "", { onlyIf: { etagDoesNotMatch: "*" } })
+      .catch(() => {
+        throw storageUnavailable();
+      });
+  }
+  async createTask(
+    access: RecordingAccess,
+    id: string,
+    input: z.input<typeof createMeetingTaskSchema>,
+  ) {
+    const saved = await this.mutate(access, id, async (manifest) => {
+      const first = !manifest.tasks?.length;
+      addMeetingTask(manifest, input);
+      // Only the opaque ID is indexed. Publish before the conditional write
+      // so a lost response cannot leave a committed task undiscoverable.
+      if (first) await this.indexMeeting(access, id, "tasks");
+      return manifest;
+    });
+    return saved.tasks!.find((task) => task.origin === input.origin)!;
+  }
+  async completeTask(
+    access: RecordingAccess,
+    id: string,
+    input: z.input<typeof completionSchema>,
+  ) {
+    await this.mutate(access, id, (manifest) => {
+      setCompletion(manifest, input);
+      return manifest;
+    });
+    return completionSchema.parse(input);
+  }
+  private async readMeetingIndex(
+    access: RecordingAccess,
+    kind: "tasks" | "drafts",
+    cursor: string | undefined,
+    include: (meeting: Manifest) => void,
+  ) {
+    const prefix = await this.meetingPrefix(access, kind);
+    const result = await this.storage()
+      .list({ prefix, limit: 20, ...(cursor ? { cursor } : {}) })
+      .catch(() => {
+        throw storageUnavailable();
+      });
+    for (const object of result.objects) {
+      const id = object.key.slice(prefix.length);
+      if (
+        !object.key.startsWith(prefix) ||
+        !sessionIdSchema.safeParse(id).success
+      )
+        continue;
+      try {
+        const { manifest } = await this.readManifest(access, id);
+        if (manifest.webSource) include(manifest);
+      } catch (error) {
+        if (!(error instanceof CompanionError && error.status === 404))
+          throw error;
+      }
+    }
+    return result.truncated ? result.cursor : null;
+  }
+  async listTasks(access: RecordingAccess, cursor?: string) {
+    const tasks: z.infer<typeof taskPageSchema>["tasks"] = [];
+    const next = await this.readMeetingIndex(
+      access,
+      "tasks",
+      cursor,
+      (manifest) => {
+        for (const task of manifest.tasks ?? [])
+          tasks.push({
+            ...task,
+            sessionId: manifest.id,
+            sessionName: manifest.name,
+          });
+      },
+    );
+    return { tasks, cursor: next };
+  }
+  async listMeetingDrafts(access: RecordingAccess, cursor?: string) {
+    if (access.tenantId === undefined) throw failMissing();
+    const drafts: z.infer<typeof meetingDraftPageSchema>["drafts"] = [];
+    const next = await this.readMeetingIndex(
+      access,
+      "drafts",
+      cursor,
+      ({ id, name, state, createdAt, chunks }) => {
+        if (state === "uploading" && chunks.length)
+          drafts.push({
+            id,
+            name,
+            createdAt,
+            through: Math.min(
+              3600,
+              Math.max(
+                ...chunks.map(
+                  (chunk) => chunk.startSeconds + chunk.durationSeconds,
+                ),
+              ),
+            ),
+          });
+      },
+    );
+    return { tenantId: access.tenantId, drafts, cursor: next };
   }
   /** Permanently delete an owned session, its audio chunks and job schedule. */
   async remove(access: RecordingAccess, id: string): Promise<void> {
@@ -947,6 +1191,15 @@ export class CompanionSessions {
       }
     }
     await this.deleteSchedule(access, id, runId);
+    if (stored?.manifest?.webSource || stored?.deletion)
+      await bucket
+        .delete([
+          (await this.meetingPrefix(access, "tasks")) + id,
+          (await this.meetingPrefix(access, "drafts")) + id,
+        ])
+        .catch(() => {
+          throw storageUnavailable();
+        });
     let foundSessionData = !stored?.deletion;
     // Two passes: a chunk uploaded concurrently with the first pass lands
     // after its snapshot, so list again to catch stragglers. Anything still
@@ -998,6 +1251,15 @@ export class CompanionSessions {
           "SESSION_INCOMPLETE",
           "Finalize the session before processing.",
           409,
+        );
+      if (
+        manifest.webSource &&
+        (parsed.data.provider === "companion-runner" ||
+          parsed.data.transcriptionProvider === "companion-runner")
+      )
+        throw new CompanionError(
+          "INVALID_REQUEST",
+          "This provider is unavailable for web meetings.",
         );
       const previousRun = manifest.job.runId;
       const currentLanguage = manifest.job.language ?? "es";

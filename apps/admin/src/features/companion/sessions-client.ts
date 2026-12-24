@@ -1,5 +1,7 @@
 import { encodeStoredZipBlob } from "@savia/plugin-authoring/zip";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
+import type { MeetingSegment } from "./meeting-capture";
+import type { CaptureSource } from "./mic-capture";
 import type {
   RecordingNotes,
   RecordingTextProvider,
@@ -13,6 +15,38 @@ export type SessionChunk = {
   durationSeconds: number;
   bytes: number;
   format: "ogg" | "m4a";
+  sha256?: string;
+};
+export type MeetingMarker = {
+  id: string;
+  kind: "note" | "decision" | "task";
+  atSeconds: number;
+  text: string;
+};
+export type MeetingTask = {
+  id: string;
+  title: string;
+  dueDate: string | null;
+  completed: boolean;
+  origin: string;
+};
+export type MeetingDraft = {
+  id: string;
+  name: string;
+  webSource: CaptureSource;
+  consent: true;
+  expectedTenantId?: number;
+};
+export type MeetingDraftPage = {
+  tenantId: number;
+  drafts: { id: string; name: string; createdAt: string; through: number }[];
+  cursor: string | null;
+};
+export type SessionUpload = Omit<RecordingSession, "job" | "tasks" | "markers">;
+export type MeetingFinalization = {
+  expectedChunks: number;
+  durationSeconds: number;
+  recover?: true;
 };
 export type RecordingSession = {
   id: string;
@@ -21,7 +55,12 @@ export type RecordingSession = {
   state: "uploading" | "ready";
   durationSeconds: number | null;
   chunks: SessionChunk[];
+  webSource?: CaptureSource;
+  recovered?: true;
+  markers?: MeetingMarker[];
+  tasks?: MeetingTask[];
   job: {
+    runId?: string | null;
     status:
       | "idle"
       | "queued"
@@ -43,6 +82,127 @@ export type RecordingSession = {
 };
 export class CompanionSessionsClient {
   constructor(private api: ApiClient) {}
+  meetingDrafts(
+    signal?: AbortSignal,
+    cursor?: string,
+  ): Promise<MeetingDraftPage> {
+    return this.api.get(
+      `/v1/companion/meeting-drafts${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+      { signal },
+    );
+  }
+  createMeeting(
+    draft: MeetingDraft,
+    signal?: AbortSignal,
+  ): Promise<SessionUpload> {
+    return this.api.post(
+      "/v1/companion/sessions",
+      {
+        ...draft,
+        sources:
+          draft.webSource === "microphone"
+            ? ["microphone"]
+            : ["microphone", "system"],
+      },
+      { signal },
+    );
+  }
+  async uploadSegment(
+    id: string,
+    segment: MeetingSegment,
+    signal?: AbortSignal,
+  ): Promise<SessionChunk> {
+    const { bytes, source, sequence, startSeconds } = segment;
+    const hash = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer),
+      ),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    signal?.throwIfAborted();
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const result = await this.api.post<SessionUpload>(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/chunks`,
+      {
+        source,
+        sequence,
+        startSeconds,
+        audio: { format: "ogg", data: btoa(binary) },
+      },
+      { signal },
+    );
+    const chunk = result.chunks.find(
+      (item) => item.source === source && item.sequence === sequence,
+    );
+    if (
+      result.id !== id ||
+      !chunk ||
+      chunk.sha256 !== hash ||
+      chunk.bytes !== bytes.length ||
+      chunk.startSeconds !== startSeconds ||
+      Math.abs(chunk.durationSeconds - segment.durationSeconds) > 0.001 ||
+      !Number.isFinite(chunk.durationSeconds)
+    )
+      throw new Error("Meeting segment confirmation mismatch");
+    return chunk;
+  }
+  finalizeMeeting(
+    id: string,
+    input: MeetingFinalization,
+    signal?: AbortSignal,
+  ): Promise<SessionUpload> {
+    return this.api.post(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/finalize`,
+      input,
+      { signal },
+    );
+  }
+  async addMarker(id: string, marker: MeetingMarker, signal?: AbortSignal) {
+    const result = await this.api.post<{ id: string }>(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/markers`,
+      marker,
+      { signal },
+    );
+    if (result.id !== marker.id)
+      throw new Error("Meeting marker confirmation mismatch");
+  }
+  createTask(
+    id: string,
+    input: Omit<MeetingTask, "id" | "completed">,
+    signal?: AbortSignal,
+  ): Promise<MeetingTask> {
+    return this.api.post(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/tasks`,
+      input,
+      { signal },
+    );
+  }
+  completeTask(
+    id: string,
+    taskId: string,
+    completed: boolean,
+    signal?: AbortSignal,
+  ): Promise<Pick<MeetingTask, "id" | "completed">> {
+    return this.api.post(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/task-status`,
+      { id: taskId, completed },
+      { signal },
+    );
+  }
+  listTasks(
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    tasks: (MeetingTask & { sessionId: string; sessionName: string })[];
+    cursor: string | null;
+  }> {
+    return this.api.get(
+      `/v1/companion/meeting-tasks${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+      { signal },
+    );
+  }
   list(
     cursor?: string,
   ): Promise<{ sessions: RecordingSession[]; cursor: string | null }> {
@@ -54,6 +214,23 @@ export class CompanionSessionsClient {
     return this.api.get(`/v1/companion/sessions/${encodeURIComponent(id)}`, {
       signal,
     });
+  }
+  advanceMeeting(id: string, runId: string, signal: AbortSignal) {
+    return this.api.request<
+      Pick<
+        RecordingSession["job"],
+        "status" | "completedChunks" | "totalChunks"
+      > & { runId: string; busy: boolean }
+    >(
+      `/v1/companion/sessions/${encodeURIComponent(id)}/advance`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId, consent: true }),
+        signal,
+      },
+      90_000,
+    );
   }
   process(
     id: string,
@@ -80,7 +257,7 @@ export class CompanionSessionsClient {
       `/v1/companion/sessions/${encodeURIComponent(id)}/cancel`,
     );
   }
-  rename(id: string, name: string): Promise<RecordingSession> {
+  rename(id: string, name: string): Promise<SessionUpload> {
     return this.api.patch(`/v1/companion/sessions/${encodeURIComponent(id)}`, {
       name,
     });

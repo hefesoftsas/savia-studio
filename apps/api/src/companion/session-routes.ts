@@ -20,6 +20,15 @@ import {
   renameSessionSchema,
 } from "./sessions";
 import { selectSessionEvidence } from "./session-evidence";
+import { CompanionSessionJobs } from "./session-jobs";
+import {
+  markerSchema,
+  createMeetingTaskSchema,
+  completionSchema,
+  meetingTaskSchema,
+  taskPageSchema,
+  meetingDraftPageSchema,
+} from "./meeting";
 
 export function registerCompanionSessionRoutes(
   app: OpenAPIHono,
@@ -27,6 +36,10 @@ export function registerCompanionSessionRoutes(
     sessions: CompanionSessions;
     service: CompanionService;
     access: (context: Context) => Promise<RecordingAccess>;
+    meetingEnabled?: (
+      context: Context,
+      owner: RecordingAccess,
+    ) => Promise<boolean>;
     configuration: (
       context: Context,
       access: RecordingAccess,
@@ -43,16 +56,36 @@ export function registerCompanionSessionRoutes(
       );
     return { ...owner, requireTenant: true };
   };
+  const meetingAccess = async (c: Context) => {
+    const owner = await access(c);
+    if (options.meetingEnabled && !(await options.meetingEnabled(c, owner)))
+      throw new CompanionError(
+        "RECORDINGS_DISABLED",
+        "Recordings are disabled for this workspace.",
+        403,
+      );
+    return owner;
+  };
   const security = (scope: string): Record<string, string[]>[] => [
     { oauth2: [scope] },
     { personalApiKey: [] },
   ];
   const params = z.object({ id: sessionIdSchema });
+  const advanceSchema = z
+    .object({ consent: z.literal(true), runId: z.string().uuid() })
+    .strict();
+  const progressSchema = sessionSchema.shape.job
+    .pick({ status: true, completedChunks: true, totalChunks: true })
+    .extend({ busy: z.boolean(), runId: z.string().uuid() });
   const success = {
     description: "Recording session",
     content: { "application/json": { schema: sessionSchema } },
   };
-  const uploadSchema = sessionSchema.omit({ job: true });
+  const uploadSchema = sessionSchema.omit({
+    job: true,
+    markers: true,
+    tasks: true,
+  });
   const uploadSuccess = {
     description: "Uploaded session metadata",
     content: { "application/json": { schema: uploadSchema } },
@@ -75,6 +108,155 @@ export function registerCompanionSessionRoutes(
     413: failure,
     503: failure,
   };
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/companion/meeting-drafts",
+      tags: ["Companion"],
+      security: security("recordings:read"),
+      summary:
+        "Check the recording workspace and list recoverable web meetings",
+      request: { query: z.object({ cursor: z.string().max(2048).optional() }) },
+      responses: {
+        200: {
+          description: "Private meeting drafts",
+          content: { "application/json": { schema: meetingDraftPageSchema } },
+        },
+        ...failures,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await options.sessions.listMeetingDrafts(
+          await meetingAccess(c),
+          c.req.valid("query").cursor,
+        ),
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/companion/meeting-tasks",
+      tags: ["Companion"],
+      security: security("recordings:read"),
+      summary: "List private tasks linked to owned web meetings",
+      request: { query: z.object({ cursor: z.string().max(2048).optional() }) },
+      responses: {
+        200: {
+          description: "Meeting tasks",
+          content: { "application/json": { schema: taskPageSchema } },
+        },
+        ...failures,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await options.sessions.listTasks(
+          await meetingAccess(c),
+          c.req.valid("query").cursor,
+        ),
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/companion/sessions/{id}/markers",
+      tags: ["Companion"],
+      security: security("recordings:upload"),
+      summary: "Save an idempotent marker while recording a web meeting",
+      request: {
+        params,
+        body: {
+          required: true,
+          content: { "application/json": { schema: markerSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: "Saved marker",
+          content: {
+            "application/json": { schema: z.object({ id: sessionIdSchema }) },
+          },
+        },
+        ...failures,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await options.sessions.addMarker(
+          await meetingAccess(c),
+          c.req.valid("param").id,
+          c.req.valid("json"),
+        ),
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/companion/sessions/{id}/tasks",
+      tags: ["Companion"],
+      security: security("recordings:upload"),
+      summary: "Create a private task from a reviewed action or task marker",
+      request: {
+        params,
+        body: {
+          required: true,
+          content: { "application/json": { schema: createMeetingTaskSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: "Linked task",
+          content: { "application/json": { schema: meetingTaskSchema } },
+        },
+        ...failures,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await options.sessions.createTask(
+          await meetingAccess(c),
+          c.req.valid("param").id,
+          c.req.valid("json"),
+        ),
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/companion/sessions/{id}/task-status",
+      tags: ["Companion"],
+      security: security("recordings:upload"),
+      summary: "Complete or reopen a private meeting task",
+      request: {
+        params,
+        body: {
+          required: true,
+          content: { "application/json": { schema: completionSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: "Updated task status",
+          content: { "application/json": { schema: completionSchema } },
+        },
+        ...failures,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await options.sessions.completeTask(
+          await meetingAccess(c),
+          c.req.valid("param").id,
+          c.req.valid("json"),
+        ),
+        200,
+      ),
+  );
   app.openapi(
     createRoute({
       method: "get",
@@ -126,7 +308,12 @@ export function registerCompanionSessionRoutes(
     async (c) =>
       c.json(
         uploadSchema.parse(
-          await options.sessions.create(await access(c), c.req.valid("json")),
+          await options.sessions.create(
+            c.req.valid("json").webSource
+              ? await meetingAccess(c)
+              : await access(c),
+            c.req.valid("json"),
+          ),
         ),
         200,
       ),
@@ -164,14 +351,16 @@ export function registerCompanionSessionRoutes(
           content: { "application/json": { schema: renameSessionSchema } },
         },
       },
-      responses: { 200: success, ...failures },
+      responses: { 200: uploadSuccess, ...failures },
     }),
     async (c) =>
       c.json(
-        await options.sessions.rename(
-          await access(c),
-          c.req.valid("param").id,
-          c.req.valid("json"),
+        uploadSchema.parse(
+          await options.sessions.rename(
+            await access(c),
+            c.req.valid("param").id,
+            c.req.valid("json"),
+          ),
         ),
         200,
       ),
@@ -358,6 +547,74 @@ export function registerCompanionSessionRoutes(
           c.req.valid("param").id,
           c.req.valid("json"),
         ),
+        200,
+      );
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/companion/sessions/{id}/advance",
+      tags: ["Companion"],
+      security: security("recordings:process"),
+      summary:
+        "Advance an approved web meeting by at most one leased processing step",
+      request: {
+        params,
+        body: {
+          required: true,
+          content: { "application/json": { schema: advanceSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: "Processing progress",
+          content: { "application/json": { schema: progressSchema } },
+        },
+        ...failures,
+      },
+    }),
+    async (c) => {
+      const owner = await meetingAccess(c);
+      const { id } = c.req.valid("param");
+      const { runId } = c.req.valid("json");
+      const read = async () => {
+        const session = await options.sessions.readInternal(owner, id);
+        if (
+          !session.webSource ||
+          session.job.runId !== runId ||
+          session.job.provider === "companion-runner" ||
+          session.job.transcriptionProvider === "companion-runner"
+        )
+          throw new CompanionError(
+            "PROCESSING_CONFLICT",
+            "Refresh this meeting before continuing.",
+            409,
+          );
+        return session.job;
+      };
+      let job = await read();
+      if (
+        ["queued", "transcribing", "summarizing"].includes(job.status) &&
+        (!job.lease || Date.parse(job.lease.expiresAt) <= Date.now())
+      ) {
+        const jobs = new CompanionSessionJobs(
+          options.sessions,
+          options.service,
+          () => options.configuration(c, owner),
+        );
+        await jobs.process(owner, id, runId);
+        job = await read();
+      }
+      // Do not return the transcript or private lease to a progress caller.
+      return c.json(
+        {
+          runId,
+          status: job.status,
+          completedChunks: job.completedChunks,
+          totalChunks: job.totalChunks,
+          busy: Boolean(job.lease),
+        },
         200,
       );
     },

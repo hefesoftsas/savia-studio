@@ -44,6 +44,37 @@ restrict network access to the local test server. Check the input meters with
 the fixture playing. Muting the entire browser process can also silence the
 shared tab track.
 
+### Web meeting mode
+
+1. Open **Recordings → Meeting**. Check both signals independently with
+   **Test audio**. Verify that no recording or processing request is sent
+   before consent. Start with the tested devices and check that the picker
+   does not reopen. The video track should already have stopped.
+2. Record two inputs for 60 minutes of active audio. Pause and resume,
+   navigate to another page in the workspace, mark a moment from the
+   floating controls and return to the meeting. Switch the foreground tab.
+   Check that the timer excludes paused time and that the saved time only
+   advances after both tracks have been acknowledged.
+3. At automatic stop, expect 120 independently decodable 30-second Ogg Opus
+   segments per source, a 3,600-second session and an idle processing job.
+   Play each track and both together, seek across a segment boundary, jump
+   to markers and check the last ten seconds. Verify that original downloads
+   match the acknowledged segment digests.
+4. In a separate take, interrupt uploads before stopping. Download the
+   pending ZIP, verify its timeline and audio, restore the connection and
+   retry. Check that the session contains a single copy of each segment.
+   In another take, close the tab after one full pair. In a fresh tab,
+   confirm recovery of the saved audio and markers. Verify that playback
+   does not reopen the microphone or display picker.
+5. With a test provider, start processing only after an explicit request,
+   leave the review page and resume the run. Try concurrent requests for the
+   same step. Verify one provider call per claimed step and no transcript
+   in progress responses. Review an action, save it as a private task,
+   toggle completion in **My Day** and follow the link back to the session.
+   Check that another account and another workspace cannot read or update it.
+
+### Quick recording
+
 Check **Test audio** in each available mode. Both start actions must require
 consent. Provide input to each meter separately and confirm that its signal
 indicator remains visible through the next quiet interval. During the test

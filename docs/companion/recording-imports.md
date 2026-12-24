@@ -11,6 +11,85 @@ If Savia offers an update, reload it before starting a meeting. The browser
 revalidates the recorder script and styles against the current module manifest.
 Save any open take before reloading.
 
+### Choose a recording mode
+
+|                        | Meeting                                 | Quick recording                             |
+| ---------------------- | --------------------------------------- | ------------------------------------------- |
+| Open                   | **Recordings → Meeting**                | **Recordings → Audio files → Record audio** |
+| Active recording limit | 60 minutes                              | Up to 25 minutes                            |
+| Audio                  | One Ogg Opus track per input            | One mixed WAV                               |
+| Saving                 | Private, every 30 seconds after consent | Manual, after review                        |
+| Find it later          | **Recording sessions**                  | **Audio files**                             |
+
+Both modes work in the web app without a runner or extension. Check your
+organization’s recording policy and obtain permission from participants.
+
+### Meeting
+
+1. Use a recent desktop Chrome or Edge in an active Savia workspace. Rename
+   the meeting if needed. Choose **Microphone and meeting tab** for a browser
+   call. Select **Microphone and system audio** for a desktop app, or
+   **Microphone only** for people in the room. Pick your microphone from the
+   list. Some browsers show device names only after a successful audio check.
+2. Choose **Test audio**. In the browser picker, select the meeting tab or a
+   supported screen or window for system capture and enable audio sharing.
+   Allow microphone access. Speak and play sound on the other end. Check that
+   each meter responds. The test stops after 60 seconds and saves nothing.
+   Choose **Change inputs** to release the inputs and change the microphone.
+3. Confirm permission to record and save privately in Savia. **Start recording**
+   reuses the tested inputs. If you skip the test, the browser asks for the
+   inputs when recording starts. Savia discards the video track immediately.
+   If a shared source lacks audio, choose another source and try again.
+4. The timer counts recorded audio. **Pause recording** pauses both inputs.
+   Type an optional note and choose **Important**, **Decision** or **Task**.
+   The timestamp records the point when you started typing or pressed the
+   button. You can mark up to 120 moments. While navigating within the same
+   Savia workspace, use the floating recorder to pause, resume, mark a moment,
+   return to the meeting or stop.
+5. **Stop recording** saves the final partial block. The recording also
+   stops after an hour or if an input disconnects. Keep the browser tab
+   open until **Meeting saved** appears. The saved time shows the end of
+   the audio confirmed on all requested tracks. If saving stalls, check
+   your connection and select **Retry saving**. The browser retries
+   transient errors and reuses the same meeting and block identifiers.
+   If you cannot reconnect, choose **Download pending files (ZIP)** after
+   stopping. Keep this private copy safe. It contains just the unconfirmed
+   Ogg files and a JSON timeline with pending markers. Downloading leaves
+   the queue available to retry while the tab stays open.
+6. Choose **Review meeting**. Play both tracks together or one at a time,
+   seek to a timestamp or jump to a marker. **Download original audio (ZIP)**
+   preserves the original files by input. To request transcription and a draft
+   summary, review the provider notice and choose **Generate transcript and
+   summary**. This separate step uses the configured OpenRouter settings
+   and may incur charges. Recording alone never starts it. Leave the review
+   page open while the request runs. If you leave, return to this session and
+   select **Continue processing** to resume the same run. If a provider
+   outcome is uncertain, check usage before confirming a retry.
+7. Review a task marker or an action from the summary. Edit the title and
+   optional due date before confirming. Linked tasks are private to your
+   account in the active workspace. Complete or reopen them in the meeting
+   or **My Day → Tasks**. The link opens the source meeting. No task is
+   automatically assigned to another person. Deleting the meeting also
+   deletes its markers and linked tasks.
+
+### Recover a closed meeting
+
+Open **Meeting → Unfinished meetings** or **Recording sessions**. Select
+the meeting and choose **Recover audio** after checking that the recording
+has stopped on all devices. Verify the saved time and confirm. This closes
+the session to further uploads. If more blocks arrived, refresh before
+retrying. A tab that closes between the two uploads may leave one track
+shorter. The review page flags recovered audio.
+
+Only confirmed audio and markers within the recovered timeline can be
+restored. There is no persistent recording cache in the browser. A crash,
+reload, sign-out or workspace change can lose the current block and any
+backlog awaiting upload. With an unreliable connection this may be longer
+than 30 seconds. Before the first successful upload there may be nothing
+to recover. Reopening Savia never restarts audio capture.
+
+### Quick recording
+
 1. Open **Recordings → Audio files → Record audio**. **Microphone only** is
    selected by default. Choose **Microphone and meeting tab** for a call in
    another browser tab. When screen sharing is available, **Microphone and
@@ -61,10 +140,8 @@ or account change. Download or save before leaving.
 [Screen and tab audio availability](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
 depends on the browser, operating system and selected surface. A window may
 include audio from other apps or notifications, and some pickers offer no
-audio sharing. Check the meters and avoid sharing sensitive sounds. Web capture
-requires no runner, extension or desktop app. Use [desktop Companion](long-recording-next-phase.md)
-for separate microphone and system tracks, recoverable local drafts or sessions
-up to one hour. Recording mode does not change AI processing or consent.
+audio sharing. Check the meters and avoid sharing sensitive sounds. If local draft recovery is required, [desktop Companion](long-recording-next-phase.md)
+can keep a pending draft on the device.
 
 ## Upload and review
 
