@@ -53,6 +53,18 @@ export const companionMessages = {
       "Savia sends this audio to OpenRouter for transcription and a summary. No automatic retries.",
       "Savia envia este áudio ao OpenRouter para transcrição e resumo. Sem novas tentativas automáticas.",
     ],
+  "Play audio segments": [
+    "Reproducir segmentos de audio",
+    "Play audio segments",
+    "Ouvir segmentos de áudio",
+  ],
+  "Part %{number} of %{total}": [
+    "Parte %{number} de %{total}",
+    "Part %{number} of %{total}",
+    "Parte %{number} de %{total}",
+  ],
+  "Previous part": ["Parte anterior", "Previous part", "Parte anterior"],
+  "Next part": ["Parte siguiente", "Next part", "Próxima parte"],
   "Retry audio": ["Reintentar audio", "Retry audio", "Tentar áudio novamente"],
   "Loading audio…": ["Cargando audio…", "Loading audio…", "Carregando áudio…"],
   "Action items": ["Acciones", "Action items", "Ações"],
@@ -72,6 +84,16 @@ export const companionMessages = {
     "Há um intervalo sem áudio antes desta parte da gravação.",
   ],
   "Listen from": ["Escuchar desde", "Listen from", "Ouvir a partir de"],
+  "Play segment at %{position}": [
+    "Reproducir fragmento de %{position}",
+    "Play segment at %{position}",
+    "Ouvir trecho em %{position}",
+  ],
+  "Original audio segment": [
+    "Fragmento de audio original",
+    "Original audio segment",
+    "Trecho do áudio original",
+  ],
   "Combined call": ["Llamada completa", "Combined call", "Chamada completa"],
   "Microphone and system audio, played together.": [
     "Micrófono y audio del sistema, sonando juntos.",
@@ -374,6 +396,28 @@ export const companionMessages = {
     "Open questions",
     "Questões em aberto",
   ],
+  "Search transcript": [
+    "Buscar en la transcripción",
+    "Search transcript",
+    "Pesquisar na transcrição",
+  ],
+  Clear: ["Limpiar", "Clear", "Limpar"],
+  "No matching entries.": [
+    "Sin resultados.",
+    "No matching entries.",
+    "Nenhuma entrada correspondente.",
+  ],
+  "1 matching entry": ["1 fragmento", "1 matching entry", "1 trecho"],
+  "%{count} matching entries": [
+    "%{count} fragmentos",
+    "%{count} matching entries",
+    "%{count} trechos",
+  ],
+  "Download transcript (.txt)": [
+    "Descargar transcripción (.txt)",
+    "Download transcript (.txt)",
+    "Baixar transcrição (.txt)",
+  ],
   Transcript: ["Transcripción", "Transcript", "Transcrição"],
   "No speech returned.": [
     "No se detectó voz.",
@@ -382,6 +426,131 @@ export const companionMessages = {
   ],
   "Download audio": ["Descargar audio", "Download audio", "Baixar áudio"],
   "Record audio": ["Grabar audio", "Record audio", "Gravar áudio"],
+  "Microphone only": ["Solo micrófono", "Microphone only", "Apenas microfone"],
+  "Microphone and meeting tab": [
+    "Micrófono y pestaña de la reunión",
+    "Microphone and meeting tab",
+    "Microfone e aba da reunião",
+  ],
+  "Microphone and system audio": [
+    "Micrófono y audio del sistema",
+    "Microphone and system audio",
+    "Microfone e áudio do sistema",
+  ],
+  "Audio sources": ["Fuentes de audio", "Audio sources", "Fontes de áudio"],
+  "Shared tab": ["Pestaña compartida", "Shared tab", "Aba compartilhada"],
+  "Choose the meeting tab and enable tab audio. Savia records only audio.": [
+    "Elige la pestaña de la reunión y activa la opción de compartir audio. Savia solo graba el audio.",
+    "Choose the meeting tab and enable tab audio. Savia records only audio.",
+    "Escolha a aba da reunião e ative o compartilhamento de áudio. O Savia grava apenas o áudio.",
+  ],
+  "Choose Entire screen or a supported window and turn on system audio. Savia records only audio, which may include other apps and notifications.":
+    [
+      "Elige Pantalla completa o una ventana compatible y activa el audio del sistema. Savia solo graba audio, que puede incluir sonidos de otras aplicaciones y notificaciones.",
+      "Choose Entire screen or a supported window and turn on system audio. Savia records only audio, which may include other apps and notifications.",
+      "Escolha Tela inteira ou uma janela compatível e ative o áudio do sistema. O Savia grava apenas áudio, que pode incluir sons de outros aplicativos e notificações.",
+    ],
+  "This browser cannot share tab or system audio. You can still record your microphone.":
+    [
+      "Este navegador no permite compartir el audio de una pestaña ni del sistema. Puedes grabar con el micrófono.",
+      "This browser cannot share tab or system audio. You can still record your microphone.",
+      "Este navegador não permite compartilhar o áudio de uma aba nem do sistema. Você pode gravar com o microfone.",
+    ],
+  "Record up to %{minutes} minutes. Audio stays in this tab until you save it.":
+    [
+      "Graba hasta %{minutes} minutos. El audio se queda en esta pestaña hasta que lo guardes.",
+      "Record up to %{minutes} minutes. Audio stays in this tab until you save it.",
+      "Grave até %{minutes} minutos. O áudio fica nesta aba até você salvá-lo.",
+    ],
+  "Pause recording": ["Pausar grabación", "Pause recording", "Pausar gravação"],
+  "Resume recording": [
+    "Reanudar grabación",
+    "Resume recording",
+    "Retomar gravação",
+  ],
+  Recording: ["Grabando", "Recording", "Gravando"],
+  Paused: ["En pausa", "Paused", "Em pausa"],
+  "Preparing audio…": [
+    "Preparando audio…",
+    "Preparing audio…",
+    "Preparando áudio…",
+  ],
+  "No sound detected. Check your audio sources.": [
+    "No se detecta sonido. Revisa las fuentes de audio.",
+    "No sound detected. Check your audio sources.",
+    "Nenhum som detectado. Verifique as fontes de áudio.",
+  ],
+  "No sound from the shared tab yet. Check that you shared the meeting tab.": [
+    "Todavía no se oye la pestaña compartida. Comprueba que elegiste la de la reunión.",
+    "No sound from the shared tab yet. Check that you shared the meeting tab.",
+    "Ainda não há som da aba compartilhada. Confira se você compartilhou a aba da reunião.",
+  ],
+  "No system audio detected yet. Check the meeting app’s audio output and volume.":
+    [
+      "Aún no se detecta audio del sistema. Revisa la salida de audio y el volumen de la aplicación de la reunión.",
+      "No system audio detected yet. Check the meeting app’s audio output and volume.",
+      "Ainda não há sinal de áudio do sistema. Verifique a saída de áudio e o volume do aplicativo da reunião.",
+    ],
+  "The microphone is unavailable. Connect it or close other apps using it and try again.":
+    [
+      "El micrófono no está disponible. Conéctalo o cierra las aplicaciones que lo usan e inténtalo de nuevo.",
+      "The microphone is unavailable. Connect it or close other apps using it and try again.",
+      "O microfone não está disponível. Conecte-o ou feche os aplicativos que o utilizam e tente novamente.",
+    ],
+  "Tab sharing did not start. Try again or choose microphone only.": [
+    "No se pudo compartir la pestaña. Inténtalo de nuevo o elige solo el micrófono.",
+    "Tab sharing did not start. Try again or choose microphone only.",
+    "Não foi possível compartilhar a aba. Tente novamente ou escolha apenas o microfone.",
+  ],
+  "No meeting tab audio was shared. Choose a browser tab and enable audio sharing.":
+    [
+      "No se compartió el audio de la reunión. Elige una pestaña del navegador y activa la opción de compartir audio.",
+      "No meeting tab audio was shared. Choose a browser tab and enable audio sharing.",
+      "O áudio da reunião não foi compartilhado. Escolha uma aba do navegador e ative o compartilhamento de áudio.",
+    ],
+  "System audio sharing did not start. Check screen and audio permissions or choose another source.":
+    [
+      "No se pudo compartir el audio del sistema. Revisa los permisos de grabación de pantalla y audio o elige otra fuente.",
+      "System audio sharing did not start. Check screen and audio permissions or choose another source.",
+      "Não foi possível compartilhar o áudio do sistema. Confira as permissões de gravação de tela e áudio ou escolha outra fonte.",
+    ],
+  "No system audio was shared. Choose Entire screen and turn on system audio. If that option is missing, try sharing the meeting tab instead.":
+    [
+      "No se compartió el audio del sistema. Elige Pantalla completa y activa el audio del sistema. Si no aparece esa opción, prueba a compartir la pestaña de la reunión.",
+      "No system audio was shared. Choose Entire screen and turn on system audio. If that option is missing, try sharing the meeting tab instead.",
+      "O áudio do sistema não foi compartilhado. Escolha Tela inteira e ative o áudio do sistema. Se essa opção não aparecer, tente compartilhar a aba da reunião.",
+    ],
+  "An audio source stopped. You can save what was recorded.": [
+    "Se interrumpió una fuente de audio. Puedes guardar lo que se grabó hasta ese momento.",
+    "An audio source stopped. You can save what was recorded.",
+    "Uma fonte de áudio foi interrompida. Você pode salvar o que foi gravado até agora.",
+  ],
+  "The recording reached its time limit.": [
+    "La grabación alcanzó el límite de tiempo.",
+    "The recording reached its time limit.",
+    "A gravação atingiu o limite de tempo.",
+  ],
+  "Download a copy (.wav)": [
+    "Descargar una copia (.wav)",
+    "Download a copy (.wav)",
+    "Baixar uma cópia (.wav)",
+  ],
+  "Discard this recording?": [
+    "¿Descartar esta grabación?",
+    "Discard this recording?",
+    "Descartar esta gravação?",
+  ],
+  "Recording is still in progress. Discarding stops it and deletes the unsaved audio.":
+    [
+      "La grabación sigue en curso. Si la descartas, se detendrá y se perderá el audio sin guardar.",
+      "Recording is still in progress. Discarding stops it and deletes the unsaved audio.",
+      "A gravação continua em andamento. Se você a descartar, ela será interrompida e o áudio não salvo será perdido.",
+    ],
+  "This will discard the unsaved audio in this tab.": [
+    "Se perderá el audio que aún no has guardado en esta pestaña.",
+    "This will discard the unsaved audio in this tab.",
+    "O áudio que você ainda não salvou nesta aba será perdido.",
+  ],
   "I have permission to record this audio.": [
     "Tengo permiso para grabar este audio.",
     "I have permission to record this audio.",

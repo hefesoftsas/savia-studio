@@ -40,6 +40,7 @@ import {
 import { RecordingSummaryProvider } from "./recording-summary-provider";
 import { RecordingUpload } from "./recording-upload";
 import { RecordingCapture } from "./recording-capture";
+import { TranscriptReview } from "./transcript-review";
 import {
   processingFailure,
   providerFailureMessage,
@@ -98,20 +99,24 @@ function RecordingsTabs(props: {
   return (
     <>
       <nav
-        className="mx-auto flex max-w-6xl gap-2 border-b px-4 pt-6 md:px-8"
+        className="mx-auto flex max-w-6xl flex-wrap gap-2 border-b px-4 pt-6 md:px-8"
         aria-label={t("Recordings")}
       >
         <Button
           variant={tab === "files" ? "secondary" : "ghost"}
           aria-pressed={tab === "files"}
-          onClick={() => setTab("files")}
+          onClick={() => {
+            if (tab !== "files") setTab("files");
+          }}
         >
           {t("Audio files")}
         </Button>
         <Button
           variant={tab === "sessions" ? "secondary" : "ghost"}
           aria-pressed={tab === "sessions"}
-          onClick={() => setTab("sessions")}
+          onClick={() => {
+            if (tab !== "sessions") setTab("sessions");
+          }}
         >
           {t("Recording sessions")}
         </Button>
@@ -427,6 +432,27 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
       }
     }
   };
+  // Keep playback and other library actions out of an active recording.
+  if (captureOpen) {
+    return (
+      <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
+        <RecordingCapture
+          client={client}
+          onBusy={setUploading}
+          onClose={() => setCaptureOpen(false)}
+          onSaved={(recording) => {
+            setRecordings((previous) => [
+              recording,
+              ...previous.filter((r) => r.id !== recording.id),
+            ]);
+            setSelected(recording);
+            setCaptureOpen(false);
+            setError(null);
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="@container/audio mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -442,9 +468,9 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+            className="max-sm:h-11"
             disabled={
+              uploadOpen ||
               !hasSuccessfulList ||
               loading ||
               processing ||
@@ -454,10 +480,11 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
             onClick={() => setCaptureOpen(true)}
           >
             <Mic className="size-4" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Record audio")}</span>
+            {t("Record audio")}
           </Button>
           <Button
             size="sm"
+            variant="outline"
             className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={
               !hasSuccessfulList ||
@@ -488,22 +515,6 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
           </Button>
         </div>
       </header>
-      {captureOpen && (
-        <RecordingCapture
-          client={client}
-          onBusy={setUploading}
-          onClose={() => setCaptureOpen(false)}
-          onSaved={(recording) => {
-            setRecordings((previous) => [
-              recording,
-              ...previous.filter((r) => r.id !== recording.id),
-            ]);
-            setSelected(recording);
-            setCaptureOpen(false);
-            setError(null);
-          }}
-        />
-      )}
       {uploadOpen && (
         <RecordingUpload
           client={client}
@@ -902,14 +913,13 @@ function AudioFilesLibrary({ client }: { client: CompanionRecordingsClient }) {
                       </article>
                     )}
                     {notes?.transcript && (
-                      <details className="mt-8 border-t pt-5">
-                        <summary className="cursor-pointer text-sm font-medium">
-                          {t("Transcript")}
-                        </summary>
-                        <p className="mt-4 max-w-prose whitespace-pre-wrap text-sm leading-7">
-                          {notes.transcript.text || t("No speech returned.")}
-                        </p>
-                      </details>
+                      <div className="mt-8 border-t">
+                        <TranscriptReview
+                          key={selected.id}
+                          recordingName={source(selected)}
+                          entries={[{ text: notes.transcript.text }]}
+                        />
+                      </div>
                     )}
                   </div>
                   {notes?.transcript?.text.trim() && selected && (

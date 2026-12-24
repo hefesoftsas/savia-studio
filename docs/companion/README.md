@@ -218,7 +218,9 @@ checks validate this scaffold only. That foundation check preceded desktop imple
 are recorded in the implementation status. The [live-flow smoke test](live-flow-smoke.md) records subsequent real provider
 evidence and the remaining native capture failure.
 
-See [Import recordings](recording-imports.md) for local disk, Google Drive, and OneDrive uploads up to 50 MB.
+See [Record and import audio](recording-imports.md) for browser microphone,
+meeting tab and system audio capture, private audio imports up to 50 MB, and
+transcript search and download.
 
 ## Application downloads
 

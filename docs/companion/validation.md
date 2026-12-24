@@ -36,6 +36,54 @@ application on a fresh user profile. On Windows test microphone privacy settings
 endpoint changes and unavailable/exclusive devices. Confirm capture stops after
 stop, discard, crash and logout according to the accepted session policy.
 
+## Browser recording plugin
+
+Use an isolated browser profile, a test workspace and a second tab with an
+approved audio fixture. For automated tests, use a simulated microphone and
+restrict network access to the local test server. Check the input meters with
+the fixture playing. Muting the entire browser process can also silence the
+shared tab track.
+
+1. Start with **Microphone only**. Confirm that no tab picker opens. Check
+   that the permission checkbox gates capture and that closing the recorder
+   while permission is pending releases any subsequently granted track.
+2. Try **Microphone and meeting tab**. Cancel the picker, omit shared audio,
+   then select a window instead of a tab. Each attempt should stop without
+   requesting the microphone. On a valid selection, check that the video track
+   ends immediately, both audio tracks are live and both meters respond.
+3. Leave the shared source silent for the first 15 seconds while supplying
+   microphone audio. Verify the warning clears when the tab begins playing.
+   Pause, verify both audio tracks are disabled and the timer stops, then
+   resume. Cancel an attempt to leave the page and verify capture continues.
+4. Close the shared tab during recording. Check that the microphone stops
+   and the partial WAV plays. Download it, simulate a failed save, then retry.
+   The two requests must carry identical bytes, filename and upload ID. No
+   upload should precede **Save recording**. Do not request paid processing.
+5. Repeat until automatic stop. At 16 kHz, expect 1,500 active seconds and a
+   48,000,044-byte mono PCM16 WAV. Check every minute against the fixture,
+   import the result, and compare the stored bytes with the local copy.
+6. Search a session transcript, open a matching timestamp with the keyboard,
+   and close it with Escape. Verify that only that segment was requested,
+   focus returns to the timestamp, and text export includes filtered-out
+   entries. Check one continuous Ogg source and a segmented M4A session.
+
+For system audio, use a controlled desktop call or approved local audio player
+and a browser and OS that offer audio sharing. Record the browser, OS, selected
+surface and audio-sharing settings. Physical capture needs validation on each
+target setup.
+
+1. Choose **Microphone and system audio** when available. Cancel the picker,
+   select a tab or an unknown surface, and omit shared audio in separate trials.
+   Each attempt should end before the microphone permission prompt.
+2. Select Entire screen or a supported window with audio enabled, then allow
+   the microphone. Verify the video track ends immediately and the two meters
+   respond independently. Check for other app sounds or notifications in the
+   resulting WAV.
+3. Keep shared audio silent for 15 seconds while speaking into the microphone.
+   Check the warning, then play the fixture and verify it clears. Check the
+   eight-second warning with both inputs silent. Stop sharing during capture
+   and verify the partial WAV is available for review.
+
 ## Short capture experiment
 
 1. Record environment, selected source devices, code revision and permission state.

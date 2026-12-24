@@ -1,29 +1,83 @@
-# Import recordings
+# Record and import audio
 
 The Recordings page accepts audio from your computer and from connected Google
 Drive, OneDrive Personal, and OneDrive for Business accounts. Imported files remain
 private to the current account and are stored in Savia; edits to the source cloud
 file do not synchronize with the saved recording.
 
-1. Open **Recordings** and choose **Upload recording**.
+## Record a meeting in the browser
+
+1. Open **Recordings → Audio files → Record audio**. **Microphone only** is
+   selected by default. Choose **Microphone and meeting tab** for a call in
+   another browser tab. When screen sharing is available, **Microphone and
+   system audio** can include a desktop call in an app such as Zoom or Teams.
+   Headphones help avoid recording the same speech twice. Switching sources
+   clears the permission checkbox.
+2. Confirm that you have permission to record and choose **Start recording**.
+   For a meeting tab, select that tab and enable audio sharing in the browser
+   picker. For system audio, select a screen (Entire screen is recommended) or
+   a supported window and enable system audio in the picker. Allow the
+   microphone when prompted. Savia stops the picker’s video track immediately
+   and never stores video.
+3. If you cancel or omit shared audio, recording does not start. Tab mode
+   accepts only a browser tab. System mode rejects tabs, unknown surfaces and
+   selections without live shared audio before requesting microphone access.
+   Retry with a supported selection or explicitly choose another mode.
+4. Check the separate live input meters. A warning appears after eight seconds
+   of near silence across the inputs. If the microphone has sound but the
+   shared source has none after 15 seconds, check the selected source and
+   playback. **Pause recording** disables the audio tracks and freezes the
+   timer. **Resume recording** continues the same take. Paused time is excluded
+   from the file and displayed duration.
+5. Choose **Stop recording**, even while paused, to listen and edit the name.
+   If an audio track ends or capture stalls, Savia stops both inputs and offers
+   the audio received so far for review. If there is no audio, check the inputs
+   and record again.
+6. **Download a copy (.wav)** saves the take on your device, including after a
+   failed upload. **Save recording** uploads it to your private Savia library.
+   Neither action starts transcription or a summary.
+
+The browser mixes the inputs into one mono PCM16 WAV file. It requests 16 kHz
+for speech and stops at 25 minutes of audio (48,000,044 bytes). If the browser
+uses a different rate, the timer shows the actual limit, capped at 25 minutes
+and 50 MB. Keep the tab open. Unsaved audio lives in memory. The recorder asks
+before discarding audio or leaving the screen, and requests a browser warning on
+reload or close. These warnings cannot recover a take after a crash, sign-out,
+or account change. Download or save before leaving.
+
+[Screen and tab audio availability](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
+depends on the browser, operating system and selected surface. A window may
+include audio from other apps or notifications, and some pickers offer no
+audio sharing. Check the meters and avoid sharing sensitive sounds. Web capture
+requires no runner, extension or desktop app. Use [desktop Companion](long-recording-next-phase.md)
+for separate microphone and system tracks, recoverable local drafts or sessions
+up to one hour. Recording mode does not change AI processing or consent.
+
+## Upload and review
+
+1. Open **Recordings → Audio files → Upload recording**.
 2. Use **Local disk** to select a file, or choose a connected drive, search by
    filename, and choose **Import** beside the desired audio file.
-3. Alternatively choose **Record audio** to capture the microphone directly in
-   the browser: grant recording consent, choose **Start recording**, then stop,
-   preview, optionally rename (dated by default), and **Save recording**. Takes
-   are encoded as WAV/PCM16 in the browser and uploaded through the same import
-   route; recording stops automatically after 10 minutes.
-   If capture stops before collecting audio, Savia prompts you to record again.
-4. Listen to the saved recording or download the original audio.
-5. To generate a transcript and meeting notes, grant processing consent and choose
-   **Generate summary**. Uploading alone does not send audio to the AI provider.
+3. Listen to the saved recording or download the original audio.
+4. To request a transcript and meeting notes, check the providers and language
+   and choose **Generate summary**. Uploading alone does not send audio to an
+   AI provider. Processing may incur charges.
+
+In **Audio files** and **Recording sessions**, open **Transcript** to search
+the available text without regard to case or accents. Clear the search to show
+all entries. **Download transcript (.txt)** always includes the full available
+transcript, even when filtered. Session entries include timestamps and source
+labels in chronological order. In a finalized session, choose a timestamp to
+listen to just that original segment. Close the player to return to the same
+search result. Search and export run locally and do not start additional
+processing.
 
 If the upload response is lost, retry from the open form. Choose **Retry upload**
 for a local file, **Import** again for the same cloud file, or **Save recording**
-again for a microphone recording. These actions reuse the original upload
+again for a browser recording. These actions reuse the original upload
 identifier. If Savia already saved the same file, it returns that recording.
 If you deleted that recording before retrying, start a new upload or import. For
-a microphone draft still open, choose **Save recording** again after Savia
+a browser draft still open, choose **Save recording** again after Savia
 reports the deletion. That action saves the take with a new identifier.
 The browser allows up to five minutes for both local uploads and cloud imports.
 Cloud imports include the server's download from the connected drive and the
@@ -39,8 +93,6 @@ unless the transcription provider supplies one.
 On mobile, the selected audio leads the page. When multiple recordings are available,
 use **Select a recording** to switch; desktop keeps the list beside the player.
 If the audio download stalls, use **Refresh** to try again.
-Consent and the possible processing charge remain visible beside **Generate summary**.
-Expand **How processing works** for provider routing and retry details.
 
 ## Delete saved audio files
 

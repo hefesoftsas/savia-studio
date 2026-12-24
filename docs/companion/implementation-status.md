@@ -43,9 +43,21 @@ successful transcript. Completed notes are returned without another provider cal
 Refreshing the Audio files library reloads at least as many recordings as were
 already visible when available and keeps the selected recording if it appears in
 the refreshed list.
-Leaving the Audio files library or changing its authenticated scope stops the
-browser microphone and closes capture and upload panels. A save already
-submitted can still finish on the server.
+
+The [browser recorder](recording-imports.md) asks before leaving an active or
+unsaved take. Leaving the Audio files library or changing its authenticated scope
+releases microphone and shared audio tracks and closes capture and upload panels.
+A save already submitted can still finish on the server.
+
+The browser records the microphone alone or mixes it with audio from a meeting
+tab or the system. Savia checks the selected surface and live audio track
+before requesting the microphone. It stops the video track immediately and
+never stores video. The mixed WAV is limited to 25 minutes and 50 MB.
+Separate meters and silence warnings help identify missing input. Audio sharing
+depends on the browser and OS. Physical system audio testing is still pending.
+The web recorder needs no runner, extension or desktop app and leaves AI
+processing unchanged.
+
 An R2 lease coordinates note generation and deletion per recording across Worker
 isolates. A request that encounters another active holder receives a conflict
 and can try again. Saved notes remain readable during processing. A lease left by

@@ -1,0 +1,20 @@
+.recording-source-hint {
+  padding-inline-start: 1.75rem;
+}
+
+.recording-input-levels {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.recording-input-levels [role="meter"] > div {
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .recording-input-levels [role="meter"] > div {
+    transition: transform 120ms ease-out;
+  }
+}
