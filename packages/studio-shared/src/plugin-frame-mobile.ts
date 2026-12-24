@@ -28,6 +28,9 @@ export const pluginFrameMobileCss = `
   }
   #root select:not([multiple], [size], [hidden], [aria-hidden="true"], .sr-only) {
     height: max(2.75rem, 44px);
+    /* WebKit can add the full option width to the frame's scroll area. */
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 /* Newer Workbench releases measure the records pane themselves. Only

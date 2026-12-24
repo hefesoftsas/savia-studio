@@ -56,7 +56,9 @@ a link includes a different tenant ID.
 The Store host includes shared phone and tablet styles in newly served online and
 offline frames. Studio uses the same styles in plugin previews. They improve
 native form controls, media sizing and labeled rows in earlier Savia Workbench
-bundles. Older Workbench tables with field labels use one column below 34 rem,
+bundles. Long options in single-line selectors stay within the control on
+touch screens. Opening the native picker shows the available choices.
+Older Workbench tables with field labels use one column below 34 rem,
 two columns from 34 to below 64 rem and a table from 64 rem. These sizes refer
 to the record area. The host leaves tables without field labels alone.
 This leaves the ZIP, permissions, sandbox and data unchanged.
