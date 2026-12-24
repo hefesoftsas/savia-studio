@@ -7,6 +7,10 @@ file do not synchronize with the saved recording.
 
 ## Record a meeting in the browser
 
+If Savia offers an update, reload it before starting a meeting. The browser
+revalidates the recorder script and styles against the current module manifest.
+Save any open take before reloading.
+
 1. Open **Recordings → Audio files → Record audio**. **Microphone only** is
    selected by default. Choose **Microphone and meeting tab** for a call in
    another browser tab. When screen sharing is available, **Microphone and
