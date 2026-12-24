@@ -4,6 +4,9 @@ Owner: Savia platform maintainers. Reviewed: 2026-09-19.
 
 Cloudflare remains a supported deployment. This Compose file runs the same API, authentication, connectors, low-code runtime and frontend on Node without Workers, D1, R2, Durable Objects, Turnstile, Wrangler or a Cloudflare account at runtime.
 
+For automated releases from your own fork, use the [Docker deployment button](docker-providers.md).
+The local setup below also works without GitHub Actions.
+
 ## Start
 
 Install Docker with Compose and Node 22.16+ for the configuration helper. From the repository root:

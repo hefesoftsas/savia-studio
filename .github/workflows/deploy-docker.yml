@@ -1,0 +1,225 @@
+name: Deploy Savia to Docker
+run-name: Docker · ${{ inputs.mode }} · ${{ inputs.target }} · ${{ inputs.platform }} · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify on this runner or release from your own fork
+        type: choice
+        required: true
+        default: verify
+        options: [verify, deploy]
+      target:
+        description: Compose over SSH, GitHub Container Registry only, or Render
+        type: choice
+        required: true
+        default: compose
+        options: [compose, registry, render]
+      platform:
+        description: Linux CPU architecture (Render requires amd64)
+        type: choice
+        required: true
+        default: amd64
+        options: [amd64, arm64]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: savia-docker-${{ inputs.mode }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SELF_SERVICE_MODE: ${{ inputs.mode }}
+  SELF_SERVICE_DOCKER_ENABLED: ${{ vars.SELF_SERVICE_DOCKER_ENABLED }}
+  DOCKER_TARGET: ${{ inputs.target }}
+  DOCKER_PLATFORM: ${{ inputs.platform }}
+
+jobs:
+  build:
+    name: Test the Docker image and restart with persistent volumes
+    runs-on: ${{ inputs.platform == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - name: Require an independently owned main branch
+        if: inputs.mode == 'deploy'
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY_ID" == 1470838962 || "${GITHUB_REPOSITORY_OWNER,,}" == hefesoftsas ]]; then
+            echo "::error::Use a separately owned fork to publish Docker images or deploy a service."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main || "$SELF_SERVICE_DOCKER_ENABLED" != true ]]; then
+            echo "::error::Deploy requires main and SELF_SERVICE_DOCKER_ENABLED=true. Use verify to test without credentials."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Require successful CI for the current main commit
+        if: inputs.mode == 'deploy'
+        run: node scripts/self-service-ci.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Validate the Docker target
+        id: target
+        run: node scripts/docker-provider.mjs prepare
+      - name: Check release isolation, SSH handling and simulated provider calls
+        run: node --test scripts/self-service-ci.test.mjs scripts/docker-provider*.test.mjs
+      - name: Build from the tracked source without runner configuration
+        env:
+          IMAGE: ${{ steps.target.outputs.image }}
+        run: |
+          set -euo pipefail
+          git archive --format=tar "$GITHUB_SHA" | docker build \
+            --file apps/self-hosted/Dockerfile \
+            --build-arg SAVIA_DOCKER_REVISION="$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --tag "$IMAGE" -
+          node scripts/docker-provider.mjs check
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.24.0
+      - name: Install the integration test dependencies
+        run: pnpm --filter @savia/self-hosted... --filter @savia/api... install --frozen-lockfile --ignore-scripts
+      - name: Exercise authentication, storage and recovery on the runner
+        env:
+          IMAGE: ${{ steps.target.outputs.image }}
+        run: |
+          set -euo pipefail
+          node scripts/docker-provider-smoke.mjs "$IMAGE"
+          printf 'Verified Linux %s for %s before and after a restart.\n' "$DOCKER_PLATFORM" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Package only the tested image
+        if: inputs.mode == 'deploy'
+        id: package
+        env:
+          IMAGE: ${{ steps.target.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker image save "$IMAGE" | gzip -1 > "$RUNNER_TEMP/savia-docker.tar.gz"
+          digest="$(sha256sum "$RUNNER_TEMP/savia-docker.tar.gz" | cut -d ' ' -f 1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Transfer only the verified release
+        id: upload
+        if: inputs.mode == 'deploy'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: savia-docker-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/savia-docker.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  compose:
+    name: Install on the fork owner's Docker server
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && inputs.target == 'compose' && github.ref == 'refs/heads/main' && github.repository_id != '1470838962' && github.repository_owner != 'hefesoftsas' && vars.SELF_SERVICE_DOCKER_ENABLED == 'true'
+    runs-on: ${{ inputs.platform == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 35
+    environment: docker-compose
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Recheck the archive and current commit after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          echo "$EXPECTED_SHA256  savia-docker.tar.gz" | sha256sum --check --strict
+          cd "$GITHUB_WORKSPACE"
+          node scripts/self-service-ci.mjs
+      - name: Transfer over pinned SSH and verify the running service
+        run: node scripts/docker-provider-ssh.mjs "$RUNNER_TEMP/release/savia-docker.tar.gz"
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          SELF_HOST_DOCKER_HOST: ${{ vars.SELF_HOST_DOCKER_HOST }}
+          SELF_HOST_DOCKER_PORT: ${{ vars.SELF_HOST_DOCKER_PORT }}
+          SELF_HOST_DOCKER_USER: ${{ vars.SELF_HOST_DOCKER_USER }}
+          SELF_HOST_DOCKER_HOST_KEY: ${{ vars.SELF_HOST_DOCKER_HOST_KEY }}
+          SELF_HOST_DOCKER_SSH_KEY: ${{ secrets.SELF_HOST_DOCKER_SSH_KEY }}
+
+  registry:
+    name: Publish to the fork's registry and optionally update Render
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && (inputs.target == 'registry' || inputs.target == 'render') && github.ref == 'refs/heads/main' && github.repository_id != '1470838962' && github.repository_owner != 'hefesoftsas' && vars.SELF_SERVICE_DOCKER_ENABLED == 'true'
+    runs-on: ${{ inputs.platform == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 35
+    environment: docker-${{ inputs.target }}
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Recheck the archive and current commit after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          echo "$EXPECTED_SHA256  savia-docker.tar.gz" | sha256sum --check --strict
+          cd "$GITHUB_WORKSPACE"
+          node scripts/self-service-ci.mjs
+      - name: Check the Render service configuration
+        if: inputs.target == 'render'
+        run: node scripts/docker-provider-render.mjs check
+        env:
+          SELF_HOST_RENDER_DEPLOY_HOOK: ${{ secrets.SELF_HOST_RENDER_DEPLOY_HOOK }}
+          SELF_HOST_RENDER_ORIGIN: ${{ vars.SELF_HOST_RENDER_ORIGIN }}
+      - name: Load and publish the tested image by digest
+        id: publish
+        run: |
+          set -euo pipefail
+          docker image load --quiet --input "$RUNNER_TEMP/release/savia-docker.tar.gz"
+          node scripts/docker-provider.mjs publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+      - name: Update Render and confirm the running revision
+        if: inputs.target == 'render'
+        run: node scripts/docker-provider-render.mjs deploy
+        env:
+          DOCKER_IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+          SELF_HOST_RENDER_DEPLOY_HOOK: ${{ secrets.SELF_HOST_RENDER_DEPLOY_HOOK }}
+          SELF_HOST_RENDER_ORIGIN: ${{ vars.SELF_HOST_RENDER_ORIGIN }}
