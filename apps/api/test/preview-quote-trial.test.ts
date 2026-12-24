@@ -312,7 +312,7 @@ it("rejects personal fields, invalid choices, and other operations before invoki
     ).toBe(422);
   }
   expect(
-    (await send(base + "/vehicle-lookup", { plate: "ABC123" })).status,
+    (await send(base + "/vehicle-lookup", { plate: "TESTCAR" })).status,
   ).not.toBe(200);
   expect(
     (await app.request(origin + base + "/cities?search=bogota")).status,
