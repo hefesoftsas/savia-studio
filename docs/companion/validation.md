@@ -44,6 +44,16 @@ restrict network access to the local test server. Check the input meters with
 the fixture playing. Muting the entire browser process can also silence the
 shared tab track.
 
+Check **Test audio** in each available mode. Both start actions must require
+consent. Provide input to each meter separately and confirm that its signal
+indicator remains visible through the next quiet interval. During the test
+there should be no recording processor, generated WAV, upload or playback.
+Start recording without a second picker or microphone request and check that
+the recording clock starts at zero. Verify the saved WAV excludes the test
+interval. Repeat with **End test**, a closed tab, a disconnected source and
+the 60-second timeout. All test tracks must stop without an unsaved-audio
+prompt. After the test, a new attempt must start with clear indicators.
+
 1. Start with **Microphone only**. Confirm that no tab picker opens. Check
    that the permission checkbox gates capture and that closing the recorder
    while permission is pending releases any subsequently granted track.
@@ -80,7 +90,9 @@ target setup.
    respond independently. Check for other app sounds or notifications in the
    resulting WAV.
 3. Keep shared audio silent for 15 seconds while speaking into the microphone.
-   Check the warning, then play the fixture and verify it clears. Check the
+   Check the warning, then play the fixture and verify it clears. In a new
+   take, supply shared sound and leave the microphone silent for 15 seconds.
+   Verify that the microphone warning clears when speech begins. Check the
    eight-second warning with both inputs silent. Stop sharing during capture
    and verify the partial WAV is available for review.
 

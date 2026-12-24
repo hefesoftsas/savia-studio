@@ -438,6 +438,62 @@ export const companionMessages = {
     "Microfone e áudio do sistema",
   ],
   "Audio sources": ["Fuentes de audio", "Audio sources", "Fontes de áudio"],
+  "Test audio": ["Probar audio", "Test audio", "Testar áudio"],
+  "End test": ["Terminar prueba", "End test", "Encerrar teste"],
+  "Audio check": ["Prueba de audio", "Audio check", "Teste de áudio"],
+  "Test ends in %{seconds}s": [
+    "La prueba termina en %{seconds} s",
+    "Test ends in %{seconds}s",
+    "O teste termina em %{seconds} s",
+  ],
+  "Signal detected": ["Señal detectada", "Signal detected", "Sinal detectado"],
+  "Waiting for sound": [
+    "Esperando sonido",
+    "Waiting for sound",
+    "Aguardando som",
+  ],
+  "Speak and play sound from the meeting. Nothing is recorded during this test.":
+    [
+      "Habla y comprueba que se oye la reunión. Durante la prueba no se graba nada.",
+      "Speak and play sound from the meeting. Nothing is recorded during this test.",
+      "Fale e confira se dá para ouvir a reunião. Nada é gravado durante o teste.",
+    ],
+  "Speak into your microphone. Nothing is recorded during this test.": [
+    "Habla por el micrófono. Durante la prueba no se graba nada.",
+    "Speak into your microphone. Nothing is recorded during this test.",
+    "Fale ao microfone. Nada é gravado durante o teste.",
+  ],
+  "An audio source disconnected. Test again or choose another source.": [
+    "Se desconectó una fuente de audio. Repite la prueba o elige otra fuente.",
+    "An audio source disconnected. Test again or choose another source.",
+    "Uma fonte de áudio foi desconectada. Repita o teste ou escolha outra fonte.",
+  ],
+  "The audio check ended. Test again or start recording.": [
+    "Terminó la prueba de audio. Puedes repetirla o empezar a grabar.",
+    "The audio check ended. Test again or start recording.",
+    "O teste de áudio terminou. Repita o teste ou comece a gravar.",
+  ],
+  "Allow microphone access in your browser.": [
+    "Permite el acceso al micrófono en el navegador.",
+    "Allow microphone access in your browser.",
+    "Permita o acesso ao microfone no navegador.",
+  ],
+  "Share audio first, then allow microphone access.": [
+    "Primero comparte el audio y luego permite el acceso al micrófono.",
+    "Share audio first, then allow microphone access.",
+    "Primeiro compartilhe o áudio e depois permita o acesso ao microfone.",
+  ],
+  "Both inputs are paused. Sharing stays open until you stop recording.": [
+    "Las dos entradas están en pausa. El audio seguirá compartido hasta que detengas la grabación.",
+    "Both inputs are paused. Sharing stays open until you stop recording.",
+    "As duas entradas estão em pausa. O compartilhamento continua até você parar a gravação.",
+  ],
+  "No microphone signal yet. Check that your microphone is on and try speaking.":
+    [
+      "Aún no se oye el micrófono. Comprueba que esté activado y prueba a hablar.",
+      "No microphone signal yet. Check that your microphone is on and try speaking.",
+      "Ainda não há sinal do microfone. Verifique se ele está ligado e tente falar.",
+    ],
   "Shared tab": ["Pestaña compartida", "Shared tab", "Aba compartilhada"],
   "Choose the meeting tab and enable tab audio. Savia records only audio.": [
     "Elige la pestaña de la reunión y activa la opción de compartir audio. Savia solo graba el audio.",
@@ -461,6 +517,12 @@ export const companionMessages = {
       "Graba hasta %{minutes} minutos. El audio se queda en esta pestaña hasta que lo guardes.",
       "Record up to %{minutes} minutes. Audio stays in this tab until you save it.",
       "Grave até %{minutes} minutos. O áudio fica nesta aba até você salvá-lo.",
+    ],
+  "Last minute. When recording stops, save this part before starting another.":
+    [
+      "Último minuto. Cuando se detenga la grabación, guarda esta parte antes de empezar otra.",
+      "Last minute. When recording stops, save this part before starting another.",
+      "Último minuto. Quando a gravação parar, salve esta parte antes de começar outra.",
     ],
   "Pause recording": ["Pausar grabación", "Pause recording", "Pausar gravação"],
   "Resume recording": [
@@ -514,11 +576,11 @@ export const companionMessages = {
       "System audio sharing did not start. Check screen and audio permissions or choose another source.",
       "Não foi possível compartilhar o áudio do sistema. Confira as permissões de gravação de tela e áudio ou escolha outra fonte.",
     ],
-  "No system audio was shared. Choose Entire screen and turn on system audio. If that option is missing, try sharing the meeting tab instead.":
+  "No system audio was shared. Choose Entire screen or a supported window and enable audio. If unavailable, try the meeting tab.":
     [
-      "No se compartió el audio del sistema. Elige Pantalla completa y activa el audio del sistema. Si no aparece esa opción, prueba a compartir la pestaña de la reunión.",
-      "No system audio was shared. Choose Entire screen and turn on system audio. If that option is missing, try sharing the meeting tab instead.",
-      "O áudio do sistema não foi compartilhado. Escolha Tela inteira e ative o áudio do sistema. Se essa opção não aparecer, tente compartilhar a aba da reunião.",
+      "No se compartió el audio del sistema. Elige Pantalla completa o una ventana compatible y activa el audio. Si no aparece la opción, prueba con la pestaña de la reunión.",
+      "No system audio was shared. Choose Entire screen or a supported window and enable audio. If unavailable, try the meeting tab.",
+      "O áudio do sistema não foi compartilhado. Escolha Tela inteira ou uma janela compatível e ative o áudio. Se a opção não aparecer, tente compartilhar a aba da reunião.",
     ],
   "An audio source stopped. You can save what was recorded.": [
     "Se interrumpió una fuente de audio. Puedes guardar lo que se grabó hasta ese momento.",

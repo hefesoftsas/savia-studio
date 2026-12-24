@@ -17,7 +17,8 @@ Save any open take before reloading.
    system audio** can include a desktop call in an app such as Zoom or Teams.
    Headphones help avoid recording the same speech twice. Switching sources
    clears the permission checkbox.
-2. Confirm that you have permission to record and choose **Start recording**.
+2. Confirm that you have permission to record. Choose **Test audio** to
+   check the inputs first, or **Start recording** to record immediately.
    For a meeting tab, select that tab and enable audio sharing in the browser
    picker. For system audio, select a screen (Entire screen is recommended) or
    a supported window and enable system audio in the picker. Allow the
@@ -27,17 +28,25 @@ Save any open take before reloading.
    accepts only a browser tab. System mode rejects tabs, unknown surfaces and
    selections without live shared audio before requesting microphone access.
    Retry with a supported selection or explicitly choose another mode.
-4. Check the separate live input meters. A warning appears after eight seconds
-   of near silence across the inputs. If the microphone has sound but the
-   shared source has none after 15 seconds, check the selected source and
-   playback. **Pause recording** disables the audio tracks and freezes the
-   timer. **Resume recording** continues the same take. Paused time is excluded
-   from the file and displayed duration.
-5. Choose **Stop recording**, even while paused, to listen and edit the name.
+4. During the optional test, speak and play sound from the meeting. Each
+   meter shows the current level. **Signal detected** stays visible once that
+   input has received sound. Background noise can also trigger this indicator.
+   **Start recording** reuses the selected inputs and starts a new file at
+   zero. The test creates no recording and uploads nothing. **End test**
+   releases the inputs and returns to source selection. The test also ends
+   after 60 seconds or if an input disconnects.
+5. During recording, a warning appears after eight seconds of near silence
+   across the inputs. In a shared mode, if only one input has received sound
+   after 15 seconds, check the microphone or the shared source named in the
+   warning. **Pause recording** disables both inputs and freezes the timer.
+   The browser sharing session stays open. **Resume recording** continues the
+   same take. Paused time is excluded from the file and displayed duration.
+   A reminder appears in the last minute of the available recording time.
+6. Choose **Stop recording**, even while paused, to listen and edit the name.
    If an audio track ends or capture stalls, Savia stops both inputs and offers
    the audio received so far for review. If there is no audio, check the inputs
    and record again.
-6. **Download a copy (.wav)** saves the take on your device, including after a
+7. **Download a copy (.wav)** saves the take on your device, including after a
    failed upload. **Save recording** uploads it to your private Savia library.
    Neither action starts transcription or a summary.
 

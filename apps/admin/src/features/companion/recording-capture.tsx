@@ -1,9 +1,13 @@
 import "./recording-capture.css";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  AppWindow,
+  AudioLines,
+  Check,
   Download,
   LoaderCircle,
   Mic,
+  MonitorSpeaker,
   Pause,
   Play,
   Square,
@@ -17,12 +21,17 @@ import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { companionMessages } from "@/i18n/locales/companion";
 import type { CompanionRecordingsClient, Recording } from "./client";
 import {
+  AUDIO_CHECK_SECONDS,
   captureErrorKey,
   MAX_CAPTURE_SECONDS,
+  startAudioCheck,
   startMicCapture,
+  type AudioCheckHandle,
+  type CaptureOptions,
   type CaptureSource,
   type CapturedTake,
   type InputLevels,
+  type MicCaptureHandle,
 } from "./mic-capture";
 import { WAV_HEADER_BYTES } from "./wav-encoder";
 import { recordingBaseName } from "./recording-files";
@@ -36,15 +45,17 @@ const wavFileName = (name: string) =>
   `${recordingBaseName(name.trim().replace(/\.wav$/i, ""), 200)}.wav`;
 
 const audioSources = [
-  { source: "microphone", label: "Microphone only", hint: null },
+  { source: "microphone", label: "Microphone only", icon: Mic, hint: null },
   {
     source: "tab",
     label: "Microphone and meeting tab",
+    icon: AppWindow,
     hint: "Choose the meeting tab and enable tab audio. Savia records only audio.",
   },
   {
     source: "system",
     label: "Microphone and system audio",
+    icon: MonitorSpeaker,
     hint: "Choose Entire screen or a supported window and turn on system audio. Savia records only audio, which may include other apps and notifications.",
   },
 ] as const;
@@ -60,7 +71,9 @@ const captureErrors = {
   system:
     "System audio sharing did not start. Check screen and audio permissions or choose another source.",
   systemAudio:
-    "No system audio was shared. Choose Entire screen and turn on system audio. If that option is missing, try sharing the meeting tab instead.",
+    "No system audio was shared. Choose Entire screen or a supported window and enable audio. If unavailable, try the meeting tab.",
+  checkInterrupted:
+    "An audio source disconnected. Test again or choose another source.",
   empty: "No audio was captured. Check your microphone and try again.",
   unsupported:
     "This browser cannot record audio. Use a recent Chrome, Edge, Firefox or Safari.",
@@ -71,10 +84,38 @@ const captureErrors = {
 
 const quiet: InputLevels = { microphone: 0, shared: 0, warning: null };
 
-function LevelMeter({ label, value }: { label: string; value: number }) {
+function LevelMeter({
+  label,
+  value,
+  testing,
+}: {
+  label: string;
+  value: number;
+  testing: boolean;
+}) {
+  const t = useMessages(companionMessages);
+  const [detected, setDetected] = useState(false);
+  useEffect(() => {
+    if (testing && !detected && value > 0) setDetected(true);
+  }, [testing, detected, value]);
   return (
-    <>
-      <span className="text-sm">{label}</span>
+    <div className="recording-input">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="font-medium">{label}</span>
+        {testing && (
+          <span
+            aria-live="polite"
+            aria-atomic="true"
+            className="flex items-center gap-1 text-muted-foreground"
+          >
+            <span className="sr-only">{label} </span>
+            {detected && (
+              <Check className="size-4 text-primary" aria-hidden="true" />
+            )}
+            {t(detected ? "Signal detected" : "Waiting for sound")}
+          </span>
+        )}
+      </div>
       <div
         role="meter"
         aria-label={label}
@@ -88,7 +129,47 @@ function LevelMeter({ label, value }: { label: string; value: number }) {
           style={{ transform: `scaleX(${value / 100})` }}
         />
       </div>
-    </>
+    </div>
+  );
+}
+
+function CheckInstructions({ shared }: { shared: boolean }) {
+  const t = useMessages(companionMessages);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [remaining, setRemaining] = useState(AUDIO_CHECK_SECONDS);
+  useEffect(() => {
+    heading.current?.focus();
+    const end = performance.now() + AUDIO_CHECK_SECONDS * 1000;
+    const timer = setInterval(() => {
+      setRemaining(Math.max(0, Math.ceil((end - performance.now()) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="text-lg font-medium outline-none"
+        >
+          {t("Audio check")}
+        </h2>
+        <span
+          role="timer"
+          className="text-sm text-muted-foreground tabular-nums"
+        >
+          {t("Test ends in %{seconds}s", { seconds: remaining })}
+        </span>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {t(
+          shared
+            ? "Speak and play sound from the meeting. Nothing is recorded during this test."
+            : "Speak into your microphone. Nothing is recorded during this test.",
+        )}
+      </p>
+    </div>
   );
 }
 
@@ -98,12 +179,14 @@ export function RecordingCapture({
   onClose,
   onBusy,
   startCapture = startMicCapture,
+  startCheck = startAudioCheck,
 }: {
   client: CompanionRecordingsClient;
   onSaved: (recording: Recording) => void;
   onClose: () => void;
   onBusy: (busy: boolean) => void;
   startCapture?: typeof startMicCapture;
+  startCheck?: typeof startAudioCheck;
 }) {
   const t = useMessages(companionMessages);
   const locale = useAppLocale();
@@ -113,9 +196,18 @@ export function RecordingCapture({
       timeStyle: "short",
     });
   const [phase, setPhase] = useState<
-    "consent" | "starting" | "recording" | "paused" | "stopping" | "review"
+    | "consent"
+    | "starting"
+    | "startingCheck"
+    | "checking"
+    | "promoting"
+    | "recording"
+    | "paused"
+    | "stopping"
+    | "review"
   >("consent");
-  const starting = phase === "starting";
+  const starting = phase === "starting" || phase === "startingCheck";
+  const testing = phase === "checking" || phase === "promoting";
   const paused = phase === "paused";
   const stopping = phase === "stopping";
   const [source, setSource] = useState<CaptureSource>("microphone");
@@ -125,7 +217,12 @@ export function RecordingCapture({
   const [levels, setLevels] = useState(quiet);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [reason, setReason] = useState<"limit" | "interrupted">();
-  const pending = useRef<AbortController | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const check = useRef<AudioCheckHandle | null>(null);
+  const [checkExpired, setCheckExpired] = useState(false);
+  const testButton = useRef<HTMLButtonElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef<"record" | "test" | null>(null);
   const [consent, setConsent] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [maximumSeconds, setMaximumSeconds] = useState(MAX_CAPTURE_SECONDS);
@@ -140,21 +237,33 @@ export function RecordingCapture({
   } | null>(null);
   const retry = uploadAttempt?.client === client ? uploadAttempt : null;
   const [error, setError] = useState<keyof typeof captureErrors | null>(null);
-  const handle = useRef<Awaited<ReturnType<typeof startMicCapture>> | null>(
-    null,
-  );
+  const handle = useRef<MicCaptureHandle | null>(null);
   const preview = useRef<string | null>(null);
   const mounted = useRef(true);
+  const release = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    check.current?.cancel();
+    check.current = null;
+    handle.current?.cancel();
+    handle.current = null;
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      pending.current?.abort();
-      handle.current?.cancel();
+      release();
       if (preview.current) URL.revokeObjectURL(preview.current);
     };
-  }, []);
+  }, [release]);
+  useEffect(() => {
+    if (phase !== "consent" || !restoreFocus.current) return;
+    const button = restoreFocus.current === "test" ? testButton : startButton;
+    restoreFocus.current = null;
+    button.current?.focus();
+  }, [phase]);
   const enterReview = (next: CapturedTake, ended?: "limit" | "interrupted") => {
+    active.current = null;
     handle.current = null;
     setReason(ended);
     if (next.blob.size <= WAV_HEADER_BYTES) {
@@ -174,45 +283,76 @@ export function RecordingCapture({
     setName(defaultName());
     setPhase("review");
   };
-  const start = async () => {
-    if (!consent || pending.current || phase !== "consent") return;
-    const controller = new AbortController();
-    pending.current = controller;
-    setPhase("starting");
+  const endCheck = (reason?: "timeout" | "interrupted") => {
+    release();
+    restoreFocus.current = "test";
+    setCheckExpired(reason === "timeout");
+    setError(reason === "interrupted" ? "checkInterrupted" : null);
+    setPhase("consent");
+  };
+  const start = async (action: "test" | "record" | "fromTest") => {
+    if (!consent) return;
+    const reuse = action === "fromTest";
+    const ready = check.current;
+    const controller = reuse ? active.current : new AbortController();
+    if (!controller) return;
+    if (reuse) {
+      if (!ready || phase !== "checking") return;
+      check.current = null;
+      setPhase("promoting");
+    } else {
+      if (active.current || phase !== "consent") return;
+      active.current = controller;
+      setPhase(action === "test" ? "startingCheck" : "starting");
+    }
+    setCheckExpired(false);
     setError(null);
     setLevels(quiet);
+    const current = () =>
+      active.current === controller && !controller.signal.aborted;
+    const options: CaptureOptions = {
+      maxSeconds: MAX_CAPTURE_SECONDS,
+      source,
+      signal: controller.signal,
+      onLevels: (next) => {
+        if (current()) setLevels(next);
+      },
+      onTick: (seconds, maximum) => {
+        if (!current()) return;
+        setElapsed(seconds);
+        setMaximumSeconds(maximum);
+      },
+      onAutoStop: (auto, reason) => {
+        if (current()) enterReview(auto, reason);
+      },
+    };
     try {
-      const capture = await startCapture({
-        maxSeconds: MAX_CAPTURE_SECONDS,
-        source,
-        signal: controller.signal,
-        onLevels: setLevels,
-        onTick: (seconds, maximum) => {
-          if (mounted.current) {
-            setElapsed(seconds);
-            setMaximumSeconds(maximum);
-          }
-        },
-        onAutoStop: (auto, reason) => {
-          if (mounted.current && !controller.signal.aborted)
-            enterReview(auto, reason);
-        },
-      });
-      if (!mounted.current || controller.signal.aborted) {
-        capture.cancel();
+      if (action === "test") {
+        const result = await startCheck({
+          ...options,
+          onCheckEnd: (reason) => {
+            if (current()) endCheck(reason);
+          },
+        });
+        if (!current()) return result.cancel();
+        check.current = result;
+        setPhase("checking");
         return;
       }
+      const capture = await (ready
+        ? ready.startRecording()
+        : startCapture(options));
+      if (!current()) return capture.cancel();
       handle.current = capture;
       setElapsed(0);
       setMaximumSeconds(capture.maximumSeconds ?? MAX_CAPTURE_SECONDS);
       setPhase("recording");
     } catch (e) {
-      if (mounted.current && !controller.signal.aborted) {
-        setError(captureErrorKey(e));
-        setPhase("consent");
-      }
-    } finally {
-      if (pending.current === controller) pending.current = null;
+      if (!current()) return;
+      release();
+      restoreFocus.current = action === "record" ? "record" : "test";
+      setError(captureErrorKey(e));
+      setPhase("consent");
     }
   };
   const togglePause = () => {
@@ -230,13 +370,12 @@ export function RecordingCapture({
     if (mounted.current) enterReview(next);
   };
   const close = () => {
-    pending.current?.abort();
-    handle.current?.cancel();
-    handle.current = null;
+    release();
     onClose();
   };
   const filename = retry?.file.name ?? wavFileName(name);
-  const unsaved = phase !== "consent" && !starting;
+  const unsaved =
+    phase === "recording" || paused || stopping || phase === "review";
   const save = async () => {
     if (!take || saving) return;
     const attempt = retry ?? {
@@ -272,6 +411,22 @@ export function RecordingCapture({
       if (mounted.current) setSaving(false);
     }
   };
+  const startingRecording = phase === "starting" || phase === "promoting";
+  const recordButton = (
+    <Button
+      ref={startButton}
+      className="max-sm:h-11 max-sm:w-full"
+      disabled={!consent || starting || phase === "promoting"}
+      onClick={() => void start(testing ? "fromTest" : "record")}
+    >
+      {startingRecording ? (
+        <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+      ) : (
+        <Mic aria-hidden="true" />
+      )}
+      {t(startingRecording ? "Starting recording…" : "Start recording")}
+    </Button>
+  );
   return (
     <section aria-label={t("Record audio")} className="mx-auto max-w-2xl">
       <CaptureGuard
@@ -314,14 +469,25 @@ export function RecordingCapture({
               { minutes: MAX_CAPTURE_SECONDS / 60 },
             )}
           </p>
-          <fieldset className="min-w-0 border-y py-4" disabled={starting}>
-            <legend className="sr-only">{t("Audio sources")}</legend>
+          <fieldset className="min-w-0" disabled={starting}>
+            <legend className="mb-2 text-sm font-semibold">
+              {t("Audio sources")}
+            </legend>
             {audioSources.map((choice) => {
               if (choice.source !== "microphone" && !canShare) return null;
               const selected = source === choice.source;
               return (
-                <div key={choice.source}>
-                  <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+                <div
+                  key={choice.source}
+                  className="recording-source"
+                  data-selected={selected}
+                >
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+                    <choice.icon
+                      className="size-4 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1">{t(choice.label)}</span>
                     <input
                       type="radio"
                       name="recording-source"
@@ -334,10 +500,10 @@ export function RecordingCapture({
                       onChange={() => {
                         setSource(choice.source);
                         setConsent(false);
+                        setCheckExpired(false);
                         setError(null);
                       }}
                     />
-                    {t(choice.label)}
                   </label>
                   {selected && choice.hint && (
                     <p
@@ -351,7 +517,7 @@ export function RecordingCapture({
               );
             })}
             {!canShare && (
-              <p className="recording-source-hint max-w-prose text-sm text-muted-foreground">
+              <p className="mt-2 max-w-prose text-sm text-muted-foreground">
                 {t(
                   "This browser cannot share tab or system audio. You can still record your microphone.",
                 )}
@@ -368,100 +534,153 @@ export function RecordingCapture({
             />
             <span>{t("I have permission to record this audio.")}</span>
           </label>
-          <Button
-            className="max-sm:h-11 max-sm:w-full"
-            disabled={!consent || starting}
-            onClick={() => void start()}
-          >
-            {starting ? (
-              <LoaderCircle
-                className="motion-safe:animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <Mic aria-hidden="true" />
-            )}
-            {t(starting ? "Starting recording…" : "Start recording")}
-          </Button>
-        </div>
-      )}
-      {(phase === "recording" || paused || stopping) && (
-        <div className="mt-6 space-y-5">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <p
-              role="timer"
-              className="flex items-baseline gap-2 text-3xl font-medium tabular-nums"
+          <div className="flex flex-wrap gap-2">
+            {recordButton}
+            <Button
+              ref={testButton}
+              className="max-sm:h-11 max-sm:w-full"
+              variant="outline"
+              disabled={!consent || starting}
+              onClick={() => void start("test")}
             >
-              {formatElapsed(elapsed)}
-              <span className="text-base text-muted-foreground">
-                / {formatElapsed(maximumSeconds)}
-              </span>
-            </p>
-            <p
-              role="status"
-              className="flex items-center gap-2 text-sm font-medium"
-            >
-              {!stopping && (
-                <span
-                  className={
-                    paused
-                      ? "size-2.5 rounded-full bg-muted-foreground"
-                      : "size-2.5 rounded-full bg-destructive"
-                  }
+              {phase === "startingCheck" ? (
+                <LoaderCircle
+                  className="motion-safe:animate-spin"
                   aria-hidden="true"
                 />
+              ) : (
+                <AudioLines aria-hidden="true" />
               )}
+              {t("Test audio")}
+            </Button>
+          </div>
+          {(starting || checkExpired) && (
+            <p role="status" className="text-sm text-muted-foreground">
               {t(
-                stopping ? "Preparing audio…" : paused ? "Paused" : "Recording",
+                checkExpired
+                  ? "The audio check ended. Test again or start recording."
+                  : source === "microphone"
+                    ? "Allow microphone access in your browser."
+                    : "Share audio first, then allow microphone access.",
               )}
             </p>
-          </div>
+          )}
+        </div>
+      )}
+      {(testing || phase === "recording" || paused || stopping) && (
+        <div className="mt-6 space-y-5">
+          {testing ? (
+            <CheckInstructions shared={source !== "microphone"} />
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <p
+                role="timer"
+                className="flex items-baseline gap-2 text-3xl font-medium tabular-nums"
+              >
+                {formatElapsed(elapsed)}
+                <span className="text-base text-muted-foreground">
+                  / {formatElapsed(maximumSeconds)}
+                </span>
+              </p>
+              <p
+                role="status"
+                className="flex items-center gap-2 text-sm font-medium"
+              >
+                {!stopping && (
+                  <span
+                    className={
+                      paused
+                        ? "size-2.5 rounded-full bg-muted-foreground"
+                        : "size-2.5 rounded-full bg-destructive"
+                    }
+                    aria-hidden="true"
+                  />
+                )}
+                {t(
+                  stopping
+                    ? "Preparing audio…"
+                    : paused
+                      ? "Paused"
+                      : "Recording",
+                )}
+              </p>
+            </div>
+          )}
           <div className="recording-input-levels">
-            <LevelMeter label={t("Microphone")} value={levels.microphone} />
+            <LevelMeter
+              label={t("Microphone")}
+              value={levels.microphone}
+              testing={testing}
+            />
             {source !== "microphone" && (
               <LevelMeter
                 label={t(source === "system" ? "System audio" : "Shared tab")}
                 value={levels.shared}
+                testing={testing}
               />
             )}
           </div>
-          <p className="text-sm text-muted-foreground">
-            {t("Recording stops automatically at the limit shown above.")}
-          </p>
-          {levels.warning && (
-            <p role="alert" className="text-sm font-medium">
-              {t(
-                levels.warning === "silent"
-                  ? "No sound detected. Check your audio sources."
-                  : source === "system"
-                    ? "No system audio detected yet. Check the meeting app’s audio output and volume."
-                    : "No sound from the shared tab yet. Check that you shared the meeting tab.",
+          {testing ? (
+            <div className="flex flex-wrap gap-2">
+              {recordButton}
+              <Button
+                className="max-sm:h-11 max-sm:w-full"
+                variant="outline"
+                disabled={phase === "promoting"}
+                onClick={() => endCheck()}
+              >
+                {t("End test")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <p aria-live="polite" className="text-sm text-muted-foreground">
+                {t(
+                  paused && source !== "microphone"
+                    ? "Both inputs are paused. Sharing stays open until you stop recording."
+                    : maximumSeconds - elapsed <= 60
+                      ? "Last minute. When recording stops, save this part before starting another."
+                      : "Recording stops automatically at the limit shown above.",
+                )}
+              </p>
+              {levels.warning && (
+                <p role="alert" className="text-sm font-medium">
+                  {t(
+                    levels.warning === "silent"
+                      ? "No sound detected. Check your audio sources."
+                      : levels.warning === "microphoneSilent"
+                        ? "No microphone signal yet. Check that your microphone is on and try speaking."
+                        : source === "system"
+                          ? "No system audio detected yet. Check the meeting app’s audio output and volume."
+                          : "No sound from the shared tab yet. Check that you shared the meeting tab.",
+                  )}
+                </p>
               )}
-            </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  className="max-sm:h-11 max-sm:w-full"
+                  variant="outline"
+                  disabled={stopping}
+                  onClick={togglePause}
+                >
+                  {paused ? (
+                    <Play aria-hidden="true" />
+                  ) : (
+                    <Pause aria-hidden="true" />
+                  )}
+                  {t(paused ? "Resume recording" : "Pause recording")}
+                </Button>
+                <Button
+                  className="max-sm:h-11 max-sm:w-full"
+                  disabled={stopping}
+                  onClick={() => void stop()}
+                >
+                  <Square aria-hidden="true" />
+                  {t("Stop recording")}
+                </Button>
+              </div>
+            </>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              className="max-sm:h-11 max-sm:w-full"
-              variant="outline"
-              disabled={stopping}
-              onClick={togglePause}
-            >
-              {paused ? (
-                <Play aria-hidden="true" />
-              ) : (
-                <Pause aria-hidden="true" />
-              )}
-              {t(paused ? "Resume recording" : "Pause recording")}
-            </Button>
-            <Button
-              className="max-sm:h-11 max-sm:w-full"
-              disabled={stopping}
-              onClick={() => void stop()}
-            >
-              <Square aria-hidden="true" />
-              {t("Stop recording")}
-            </Button>
-          </div>
         </div>
       )}
       {phase === "review" && take && previewUrl && (
