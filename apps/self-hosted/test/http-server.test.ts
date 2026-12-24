@@ -30,6 +30,10 @@ async function fixture(
     "export const ok=true;",
   );
   await writeFile(join(directory, "sw.js"), "/* worker */");
+  await writeFile(
+    join(directory, "savia-docker-revision.txt"),
+    "a".repeat(40) + "\n",
+  );
   const realtime = createNodeRealtimeHub();
   const gateway = await startHttpServer({
     host: "127.0.0.1",
@@ -114,6 +118,15 @@ it("rejects unexpected hosts while keeping health probes available", async () =>
   expect((await get("/", { host: "evil.test" })).status).toBe(421);
   expect((await get("/v1/items", { host: "a.b.savia.test" })).status).toBe(421);
   expect((await get("/health", { host: "127.0.0.1" })).status).toBe(200);
+});
+it("never caches the served Docker release identifier", async () => {
+  const { get } = await fixture();
+  const revision = await get(
+    "/savia-docker-revision.txt?revision=" + "a".repeat(40),
+  );
+  expect(revision.status).toBe(200);
+  expect(revision.body).toBe("a".repeat(40) + "\n");
+  expect(revision.headers["cache-control"]).toBe("no-store");
 });
 it("serves SPA and Office documents, preserves public isolation, and never substitutes HTML for missing chunks", async () => {
   const { get } = await fixture();

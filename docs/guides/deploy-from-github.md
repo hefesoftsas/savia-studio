@@ -6,20 +6,22 @@
    workflow files, enable Actions in your fork and keep `main` as its default
    branch. You need write access to [start a manual run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 2. Use the [README buttons](../../README.md#deploy) in your fork. Alternatively,
-   go to **Actions** and select **Deploy Savia to AWS Amplify** or **Deploy
-   Savia to Cloudflare**. Check that the address bar shows your fork.
+   go to **Actions** and select **Deploy Savia to AWS Amplify**, **Deploy
+   Savia to Cloudflare** or **Deploy Savia to Docker**. Check that the
+   address bar shows your fork.
 3. Choose **Run workflow**, select `main` and leave **mode** on **verify**.
    The build uses the public source and disposable local services on the
    GitHub runner. It needs no provider credentials. No release archive is
-   uploaded and the protected deployment job is skipped.
+   uploaded and all deployment jobs are skipped.
 
 | Button                                                          | What verification exercises                                                                                                                          |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [AWS Amplify](../../.github/workflows/deploy-amplify.yml)       | Hosting package, isolated Amplify emulator, authentication, MFA, permissions, files and persistence after restart.                                   |
 | [Cloudflare](../../.github/workflows/deploy-own-cloudflare.yml) | Pulumi resource mocks, seven bundled Workers, local D1 migrations, R2, gateway, independent first install and upgrade with simulated provider calls. |
+| [Docker](../../.github/workflows/deploy-docker.yml)             | Native Linux image, disposable SQLite and S3 volumes, authentication, MFA, forms, files, WebSockets and recovery after restart.                      |
 
 The buttons never start a deployment on click. Verification can run in the
-upstream repository, where both publication jobs are blocked. A passing test
+upstream repository, where all self-service publication jobs are blocked. A passing test
 does not establish your account's billing eligibility, quotas, IAM or network
 access. Check costs before creating provider resources.
 
@@ -37,6 +39,13 @@ select **deploy**. Each release checks the latest push or manual CI result
 for that exact commit before building and again after any approval. Only
 the tested archive is transferred between jobs. Its checksum must match and
 the artifact expires after one day. Start again if `main` moves.
+
+## Choose a Docker provider
+
+Use the [Docker provider setup](docker-providers.md) for a Linux server with
+Compose, an image-backed Render service or a GitHub Container Registry image
+for another provider. Choose the CPU architecture of the destination host.
+The default verification uses a disposable Compose project on the runner.
 
 ## Set up Amplify once
 
@@ -149,7 +158,7 @@ incomplete set. Back up state, databases, files and access to the account.
 A partial release requires investigation before retrying. Publication does
 not roll back migrations or delete the protected resources.
 
-Both targets ship the public platform. Private hosted plugins, the managed
+Amplify and Cloudflare ship the public platform. Private hosted plugins, the managed
 Preview and production stacks, and scheduled jobs are outside this setup.
 Cloudflare's independent install also omits the separate Office runtime
 upload and Flows deployment. Custom domains and optional integrations
