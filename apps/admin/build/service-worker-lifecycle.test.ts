@@ -85,6 +85,7 @@ it("activates the generated replacement worker without waiting for old tabs to c
       "/v1/tenants",
       "/health",
       "/docs?theme=dark",
+      "/llms.txt",
       "/openapi.json",
       "/mcp",
       "/webhooks/whatsapp",

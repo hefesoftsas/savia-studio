@@ -57,6 +57,10 @@ const publicDefinition = z
     description: z.string().optional(),
     kind: z.enum(["record", "quote"]),
     logoImage: publicFormLogo,
+    vehicleLookupEnabled: z.boolean().optional(),
+    agentEnabled: z.boolean().optional(),
+    agentUrl: z.string().optional(),
+    agentMcpUrl: z.string().optional(),
     captchaProvider: z
       .enum(["turnstile", "altcha", "disabled"])
       .default("turnstile"),

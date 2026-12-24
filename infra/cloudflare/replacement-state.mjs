@@ -200,6 +200,7 @@ function gatewayConfig(_, stage) {
         "/mcp",
         "/mcp/*",
         "/docs",
+        "/llms.txt",
         "/openapi.json",
       ],
     },

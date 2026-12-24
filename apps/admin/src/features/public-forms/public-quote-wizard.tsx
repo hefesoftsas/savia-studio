@@ -25,6 +25,13 @@ import {
 } from "./public-comparison";
 import type { PublicFormDefinition } from "./public-form-page";
 import { PublicMcpComparison } from "./public-mcp-comparison";
+import { isPublicAgentUrl } from "./public-agent-contract";
+import {
+  PublicAgentAuthorizationPanel,
+  usePublicAgentAuthorization,
+} from "./public-agent-authorization";
+import { PublicQuoteGuide, visitorGuide } from "./public-quote-guide";
+import { publicAgentMessages } from "./public-agent-messages";
 import "./public-quote-wizard.css";
 
 export type PublicQuoteFormProps = {
@@ -521,7 +528,32 @@ export function PublicQuoteForm({
   endpoint,
 }: PublicQuoteFormProps) {
   const t = useMessages(publicFormsMessages);
+  const agentText = useMessages(publicAgentMessages);
+  const guideText = useMessages(visitorGuide);
   const controller = usePublicFormSubmission({ definition, endpoint });
+  const agent = usePublicAgentAuthorization(
+    endpoint,
+    controller.setSubmissionRetryAt,
+  );
+  const agentAvailable =
+    definition.agentEnabled === true &&
+    isPublicAgentUrl(definition.agentUrl) &&
+    isPublicAgentUrl(definition.agentMcpUrl);
+  const [agentMode, setAgentMode] = useState(false);
+  const [agentConsent, setAgentConsent] = useState(false);
+  const receipt = agent.receipt ?? controller.receipt;
+  const requirements = definition.fields.flatMap((field) =>
+    field.required && field.type === "select" && field.options?.length === 1
+      ? [
+          {
+            name: field.name,
+            label: field.label,
+            value: field.options[0].label,
+          },
+        ]
+      : [],
+  );
+
   const {
     formRef,
     captchaElementRef,
@@ -534,7 +566,6 @@ export function PublicQuoteForm({
     uncertain,
     duplicate,
     failed,
-    receipt,
   } = controller;
 
   const products =
@@ -546,6 +577,11 @@ export function PublicQuoteForm({
       ? t("Cotizador")
       : t("Cotizador por pasos");
   const eyebrow = t("COTIZACIONES");
+  const publicTitle = definition.title.trim();
+  const displayTitle =
+    publicTitle && !["Cotizador por pasos", "Cotizador"].includes(publicTitle)
+      ? publicTitle
+      : heading;
 
   const steps = stepsFor(definition.fields, {
     vehicle: t("Vehículo"),
@@ -562,6 +598,30 @@ export function PublicQuoteForm({
     null,
   );
   const lastStep = step === steps.length - 1;
+  const stepList = useRef<HTMLOListElement>(null);
+  const focusStep = useRef(false);
+  useEffect(() => {
+    if (!focusStep.current) return;
+    focusStep.current = false;
+    const current = stepList.current?.querySelector<HTMLElement>(
+      '[aria-current="step"]',
+    );
+    current?.focus({ preventScroll: true });
+    stepList.current?.scrollIntoView?.({ block: "start" });
+  }, [step]);
+
+  useEffect(() => {
+    if (!agentAvailable) return;
+    const clearOnHide = () => {
+      setAgentMode(false);
+      setAgentConsent(false);
+      setValues({});
+      setFieldErrors({});
+      setStep(0);
+    };
+    window.addEventListener("pagehide", clearOnHide);
+    return () => window.removeEventListener("pagehide", clearOnHide);
+  }, [agentAvailable]);
 
   useEffect(() => {
     if (!controller.pending || !lastStep) return;
@@ -881,16 +941,21 @@ export function PublicQuoteForm({
       return;
     }
     setParseError("");
+    focusStep.current = true;
     setStep((s) => Math.min(s + 1, steps.length - 1));
   }
 
   function goPrev() {
-    if (pending) return;
+    if (pending || agent.locked) return;
     setParseError("");
+    focusStep.current = true;
     setStep((s) => Math.max(s - 1, 0));
   }
 
   function handleStartNew() {
+    agent.clear();
+    setAgentMode(false);
+    setAgentConsent(false);
     setStep(0);
     setValues({});
     setParseError("");
@@ -905,12 +970,12 @@ export function PublicQuoteForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || lookingUp) return;
+    if (pending || lookingUp || agent.pending) return;
     if (!lastStep) {
       goNext();
       return;
     }
-    if (!formRef.current?.reportValidity()) return;
+    if (retryBlocked || !formRef.current?.reportValidity()) return;
     const errors = validateWizardFields(definition.fields, values, t);
     if (Object.keys(errors).length) {
       setFieldErrors((prev) => ({ ...prev, ...errors }));
@@ -962,11 +1027,40 @@ export function PublicQuoteForm({
       ).toUpperCase();
     }
     setParseError("");
+    if (agentAvailable && agentMode) {
+      if (!agentConsent || (!captcha && !agent.uncertain)) return;
+      const result = await agent.authorize(submitValues, captcha);
+      if (result === "rejected") {
+        setAgentConsent(false);
+        retryVerification();
+      }
+      return;
+    }
     await controller.submit(submitValues);
   }
 
   const visibleError = parseError || error;
   const current = steps[step] ?? steps[0];
+
+  if (agent.authorization && !agent.receipt) {
+    return (
+      <PublicAgentAuthorizationPanel
+        authorization={agent.authorization}
+        status={agent.status}
+        pending={agent.pending}
+        notice={agent.notice}
+        onCheck={() => void agent.checkOrCancel(false)}
+        onViewReceipt={() => void agent.checkOrCancel(false, true)}
+        onCancel={() => void agent.checkOrCancel(true)}
+        onBack={() => {
+          agent.clear();
+          setAgentMode(false);
+          setAgentConsent(false);
+          retryVerification();
+        }}
+      />
+    );
+  }
 
   if (receipt) {
     const finishedProgress = progress?.filter(
@@ -1055,22 +1149,26 @@ export function PublicQuoteForm({
   }
 
   return (
-    <section className="public-quote" aria-label={heading}>
+    <section className="public-quote" aria-label={displayTitle}>
       <div className="public-quote-shell">
         <header className="public-quote-heading">
           <QuoteLogo src={definition.logoImage} alt={definition.title} />
           <p className="public-quote-eyebrow">{eyebrow}</p>
-          <h1 className="public-quote-title">{heading}</h1>
-          <p className="public-quote-products">
-            {products.length === 1
-              ? t("%{count} producto", { count: products.length })
-              : t("%{count} productos", { count: products.length })}
-          </p>
+          <h1 className="public-quote-title">{displayTitle}</h1>
+          <div className="public-quote-heading-actions">
+            <p className="public-quote-products">
+              {products.length === 1
+                ? t("%{count} producto", { count: products.length })
+                : t("%{count} productos", { count: products.length })}
+            </p>
+            <PublicQuoteGuide />
+          </div>
         </header>
-        <ol className="public-quote-steps">
+        <ol className="public-quote-steps" ref={stepList}>
           {steps.map((s, index) => (
             <li
               key={s.id}
+              tabIndex={index === step ? -1 : undefined}
               aria-current={index === step ? "step" : undefined}
               data-active={index === step}
               data-done={index < step}
@@ -1085,13 +1183,65 @@ export function PublicQuoteForm({
           ref={formRef}
           onSubmit={handleSubmit}
           className="public-quote-form"
-          aria-busy={pending}
+          aria-busy={pending || agent.pending}
         >
           <p className="public-form-help">
             {t("Los campos marcados con * son obligatorios.")}
           </p>
-          <fieldset disabled={pending || uncertain || lookingUp}>
-            <div className="public-quote-grid">
+          {step === 0 && requirements.length > 0 && (
+            <aside
+              className="public-quote-requirements"
+              aria-label={agentText("eligibility")}
+              data-savia-tour-title={agentText("eligibility")}
+              data-savia-tour={agentText("alternative")}
+            >
+              <strong>{agentText("eligibility")}</strong>
+              <dl>
+                {requirements.map(({ name, label, value }) => (
+                  <div key={name}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>{agentText("alternative")}</p>
+            </aside>
+          )}
+          {agentAvailable && step === 0 && (
+            <div
+              className="public-agent-choice"
+              data-savia-tour-title={guideText("choiceTitle")}
+              data-savia-tour={guideText("choice")}
+            >
+              {new URLSearchParams(window.location.search).get("agent") ===
+                "1" && <p>{agentText("invitation")}</p>}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={agentMode}
+                  disabled={pending || uncertain || agent.locked}
+                  onChange={(event) => {
+                    setAgentMode(event.target.checked);
+                    setAgentConsent(false);
+                  }}
+                />
+                <span>{agentText("option")}</span>
+              </label>
+              {agentMode && (
+                <p className="public-form-help">{agentText("guide")}</p>
+              )}
+            </div>
+          )}
+          <fieldset
+            disabled={pending || uncertain || lookingUp || agent.locked}
+          >
+            <div
+              className="public-quote-grid"
+              data-savia-tour-title={current.title}
+              data-savia-tour={guideText(
+                step === 0 ? "vehicle" : lastStep ? "contact" : "applicant",
+              )}
+            >
               {current.fields.map((field) => {
                 const error = fieldErrors[field.name];
                 const errorId = `quote-${field.name}-error`;
@@ -1121,7 +1271,8 @@ export function PublicQuoteForm({
                           </span>
                         )}
                     </label>
-                    {field.name === "vehicle_plate" ? (
+                    {field.name === "vehicle_plate" &&
+                    definition.vehicleLookupEnabled !== false ? (
                       <div className="public-quote-plate">
                         <Input
                           id={`quote-${field.name}`}
@@ -1292,11 +1443,14 @@ export function PublicQuoteForm({
             </p>
           )}
 
-          <div
-            ref={captchaElementRef}
-            aria-label={t("Verificación de seguridad")}
-            hidden={step !== steps.length - 1}
-          />
+          {/* Some widgets inject a required checkbox. Hidden controls alone
+              still take part in native form validation on the earlier steps. */}
+          <fieldset hidden={!lastStep} disabled={!lastStep}>
+            <div
+              ref={captchaElementRef}
+              aria-label={t("Verificación de seguridad")}
+            />
+          </fieldset>
           {step === steps.length - 1 && captchaError && (
             <div className="grid justify-items-start gap-2">
               <p role="alert" className="public-form-error">
@@ -1320,6 +1474,22 @@ export function PublicQuoteForm({
                 ? t(visibleError as keyof typeof publicFormsMessages)
                 : visibleError}
             </p>
+          )}
+
+          {lastStep && agentAvailable && agentMode && (
+            <div className="public-agent-choice">
+              <label>
+                <input
+                  type="checkbox"
+                  required
+                  checked={agentConsent}
+                  disabled={agent.locked}
+                  onChange={(event) => setAgentConsent(event.target.checked)}
+                />
+                <span>{agentText("consent")}</span>
+              </label>
+              {agent.notice && <p role="alert">{agentText(agent.notice)}</p>}
+            </div>
           )}
 
           {lastStep && pending && (
@@ -1364,32 +1534,59 @@ export function PublicQuoteForm({
             </div>
           )}
 
-          <div className="public-quote-actions">
+          <div
+            className="public-quote-actions"
+            data-savia-tour-title={
+              !lastStep
+                ? t("Siguiente paso")
+                : agentMode
+                  ? agentText("authorize")
+                  : t("Enviar solicitud")
+            }
+            data-savia-tour={guideText(
+              !lastStep ? "next" : agentMode ? "authorize" : "finish",
+            )}
+          >
             {step > 0 && (
               <Button
                 type="button"
                 variant="outline"
                 onClick={goPrev}
-                disabled={pending}
+                disabled={pending || agent.locked}
               >
                 {t("Anterior")}
               </Button>
             )}
             {!lastStep && (
-              <Button type="submit" disabled={pending || lookingUp}>
+              <Button
+                type="submit"
+                disabled={pending || lookingUp || agent.locked}
+              >
                 {t("Siguiente paso")}
               </Button>
             )}
             {lastStep && (
               <Button
                 type="submit"
-                disabled={!captcha || pending || retryBlocked}
+                disabled={
+                  (!captcha && !agent.uncertain) ||
+                  pending ||
+                  agent.pending ||
+                  retryBlocked ||
+                  (agentAvailable && agentMode && !agentConsent)
+                }
               >
-                {pending
-                  ? t("Enviando…")
-                  : uncertain
+                {agent.pending
+                  ? agentText("authorizing")
+                  : agent.uncertain
                     ? t("Reintentar el mismo envío")
-                    : t("Enviar solicitud")}
+                    : agentAvailable && agentMode
+                      ? agentText("authorize")
+                      : pending
+                        ? t("Enviando…")
+                        : uncertain
+                          ? t("Reintentar el mismo envío")
+                          : t("Enviar solicitud")}
               </Button>
             )}
           </div>

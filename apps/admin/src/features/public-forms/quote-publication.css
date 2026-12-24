@@ -1,0 +1,61 @@
+.quote-publication-options,
+.quote-publication-sharing {
+  min-width: 0;
+  display: grid;
+  gap: 0.85rem;
+}
+.quote-publication-options .quote-publication-choice,
+.quote-publication-sharing .quote-publication-action {
+  min-height: 44px;
+}
+.quote-publication-options .quote-publication-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding-block: 0.5rem;
+  cursor: pointer;
+}
+.quote-publication-options .quote-publication-choice[aria-disabled="true"] {
+  cursor: default;
+}
+.quote-publication-sharing .quote-publication-url {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+.quote-publication-sharing .quote-publication-url input {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .public-link-manager--quote button:not([role="checkbox"]) {
+    min-height: 44px;
+  }
+  .public-link-manager--quote input {
+    font-size: 1rem;
+  }
+  .public-link-manager--quote button[data-slot="button"] {
+    min-width: 44px;
+  }
+  .quote-publication-sharing .quote-publication-url {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.public-link-manager--quote button[role="checkbox"] {
+  width: 1.125rem;
+  height: 1.125rem;
+  min-width: 1.125rem;
+  min-height: 1.125rem;
+  margin-block-start: 0.125rem;
+}
+.public-link-manager--quote input:not([type="checkbox"]) {
+  min-height: 2.75rem;
+}
+.public-link-manager--quote .quote-publication-choice {
+  align-items: flex-start;
+}
+.public-link-manager--quote .quote-publication-choice > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
