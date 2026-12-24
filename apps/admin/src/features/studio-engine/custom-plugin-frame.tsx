@@ -243,6 +243,7 @@ export function CustomPluginFrame({
   screen,
   hostPanel,
   siblingScreens,
+  recordWorkspaceOwner,
   offlineScreen,
   panelBinding,
   heightClassName,
@@ -255,6 +256,7 @@ export function CustomPluginFrame({
     | { object: string; view: string; hasSettings?: boolean }
     | (PluginScreenContext & { hasSettings?: boolean });
   siblingScreens?: readonly string[];
+  recordWorkspaceOwner?: string;
   offlineScreen?: boolean;
   heightClassName?: string;
   hostPanel?: {
@@ -275,6 +277,8 @@ export function CustomPluginFrame({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const uiSession = useRef("");
   const revoked = useRef(false);
+  const workspaceOwnerRef = useRef(recordWorkspaceOwner);
+  workspaceOwnerRef.current = recordWorkspaceOwner;
   const panelBindingRef = useRef(panelBinding);
   panelBindingRef.current = panelBinding;
   const siblingScreensRef = useRef(siblingScreens);
@@ -758,9 +762,34 @@ export function CustomPluginFrame({
               state?: unknown;
               replace?: unknown;
               object?: unknown;
+              workspace?: unknown;
+              recordId?: unknown;
             } | null;
             let screenObject: string | undefined;
-            if (message.method === "POST") {
+            let destination = pluginId;
+            let state = body?.state;
+            if (message.method === "POST" && body?.workspace !== undefined) {
+              // Only the host can resolve the readable owner of this collection.
+              // Do not transfer arbitrary route state to another extension.
+              if (
+                !("kind" in screen) ||
+                !screen.object ||
+                !workspaceOwnerRef.current ||
+                body.workspace !== workspaceOwnerRef.current ||
+                navigator.userActivation?.isActive !== true ||
+                typeof body.recordId !== "string" ||
+                !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(
+                  body.recordId,
+                ) ||
+                Object.keys(body).length !== 2
+              ) {
+                reply(false, undefined, "Record workspace unavailable.");
+                return;
+              }
+              destination = workspaceOwnerRef.current;
+              screenObject = screen.object;
+              state = { recordId: body.recordId };
+            } else if (message.method === "POST") {
               if (
                 typeof body?.object !== "string" ||
                 !siblingScreensRef.current?.includes(body.object)
@@ -772,8 +801,8 @@ export function CustomPluginFrame({
             }
             const next = writePluginRoute(
               window.location.href,
-              pluginId,
-              body?.state,
+              destination,
+              state,
               screenObject,
             );
             if (next.href !== window.location.href) {

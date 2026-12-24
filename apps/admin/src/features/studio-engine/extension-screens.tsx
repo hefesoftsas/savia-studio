@@ -51,7 +51,9 @@ export function storeScreenContributions(
   for (const entry of extensions) {
     if (!entry.store || entry.builtIn || entry.installed?.enabled !== true)
       continue;
-    for (const screen of entry.screens ?? [])
+    for (const screen of entry.screens ?? []) {
+      // A named screen may share a collection without owning its records view.
+      if ("path" in screen || !screen.object) continue;
       contributions.push({
         extensionId: entry.manifest.id,
         object: screen.object,
@@ -59,6 +61,7 @@ export function storeScreenContributions(
         hidden: screen.hidden === true,
         ...(screen.offline === true ? { offline: true } : {}),
       });
+    }
   }
   return contributions;
 }

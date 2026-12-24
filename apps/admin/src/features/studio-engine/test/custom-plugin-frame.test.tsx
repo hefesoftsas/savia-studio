@@ -322,6 +322,73 @@ it("keeps plugin URL state scoped to the current screen and broadcasts back navi
   window.history.replaceState(null, "", "/");
 });
 
+it("opens only the readable record workspace from a named screen on a user gesture", () => {
+  window.history.replaceState(
+    null,
+    "",
+    "/studio/plugins/sample.lite/summary?tenantId=12&plugin.sample.lite.tab=one",
+  );
+  const navigate = vi.fn();
+  const activation = { isActive: false };
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: activation,
+  });
+  setStudioRuntime({ embedded: true, navigate });
+  const props = {
+    pluginId: "sample.lite",
+    title: "Summary",
+    screen: {
+      kind: "screen" as const,
+      id: "summary",
+      path: "summary",
+      object: "projects",
+    },
+  };
+  const { rerender } = render(
+    <CustomPluginFrame {...props} recordWorkspaceOwner="sample.full" />,
+  );
+  const frame = screen.getByTitle("Summary") as HTMLIFrameElement;
+  const send = vi.spyOn(frame.contentWindow!, "postMessage");
+  const recordId = "ffbddd21-1340-4ac8-a983-0a91cc3352ac";
+  function open(extra = {}) {
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          ns: "savia-plugin",
+          type: "request",
+          id: "open",
+          path: "/extensions/sample.lite/route",
+          method: "POST",
+          body: { workspace: "sample.full", recordId, ...extra },
+        },
+      }),
+    );
+  }
+  open();
+  activation.isActive = true;
+  open({ workspace: "unrelated" });
+  open({ recordId: "bad/id" });
+  open({ state: { consent: "true" } });
+  open({ object: "other" });
+  expect(navigate).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "open", ok: false }),
+    "*",
+  );
+  open();
+  expect(navigate).toHaveBeenCalledWith(
+    "tenantId=12&object=projects&plugin.sample.full.recordId=" + recordId,
+    false,
+  );
+  rerender(<CustomPluginFrame {...props} />);
+  open();
+  expect(navigate).toHaveBeenCalledTimes(1);
+  window.history.replaceState(null, "", "/");
+});
+
 it("round trips actual HashRouter history, preserving scope and replace semantics", async () => {
   window.history.replaceState(
     null,
