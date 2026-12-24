@@ -1,10 +1,6 @@
 import { createPortal } from "react-dom";
 import { useMessages } from "@/i18n/core";
-import {
-  SAVIA_LOADING_LOGO,
-  saviaLoadingCss,
-} from "@savia/tenant-host/loading";
-import { PwaSpinner } from "@/pwa/pwa-splash";
+import { SAVIA_LOADING_LOGO } from "@savia/tenant-host/loading";
 import "./logout-transition.css";
 
 const messages = {
@@ -20,12 +16,16 @@ export function LogoutTransition() {
       aria-label={t("closing")}
       className="savia-loading savia-logout-transition"
     >
-      <style>{saviaLoadingCss}</style>
-      <span className="savia-loading-mark">
-        <PwaSpinner />
-        <img src={SAVIA_LOADING_LOGO} alt="" width={64} height={64} />
-      </span>
-      <p>{t("closing")}</p>
+      <img
+        className="savia-loading-mark"
+        src={SAVIA_LOADING_LOGO}
+        alt=""
+        width={88}
+        height={88}
+      />
+      <p role="progressbar" aria-label={t("closing")}>
+        {t("closing")}
+      </p>
     </div>,
     document.body,
   );

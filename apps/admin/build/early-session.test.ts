@@ -306,6 +306,74 @@ it("queues both private hints after metadata and before the blocking stylesheet"
   expect(() => insertPrivateHints(style, [], {})).toThrow(/viewport/);
 });
 
+function startShellPreloads(pathname = "/", onLine = true) {
+  const page = document.implementation.createHTMLDocument();
+  const bundle = {
+    "app.js": { ...chunk("app.js", "app.tsx"), code: "abc" },
+    "shared.js": { ...chunk("shared.js", "shared.ts"), code: "é" },
+    "app.css": {
+      type: "asset",
+      fileName: "app.css",
+      source: new Uint8Array(5),
+    },
+  };
+  const html = insertPrivateHints(
+    '<meta name="viewport">',
+    Object.keys(bundle),
+    { "#/studio": ["optional.js"] },
+    undefined,
+    undefined,
+    bundle,
+  );
+  const source = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+  runInNewContext(source, {
+    document: page,
+    location: { pathname },
+    navigator: { onLine },
+  });
+  return { page, links: Array.from(page.querySelectorAll("link")) };
+}
+
+it("reports only completed shell bytes and resumes across the React handoff", () => {
+  const { page, links } = startShellPreloads();
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/app.js",
+    "/shared.js",
+    "/app.css",
+  ]);
+  // A cache hit can finish before the parser reaches the initial splash.
+  links[1].dispatchEvent(new Event("load"));
+  page.body.innerHTML = "<p data-savia-startup></p>";
+  page.dispatchEvent(new Event("readystatechange"));
+  const first = page.querySelector("p")!;
+  expect(first.getAttribute("aria-valuenow")).toBe("20");
+  expect(first.style.getPropertyValue("--savia-progress")).toBe("20%");
+
+  page.body.innerHTML = "<p data-savia-startup></p>";
+  page.dispatchEvent(new Event("savia:boot-mounted"));
+  const next = page.querySelector("p")!;
+  expect(next.getAttribute("aria-valuenow")).toBe("20");
+  links[2].dispatchEvent(new Event("load"));
+  expect(next.getAttribute("aria-valuenow")).toBe("70");
+  links[0].dispatchEvent(new Event("load"));
+  expect(next.hasAttribute("aria-valuenow")).toBe(false);
+  expect(next.style.getPropertyValue("--savia-progress")).toBe("");
+});
+
+it("drops the estimate on a failed preload and ignores late results", () => {
+  const { page, links } = startShellPreloads();
+  page.body.innerHTML = "<p data-savia-startup></p>";
+  const bar = page.querySelector("p")!;
+  links[0].dispatchEvent(new Event("load"));
+  expect(bar.getAttribute("aria-valuenow")).toBe("30");
+  links[1].dispatchEvent(new Event("error"));
+  links[2].dispatchEvent(new Event("load"));
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+  expect(bar.style.getPropertyValue("--savia-progress")).toBe("");
+  expect(startShellPreloads("/install").links).toHaveLength(0);
+  expect(startShellPreloads("/", false).links).toHaveLength(0);
+});
+
 it("limits speculative requests without changing dependency order", () => {
   const files = Array.from({ length: 40 }, (_, i) => "asset-" + i + ".js");
   const hints = routeHints({

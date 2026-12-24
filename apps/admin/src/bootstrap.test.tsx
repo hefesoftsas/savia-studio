@@ -76,11 +76,56 @@ it.each([
   "/auth/callback",
   "/auth/reset-password",
   "/register",
+  "/install",
   "/public/pages/example",
 ])("leaves %s to its own entry flow", async (pathname) => {
   calls.prepareSession.mockClear();
   await prepareApplicationSession(pathname);
   expect(calls.prepareSession).not.toHaveBeenCalled();
+});
+it("offers installation before sign-in without touching the private shell or existing worker", async () => {
+  const before = calls.retire.mock.calls.length;
+  const prompt = vi.fn().mockResolvedValue(undefined);
+  const offer = Object.assign(
+    new Event("beforeinstallprompt", { cancelable: true }),
+    {
+      prompt,
+      userChoice: Promise.resolve({ outcome: "accepted", platform: "web" }),
+    },
+  );
+  fireEvent(window, offer);
+  expect(offer.defaultPrevented).toBe(true);
+  render(<ApplicationRoot pathname="/install" />);
+  const install = await screen.findByRole("button", { name: "Instalar Savia" });
+  expect(calls.admin).not.toHaveBeenCalled();
+  expect(calls.worker).not.toHaveBeenCalled();
+  expect(calls.retire).toHaveBeenCalledTimes(before);
+  expect(
+    screen.getByRole("link", { name: "Continuar en el navegador" }),
+  ).toHaveAttribute("href", "/");
+  fireEvent.click(install);
+  expect(prompt).toHaveBeenCalledOnce();
+  expect(
+    await screen.findByRole("link", { name: "Abrir Savia" }),
+  ).toHaveAttribute("href", "/");
+  expect(install).not.toBeInTheDocument();
+});
+
+it("shows the manual installation steps when Chrome cannot prompt", async () => {
+  render(<ApplicationRoot pathname="/install/" />);
+  const install = await screen.findByRole("button", { name: "Instalar Savia" });
+  fireEvent(
+    window,
+    Object.assign(new Event("beforeinstallprompt"), {
+      prompt: vi.fn().mockRejectedValue(new Error("Prompt unavailable")),
+    }),
+  );
+  fireEvent.click(install);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent(window, new Event("appinstalled"));
+  expect(install).not.toBeInTheDocument();
 });
 it("opens an anonymous public page route without importing the private application", async () => {
   const previous = calls.admin.mock.calls.length;

@@ -126,7 +126,56 @@ button, input { font: inherit; }
 .oauth-login-animation-wordmark span:last-child.ai-hover { animation: oauth-ai-hover-pop 380ms cubic-bezier(.2,.8,.25,1); display: inline-block; transform-origin: 48% 75%; }
 @keyframes oauth-logo-hover-pulse { 0% { transform: scale(1); } 38% { transform: scale(1.045); } 72% { transform: scale(.99); } 100% { transform: scale(1); } }
 @keyframes oauth-ai-hover-pop { 0% { color: #45dfc6; transform: translateY(0) scale(1) rotate(0); } 35% { color: #82d957; transform: translateY(-12px) scale(1.14,.9) rotate(-5deg); } 62% { color: #51c34b; transform: translateY(2px) scale(.94,1.1) rotate(2deg); } 82% { color: #45dfc6; transform: translateY(-4px) scale(1.04,.98) rotate(0); } 100% { color: #45dfc6; transform: translateY(0) scale(1) rotate(0); } }
-@media (max-width: 900px) { .oauth-screen { grid-template-columns: 1fr; } .oauth-aside { display: none; } .oauth-aside.has-login-animation { display: flex; min-height: clamp(13rem, 55vw, 22rem); order: -1; padding: 1rem; } .oauth-login-animation { width: min(100%, clamp(9rem, 35vw, 13rem)); } .oauth-login-animation-wordmark { font-size: clamp(2.25rem, 8vw, 3.5rem); margin-top: -1rem; } .oauth-workspace { min-height: auto; padding: 1.5rem clamp(1.25rem, 8vw, 3.5rem); } .oauth-form-column { padding: 3.25rem 0; } }
+@media (max-width: 900px) {
+  .oauth-screen { grid-template-columns: minmax(0, 1fr); }
+  .oauth-aside { display: none; }
+  .oauth-workspace {
+    justify-self: center;
+    min-height: auto;
+    width: min(100%, 31rem);
+    padding: clamp(1.25rem, 7svh, 4rem) clamp(1.25rem, 6.25vw, 2rem) max(1rem, env(safe-area-inset-bottom));
+  }
+  .savia-brand { max-width: 100%; }
+  .savia-brand-logo { max-width: 100%; }
+  .oauth-form-column { margin: 0 auto; padding: clamp(1.5rem, 5svh, 3rem) 0 0; }
+  .oauth-heading { margin-bottom: 1.5rem; overflow-wrap: anywhere; }
+  .oauth-heading p { line-height: 1.45; }
+  .oauth-form { gap: 1rem; }
+  .oauth-field { gap: .4rem; }
+  .oauth-recovery { margin-top: 1rem; }
+  .oauth-recovery summary { padding-block: .65rem; }
+  #oauth-status:empty { margin: 0; min-height: 0; }
+  .oauth-account-actions:has(> .oauth-enterprise-login[hidden]) { display: none; }
+
+  /* Keep the workspace title, but give the current challenge the visual
+     hierarchy and space previously used by the password step. */
+  .oauth-form-column:has(> .oauth-two-factor:not([hidden])) > .oauth-heading { margin: 0; }
+  .oauth-form-column:has(> .oauth-two-factor:not([hidden])) > .oauth-heading h1 {
+    color: var(--muted); font-size: .9rem; letter-spacing: 0; margin: 0;
+  }
+  .oauth-form-column:has(> .oauth-two-factor:not([hidden])) > .oauth-heading p,
+  .oauth-form-column:has(> .oauth-two-factor:not([hidden])) > :is(.oauth-account-action, [data-social-login], [data-oauth-account-actions]) { display: none; }
+  .oauth-two-factor { border: 0; margin: 0; padding: 0; }
+  .oauth-two-factor h2 { font-size: clamp(1.35rem, 6.5vw, 1.65rem); line-height: 1.15; }
+}
+@media (max-width: 900px) and (max-height: 600px) {
+  .oauth-workspace { padding-block-start: 1rem; }
+  .savia-brand-logo { max-height: 2rem; }
+  .oauth-form-column { padding-top: 1rem; }
+  .oauth-heading { margin-bottom: 1rem; }
+  .oauth-heading :is(h1, h2) { margin-block: .35rem .5rem; }
+  .oauth-form { gap: .75rem; }
+  .oauth-recovery, #oauth-status:not(:empty) { margin-top: .5rem; }
+}
+/* On short landscape screens and with the Android keyboard open, keep
+   the inputs and their submit action together. Errors may still scroll. */
+@media (max-width: 900px) and (max-height: 440px) {
+  .oauth-workspace { padding-block: .75rem; }
+  .oauth-form-column { padding-top: .75rem; }
+  .oauth-form-column:has(> [data-oauth-form="sign-in"]:not([hidden])) > .oauth-heading p { display: none; }
+  .oauth-form-column > .oauth-heading h1 { font-size: 1.35rem; margin: 0; }
+  .oauth-heading { margin-bottom: .75rem; }
+}
 @media (prefers-reduced-motion: reduce) { .oauth-login-animation-robot { transition: none; } .oauth-login-animation-frame.logo-hover svg, .oauth-login-animation-wordmark span:last-child.ai-hover { animation: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 `;

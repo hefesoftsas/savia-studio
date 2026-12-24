@@ -10,11 +10,7 @@ export interface BeforeInstallPromptEvent extends Event {
 }
 
 export type PwaPlatform =
-  | "ios"
-  | "android"
-  | "mac-safari"
-  | "chromium"
-  | "other";
+  "ios" | "android" | "mac-safari" | "chromium" | "other";
 
 export type PwaInstallState = {
   /** True when running inside a browser tab and not yet installed in standalone window. */
@@ -33,9 +29,7 @@ export type PwaInstallState = {
 
 function checkIsInstalled(): boolean {
   if (typeof window === "undefined") return false;
-  const isStandalone = window.matchMedia(
-    "(display-mode: standalone)",
-  ).matches;
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
   const isNavigatorStandalone = Boolean(
     (window.navigator as unknown as { standalone?: boolean }).standalone,
   );
@@ -67,13 +61,19 @@ export function detectPwaPlatform(): PwaPlatform {
   return "other";
 }
 
-// Global reference so that if beforeinstallprompt fired before component mount,
-// we don't lose the event.
+export function isInstallPath(pathname: string) {
+  return pathname === "/install" || pathname === "/install/";
+}
+
+// Bootstrap imports this module before the lazy install page. Chrome can
+// offer installation while the button and its dialog are still downloading.
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 const listeners = new Set<(prompt: BeforeInstallPromptEvent | null) => void>();
 
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (event) => {
+    const { pathname } = window.location;
+    if (pathname !== "/" && !isInstallPath(pathname) && !listeners.size) return;
     event.preventDefault();
     deferredPrompt = event as BeforeInstallPromptEvent;
     for (const listener of listeners) {
@@ -102,6 +102,7 @@ export function usePwaInstall(): PwaInstallState {
     };
 
     listeners.add(handlePromptChange);
+    setPrompt(deferredPrompt);
 
     const mediaQuery = window.matchMedia("(display-mode: standalone)");
     const handleMediaChange = (e: MediaQueryListEvent) => {

@@ -11,17 +11,13 @@ const source = readFileSync(
 );
 const mark = source.replace(/<svg[^>]*>/, "").replace("</svg>", "");
 
-// Normal icons use almost the entire canvas. Maskable icons reserve the
-// central 80%-diameter safe circle; the OS supplies the outer silhouette.
-// Splash icon uses the opaque canvas so the dark lower leaves remain
-// visible against dark background without leaking into in-app transparent assets.
-function iconSvg(maskable = false, opaque = false) {
-  const scale = maskable ? 0.6 : 0.96;
+// Keep the tips of all four leaves inside Android's 80%-diameter safe
+// circle. The launcher supplies the silhouette, never the background.
+const scales = { transparent: 0.96, install: 0.8, maskable: 0.58 };
+function iconSvg(kind = "transparent") {
+  const scale = scales[kind];
   const inset = (64 - 64 * scale) / 2;
-  const background = opaque
-    ? `<rect width="64" height="64" fill="#ffffff"/>`
-    : ``;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${background}<g transform="translate(${inset} ${inset}) scale(${scale})">${mark}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><g transform="translate(${inset} ${inset}) scale(${scale})">${mark}</g></svg>`;
 }
 
 function createIco(pngBuffers) {
@@ -55,39 +51,41 @@ function createIco(pngBuffers) {
 }
 
 export async function generateFavicons() {
-  // The touch and maskable icons live at v5: v3/v4 previously shipped opaque
-  // bytes under immutable caching, so the transparent artwork needs fresh
-  // URLs. Never reuse a retired versioned name for different bytes, and keep
-  // previously deployed files in public/ so old manifests keep resolving.
-  // The splash icon lives separately at v1 to isolate boot splash contrast
-  // from in-app transparent icons.
+  // Versioned PNGs are immutable. Keep previous files in public/ for
+  // installed apps, and never publish new artwork at a retired URL.
   const targets = [
-    // [name, size, maskable, opaque]
-    ["favicon-16-v3.png", 16, false, false],
-    ["favicon-32-v3.png", 32, false, false],
-    ["favicon-48-v3.png", 48, false, false],
-    ["apple-touch-icon-v5.png", 180, false, false],
-    ["savia-icon-192-v3.png", 192, false, false],
-    ["savia-icon-512-v3.png", 512, false, false],
-    ["savia-maskable-192-v5.png", 192, true, false],
-    ["savia-maskable-512-v5.png", 512, true, false],
-    ["savia-splash-192-v1.png", 192, false, true],
+    ["favicon-16-v3.png", 16],
+    ["favicon-32-v3.png", 32],
+    ["favicon-48-v3.png", 48],
+    ["apple-touch-icon-v5.png", 180],
+    ["savia-icon-192-v3.png", 192],
+    ["savia-icon-512-v3.png", 512],
+    ["savia-icon-192-v6.png", 192, "install"],
+    ["savia-icon-512-v6.png", 512, "install"],
+    ["savia-maskable-192-v6.png", 192, "maskable"],
+    ["savia-maskable-512-v6.png", 512, "maskable"],
   ];
-  for (const [name, size, maskable, opaque = false] of targets) {
-    const pipeline = sharp(Buffer.from(iconSvg(maskable, opaque)), {
-      density: 384,
+  for (const [name, size, kind = "transparent"] of targets) {
+    const pipeline = sharp(Buffer.from(iconSvg(kind)), {
+      density: kind === "transparent" ? 384 : 1152,
     }).resize(size, size);
-    if (opaque) {
-      await pipeline
-        .flatten({ background: "#ffffff" })
-        .png()
-        .toFile(join(publicDir, name));
-    } else {
-      await pipeline.png().toFile(join(publicDir, name));
-    }
+    // Android can composite transparent pixels onto black during WebAPK
+    // startup. Match the manifest background for both icon purposes.
+    if (kind !== "transparent") pipeline.flatten({ background: "#ffffff" });
+    await pipeline.png().toFile(join(publicDir, name));
     console.log(`Generated ${name}`);
   }
   writeFileSync(join(publicDir, "favicon.svg"), iconSvg() + "\n");
+  // The web splash uses the page's color scheme, independently of the
+  // phone's preference. Only the lower leaves need a lighter ink in dark UI.
+  writeFileSync(
+    join(publicDir, "savia-splash-v2.svg"),
+    source.replace(
+      "<defs>",
+      `<style>@media (prefers-color-scheme: dark) { path[fill="#163440"] { fill: #b5ddd9; } }</style>
+  <defs>`,
+    ),
+  );
   const ico = createIco(
     [16, 32, 48].map((size) => ({
       width: size,
