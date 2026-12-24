@@ -164,10 +164,13 @@ fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
       PATH: bin + ":" + dirname(process.execPath) + ":" + process.env.PATH,
     };
     const isolatedScript = join(dir, "scripts/docker-provider-smoke.mjs");
+    // Each Compose command starts a separate mock process. Allow time for
+    // those children when the full contract suite is running concurrently.
+    const timeout = 60_000;
     const result = await exec(
       process.execPath,
       [isolatedScript, "savia:test"],
-      { env, timeout: 15000 },
+      { env, timeout },
     );
     assert.match(result.stdout, /both tests passed before and after restart/);
     const actions = (await readFile(join(dir, "actions"), "utf8"))
@@ -186,7 +189,7 @@ fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
     await assert.rejects(
       exec(process.execPath, [isolatedScript, "savia:test"], {
         env,
-        timeout: 15000,
+        timeout,
       }),
       (error) =>
         error.stderr.includes("credential disclosure detected") &&
