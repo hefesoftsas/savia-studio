@@ -36,16 +36,15 @@ async function loadBundledMonaco(): Promise<MonacoModule> {
     import("monaco-editor/esm/vs/language/json/json.worker?worker"),
     import("monaco-editor/esm/vs/language/typescript/ts.worker?worker"),
   ]);
-  // Workers are bundled by Vite (?worker) and registered before any editor
-  // is created. Kept off the static import graph so unit tests can import
-  // this module without a worker-capable environment.
-  (globalThis as unknown as Record<string, unknown>).MonacoEnvironment = {
-    getWorker(_moduleId: unknown, label: string) {
-      if (label === "json") return new JsonWorker();
-      if (label === "typescript" || label === "javascript")
-        return new TsWorker();
-      return new EditorWorker();
-    },
+  // The VS Code iframe already routes TextMate workers and uses its URL and
+  // options hooks on every extension host restart. Only take over languages
+  // served by this bundle and leave the host's other routes intact.
+  const environment: Monaco.Environment = (window.MonacoEnvironment ??= {});
+  const getHostWorker = environment.getWorker?.bind(environment);
+  environment.getWorker = (moduleId, label) => {
+    if (label === "json") return new JsonWorker();
+    if (label === "typescript" || label === "javascript") return new TsWorker();
+    return getHostWorker?.(moduleId, label) ?? new EditorWorker();
   };
   // Editor API has no language services by itself. These contributions add
   // the language defaults accessed by MonacoCodeEditor and enable JSON/TS

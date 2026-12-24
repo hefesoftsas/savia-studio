@@ -499,11 +499,13 @@ propagate; missing isolation headers or cookies still fail the deployment.
 Enabling an extension starts an isolated VS Code API editor with retained file
 models, undo history, project search navigation, and the existing draft/preview
 publication flow. The isolated editor retains the plugin's React, JSX and
-`createRoot` declarations. A dedicated TypeScript worker provides completion
+`createRoot` declarations. Monaco's TypeScript worker provides completion
 from the current project files, including unsaved edits, without executing them.
+The iframe keeps its TextMate worker and extension host configuration when
+completions load, so extensions can restart after you replace or disable a VSIX.
 The first completion allows up to 20 seconds for the worker to load. Later
 requests time out after five seconds. After a timeout, the next completion
-starts a fresh worker.
+starts a fresh completion session.
 When the editor cancels an outdated completion, its response and timeout are
 discarded so the current request can continue on the same worker.
 The isolated editor also cancels inline suggestion requests when their editor
