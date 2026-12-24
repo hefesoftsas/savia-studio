@@ -7,7 +7,9 @@ type ThesvgIconComponent = ComponentType<SvgIconProps>;
 // Only these on-demand imports can await decoding. Direct provider logos
 // stay synchronous, including those rendered on the first screen.
 const thesvgIconLoaders = import.meta.glob<{ default: ThesvgIconComponent }>(
-  ["@thesvg-icon-dist/*.js", "!@thesvg-icon-dist/index.js"],
+  // A negative file alias can resolve across pnpm's symlink while the
+  // positive glob stays in node_modules. Exclude the barrel on both paths.
+  ["@thesvg-icon-dist/*.js", "!**/index.js", "!**/types.js"],
   { query: "?savia-configurable-brand" },
 );
 
